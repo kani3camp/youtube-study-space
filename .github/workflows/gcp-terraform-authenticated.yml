@@ -235,10 +235,10 @@ jobs:
       - name: Verify OIDC claims
         run: python3 infra/gcp/scripts/terraform_normal_ops.py oidc
       - name: Setup Terraform
-        uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
-        with:
-          terraform_version: ${{ env.TERRAFORM_VERSION }}
-          terraform_wrapper: false
+        run: |
+          install_dir="$(mktemp -d "$RUNNER_TEMP/terraform-bin.XXXXXX")"
+          python3 .github/scripts/terraform_install.py "$TERRAFORM_VERSION" "$install_dir"
+          echo "$install_dir" >> "$GITHUB_PATH"
       - name: Configure backend identity
         uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
         with:
@@ -328,10 +328,10 @@ jobs:
       - name: Verify OIDC claims
         run: python3 infra/gcp/scripts/terraform_normal_ops.py oidc
       - name: Setup Terraform
-        uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
-        with:
-          terraform_version: ${{ env.TERRAFORM_VERSION }}
-          terraform_wrapper: false
+        run: |
+          install_dir="$(mktemp -d "$RUNNER_TEMP/terraform-bin.XXXXXX")"
+          python3 .github/scripts/terraform_install.py "$TERRAFORM_VERSION" "$install_dir"
+          echo "$install_dir" >> "$GITHUB_PATH"
       - name: Configure backend identity
         uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
         with:

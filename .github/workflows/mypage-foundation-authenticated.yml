@@ -151,13 +151,11 @@ jobs:
         run: python3 infra/mypage-platform/scripts/foundation_ops.py preflight
       - name: Verify exact OIDC source and actor
         run: python3 infra/mypage-platform/scripts/foundation_ops.py oidc
-      - name: Read pinned Terraform version
-        id: version
-        run: echo "value=$(cat infra/mypage-platform/.terraform-version)" >> "$GITHUB_OUTPUT"
-      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
-        with:
-          terraform_version: ${{ steps.version.outputs.value }}
-          terraform_wrapper: false
+      - name: Setup Terraform
+        run: |
+          install_dir="$(mktemp -d "$RUNNER_TEMP/terraform-bin.XXXXXX")"
+          python3 .github/scripts/terraform_install.py "$(cat infra/mypage-platform/.terraform-version)" "$install_dir"
+          echo "$install_dir" >> "$GITHUB_PATH"
       - uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
         with:
           role-to-assume: ${{ secrets.MYPAGE_BACKEND_ROLE_ARN }}
@@ -266,13 +264,11 @@ jobs:
         run: python3 infra/mypage-platform/scripts/foundation_ops.py preflight
       - name: Verify exact OIDC source and actor
         run: python3 infra/mypage-platform/scripts/foundation_ops.py oidc
-      - name: Read pinned Terraform version
-        id: version
-        run: echo "value=$(cat infra/mypage-platform/.terraform-version)" >> "$GITHUB_OUTPUT"
-      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
-        with:
-          terraform_version: ${{ steps.version.outputs.value }}
-          terraform_wrapper: false
+      - name: Setup Terraform
+        run: |
+          install_dir="$(mktemp -d "$RUNNER_TEMP/terraform-bin.XXXXXX")"
+          python3 .github/scripts/terraform_install.py "$(cat infra/mypage-platform/.terraform-version)" "$install_dir"
+          echo "$install_dir" >> "$GITHUB_PATH"
       - uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
         with:
           role-to-assume: ${{ secrets.MYPAGE_BACKEND_ROLE_ARN }}

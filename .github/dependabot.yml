@@ -132,3 +132,4 @@ updates:
   # lockfile 一致を CI（.github/ci-validation/validate.sh / infra/mypage-platform/scripts/check-local.sh）
   # で強制しており、保護された環境別 Plan/Apply レビューとネイティブテスト更新を伴うため、
   # Dependabot の自動 PR ではなく手動 PR で一括更新する。
+  # CLI の更新時は .github/scripts/terraform_install.py の SHA-256 も独立した信頼できる情報源で確認する。
