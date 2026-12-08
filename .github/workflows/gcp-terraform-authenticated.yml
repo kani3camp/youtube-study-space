@@ -53,7 +53,6 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  TERRAFORM_VERSION: "1.16.4"
   STATE_AWS_REGION: ap-northeast-1
 
 jobs:
@@ -236,8 +235,9 @@ jobs:
         run: python3 infra/gcp/scripts/terraform_normal_ops.py oidc
       - name: Setup Terraform
         run: |
+          terraform_version="$(cat infra/gcp/.terraform-version)"
           install_dir="$(mktemp -d "$RUNNER_TEMP/terraform-bin.XXXXXX")"
-          python3 .github/scripts/terraform_install.py "$TERRAFORM_VERSION" "$install_dir"
+          python3 .github/scripts/terraform_install.py "$terraform_version" "$install_dir"
           echo "$install_dir" >> "$GITHUB_PATH"
       - name: Configure backend identity
         uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
@@ -329,8 +329,9 @@ jobs:
         run: python3 infra/gcp/scripts/terraform_normal_ops.py oidc
       - name: Setup Terraform
         run: |
+          terraform_version="$(cat infra/gcp/.terraform-version)"
           install_dir="$(mktemp -d "$RUNNER_TEMP/terraform-bin.XXXXXX")"
-          python3 .github/scripts/terraform_install.py "$TERRAFORM_VERSION" "$install_dir"
+          python3 .github/scripts/terraform_install.py "$terraform_version" "$install_dir"
           echo "$install_dir" >> "$GITHUB_PATH"
       - name: Configure backend identity
         uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0

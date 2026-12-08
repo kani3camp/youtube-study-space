@@ -153,8 +153,9 @@ jobs:
         run: python3 infra/mypage-platform/scripts/foundation_ops.py oidc
       - name: Setup Terraform
         run: |
+          terraform_version="$(cat infra/mypage-platform/.terraform-version)"
           install_dir="$(mktemp -d "$RUNNER_TEMP/terraform-bin.XXXXXX")"
-          python3 .github/scripts/terraform_install.py "$(cat infra/mypage-platform/.terraform-version)" "$install_dir"
+          python3 .github/scripts/terraform_install.py "$terraform_version" "$install_dir"
           echo "$install_dir" >> "$GITHUB_PATH"
       - uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
         with:
@@ -266,8 +267,9 @@ jobs:
         run: python3 infra/mypage-platform/scripts/foundation_ops.py oidc
       - name: Setup Terraform
         run: |
+          terraform_version="$(cat infra/mypage-platform/.terraform-version)"
           install_dir="$(mktemp -d "$RUNNER_TEMP/terraform-bin.XXXXXX")"
-          python3 .github/scripts/terraform_install.py "$(cat infra/mypage-platform/.terraform-version)" "$install_dir"
+          python3 .github/scripts/terraform_install.py "$terraform_version" "$install_dir"
           echo "$install_dir" >> "$GITHUB_PATH"
       - uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
         with:
