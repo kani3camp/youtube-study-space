@@ -1,12 +1,12 @@
 import { css } from '@emotion/react'
 import {
+	basicCell,
+	basicInnerCell,
 	InnerMargin,
+	iconBase,
 	OuterMargin,
 	TimerHeight,
 	TimerWidth,
-	basicCell,
-	basicInnerCell,
-	iconBase,
 } from './common.styles'
 
 const stateFontSize = 40
