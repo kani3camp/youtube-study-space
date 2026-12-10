@@ -3,11 +3,15 @@ import { fontFamily } from '../lib/common'
 import { Constants } from '../lib/constants'
 
 export const shape = css`
-    height: ${Constants.messageBarHeight}px;
-    width: calc(${Constants.screenWidth}px - ${Constants.sideBarWidth}px - ${Constants.tickerWidth}px);
-    position: absolute;
-    bottom: 0;
-    left: 0;
+	height: ${Constants.messageBarHeight}px;
+	width: calc(
+		${Constants.screenWidth}px -
+		${Constants.sideBarWidth}px -
+		${Constants.tickerWidth}px
+	);
+	position: absolute;
+	bottom: 0;
+	left: 0;
 `
 
 export const message = css`
@@ -34,15 +38,15 @@ export const pageIndex = css`
 `
 
 export const memberOnly = css`
-    font-family: ${fontFamily};
-    width: 2.5rem;
-    margin-left: 1rem;
-    padding: 0.1rem;
-    display: inline-block;
-    font-size: 0.6rem;
-    color: white;
-    background-color: #2ba640;
-    border-radius: 0.3rem;
+	font-family: ${fontFamily};
+	width: 2.5rem;
+	margin-left: 1rem;
+	padding: 0.1rem;
+	display: inline-block;
+	font-size: 0.6rem;
+	color: white;
+	background-color: #2ba640;
+	border-radius: 0.3rem;
 `
 
 export const numStudyingPeople = css`
