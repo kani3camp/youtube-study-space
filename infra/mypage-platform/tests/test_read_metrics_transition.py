@@ -284,6 +284,42 @@ class MetricsTransitionTest(unittest.TestCase):
             with self.subTest(mutation=mutation), self.assertRaises(c.ContractError):
                 m.validate_readback(state, plan)
 
+    def test_readback_tolerates_job_executions_but_not_job_changes(self):
+        jobs = (r.MAINTENANCE_JOB, *r.METADATA_JOB.values())
+
+        def job_state(state, address):
+            return next(x["values"] for x in state["values"]["root_module"]["child_modules"][0]["resources"]
+                        if x["address"] == address)
+
+        for address in jobs:
+            plan = fixture()
+            state = applied_state(plan)
+            # A scheduled execution between the saved Plan and the readback changes only outputs.
+            job_state(state, address).update(
+                execution_count=12, latest_created_execution=[{"name": "executions/scheduled"}],
+                terminal_condition=[{"state": "CONDITION_SUCCEEDED"}], conditions=[], reconciling=False,
+                etag="after-execution")
+            with self.subTest(address=address, change="execution"):
+                m.validate_readback(state, plan)
+            for name, mutate in (
+                ("image", lambda job: job["template"][0]["template"][0]["containers"][0].update(
+                    image=r.OPERATOR_REPOSITORY + "@sha256:" + "e" * 64)),
+                ("timeout", lambda job: job["template"][0]["template"][0].update(timeout="3600s")),
+                ("generation", lambda job: job.update(generation="99")),
+                ("labels", lambda job: job.update(labels={"foreign": "change"})),
+            ):
+                changed = deepcopy(state)
+                mutate(job_state(changed, address))
+                with self.subTest(address=address, change=name), \
+                     self.assertRaisesRegex(c.ContractError, "^metrics-readback-other-resource$"):
+                    m.validate_readback(changed, plan)
+        # Resources other than Jobs are still compared exactly.
+        plan = fixture()
+        state = applied_state(plan)
+        job_state(state, r.METADATA_SCHEDULE["run"]).update(state="PAUSED")
+        with self.assertRaisesRegex(c.ContractError, "^metrics-readback-other-resource$"):
+            m.validate_readback(state, plan)
+
     def test_rollback_binds_newly_observed_revision_not_the_old_plan(self):
         plan = fixture(False)
         value(plan)["read_metrics_from_revision"] = "mypage-api-enabled"

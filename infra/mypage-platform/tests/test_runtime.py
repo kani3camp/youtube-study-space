@@ -19,6 +19,31 @@ import image_ops
 import runtime_contract as r
 
 
+DAY = 24 * 60
+# EvaluateMetadataCleanupHealth warns once the last successful scan started this long ago.
+HEARTBEAT_MINUTES = 23 * 60
+
+
+def daily_minutes(schedule):
+    """Minutes after 00:00 UTC of a fixed daily "M H1,H2,... * * *" schedule."""
+    minute, hours, *rest = schedule.split()
+    assert rest == ["*", "*", "*"] and minute.isdigit()
+    return sorted(int(hour) * 60 + int(minute) for hour in hours.split(","))
+
+
+def missed_run_gaps(run, health):
+    """Missed run launches whose stale heartbeat no health check observes before the next run."""
+    runs = [day * DAY + m for day in range(4) for m in daily_minutes(run)]
+    checks = [day * DAY + m for day in range(4) for m in daily_minutes(health)]
+    gaps = []
+    for index in range(1, len(runs) - 1):
+        last_success, missed, next_run = runs[index - 1], runs[index], runs[index + 1]
+        stale = last_success + HEARTBEAT_MINUTES
+        if not any(stale <= check < next_run for check in checks):
+            gaps.append(missed % DAY)
+    return gaps
+
+
 METADATA_RETRY = {"retry_count": 0, "max_retry_duration": "0s", "min_backoff_duration": "5s",
                   "max_backoff_duration": "3600s", "max_doublings": 5}
 
@@ -64,8 +89,9 @@ def fixture(public=False, *, missing_maintenance=False, missing_metadata=False):
         if item["address"] in r.METADATA_SCHEDULE.values():
             # backoffの各値はproviderの計算値。作成時はunknown、既存ならAPIの既定値になる。
             if item["change"]["actions"] == ["create"]:
-                item["change"]["after"]["retry_config"] = [{"retry_count": 0}]
-                item["change"]["after_unknown"] = {"retry_config": [{key: True for key in METADATA_RETRY if key != "retry_count"}],
+                item["change"]["after"]["retry_config"] = [{"retry_count": 0, "max_retry_duration": "0s"}]
+                item["change"]["after_unknown"] = {"retry_config": [{key: True for key in METADATA_RETRY
+                                                                     if key not in {"retry_count", "max_retry_duration"}}],
                                                    "state": True}
             else:
                 item["change"]["after"].update(retry_config=[dict(METADATA_RETRY)], state="ENABLED")
@@ -802,7 +828,9 @@ class RuntimeTest(unittest.TestCase):
             (schedule, lambda a: a.update(schedule="17 3 * * *")),
             (schedule, lambda a: a.update(attempt_deadline="1800s")),
             (schedule, lambda a: a.update(region="us-central1")),
-            (schedule, lambda a: a.update(retry_config=[{"retry_count": 3}])),
+            (schedule, lambda a: a.update(retry_config=[{"retry_count": 3, "max_retry_duration": "0s"}])),
+            (schedule, lambda a: a.update(retry_config=[{"retry_count": 0, "max_retry_duration": "3600s"}])),
+            (schedule, lambda a: a.update(retry_config=[{"retry_count": 0}])),
             (schedule, lambda a: target(a).update(uri=target(a)["uri"].replace("mypage-metadata-cleanup", "mypage-maintenance-operator"))),
             (schedule, lambda a: target(a).update(body="eyJvdmVycmlkZXMiOnt9fQ==")),
             (schedule, lambda a: target(a).update(oauth_token=[], oidc_token=[{"service_account_email": r.METADATA_SCHEDULER_EMAIL, "audience": ""}])),
@@ -814,11 +842,12 @@ class RuntimeTest(unittest.TestCase):
             mutate(self.metadata_item(rejected, address)["change"]["after"])
             with self.subTest(address=address, mutate=mutate), self.assertRaises(c.ContractError):
                 r.validate_plan(rejected)
-        # 作成時は、Schedulerのretry_countだけが既知で0ならよい（backoffはproviderの計算値）。
-        unknown = fixture(public=True, missing_metadata=True)
-        self.metadata_item(unknown, schedule)["change"]["after_unknown"]["retry_config"][0]["retry_count"] = True
-        with self.assertRaisesRegex(c.ContractError, "^metadata-schedule-retry$"):
-            r.validate_plan(unknown)
+        # 作成時は、Schedulerのretry_countとmax_retry_durationが既知の0であればよい（backoffはproviderの計算値）。
+        for key in ("retry_count", "max_retry_duration"):
+            unknown = fixture(public=True, missing_metadata=True)
+            self.metadata_item(unknown, schedule)["change"]["after_unknown"]["retry_config"][0][key] = True
+            with self.subTest(unknown=key), self.assertRaisesRegex(c.ContractError, "^metadata-schedule-retry$"):
+                r.validate_plan(unknown)
 
     def test_metadata_jobs_and_schedules_match_the_command_contract(self):
         contract = r.metadata_cleanup_resource_contract(r.settings(fixture()["variables"]["runtime_settings"]["value"]))
@@ -836,9 +865,8 @@ class RuntimeTest(unittest.TestCase):
         self.assertGreater(int(r.METADATA_JOBS["run"]["timeout"].removesuffix("s")), 11 * 60)
         self.assertGreater(int(r.METADATA_JOBS["health"]["timeout"].removesuffix("s")), 30)
         # runは12時間ごと（成功した走査の開始間隔を23時間未満に保つ）、healthは6時間ごと。
-        hours = lambda mode: [int(x) for x in r.METADATA_JOBS[mode]["schedule"].split()[1].split(",")]
-        self.assertEqual(hours("run"), [3, 15])
-        self.assertEqual(hours("health"), [5, 11, 17, 23])
+        self.assertEqual(daily_minutes(r.METADATA_JOBS["run"]["schedule"]), [3 * 60 + 17, 15 * 60 + 17])
+        self.assertEqual(len(daily_minutes(r.METADATA_JOBS["health"]["schedule"])), 4)
         module = (ROOT / "infra/mypage-platform/modules/runtime/main.tf").read_text()
         for mode, spec in r.METADATA_JOBS.items():
             for text in ('name     = "' + spec["name"] + '"', 'timeout  = "' + spec["timeout"] + '"',
@@ -848,6 +876,21 @@ class RuntimeTest(unittest.TestCase):
         command = (ROOT / "system/cmd/mypage-metadata-cleanup/main.go").read_text()
         self.assertIn('modeRun    = "run"', command)
         self.assertIn('modeHealth = "health"', command)
+
+    def test_health_detects_any_single_missed_run_before_the_next_run(self):
+        source = (ROOT / "system/core/mypage/metadata_cleanup.go").read_text()
+        self.assertIn("MetadataCleanupHeartbeat = 23 * time.Hour", source)
+        run, health = r.METADATA_JOBS["run"]["schedule"], r.METADATA_JOBS["health"]["schedule"]
+        self.assertEqual(missed_run_gaps(run, health), [])
+        # A schedule that checks only between runs misses the gap: the next run's
+        # success refreshes the heartbeat before any check sees it as stale.
+        self.assertNotEqual(missed_run_gaps(run, "47 5,11,17,23 * * *"), [])
+        # Health never starts while a run may still be executing (its 12-minute limit).
+        limit = int(r.METADATA_JOBS["run"]["timeout"].removesuffix("s")) // 60
+        for check in daily_minutes(health):
+            for start in daily_minutes(run):
+                with self.subTest(check=check, run=start):
+                    self.assertFalse(0 <= (check - start) % DAY < limit)
 
     def test_metadata_job_image_is_operator_owned_after_creation(self):
         plan = fixture(public=True)

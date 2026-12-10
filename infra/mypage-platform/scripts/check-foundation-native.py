@@ -58,7 +58,9 @@ for rendered, (value, public) in zip(plans, ((None, False), (settings, False), (
             target = schedule["http_target"][0]
             need(target["uri"] == "https://run.googleapis.com/v2/projects/" + job["project"] + "/locations/" +
                  job["location"] + "/jobs/" + job["name"] + ":run" and target["http_method"] == "POST")
-            need(schedule["region"] == job["location"] and schedule["retry_config"][0]["retry_count"] == 0)
+            retry = schedule["retry_config"][0]
+            need(schedule["region"] == job["location"] and retry["retry_count"] == 0 and
+                 retry["max_retry_duration"] == "0s")
             need(binding["name"] == job["name"] and
                  binding["role"] == "projects/" + invoker_role["project"] + "/roles/" + invoker_role["role_id"] and
                  binding["member"] == "serviceAccount:" + target["oauth_token"][0]["service_account_email"])

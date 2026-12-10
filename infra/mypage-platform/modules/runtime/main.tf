@@ -76,8 +76,9 @@ locals {
   # 公開メタデータ削除（run）と独立監視（health）の2つのJob。どちらもOperator imageの
   # /app/mypage-metadata-cleanup を同じ専用SAで起動し、引数・timeout・起動時刻だけが違う。
   # runのtimeoutはコマンド自身の上限（削除予算10分 + 後処理1分）より長くする。
-  # 時刻はUTC。runは12時間ごと（成功した走査の開始間隔を23時間未満に保つ）、healthは
-  # 6時間ごとで、runの実行中（最大12分）と重ならないようずらす。
+  # 時刻はUTC。runは12時間ごと（成功した走査の開始間隔を23時間未満に保つ）。healthは
+  # 6時間ごとで、runを1回だけ逃したときに「最後の成功の開始 + 23時間」から次のrunまでの
+  # 30分の間に必ず1回入る位置（各runの30分前）に置く。runの実行中（最大12分）とは重ならない。
   metadata_jobs = {
     run = {
       name     = "mypage-metadata-cleanup"
@@ -89,7 +90,7 @@ locals {
       name     = "mypage-metadata-health"
       args     = ["-mode=health"]
       timeout  = "60s"
-      schedule = "47 5,11,17,23 * * *"
+      schedule = "47 2,8,14,20 * * *"
     }
   }
   backend_deployer_email = "mypage-backend-deploy@${var.project_id}.iam.gserviceaccount.com"
@@ -883,8 +884,10 @@ resource "google_cloud_scheduler_job" "metadata_cleanup" {
   attempt_deadline = "30s"
   deletion_policy  = "PREVENT"
 
+  # retry_countが0でも、max_retry_durationが正なら失敗した起動は再試行される。両方を0にする。
   retry_config {
-    retry_count = 0
+    retry_count        = 0
+    max_retry_duration = "0s"
   }
 
   http_target {
@@ -918,8 +921,10 @@ resource "google_cloud_scheduler_job" "metadata_health" {
   attempt_deadline = "30s"
   deletion_policy  = "PREVENT"
 
+  # retry_countが0でも、max_retry_durationが正なら失敗した起動は再試行される。両方を0にする。
   retry_config {
-    retry_count = 0
+    retry_count        = 0
+    max_retry_duration = "0s"
   }
 
   http_target {

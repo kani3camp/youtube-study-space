@@ -53,7 +53,7 @@
 | Cloud Run Job `mypage-metadata-cleanup` | `/app/mypage-metadata-cleanup -mode=run`、timeout 720 秒、`max_retries=0` |
 | Cloud Run Job `mypage-metadata-health` | `/app/mypage-metadata-cleanup -mode=health`、timeout 60 秒、`max_retries=0` |
 | 起動用 SA `mypage-metadata-scheduler` とカスタムロール `mypageMetadataCleanupInvoker` | `run.jobs.run` だけを 2 つの Job それぞれに付与します（引数を上書きする `runWithOverrides` は付与しません） |
-| Cloud Scheduler `mypage-metadata-cleanup` / `mypage-metadata-health` | Cloud Run Admin API v2 の `jobs/<Job>:run` を起動用 SA の OAuth アクセストークンで呼びます（本文は `{}`）。`retry_count=0`、`attempt_deadline=30s`、時刻は UTC で、削除は毎日 03:17・15:17、監視は 05:47・11:47・17:47・23:47（削除の実行中と重ならないようずらしています）。region は各環境の Cloud Run と同じ（DEV `asia-southeast2`、本番 `asia-northeast2`。どちらも Cloud Scheduler の対応 region です） |
+| Cloud Scheduler `mypage-metadata-cleanup` / `mypage-metadata-health` | Cloud Run Admin API v2 の `jobs/<Job>:run` を起動用 SA の OAuth アクセストークンで呼びます（本文は `{}`）。`retry_count=0`、`attempt_deadline=30s`、時刻は UTC で、削除は毎日 03:17・15:17、監視は 02:47・08:47・14:47・20:47 です。監視は各削除の 30 分前に置き、削除を 1 回だけ逃した場合も、最後に成功した走査の開始から 23 時間が過ぎた後、次の削除より前に必ず 1 回実行されるようにしています（削除の実行中とは重なりません）。region は各環境の Cloud Run と同じ（DEV `asia-southeast2`、本番 `asia-northeast2`。どちらも Cloud Scheduler の対応 region です） |
 | Operator deployer の権限 | 2 つの Job への `mypageMaintenanceImageRelease`（`run.jobs.get` / `run.jobs.update`）と、実行 SA への `roles/iam.serviceAccountUser` |
 
 - Job のイメージ: Terraform は作成時だけ `runtime_settings.image_digest`（API の bootstrap image）を使い、以降は `lifecycle.ignore_changes` で変更しません。API image にはこのコマンドが無いため、作成直後の Job は起動に失敗します。`Deploy Maintenance Operator` が maintenance Job と同じ Operator digest へ 3 つの Job をそろえて初めて実行できます（[Maintenance Operator の配備](backend-ci.md#maintenance-operatorの配備)）。

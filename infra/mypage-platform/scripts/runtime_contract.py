@@ -54,7 +54,7 @@ METADATA_JOBS = {
             "timeout": "720s", "schedule": "17 3,15 * * *",
             "description": "Runs MyPage public metadata cleanup every 12 hours."},
     "health": {"resource": "metadata_health", "name": "mypage-metadata-health", "args": ["-mode=health"],
-               "timeout": "60s", "schedule": "47 5,11,17,23 * * *",
+               "timeout": "60s", "schedule": "47 2,8,14,20 * * *",
                "description": "Checks MyPage public metadata cleanup health every 6 hours."},
 }
 METADATA_SA = c.MODULE + ".google_service_account.metadata_cleanup[0]"
@@ -413,9 +413,12 @@ def validate_metadata_resource(address, after, unknown, value, actions):
         validate_metadata_job(mode, after, value, actions)
     elif address in METADATA_SCHEDULE.values():
         retry = one(after.get("retry_config"), "metadata-schedule-retry")
-        # 失敗した起動は再試行しない（Job側もmax_retries=0）。backoffの各値はproviderの計算値。
-        c.need(retry.get("retry_count") == 0 and
-               not c.has_unknown((one(unknown.get("retry_config") or [{}], "metadata-schedule-retry")).get("retry_count")),
+        retry_unknown = one(unknown.get("retry_config") or [{}], "metadata-schedule-retry")
+        # 失敗した起動は再試行しない（Job側もmax_retries=0）。retry_countが0でも
+        # max_retry_durationが正なら再試行されるため、両方を既知の0に固定する。
+        # backoffの各値（min/max_backoff_duration・max_doublings）は再試行しない限り使われない。
+        c.need(retry.get("retry_count") == 0 and retry.get("max_retry_duration") == "0s" and
+               not c.has_unknown({key: retry_unknown.get(key) for key in ("retry_count", "max_retry_duration")}),
                "metadata-schedule-retry")
     else:
         c.need(False, "metadata-resource-address")

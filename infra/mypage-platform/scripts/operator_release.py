@@ -12,6 +12,7 @@ import json
 import os
 from pathlib import Path
 import re
+import subprocess
 import sys
 import time
 
@@ -57,8 +58,19 @@ JOB_PATCH_URLS = {name: url + '?allowMissing=false' for name, url in JOB_URLS.it
 JOB_NAME = JOB_NAMES['mypage-maintenance-operator']
 JOB_URL = JOB_URLS['mypage-maintenance-operator']
 JOB_PATCH_URL = JOB_PATCH_URLS['mypage-maintenance-operator']
-# Job更新の待機は、配備用トークンの有効期間（600秒）に収める。
+# Jobへの書き込みと読み戻しは、配備用トークンの有効期間（600秒）に収める。
 DEPLOY_BUDGET_SECONDS = 480
+# 各PATCHの前に、その送信と読み戻しに使える残り時間がこれ以上あることを要求する。
+MIN_WRITE_SECONDS = 60
+REQUEST_TIMEOUT_SECONDS = 30
+# メタデータ削除・監視のJobはOperator imageの /app/mypage-metadata-cleanup を起動する。
+# image_source_shaのソースがこのコマンドをビルドして同梱することを、書き込みの前に確かめる。
+METADATA_COMMAND_SOURCE = 'system/cmd/mypage-metadata-cleanup/main.go'
+OPERATOR_DOCKERFILE = 'system/Dockerfile.mypage-maintenance-operator'
+METADATA_BUILD_LINES = (
+    '-o /out/mypage-metadata-cleanup ./cmd/mypage-metadata-cleanup',
+    'COPY --from=build /out/mypage-metadata-cleanup /app/mypage-metadata-cleanup',
+)
 JOB_OPERATION = re.compile(r'projects/' + re.escape(c.PROJECT) + r'/locations/' + re.escape(c.REGION) +
                            r'/operations/[A-Za-z0-9_-]+')
 JOB_OUTPUTS = frozenset({
@@ -167,12 +179,13 @@ def job_configuration(job):
     return live.compact(job_mutable_configuration(job))
 
 
-def job_request(token, body=None, *, url=JOB_URL, missing_ok=False):
+def job_request(token, body=None, *, url=JOB_URL, missing_ok=False, timeout=REQUEST_TIMEOUT_SECONDS):
     import urllib.error
     import urllib.request
     # Operator SA has only Job-level permissions; project-wide operations are never read.
     c.need(url in JOB_URLS.values() or url in JOB_PATCH_URLS.values(), 'operator-job-url')
     c.need(type(token) is str and bool(token), 'operator-job-credential')
+    c.need(type(timeout) in (int, float) and 0 < timeout <= REQUEST_TIMEOUT_SECONDS, 'operator-job-timeout')
     c.need((body is None and url in JOB_URLS.values()) or (body is not None and url in JOB_PATCH_URLS.values()),
            'operator-job-url')
     request = urllib.request.Request(
@@ -182,7 +195,7 @@ def job_request(token, body=None, *, url=JOB_URL, missing_ok=False):
         headers={'Authorization': 'Bearer ' + token,
                  'Content-Type': 'application/json; charset=utf-8'})
     try:
-        with urllib.request.build_opener(live.NoRedirect()).open(request, timeout=30) as response:
+        with urllib.request.build_opener(live.NoRedirect()).open(request, timeout=timeout) as response:
             data = response.read(1024 * 1024 + 1)
     except urllib.error.HTTPError as error:
         if missing_ok and body is None and error.code == 404:
@@ -278,8 +291,18 @@ def same_job_configuration(current, expected):
             job_configuration(current) == job_configuration(expected))
 
 
-def start_job_update(token, before, value):
-    operation = job_request(token, job_payload(before, value), url=JOB_PATCH_URLS[job_short_name(before)])
+def remaining(deadline, check):
+    """Seconds left before the shared deadline, bounded by one request's timeout."""
+    left = deadline - time.monotonic()
+    c.need(left > 0, check)
+    return min(REQUEST_TIMEOUT_SECONDS, left)
+
+
+def start_job_update(token, before, value, deadline):
+    # A PATCH is sent only while there is time left to confirm it by readback.
+    c.need(deadline - time.monotonic() >= MIN_WRITE_SECONDS, 'operator-deploy-budget')
+    operation = job_request(token, job_payload(before, value), url=JOB_PATCH_URLS[job_short_name(before)],
+                            timeout=remaining(deadline, 'operator-deploy-budget'))
     name = operation.get('name')
     c.need(type(name) is str and JOB_OPERATION.fullmatch(name), 'operator-job-operation')
     c.need(not operation.get('error'), 'operator-job-operation')
@@ -295,7 +318,7 @@ def wait_job_update(token, operation, before, value, deadline=None):
     url = JOB_URLS[job_short_name(before)]
     c.need(not operation.get('error'), 'operator-job-operation')
     while True:
-        after = job_request(token, url=url)
+        after = job_request(token, url=url, timeout=remaining(deadline, 'operator-job-ready-timeout'))
         generation_advanced = (type(after.get('generation')) is str and after['generation'].isdigit() and
                                int(after['generation']) > int(before['generation']))
         if generation_advanced and not after.get('reconciling', False):
@@ -303,6 +326,28 @@ def wait_job_update(token, operation, before, value, deadline=None):
             return after
         c.need(time.monotonic() < deadline, 'operator-job-ready-timeout')
         time.sleep(2)
+
+
+def git_source(args):
+    result = subprocess.run(['git', *args], cwd=hosting.ROOT, stdout=subprocess.PIPE,
+                            stderr=subprocess.DEVNULL, timeout=60)
+    return result.returncode, result.stdout
+
+
+def verify_metadata_command(value):
+    """Reject an Operator image whose source does not build the metadata cleanup command.
+
+    The image tag is the source SHA, so the source tree at that SHA is the build
+    evidence: the command package exists and the operator Dockerfile builds and
+    copies /app/mypage-metadata-cleanup. Readback alone cannot detect a missing binary.
+    """
+    source = value['image_source_sha']
+    c.need(re.fullmatch(r'[a-f0-9]{40}', source), 'operator-release-source')
+    code, _ = git_source(['cat-file', '-e', source + ':' + METADATA_COMMAND_SOURCE])
+    c.need(code == 0, 'operator-image-without-metadata-cleanup')
+    code, dockerfile = git_source(['show', source + ':' + OPERATOR_DOCKERFILE])
+    text = dockerfile.decode('utf-8', 'replace') if code == 0 else ''
+    c.need(all(line in text for line in METADATA_BUILD_LINES), 'operator-image-without-metadata-cleanup')
 
 
 def deploy(env):
@@ -313,6 +358,7 @@ def deploy(env):
     value = declaration(env, token)
     # Rollback may only select an immutable tag built from an ancestor commit.
     backend.verify_source(env, value)
+    verify_metadata_command(value)
     registry(token, value)
     deadline = time.monotonic() + DEPLOY_BUDGET_SECONDS
     # Every Job must exist with its exact Terraform-owned configuration before any write.
@@ -337,8 +383,10 @@ def deploy(env):
         name = entry['name']
         if entry['status'] == 'unchanged':
             continue
-        c.need(same_job_configuration(job_request(token, url=JOB_URLS[name]), before[name]), 'operator-job-moved')
-        operation = start_job_update(token, before[name], value)
+        c.need(deadline - time.monotonic() >= MIN_WRITE_SECONDS, 'operator-deploy-budget')
+        current_job = job_request(token, url=JOB_URLS[name], timeout=remaining(deadline, 'operator-deploy-budget'))
+        c.need(same_job_configuration(current_job, before[name]), 'operator-job-moved')
+        operation = start_job_update(token, before[name], value, deadline)
         entry['status'] = 'accepted'
         save()
         after[name] = wait_job_update(token, operation, before[name], value, deadline)

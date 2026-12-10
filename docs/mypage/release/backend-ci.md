@@ -135,11 +135,11 @@ Operator イメージを使う 3 つの Cloud Run Job（maintenance の `mypage-
 2. [operator_release.py](../../../infra/mypage-platform/scripts/operator_release.py) が、固定 actor・対象環境の ref・caller・初回実行・SHA 一致を認証前に検査したうえで、Environment `mypage-<dev|prod>-operator` と `mypage-operator-deploy` SA/WIF で短命トークンを取得します。
    - `tag → digest` を再確認し、3 つの Job すべての identity・設定（実行 SA・timeout・command・引数・環境変数）・現イメージを読み取ります。1 つでも存在しない（`operator-job-missing`）か設定が契約と違う場合は、どの Job にも書き込まずに停止します。
    - イメージが配備対象と異なる Job だけを、上の順に 1 つずつ、コンテナイメージだけの etag 付き PATCH で更新します。既に配備対象のイメージを使う Job は書き込まずに `unchanged` と記録するため、途中で止まった Run の後に新しい Run を起動すれば残りの Job だけが更新されます。
-   - 各 Job について generation の更新（前進）と、イメージ以外の設定が不変であることを読み戻して確認し、初めて成功とします（`labels` / `annotations` は GET から保持し、`executionCount` などの出力専用状態は競合判定に使いません）。Job の更新待ちは配備全体で 480 秒までです（トークンの有効期間 600 秒に収めるため）。
+   - 各 Job について generation の更新（前進）と、イメージ以外の設定が不変であることを読み戻して確認し、初めて成功とします（`labels` / `annotations` は GET から保持し、`executionCount` などの出力専用状態は競合判定に使いません）。Job の書き込みと読み戻しは配備全体で 480 秒までです（トークンの有効期間 600 秒に収めるため）。各 PATCH の前に残りが 60 秒未満なら `operator-deploy-budget` で停止し、各リクエストの待ち時間も残りの時間に収めます。
 3. **Job の実行は行いません**（maintenance の実行はメンテナンス状態を、メタデータ削除の実行は Firestore を変更するため）。API Service・Hosting・Terraform・State・IAM・Cloud Scheduler にも触れません。
 4. 成否にかかわらず `mypage-operator-release-record`（schema 2、Job ごとの旧イメージ・旧 generation・状態を含む）を 14 日間保存し、資格情報を持たない受領ジョブが `operator_release.py receipt` で 3 つの Job がすべて `confirmed` か `unchanged` であることを再検査して `mypage-operator-verified-record` を残します（自動再試行・自動ロールバックなし）。
 
-- ロールバック: `mode=deploy-existing` で既知の良好な `mypage-maintenance-operator@sha256:...` とその `image_source_sha` を指定し、タグ/digest 一致と祖先コミット確認のうえ 3 つの Job だけを更新します（メタデータ削除コマンドを含まない古い digest へ戻すと、メタデータ削除・監視の Job は起動に失敗します）。
+- ロールバック: `mode=deploy-existing` で既知の良好な `mypage-maintenance-operator@sha256:...` とその `image_source_sha` を指定し、タグ/digest 一致と祖先コミット確認のうえ 3 つの Job だけを更新します。`image_source_sha` のソースに `system/cmd/mypage-metadata-cleanup` が無い場合や、operator の Dockerfile が `/app/mypage-metadata-cleanup` をビルド・同梱しない場合は、メタデータ削除・監視の Job が起動できないイメージなので、どの Job にも書き込む前に `operator-image-without-metadata-cleanup` で停止します（コマンド追加前の digest へは戻せません）。
 - 現在値における旧パッケージの許容: Terraform は 3 つの Job を runtime settings の API イメージ（`runtime_settings.image_digest`）で初回作成するため、最初の Operator 配備までの現在値として `mypage/mypage-api` パッケージも受け入れます（配備先は専用パッケージのみ。API イメージには Operator とメタデータ削除のバイナリが無いため、Operator 配備まで Job は実行できません）。
 
 ### DEV の初回有効化（リポジトリ外のオーナー作業）
