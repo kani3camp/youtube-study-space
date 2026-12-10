@@ -45,48 +45,50 @@ describe('public policy rendering', () => {
 			'/privacy_policy?next=https://example.invalid&code=synthetic#synthetic',
 			true,
 		],
-	] as const)('replaces the published OAuth policy URL %s with the public privacy route (maintenance=%s)', async (entry, maintenance) => {
-		const request = vi.fn<typeof fetch>()
-		const runtime = new BrowserRuntime(
-			null,
-			{ privacy: 'synthetic-v1', terms: 'synthetic-v1' },
-			request,
-			'LOGIN_UNAVAILABLE',
-		)
-		if (maintenance) runtime.maintenance.markActive()
-		const history = createMemoryHistory({ initialEntries: ['/', entry] })
-		const router = createApp(runtime, history)
-		router.update({ isServer: false, origin: 'https://example.invalid' })
-		await router.load()
-		expect(router.state.location.href).toBe('/privacy')
-		expect(history.length).toBe(2)
-		expect(router.state.matches.at(-1)?.routeId).toBe('/privacy')
-		const Policy = router.routesById['/privacy'].options.component
-		if (!Policy) throw new Error('Privacy route missing')
-		expect(markup(<Policy />)).toContain('<h1>プライバシーポリシー</h1>')
-		expect(request).not.toHaveBeenCalled()
-	})
-	it.each([
-		'/privacy',
-		'/terms',
-		'/contact',
-	])('keeps the canonical public policy route available without login: %s', async (entry) => {
-		const request = vi.fn<typeof fetch>()
-		const runtime = new BrowserRuntime(
-			null,
-			{ privacy: 'synthetic-v1', terms: 'synthetic-v1' },
-			request,
-			'LOGIN_UNAVAILABLE',
-		)
-		const router = createApp(
-			runtime,
-			createMemoryHistory({ initialEntries: [entry] }),
-		)
-		await router.load()
-		expect(router.state.location.href).toBe(entry)
-		expect(router.state.matches.at(-1)?.routeId).toBe(entry)
-		expect(request).not.toHaveBeenCalled()
-	})
+	] as const)(
+		'replaces the published OAuth policy URL %s with the public privacy route (maintenance=%s)',
+		async (entry, maintenance) => {
+			const request = vi.fn<typeof fetch>()
+			const runtime = new BrowserRuntime(
+				null,
+				{ privacy: 'synthetic-v1', terms: 'synthetic-v1' },
+				request,
+				'LOGIN_UNAVAILABLE',
+			)
+			if (maintenance) runtime.maintenance.markActive()
+			const history = createMemoryHistory({ initialEntries: ['/', entry] })
+			const router = createApp(runtime, history)
+			router.update({ isServer: false, origin: 'https://example.invalid' })
+			await router.load()
+			expect(router.state.location.href).toBe('/privacy')
+			expect(history.length).toBe(2)
+			expect(router.state.matches.at(-1)?.routeId).toBe('/privacy')
+			const Policy = router.routesById['/privacy'].options.component
+			if (!Policy) throw new Error('Privacy route missing')
+			expect(markup(<Policy />)).toContain('<h1>プライバシーポリシー</h1>')
+			expect(request).not.toHaveBeenCalled()
+		},
+	)
+	it.each(['/privacy', '/terms', '/contact'])(
+		'keeps the canonical public policy route available without login: %s',
+		async (entry) => {
+			const request = vi.fn<typeof fetch>()
+			const runtime = new BrowserRuntime(
+				null,
+				{ privacy: 'synthetic-v1', terms: 'synthetic-v1' },
+				request,
+				'LOGIN_UNAVAILABLE',
+			)
+			const router = createApp(
+				runtime,
+				createMemoryHistory({ initialEntries: [entry] }),
+			)
+			await router.load()
+			expect(router.state.location.href).toBe(entry)
+			expect(router.state.matches.at(-1)?.routeId).toBe(entry)
+			expect(request).not.toHaveBeenCalled()
+		},
+	)
 	it('renders the complete policy documents and their links in static HTML', () => {
 		vi.stubEnv('VITE_FIREBASE_PROJECT_ID', 'test-youtube-study-space')
 		const [privacy, terms] = renderStaticPolicies()
@@ -126,9 +128,7 @@ describe('public policy rendering', () => {
 		)
 		await router.load()
 		expect(router.state.location.href).toBe('/unknown-policy')
-		expect(router.state.matches.some((match) => match.globalNotFound)).toBe(
-			true,
-		)
+		expect(router.state.matches.some((match) => match._notFound)).toBe(true)
 	})
 	it('shows public policy text without release notes or unconfigured values', () => {
 		const privacy = markup(<PrivacyPolicy config={unset} />)
@@ -247,24 +247,27 @@ describe('public policy rendering', () => {
 			'youtube-study-space',
 			'1FAIpQLSfTvdRD8r3QPOBMNjNwixzaITe5ca-BPst--ZOoK1aFZXAy2Q',
 		],
-	])('selects the public request form for %s without login', (project, form) => {
-		vi.stubEnv('VITE_FIREBASE_PROJECT_ID', project)
-		vi.stubEnv(
-			'VITE_PUBLIC_CONTACT_URL',
-			'https://contact.example.invalid/other',
-		)
-		const html = markup(
-			<>
-				<PrivacyPolicy />
-				<TermsOfUse />
-			</>,
-		)
-		expect(
-			html.split(`href="https://docs.google.com/forms/d/e/${form}/viewform"`),
-		).toHaveLength(2)
-		expect(html).toContain('>お問い合わせフォーム')
-		expect(html).not.toContain('contact.example.invalid/other')
-	})
+	])(
+		'selects the public request form for %s without login',
+		(project, form) => {
+			vi.stubEnv('VITE_FIREBASE_PROJECT_ID', project)
+			vi.stubEnv(
+				'VITE_PUBLIC_CONTACT_URL',
+				'https://contact.example.invalid/other',
+			)
+			const html = markup(
+				<>
+					<PrivacyPolicy />
+					<TermsOfUse />
+				</>,
+			)
+			expect(
+				html.split(`href="https://docs.google.com/forms/d/e/${form}/viewform"`),
+			).toHaveLength(2)
+			expect(html).toContain('>お問い合わせフォーム')
+			expect(html).not.toContain('contact.example.invalid/other')
+		},
+	)
 	it('keeps explicit Analytics opt-in separate from necessary Firebase communication', () => {
 		const html = markup(<PrivacyPolicy config={unset} />)
 		expect(html).toContain('アクセス解析は初期設定で無効です。')

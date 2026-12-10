@@ -7,28 +7,30 @@ import {
 } from '../lib/constants'
 
 export const shape = css`
-    height: ${Constants.timerHeight}px;
-    width: ${Constants.sideBarWidth}px;
-    position: absolute;
-    top: ${Constants.clockHeight + Constants.usageHeight + Constants.menuHeight}px;
-    right: 0;
+	height: ${Constants.timerHeight}px;
+	width: ${Constants.sideBarWidth}px;
+	position: absolute;
+	top: ${Constants.clockHeight +
+	Constants.usageHeight +
+	Constants.menuHeight}px;
+	right: 0;
 `
 
 export const timer = css`
-    height: calc(100% - ${sidebarCardVerticalInsetPx}px);
-    width: calc(100% - ${sidebarCardHorizontalInsetPx}px);
-    border-radius: 0.6rem;
-    font-size: 0.9rem;
-    text-align: center;
-    color: var(--ambient-text-primary);
-    background-color: var(--ambient-panel-bg);
-    border: 1px solid var(--ambient-border);
-    box-sizing: border-box;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    gap: 0.2rem;
+	height: calc(100% - ${sidebarCardVerticalInsetPx}px);
+	width: calc(100% - ${sidebarCardHorizontalInsetPx}px);
+	border-radius: 0.6rem;
+	font-size: 0.9rem;
+	text-align: center;
+	color: var(--ambient-text-primary);
+	background-color: var(--ambient-panel-bg);
+	border: 1px solid var(--ambient-border);
+	box-sizing: border-box;
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	justify-content: center;
+	gap: 0.2rem;
 `
 
 export const progressBarContainer = css`
@@ -87,15 +89,15 @@ export const statePlaceholder = css`
 `
 
 export const remaining = css`
-    font-family: ${fontFamily};
-    font-size: 1.25rem;
-    line-height: 1;
-    font-weight: bold;
-    letter-spacing: 0.03em;
-    font-variant-numeric: tabular-nums;
-    display: inline-flex;
-    align-items: baseline;
-    justify-content: center;
+	font-family: ${fontFamily};
+	font-size: 1.25rem;
+	line-height: 1;
+	font-weight: bold;
+	letter-spacing: 0.03em;
+	font-variant-numeric: tabular-nums;
+	display: inline-flex;
+	align-items: baseline;
+	justify-content: center;
 `
 
 export const remainingMinutes = css`

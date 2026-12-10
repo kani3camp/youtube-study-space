@@ -1,12 +1,12 @@
 import { css } from '@emotion/react'
 import {
+	basicCell,
+	basicInnerCell,
 	ColorBoxHeight,
 	ColorBoxWidth,
 	InnerMargin,
-	OuterMargin,
-	basicCell,
-	basicInnerCell,
 	iconBase,
+	OuterMargin,
 } from './common.styles'
 
 export const currentColor = css`

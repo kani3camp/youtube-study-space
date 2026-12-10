@@ -33,31 +33,34 @@ describe('MyPage observable display', () => {
 		['youtube-study-space', 'UCXuD2XmPTdpVy7zmwbFVZWg'],
 		['other-project', null],
 		[undefined, null],
-	])('uses the selected live link across work states for %s', (projectID, channelID) => {
-		for (const currentState of [
-			'work',
-			'break',
-			'not_seated',
-			'unregistered',
-		] as const) {
-			const s = state()
-			if (!s.data?.current.data) throw new Error('synthetic current missing')
-			s.data.current.data.state = currentState
-			const html = markup(
-				s,
-				youtubeChannelURLsForProject(projectID)?.live ?? null,
-			)
-			if (channelID) {
-				expect(html).toContain(
-					`href="https://www.youtube.com/channel/${channelID}/live" target="_blank" rel="noopener noreferrer"`,
+	])(
+		'uses the selected live link across work states for %s',
+		(projectID, channelID) => {
+			for (const currentState of [
+				'work',
+				'break',
+				'not_seated',
+				'unregistered',
+			] as const) {
+				const s = state()
+				if (!s.data?.current.data) throw new Error('synthetic current missing')
+				s.data.current.data.state = currentState
+				const html = markup(
+					s,
+					youtubeChannelURLsForProject(projectID)?.live ?? null,
 				)
-				expect(html.match(/\/live"/g)).toHaveLength(1)
-			} else {
-				expect(html).not.toContain('YouTubeライブを開く')
-				expect(html).not.toContain('/live')
+				if (channelID) {
+					expect(html).toContain(
+						`href="https://www.youtube.com/channel/${channelID}/live" target="_blank" rel="noopener noreferrer"`,
+					)
+					expect(html.match(/\/live"/g)).toHaveLength(1)
+				} else {
+					expect(html).not.toContain('YouTubeライブを開く')
+					expect(html).not.toContain('/live')
+				}
 			}
-		}
-	})
+		},
+	)
 	it('distinguishes a normal zero from unavailable history in the same chart', () => {
 		const s = state()
 		if (!s.data) throw new Error('synthetic data missing')
@@ -184,22 +187,25 @@ describe('MyPage observable display', () => {
 	it.each([
 		['HISTORY_LIMIT_EXCEEDED', '記録が多いため集計できません。'],
 		['DATA_INCONSISTENT', '記録の整合性を確認できません。'],
-	] as const)('explains %s without inventing zero or a fetch failure', (reason, message) => {
-		const s = state()
-		if (!s.data) throw new Error('synthetic data missing')
-		for (const key of ['today', 'week', 'lifetime'] as const)
-			s.data.summary[key] = { data: null, asOf: null, stale: true, reason }
-		s.data.recent = s.data.recent.map((item) => ({
-			...item,
-			data: null,
-			stale: true,
-			reason,
-		}))
-		const html = markup(s)
-		expect(html).toContain(message)
-		expect(html).not.toContain('情報を取得できませんでした')
-		expect(html).not.toContain('0時間 0分')
-	})
+	] as const)(
+		'explains %s without inventing zero or a fetch failure',
+		(reason, message) => {
+			const s = state()
+			if (!s.data) throw new Error('synthetic data missing')
+			for (const key of ['today', 'week', 'lifetime'] as const)
+				s.data.summary[key] = { data: null, asOf: null, stale: true, reason }
+			s.data.recent = s.data.recent.map((item) => ({
+				...item,
+				data: null,
+				stale: true,
+				reason,
+			}))
+			const html = markup(s)
+			expect(html).toContain(message)
+			expect(html).not.toContain('情報を取得できませんでした')
+			expect(html).not.toContain('0時間 0分')
+		},
+	)
 	it('labels the calendar range and today in JST across the year boundary', () => {
 		const s = state()
 		if (!s.data) throw new Error('synthetic data missing')

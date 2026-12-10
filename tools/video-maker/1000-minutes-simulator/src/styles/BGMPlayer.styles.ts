@@ -2,11 +2,11 @@ import { css } from '@emotion/react'
 import {
 	BGMPlayerHeight,
 	BGMPlayerWidth,
-	InnerMargin,
-	OuterMargin,
 	basicCell,
 	basicInnerCell,
+	InnerMargin,
 	iconBase,
+	OuterMargin,
 } from './common.styles'
 
 export const bgmPlayer = css`

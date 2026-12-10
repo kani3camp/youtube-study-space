@@ -20,10 +20,23 @@ vi.mock('../lib/monitor-auth', () => ({
 	),
 }))
 
+const mounted = vi.fn()
+const unmounted = vi.fn()
+
+const MonitorDataConsumer = () => {
+	useEffect(() => {
+		mounted()
+		return unmounted
+	}, [])
+	return <div>stateful monitor data consumer</div>
+}
+
 describe('MonitorAuthGate', () => {
 	beforeEach(() => {
 		authMocks.observer = undefined
 		authMocks.unsubscribe.mockClear()
+		mounted.mockClear()
+		unmounted.mockClear()
 		vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true }))
 	})
 
@@ -139,15 +152,6 @@ describe('MonitorAuthGate', () => {
 	})
 
 	test('does not remount monitor data consumers for a renewed authorization', () => {
-		const mounted = vi.fn()
-		const unmounted = vi.fn()
-		const MonitorDataConsumer = () => {
-			useEffect(() => {
-				mounted()
-				return unmounted
-			}, [])
-			return <div>stateful monitor data consumer</div>
-		}
 		const user = { uid: 'monitor-user' } as User
 
 		render(
