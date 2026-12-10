@@ -72,21 +72,21 @@ export const themedRoot = css`
 	 * twilightは前半と後半で面と文字の両方を同系色にそろえます。
 	 * 前半は明るい藤色＋濃いプラム、後半は深い青紫＋淡い藤色です。
 	 */
-	&[data-time-theme='twilight'][data-text-tone='dark'] {
+	&[data-time-theme="twilight"][data-text-tone="dark"] {
 		${surfaceVariables(TWILIGHT_TONE_COLORS.dark)}
 		${textVariables(TWILIGHT_TONE_TEXT_COLORS.dark)}
 		${studyAccentVariable(TWILIGHT_TONE_STUDY_ACCENT_COLORS.dark)}
 		${breakAccentVariable(TWILIGHT_TONE_BREAK_ACCENT_COLORS.dark)}
 	}
 
-	&[data-time-theme='twilight'][data-text-tone='light'] {
+	&[data-time-theme="twilight"][data-text-tone="light"] {
 		${surfaceVariables(TWILIGHT_TONE_COLORS.light)}
 		${textVariables(TWILIGHT_TONE_TEXT_COLORS.light)}
 		${studyAccentVariable(TWILIGHT_TONE_STUDY_ACCENT_COLORS.light)}
 		${breakAccentVariable(TWILIGHT_TONE_BREAK_ACCENT_COLORS.light)}
 	}
 
-	&[data-contrast-bridge='true'] {
+	&[data-contrast-bridge="true"] {
 		${surfaceVariables(CONTRAST_BRIDGE_COLORS)}
 		--ambient-background-transition-duration: 15s;
 	}
@@ -95,13 +95,13 @@ export const themedRoot = css`
 	 * 極性反転中だけは安全なほぼ黒・ほぼ白へ寄せます。
 	 * 通常テーマへ戻ると、各時間帯の色付き文字へ即時に切り替わります。
 	 */
-	&[data-contrast-bridge='true'][data-text-tone='dark'] {
+	&[data-contrast-bridge="true"][data-text-tone="dark"] {
 		${textVariables(CONTRAST_BRIDGE_TEXT_COLORS.dark)}
 		--ambient-study-accent: var(--ambient-text-primary);
 		--ambient-break-accent: var(--ambient-text-primary);
 	}
 
-	&[data-contrast-bridge='true'][data-text-tone='light'] {
+	&[data-contrast-bridge="true"][data-text-tone="light"] {
 		${textVariables(CONTRAST_BRIDGE_TEXT_COLORS.light)}
 		--ambient-study-accent: var(--ambient-text-primary);
 		--ambient-break-accent: var(--ambient-text-primary);
@@ -156,7 +156,9 @@ export const rightLight = css`
 	background-image:
 		radial-gradient(circle at center, currentColor 0%, transparent 68%),
 		linear-gradient(125deg, transparent 20%, currentColor 50%, transparent 80%);
-	background-size: 135% 45%, 180% 30%;
+	background-size:
+		135% 45%,
+		180% 30%;
 	animation: ${driftRight} 78s ease-in-out infinite alternate;
 `
 
@@ -169,6 +171,8 @@ export const bottomLight = css`
 	background-image:
 		radial-gradient(ellipse at center, currentColor 0%, transparent 72%),
 		linear-gradient(100deg, transparent 15%, currentColor 50%, transparent 85%);
-	background-size: 45% 160%, 55% 100%;
+	background-size:
+		45% 160%,
+		55% 100%;
 	animation: ${driftBottom} 86s ease-in-out infinite alternate;
 `

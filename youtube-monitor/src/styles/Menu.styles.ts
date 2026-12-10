@@ -6,25 +6,25 @@ import {
 } from '../lib/constants'
 
 export const shape = css`
-    height: ${Constants.menuHeight}px;
-    width: ${Constants.sideBarWidth}px;
-    position: absolute;
-    top: ${Constants.clockHeight + Constants.usageHeight}px;
-    right: 0;
+	height: ${Constants.menuHeight}px;
+	width: ${Constants.sideBarWidth}px;
+	position: absolute;
+	top: ${Constants.clockHeight + Constants.usageHeight}px;
+	right: 0;
 `
 
 export const menu = css`
-    font-size: 1rem;
-    text-align: center;
-    color: var(--ambient-text-primary);
-    box-sizing: border-box;
-    height: calc(100% - ${sidebarCardVerticalInsetPx}px);
-    width: calc(100% - ${sidebarCardHorizontalInsetPx}px);
-    padding: 0.4rem;
-    border-radius: 0.6rem;
-    background-color: var(--ambient-panel-bg);
-    border: 1px solid var(--ambient-border);
-    backdrop-filter: blur(0.5rem);
+	font-size: 1rem;
+	text-align: center;
+	color: var(--ambient-text-primary);
+	box-sizing: border-box;
+	height: calc(100% - ${sidebarCardVerticalInsetPx}px);
+	width: calc(100% - ${sidebarCardHorizontalInsetPx}px);
+	padding: 0.4rem;
+	border-radius: 0.6rem;
+	background-color: var(--ambient-panel-bg);
+	border: 1px solid var(--ambient-border);
+	backdrop-filter: blur(0.5rem);
 `
 
 export const menuTitle = css`

@@ -1,11 +1,11 @@
 import { css } from '@emotion/react'
 import {
-	InnerMargin,
-	OuterMargin,
-	TipsTextFontFamily,
 	basicCell,
 	basicInnerCell,
+	InnerMargin,
 	iconBase,
+	OuterMargin,
+	TipsTextFontFamily,
 } from './common.styles'
 
 const TipsTextFontSize = 35

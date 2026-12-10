@@ -2,8 +2,8 @@ import { css } from '@emotion/react'
 import { useTranslation } from 'next-i18next/pages'
 import { type FC, useEffect, useState } from 'react'
 import {
-	CircularProgressbarWithChildren,
 	buildStyles,
+	CircularProgressbarWithChildren,
 } from 'react-circular-progressbar'
 import { AiFillFire } from 'react-icons/ai'
 import { MdFreeBreakfast } from 'react-icons/md'
@@ -12,9 +12,8 @@ import {
 	calcNumberOfPomodoroRounds,
 	calcPomodoroRemaining,
 } from '../lib/common'
-
-import * as styles from '../styles/Timer.styles'
 import * as common from '../styles/common.styles'
+import * as styles from '../styles/Timer.styles'
 import 'react-circular-progressbar/dist/styles.css'
 
 const AUDIO_FILES = {
@@ -33,7 +32,6 @@ type Props = {
 
 const Timer: FC<Props> = (props) => {
 	const { t } = useTranslation()
-
 
 	const [isStudyingState, setIsStudyingState] = useState<boolean>(false)
 
@@ -101,7 +99,6 @@ const Timer: FC<Props> = (props) => {
 
 		checkFile()
 	}, [])
-
 
 	return (
 		<div css={styles.timer}>

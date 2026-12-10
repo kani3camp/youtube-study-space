@@ -13,15 +13,15 @@ import {
 } from './seatBoxMetrics'
 
 export const seat = css`
-    position: absolute;
-    display: flex;
-    flex-direction: column;
-    transform-origin: top left;
-    box-sizing: border-box;
-    overflow: hidden;
-    border: ${seatBorderWidthPx}px solid rgba(84, 75, 62, 0.12);
-    box-shadow: 0 0.2rem 0.55rem rgba(70, 58, 43, 0.08);
-    font-family: ${fontFamily};
+	position: absolute;
+	display: flex;
+	flex-direction: column;
+	transform-origin: top left;
+	box-sizing: border-box;
+	overflow: hidden;
+	border: ${seatBorderWidthPx}px solid rgba(84, 75, 62, 0.12);
+	box-shadow: 0 0.2rem 0.55rem rgba(70, 58, 43, 0.08);
+	font-family: ${fontFamily};
 `
 
 export const accentBar = css`
@@ -37,12 +37,12 @@ export const accentBar = css`
 `
 
 export const seatBody = css`
-    position: relative;
-    display: flex;
-    flex: 1;
-    flex-direction: column;
-    min-height: 0;
-    padding: 0.35em ${seatBodyHorizontalPaddingEm}em 0.34em;
+	position: relative;
+	display: flex;
+	flex: 1;
+	flex-direction: column;
+	min-height: 0;
+	padding: 0.35em ${seatBodyHorizontalPaddingEm}em 0.34em;
 `
 
 export const headerRow = css`
@@ -60,21 +60,21 @@ export const headerLeft = css`
 `
 
 export const generalSeatId = css`
-    margin: 0;
-    color: #5a5146;
-    line-height: 1;
-    font-size: 0.6em;
-    font-weight: ${seatIdFontWeight};
-    letter-spacing: 0.02em;
+	margin: 0;
+	color: #5a5146;
+	line-height: 1;
+	font-size: 0.6em;
+	font-weight: ${seatIdFontWeight};
+	letter-spacing: 0.02em;
 `
 
 export const memberSeatId = css`
-    margin: 0;
-    color: #5a5146;
-    line-height: 1;
-    font-size: 0.68em;
-    font-weight: ${seatIdFontWeight};
-    letter-spacing: 0.02em;
+	margin: 0;
+	color: #5a5146;
+	line-height: 1;
+	font-size: 0.68em;
+	font-weight: ${seatIdFontWeight};
+	letter-spacing: 0.02em;
 `
 
 export const menuItem = css`
@@ -83,41 +83,41 @@ export const menuItem = css`
 `
 
 export const breakBadge = css`
-    color: #2f3d19;
-    background-color: rgba(199, 230, 146, 0.95);
-    z-index: ${Constants.breakBadgeZIndex};
-    font-weight: ${seatDisplayNameFontWeight};
-    line-height: 1;
-    border: 1px solid rgba(67, 90, 29, 0.22);
+	color: #2f3d19;
+	background-color: rgba(199, 230, 146, 0.95);
+	z-index: ${Constants.breakBadgeZIndex};
+	font-weight: ${seatDisplayNameFontWeight};
+	line-height: 1;
+	border: 1px solid rgba(67, 90, 29, 0.22);
 `
 
 export const starsBadge = css`
-    color: rgba(77, 63, 19, 0.96);
-    position: absolute;
-    top: 0.2rem;
-    right: 0.2rem;
-    font-weight: ${seatEmphasisFontWeight};
-    line-height: 1;
-    white-space: nowrap;
-    transform: translateY(1px);
+	color: rgba(77, 63, 19, 0.96);
+	position: absolute;
+	top: 0.2rem;
+	right: 0.2rem;
+	font-weight: ${seatEmphasisFontWeight};
+	line-height: 1;
+	white-space: nowrap;
+	transform: translateY(1px);
 `
 
 export const rankBadge = css`
-    --rank-badge-inline-padding: 0.3em;
+	--rank-badge-inline-padding: 0.3em;
 
-    z-index: 1;
-    display: inline-flex;
-    flex-shrink: 0;
-    align-items: center;
-    margin-inline-end: calc(-1 * var(--rank-badge-inline-padding));
-    gap: 0.18em;
-    box-sizing: border-box;
-    padding: 0.13em var(--rank-badge-inline-padding);
-    border: 0.3px solid;
-    border-radius: 999px;
-    font-weight: ${seatEmphasisFontWeight};
-    line-height: 1;
-    white-space: nowrap;
+	z-index: 1;
+	display: inline-flex;
+	flex-shrink: 0;
+	align-items: center;
+	margin-inline-end: calc(-1 * var(--rank-badge-inline-padding));
+	gap: 0.18em;
+	box-sizing: border-box;
+	padding: 0.13em var(--rank-badge-inline-padding);
+	border: 0.3px solid;
+	border-radius: 999px;
+	font-weight: ${seatEmphasisFontWeight};
+	line-height: 1;
+	white-space: nowrap;
 `
 
 export const rankBadgeCrown = css`
@@ -157,11 +157,11 @@ export const emptyContent = css`
 `
 
 export const emptySeatCommand = css`
-    margin: 0;
-    color: #4a4338;
-    line-height: 1;
-    font-weight: ${seatEmphasisFontWeight};
-    letter-spacing: 0.02em;
+	margin: 0;
+	color: #4a4338;
+	line-height: 1;
+	font-weight: ${seatEmphasisFontWeight};
+	letter-spacing: 0.02em;
 `
 
 export const memberWorkNameFrame = css`
@@ -176,15 +176,15 @@ export const memberWorkNameFrame = css`
 `
 
 export const memberWorkName = css`
-    color: #24317e;
-    text-overflow: ellipsis;
-    font-weight: ${seatWorkNameTextFontWeight};
-    line-height: 1.18;
-    overflow: hidden;
-    word-wrap: break-word;
-    display: -webkit-box;
-    -webkit-line-clamp: 2;
-    -webkit-box-orient: vertical;
+	color: #24317e;
+	text-overflow: ellipsis;
+	font-weight: ${seatWorkNameTextFontWeight};
+	line-height: 1.18;
+	overflow: hidden;
+	word-wrap: break-word;
+	display: -webkit-box;
+	-webkit-line-clamp: 2;
+	-webkit-box-orient: vertical;
 `
 
 export const generalContent = css`
@@ -199,24 +199,24 @@ export const generalContent = css`
 `
 
 export const generalWorkName = css`
-    width: 100%;
-    color: #24317e;
-    font-weight: ${seatWorkNameTextFontWeight};
-    line-height: 1.15;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+	width: 100%;
+	color: #24317e;
+	font-weight: ${seatWorkNameTextFontWeight};
+	line-height: 1.15;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
 `
 
 export const generalDisplayName = css`
-    margin: 0;
-    width: 100%;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    color: rgb(75, 71, 66);
-    font-weight: ${seatDisplayNameFontWeight};
-    line-height: 1.15;
+	margin: 0;
+	width: 100%;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	color: rgb(75, 71, 66);
+	font-weight: ${seatDisplayNameFontWeight};
+	line-height: 1.15;
 `
 
 export const memberIdentityRow = css`
@@ -228,13 +228,13 @@ export const memberIdentityRow = css`
 `
 
 export const memberDisplayName = css`
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    color: rgb(75, 71, 66);
-    font-weight: ${seatDisplayNameFontWeight};
-    line-height: 1.15;
-    text-align: center;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	color: rgb(75, 71, 66);
+	font-weight: ${seatDisplayNameFontWeight};
+	line-height: 1.15;
+	text-align: center;
 `
 
 export const profileImage = css`
@@ -256,14 +256,13 @@ export const timeElapsed = css`
 `
 
 export const timeRemaining = css`
-    color: #2a241d;
-    font-size: 0.42em;
-    font-weight: ${seatEmphasisFontWeight};
-    line-height: 1;
-    white-space: nowrap;
-    flex-shrink: 0;
-    position: absolute;
-    right: 0.2rem;
-    bottom: 0.2rem;
-
+	color: #2a241d;
+	font-size: 0.42em;
+	font-weight: ${seatEmphasisFontWeight};
+	line-height: 1;
+	white-space: nowrap;
+	flex-shrink: 0;
+	position: absolute;
+	right: 0.2rem;
+	bottom: 0.2rem;
 `

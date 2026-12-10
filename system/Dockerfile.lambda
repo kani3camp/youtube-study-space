@@ -1,4 +1,4 @@
-FROM golang:1.27.4@sha256:5e8afd493a7124a8586e134d9b532731161d4b9becf9dee5a5956b107426f93d AS build
+FROM golang:1.27.4@sha256:6c84d962396dfb090cedb41e7ec9e9f979888641bb159a317a2bcb11c4f99bd5 AS build
 ENV GOTOOLCHAIN=local
 WORKDIR /var/task
 
@@ -38,7 +38,7 @@ RUN --mount=type=cache,target=/go/pkg/mod \
 
 # Digest is authoritative; this digest was verified against provided:al2023 when pinned.
 # Copy artifacts to a clean image
-FROM public.ecr.aws/lambda/provided:al2023@sha256:aac3bcc301fab83f0e87bda3799c3fa9caca174729b42181903f0b34abd3bdd9
+FROM public.ecr.aws/lambda/provided:al2023@sha256:0b7eb67af399a475a66f39bb180a1250764305a81955f2858f3f75a324b5f6f4
 WORKDIR /app
 
 ENV TZ=Asia/Tokyo
