@@ -890,8 +890,14 @@ class RuntimeTest(unittest.TestCase):
             "iam.serviceAccounts.create", "iam.roles.create", "resourcemanager.projects.setIamPolicy", "run.jobs.create",
             "run.jobs.setIamPolicy", "iam.serviceAccounts.setIamPolicy", "iam.serviceAccounts.actAs",
             "cloudscheduler.jobs.create", "cloudscheduler.jobs.enable"})
-        granted = plan_read.split("を Plan SA")[0]
+        # 恒久的な読み取りは、Plan / Apply / PR Plan SAに付与済みの既存ロールmypageRuntimeReadへ追加する。
+        granted = plan_read.split("に追加し")[0]
+        self.assertIn("`mypageRuntimeRead`", granted)
         self.assertEqual(set(re.findall(r"`(cloudscheduler\.[a-zA-Z.]+)`", granted)), {"cloudscheduler.jobs.get"})
+        foundation = (ROOT / "infra/mypage-platform/docs/development-foundation.md").read_text()
+        row = next(line for line in foundation.splitlines() if line.startswith("| `mypageRuntimeRead` |"))
+        self.assertIn("`cloudscheduler.jobs.get`", row.split(" | ")[1])
+        self.assertNotIn("cloudscheduler.jobs.enable", row)
 
     def test_metadata_resources_accept_the_real_provider_create_plan(self):
         # terraform show -json of a create-only plan by google provider 8.5.0 for the
