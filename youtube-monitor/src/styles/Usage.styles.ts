@@ -6,29 +6,29 @@ import {
 } from '../lib/constants'
 
 export const shape = css`
-    height: ${Constants.usageHeight}px;
-    width: ${Constants.sideBarWidth}px;
-    position: absolute;
-    top: ${Constants.clockHeight}px;
-    right: 0;
+	height: ${Constants.usageHeight}px;
+	width: ${Constants.sideBarWidth}px;
+	position: absolute;
+	top: ${Constants.clockHeight}px;
+	right: 0;
 `
 
 export const usage = css`
-    font-size: 1rem;
-    text-align: center;
-    color: var(--ambient-text-primary);
-    box-sizing: border-box;
-    height: calc(100% - ${sidebarCardVerticalInsetPx}px);
-    width: calc(100% - ${sidebarCardHorizontalInsetPx}px);
-    padding: 0.4rem;
-    border-radius: 0.6rem;
-    background-color: var(--ambient-panel-bg);
-    border: 1px solid var(--ambient-border);
-    backdrop-filter: blur(0.5rem);
-    display: flex;
-    flex-direction: column;
-    justify-content: center;
-    gap: 0.15rem;
+	font-size: 1rem;
+	text-align: center;
+	color: var(--ambient-text-primary);
+	box-sizing: border-box;
+	height: calc(100% - ${sidebarCardVerticalInsetPx}px);
+	width: calc(100% - ${sidebarCardHorizontalInsetPx}px);
+	padding: 0.4rem;
+	border-radius: 0.6rem;
+	background-color: var(--ambient-panel-bg);
+	border: 1px solid var(--ambient-border);
+	backdrop-filter: blur(0.5rem);
+	display: flex;
+	flex-direction: column;
+	justify-content: center;
+	gap: 0.15rem;
 `
 
 export const description = css`

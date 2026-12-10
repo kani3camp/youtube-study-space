@@ -1,10 +1,10 @@
 import { css } from '@emotion/react'
 import {
-	InnerMargin,
-	OuterMargin,
 	basicCell,
 	basicInnerCell,
+	InnerMargin,
 	iconBase,
+	OuterMargin,
 } from './common.styles'
 
 export const elapsed = css`

@@ -14,6 +14,23 @@ import * as styles from '../styles/index.styles'
 const TimeUpdateIntervalMilliSec = (1 / 30) * 1000
 export const OffsetSec = 7 // 画面のロード時間を考慮して、開始時間をずらす
 
+const useInterval = (callback: () => void) => {
+	const callbackRef = useRef<() => void>(callback)
+	useEffect(() => {
+		callbackRef.current = callback
+	}, [callback])
+
+	useEffect(() => {
+		const tick = () => {
+			callbackRef.current()
+		}
+		const id = setInterval(tick, TimeUpdateIntervalMilliSec)
+		return () => {
+			clearInterval(id)
+		}
+	}, [])
+}
+
 const Home: NextPage = () => {
 	const [startTime, setStartTime] = useState(0)
 	const [elapsedSeconds, setElapsedSeconds] = useState<number>(0)
@@ -23,23 +40,6 @@ const Home: NextPage = () => {
 	useEffect(() => {
 		setStartTime(Date.now())
 	}, [])
-
-	const useInterval = (callback: () => void) => {
-		const callbackRef = useRef<() => void>(callback)
-		useEffect(() => {
-			callbackRef.current = callback
-		}, [callback])
-
-		useEffect(() => {
-			const tick = () => {
-				callbackRef.current()
-			}
-			const id = setInterval(tick, TimeUpdateIntervalMilliSec)
-			return () => {
-				clearInterval(id)
-			}
-		}, [])
-	}
 
 	useInterval(() => {
 		const nowMilliSecs = Date.now()

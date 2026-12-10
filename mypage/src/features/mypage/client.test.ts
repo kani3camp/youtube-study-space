@@ -115,26 +115,27 @@ describe('same-origin MyPage client boundary', () => {
 	it.each([
 		{ status: 404, code: 'FEATURE_UNAVAILABLE' },
 		{ status: 500, code: 'HISTORY_LIMIT_EXCEEDED' },
-	])('treats $code as an unknown top-level HTTP error', async ({
-		status,
-		code,
-	}) => {
-		await expect(
-			checkedJSON(Response.json({ error: { code } }, { status })),
-		).rejects.toMatchObject({ status, code: 'TEMPORARY_UNAVAILABLE' })
-	})
-	it.each([
-		401, 403, 429, 500,
-	])('does not trust MAINTENANCE_ACTIVE on non-503 status %s', async (status) => {
-		await expect(
-			checkedJSON(
-				Response.json({ error: { code: 'MAINTENANCE_ACTIVE' } }, { status }),
-			),
-		).rejects.toMatchObject({
-			status,
-			code: status === 401 ? 'AUTH_REQUIRED' : 'TEMPORARY_UNAVAILABLE',
-		})
-	})
+	])(
+		'treats $code as an unknown top-level HTTP error',
+		async ({ status, code }) => {
+			await expect(
+				checkedJSON(Response.json({ error: { code } }, { status })),
+			).rejects.toMatchObject({ status, code: 'TEMPORARY_UNAVAILABLE' })
+		},
+	)
+	it.each([401, 403, 429, 500])(
+		'does not trust MAINTENANCE_ACTIVE on non-503 status %s',
+		async (status) => {
+			await expect(
+				checkedJSON(
+					Response.json({ error: { code: 'MAINTENANCE_ACTIVE' } }, { status }),
+				),
+			).rejects.toMatchObject({
+				status,
+				code: status === 401 ? 'AUTH_REQUIRED' : 'TEMPORARY_UNAVAILABLE',
+			})
+		},
+	)
 	it('preserves MAINTENANCE_ACTIVE only for its 503 contract', async () => {
 		await expect(
 			checkedJSON(
@@ -145,21 +146,21 @@ describe('same-origin MyPage client boundary', () => {
 			),
 		).rejects.toMatchObject({ status: 503, code: 'MAINTENANCE_ACTIVE' })
 	})
-	it.each([
-		'SERVICE_ACCESS_RESTRICTED',
-		'DATA_DELETION_IN_PROGRESS',
-	])('preserves the stable restriction code %s without exposing server details', async (code) => {
-		await expect(
-			checkedJSON(
-				Response.json(
-					{ error: { code, message: 'synthetic-private-channel' } },
-					{ status: 403 },
+	it.each(['SERVICE_ACCESS_RESTRICTED', 'DATA_DELETION_IN_PROGRESS'])(
+		'preserves the stable restriction code %s without exposing server details',
+		async (code) => {
+			await expect(
+				checkedJSON(
+					Response.json(
+						{ error: { code, message: 'synthetic-private-channel' } },
+						{ status: 403 },
+					),
 				),
-			),
-		).rejects.toMatchObject({
-			status: 403,
-			code,
-			message: 'MyPage request failed',
-		})
-	})
+			).rejects.toMatchObject({
+				status: 403,
+				code,
+				message: 'MyPage request failed',
+			})
+		},
+	)
 })
