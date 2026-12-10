@@ -172,6 +172,26 @@ python3 infra/gcp/scripts/bootstrap_production_normal_ops.py --apply --enable-ap
 
 確認範囲について、GitHub コードと資格情報なしの CI では本番の実 IAM/State readback、実 `main` での初回認証付き Plan/Apply の成功を証明できません。これらはソースの実装とは独立した有効化の確認段階です。
 
+## MyPage メタデータ削除のアラート
+
+MyPage の公開メタデータを削除する 2 つの Cloud Run Job（`mypage-metadata-cleanup` と `mypage-metadata-health`。管理は [`infra/mypage-platform`](../mypage-platform/README.md)）の失敗・沈黙・健全性の警告を、各環境の主要メール通知先へ通知するアラートを、両 root の `module.mypage_metadata_cleanup_alerts` で定義しています。条件と設計の理由は [モジュールの README](modules/mypage-metadata-cleanup-alerts/README.md) を参照してください。
+
+- 有効化は非秘密の入力 `mypage_metadata_cleanup_alerts_enabled`（既定 `false`）を、その環境の `normal.tfvars.json` に `true` で記載する通常変更です。既定のままなら、両環境とも Plan は変わりません。
+- 有効化には、Terraform が所有する主要メール通知先（managed 入力の `manage_primary_email=true`）が必要です。欠けていれば入力の検証で Plan が止まり、存在しない通知先を参照するアラートは作られません。
+- 最初の `run` が成功する前の `health` は `never_succeeded` を警告します。誤報を避けるため、その環境で最初の `run` が成功してから有効にします。
+- 有効にした Plan は `google_logging_metric` 1 件と `google_monitoring_alert_policy` 4 件の `create` だけです。必要な権限は通常の Apply 用ロール（`logging.logMetrics.*`、`monitoring.alertPolicies.*`）と Plan 用ロールの読み取り（`plan-metadata-read.json`）の範囲にあり、bootstrap の再実行は要りません。ログ一致のアラート（`condition_matched_log`）は `logging.notificationRules.create` を必要とするため使っていません。
+
+手順は DEV・本番とも同じ形です。
+
+1. その環境で `infra/mypage-platform` の 2 つの Job と Scheduler を Apply し、Operator のイメージを配備します。
+2. `mypage-metadata-cleanup` を 1 回実行して成功させ、続く `health` の実行が `healthy` を記録することを確かめます。
+3. 本番では、[主要メール通知先の採用](docs/production-readiness.md#本番の主要メール通知先の採用と通知の修復)の Apply と事後 no-op を先に終えます。通常経路は採用をほかの変更と同じ Plan に混ぜることを拒否するため、有効化は採用の後の別の変更です。DEV の通知先は所有済みです。
+4. `normal.tfvars.json` に `"mypage_metadata_cleanup_alerts_enabled": true` を記載する PR を作ります。DEV はそのブランチから、本番は `main` へ取り込んだ後に `Terraform`（`component=core`、`operation=plan`）を実行し、上記の `create` 5 件だけであることを確かめます。
+5. 同じ HEAD から `operation=apply` を実行し、事後 full-root no-op を確認します。Apply で、作ったばかりのログベースの指標がアラートから見つからないエラーが出た場合は、作成済みの資源を残したまま、もう一度 Plan/Apply します。
+6. 不在のアラートは、作成後に各 Job が次に成功してから評価を始めます。DEV では、Metrics Explorer で `run.googleapis.com/job/completed_execution_count` の `result` ラベルが `succeeded` / `failed` の値で記録されていることと、警告や失敗のメールが届くことを確かめます。no-op や有効なポリシーは、メールの到達を証明しません。
+
+無効にするときは入力を `false` に戻します。5 件の `delete` になるため、同じ PR の `normal-operations.json` に各アドレスと `["delete"]` を記載します。
+
 ## 完了済み移行経路の撤去
 
 既存資源の取り込みはDEV・PRODとも完了しています。[Issue #1191](https://github.com/kani3camp/youtube-study-space/issues/1191)に実行記録を残し、
@@ -213,6 +233,7 @@ python3 .github/scripts/test_terraform_authenticated_workflow.py
 python3 -B infra/gcp/tests/test_terraform_normal_ops.py
 python3 -B infra/gcp/tests/test_terraform_normal_ops_native.py
 python3 -B infra/gcp/tests/test_primary_email_adoption.py
+python3 -B infra/gcp/tests/test_mypage_metadata_cleanup_alerts.py
 terraform fmt -check -recursive infra/gcp
 for env in dev prod; do
   (cd "infra/gcp/environments/$env" && terraform init -backend=false -lockfile=readonly && terraform validate)

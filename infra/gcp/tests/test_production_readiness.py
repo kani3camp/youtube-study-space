@@ -2,6 +2,7 @@
 """Credentialless production root/preflight contracts; no live readiness claim."""
 from __future__ import annotations
 
+from copy import deepcopy
 import json
 import os
 import re
@@ -124,7 +125,8 @@ class ProductionMockPlanTest(unittest.TestCase):
             for name in ("monitoring-notification-channels", "youtube-quota-alerts", "retained-backup-bucket",
                          "retained-bigquery-dataset", "retained-order-history", "retained-user-activity-history",
                          "firestore-export-topic", "firestore-export-scheduler", "firestore-export-function",
-                         "runtime-aws-wif", "owned-project-apis", "monitor-auth"):
+                         "runtime-aws-wif", "owned-project-apis", "monitor-auth",
+                         "mypage-metadata-cleanup-alerts"):
                 shutil.copytree(GCP / "modules" / name, Path(directory) / "modules" / name,
                                 ignore=shutil.ignore_patterns(".terraform", "node_modules", "source.zip", "*debug.log",
                                                              "*.tfstate*", "*.tfplan", "*.tfvars*"))
@@ -319,6 +321,48 @@ class ProductionMockPlanTest(unittest.TestCase):
         # original sensitive channel attribute and exact resource addresses.
         self.assertTrue(all(resource["change"]["after_sensitive"]["notification_channels"]
                             for resource in self.plans["quota_opt_in_is_a_create_not_an_import"]["resource_changes"]))
+
+    METADATA_ALERTS = {
+        "module.mypage_metadata_cleanup_alerts.google_logging_metric.health_alert[0]",
+        "module.mypage_metadata_cleanup_alerts.google_monitoring_alert_policy.health_alert[0]",
+        "module.mypage_metadata_cleanup_alerts.google_monitoring_alert_policy.execution_failed[0]",
+        'module.mypage_metadata_cleanup_alerts.google_monitoring_alert_policy.missing_success["cleanup"]',
+        'module.mypage_metadata_cleanup_alerts.google_monitoring_alert_policy.missing_success["health"]',
+    }
+
+    @staticmethod
+    def native(changes):
+        return {"format_version": "1.2", "terraform_version": ops.common.VERSION, "errored": False,
+                "complete": True, "resource_changes": changes}
+
+    def test_metadata_cleanup_alerts_are_created_only_after_the_channel_adoption(self):
+        changes = self.plans["metadata_cleanup_alerts_notify_the_adopted_channel"]["resource_changes"]
+        alerts = [item for item in changes if item["address"] in self.METADATA_ALERTS]
+        self.assertEqual({item["address"] for item in alerts}, self.METADATA_ALERTS)
+        self.assertEqual({item["address"] for item in changes} - self.METADATA_ALERTS, {self.CHANNEL})
+        for item in alerts:
+            with self.subTest(address=item["address"]):
+                self.assertEqual(item["change"]["actions"], ["create"])
+                self.assertNotIn("importing", item["change"])
+                if item["type"] == "google_monitoring_alert_policy":
+                    self.assertEqual(item["change"]["after"]["notification_channels"], [self.ADOPTED])
+                    self.assertTrue(item["change"]["after"]["display_name"].startswith("[production] "))
+        health = next(item for item in alerts if item["type"] == "google_logging_metric")["change"]["after"]
+        self.assertIn('logName = "projects/youtube-study-space/logs/mypage-metadata-cleanup-health"', health["filter"])
+        failed = next(item for item in alerts if item["address"].endswith("execution_failed[0]"))["change"]["after"]
+        self.assertIn('resource.labels.location = "asia-northeast2"',
+                      failed["conditions"][0]["condition_threshold"][0]["filter"])
+        # The adoption is applied alone, so alerts cannot ride along its import.
+        with self.assertRaises(ValueError):
+            ops.validate(self.native(changes), {}, project="youtube-study-space", primary_email_channel=self.ADOPTED)
+        # Once adopted, the channel is a no-op and the creates pass the normal
+        # contract, including the production project-reference checks.
+        channel = deepcopy(next(item for item in changes if item["address"] == self.CHANNEL))
+        channel["change"].pop("importing")
+        channel["change"].update(actions=["no-op"], before=channel["change"]["after"],
+                                 before_sensitive=channel["change"]["after_sensitive"])
+        counts = ops.validate(self.native([channel, *alerts]), {}, project="youtube-study-space")
+        self.assertEqual((counts["create"], counts["no-op"], counts["update"], counts["delete"]), (5, 1, 0, 0))
 
 
 from test_production_runtime_ownership import ProductionRuntimeOwnership
