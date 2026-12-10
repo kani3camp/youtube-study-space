@@ -16,7 +16,6 @@ import subprocess
 import sys
 import time
 
-import backend_release as backend
 import foundation_contract as c
 import hosting_release as hosting
 import read_metrics_live as live
@@ -58,11 +57,18 @@ JOB_PATCH_URLS = {name: url + '?allowMissing=false' for name, url in JOB_URLS.it
 JOB_NAME = JOB_NAMES['mypage-maintenance-operator']
 JOB_URL = JOB_URLS['mypage-maintenance-operator']
 JOB_PATCH_URL = JOB_PATCH_URLS['mypage-maintenance-operator']
-# Jobへの書き込みと読み戻しは、配備用トークンの有効期間（600秒）に収める。
+# deployの全体（事前検査・書き込み・最終の読み戻し）を共有期限に収める。ジョブの上限
+# （10分）と配備用トークンの有効期間（600秒）から、checkout・認証と、失敗時も復旧用の
+# 記録を残すアップロードの時間を除いた値。各通信のtimeoutは期限までの残りで打ち切る。
 DEPLOY_BUDGET_SECONDS = 480
+REQUEST_TIMEOUT_SECONDS = 30
+GITHUB_TIMEOUT_SECONDS = 45
+GIT_TIMEOUT_SECONDS = 60
+# 最終の読み戻し（全Jobの再読とブランチHEADの再確認）と記録の保存に残す時間。
+# 書き込みとその確認はこの手前で終え、更新後に検証できないまま期限を迎えないようにする。
+FINAL_RESERVE_SECONDS = len(JOBS) * REQUEST_TIMEOUT_SECONDS + GITHUB_TIMEOUT_SECONDS + 5
 # 各PATCHの前に、その送信と読み戻しに使える残り時間がこれ以上あることを要求する。
 MIN_WRITE_SECONDS = 60
-REQUEST_TIMEOUT_SECONDS = 30
 # メタデータ削除・監視のJobはOperator imageの /app/mypage-metadata-cleanup を起動する。
 # image_source_shaのソースがこのコマンドをビルドして同梱することを、書き込みの前に確かめる。
 METADATA_COMMAND_SOURCE = 'system/cmd/mypage-metadata-cleanup/main.go'
@@ -126,22 +132,23 @@ def receipt(env):
            'operator-receipt-image')
 
 
-def registry_tag(token, source):
+def registry_tag(token, source, timeout=REQUEST_TIMEOUT_SECONDS):
     import urllib.request
     request = urllib.request.Request(REGISTRY + '/tags/' + source,
                                      headers={'Authorization': 'Bearer ' + token})
-    with urllib.request.build_opener(live.NoRedirect()).open(request, timeout=30) as response:
+    with urllib.request.build_opener(live.NoRedirect()).open(request, timeout=timeout) as response:
         data = response.read(65537)
     c.need(len(data) <= 65536, 'operator-registry-size')
     return json.loads(data)
 
 
-def declaration(env, token=None):
+def declaration(env, token=None, deadline=None):
     """Resolve the exact-source tag of the operator package; never read a release JSON file."""
     source = env.get('MYPAGE_OPERATOR_IMAGE_SOURCE_SHA') or env['GITHUB_SHA']
     digest = env.get('MYPAGE_OPERATOR_IMAGE_DIGEST', '')
     if not digest and token:
-        version = registry_tag(token, source).get('version', '')
+        timeout = REQUEST_TIMEOUT_SECONDS if deadline is None else remaining(deadline, 'operator-deploy-budget')
+        version = registry_tag(token, source, timeout).get('version', '')
         prefix = PACKAGE + '/versions/'
         c.need(re.fullmatch(re.escape(prefix) + r'sha256:[a-f0-9]{64}', version), 'operator-tag-digest')
         digest = runtime.OPERATOR_REPOSITORY + '@' + version.removeprefix(prefix)
@@ -150,8 +157,8 @@ def declaration(env, token=None):
     return {'image_digest': digest, 'image_source_sha': source}
 
 
-def registry(token, value):
-    tag = registry_tag(token, value['image_source_sha'])
+def registry(token, value, deadline):
+    tag = registry_tag(token, value['image_source_sha'], remaining(deadline, 'operator-deploy-budget'))
     c.need(tag.get('version') == PACKAGE + '/versions/' + value['image_digest'].split('@')[1],
            'operator-source-digest')
 
@@ -208,9 +215,9 @@ def job_request(token, body=None, *, url=JOB_URL, missing_ok=False, timeout=REQU
     return value
 
 
-def read_job(token, name):
+def read_job(token, name, deadline):
     """Read one fixed Job; a missing Job stops the release before any write."""
-    job = job_request(token, url=JOB_URLS[name], missing_ok=True)
+    job = job_request(token, url=JOB_URLS[name], missing_ok=True, timeout=remaining(deadline, 'operator-deploy-budget'))
     c.need(job is not None, 'operator-job-missing')
     c.need(job.get('name') == JOB_NAMES[name], 'operator-job-boundary')
     return job
@@ -291,11 +298,11 @@ def same_job_configuration(current, expected):
             job_configuration(current) == job_configuration(expected))
 
 
-def remaining(deadline, check):
+def remaining(deadline, check, limit=REQUEST_TIMEOUT_SECONDS):
     """Seconds left before the shared deadline, bounded by one request's timeout."""
     left = deadline - time.monotonic()
     c.need(left > 0, check)
-    return min(REQUEST_TIMEOUT_SECONDS, left)
+    return min(limit, left)
 
 
 def start_job_update(token, before, value, deadline):
@@ -328,13 +335,28 @@ def wait_job_update(token, operation, before, value, deadline=None):
         time.sleep(2)
 
 
-def git_source(args):
+def git_source(args, timeout=GIT_TIMEOUT_SECONDS):
     result = subprocess.run(['git', *args], cwd=hosting.ROOT, stdout=subprocess.PIPE,
-                            stderr=subprocess.DEVNULL, timeout=60)
+                            stderr=subprocess.DEVNULL, timeout=timeout)
     return result.returncode, result.stdout
 
 
-def verify_metadata_command(value):
+def verify_source(env, value, deadline):
+    """Apply the Backend release's source rule within the shared deadline.
+
+    The branch HEAD must still be the reviewed SHA, and a rollback may only select
+    an immutable tag built from an ancestor commit, never an image from another branch.
+    """
+    hosting.verify_head(env, timeout=remaining(deadline, 'operator-deploy-budget', GITHUB_TIMEOUT_SECONDS))
+    source = value['image_source_sha']
+    if source != env['GITHUB_SHA']:
+        hosting.command(['git', 'fetch', '--no-tags', '--depth=1', 'origin', source],
+                        timeout=remaining(deadline, 'operator-deploy-budget', GIT_TIMEOUT_SECONDS))
+        hosting.command(['git', 'merge-base', '--is-ancestor', source, env['GITHUB_SHA']],
+                        timeout=remaining(deadline, 'operator-deploy-budget', GIT_TIMEOUT_SECONDS))
+
+
+def verify_metadata_command(value, deadline):
     """Reject an Operator image whose source does not build the metadata cleanup command.
 
     The image tag is the source SHA, so the source tree at that SHA is the build
@@ -343,26 +365,30 @@ def verify_metadata_command(value):
     """
     source = value['image_source_sha']
     c.need(re.fullmatch(r'[a-f0-9]{40}', source), 'operator-release-source')
-    code, _ = git_source(['cat-file', '-e', source + ':' + METADATA_COMMAND_SOURCE])
+    code, _ = git_source(['cat-file', '-e', source + ':' + METADATA_COMMAND_SOURCE],
+                         remaining(deadline, 'operator-deploy-budget', GIT_TIMEOUT_SECONDS))
     c.need(code == 0, 'operator-image-without-metadata-cleanup')
-    code, dockerfile = git_source(['show', source + ':' + OPERATOR_DOCKERFILE])
+    code, dockerfile = git_source(['show', source + ':' + OPERATOR_DOCKERFILE],
+                                  remaining(deadline, 'operator-deploy-budget', GIT_TIMEOUT_SECONDS))
     text = dockerfile.decode('utf-8', 'replace') if code == 0 else ''
     c.need(all(line in text for line in METADATA_BUILD_LINES), 'operator-image-without-metadata-cleanup')
 
 
 def deploy(env):
+    # One deadline covers the pre-checks, the writes and the final readback.
+    deadline = time.monotonic() + DEPLOY_BUDGET_SECONDS
+    # Writes and their confirmation end before the reserve kept for the final readback.
+    write_deadline = deadline - FINAL_RESERVE_SECONDS
     context(env)
     # The branch HEAD is re-read through the GitHub API before and after the writes.
     c.need(env.get('GITHUB_TOKEN'), 'operator-github-token')
     token = env['MYPAGE_OPERATOR_ACCESS_TOKEN']
-    value = declaration(env, token)
-    # Rollback may only select an immutable tag built from an ancestor commit.
-    backend.verify_source(env, value)
-    verify_metadata_command(value)
-    registry(token, value)
-    deadline = time.monotonic() + DEPLOY_BUDGET_SECONDS
+    value = declaration(env, token, deadline)
+    verify_source(env, value, deadline)
+    verify_metadata_command(value, deadline)
+    registry(token, value, deadline)
     # Every Job must exist with its exact Terraform-owned configuration before any write.
-    before = {name: read_job(token, name) for name in JOBS}
+    before = {name: read_job(token, name, deadline) for name in JOBS}
     current = {name: job_baseline(job, value) for name, job in before.items()}
     record = {'schemaVersion': 2, 'environment': c.ENVIRONMENT, 'sourceSHA': env['GITHUB_SHA'],
               'workflowRun': 'https://github.com/' + c.REPOSITORY + '/actions/runs/' + env['GITHUB_RUN_ID'],
@@ -383,18 +409,19 @@ def deploy(env):
         name = entry['name']
         if entry['status'] == 'unchanged':
             continue
-        c.need(deadline - time.monotonic() >= MIN_WRITE_SECONDS, 'operator-deploy-budget')
-        current_job = job_request(token, url=JOB_URLS[name], timeout=remaining(deadline, 'operator-deploy-budget'))
+        c.need(write_deadline - time.monotonic() >= MIN_WRITE_SECONDS, 'operator-deploy-budget')
+        current_job = job_request(token, url=JOB_URLS[name], timeout=remaining(write_deadline, 'operator-deploy-budget'))
         c.need(same_job_configuration(current_job, before[name]), 'operator-job-moved')
-        operation = start_job_update(token, before[name], value, deadline)
+        operation = start_job_update(token, before[name], value, write_deadline)
         entry['status'] = 'accepted'
         save()
-        after[name] = wait_job_update(token, operation, before[name], value, deadline)
+        after[name] = wait_job_update(token, operation, before[name], value, write_deadline)
         entry['status'] = 'confirmed'
         save()
     for name in JOBS:
-        c.need(same_job_configuration(job_request(token, url=JOB_URLS[name]), after[name]), 'operator-job-superseded')
-    hosting.verify_head(env)
+        current_job = job_request(token, url=JOB_URLS[name], timeout=remaining(deadline, 'operator-final-readback-budget'))
+        c.need(same_job_configuration(current_job, after[name]), 'operator-job-superseded')
+    hosting.verify_head(env, timeout=remaining(deadline, 'operator-final-readback-budget', GITHUB_TIMEOUT_SECONDS))
     record['readback'] = 'passed'
     save()
     print(c.ENVIRONMENT + ' Operator image Jobs (' + ', '.join(JOBS) +

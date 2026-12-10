@@ -7,6 +7,7 @@
 """
 from copy import deepcopy
 import json
+import re
 from pathlib import Path
 import sys
 import unittest
@@ -876,6 +877,85 @@ class RuntimeTest(unittest.TestCase):
         command = (ROOT / "system/cmd/mypage-metadata-cleanup/main.go").read_text()
         self.assertIn('modeRun    = "run"', command)
         self.assertIn('modeHealth = "health"', command)
+
+    def test_metadata_first_apply_grant_covers_the_scheduler_resume_and_plan_stays_read_only(self):
+        # 固定のgoogle providerはScheduler作成直後にpaused=falseでもresume（cloudscheduler.jobs.enable）を呼ぶ。
+        lock = (ROOT / "infra/mypage-platform/environments/dev/.terraform.lock.hcl").read_text()
+        self.assertIn('version     = "8.5.0"', lock)
+        steps = (ROOT / "docs/mypage/release/metadata-monitoring.md").read_text().split("#### 初回の配備手順（オーナー作業）")[1]
+        grant = next(line for line in steps.splitlines() if line.startswith("1. "))
+        plan_read = next(line for line in steps.splitlines() if line.startswith("2. "))
+        permissions = set(re.findall(r"`([a-z]+(?:\.[a-zA-Z]+)+)`", grant.split("を含めます")[0]))
+        self.assertEqual(permissions, {
+            "iam.serviceAccounts.create", "iam.roles.create", "resourcemanager.projects.setIamPolicy", "run.jobs.create",
+            "run.jobs.setIamPolicy", "iam.serviceAccounts.setIamPolicy", "iam.serviceAccounts.actAs",
+            "cloudscheduler.jobs.create", "cloudscheduler.jobs.enable"})
+        granted = plan_read.split("を Plan SA")[0]
+        self.assertEqual(set(re.findall(r"`(cloudscheduler\.[a-zA-Z.]+)`", granted)), {"cloudscheduler.jobs.get"})
+
+    def test_metadata_jobs_reject_settings_outside_the_declared_shape(self):
+        def task(after):
+            return after["template"][0]["template"][0]
+
+        def container(after):
+            return task(after)["containers"][0]
+
+        # providerが未設定の任意属性をnullや空で出しても、作成も既存のno-opも通る。
+        def unset(after):
+            after.update(labels=None, annotations=None, client=None, run_execution_token=None, binary_authorization=[])
+            after["template"][0].update(labels=None, delay_execution=None)
+            task(after).update(volumes=[], vpc_access=[], encryption_key=None)
+            container(after).update(working_dir=None, volume_mounts=[], ports=[], startup_probe=[], name=None)
+            container(after)["env"] = [dict(item, value_source=[]) for item in container(after)["env"]]
+
+        created = fixture(public=True, missing_metadata=True)
+        existing = fixture(public=True)
+        for plan in (created, existing):
+            for address in r.METADATA_JOB.values():
+                unset(self.metadata_item(plan, address)["change"]["after"])
+        for address in r.METADATA_JOB.values():
+            # 既存Jobの計算値（実行の出力・providerの既定ラベルなど）は中身を問わない。
+            self.metadata_item(existing, address)["change"]["after"].update(
+                etag="e", generation="2", execution_count=5, reconciling=False, uid="u",
+                effective_labels={"goog-terraform-provisioned": "true"},
+                terraform_labels={"goog-terraform-provisioned": "true"},
+                conditions=[{"type": "Ready", "state": "CONDITION_SUCCEEDED"}],
+                latest_created_execution=[{"name": "e1"}], terminal_condition=[{"state": "CONDITION_SUCCEEDED"}])
+            self.metadata_item(created, address)["change"]["after_unknown"] = {
+                "etag": True, "uid": True, "conditions": True, "template": [{"template": [{"containers": [{}]}]}]}
+        self.assertEqual(r.validate_plan(created)["creates"], 14)
+        r.validate_plan(existing)
+        for name, mutate in (
+            ("working_dir", lambda a: container(a).update(working_dir="/nonexistent")),
+            ("volume_mounts", lambda a: container(a).update(volume_mounts=[{"name": "data", "mount_path": "/app"}])),
+            ("volumes", lambda a: task(a).update(volumes=[{"name": "data", "empty_dir": [{"medium": "MEMORY"}]}])),
+            ("ports", lambda a: container(a).update(ports=[{"container_port": 8080}])),
+            ("startup_probe", lambda a: container(a).update(startup_probe=[{"tcp_socket": [{"port": 8080}]}])),
+            ("depends_on", lambda a: container(a).update(depends_on=["sidecar"])),
+            ("vpc_access", lambda a: task(a).update(vpc_access=[{"egress": "ALL_TRAFFIC"}])),
+            ("template_labels", lambda a: a["template"][0].update(labels={"k": "v"})),
+            ("delay_execution", lambda a: a["template"][0].update(delay_execution=True)),
+            ("run_execution_token", lambda a: a.update(run_execution_token="t")),
+            ("binary_authorization", lambda a: a.update(binary_authorization=[{"use_default": True}])),
+            ("resources", lambda a: container(a)["resources"][0].update(startup_cpu_boost=True)),
+            ("env_extra_field", lambda a: container(a)["env"][0].update(other="x")),
+        ):
+            for label, base in (("create", created), ("no-op", existing)):
+                for address in r.METADATA_JOB.values():
+                    rejected = deepcopy(base)
+                    mutate(self.metadata_item(rejected, address)["change"]["after"])
+                    with self.subTest(setting=name, action=label, job=address), self.assertRaises(c.ContractError):
+                        r.validate_plan(rejected)
+        # 作成時に値がunknownな未承認の設定も拒否する（Apply後に何が入るか分からない）。
+        for path, mark in (
+            ("working_dir", {"template": [{"template": [{"containers": [{"working_dir": True}]}]}]}),
+            ("volumes", {"template": [{"template": [{"volumes": True}]}]}),
+            ("labels", {"labels": True}),
+        ):
+            rejected = deepcopy(created)
+            self.metadata_item(rejected, r.METADATA_JOB["run"])["change"]["after_unknown"] = mark
+            with self.subTest(unknown=path), self.assertRaisesRegex(c.ContractError, "^metadata-job-setting$"):
+                r.validate_plan(rejected)
 
     def test_health_detects_any_single_missed_run_before_the_next_run(self):
         source = (ROOT / "system/core/mypage/metadata_cleanup.go").read_text()

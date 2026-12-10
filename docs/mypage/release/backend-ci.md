@@ -135,7 +135,7 @@ Operator イメージを使う 3 つの Cloud Run Job（maintenance の `mypage-
 2. [operator_release.py](../../../infra/mypage-platform/scripts/operator_release.py) が、固定 actor・対象環境の ref・caller・初回実行・SHA 一致を認証前に検査したうえで、Environment `mypage-<dev|prod>-operator` と `mypage-operator-deploy` SA/WIF で短命トークンを取得します。
    - `tag → digest` を再確認し、3 つの Job すべての identity・設定（実行 SA・timeout・command・引数・環境変数）・現イメージを読み取ります。1 つでも存在しない（`operator-job-missing`）か設定が契約と違う場合は、どの Job にも書き込まずに停止します。
    - イメージが配備対象と異なる Job だけを、上の順に 1 つずつ、コンテナイメージだけの etag 付き PATCH で更新します。既に配備対象のイメージを使う Job は書き込まずに `unchanged` と記録するため、途中で止まった Run の後に新しい Run を起動すれば残りの Job だけが更新されます。
-   - 各 Job について generation の更新（前進）と、イメージ以外の設定が不変であることを読み戻して確認し、初めて成功とします（`labels` / `annotations` は GET から保持し、`executionCount` などの出力専用状態は競合判定に使いません）。Job の書き込みと読み戻しは配備全体で 480 秒までです（トークンの有効期間 600 秒に収めるため）。各 PATCH の前に残りが 60 秒未満なら `operator-deploy-budget` で停止し、各リクエストの待ち時間も残りの時間に収めます。
+   - 各 Job について generation の更新（前進）と、イメージ以外の設定が不変であることを読み戻して確認し、初めて成功とします（`labels` / `annotations` は GET から保持し、`executionCount` などの出力専用状態は競合判定に使いません）。事前検査・Job の書き込み・最終の読み戻しは、合わせて 480 秒の共通の期限に収めます（ジョブの上限 10 分とトークンの有効期間 600 秒から、checkout・認証と、失敗時も記録を残すアップロードの時間を除くため）。期限の最後の 140 秒は最終の読み戻し（3 つの Job の再読とブランチ HEAD の再確認）に残し、書き込みとその確認はその手前で終えます。各 PATCH の前に書き込みに使える残りが 60 秒未満なら、書き込まずに `operator-deploy-budget` で停止します。各リクエストの待ち時間も期限までの残りに収めます。
 3. **Job の実行は行いません**（maintenance の実行はメンテナンス状態を、メタデータ削除の実行は Firestore を変更するため）。API Service・Hosting・Terraform・State・IAM・Cloud Scheduler にも触れません。
 4. 成否にかかわらず `mypage-operator-release-record`（schema 2、Job ごとの旧イメージ・旧 generation・状態を含む）を 14 日間保存し、資格情報を持たない受領ジョブが `operator_release.py receipt` で 3 つの Job がすべて `confirmed` か `unchanged` であることを再検査して `mypage-operator-verified-record` を残します（自動再試行・自動ロールバックなし）。
 

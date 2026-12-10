@@ -218,8 +218,20 @@ class OperatorReleaseTest(unittest.TestCase):
                 o.wait_job_update('token', operation, job(), release())
 
     def execute(self, *, moved=None, unchanged=(), superseded=False, without=None, missing=None,
-                source_files=None, clock=None):
-        """Run deploy() against fake Jobs. unchanged lists Jobs already serving the target image."""
+                source_files=None, advance=None, error=None):
+        """Run deploy() against fake Jobs. unchanged lists Jobs already serving the target image.
+
+        advance(kind, name, timeout) returns the seconds a request takes on the fake clock
+        (kind is head, git, get or patch). Every request's timeout must end by the deadline.
+        """
+        start = 1000.0
+        now = [start]
+
+        def tick(kind, name, timeout):
+            self.assertLessEqual(timeout, start + o.DEPLOY_BUDGET_SECONDS - now[0])
+            if advance:
+                now[0] += advance(kind, name, timeout)
+
         before_jobs = {name: job(after=name in unchanged, name=name) for name in o.JOBS}
         after_jobs = {name: deepcopy(before_jobs[name]) if name in unchanged else job(after=True, name=name)
                       for name in o.JOBS}
@@ -232,14 +244,17 @@ class OperatorReleaseTest(unittest.TestCase):
                 env.pop(without)
             path = Path(directory) / 'mypage-operator-release-record.json'
 
-            def github(url, *, token=None, github=False):
+            def github(url, *, token=None, github=False, timeout=None):
                 # The real branch HEAD check runs; only the HTTP transport is fake.
+                self.assertTrue(0 < timeout <= o.GITHUB_TIMEOUT_SECONDS)
+                tick('head', None, timeout)
                 self.assertTrue(github and token == 'synthetic-github')
                 self.assertTrue(url.endswith('/git/ref/heads/' + o.c.REF.removeprefix('refs/heads/')))
                 return 200, {}, json.dumps({'object': {'sha': env['GITHUB_SHA']}}).encode()
 
             def jobrequest(token, body=None, *, url=o.JOB_URL, missing_ok=False, timeout=o.REQUEST_TIMEOUT_SECONDS):
                 self.assertTrue(0 < timeout <= o.REQUEST_TIMEOUT_SECONDS)
+                tick('patch' if body is not None else 'get', by_patch.get(url) or by_url.get(url), timeout)
                 if body is not None:
                     name = by_patch[url]
                     entry = next(item for item in json.loads(path.read_bytes())['jobs'] if item['name'] == name)
@@ -266,8 +281,10 @@ class OperatorReleaseTest(unittest.TestCase):
 
             files = source_files if source_files is not None else built_source()
 
-            def git(args):
+            def git(args, timeout=None):
                 # Only the git transport is fake; verify_metadata_command reads the source as in CI.
+                self.assertTrue(0 < timeout <= o.GIT_TIMEOUT_SECONDS)
+                tick('git', None, timeout)
                 command, target = args[0], args[-1]
                 sha, _, name = target.partition(':')
                 self.assertEqual(sha, release()['image_source_sha'])
@@ -275,12 +292,15 @@ class OperatorReleaseTest(unittest.TestCase):
                     return 128, b''
                 return 0, (b'' if command == 'cat-file' else files[name].encode())
 
-            clock_patch = patch.object(o.time, 'monotonic', side_effect=clock) if clock else patch.object(o.time, 'sleep')
             with patch.object(o, 'declaration', return_value=release()), \
                  patch.object(o, 'registry'), patch.object(o.hosting, 'http', side_effect=github), \
-                 patch.object(o, 'git_source', side_effect=git), clock_patch, \
+                 patch.object(o, 'git_source', side_effect=git), \
+                 patch.object(o.time, 'monotonic', side_effect=lambda: now[0]), \
                  patch.object(o, 'job_request', side_effect=jobrequest), patch.object(o.time, 'sleep'):
-                if moved or superseded or without or missing or source_files is not None or clock:
+                if error:
+                    with self.assertRaisesRegex(ValueError, error):
+                        o.deploy(env)
+                elif moved or superseded or without or missing or source_files is not None:
                     with self.assertRaises(ValueError):
                         o.deploy(env)
                 else:
@@ -361,17 +381,60 @@ class OperatorReleaseTest(unittest.TestCase):
             self.assertIn(line, dockerfile)
 
     def test_no_job_is_patched_once_the_shared_budget_is_too_short(self):
-        # The first Job uses most of the budget; the next PATCH would start without
-        # time left to confirm it, so the release stops before writing it.
-        start = 1000.0
-        times = iter([start] + [start + 10] * 6 + [start + o.DEPLOY_BUDGET_SECONDS - o.MIN_WRITE_SECONDS + 1] * 100)
-        written, record = self.execute(clock=lambda: next(times))
+        # The write window ends FINAL_RESERVE_SECONDS before the deadline.
+        window = o.DEPLOY_BUDGET_SECONDS - o.FINAL_RESERVE_SECONDS
+        # The first Job's write uses most of the window; the next PATCH would start
+        # without time left to confirm it, so the release stops before writing it.
+        written, record = self.execute(
+            advance=lambda kind, name, timeout: window - o.MIN_WRITE_SECONDS + 1 if kind == 'patch' else 0,
+            error='^operator-deploy-budget$')
         self.assertEqual([name for name, _ in written], [MAINTENANCE])
         self.assertEqual([entry['status'] for entry in record['jobs']], ['confirmed', 'pending', 'pending'])
         self.assertEqual(record['readback'], 'pending')
+        # Slow pre-checks (inside the same deadline) leave no room for a write:
+        # the release stops with every Job untouched and its recovery record saved.
+        written, record = self.execute(
+            advance=lambda kind, name, timeout: (window - o.MIN_WRITE_SECONDS) / 2 + 1 if kind == 'git' else 0,
+            error='^operator-deploy-budget$')
+        self.assertEqual(written, [])
+        self.assertEqual([entry['status'] for entry in record['jobs']], ['pending'] * 3)
+        # Pre-checks that pass the deadline stop before the record exists.
+        written, record = self.execute(
+            advance=lambda kind, name, timeout: o.DEPLOY_BUDGET_SECONDS if kind == 'head' else 0,
+            error='^operator-deploy-budget$')
+        self.assertEqual(written, [])
+        self.assertIsNone(record)
         with self.assertRaisesRegex(ValueError, '^operator-deploy-budget$'), \
-             patch.object(o.time, 'monotonic', return_value=start + o.DEPLOY_BUDGET_SECONDS - 1):
-            o.start_job_update('token', job(), release(), start + o.DEPLOY_BUDGET_SECONDS)
+             patch.object(o.time, 'monotonic', return_value=1000.0 + o.DEPLOY_BUDGET_SECONDS - 1):
+            o.start_job_update('token', job(), release(), 1000.0 + o.DEPLOY_BUDGET_SECONDS)
+
+    def test_final_readback_fits_in_the_reserve_even_when_every_request_uses_its_timeout(self):
+        # Writes that run up to the end of the write window still leave the final
+        # readback (all Jobs and the branch HEAD) its worst case before the deadline.
+        window = o.DEPLOY_BUDGET_SECONDS - o.FINAL_RESERVE_SECONDS
+        state = {'writes': 0, 'heads': 0}
+
+        def advance(kind, name, timeout):
+            if kind == 'head':
+                state['heads'] += 1
+            if kind == 'patch':
+                state['writes'] += 1
+                # The last write is confirmed just before the write window closes.
+                return (window - o.MIN_WRITE_SECONDS) / 2 if state['writes'] < 3 else 0
+            final = state['writes'] == 3 and (kind == 'get' or state['heads'] == 2)
+            return timeout if final else 0
+
+        written, record = self.execute(advance=advance)
+        self.assertEqual(len(written), 3)
+        self.assertEqual(record['readback'], 'passed')
+        self.assertGreaterEqual(o.FINAL_RESERVE_SECONDS,
+                                len(o.JOBS) * o.REQUEST_TIMEOUT_SECONDS + o.GITHUB_TIMEOUT_SECONDS)
+        # The whole step, with the reserve, stays inside the job's 10-minute limit
+        # and the 600-second deployer token, leaving time for checkout, auth and upload.
+        self.assertLessEqual(o.DEPLOY_BUDGET_SECONDS + 60, 600)
+        guide = (Path(o.hosting.ROOT) / 'docs/mypage/release/backend-ci.md').read_text(encoding='utf-8')
+        self.assertIn('合わせて ' + str(o.DEPLOY_BUDGET_SECONDS) + ' 秒', guide)
+        self.assertIn('最後の ' + str(o.FINAL_RESERVE_SECONDS) + ' 秒', guide)
 
     def test_job_requests_use_at_most_the_remaining_budget(self):
         with patch.object(o.time, 'monotonic', return_value=100.0):

@@ -372,15 +372,56 @@ def metadata_job_mode(job):
     return modes[0]
 
 
-def validate_metadata_job(mode, after, value, actions):
+# メタデータJobで設定してよいキー。ここにないキーは未設定（空）かつ既知でなければならない。
+# 作業ディレクトリ・ボリューム・ポート・プローブ・ラベル・実行トークンなど、宣言にない
+# 設定で実行内容が変わるのを防ぐ。providerが新しい任意属性を足しても未設定なら通る。
+METADATA_JOB_KEYS = {"project", "name", "location", "deletion_policy", "deletion_protection", "launch_stage", "template"}
+# Job本体の計算値（APIとproviderが埋める出力）。値の中身は検査しない。
+METADATA_JOB_COMPUTED = {
+    "conditions", "create_time", "creator", "delete_time", "effective_annotations", "effective_labels", "etag",
+    "execution_count", "expire_time", "generation", "id", "last_modifier", "latest_created_execution",
+    "observed_generation", "reconciling", "terminal_condition", "terraform_labels", "uid", "update_time",
+}
+METADATA_EXECUTION_KEYS = {"task_count", "parallelism", "template"}
+METADATA_TASK_KEYS = {"service_account", "max_retries", "timeout", "execution_environment", "containers"}
+METADATA_CONTAINER_KEYS = {"image", "command", "args", "env", "resources"}
+METADATA_ENV_KEYS = {"name", "value"}
+METADATA_RESOURCES_KEYS = {"limits"}
+
+
+def nested_unknown(unknown, key):
+    """after_unknownの入れ子ブロック（要素1つのlist）を取り出す。"""
+    child = unknown.get(key) if type(unknown) is dict else None
+    if type(child) is list and len(child) == 1 and type(child[0]) is dict:
+        return child[0]
+    return {}
+
+
+def only_declared(value, unknown, declared, check, computed=frozenset()):
+    """宣言したキーと計算値以外は、未設定（空）かつ既知でなければならない。"""
+    unknown = unknown if type(unknown) is dict else {}
+    for key in set(value) | set(unknown):
+        if key in declared or key in computed:
+            continue
+        c.need(value.get(key) in (None, "", False, [], {}) and not c.has_unknown(unknown.get(key)), check)
+
+
+def validate_metadata_job(mode, after, value, actions, unknown=None):
     spec = METADATA_JOBS[mode]
+    unknown = unknown if type(unknown) is dict else {}
+    only_declared(after, unknown, METADATA_JOB_KEYS, "metadata-job-setting", METADATA_JOB_COMPUTED)
     template = one(after.get("template"), "metadata-job-template")
+    template_unknown = nested_unknown(unknown, "template")
+    only_declared(template, template_unknown, METADATA_EXECUTION_KEYS, "metadata-job-setting")
     c.need(template.get("task_count") == 1 and template.get("parallelism") == 1, "metadata-job-single-task")
     task = one(template.get("template"), "metadata-job-task")
+    task_unknown = nested_unknown(template_unknown, "template")
+    only_declared(task, task_unknown, METADATA_TASK_KEYS, "metadata-job-setting")
     c.need(task.get("service_account") == METADATA_RUNTIME_EMAIL and task.get("max_retries") == 0 and
            task.get("timeout") == spec["timeout"] and task.get("execution_environment") == "EXECUTION_ENVIRONMENT_GEN2",
            "metadata-job-runtime")
     container = one(task.get("containers"), "metadata-job-container")
+    only_declared(container, nested_unknown(task_unknown, "containers"), METADATA_CONTAINER_KEYS, "metadata-job-setting")
     image = container.get("image")
     # 作成後のimageはDeploy Maintenance Operatorが所有する（専用packageか、作成時のAPI bootstrap）。
     c.need(type(image) is str and re.fullmatch(MAINTENANCE_JOB_IMAGE, image), "metadata-job-image")
@@ -393,7 +434,10 @@ def validate_metadata_job(mode, after, value, actions):
     c.need(len(env) == len(environment) and
            env == {"GOOGLE_CLOUD_PROJECT": c.PROJECT, "MYPAGE_ENVIRONMENT": c.ENVIRONMENT} and
            not any(item.get("value_source") for item in environment), "metadata-job-environment")
+    for item in environment:
+        only_declared(item, {}, METADATA_ENV_KEYS, "metadata-job-environment")
     resources = one(container.get("resources"), "metadata-job-resources")
+    only_declared(resources, {}, METADATA_RESOURCES_KEYS, "metadata-job-setting")
     c.need(resources.get("limits") == {"cpu": "1", "memory": "512Mi"}, "metadata-job-limits")
 
 
@@ -410,7 +454,7 @@ def validate_metadata_resource(address, after, unknown, value, actions):
         c.need(not c.has_unknown(unknown.get("condition")), "metadata-iam-unknown")
     elif address in METADATA_JOB.values():
         mode = next(mode for mode, item in METADATA_JOB.items() if item == address)
-        validate_metadata_job(mode, after, value, actions)
+        validate_metadata_job(mode, after, value, actions, unknown)
     elif address in METADATA_SCHEDULE.values():
         retry = one(after.get("retry_config"), "metadata-schedule-retry")
         retry_unknown = one(unknown.get("retry_config") or [{}], "metadata-schedule-retry")
