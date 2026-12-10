@@ -8,6 +8,12 @@ YouTube Study SpaceのDevelopment／Productionで採用済みのGCP resourceをT
 
 モニター用のメール・パスワード認証は、[認証用モジュール](modules/monitor-auth/README.md)で管理します。`beforeCreate`による新規登録制限は廃止済みで、公開登録と既存アカウントへのパスワード追加を許可しています。モニターデータの閲覧はFirestoreの許可リストで制限しており、DEVに適用済みの旧登録制限については段階撤去の完了後に最終構成へ切り替えます。
 
+## Terraform の配布物の信頼境界
+
+全6 root（Core / MyPage Platform / OAuth TTL の dev・prod）は Terraform CLI `1.16.4`、Google Provider `8.5.0` と既存の `.terraform.lock.hcl` を使用します。CI と認証付き Plan/Apply は共通の [インストーラー](../../.github/scripts/terraform_install.py) で Linux amd64 の CLI ZIP をリポジトリ内の SHA-256 と照合してから実行します。ダウンロード元が提供する最新の checksum をその場で信頼しません。Provider の通常の初期化は `-lockfile=readonly` とし、lockfile の更新はレビュー付き手動変更に限定します。
+
+[HCSEC-2026-64](https://discuss.hashicorp.com/t/hcsec-2026-64-security-update-regarding-hashicorp-ci-systems/78844) の調査と署名・配布認証情報の復旧が公式に確認できるまでは Terraform / Provider を更新せず、`init -upgrade` や lockfile の再生成結果の採用を行わないでください。CLI hash は事件前の第三者の[固定コミット](https://github.com/cashapp/hermit-packages/blob/538c90bb7d5b878e226f3cb65b4fd2e941a9e42a/terraform.hcl)に由来し、インストーラーが対応しない macOS などのローカル実行用の配布物も同じコミットの hash で照合できます。更新再開時も独立した信頼できる情報源で hash を確認し、CLI pin・Provider lock・テストを一括レビューします。ローカル実行でも既知の検証済み配布物を使い、ハッシュが一致しなければ実行を中止してください。
+
 ## 通常のGCP Infrastructure運用
 
 手動操作の入口は `Terraform`（[`terraform.yml`](../../.github/workflows/terraform.yml)）の `workflow_dispatch` です。利用者は以下の 3 項目を選択して実行します。
