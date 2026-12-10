@@ -178,23 +178,26 @@ describe('offline public release configuration', () => {
 	it.each([
 		['test-youtube-study-space', 'G-E31NHW939V'],
 		['youtube-study-space', 'G-ZJ1VPVT2L2'],
-	])('accepts a public manifest for %s with its registered measurement ID', (projectID, measurementID) => {
-		const input = fixture()
-		input.deployment.projectID = projectID
-		input.frontend.VITE_FIREBASE_PROJECT_ID = projectID
-		input.frontend.VITE_FIREBASE_AUTH_DOMAIN = `${projectID}.firebaseapp.com`
-		input.frontend.VITE_MYPAGE_GA4_ID = measurementID
-		input.backend = { ...input.deployment }
-		if (input.hosting) input.hosting.projectID = projectID
-		const result = checkReleaseConfig(
-			input,
-			projectID === 'youtube-study-space'
-				? { policyEffectiveDate: '2026-11-20' }
-				: undefined,
-		)
-		expect(result.configurationValid).toBe(true)
-		expect(result.releaseReady).toBe(false)
-	})
+	])(
+		'accepts a public manifest for %s with its registered measurement ID',
+		(projectID, measurementID) => {
+			const input = fixture()
+			input.deployment.projectID = projectID
+			input.frontend.VITE_FIREBASE_PROJECT_ID = projectID
+			input.frontend.VITE_FIREBASE_AUTH_DOMAIN = `${projectID}.firebaseapp.com`
+			input.frontend.VITE_MYPAGE_GA4_ID = measurementID
+			input.backend = { ...input.deployment }
+			if (input.hosting) input.hosting.projectID = projectID
+			const result = checkReleaseConfig(
+				input,
+				projectID === 'youtube-study-space'
+					? { policyEffectiveDate: '2026-11-20' }
+					: undefined,
+			)
+			expect(result.configurationValid).toBe(true)
+			expect(result.releaseReady).toBe(false)
+		},
+	)
 	it('reports missing and malformed fields using known field paths', () => {
 		const input = fixture()
 		delete input.frontend.VITE_FIREBASE_API_KEY
@@ -232,28 +235,31 @@ describe('offline public release configuration', () => {
 	it.each([
 		'linked-synthetic-site.firebaseapp.com',
 		'linked-synthetic-site.web.app',
-	])('accepts a Hosting site ID distinct from the project ID: %s', (authDomain) => {
-		const input = fixture()
-		input.deployment.publicOrigin = 'https://linked-synthetic-site.web.app'
-		if (!input.backend || !input.hosting)
-			throw new Error('Synthetic fixture unavailable')
-		input.backend.publicOrigin = input.deployment.publicOrigin
-		input.hosting.publicOrigin = input.deployment.publicOrigin
-		input.frontend.VITE_FIREBASE_AUTH_DOMAIN = authDomain
-		input.frontend.VITE_MYPAGE_PUBLIC_ORIGIN = input.deployment.publicOrigin
-		const result = checkReleaseConfig(input)
-		expect(result.configurationValid).toBe(true)
-		expect(result.releaseReady).toBe(false)
-		expect(result.pendingGates).toContain(
-			'project-app-auth-domain-registration',
-		)
-		input.frontend.VITE_FIREBASE_AUTH_DOMAIN = 'other-site.firebaseapp.com'
-		diagnostic(
-			checkReleaseConfig(input),
-			'frontend.VITE_FIREBASE_AUTH_DOMAIN',
-			'MISMATCH',
-		)
-	})
+	])(
+		'accepts a Hosting site ID distinct from the project ID: %s',
+		(authDomain) => {
+			const input = fixture()
+			input.deployment.publicOrigin = 'https://linked-synthetic-site.web.app'
+			if (!input.backend || !input.hosting)
+				throw new Error('Synthetic fixture unavailable')
+			input.backend.publicOrigin = input.deployment.publicOrigin
+			input.hosting.publicOrigin = input.deployment.publicOrigin
+			input.frontend.VITE_FIREBASE_AUTH_DOMAIN = authDomain
+			input.frontend.VITE_MYPAGE_PUBLIC_ORIGIN = input.deployment.publicOrigin
+			const result = checkReleaseConfig(input)
+			expect(result.configurationValid).toBe(true)
+			expect(result.releaseReady).toBe(false)
+			expect(result.pendingGates).toContain(
+				'project-app-auth-domain-registration',
+			)
+			input.frontend.VITE_FIREBASE_AUTH_DOMAIN = 'other-site.firebaseapp.com'
+			diagnostic(
+				checkReleaseConfig(input),
+				'frontend.VITE_FIREBASE_AUTH_DOMAIN',
+				'MISMATCH',
+			)
+		},
+	)
 	it('rejects app/project-number mismatch and leaves custom-domain registration pending', () => {
 		const input = fixture()
 		input.deployment.webAppID = '1:987654321:web:synthetic'
@@ -312,50 +318,48 @@ describe('offline public release configuration', () => {
 			measurementID: 'G-ZJ1VPVT2L2',
 			wrongID: 'G-E31NHW939V',
 		},
-	] as const)('requires $environment GA4 release configuration', ({
-		environment,
-		projectID,
-		measurementID,
-		wrongID,
-	}) => {
-		const input = fixture()
-		input.deployment.environment = environment
-		input.deployment.projectID = projectID
-		input.frontend.VITE_FIREBASE_PROJECT_ID = projectID
-		input.frontend.VITE_FIREBASE_AUTH_DOMAIN = `${projectID}.firebaseapp.com`
-		input.backend = { ...input.deployment }
-		delete input.hosting
-		delete input.frontend.VITE_MYPAGE_GA4_ID
-		delete input.frontend.VITE_MYPAGE_PUBLIC_ORIGIN
-		const options =
-			environment === 'production'
-				? { policyEffectiveDate: '2026-11-20' }
-				: undefined
-		const missing = checkReleaseConfig(input, options)
-		diagnostic(missing, 'frontend.VITE_MYPAGE_GA4_ID', 'MISSING_FIELD')
-		diagnostic(missing, 'frontend.VITE_MYPAGE_PUBLIC_ORIGIN', 'MISSING_FIELD')
-		input.frontend.VITE_MYPAGE_PUBLIC_ORIGIN = input.deployment.publicOrigin
-		input.frontend.VITE_MYPAGE_GA4_ID = wrongID
-		diagnostic(
-			checkReleaseConfig(input, options),
-			'frontend.VITE_MYPAGE_GA4_ID',
-			'MISMATCH',
-		)
-		input.frontend.VITE_MYPAGE_GA4_ID = 'invalid'
-		diagnostic(
-			checkReleaseConfig(input, options),
-			'frontend.VITE_MYPAGE_GA4_ID',
-			'INVALID_FIELD',
-		)
-		input.frontend.VITE_MYPAGE_GA4_ID = measurementID
-		expect(checkReleaseConfig(input, options).configurationValid).toBe(true)
-		input.frontend.VITE_MYPAGE_PUBLIC_ORIGIN = 'https://other.invalid'
-		diagnostic(
-			checkReleaseConfig(input, options),
-			'frontend.VITE_MYPAGE_PUBLIC_ORIGIN',
-			'MISMATCH',
-		)
-	})
+	] as const)(
+		'requires $environment GA4 release configuration',
+		({ environment, projectID, measurementID, wrongID }) => {
+			const input = fixture()
+			input.deployment.environment = environment
+			input.deployment.projectID = projectID
+			input.frontend.VITE_FIREBASE_PROJECT_ID = projectID
+			input.frontend.VITE_FIREBASE_AUTH_DOMAIN = `${projectID}.firebaseapp.com`
+			input.backend = { ...input.deployment }
+			delete input.hosting
+			delete input.frontend.VITE_MYPAGE_GA4_ID
+			delete input.frontend.VITE_MYPAGE_PUBLIC_ORIGIN
+			const options =
+				environment === 'production'
+					? { policyEffectiveDate: '2026-11-20' }
+					: undefined
+			const missing = checkReleaseConfig(input, options)
+			diagnostic(missing, 'frontend.VITE_MYPAGE_GA4_ID', 'MISSING_FIELD')
+			diagnostic(missing, 'frontend.VITE_MYPAGE_PUBLIC_ORIGIN', 'MISSING_FIELD')
+			input.frontend.VITE_MYPAGE_PUBLIC_ORIGIN = input.deployment.publicOrigin
+			input.frontend.VITE_MYPAGE_GA4_ID = wrongID
+			diagnostic(
+				checkReleaseConfig(input, options),
+				'frontend.VITE_MYPAGE_GA4_ID',
+				'MISMATCH',
+			)
+			input.frontend.VITE_MYPAGE_GA4_ID = 'invalid'
+			diagnostic(
+				checkReleaseConfig(input, options),
+				'frontend.VITE_MYPAGE_GA4_ID',
+				'INVALID_FIELD',
+			)
+			input.frontend.VITE_MYPAGE_GA4_ID = measurementID
+			expect(checkReleaseConfig(input, options).configurationValid).toBe(true)
+			input.frontend.VITE_MYPAGE_PUBLIC_ORIGIN = 'https://other.invalid'
+			diagnostic(
+				checkReleaseConfig(input, options),
+				'frontend.VITE_MYPAGE_PUBLIC_ORIGIN',
+				'MISMATCH',
+			)
+		},
+	)
 	it('requires GA4 script and collection sources in the release CSP inventory', () => {
 		const input = fixture()
 		if (!input.hosting) throw new Error('Missing synthetic hosting')
@@ -492,47 +496,56 @@ describe('offline public release configuration', () => {
 	it.each([
 		['production environment', 'production', 'demo-synthetic-mypage'],
 		['production project ID', 'development', 'youtube-study-space'],
-	] as const)('requires a valid policy effective date for %s', (_label, environment, projectID) => {
-		const input = fixture()
-		input.deployment.environment = environment
-		input.deployment.projectID = projectID
-		input.frontend.VITE_FIREBASE_PROJECT_ID = projectID
-		input.frontend.VITE_FIREBASE_AUTH_DOMAIN = `${projectID}.firebaseapp.com`
-		if (projectID === 'youtube-study-space')
-			input.frontend.VITE_MYPAGE_GA4_ID = 'G-ZJ1VPVT2L2'
-		input.backend = { ...input.deployment }
-		if (input.hosting) {
-			input.hosting.environment = environment
-			input.hosting.projectID = projectID
-			input.hosting.region =
-				environment === 'production' ? 'asia-northeast2' : 'asia-southeast2'
-		}
-		for (const missing of [undefined, '']) {
-			const result = checkReleaseConfig(input, {
-				policyEffectiveDate: missing,
-			})
-			diagnostic(result, 'policy.effectiveDate', 'MISSING_FIELD')
+	] as const)(
+		'requires a valid policy effective date for %s',
+		(_label, environment, projectID) => {
+			const input = fixture()
+			input.deployment.environment = environment
+			input.deployment.projectID = projectID
+			input.frontend.VITE_FIREBASE_PROJECT_ID = projectID
+			input.frontend.VITE_FIREBASE_AUTH_DOMAIN = `${projectID}.firebaseapp.com`
+			if (projectID === 'youtube-study-space')
+				input.frontend.VITE_MYPAGE_GA4_ID = 'G-ZJ1VPVT2L2'
+			input.backend = { ...input.deployment }
+			if (input.hosting) {
+				input.hosting.environment = environment
+				input.hosting.projectID = projectID
+				input.hosting.region =
+					environment === 'production' ? 'asia-northeast2' : 'asia-southeast2'
+			}
+			for (const missing of [undefined, '']) {
+				const result = checkReleaseConfig(input, {
+					policyEffectiveDate: missing,
+				})
+				diagnostic(result, 'policy.effectiveDate', 'MISSING_FIELD')
+				expect(
+					result.diagnostics.find((d) => d.field === 'policy.effectiveDate')
+						?.action,
+				).toContain('POLICY_EFFECTIVE_DATE')
+			}
+			for (const invalid of [
+				'2026-02-30',
+				'2026-02-29',
+				'TBD',
+				20261120,
+				null,
+			]) {
+				const result = checkReleaseConfig(input, {
+					policyEffectiveDate: invalid,
+				})
+				diagnostic(result, 'policy.effectiveDate', 'INVALID_FIELD')
+			}
 			expect(
-				result.diagnostics.find((d) => d.field === 'policy.effectiveDate')
-					?.action,
-			).toContain('POLICY_EFFECTIVE_DATE')
-		}
-		for (const invalid of ['2026-02-30', '2026-02-29', 'TBD', 20261120, null]) {
-			const result = checkReleaseConfig(input, {
-				policyEffectiveDate: invalid,
-			})
-			diagnostic(result, 'policy.effectiveDate', 'INVALID_FIELD')
-		}
-		expect(
-			checkReleaseConfig(input, { policyEffectiveDate: '2026-11-20' })
-				.configurationValid,
-		).toBe(true)
-		expect(
-			checkReleaseConfigJSON(JSON.stringify(input), {
-				policyEffectiveDate: '2028-02-29',
-			}).configurationValid,
-		).toBe(true)
-	})
+				checkReleaseConfig(input, { policyEffectiveDate: '2026-11-20' })
+					.configurationValid,
+			).toBe(true)
+			expect(
+				checkReleaseConfigJSON(JSON.stringify(input), {
+					policyEffectiveDate: '2028-02-29',
+				}).configurationValid,
+			).toBe(true)
+		},
+	)
 })
 
 describe('explicit bounded configuration CLI', () => {
