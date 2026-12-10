@@ -20,6 +20,8 @@ const (
 	MetadataCleanupHealthLogID = "mypage-metadata-cleanup-health"
 	// Cloud Logging の書き込みに必要な最小スコープ。
 	CloudLoggingWriteScope = "https://www.googleapis.com/auth/logging.write"
+	// entries:write の正常応答は `{}` なので、これを超える応答は受理の確認とみなさない。
+	cloudLoggingMaxResponseBytes = 64 << 10
 )
 
 var (
@@ -60,6 +62,8 @@ type cloudLoggingResource struct {
 }
 
 var errCloudLoggingToken = errors.New("cloud logging token unavailable")
+
+var errCloudLoggingResponseTooLarge = errors.New("cloud logging response too large")
 
 // ValidateResource はログ名とリソースラベルに使うプロジェクト・リージョン・ジョブ名を検査する。
 // 呼び出し元は削除処理を始める前にこれを確認し、シグナルを書けない構成で削除を開始しない。
@@ -124,7 +128,11 @@ func (r *CloudLoggingMetadataCleanupHealthRecorder) RecordHealth(ctx context.Con
 		return fmt.Errorf("send cleanup health log: %w", err)
 	}
 	// 応答本文は読み捨て、エラーには含めない（ステータスコードだけを返す）。
-	_, drainErr := io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
+	// 上限を 1 バイト超えて読み、上限を超えた応答は読み切れなかったものとして扱う。
+	read, drainErr := io.Copy(io.Discard, io.LimitReader(resp.Body, cloudLoggingMaxResponseBytes+1))
+	if drainErr == nil && read > cloudLoggingMaxResponseBytes {
+		drainErr = errCloudLoggingResponseTooLarge
+	}
 	closeErr := resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
 		return fmt.Errorf("cleanup health log rejected: status %d", resp.StatusCode)

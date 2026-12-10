@@ -168,6 +168,27 @@ func TestCloudLoggingHealthRecorderFailsWithoutLeakingResponse(t *testing.T) {
 		require.Error(t, err)
 		require.Contains(t, err.Error(), "read cleanup health log response")
 	})
+	t.Run("oversized-2xx-is-not-accepted", func(t *testing.T) {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			// 正常応答は {} だけなので、上限を超える 2xx は受理の確認とみなさない。
+			if _, err := w.Write(make([]byte, cloudLoggingMaxResponseBytes+1)); err != nil {
+				t.Error(err)
+			}
+		}))
+		defer server.Close()
+		err := cloudLoggingRecorderFor(server).RecordHealth(context.Background(), healthy)
+		require.ErrorIs(t, err, errCloudLoggingResponseTooLarge)
+		require.Contains(t, err.Error(), "read cleanup health log response")
+	})
+	t.Run("2xx-at-size-limit-is-accepted", func(t *testing.T) {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			if _, err := w.Write(make([]byte, cloudLoggingMaxResponseBytes)); err != nil {
+				t.Error(err)
+			}
+		}))
+		defer server.Close()
+		require.NoError(t, cloudLoggingRecorderFor(server).RecordHealth(context.Background(), healthy))
+	})
 	t.Run("deadline", func(t *testing.T) {
 		release := make(chan struct{})
 		server := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
