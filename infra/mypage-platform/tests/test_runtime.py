@@ -893,6 +893,31 @@ class RuntimeTest(unittest.TestCase):
         granted = plan_read.split("を Plan SA")[0]
         self.assertEqual(set(re.findall(r"`(cloudscheduler\.[a-zA-Z.]+)`", granted)), {"cloudscheduler.jobs.get"})
 
+    def test_metadata_resources_accept_the_real_provider_create_plan(self):
+        # terraform show -json of a create-only plan by google provider 8.5.0 for the
+        # module's 14 metadata resource blocks, with this test's project, region and
+        # bootstrap image. The provider plans unset optional fields as null or [], and
+        # the Jobs' startup_probe (optional+computed) as unknown.
+        recorded = json.loads((ROOT / "infra/mypage-platform/tests/metadata-create-plan.provider-8.5.0.json").read_text())
+        self.assertEqual(recorded["provider"], "registry.terraform.io/hashicorp/google 8.5.0")
+        real = {item["address"]: item for item in recorded["resource_changes"]}
+        self.assertEqual(set(real), set(r.metadata_cleanup_resource_contract()))
+        for address in r.METADATA_JOB.values():
+            self.assertIs(real[address]["change"]["after_unknown"]["template"][0]["template"][0]["containers"][0]["startup_probe"], True)
+        plan = fixture(public=True, missing_metadata=True)
+        for item in plan["resource_changes"]:
+            if item["address"] in real:
+                self.assertEqual(real[item["address"]]["type"], item["address"].rsplit(".", 2)[-2])
+                item["change"] = deepcopy(real[item["address"]]["change"])
+        self.assertEqual(r.validate_plan(plan)["creates"], 14)
+        # A known startup probe is still an unapproved setting.
+        rejected = deepcopy(plan)
+        change = self.metadata_item(rejected, r.METADATA_JOB["run"])["change"]
+        change["after"]["template"][0]["template"][0]["containers"][0]["startup_probe"] = [{"tcp_socket": [{"port": 8080}]}]
+        change["after_unknown"]["template"][0]["template"][0]["containers"][0].pop("startup_probe")
+        with self.assertRaisesRegex(c.ContractError, "^metadata-job-setting$"):
+            r.validate_plan(rejected)
+
     def test_metadata_jobs_reject_settings_outside_the_declared_shape(self):
         def task(after):
             return after["template"][0]["template"][0]

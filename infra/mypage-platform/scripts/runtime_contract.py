@@ -385,6 +385,9 @@ METADATA_JOB_COMPUTED = {
 METADATA_EXECUTION_KEYS = {"task_count", "parallelism", "template"}
 METADATA_TASK_KEYS = {"service_account", "max_retries", "timeout", "execution_environment", "containers"}
 METADATA_CONTAINER_KEYS = {"image", "command", "args", "env", "resources"}
+# providerが任意かつ計算値として扱うブロック。設定しなければ作成時はunknownになるが、
+# 既知の値が入っている場合は他の未承認の設定と同じく空でなければならない。
+METADATA_CONTAINER_COMPUTED_BLOCKS = {"startup_probe"}
 METADATA_ENV_KEYS = {"name", "value"}
 METADATA_RESOURCES_KEYS = {"limits"}
 
@@ -397,13 +400,17 @@ def nested_unknown(unknown, key):
     return {}
 
 
-def only_declared(value, unknown, declared, check, computed=frozenset()):
-    """宣言したキーと計算値以外は、未設定（空）かつ既知でなければならない。"""
+def only_declared(value, unknown, declared, check, computed=frozenset(), may_be_unknown=frozenset()):
+    """宣言したキーと計算値以外は、未設定（空）かつ既知でなければならない。
+
+    may_be_unknownのキーは、作成時のunknownだけを認める（既知なら空であること）。
+    """
     unknown = unknown if type(unknown) is dict else {}
     for key in set(value) | set(unknown):
         if key in declared or key in computed:
             continue
-        c.need(value.get(key) in (None, "", False, [], {}) and not c.has_unknown(unknown.get(key)), check)
+        c.need(value.get(key) in (None, "", False, [], {}) and
+               (key in may_be_unknown or not c.has_unknown(unknown.get(key))), check)
 
 
 def validate_metadata_job(mode, after, value, actions, unknown=None):
@@ -421,7 +428,8 @@ def validate_metadata_job(mode, after, value, actions, unknown=None):
            task.get("timeout") == spec["timeout"] and task.get("execution_environment") == "EXECUTION_ENVIRONMENT_GEN2",
            "metadata-job-runtime")
     container = one(task.get("containers"), "metadata-job-container")
-    only_declared(container, nested_unknown(task_unknown, "containers"), METADATA_CONTAINER_KEYS, "metadata-job-setting")
+    only_declared(container, nested_unknown(task_unknown, "containers"), METADATA_CONTAINER_KEYS, "metadata-job-setting",
+                  may_be_unknown=METADATA_CONTAINER_COMPUTED_BLOCKS)
     image = container.get("image")
     # 作成後のimageはDeploy Maintenance Operatorが所有する（専用packageか、作成時のAPI bootstrap）。
     c.need(type(image) is str and re.fullmatch(MAINTENANCE_JOB_IMAGE, image), "metadata-job-image")
