@@ -53,14 +53,13 @@ describe('public policy constants', () => {
 			effectiveDate: POLICY_EFFECTIVE_DATE,
 		})
 	})
-	it.each([
-		undefined,
-		'',
-		'synthetic-unknown-project',
-	])('shows no contact destination for unknown project %s', (project) => {
-		vi.stubEnv('VITE_FIREBASE_PROJECT_ID', project)
-		vi.stubEnv('VITE_PUBLIC_CONTACT_URL', 'mailto:retired@example.invalid')
-		expect(publicPolicyConfig().contactURL).toBeUndefined()
-		expect(publicPolicyConfig().operatorName).toBe('らいど開発')
-	})
+	it.each([undefined, '', 'synthetic-unknown-project'])(
+		'shows no contact destination for unknown project %s',
+		(project) => {
+			vi.stubEnv('VITE_FIREBASE_PROJECT_ID', project)
+			vi.stubEnv('VITE_PUBLIC_CONTACT_URL', 'mailto:retired@example.invalid')
+			expect(publicPolicyConfig().contactURL).toBeUndefined()
+			expect(publicPolicyConfig().operatorName).toBe('らいど開発')
+		},
+	)
 })
