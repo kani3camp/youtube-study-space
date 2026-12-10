@@ -17,6 +17,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[3]
 GCP = ROOT / "infra/gcp"
@@ -172,6 +173,18 @@ class MetadataCleanupAlertsTest(unittest.TestCase):
                 self.assertGreater(seconds(condition["aggregations"][0]["alignment_period"]),
                                    seconds(condition["duration"]))
                 self.assertEqual(after["alert_strategy"][0]["auto_close"], "1800s")
+                # Closing means data stopped, not recovery, so only openings notify.
+                self.assertEqual(after["alert_strategy"][0]["notification_prompts"], ["OPENED"])
+        failed = policies["google_monitoring_alert_policy.execution_failed[0]"]["change"]["after"]
+        # The complement of the absence conditions: no failure spelling can be missed.
+        self.assertIn('metric.labels.result != "succeeded"', failed["conditions"][0]["condition_threshold"][0]["filter"])
+
+    def test_silence_alerts_notify_opening_and_recovery(self):
+        policies = self.alerts(self.module_plans["development_alerts_notify_the_owned_channel"])
+        for key in ("cleanup", "health"):
+            with self.subTest(key=key):
+                after = policies[f'google_monitoring_alert_policy.missing_success["{key}"]']["change"]["after"]
+                self.assertEqual(after["alert_strategy"][0]["notification_prompts"], ["OPENED", "CLOSED"])
 
     def test_dev_wiring_creates_alerts_notifying_the_owned_channel_through_the_normal_contract(self):
         changes = self.dev_plans["enabled_with_the_owned_channel"]["resource_changes"]
@@ -201,6 +214,39 @@ class MetadataCleanupAlertsTest(unittest.TestCase):
                   "complete": True, "resource_changes": [channel, *alerts.values()]}
         counts = ops.validate(native, {}, project=DEV_PROJECT)
         self.assertEqual((counts["create"], counts["no-op"], counts["update"], counts["delete"]), (5, 1, 0, 0))
+
+    def test_public_tfvars_carry_the_enable_flag(self):
+        for target, project in (("dev", DEV_PROJECT), ("prod", "youtube-study-space")):
+            transport = {"schema_version": "gcp-migration-inputs-v1", "manifest": {}, "plan_integrity_key": "a" * 64,
+                         "tfvars": {"project_id": project}}
+            environment = {"NORMAL_TARGET": target, "NORMAL_INPUTS_JSON": json.dumps(transport)}
+            public = json.dumps({"mypage_metadata_cleanup_alerts_enabled": True}).encode()
+            with self.subTest(target=target), patch.object(ops.common, "decode_input_transport", return_value=transport), \
+                    patch.object(ops.selected_source, "read_file", return_value=public):
+                self.assertEqual(ops.inputs(environment)[0],
+                                 {"project_id": project, "mypage_metadata_cleanup_alerts_enabled": True})
+
+    def test_disabling_requires_a_reviewed_delete_of_every_alert_resource(self):
+        alerts = self.alerts(self.dev_plans["enabled_with_the_owned_channel"], PREFIX)
+        deletes = []
+        for item in alerts.values():
+            item = deepcopy(item)
+            item["change"].update(actions=["delete"], before=item["change"]["after"], after=None,
+                                  before_sensitive=item["change"]["after_sensitive"], after_sensitive=False,
+                                  after_unknown={})
+            deletes.append(item)
+        native = {"format_version": "1.2", "terraform_version": ops.common.VERSION, "errored": False,
+                  "complete": True, "resource_changes": deletes}
+        reviewed = {PREFIX + address: ["delete"] for address in sorted(ALERTS)}
+        with patch.object(ops.selected_source, "read_file",
+                          return_value=json.dumps({"destructive_changes": reviewed}).encode()):
+            approved = ops.review("dev")
+        self.assertEqual(ops.validate(native, approved, project=DEV_PROJECT)["delete"], 5)
+        with self.assertRaises(ValueError):
+            ops.validate(native, {}, project=DEV_PROJECT)
+        for omitted in sorted(reviewed):
+            with self.subTest(omitted=omitted), self.assertRaises(ValueError):
+                ops.validate(native, {k: v for k, v in reviewed.items() if k != omitted}, project=DEV_PROJECT)
 
 
 if __name__ == "__main__":

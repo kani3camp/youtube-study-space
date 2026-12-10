@@ -70,6 +70,7 @@ locals {
   # event visible for the 60-second retest; once data stops, the inactive
   # missing-data evaluation closes the alert so the next event notifies again.
   alignment_period = "600s"
+  channel_owned    = var.notification_channel == null ? false : startswith(var.notification_channel, "projects/${var.project_id}/notificationChannels/")
   event_auto_close = "1800s"
 }
 
@@ -90,6 +91,12 @@ resource "google_logging_metric" "health_alert" {
       key         = "reason"
       value_type  = "STRING"
       description = "Allow-listed health reason."
+    }
+  }
+  lifecycle {
+    precondition {
+      condition     = local.channel_owned
+      error_message = "Enabled alerts require an owned notification channel in the target project."
     }
   }
 }
@@ -128,12 +135,13 @@ resource "google_monitoring_alert_policy" "health_alert" {
   }
 
   alert_strategy {
-    auto_close = local.event_auto_close
+    auto_close           = local.event_auto_close
+    notification_prompts = ["OPENED"]
   }
 
   lifecycle {
     precondition {
-      condition     = var.notification_channel == null ? false : startswith(var.notification_channel, "projects/${var.project_id}/notificationChannels/")
+      condition     = local.channel_owned
       error_message = "Enabled alerts require an owned notification channel in the target project."
     }
   }
@@ -149,9 +157,11 @@ resource "google_monitoring_alert_policy" "execution_failed" {
   user_labels           = {}
 
   conditions {
+    # The complement of missing_success: any non-success result counts, so an
+    # unobserved spelling of a failure value is never silently missed.
     display_name = "Cleanup or health execution did not succeed"
     condition_threshold {
-      filter                  = "${local.execution_count} AND ${local.job_filter} AND resource.labels.job_name = one_of(\"${local.jobs.cleanup}\", \"${local.jobs.health}\") AND metric.labels.result = one_of(\"failed\", \"cancelled\")"
+      filter                  = "${local.execution_count} AND ${local.job_filter} AND resource.labels.job_name = one_of(\"${local.jobs.cleanup}\", \"${local.jobs.health}\") AND metric.labels.result != \"succeeded\""
       comparison              = "COMPARISON_GT"
       threshold_value         = 0
       duration                = "60s"
@@ -172,12 +182,13 @@ resource "google_monitoring_alert_policy" "execution_failed" {
   }
 
   alert_strategy {
-    auto_close = local.event_auto_close
+    auto_close           = local.event_auto_close
+    notification_prompts = ["OPENED"]
   }
 
   lifecycle {
     precondition {
-      condition     = var.notification_channel == null ? false : startswith(var.notification_channel, "projects/${var.project_id}/notificationChannels/")
+      condition     = local.channel_owned
       error_message = "Enabled alerts require an owned notification channel in the target project."
     }
   }
@@ -213,12 +224,13 @@ resource "google_monitoring_alert_policy" "missing_success" {
   }
 
   alert_strategy {
-    auto_close = "604800s"
+    auto_close           = "604800s"
+    notification_prompts = ["OPENED", "CLOSED"]
   }
 
   lifecycle {
     precondition {
-      condition     = var.notification_channel == null ? false : startswith(var.notification_channel, "projects/${var.project_id}/notificationChannels/")
+      condition     = local.channel_owned
       error_message = "Enabled alerts require an owned notification channel in the target project."
     }
   }

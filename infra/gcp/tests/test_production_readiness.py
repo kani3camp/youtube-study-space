@@ -352,16 +352,24 @@ class ProductionMockPlanTest(unittest.TestCase):
         failed = next(item for item in alerts if item["address"].endswith("execution_failed[0]"))["change"]["after"]
         self.assertIn('resource.labels.location = "asia-northeast2"',
                       failed["conditions"][0]["condition_threshold"][0]["filter"])
+        for item in alerts:
+            if "missing_success" in item["address"]:
+                with self.subTest(address=item["address"]):
+                    self.assertIn('resource.labels.location = "asia-northeast2"',
+                                  item["change"]["after"]["conditions"][0]["condition_absent"][0]["filter"])
         # The adoption is applied alone, so alerts cannot ride along its import.
+        # The executor passes the live numeric project alias; use the same path.
+        number = "123456789012"
         with self.assertRaises(ValueError):
-            ops.validate(self.native(changes), {}, project="youtube-study-space", primary_email_channel=self.ADOPTED)
+            ops.validate(self.native(changes), {}, project="youtube-study-space", project_number=number,
+                         primary_email_channel=self.ADOPTED)
         # Once adopted, the channel is a no-op and the creates pass the normal
         # contract, including the production project-reference checks.
         channel = deepcopy(next(item for item in changes if item["address"] == self.CHANNEL))
         channel["change"].pop("importing")
         channel["change"].update(actions=["no-op"], before=channel["change"]["after"],
                                  before_sensitive=channel["change"]["after_sensitive"])
-        counts = ops.validate(self.native([channel, *alerts]), {}, project="youtube-study-space")
+        counts = ops.validate(self.native([channel, *alerts]), {}, project="youtube-study-space", project_number=number)
         self.assertEqual((counts["create"], counts["no-op"], counts["update"], counts["delete"]), (5, 1, 0, 0))
 
 

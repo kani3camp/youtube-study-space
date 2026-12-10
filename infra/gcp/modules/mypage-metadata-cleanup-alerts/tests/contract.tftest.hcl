@@ -41,7 +41,7 @@ run "development_alerts_notify_the_owned_channel" {
     error_message = "Health warnings count only alert=true entries of the recorder's log name."
   }
   assert {
-    condition     = strcontains(google_monitoring_alert_policy.execution_failed[0].conditions[0].condition_threshold[0].filter, "resource.labels.location = \"asia-southeast2\" AND resource.labels.job_name = one_of(\"mypage-metadata-cleanup\", \"mypage-metadata-health\") AND metric.labels.result = one_of(\"failed\", \"cancelled\")")
+    condition     = strcontains(google_monitoring_alert_policy.execution_failed[0].conditions[0].condition_threshold[0].filter, "resource.labels.location = \"asia-southeast2\" AND resource.labels.job_name = one_of(\"mypage-metadata-cleanup\", \"mypage-metadata-health\") AND metric.labels.result != \"succeeded\"")
     error_message = "Failures cover both jobs in the environment's region."
   }
   assert {
@@ -75,7 +75,8 @@ run "missing_notification_channel_is_rejected" {
   variables {
     enabled = true
   }
-  expect_failures = [google_monitoring_alert_policy.health_alert, google_monitoring_alert_policy.execution_failed, google_monitoring_alert_policy.missing_success]
+  # The health policy depends on the metric, so the metric's check stops it first.
+  expect_failures = [google_logging_metric.health_alert, google_monitoring_alert_policy.execution_failed, google_monitoring_alert_policy.missing_success]
 }
 
 run "foreign_notification_channel_is_rejected" {
@@ -84,5 +85,6 @@ run "foreign_notification_channel_is_rejected" {
     enabled              = true
     notification_channel = "projects/other-project/notificationChannels/verified-fixture"
   }
-  expect_failures = [google_monitoring_alert_policy.health_alert, google_monitoring_alert_policy.execution_failed, google_monitoring_alert_policy.missing_success]
+  # The health policy depends on the metric, so the metric's check stops it first.
+  expect_failures = [google_logging_metric.health_alert, google_monitoring_alert_policy.execution_failed, google_monitoring_alert_policy.missing_success]
 }
