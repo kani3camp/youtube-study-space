@@ -19,10 +19,15 @@ import image_ops
 import runtime_contract as r
 
 
-def fixture(public=False, *, missing_maintenance=False):
-    """宣言済み実行系のPlan。既存のmaintenance境界はno-op、それ以外は作成として組み立てる。
+METADATA_RETRY = {"retry_count": 0, "max_retry_duration": "0s", "min_backoff_duration": "5s",
+                  "max_backoff_duration": "3600s", "max_doublings": 5}
+
+
+def fixture(public=False, *, missing_maintenance=False, missing_metadata=False):
+    """宣言済み実行系のPlan。既存のmaintenance・メタデータ削除の境界はno-op、それ以外は作成として組み立てる。
 
     missing_maintenance=Trueでは逆に、既存の実行系を保ったままmaintenance境界だけを作成する。
+    missing_metadata=Trueでは、既存の実行系を保ったままメタデータ削除の境界だけを作成する。
     """
     value = r.settings(json.loads((ROOT / "infra/mypage-platform/environments/dev/tests/runtime-settings.fixture.json").read_text()))
     after = r.resource_contract(runtime=True, public=public, value=value)
@@ -40,13 +45,30 @@ def fixture(public=False, *, missing_maintenance=False):
                             template=[{"service_account": c.EMAIL, "timeout": "30s", "max_instance_request_concurrency": 40,
                                        "execution_environment": "EXECUTION_ENVIRONMENT_GEN2", "scaling": [{"min_instance_count": 0, "max_instance_count": 1}],
                                        "containers": [container]}])
+    maintenance, metadata = set(r.maintenance_resource_contract()), set(r.metadata_cleanup_resource_contract())
+
+    def action(address):
+        if missing_maintenance:
+            return ["create"] if address in maintenance else ["no-op"]
+        if missing_metadata:
+            return ["create"] if address in metadata else ["no-op"]
+        return ["no-op"] if address in maintenance | metadata else ["create"]
+
     result = {"format_version": "1.2", "complete": True, "errored": False,
             "variables": {"runtime_settings": {"value": value}, "public_invoker": {"value": public}},
             "resource_changes": [{"address": address, "mode": "managed", "provider_name": "registry.terraform.io/hashicorp/google",
-                                  "change": {"actions": (["create"] if address in r.maintenance_resource_contract() else ["no-op"]) if missing_maintenance else (["no-op"] if address in r.maintenance_resource_contract() else ["create"]), "after": values, "after_unknown": {}}} for address, values in after.items()]}
+                                  "change": {"actions": action(address), "after": values, "after_unknown": {}}} for address, values in after.items()]}
     for item in result["resource_changes"]:
-        if item["address"] in {r.MAINTENANCE_ROLE} and item["change"]["actions"] == ["no-op"]:
+        if item["address"] in {r.MAINTENANCE_ROLE, r.METADATA_ROLE} and item["change"]["actions"] == ["no-op"]:
             item["change"]["after"]["deleted"] = False
+        if item["address"] in r.METADATA_SCHEDULE.values():
+            # backoffの各値はproviderの計算値。作成時はunknown、既存ならAPIの既定値になる。
+            if item["change"]["actions"] == ["create"]:
+                item["change"]["after"]["retry_config"] = [{"retry_count": 0}]
+                item["change"]["after_unknown"] = {"retry_config": [{key: True for key in METADATA_RETRY if key != "retry_count"}],
+                                                   "state": True}
+            else:
+                item["change"]["after"].update(retry_config=[dict(METADATA_RETRY)], state="ENABLED")
     if public:
         change = next(x['change'] for x in result['resource_changes'] if x['address'] == r.INVOKER)
         change.update(actions=['no-op'], importing={'id': r.PUBLIC_INVOKER_IMPORT_ID})
@@ -714,6 +736,163 @@ class RuntimeTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             c.context(env, "apply")
 
+
+    def metadata_item(self, plan, address):
+        return next(item for item in plan["resource_changes"] if item["address"] == address)
+
+    def test_existing_runtime_can_add_only_the_exact_metadata_cleanup_boundary(self):
+        plan = fixture(public=True, missing_metadata=True)
+        metadata = set(r.metadata_cleanup_resource_contract())
+        self.assertEqual(len(metadata), 14)
+        self.assertEqual(r.validate_plan(plan), {"resources": len(plan["resource_changes"]), "creates": len(metadata)})
+        for item in plan["resource_changes"]:
+            self.assertEqual(item["change"]["actions"], ["create"] if item["address"] in metadata else ["no-op"])
+        # 既存のmaintenance JobとSAの設定・権限は変えない（更新・置換は拒否）。
+        for address in (r.MAINTENANCE_JOB, r.MAINTENANCE_OPERATOR_SA, r.MAINTENANCE_ROLE, r.MAINTENANCE_FIRESTORE,
+                        r.OPERATOR_IMAGE_BINDING, r.SERVICE):
+            for actions in (["update"], ["delete", "create"]):
+                rejected = deepcopy(plan)
+                self.metadata_item(rejected, address)["change"]["actions"] = actions
+                with self.subTest(address=address, actions=actions), self.assertRaises(c.ContractError):
+                    r.validate_plan(rejected)
+        for address in metadata:
+            rejected = deepcopy(plan)
+            rejected["resource_changes"] = [item for item in rejected["resource_changes"] if item["address"] != address]
+            with self.subTest(missing=address), self.assertRaisesRegex(c.ContractError, "^runtime-resource-set$"):
+                r.validate_plan(rejected)
+            for actions in (["update"], ["delete", "create"]):
+                rejected = deepcopy(plan)
+                self.metadata_item(rejected, address)["change"]["actions"] = actions
+                with self.subTest(address=address, actions=actions), \
+                     self.assertRaisesRegex(c.ContractError, "^runtime-resource-action$"):
+                    r.validate_plan(rejected)
+
+    def test_metadata_cleanup_privileges_and_schedule_are_exact(self):
+        maintenance_sa = "serviceAccount:mypage-maintenance-job@" + c.PROJECT + ".iam.gserviceaccount.com"
+        target = lambda after: after["http_target"][0]
+        task = lambda after: after["template"][0]["template"][0]
+        container = lambda after: task(after)["containers"][0]
+        run, health = r.METADATA_JOB["run"], r.METADATA_JOB["health"]
+        schedule = r.METADATA_SCHEDULE["run"]
+        mutations = (
+            (r.METADATA_ROLE, lambda a: a.update(permissions=sorted(a["permissions"] + ["datastore.entities.delete"]))),
+            (r.METADATA_ROLE, lambda a: a.update(permissions=[x for x in a["permissions"] if x != "logging.logEntries.create"])),
+            (r.METADATA_FIRESTORE, lambda a: a.update(member=maintenance_sa)),
+            (r.METADATA_FIRESTORE, lambda a: a.update(role="roles/datastore.user")),
+            (r.METADATA_FIRESTORE, lambda a: a.update(condition=[{"expression": "true"}])),
+            (r.METADATA_INVOKER_ROLE, lambda a: a.update(permissions=["run.jobs.run", "run.jobs.runWithOverrides"])),
+            (r.METADATA_JOB_INVOKER["run"], lambda a: a.update(role="roles/run.invoker")),
+            (r.METADATA_JOB_INVOKER["run"], lambda a: a.update(role="roles/run.jobsExecutorWithOverrides")),
+            (r.METADATA_JOB_INVOKER["health"], lambda a: a.update(member="allUsers")),
+            (r.METADATA_JOB_INVOKER["health"], lambda a: a.update(name="mypage-maintenance-operator")),
+            (r.METADATA_IMAGE_BINDING["run"], lambda a: a.update(member="serviceAccount:mypage-backend-deploy@" + c.PROJECT + ".iam.gserviceaccount.com")),
+            (r.METADATA_IMAGE_ACT_AS, lambda a: a.update(role="roles/iam.serviceAccountTokenCreator")),
+            (r.METADATA_IMAGE_ACT_AS, lambda a: a.update(service_account_id="projects/" + c.PROJECT + "/serviceAccounts/" + c.EMAIL)),
+            (r.METADATA_SA, lambda a: a.update(disabled=True)),
+            (r.METADATA_SCHEDULER_SA, lambda a: a.update(deletion_policy="DELETE")),
+            (run, lambda a: container(a).update(args=["-mode=health"])),
+            (health, lambda a: container(a).update(args=[])),
+            (run, lambda a: container(a).update(command=["/app/mypage-maintenance-operator"])),
+            (run, lambda a: task(a).update(service_account=maintenance_sa.removeprefix("serviceAccount:"))),
+            (run, lambda a: task(a).update(timeout="60s")),
+            (run, lambda a: task(a).update(max_retries=3)),
+            (health, lambda a: container(a)["env"].append({"name": "FIRESTORE_EMULATOR_HOST", "value": "localhost:8080"})),
+            (health, lambda a: container(a).update(image=r.REPOSITORY + "@sha256:" + "e" * 64)),
+            (schedule, lambda a: a.update(paused=True)),
+            (schedule, lambda a: a.update(schedule="17 3 * * *")),
+            (schedule, lambda a: a.update(attempt_deadline="1800s")),
+            (schedule, lambda a: a.update(region="us-central1")),
+            (schedule, lambda a: a.update(retry_config=[{"retry_count": 3}])),
+            (schedule, lambda a: target(a).update(uri=target(a)["uri"].replace("mypage-metadata-cleanup", "mypage-maintenance-operator"))),
+            (schedule, lambda a: target(a).update(body="eyJvdmVycmlkZXMiOnt9fQ==")),
+            (schedule, lambda a: target(a).update(oauth_token=[], oidc_token=[{"service_account_email": r.METADATA_SCHEDULER_EMAIL, "audience": ""}])),
+            (schedule, lambda a: target(a)["oauth_token"][0].update(service_account_email=r.METADATA_RUNTIME_EMAIL)),
+            (r.METADATA_SCHEDULE["health"], lambda a: a.update(pubsub_target=[{"topic_name": "projects/x/topics/y"}])),
+        )
+        for address, mutate in mutations:
+            rejected = fixture(public=True, missing_metadata=True)
+            mutate(self.metadata_item(rejected, address)["change"]["after"])
+            with self.subTest(address=address, mutate=mutate), self.assertRaises(c.ContractError):
+                r.validate_plan(rejected)
+        # 作成時は、Schedulerのretry_countだけが既知で0ならよい（backoffはproviderの計算値）。
+        unknown = fixture(public=True, missing_metadata=True)
+        self.metadata_item(unknown, schedule)["change"]["after_unknown"]["retry_config"][0]["retry_count"] = True
+        with self.assertRaisesRegex(c.ContractError, "^metadata-schedule-retry$"):
+            r.validate_plan(unknown)
+
+    def test_metadata_jobs_and_schedules_match_the_command_contract(self):
+        contract = r.metadata_cleanup_resource_contract(r.settings(fixture()["variables"]["runtime_settings"]["value"]))
+        for mode, spec in r.METADATA_JOBS.items():
+            job = contract[r.METADATA_JOB[mode]]["template"][0]["template"][0]
+            with self.subTest(mode=mode):
+                self.assertEqual(job["containers"][0]["command"], ["/app/mypage-metadata-cleanup"])
+                self.assertEqual(job["containers"][0]["args"], ["-mode=" + mode])
+                self.assertEqual(job["service_account"], "mypage-metadata-cleanup@" + c.PROJECT + ".iam.gserviceaccount.com")
+                self.assertEqual(job["max_retries"], 0)
+                uri = contract[r.METADATA_SCHEDULE[mode]]["http_target"][0]["uri"]
+                self.assertEqual(uri, "https://run.googleapis.com/v2/projects/" + c.PROJECT + "/locations/" + c.REGION +
+                                 "/jobs/" + spec["name"] + ":run")
+        # runの上限は、コマンド自身の上限（削除予算10分 + 後処理1分）より長い。
+        self.assertGreater(int(r.METADATA_JOBS["run"]["timeout"].removesuffix("s")), 11 * 60)
+        self.assertGreater(int(r.METADATA_JOBS["health"]["timeout"].removesuffix("s")), 30)
+        # runは12時間ごと（成功した走査の開始間隔を23時間未満に保つ）、healthは6時間ごと。
+        hours = lambda mode: [int(x) for x in r.METADATA_JOBS[mode]["schedule"].split()[1].split(",")]
+        self.assertEqual(hours("run"), [3, 15])
+        self.assertEqual(hours("health"), [5, 11, 17, 23])
+        module = (ROOT / "infra/mypage-platform/modules/runtime/main.tf").read_text()
+        for mode, spec in r.METADATA_JOBS.items():
+            for text in ('name     = "' + spec["name"] + '"', 'timeout  = "' + spec["timeout"] + '"',
+                         'schedule = "' + spec["schedule"] + '"', 'args     = ["-mode=' + mode + '"]'):
+                with self.subTest(mode=mode, text=text):
+                    self.assertIn(text, module)
+        command = (ROOT / "system/cmd/mypage-metadata-cleanup/main.go").read_text()
+        self.assertIn('modeRun    = "run"', command)
+        self.assertIn('modeHealth = "health"', command)
+
+    def test_metadata_job_image_is_operator_owned_after_creation(self):
+        plan = fixture(public=True)
+        for item in plan["resource_changes"]:
+            item["change"]["actions"] = ["no-op"]
+        drifts = []
+        for mode, address in r.METADATA_JOB.items():
+            item = self.metadata_item(plan, address)
+            before = deepcopy(item["change"]["after"])
+            item["change"]["after"]["template"][0]["template"][0]["containers"][0]["image"] = (
+                r.OPERATOR_REPOSITORY + "@sha256:" + "d" * 64)
+            drift = deepcopy(item)
+            drift["change"].update(actions=["update"], before=before)
+            drifts.append(drift)
+        plan["resource_drift"] = drifts
+        self.assertEqual(r.validate_plan(plan), {"resources": len(plan["resource_changes"]), "creates": 0})
+        stable = deepcopy(plan)
+        stable.pop("resource_drift")
+        r.validate_plan(stable)
+        for name, mutate in (
+            ("foreign-image", lambda a: a["template"][0]["template"][0]["containers"][0].update(image=r.IMAGE_REGISTRY + "other@sha256:" + "d" * 64)),
+            ("args", lambda a: a["template"][0]["template"][0]["containers"][0].update(args=["-mode=health"])),
+            ("timeout", lambda a: a["template"][0]["template"][0].update(timeout="3600s")),
+        ):
+            rejected = deepcopy(plan)
+            mutate(rejected["resource_drift"][0]["change"]["after"])
+            mutate(self.metadata_item(rejected, r.METADATA_JOB["run"])["change"]["after"])
+            with self.subTest(name=name), self.assertRaises(c.ContractError):
+                r.validate_plan(rejected)
+
+    def test_metadata_job_iam_members_accept_the_provider_full_job_path_after_a_read(self):
+        plan = fixture(public=True)
+        for item in plan["resource_changes"]:
+            item["change"]["actions"] = ["no-op"]
+        for address, mode in r.METADATA_JOB_IAM_TARGET.items():
+            self.metadata_item(plan, address)["change"]["after"]["name"] = r.METADATA_JOB_FULL_NAMES[mode]
+        r.validate_plan(plan)
+        for address, mode in r.METADATA_JOB_IAM_TARGET.items():
+            other = "health" if mode == "run" else "run"
+            for wrong in (r.METADATA_JOB_FULL_NAMES[other], r.MAINTENANCE_JOB_FULL_NAME,
+                          r.METADATA_JOB_FULL_NAMES[mode].replace(c.PROJECT, "other-project")):
+                rejected = deepcopy(plan)
+                self.metadata_item(rejected, address)["change"]["after"]["name"] = wrong
+                with self.subTest(address=address, wrong=wrong), self.assertRaises(c.ContractError):
+                    r.validate_plan(rejected)
 
 if __name__ == "__main__":
     unittest.main()

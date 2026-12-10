@@ -76,13 +76,16 @@ def cicd_image_drifts(plan, value):
     for drift in plan.get("resource_drift", []) or []:
         address = drift.get("address")
         change = drift.get("change", {})
-        if address == r.MAINTENANCE_JOB:
+        if address == r.MAINTENANCE_JOB or address in r.METADATA_JOB.values():
             c.need(drift.get("mode") == "managed" and
                    drift.get("provider_name") == "registry.terraform.io/hashicorp/google" and
                    change.get("actions") == ["update"] and not change.get("importing") and
                    not change.get("replace_paths") and not c.has_unknown(change.get("after_unknown")),
                    "metrics-job-image-drift")
-            r.validate_cicd_job_image_refresh(change.get("before"), change.get("after"), value)
+            if address == r.MAINTENANCE_JOB:
+                r.validate_cicd_job_image_refresh(change.get("before"), change.get("after"), value)
+            else:
+                r.validate_cicd_metadata_job_refresh(address, change.get("before"), change.get("after"), value)
             accepted.append(drift)
             continue
         if address == r.SERVICE:

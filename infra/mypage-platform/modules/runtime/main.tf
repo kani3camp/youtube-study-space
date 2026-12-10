@@ -70,8 +70,30 @@ locals {
   foundation_plan_email          = "mypage-foundation-plan@${var.project_id}.iam.gserviceaccount.com"
   foundation_apply_email         = "mypage-foundation-apply@${var.project_id}.iam.gserviceaccount.com"
   operator_deployer_email        = "mypage-operator-deploy@${var.project_id}.iam.gserviceaccount.com"
-  backend_deployer_email         = "mypage-backend-deploy@${var.project_id}.iam.gserviceaccount.com"
-  hosting_deployer_email         = "mypage-hosting-deploy@${var.project_id}.iam.gserviceaccount.com"
+  metadata_cleanup_email         = "mypage-metadata-cleanup@${var.project_id}.iam.gserviceaccount.com"
+  metadata_scheduler_email       = "mypage-metadata-scheduler@${var.project_id}.iam.gserviceaccount.com"
+
+  # 公開メタデータ削除（run）と独立監視（health）の2つのJob。どちらもOperator imageの
+  # /app/mypage-metadata-cleanup を同じ専用SAで起動し、引数・timeout・起動時刻だけが違う。
+  # runのtimeoutはコマンド自身の上限（削除予算10分 + 後処理1分）より長くする。
+  # 時刻はUTC。runは12時間ごと（成功した走査の開始間隔を23時間未満に保つ）、healthは
+  # 6時間ごとで、runの実行中（最大12分）と重ならないようずらす。
+  metadata_jobs = {
+    run = {
+      name     = "mypage-metadata-cleanup"
+      args     = ["-mode=run"]
+      timeout  = "720s"
+      schedule = "17 3,15 * * *"
+    }
+    health = {
+      name     = "mypage-metadata-health"
+      args     = ["-mode=health"]
+      timeout  = "60s"
+      schedule = "47 5,11,17,23 * * *"
+    }
+  }
+  backend_deployer_email = "mypage-backend-deploy@${var.project_id}.iam.gserviceaccount.com"
+  hosting_deployer_email = "mypage-hosting-deploy@${var.project_id}.iam.gserviceaccount.com"
 
   # 本番のアプリ配備用本人情報（Backend / Operator / Hosting）。DEVの同名の本人情報は
   # オーナーの手動スクリプトが作成済みでこのStateの外にあるため、ここでは本番だけを宣言する。
@@ -549,6 +571,7 @@ resource "google_cloud_run_v2_job" "maintenance_operator" {
 
 # The DEV role keeps its original description because the runtime contract
 # admits only create/no-op for it; Production creates it with the accurate one.
+# The role is bound per Job, on every Job that runs the Operator image.
 resource "google_project_iam_custom_role" "maintenance_image_release" {
   count           = local.maintenance_image_release ? 1 : 0
   project         = var.project_id
@@ -636,6 +659,329 @@ resource "google_cloud_run_v2_job_iam_member" "maintenance_invoker" {
   depends_on = [
     google_service_account.maintenance_invoker,
     google_cloud_run_v2_job.maintenance_operator,
+  ]
+}
+
+# 公開メタデータの削除と監視は、maintenance Jobとは別の実行SAで動かす。maintenance SAに
+# web-accountsの書き込みを持たせないためで、GitHubやTerraform配備用の本人情報も使わない。
+resource "google_service_account" "metadata_cleanup" {
+  count           = local.deploy_api ? 1 : 0
+  project         = var.project_id
+  account_id      = "mypage-metadata-cleanup"
+  display_name    = "MyPage metadata cleanup runner"
+  description     = "Keyless Cloud Run Job identity for MyPage public metadata cleanup and health."
+  disabled        = false
+  deletion_policy = "PREVENT"
+  lifecycle {
+    prevent_destroy = true
+  }
+}
+
+# Cloud Schedulerがトークンを発行する専用SA。2つのJobのrun.jobs.runだけを持つ。
+resource "google_service_account" "metadata_scheduler" {
+  count           = local.deploy_api ? 1 : 0
+  project         = var.project_id
+  account_id      = "mypage-metadata-scheduler"
+  display_name    = "MyPage metadata cleanup scheduler"
+  description     = "Cloud Scheduler identity limited to running the metadata cleanup and health Jobs."
+  disabled        = false
+  deletion_policy = "PREVENT"
+  lifecycle {
+    prevent_destroy = true
+  }
+}
+
+# Firestore IAMはコレクション単位に絞れないため、触る文書（web-accountsと
+# mypage-maintenance/metadata-cleanup）はコードとテストで固定する。ロールではdeleteを渡さない
+# （公開メタデータはフィールドの削除で消す）。databases.getはトランザクションに、
+# logEntries.createはCloud Loggingへの健全性シグナルに必要。
+resource "google_project_iam_custom_role" "metadata_cleanup" {
+  count           = local.deploy_api ? 1 : 0
+  project         = var.project_id
+  role_id         = "mypageMetadataCleanup"
+  title           = "MyPage metadata cleanup runner"
+  description     = "Firestore entity read/write without delete and health log writes for MyPage metadata cleanup."
+  deletion_policy = "PREVENT"
+  permissions = [
+    "datastore.databases.get",
+    "datastore.entities.create",
+    "datastore.entities.get",
+    "datastore.entities.list",
+    "datastore.entities.update",
+    "logging.logEntries.create",
+  ]
+  stage = "GA"
+  lifecycle {
+    prevent_destroy = true
+  }
+}
+
+resource "google_project_iam_member" "metadata_cleanup" {
+  count   = local.deploy_api ? 1 : 0
+  project = var.project_id
+  role    = "projects/${var.project_id}/roles/mypageMetadataCleanup"
+  member  = "serviceAccount:${local.metadata_cleanup_email}"
+
+  depends_on = [
+    google_project_iam_custom_role.metadata_cleanup,
+    google_service_account.metadata_cleanup,
+  ]
+}
+
+resource "google_cloud_run_v2_job" "metadata_cleanup" {
+  count               = local.deploy_api ? 1 : 0
+  project             = var.project_id
+  name                = local.metadata_jobs.run.name
+  location            = var.region
+  deletion_policy     = "PREVENT"
+  deletion_protection = true
+  launch_stage        = "GA"
+
+  template {
+    task_count  = 1
+    parallelism = 1
+    template {
+      service_account       = local.metadata_cleanup_email
+      max_retries           = 0
+      timeout               = local.metadata_jobs.run.timeout
+      execution_environment = "EXECUTION_ENVIRONMENT_GEN2"
+      containers {
+        # The API bootstrap digest is only the creation input; it has no cleanup
+        # binary. The Deploy Maintenance Operator workflow then owns the image.
+        image   = var.runtime_settings.image_digest
+        command = ["/app/mypage-metadata-cleanup"]
+        args    = local.metadata_jobs.run.args
+        resources {
+          limits = {
+            cpu    = "1"
+            memory = "512Mi"
+          }
+        }
+        env {
+          name  = "GOOGLE_CLOUD_PROJECT"
+          value = var.project_id
+        }
+        env {
+          name  = "MYPAGE_ENVIRONMENT"
+          value = var.environment
+        }
+      }
+    }
+  }
+
+  depends_on = [google_project_iam_member.metadata_cleanup]
+  lifecycle {
+    prevent_destroy = true
+    ignore_changes  = [template[0].template[0].containers[0].image]
+  }
+}
+
+resource "google_cloud_run_v2_job" "metadata_health" {
+  count               = local.deploy_api ? 1 : 0
+  project             = var.project_id
+  name                = local.metadata_jobs.health.name
+  location            = var.region
+  deletion_policy     = "PREVENT"
+  deletion_protection = true
+  launch_stage        = "GA"
+
+  template {
+    task_count  = 1
+    parallelism = 1
+    template {
+      service_account       = local.metadata_cleanup_email
+      max_retries           = 0
+      timeout               = local.metadata_jobs.health.timeout
+      execution_environment = "EXECUTION_ENVIRONMENT_GEN2"
+      containers {
+        image   = var.runtime_settings.image_digest
+        command = ["/app/mypage-metadata-cleanup"]
+        args    = local.metadata_jobs.health.args
+        resources {
+          limits = {
+            cpu    = "1"
+            memory = "512Mi"
+          }
+        }
+        env {
+          name  = "GOOGLE_CLOUD_PROJECT"
+          value = var.project_id
+        }
+        env {
+          name  = "MYPAGE_ENVIRONMENT"
+          value = var.environment
+        }
+      }
+    }
+  }
+
+  depends_on = [google_project_iam_member.metadata_cleanup]
+  lifecycle {
+    prevent_destroy = true
+    ignore_changes  = [template[0].template[0].containers[0].image]
+  }
+}
+
+# 引数を変えた実行（runWithOverrides）は渡さない。Schedulerは宣言どおりの引数でだけ起動できる。
+resource "google_project_iam_custom_role" "metadata_cleanup_invoker" {
+  count           = local.deploy_api ? 1 : 0
+  project         = var.project_id
+  role_id         = "mypageMetadataCleanupInvoker"
+  title           = "MyPage metadata cleanup invoker"
+  description     = "Allows Cloud Scheduler to run the metadata cleanup Jobs without overrides."
+  deletion_policy = "PREVENT"
+  permissions     = ["run.jobs.run"]
+  stage           = "GA"
+
+  lifecycle {
+    prevent_destroy = true
+  }
+}
+
+resource "google_cloud_run_v2_job_iam_member" "metadata_cleanup_scheduler" {
+  count    = local.deploy_api ? 1 : 0
+  project  = var.project_id
+  location = var.region
+  name     = google_cloud_run_v2_job.metadata_cleanup[0].name
+  role     = "projects/${var.project_id}/roles/mypageMetadataCleanupInvoker"
+  member   = "serviceAccount:${local.metadata_scheduler_email}"
+
+  depends_on = [
+    google_project_iam_custom_role.metadata_cleanup_invoker,
+    google_service_account.metadata_scheduler,
+    google_cloud_run_v2_job.metadata_cleanup,
+  ]
+}
+
+resource "google_cloud_run_v2_job_iam_member" "metadata_health_scheduler" {
+  count    = local.deploy_api ? 1 : 0
+  project  = var.project_id
+  location = var.region
+  name     = google_cloud_run_v2_job.metadata_health[0].name
+  role     = "projects/${var.project_id}/roles/mypageMetadataCleanupInvoker"
+  member   = "serviceAccount:${local.metadata_scheduler_email}"
+
+  depends_on = [
+    google_project_iam_custom_role.metadata_cleanup_invoker,
+    google_service_account.metadata_scheduler,
+    google_cloud_run_v2_job.metadata_health,
+  ]
+}
+
+# Cloud Run Admin API v2 の jobs.run を OAuth アクセストークンで呼ぶ（OIDC ではない）。
+# 失敗した起動は再試行せず、Job側もmax_retries=0とする。起動漏れと失敗は監視側で検知する。
+# Cloud Schedulerは各環境のCloud Runと同じregionで動かす（両regionとも対応済み）。
+resource "google_cloud_scheduler_job" "metadata_cleanup" {
+  count            = local.deploy_api ? 1 : 0
+  project          = var.project_id
+  region           = var.region
+  name             = local.metadata_jobs.run.name
+  description      = "Runs MyPage public metadata cleanup every 12 hours."
+  schedule         = local.metadata_jobs.run.schedule
+  time_zone        = "Etc/UTC"
+  paused           = false
+  attempt_deadline = "30s"
+  deletion_policy  = "PREVENT"
+
+  retry_config {
+    retry_count = 0
+  }
+
+  http_target {
+    uri         = "https://run.googleapis.com/v2/projects/${var.project_id}/locations/${var.region}/jobs/${local.metadata_jobs.run.name}:run"
+    http_method = "POST"
+    body        = base64encode("{}")
+    headers = {
+      "Content-Type" = "application/json"
+    }
+    oauth_token {
+      service_account_email = local.metadata_scheduler_email
+      scope                 = "https://www.googleapis.com/auth/cloud-platform"
+    }
+  }
+
+  depends_on = [google_cloud_run_v2_job_iam_member.metadata_cleanup_scheduler]
+  lifecycle {
+    prevent_destroy = true
+  }
+}
+
+resource "google_cloud_scheduler_job" "metadata_health" {
+  count            = local.deploy_api ? 1 : 0
+  project          = var.project_id
+  region           = var.region
+  name             = local.metadata_jobs.health.name
+  description      = "Checks MyPage public metadata cleanup health every 6 hours."
+  schedule         = local.metadata_jobs.health.schedule
+  time_zone        = "Etc/UTC"
+  paused           = false
+  attempt_deadline = "30s"
+  deletion_policy  = "PREVENT"
+
+  retry_config {
+    retry_count = 0
+  }
+
+  http_target {
+    uri         = "https://run.googleapis.com/v2/projects/${var.project_id}/locations/${var.region}/jobs/${local.metadata_jobs.health.name}:run"
+    http_method = "POST"
+    body        = base64encode("{}")
+    headers = {
+      "Content-Type" = "application/json"
+    }
+    oauth_token {
+      service_account_email = local.metadata_scheduler_email
+      scope                 = "https://www.googleapis.com/auth/cloud-platform"
+    }
+  }
+
+  depends_on = [google_cloud_run_v2_job_iam_member.metadata_health_scheduler]
+  lifecycle {
+    prevent_destroy = true
+  }
+}
+
+# Operator deployerは、maintenance Jobと同じ読み取り・更新だけのロールで2つのJobのimageも更新する。
+# Jobの実行SAとして振る舞う（actAs）ことは、Jobの更新に必要な範囲に限る。
+resource "google_service_account_iam_member" "operator_metadata_cleanup_act_as" {
+  count              = local.maintenance_image_release ? 1 : 0
+  service_account_id = "projects/${var.project_id}/serviceAccounts/${local.metadata_cleanup_email}"
+  role               = "roles/iam.serviceAccountUser"
+  member             = "serviceAccount:${local.operator_deployer_email}"
+
+  depends_on = [
+    google_service_account.metadata_cleanup,
+    google_service_account.operator_deployer,
+  ]
+}
+
+resource "google_cloud_run_v2_job_iam_member" "operator_metadata_cleanup_release" {
+  count    = local.maintenance_image_release ? 1 : 0
+  project  = var.project_id
+  location = var.region
+  name     = google_cloud_run_v2_job.metadata_cleanup[0].name
+  role     = "projects/${var.project_id}/roles/mypageMaintenanceImageRelease"
+  member   = "serviceAccount:${local.operator_deployer_email}"
+
+  depends_on = [
+    google_project_iam_custom_role.maintenance_image_release,
+    google_cloud_run_v2_job.metadata_cleanup,
+    google_service_account.operator_deployer,
+  ]
+}
+
+resource "google_cloud_run_v2_job_iam_member" "operator_metadata_health_release" {
+  count    = local.maintenance_image_release ? 1 : 0
+  project  = var.project_id
+  location = var.region
+  name     = google_cloud_run_v2_job.metadata_health[0].name
+  role     = "projects/${var.project_id}/roles/mypageMaintenanceImageRelease"
+  member   = "serviceAccount:${local.operator_deployer_email}"
+
+  depends_on = [
+    google_project_iam_custom_role.maintenance_image_release,
+    google_cloud_run_v2_job.metadata_health,
+    google_service_account.operator_deployer,
   ]
 }
 

@@ -1,11 +1,11 @@
-"""ソースを固定して、対象環境(MYPAGE_TARGET。既定はDEV)のメンテナンス用Cloud Run Job(mypage-maintenance-operator)のイメージだけを入れ替える。
+"""ソースを固定して、対象環境(MYPAGE_TARGET。既定はDEV)でOperator imageを使うCloud Run Job(maintenance・メタデータ削除・メタデータ監視)のイメージだけを入れ替える。
 
-目的: メンテナンスモード用のJobの更新で、イメージ以外が変わる・競合する更新を上書きする、といった事故を防ぐ。Job自体は実行しない。
+目的: Operator imageを使うJobの更新で、イメージ以外が変わる・競合する更新を上書きする、といった事故を防ぐ。Job自体は実行しない。
 使われる場面: MyPage Maintenance Operator Release ワークフロー(.github/workflows/mypage-operator-authenticated.yml)の context と deploy の各ステップ。
-失敗したとき: Jobの更新が中断される。自動の再試行・巻き戻しはしない。
+失敗したとき: Jobの更新が中断される。自動の再試行・巻き戻しはしない。途中で止まった場合は、記録のJobごとの状態と実際のJobを読み戻してから判断する。
 なくした場合: mypage-operator-authenticated.yml の配備が動かなくなる。構造は backend_release.py と似ている。
 
-補足: API Service・Hosting・Terraform・State・IAMには触れず、Jobを実行しない(実行はmaintenance modeを変更するため)。
+補足: API Service・Hosting・Terraform・State・IAM・Cloud Schedulerには触れず、Jobを実行しない(maintenanceの実行はmaintenance modeを、メタデータ削除の実行はFirestoreを変更するため)。
 """
 from copy import deepcopy
 import json
@@ -31,9 +31,34 @@ PACKAGE = ('projects/' + c.PROJECT + '/locations/' + c.REGION + '/repositories/m
            COMPONENT['package'])
 REGISTRY = 'https://artifactregistry.googleapis.com/v1/' + PACKAGE
 DIGEST = re.escape(runtime.OPERATOR_REPOSITORY) + r'@sha256:[a-f0-9]{64}'
-JOB_NAME = 'projects/' + c.PROJECT + '/locations/' + c.REGION + '/jobs/mypage-maintenance-operator'
-JOB_URL = 'https://run.googleapis.com/v2/' + JOB_NAME
-JOB_PATCH_URL = JOB_URL + '?allowMissing=false'
+JOB_PREFIX = 'projects/' + c.PROJECT + '/locations/' + c.REGION + '/jobs/'
+RUN_API = 'https://run.googleapis.com/v2/'
+
+
+def _metadata_job(mode):
+    spec = runtime.METADATA_JOBS[mode]
+    return {'serviceAccount': runtime.METADATA_RUNTIME_EMAIL, 'timeout': spec['timeout'],
+            'command': [runtime.METADATA_COMMAND], 'args': list(spec['args'])}
+
+
+# Operator imageを使うJobと、imageを除くTerraform所有の固定値。配備はこの順に1つずつ更新する。
+# いずれかが無い・固定値と違う場合は、どのJobにも書き込む前に停止する。
+JOBS = {
+    'mypage-maintenance-operator': {
+        'serviceAccount': 'mypage-maintenance-job@' + c.PROJECT + '.iam.gserviceaccount.com',
+        'timeout': '60s', 'command': ['/app/mypage-maintenance-operator'], 'args': []},
+    runtime.METADATA_JOBS['run']['name']: _metadata_job('run'),
+    runtime.METADATA_JOBS['health']['name']: _metadata_job('health'),
+}
+JOB_NAMES = {name: JOB_PREFIX + name for name in JOBS}
+JOB_URLS = {name: RUN_API + full for name, full in JOB_NAMES.items()}
+JOB_PATCH_URLS = {name: url + '?allowMissing=false' for name, url in JOB_URLS.items()}
+# 単一Jobの読み取りの既定値（maintenance Job）。
+JOB_NAME = JOB_NAMES['mypage-maintenance-operator']
+JOB_URL = JOB_URLS['mypage-maintenance-operator']
+JOB_PATCH_URL = JOB_PATCH_URLS['mypage-maintenance-operator']
+# Job更新の待機は、配備用トークンの有効期間（600秒）に収める。
+DEPLOY_BUDGET_SECONDS = 480
 JOB_OPERATION = re.compile(r'projects/' + re.escape(c.PROJECT) + r'/locations/' + re.escape(c.REGION) +
                            r'/operations/[A-Za-z0-9_-]+')
 JOB_OUTPUTS = frozenset({
@@ -79,10 +104,12 @@ def publish_target(env):
 def receipt(env):
     """Independently re-read this run's record before it is preserved as verified."""
     record = json.loads(Path(env['RECORD']).read_bytes())
-    c.need(record.get('schemaVersion') == 1 and record.get('sourceSHA') == env['GITHUB_SHA'] and
+    c.need(record.get('schemaVersion') == 2 and record.get('sourceSHA') == env['GITHUB_SHA'] and
            record.get('environment') == c.ENVIRONMENT and
-           record.get('jobStatus') in ('confirmed', 'unchanged') and
            record.get('readback') == 'passed', 'operator-receipt')
+    jobs = record.get('jobs')
+    c.need(type(jobs) is list and [job.get('name') if type(job) is dict else None for job in jobs] == list(JOBS) and
+           all(job.get('status') in ('confirmed', 'unchanged') for job in jobs), 'operator-receipt-jobs')
     c.need(type(record.get('imageDigest')) is str and re.fullmatch(DIGEST, record['imageDigest']),
            'operator-receipt-image')
 
@@ -117,12 +144,20 @@ def registry(token, value):
            'operator-source-digest')
 
 
+def job_short_name(job):
+    """Return the Job's short name if it is one of the fixed Operator image Jobs."""
+    c.need(type(job) is dict and type(job.get('name')) is str, 'operator-job-boundary')
+    name = job['name'].removeprefix(JOB_PREFIX)
+    c.need(name in JOBS and job['name'] == JOB_NAMES[name], 'operator-job-boundary')
+    return name
+
+
 def job_mutable_configuration(job):
     """Return the complete writable Job resource while excluding only documented output metadata."""
-    c.need(type(job) is dict and job.get('name') == JOB_NAME, 'operator-job-boundary')
+    name = job_short_name(job)
     result = deepcopy({key: item for key, item in job.items()
                        if key not in JOB_OUTPUTS and key != 'etag'})
-    c.need(result.get('name') == JOB_NAME and type(result.get('template')) is dict,
+    c.need(result.get('name') == JOB_NAMES[name] and type(result.get('template')) is dict,
            'operator-job-boundary')
     return result
 
@@ -136,9 +171,9 @@ def job_request(token, body=None, *, url=JOB_URL, missing_ok=False):
     import urllib.error
     import urllib.request
     # Operator SA has only Job-level permissions; project-wide operations are never read.
-    c.need(url in (JOB_URL, JOB_PATCH_URL), 'operator-job-url')
+    c.need(url in JOB_URLS.values() or url in JOB_PATCH_URLS.values(), 'operator-job-url')
     c.need(type(token) is str and bool(token), 'operator-job-credential')
-    c.need((body is None and url != JOB_PATCH_URL) or (body is not None and url == JOB_PATCH_URL),
+    c.need((body is None and url in JOB_URLS.values()) or (body is not None and url in JOB_PATCH_URLS.values()),
            'operator-job-url')
     request = urllib.request.Request(
         url,
@@ -150,7 +185,7 @@ def job_request(token, body=None, *, url=JOB_URL, missing_ok=False):
         with urllib.request.build_opener(live.NoRedirect()).open(request, timeout=30) as response:
             data = response.read(1024 * 1024 + 1)
     except urllib.error.HTTPError as error:
-        if missing_ok and body is None and url == JOB_URL and error.code == 404:
+        if missing_ok and body is None and error.code == 404:
             return None
         label = 'operator-job-conflict' if error.code in (409, 412) else 'operator-job-api-failed'
         raise c.ContractError(label) from None
@@ -160,9 +195,18 @@ def job_request(token, body=None, *, url=JOB_URL, missing_ok=False):
     return value
 
 
+def read_job(token, name):
+    """Read one fixed Job; a missing Job stops the release before any write."""
+    job = job_request(token, url=JOB_URLS[name], missing_ok=True)
+    c.need(job is not None, 'operator-job-missing')
+    c.need(job.get('name') == JOB_NAMES[name], 'operator-job-boundary')
+    return job
+
+
 def job_baseline(job, value, *, target=False):
-    c.need(type(job) is dict and job.get('name') == JOB_NAME and
-           type(job.get('uid')) is str and job['uid'] and
+    name = job_short_name(job)
+    spec = JOBS[name]
+    c.need(type(job.get('uid')) is str and job['uid'] and
            not job.get('deleteTime') and not job.get('expireTime') and
            job.get('launchStage') == 'GA', 'operator-job-boundary')
     generation = job.get('generation')
@@ -179,20 +223,20 @@ def job_baseline(job, value, *, target=False):
            'operator-job-template')
     task = template.get('template')
     c.need(type(task) is dict and
-           task.get('serviceAccount') == 'mypage-maintenance-job@' + c.PROJECT + '.iam.gserviceaccount.com' and
-           task.get('maxRetries') == 0 and task.get('timeout') == '60s' and
+           task.get('serviceAccount') == spec['serviceAccount'] and
+           task.get('maxRetries') == 0 and task.get('timeout') == spec['timeout'] and
            task.get('executionEnvironment') == 'EXECUTION_ENVIRONMENT_GEN2',
            'operator-job-task')
     container = runtime.one(task.get('containers'), 'operator-job-container')
     image = container.get('image')
-    # The current image may still be the legacy API-bundled package; a release
-    # target is always the dedicated operator package (checked in context()).
+    # The current image may still be the API bootstrap package Terraform used at
+    # creation; a release target is always the dedicated operator package (checked in context()).
     c.need(type(image) is str and re.fullmatch(runtime.MAINTENANCE_JOB_IMAGE, image),
            'operator-job-image')
     if target:
         c.need(image == value['image_digest'], 'operator-job-target-image')
-    c.need(container.get('command') == ['/app/mypage-maintenance-operator'] and
-           container.get('args') in (None, []), 'operator-job-command')
+    c.need(container.get('command') == spec['command'] and
+           (container.get('args') or []) == spec['args'], 'operator-job-command')
     entries = container.get('env')
     c.need(type(entries) is list and all(type(entry) is dict for entry in entries), 'operator-job-env')
     env = {entry.get('name'): entry.get('value') for entry in entries}
@@ -217,7 +261,8 @@ def job_payload(before, value):
 
 def validate_job_result(after, before, value):
     job_baseline(after, value, target=True)
-    c.need(after['uid'] == before['uid'] and
+    c.need(job_short_name(after) == job_short_name(before) and
+           after['uid'] == before['uid'] and
            int(after['generation']) == int(before['generation']) + 1 and
            after['etag'] != before['etag'] and
            c.registry_timestamp(after['updateTime']) > c.registry_timestamp(before['updateTime']),
@@ -234,21 +279,23 @@ def same_job_configuration(current, expected):
 
 
 def start_job_update(token, before, value):
-    operation = job_request(token, job_payload(before, value), url=JOB_PATCH_URL)
+    operation = job_request(token, job_payload(before, value), url=JOB_PATCH_URLS[job_short_name(before)])
     name = operation.get('name')
     c.need(type(name) is str and JOB_OPERATION.fullmatch(name), 'operator-job-operation')
     c.need(not operation.get('error'), 'operator-job-operation')
     return operation
 
 
-def wait_job_update(token, operation, before, value):
+def wait_job_update(token, operation, before, value, deadline=None):
     # Polling the LRO needs project-level run.operations.get. The Job itself reports
     # completion: generation advances and reconciling clears, then the exact result
     # (image, configuration, uid) is validated. Only a finished operation's error is used.
-    deadline = time.monotonic() + 300
+    if deadline is None:
+        deadline = time.monotonic() + 300
+    url = JOB_URLS[job_short_name(before)]
     c.need(not operation.get('error'), 'operator-job-operation')
     while True:
-        after = job_request(token)
+        after = job_request(token, url=url)
         generation_advanced = (type(after.get('generation')) is str and after['generation'].isdigit() and
                                int(after['generation']) > int(before['generation']))
         if generation_advanced and not after.get('reconciling', False):
@@ -258,44 +305,52 @@ def wait_job_update(token, operation, before, value):
         time.sleep(2)
 
 
-
 def deploy(env):
     context(env)
-    # The branch HEAD is re-read through the GitHub API before and after the write.
+    # The branch HEAD is re-read through the GitHub API before and after the writes.
     c.need(env.get('GITHUB_TOKEN'), 'operator-github-token')
     token = env['MYPAGE_OPERATOR_ACCESS_TOKEN']
     value = declaration(env, token)
     # Rollback may only select an immutable tag built from an ancestor commit.
     backend.verify_source(env, value)
     registry(token, value)
-    before = job_request(token)
-    current = job_baseline(before, value)
-    unchanged = current == value['image_digest']
-    record = {'schemaVersion': 1, 'environment': c.ENVIRONMENT, 'sourceSHA': env['GITHUB_SHA'],
+    deadline = time.monotonic() + DEPLOY_BUDGET_SECONDS
+    # Every Job must exist with its exact Terraform-owned configuration before any write.
+    before = {name: read_job(token, name) for name in JOBS}
+    current = {name: job_baseline(job, value) for name, job in before.items()}
+    record = {'schemaVersion': 2, 'environment': c.ENVIRONMENT, 'sourceSHA': env['GITHUB_SHA'],
               'workflowRun': 'https://github.com/' + c.REPOSITORY + '/actions/runs/' + env['GITHUB_RUN_ID'],
               'imageSourceSHA': value['image_source_sha'], 'imageDigest': value['image_digest'],
-              'previousImageDigest': current, 'previousGeneration': before['generation'],
-              'jobStatus': 'unchanged' if unchanged else 'pending', 'readback': 'pending'}
+              'jobs': [{'name': name, 'previousImageDigest': current[name],
+                        'previousGeneration': before[name]['generation'],
+                        'status': 'unchanged' if current[name] == value['image_digest'] else 'pending'}
+                       for name in JOBS],
+              'readback': 'pending'}
     path = Path(env['RUNNER_TEMP']) / 'mypage-operator-release-record.json'
 
     def save():
         path.write_bytes(c.canonical(record))
 
-    save()  # Persist the recovery reference before the Job mutates.
-    after = before
-    if not unchanged:
-        c.need(same_job_configuration(job_request(token), before), 'operator-job-moved')
-        operation = start_job_update(token, before, value)
-        record['jobStatus'] = 'accepted'
+    save()  # Persist the recovery references before any Job mutates.
+    after = dict(before)
+    for entry in record['jobs']:
+        name = entry['name']
+        if entry['status'] == 'unchanged':
+            continue
+        c.need(same_job_configuration(job_request(token, url=JOB_URLS[name]), before[name]), 'operator-job-moved')
+        operation = start_job_update(token, before[name], value)
+        entry['status'] = 'accepted'
         save()
-        after = wait_job_update(token, operation, before, value)
-        record['jobStatus'] = 'confirmed'
+        after[name] = wait_job_update(token, operation, before[name], value, deadline)
+        entry['status'] = 'confirmed'
         save()
-    c.need(same_job_configuration(job_request(token), after), 'operator-job-superseded')
+    for name in JOBS:
+        c.need(same_job_configuration(job_request(token, url=JOB_URLS[name]), after[name]), 'operator-job-superseded')
     hosting.verify_head(env)
     record['readback'] = 'passed'
     save()
-    print(c.ENVIRONMENT + ' maintenance operator Job uses the verified immutable image; not executed, API untouched.')
+    print(c.ENVIRONMENT + ' Operator image Jobs (' + ', '.join(JOBS) +
+          ') use the verified immutable image; not executed, API untouched.')
 
 
 def main():

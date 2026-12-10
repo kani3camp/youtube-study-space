@@ -3,16 +3,16 @@
 29 日経過した公開メタデータを削除する定期ジョブの呼び出しと、再起動を跨いで監視状態を保持する仕組みを実装しています。
 
 > [!NOTE]
-> 本ドキュメントはソースコード上の仕様と実行コマンドを説明しています。実環境での Cloud Scheduler・クラウドランタイム・IAM・通知先の設定は別途行う必要があります（[配備手順書](README.md) を参照）。
+> 本ドキュメントはソースコード上の仕様・実行コマンドと、それを起動する Cloud Run Job・Cloud Scheduler の宣言を説明しています。宣言は Terraform の Apply と Operator の配備を経て実環境に反映されます（[実行基盤の宣言と配備手順](#実行基盤の宣言inframypage-platform)）。アラートと通知先は `infra/gcp` の管轄で、ここでは扱いません。
 
 ## 実行コマンド（`cmd/mypage-metadata-cleanup`）
 
-[`system/cmd/mypage-metadata-cleanup`](../../../system/cmd/mypage-metadata-cleanup/main.go) が `MetadataCleanupRunner` を Firestore クライアントと Cloud Logging の健全性シグナル出力先に接続します。バイナリは Maintenance Operator と同じイメージ（[`system/Dockerfile.mypage-maintenance-operator`](../../../system/Dockerfile.mypage-maintenance-operator)）の `/app/mypage-metadata-cleanup` に含め、Cloud Run Job から command 指定で起動する想定です（イメージの ENTRYPOINT は Maintenance Operator のままです）。Cloud Run Job・Cloud Scheduler・IAM・アラートの設定はこのコマンドの外で別途行います。
+[`system/cmd/mypage-metadata-cleanup`](../../../system/cmd/mypage-metadata-cleanup/main.go) が `MetadataCleanupRunner` を Firestore クライアントと Cloud Logging の健全性シグナル出力先に接続します。バイナリは Maintenance Operator と同じイメージ（[`system/Dockerfile.mypage-maintenance-operator`](../../../system/Dockerfile.mypage-maintenance-operator)）の `/app/mypage-metadata-cleanup` に含め、Cloud Run Job から command 指定で起動します（イメージの ENTRYPOINT は Maintenance Operator のままです）。Cloud Run Job・Cloud Scheduler・IAM は [下記](#実行基盤の宣言inframypage-platform) のとおり `infra/mypage-platform` で宣言します。
 
 - 実行モード: 引数は `-mode=run`（削除処理 `Run`）か `-mode=health`（独立監視 `CheckHealth`）のどちらか 1 つだけです。引数なし・未知の値・重複指定・余分な引数は、認証情報の探索や Firestore 接続より前に終了コード 1 で拒否します。
 - 実行先の固定: `MYPAGE_ENVIRONMENT` は `development`（`test-youtube-study-space`、`asia-southeast2`）か `production`（`youtube-study-space`、`asia-northeast2`）のどちらかで、`GOOGLE_CLOUD_PROJECT` と一致する必要があります。ログのリソースラベルには Cloud Run Job が設定する `CLOUD_RUN_JOB` を使い、未設定や不正な名前の場合もクライアント作成前に終了します。Firestore と Cloud Logging の接続先が食い違わないよう、`FIRESTORE_EMULATOR_HOST` や `GOOGLE_APPLICATION_CREDENTIALS` が設定されている場合も拒否し、実行環境のデフォルト認証情報だけを使います。
 - 処理量と制限時間: 1 回の `Run` は 100 件 × 最大 100 ページを処理し、残件があれば成功扱いにしません。プロセス全体の制限時間は `run` が 11 分（削除処理本体の 10 分 + 後処理の余裕）、`health` が 30 秒です。SIGTERM / SIGINT はキャンセルとして扱い、ランナーが失敗観測の保存と失敗シグナルの送信を試みてから終了します。
-- 必要な権限: 実行サービスアカウントには、Firestore の `web-accounts` と `mypage-maintenance/metadata-cleanup` の読み書き（例: `roles/datastore.user`）と、健全性シグナル用の `logging.logEntries.create` が必要です。
+- 必要な権限: 実行サービスアカウントには、Firestore の `web-accounts` と `mypage-maintenance/metadata-cleanup` の読み書きと、健全性シグナル用の `logging.logEntries.create` が必要です。宣言しているカスタムロールの内容は [下記](#実行基盤の宣言inframypage-platform) を参照してください。
 - 出力: 標準出力には固定形の JSON を 1 行だけ書きます。`run` は `mode` と匿名の観測結果（開始・完了時刻、結果、固定段階名、件数）、`health` は `mode`・`checkedAt`・`alert`・`reason` です。失敗時は標準エラーへ固定の状態文字列だけを書いて終了コード 1 で終了し、依存先の生エラーは公開ログに出しません。
 
 ### 健全性シグナルの出力先（Cloud Logging）
@@ -31,16 +31,45 @@
 
 - タイムアウト予算
   - `Run`: 削除処理本体に 10 分の制限時間を適用します（29 日判定・リビジョン保護・残件検査を含む）。ジョブ終了後の監視状態保存には独立した 2 秒、健全性読み取り・シグナル書き込み・期限違反 ACK にも各 2 秒の制限を設けます。
-  - スケジューラー側には「10 分 + 後処理の余裕」を持たせたタイムアウトを設定し、返却エラーを失敗として扱います（キャンセル時も失敗シグナルの記録を試みます）。
+  - Cloud Run Job 側には「10 分 + 後処理の余裕」を持たせたタイムアウト（720 秒）を設定し、終了コード 1 を実行の失敗として扱います（キャンセル時も失敗シグナルの記録を試みます）。
   - `CheckHealth`: アカウントの走査や削除を行わず、単独で呼び出せます。
 - 起動間隔
-  - 削除処理（`Run`）は、成功した走査の開始間隔が 23 時間未満になる頻度（例：1 日 2 回）で実行してください。
-  - 独立監視（`CheckHealth`）は例として毎時起動し、削除ジョブ自体の起動漏れや停止を検知します（削除ジョブの終了時だけ確認する構成では、次回起動しない障害を検知できません）。
+  - 削除処理（`Run`）は、成功した走査の開始間隔が 23 時間未満になる頻度で実行します（宣言では 12 時間ごと）。
+  - 独立監視（`CheckHealth`）は削除ジョブとは別に起動し、削除ジョブ自体の起動漏れや停止を検知します（宣言では 6 時間ごと。削除ジョブの終了時だけ確認する構成では、次回起動しない障害を検知できません）。
   - 独立監視自体の未起動や出力先障害を検知する仕組みは、スケジューラー・ランタイム側の失敗監視と組み合わせて確保します。
 - シグナル出力先の要件
   - 実行コマンドは Cloud Logging の出力先（上記）を使います。
   - `JSONMetadataCleanupHealthRecorder` は、書き込み中の期限設定（`SetWriteDeadline`）やキャンセルが実際に機能する専用パイプやソケットを必要とします。通常ファイル・標準出力・無期限の `io.Writer` は安全のため拒否します。
   - 配送経路・通知先は承認済み一覧から選び、サンプル値を実環境へ流用しないでください。
+
+### 実行基盤の宣言（`infra/mypage-platform`）
+
+[`infra/mypage-platform/modules/runtime/main.tf`](../../../infra/mypage-platform/modules/runtime/main.tf) が、runtime settings を宣言した環境（DEV・本番とも同じ宣言）で次の資源を宣言し、Plan 契約（[`runtime_contract.py`](../../../infra/mypage-platform/scripts/runtime_contract.py)）が名前・権限・引数・起動設定を完全一致で検査します。
+
+| 資源 | 宣言の内容 |
+| --- | --- |
+| 実行 SA `mypage-metadata-cleanup` | 2 つの Job の実行 ID。maintenance Job の SA とは別にし、maintenance SA に `web-accounts` の書き込みを持たせません |
+| カスタムロール `mypageMetadataCleanup` | `datastore.databases.get`・`datastore.entities.{create,get,list,update}`・`logging.logEntries.create`（`delete` は含めません）。実行 SA にプロジェクト単位で付与します（Firestore IAM はコレクション単位に絞れないため、触る文書はコードとテストで固定します） |
+| Cloud Run Job `mypage-metadata-cleanup` | `/app/mypage-metadata-cleanup -mode=run`、timeout 720 秒、`max_retries=0` |
+| Cloud Run Job `mypage-metadata-health` | `/app/mypage-metadata-cleanup -mode=health`、timeout 60 秒、`max_retries=0` |
+| 起動用 SA `mypage-metadata-scheduler` とカスタムロール `mypageMetadataCleanupInvoker` | `run.jobs.run` だけを 2 つの Job それぞれに付与します（引数を上書きする `runWithOverrides` は付与しません） |
+| Cloud Scheduler `mypage-metadata-cleanup` / `mypage-metadata-health` | Cloud Run Admin API v2 の `jobs/<Job>:run` を起動用 SA の OAuth アクセストークンで呼びます（本文は `{}`）。`retry_count=0`、`attempt_deadline=30s`、時刻は UTC で、削除は毎日 03:17・15:17、監視は 05:47・11:47・17:47・23:47（削除の実行中と重ならないようずらしています）。region は各環境の Cloud Run と同じ（DEV `asia-southeast2`、本番 `asia-northeast2`。どちらも Cloud Scheduler の対応 region です） |
+| Operator deployer の権限 | 2 つの Job への `mypageMaintenanceImageRelease`（`run.jobs.get` / `run.jobs.update`）と、実行 SA への `roles/iam.serviceAccountUser` |
+
+- Job のイメージ: Terraform は作成時だけ `runtime_settings.image_digest`（API の bootstrap image）を使い、以降は `lifecycle.ignore_changes` で変更しません。API image にはこのコマンドが無いため、作成直後の Job は起動に失敗します。`Deploy Maintenance Operator` が maintenance Job と同じ Operator digest へ 3 つの Job をそろえて初めて実行できます（[Maintenance Operator の配備](backend-ci.md#maintenance-operatorの配備)）。
+- 作成から最初の Operator 配備までの間に Scheduler の時刻が来ると、その回の実行は起動失敗として記録されます。Firestore には触れず、次回の起動で回復します。Scheduler は一時停止の状態では作らず（停止・再開を Terraform の外で行うと State と食い違うため）、作成後すぐに Operator を配備する手順で失敗の回数を抑えます。
+
+#### 初回の配備手順（オーナー作業）
+
+各環境で次の順に進めます（本番は `main` から同じ手順です）。Plan 契約はこの資源の作成と既存資源の no-op だけを受け入れ、State 外に同名の資源がある場合は所有権の検査で停止します。`Deploy Maintenance Operator` は 3 つの Job がそろうまで `operator-job-missing` で停止するため、宣言を含むソースが対象 ref（DEV は `dev`、本番は `main`）に入ってから手順 4 の Apply までの間は、maintenance Job の Operator 配備もできません。
+
+1. 作成用の一時権限を MyPage Apply SA（`mypage-foundation-apply`）へ付与します。期限付き（例: 2 時間で失効する IAM 条件）のプロジェクト単位のカスタムロールとし、`iam.serviceAccounts.create`・`iam.roles.create`・`resourcemanager.projects.setIamPolicy`・`run.jobs.create`・`run.jobs.setIamPolicy`・`iam.serviceAccounts.setIamPolicy`・`iam.serviceAccounts.actAs`（Job を実行 SA で、Scheduler を起動用 SA で作るため）・`cloudscheduler.jobs.create` を含めます。
+2. 恒久的な読み取り権限 `cloudscheduler.jobs.get` を Plan SA（`mypage-foundation-plan`）と Apply SA の両方に付与します（Terraform の refresh と、作成前の所有権検査が Scheduler を読むため）。DEV の Plan SA は共通の参照マニフェストで付与済みです。
+3. Cloud Scheduler のサービスエージェント（`service-<プロジェクト番号>@gcp-sa-cloudscheduler.iam.gserviceaccount.com`）が `roles/cloudscheduler.serviceAgent` を持つことを確認します（起動用 SA のトークン発行に必要です）。
+4. `Terraform` を `component=mypage`・`operation=plan` で実行し、Job Summary の作成件数が 14、既存資源が no-op であることを確認してから `operation=apply` を実行します。
+5. 直後に `Deploy Maintenance Operator`（`mode=build-and-deploy`、または maintenance Job が使っている digest を指定した `mode=deploy-existing`。どちらも `/app/mypage-metadata-cleanup` を含むソースから作ったイメージであること）を実行し、受領記録で 3 つの Job が `confirmed` か `unchanged` であることを確認します。
+6. 手順 1 の一時権限を解除し、Apply SA のバインディングとロールが残っていないことを読み戻します。
+7. 次の Scheduler の時刻の後に、2 つの Job の実行が成功し、`mypage-metadata-cleanup-health` のログに `alert=false` の `healthy` が記録されることを確認します（初回の `run` が成功するまで、`health` は `never_succeeded` を報告します）。
 
 ---
 
@@ -80,4 +109,4 @@
 ## 合成検証と未確認事項
 
 - ローカル検証: モック・ローカルパイプ・Firestore Emulator（[run-firestore-integration-tests.sh](../../../.github/scripts/run-firestore-integration-tests.sh)）を用いて、23 時間境界・再実行・キャンセル・出力先障害・破損状態の拒否・並行トランザクション・端数時刻の再送保護などを検証しています。
-- 実環境で残っている確認事項: 実プロジェクト・ランタイム・所有者、実スケジューラーと独立監視の設定、通知出力先と配送到達、失敗時再試行、ストア・ログ・バックアップの一覧と保持設定（この文書やソースだけでは実環境への配備・有効化は行われません）。
+- 実環境で残っている確認事項: 宣言した Job・Scheduler の実環境での動作（上記の配備手順の手順 7）、通知出力先と配送到達、ストア・ログ・バックアップの一覧と保持設定（この文書やソースだけでは実環境への配備・有効化は行われません）。

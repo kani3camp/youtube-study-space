@@ -1,4 +1,4 @@
-"""MyPageのCloud Run(API・メンテナンスJob)について、環境ごとに許可する設定と変更を決め、Planが範囲内か検査する部品。認証情報・クラウドへの接続・秘密値は扱わない。
+"""MyPageのCloud Run(API・メンテナンスJob・メタデータ削除Jobとその起動スケジュール)について、環境ごとに許可する設定と変更を決め、Planが範囲内か検査する部品。認証情報・クラウドへの接続・秘密値は扱わない。
 
 目的: 公開範囲・権限・環境変数・イメージなど、勝手に変わると危険な設定の変更を、Planの段階で拒否する。
 使われる場面: 単体では実行されない。foundation_ops.py・backend_release.py・image_ops.py・check-foundation-native.py・check-read-metrics-native.py と、infra/mypage-platform/tests/ のテストから読み込まれる。
@@ -44,6 +44,37 @@ MAINTENANCE_IMAGE_ACT_AS = c.MODULE + ".google_service_account_iam_member.mainte
 OPERATOR_IMAGE_BINDING = c.MODULE + ".google_cloud_run_v2_job_iam_member.operator_image_release[0]"
 OPERATOR_IMAGE_ACT_AS = c.MODULE + ".google_service_account_iam_member.operator_image_release_act_as[0]"
 MAINTENANCE_FIXED_IAM_MEMBERS = {MAINTENANCE_FIRESTORE, MAINTENANCE_JOB_INVOKER, MAINTENANCE_JOB_READER, OPERATOR_IMAGE_BINDING, OPERATOR_IMAGE_ACT_AS}
+# 公開メタデータの削除（run）と独立監視（health）。2つのJobは同じOperator imageの
+# /app/mypage-metadata-cleanup を同じ専用SAで起動し、引数・timeout・起動時刻だけが違う。
+METADATA_RUNTIME_EMAIL = "mypage-metadata-cleanup@" + c.PROJECT + ".iam.gserviceaccount.com"
+METADATA_SCHEDULER_EMAIL = "mypage-metadata-scheduler@" + c.PROJECT + ".iam.gserviceaccount.com"
+METADATA_COMMAND = "/app/mypage-metadata-cleanup"
+METADATA_JOBS = {
+    "run": {"resource": "metadata_cleanup", "name": "mypage-metadata-cleanup", "args": ["-mode=run"],
+            "timeout": "720s", "schedule": "17 3,15 * * *",
+            "description": "Runs MyPage public metadata cleanup every 12 hours."},
+    "health": {"resource": "metadata_health", "name": "mypage-metadata-health", "args": ["-mode=health"],
+               "timeout": "60s", "schedule": "47 5,11,17,23 * * *",
+               "description": "Checks MyPage public metadata cleanup health every 6 hours."},
+}
+METADATA_SA = c.MODULE + ".google_service_account.metadata_cleanup[0]"
+METADATA_SCHEDULER_SA = c.MODULE + ".google_service_account.metadata_scheduler[0]"
+METADATA_ROLE = c.MODULE + ".google_project_iam_custom_role.metadata_cleanup[0]"
+METADATA_FIRESTORE = c.MODULE + ".google_project_iam_member.metadata_cleanup[0]"
+METADATA_INVOKER_ROLE = c.MODULE + ".google_project_iam_custom_role.metadata_cleanup_invoker[0]"
+METADATA_JOB = {mode: c.MODULE + ".google_cloud_run_v2_job." + spec["resource"] + "[0]" for mode, spec in METADATA_JOBS.items()}
+METADATA_JOB_INVOKER = {mode: c.MODULE + ".google_cloud_run_v2_job_iam_member." + spec["resource"] + "_scheduler[0]"
+                        for mode, spec in METADATA_JOBS.items()}
+METADATA_SCHEDULE = {mode: c.MODULE + ".google_cloud_scheduler_job." + spec["resource"] + "[0]" for mode, spec in METADATA_JOBS.items()}
+METADATA_IMAGE_BINDING = {mode: c.MODULE + ".google_cloud_run_v2_job_iam_member.operator_" + spec["resource"] + "_release[0]"
+                          for mode, spec in METADATA_JOBS.items()}
+METADATA_IMAGE_ACT_AS = c.MODULE + ".google_service_account_iam_member.operator_metadata_cleanup_act_as[0]"
+METADATA_FIXED_IAM_MEMBERS = {METADATA_FIRESTORE, METADATA_IMAGE_ACT_AS, *METADATA_JOB_INVOKER.values(), *METADATA_IMAGE_BINDING.values()}
+METADATA_JOB_FULL_NAMES = {mode: "projects/" + c.PROJECT + "/locations/" + c.REGION + "/jobs/" + spec["name"]
+                           for mode, spec in METADATA_JOBS.items()}
+# Job IAM member（Scheduler起動・Operator配備）が指すJob。readの後は完全パスで記録される。
+METADATA_JOB_IAM_TARGET = {address: mode for mode in METADATA_JOBS
+                           for address in (METADATA_JOB_INVOKER[mode], METADATA_IMAGE_BINDING[mode])}
 # Production deployer identities (DEV's equivalents are owner-created outside this State).
 RELEASE_COMPONENTS = ("backend", "operator", "hosting")
 RELEASE_SA = {name: c.MODULE + ".google_service_account." + name + "_deployer[0]" for name in RELEASE_COMPONENTS}
@@ -258,6 +289,149 @@ def maintenance_resource_contract(value=None):
     return resources
 
 
+def metadata_scheduler_target(mode):
+    """Schedulerが呼ぶ固定のCloud Run Admin API v2 jobs.run。引数の上書きは送らない（本文は{}）。"""
+    return [{
+        "uri": "https://run.googleapis.com/v2/" + METADATA_JOB_FULL_NAMES[mode] + ":run",
+        "http_method": "POST", "body": "e30=", "headers": {"Content-Type": "application/json"},
+        "oauth_token": [{"service_account_email": METADATA_SCHEDULER_EMAIL,
+                         "scope": "https://www.googleapis.com/auth/cloud-platform"}],
+        "oidc_token": [],
+    }]
+
+
+def metadata_cleanup_resource_contract(value=None):
+    """公開メタデータ削除・監視の期待資源。runtimeを宣言したときだけ、両環境で同じ形で宣言する。"""
+    resources = {
+        METADATA_SA: {"project": c.PROJECT, "account_id": "mypage-metadata-cleanup",
+                      "display_name": "MyPage metadata cleanup runner",
+                      "description": "Keyless Cloud Run Job identity for MyPage public metadata cleanup and health.",
+                      "disabled": False, "deletion_policy": "PREVENT"},
+        METADATA_SCHEDULER_SA: {"project": c.PROJECT, "account_id": "mypage-metadata-scheduler",
+                                "display_name": "MyPage metadata cleanup scheduler",
+                                "description": "Cloud Scheduler identity limited to running the metadata cleanup and health Jobs.",
+                                "disabled": False, "deletion_policy": "PREVENT"},
+        # deleteを含めない。databases.getはトランザクション、logEntries.createは健全性シグナル用。
+        METADATA_ROLE: {"project": c.PROJECT, "role_id": "mypageMetadataCleanup",
+                        "title": "MyPage metadata cleanup runner",
+                        "description": "Firestore entity read/write without delete and health log writes for MyPage metadata cleanup.",
+                        "stage": "GA", "deletion_policy": "PREVENT",
+                        "permissions": ["datastore.databases.get", "datastore.entities.create", "datastore.entities.get",
+                                        "datastore.entities.list", "datastore.entities.update", "logging.logEntries.create"]},
+        METADATA_FIRESTORE: {"project": c.PROJECT, "role": "projects/" + c.PROJECT + "/roles/mypageMetadataCleanup",
+                             "member": "serviceAccount:" + METADATA_RUNTIME_EMAIL},
+        # runWithOverridesを含めない。Schedulerは宣言どおりの引数でだけ起動できる。
+        METADATA_INVOKER_ROLE: {"project": c.PROJECT, "role_id": "mypageMetadataCleanupInvoker",
+                                "title": "MyPage metadata cleanup invoker",
+                                "description": "Allows Cloud Scheduler to run the metadata cleanup Jobs without overrides.",
+                                "stage": "GA", "deletion_policy": "PREVENT", "permissions": ["run.jobs.run"]},
+        METADATA_IMAGE_ACT_AS: {"service_account_id": "projects/" + c.PROJECT + "/serviceAccounts/" + METADATA_RUNTIME_EMAIL,
+                                "role": "roles/iam.serviceAccountUser", "member": "serviceAccount:" + OPERATOR_DEPLOYER},
+    }
+    for mode, spec in METADATA_JOBS.items():
+        resources[METADATA_JOB[mode]] = {"project": c.PROJECT, "name": spec["name"], "location": c.REGION,
+                                         "deletion_policy": "PREVENT", "deletion_protection": True, "launch_stage": "GA"}
+        resources[METADATA_JOB_INVOKER[mode]] = {
+            "project": c.PROJECT, "location": c.REGION, "name": spec["name"],
+            "role": "projects/" + c.PROJECT + "/roles/mypageMetadataCleanupInvoker",
+            "member": "serviceAccount:" + METADATA_SCHEDULER_EMAIL}
+        # Operator deployerは、maintenance Jobと同じimage更新ロールをJobごとに持つ。
+        resources[METADATA_IMAGE_BINDING[mode]] = {
+            "project": c.PROJECT, "location": c.REGION, "name": spec["name"],
+            "role": "projects/" + c.PROJECT + "/roles/mypageMaintenanceImageRelease",
+            "member": "serviceAccount:" + OPERATOR_DEPLOYER}
+        resources[METADATA_SCHEDULE[mode]] = {
+            "project": c.PROJECT, "region": c.REGION, "name": spec["name"], "description": spec["description"],
+            "schedule": spec["schedule"], "time_zone": "Etc/UTC", "paused": False, "attempt_deadline": "30s",
+            "deletion_policy": "PREVENT", "http_target": metadata_scheduler_target(mode),
+            "app_engine_http_target": [], "pubsub_target": []}
+        if value is not None:
+            resources[METADATA_JOB[mode]]["template"] = [{
+                "task_count": 1, "parallelism": 1,
+                "template": [{
+                    "service_account": METADATA_RUNTIME_EMAIL, "max_retries": 0, "timeout": spec["timeout"],
+                    "execution_environment": "EXECUTION_ENVIRONMENT_GEN2",
+                    "containers": [{
+                        "image": value["image_digest"], "command": [METADATA_COMMAND], "args": list(spec["args"]),
+                        "resources": [{"limits": {"cpu": "1", "memory": "512Mi"}}],
+                        "env": [
+                            {"name": "GOOGLE_CLOUD_PROJECT", "value": c.PROJECT},
+                            {"name": "MYPAGE_ENVIRONMENT", "value": c.ENVIRONMENT},
+                        ],
+                    }],
+                }],
+            }]
+    return resources
+
+
+def metadata_job_mode(job):
+    """Job設定の名前から run / health を求める（他の名前は拒否）。"""
+    c.need(type(job) is dict, "metadata-job-shape")
+    modes = [mode for mode, spec in METADATA_JOBS.items() if job.get("name") in {spec["name"], METADATA_JOB_FULL_NAMES[mode]}]
+    c.need(len(modes) == 1, "metadata-job-name")
+    return modes[0]
+
+
+def validate_metadata_job(mode, after, value, actions):
+    spec = METADATA_JOBS[mode]
+    template = one(after.get("template"), "metadata-job-template")
+    c.need(template.get("task_count") == 1 and template.get("parallelism") == 1, "metadata-job-single-task")
+    task = one(template.get("template"), "metadata-job-task")
+    c.need(task.get("service_account") == METADATA_RUNTIME_EMAIL and task.get("max_retries") == 0 and
+           task.get("timeout") == spec["timeout"] and task.get("execution_environment") == "EXECUTION_ENVIRONMENT_GEN2",
+           "metadata-job-runtime")
+    container = one(task.get("containers"), "metadata-job-container")
+    image = container.get("image")
+    # 作成後のimageはDeploy Maintenance Operatorが所有する（専用packageか、作成時のAPI bootstrap）。
+    c.need(type(image) is str and re.fullmatch(MAINTENANCE_JOB_IMAGE, image), "metadata-job-image")
+    if actions == ["create"]:
+        c.need(image == value["image_digest"], "metadata-job-bootstrap-image")
+    c.need(container.get("command") == [METADATA_COMMAND] and container.get("args") == spec["args"], "metadata-job-command")
+    environment = container.get("env")
+    c.need(type(environment) is list and all(type(item) is dict for item in environment), "metadata-job-environment")
+    env = {item.get("name"): item.get("value") for item in environment}
+    c.need(len(env) == len(environment) and
+           env == {"GOOGLE_CLOUD_PROJECT": c.PROJECT, "MYPAGE_ENVIRONMENT": c.ENVIRONMENT} and
+           not any(item.get("value_source") for item in environment), "metadata-job-environment")
+    resources = one(container.get("resources"), "metadata-job-resources")
+    c.need(resources.get("limits") == {"cpu": "1", "memory": "512Mi"}, "metadata-job-limits")
+
+
+def validate_metadata_resource(address, after, unknown, value, actions):
+    """固定値の一致は呼び出し元が検査する。ここでは入れ子の設定・削除保護・unknownを確かめる。"""
+    if address in {METADATA_SA, METADATA_SCHEDULER_SA}:
+        c.need(after.get("disabled") is False and after.get("deletion_policy") == "PREVENT",
+               "metadata-service-account-disabled")
+    elif address in {METADATA_ROLE, METADATA_INVOKER_ROLE}:
+        c.need(after.get("deletion_policy") == "PREVENT" and
+               (after.get("deleted") is None if actions == ["create"] else after.get("deleted") in {None, False}),
+               "metadata-role-deleted")
+    elif address in METADATA_FIXED_IAM_MEMBERS:
+        c.need(not c.has_unknown(unknown.get("condition")), "metadata-iam-unknown")
+    elif address in METADATA_JOB.values():
+        mode = next(mode for mode, item in METADATA_JOB.items() if item == address)
+        validate_metadata_job(mode, after, value, actions)
+    elif address in METADATA_SCHEDULE.values():
+        retry = one(after.get("retry_config"), "metadata-schedule-retry")
+        # 失敗した起動は再試行しない（Job側もmax_retries=0）。backoffの各値はproviderの計算値。
+        c.need(retry.get("retry_count") == 0 and
+               not c.has_unknown((one(unknown.get("retry_config") or [{}], "metadata-schedule-retry")).get("retry_count")),
+               "metadata-schedule-retry")
+    else:
+        c.need(False, "metadata-resource-address")
+
+
+def validate_cicd_metadata_job_refresh(address, before, after, value):
+    """Operator配備によるimageの入れ替えだけを受け入れる。実行による出力値の変化は無視する。"""
+    c.need(type(before) is dict and type(after) is dict, "metadata-job-refresh-shape")
+    mode = next(mode for mode, item in METADATA_JOB.items() if item == address)
+    validate_metadata_job(mode, before, value, ["no-op"])
+    validate_metadata_job(mode, after, value, ["no-op"])
+    c.need(metadata_job_mode(before) == metadata_job_mode(after) == mode, "metadata-job-refresh-config")
+    c.need(maintenance_job_configuration(before) == maintenance_job_configuration(after),
+           "metadata-job-refresh-config")
+
+
 def release_resource_contract():
     """本番の配備用本人情報（Backend / Operator / Hosting）。DEVでは空。
 
@@ -333,6 +507,7 @@ def resource_contract(*, runtime=True, public=True, value=None):
     if not runtime:
         return resources
     resources |= maintenance_resource_contract(value)
+    resources |= metadata_cleanup_resource_contract(value)
     resources |= release_resource_contract()
     resources |= {
         FIRESTORE: {"project": c.PROJECT, "role": "roles/datastore.user", "member": "serviceAccount:" + c.EMAIL},
@@ -757,6 +932,10 @@ def validate_initial_plan(plan):
             c.need(change.get("actions") == ["update"] and
                    not c.has_unknown(change.get("after_unknown")), "runtime-refresh-action")
             validate_cicd_job_image_refresh(change.get("before"), change.get("after"), value)
+        elif observation.get("address") in METADATA_JOB.values():
+            c.need(change.get("actions") == ["update"] and
+                   not c.has_unknown(change.get("after_unknown")), "runtime-refresh-action")
+            validate_cicd_metadata_job_refresh(observation["address"], change.get("before"), change.get("after"), value)
     c.validate_plan(foundation)
     seen = set()
     for item in changes:
@@ -792,7 +971,7 @@ def validate_initial_plan(plan):
         after, unknown = change.get("after"), change.get("after_unknown", {})
         c.need(type(after) is dict and not after.get("condition"), "runtime-resource-after")
         for key, expected_value in expected[address].items():
-            if address in {MAINTENANCE_JOB} and key == "template":
+            if (address == MAINTENANCE_JOB or address in METADATA_JOB.values()) and key == "template":
                 continue
             if address == MAINTENANCE_PROVIDER and key in {"attribute_condition", "attribute_mapping", "oidc"}:
                 continue
@@ -802,6 +981,8 @@ def validate_initial_plan(plan):
                 valid = after.get(key) in {expected_value, PUBLIC_INVOKER_NAME}
             elif address in {MAINTENANCE_JOB_INVOKER, MAINTENANCE_JOB_READER, OPERATOR_IMAGE_BINDING} and key == "name":
                 valid = after.get(key) in {expected_value, MAINTENANCE_JOB_FULL_NAME}
+            elif address in METADATA_JOB_IAM_TARGET and key == "name":
+                valid = after.get(key) in {expected_value, METADATA_JOB_FULL_NAMES[METADATA_JOB_IAM_TARGET[address]]}
             elif address in RELEASE_REGISTRY_READER.values() and key == "repository":
                 # After a read, the provider records the repository with its full path.
                 valid = after.get(key) in {expected_value, REGISTRY_FULL_NAME}
@@ -814,6 +995,8 @@ def validate_initial_plan(plan):
             c.need(valid and not c.has_unknown(unknown.get(key)), "runtime-resource-value-" + address + "-" + key)
         if address in maintenance_resource_contract():
             validate_maintenance_resource(address, after, unknown, value, change.get("actions"))
+        elif address in metadata_cleanup_resource_contract():
+            validate_metadata_resource(address, after, unknown, value, change.get("actions"))
         elif address in release_resource_contract():
             validate_release_resource(address, after, unknown, change.get("actions"))
         elif address == SERVICE:
