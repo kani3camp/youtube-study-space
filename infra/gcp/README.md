@@ -188,7 +188,12 @@ MyPage の公開メタデータを削除する 2 つの Cloud Run Job（`mypage-
 3. 本番では、[主要メール通知先の採用](docs/production-readiness.md#本番の主要メール通知先の採用と通知の修復)の Apply と事後 no-op を先に終えます。通常経路は採用をほかの変更と同じ Plan に混ぜることを拒否するため、有効化は採用の後の別の変更です。DEV の通知先は所有済みです。
 4. `normal.tfvars.json` に `"mypage_metadata_cleanup_alerts_enabled": true` を記載する PR を作ります。DEV はそのブランチから、本番は `main` へ取り込んだ後に `Terraform`（`component=core`、`operation=plan`）を実行し、上記の `create` 5 件だけであることを確かめます。
 5. 同じ HEAD から `operation=apply` を実行し、事後 full-root no-op を確認します。Apply で、作ったばかりのログベースの指標がアラートから見つからないエラーが出た場合は、作成済みの資源を残したまま、もう一度 Plan/Apply します。
-6. 不在のアラートは、作成後に各 Job が次に成功してから評価を始めます。DEV では、Metrics Explorer で `run.googleapis.com/job/completed_execution_count` の `result` ラベルが `succeeded` / `failed` の値で記録されていることと、警告や失敗のメールが届くことを確かめます。no-op や有効なポリシーは、メールの到達を証明しません。
+6. 不在のアラートは、作成後に対象の時系列へ新しい点が届くまで評価を始めません。その前に Scheduler が止まるか起動権限を失うと、何も通知されません。そのため Apply の後、Metrics Explorer で `run.googleapis.com/job/completed_execution_count`（`result = succeeded`）に両 Job の新しい点が届いたことを、次の期限までに確かめます。
+   - `mypage-metadata-health`（6 時間ごと）: Apply の完了から 6 時間と指標の遅延（数分）以内
+   - `mypage-metadata-cleanup`（12 時間ごと）: Apply の完了から 12 時間と指標の遅延（数分）以内
+
+   期限までに届かなければ、有効化を完了とせず、Scheduler・起動権限・Job の実行履歴を調べます。
+7. DEV では、警告や失敗のメールが届くことも確かめます。no-op や有効なポリシーは、メールの到達を証明しません。
 
 無効にするときは入力を `false` に戻します。5 件の `delete` になるため、同じ PR の `normal-operations.json` に各アドレスと `["delete"]` を記載します。
 

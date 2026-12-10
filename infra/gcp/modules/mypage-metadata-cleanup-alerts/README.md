@@ -23,7 +23,7 @@ MyPage の公開メタデータを削除する Cloud Run Job（`mypage-metadata-
 ## 有効にする条件と順序
 
 - 最初の `run` が成功するまで、`health` は `never_succeeded` を警告します。有効化は、その環境で最初の `run` が成功した後に行います。
-- 不在の条件は、ポリシーを作成・変更した後に対象の時系列へ 1 点以上書き込まれてから評価が始まります。有効化の後、両 Job の次の成功で監視が始まります。
+- 不在の条件は、ポリシーを作成・変更した後に対象の時系列へ 1 点以上書き込まれてから評価が始まります。それまでに Job が止まっても通知されないため、有効化の手順では両 Job の Apply 後の成功を期限付きで確かめます。
 - 削除（DELETED）された Job の指標は不在の評価から外れます。Job の削除や改名は、このモジュールの Job 名と合わせてレビューしてください。
 - 通知先は、同じ project で Terraform が所有する通知先だけを受け付けます（`precondition`）。このモジュールは通知先を作りません。
 
@@ -31,4 +31,4 @@ root 側の有効化の入力と手順は [GCP Terraform の README](../../READM
 
 ## 検証
 
-`python3 -B infra/gcp/tests/test_mypage_metadata_cleanup_alerts.py` が、このモジュールの mock plan（`tests/contract.tftest.hcl`）と DEV root の結線を検証し、作成の Plan が通常経路の検査を通ることを確かめます。本番 root の結線は `infra/gcp/tests/test_production_readiness.py` が検証します。どちらも資格情報を使わない mock で、`result` ラベルの実際の値、アラートの発火、メールの到達は証明しません。これらは DEV で有効化した後に確かめます。
+`python3 -B infra/gcp/tests/test_mypage_metadata_cleanup_alerts.py` が、このモジュールの mock plan（`tests/contract.tftest.hcl`）と DEV root の結線を検証し、作成の Plan が通常経路の検査を通ることを確かめます。本番 root の結線は `infra/gcp/tests/test_production_readiness.py` が検証します。どちらも資格情報を使わない mock で、アラートの発火とメールの到達は証明しません。これらは DEV で有効化した後に確かめます。`result` ラベルの `succeeded` は DEV の Cloud Run Job の指標で確認済みです。`failed` / `cancelled` は、失敗した実行の点で確かめます。

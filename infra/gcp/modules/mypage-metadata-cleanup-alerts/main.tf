@@ -123,7 +123,7 @@ resource "google_monitoring_alert_policy" "health_alert" {
   }
 
   documentation {
-    content   = "[${var.environment}] The metadata cleanup health signal from $${resource.label.job_name} reported alert=true (reason: $${metric.label.reason}). Public metadata may stay past its 29-day limit. ${local.runbook}"
+    content   = "[${var.environment}] The metadata cleanup health signal from $${resource.label.job_name} reported alert=true (reason: $${metric.label.reason}). Entries become eligible for deletion 29 days after fetch and must be deleted within the 30-day retention limit; check that cleanup is still on schedule (reason retention_deadline means data older than 30 days was found). ${local.runbook}"
     mime_type = "text/markdown"
   }
 
