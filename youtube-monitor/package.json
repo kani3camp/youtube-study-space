@@ -74,7 +74,7 @@
 		"@types/react-redux": "^7.1.34",
 		"@types/redux-logger": "^3.0.13",
 		"file-loader": "^6.2.0",
-		"i18next-http-backend": "^4.0.2",
+		"i18next-http-backend": "^4.0.4",
 		"jsdom": "^30.1.1",
 		"storybook": "^10.6.2",
 		"ts-node": "^10.9.2",
