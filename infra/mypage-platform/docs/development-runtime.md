@@ -10,7 +10,7 @@ Development 環境（`test-youtube-study-space` / `asia-southeast2`）におけ�
 
 ## コンテナイメージのビルドと検査
 
-`system/Dockerfile.mypage-api`（API サーバー）と `system/Dockerfile.mypage-maintenance-operator`（maintenance Job）は、digest 固定の Go / distroless ベースイメージから `linux/amd64` バイナリを 1 つずつビルドします（CGO 無効、タイムゾーン同梱、nonroot 実行、Secret やローカル環境ファイルは非同梱）。
+`system/Dockerfile.mypage-api`（API サーバー）と `system/Dockerfile.mypage-maintenance-operator`（maintenance Job）は、digest 固定の Go / distroless ベースイメージから `linux/amd64` バイナリをビルドします（CGO 無効、タイムゾーン同梱、nonroot 実行、Secret やローカル環境ファイルは非同梱）。API イメージは API サーバーだけを含みます。operator イメージは maintenance operator（ENTRYPOINT）とメタデータ削除コマンド `/app/mypage-metadata-cleanup` だけを含みます。
 
 ```sh
 docker build --platform linux/amd64 --file system/Dockerfile.mypage-api --tag mypage-api:ci system
@@ -20,7 +20,7 @@ docker build --platform linux/amd64 --file system/Dockerfile.mypage-maintenance-
 bash system/scripts/check-mypage-operator-image.sh mypage-maintenance-operator:ci
 ```
 
-通常 CI ではネットワーク無効・read-only filesystem で実行し、API イメージでは `--check-config` で設定なし拒否・合成設定受理・nonroot・operator バイナリ非同梱を、operator イメージでは nonroot・引数なし拒否・API サーバー非同梱を確認します（実環境 ADC・Secret 値・Google OAuth・Cloud Run 起動の証明は含まず、CI で image push や cloud 認証は行いません）。
+通常 CI ではネットワーク無効・read-only filesystem で実行し、API イメージでは `--check-config` で設定なし拒否・合成設定受理・nonroot・operator とメタデータ削除コマンドのバイナリ非同梱を、operator イメージでは nonroot・operator の引数なし拒否・メタデータ削除コマンドの不正な引数と未設定の実行環境の拒否・API サーバー非同梱を確認します（実環境 ADC・Secret 値・Google OAuth・Cloud Run 起動の証明は含まず、CI で image push や cloud 認証は行いません）。
 
 ---
 

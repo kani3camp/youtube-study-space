@@ -76,7 +76,7 @@
 		"file-loader": "^6.2.0",
 		"i18next-http-backend": "^4.1.2",
 		"jsdom": "^30.1.1",
-		"storybook": "^10.6.1",
+		"storybook": "^10.6.2",
 		"ts-node": "^10.9.2",
 		"typescript": "^5.9.3",
 		"vite": "^7.3.7",
