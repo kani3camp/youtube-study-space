@@ -22,6 +22,7 @@ PRESETS = {
     "standard": (8, 7, 10),
     "mid": (10, 7, 12),
     "light": (12, 6, 16),
+    "detail": (16, 8, 6),
     "fine": (8, 8, 4),
 }
 SIZE = 1024

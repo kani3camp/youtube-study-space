@@ -2,7 +2,7 @@
 # items.tsv の倍率で、png/ の全品を svg/ にトレースする。
 #
 # 使い方: trace_all.sh <作業ディレクトリ> [プリセット]
-#   プリセットは trace.py と同じ（standard / mid / light / fine、既定 mid）。
+#   プリセットは trace.py と同じ（standard / mid / light / detail / fine、既定 mid）。
 #   品ごとに設定を変えたいときは、あとから trace.py を個別に実行する。
 # PNG がない品やトレースに失敗した品があれば、件数を表示して終了コード 1 を返す。
 set -euo pipefail
