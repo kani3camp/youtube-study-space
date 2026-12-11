@@ -83,8 +83,8 @@ def main() -> None:
 
     out = os.path.join(args.work, "gallery.html")
     rows = []
-    for line in open(os.path.join(args.work, "items.tsv"), encoding="utf-8"):
-        p = line.rstrip("\n").split("\t")
+    for line in open(os.path.join(args.work, "items.tsv"), encoding="utf-8").read().splitlines():
+        p = line.split("\t")
         svg = os.path.join(args.work, "svg", p[0] + ".svg")
         if len(p) >= 3 and os.path.exists(svg):
             rows.append(dict(file=f"svg/{p[0]}.svg", slug=p[0], ja=html.escape(p[1]), cat=html.escape(p[2]), kb=os.path.getsize(svg) // 1024))

@@ -49,7 +49,7 @@ description: YouTube Study Space の「!order」メニューに載せるアイ�
   items.tsv      候補の一覧（手で書く）
   png/           生成した透過 PNG（generate.sh が作る）
   svg/           トレースした SVG（trace_all.sh が作る）
-  runs/          Codex のログ
+  runs/          Codex のログ（実行ごとにディレクトリを分ける）
   gallery.html   レビュー用（build_gallery.py が作る）
 ```
 
@@ -72,7 +72,7 @@ scripts/render_refs.py <参照画像ディレクトリ> pudding.svg pancakes.svg
 scripts/generate.sh <作業ディレクトリ> <参照画像ディレクトリ>
 ```
 
-`generate.sh` は Codex の内蔵 image_gen（gpt-image）を `codex exec` から呼び、5 品ずつ 3 並列で透過 PNG を作る。ChatGPT プランの利用枠で動くので、API キーや従量課金は要らない。PNG がすでにある品は飛ばすので、途中で止まっても再実行すれば続きから作る。作り直したい品は、その PNG を消してから再実行する。プロンプトの書き方と参照画像の選び方は [`references/style-prompt.md`](references/style-prompt.md) を読む。
+`generate.sh` は Codex の内蔵 image_gen（gpt-image）を `codex exec` から呼び、5 品ずつ 3 並列で透過 PNG を作る。ChatGPT プランの利用枠で動くので、API キーや従量課金は要らない。PNG がすでにある品は飛ばすので、途中で止まっても再実行すれば続きから作る。作り直したい品は、`png/` のその PNG を消してから再実行する。未生成の品が残ると終了コード 1 を返す。プロンプトの書き方と参照画像の選び方は [`references/style-prompt.md`](references/style-prompt.md) を読む。
 
 ### 5. SVG にトレースする
 
@@ -81,7 +81,7 @@ scripts/trace_all.sh <作業ディレクトリ>                              # �
 scripts/trace.py png/x.png svg/x.svg --preset light --scale 0.66   # 1 品だけ設定を変えて
 ```
 
-アルファを二値化して縁のノイズを除き、余白を詰めて倍率どおりに配置してから vtracer でトレースする。プリセットは `standard`、`mid`（既定）、`light`、`fine`。重すぎる（300KB 超）なら `light`、トレースで細部や色の境目が消えるなら `fine` を試す。
+アルファを二値化して縁のノイズを除き、余白を詰めて倍率どおりに配置してから vtracer でトレースする。倍率は 0 より大きく 1 以下（`trace_all.sh` は失敗した品があると終了コード 1 を返す）。プリセットは `standard`、`mid`（既定）、`light`、`fine`。重すぎる（300KB 超）なら `light`、トレースで細部や色の境目が消えるなら `fine` を試す。
 
 ### 6. レビューする
 

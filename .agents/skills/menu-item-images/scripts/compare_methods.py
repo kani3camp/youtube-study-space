@@ -7,17 +7,19 @@
 
 <ベンチマークディレクトリ>/<方法名>/svg/<slug>.svg（または <方法名>/<slug>.svg）を、
 references/benchmark.tsv の品の順に 1 方法 1 行で並べる。--ref に既存品の SVG を渡すと、
-先頭行に並べて画風を比べられる。各マスには SVG のサイズを、行の端には合計を書く。
-SVG がない品は空欄にする（その方法で作れなかったことが分かるように）。
+先頭行にファイル名つきで並べて画風を比べられる。各マスには SVG のサイズを、行の端には合計を書く。
+SVG がない品のマスには「なし」と書く（その方法で作れなかったことが分かるように）。
 
 使い方: compare_methods.py <ベンチマークディレクトリ> out.jpg [--ref pudding.svg pancakes.svg ...]
 """
 import argparse
-import io
 import os
+import sys
 
-import resvg_py
 from PIL import Image, ImageDraw, ImageFont
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import svgutil  # noqa: E402
 
 C = 220
 LABEL_W = 180
@@ -32,10 +34,6 @@ def font(size: int):
     return ImageFont.load_default()
 
 
-def render(path: str, size: int) -> Image.Image:
-    return Image.open(io.BytesIO(bytes(resvg_py.svg_to_bytes(svg_path=path, width=size, height=size)))).convert("RGBA")
-
-
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("bench")
@@ -43,7 +41,7 @@ def main() -> None:
     ap.add_argument("--ref", nargs="*", default=[])
     args = ap.parse_args()
 
-    items = [l.rstrip("\n").split("\t")[:2] for l in open(BENCH, encoding="utf-8") if l.strip()]
+    items = [l.split("\t")[:2] for l in open(BENCH, encoding="utf-8").read().splitlines() if l.strip()]
     methods = sorted(d for d in os.listdir(args.bench) if os.path.isdir(os.path.join(args.bench, d)))
     rows = ([("（既存品）", [(f, os.path.basename(f)) for f in args.ref])] if args.ref else [])
     for m in methods:
@@ -61,19 +59,22 @@ def main() -> None:
     for i, (name, cells) in enumerate(rows):
         y = 36 + i * C
         total = 0
-        for j, (path, _) in enumerate(cells):
+        is_ref = name == "（既存品）"
+        for j, (path, label) in enumerate(cells):
             x = LABEL_W + j * C
             d.rectangle([x + 6, y + 6, x + C - 6, y + C - 6], fill=(255, 255, 255))
             if path is None:
                 d.text((x + 14, y + C // 2), "なし", fill=(200, 80, 80), font=f14)
                 continue
-            im = render(path, C - 44)
+            im = svgutil.render_square(svgutil.read(path), C - 44)
             sheet.paste(im, (x + 22, y + 10), im)
             kb = os.path.getsize(path) // 1024
             total += kb
-            d.text((x + 12, y + C - 26), f"{kb}KB", fill=(120, 120, 120), font=f12)
+            # 既存品の行は列見出し（ベンチマークの品名）と別物なので、ファイル名を添える
+            text = f"{os.path.splitext(label)[0]}・{kb}KB" if is_ref else f"{kb}KB"
+            d.text((x + 12, y + C - 26), text, fill=(120, 120, 120), font=f12)
         d.text((10, y + C // 2 - 16), name, fill=(40, 40, 40), font=f14)
-        if name != "（既存品）":
+        if not is_ref:
             d.text((10, y + C // 2 + 6), f"計 {total}KB", fill=(120, 120, 120), font=f12)
     sheet.save(args.out, quality=88)
     print(args.out)

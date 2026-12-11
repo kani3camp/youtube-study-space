@@ -10,11 +10,13 @@
 使い方: contact_sheet.py <作業ディレクトリ> out.jpg [--with onigiri.svg pancakes.svg ...]
 """
 import argparse
-import io
 import os
+import sys
 
-import resvg_py
 from PIL import Image, ImageDraw, ImageFont
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import svgutil  # noqa: E402
 
 C = 200
 COLS = 8
@@ -36,8 +38,8 @@ def main() -> None:
     args = ap.parse_args()
 
     cells = [(f, "（既存）" + os.path.splitext(os.path.basename(f))[0]) for f in args.extra]
-    for line in open(os.path.join(args.work, "items.tsv"), encoding="utf-8"):
-        p = line.rstrip("\n").split("\t")
+    for line in open(os.path.join(args.work, "items.tsv"), encoding="utf-8").read().splitlines():
+        p = line.split("\t")
         if len(p) >= 2 and os.path.exists(os.path.join(args.work, "svg", p[0] + ".svg")):
             cells.append((os.path.join(args.work, "svg", p[0] + ".svg"), p[1]))
     rows = (len(cells) + COLS - 1) // COLS
@@ -46,7 +48,7 @@ def main() -> None:
     for i, (f, label) in enumerate(cells):
         x, y = (i % COLS) * C + 6, (i // COLS) * C + 6
         d.rectangle([x, y, x + C - 12, y + C - 12], fill=(255, 255, 255))
-        im = Image.open(io.BytesIO(bytes(resvg_py.svg_to_bytes(svg_path=f, width=C - 40, height=C - 40)))).convert("RGBA")
+        im = svgutil.render_square(svgutil.read(f), C - 40)
         sheet.paste(im, (x + 14, y + 4), im)
         d.text((x + 6, y + C - 32), label, fill=(80, 80, 80), font=ft)
     sheet.save(args.out, quality=88)

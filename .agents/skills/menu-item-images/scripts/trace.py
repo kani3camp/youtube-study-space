@@ -56,6 +56,8 @@ def main() -> None:
     ap.add_argument("--preset", choices=PRESETS, default="mid")
     ap.add_argument("--scale", type=float, default=0.94, help="絵の最大辺が枠に占める割合（既定 0.94）")
     args = ap.parse_args()
+    if not 0 < args.scale <= 1:
+        raise SystemExit(f"--scale は 0 より大きく 1 以下で指定してください（絵の最大辺 ÷ 枠の一辺）: {args.scale}")
 
     fs, cp, ld = PRESETS[args.preset]
     svg = vtracer.Config(
@@ -64,7 +66,7 @@ def main() -> None:
     ).convert_bytes(prepare(args.src, args.scale), "png")
     svg = re.sub(r"<!--.*?-->", "", svg, flags=re.S)
     svg = svg.replace(f'width="{SIZE}" height="{SIZE}">', f'viewBox="0 0 {SIZE} {SIZE}" width="{SIZE}" height="{SIZE}">', 1)
-    with open(args.dst, "w") as f:
+    with open(args.dst, "w", encoding="utf-8") as f:
         f.write(svg)
     print(f"{args.dst}: {len(svg) // 1024}KB, {svg.count('<path')} paths")
 
