@@ -220,6 +220,8 @@ legacy quotaの作成用opt-inはcreateを提案するため、import準備や�
 - 通知の修復は、`youtube_quota_notify_primary_email` を戻す通常変更で、観測値の参照へ戻せます。
 
 採用・修復とも、channelが有効であることやno-opは、メールの到達を証明しません。到達確認はこの手順の外で行います。
+
+採用したchannelは、MyPageのメタデータ削除のアラートの通知先にもなります。このアラートの作成も採用の事後no-opの後の別の通常変更で、最初の `run` の成功の後に `mypage_metadata_cleanup_alerts_enabled=true` を記載して行います（[手順](../README.md#mypage-メタデータ削除のアラート)）。採用前に記載すると、入力の検証か、採用をほかの変更と同じPlanに混ぜない検査で停止します。
 #983/#1165/#1166は別Issue、D01のholdはこのscope外です。
 
 ## Offline backend proposal

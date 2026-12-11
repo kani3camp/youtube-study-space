@@ -25,7 +25,8 @@
 - `jsonPayload`: `checkedAt`・`alert`・`reason` だけを含みます（許可リスト外の値や `alert` と `reason` の不整合は送信前に拒否します）。
 - 認証: アプリケーションのデフォルト認証情報から `logging.write` スコープのトークンを取得します。実行サービスアカウントには `logging.logEntries.create` 権限が必要です。
 - 受理の判定: ランナーが与える 2 秒の制限時間内に HTTP 2xx の応答を最後まで読み切れた場合だけ受理とみなします（途中切断・読み取り失敗・64 KiB を超える応答は未受理です）。それ以外のステータス・タイムアウト・トークン取得失敗はエラーとし、エラーには固定の文言とステータスコードだけを含めます（応答本文やトークンは含めません）。リダイレクトは追いません。
-- アラートの条件: ログベースのアラート・不在アラート（`condition_absent`）・指標は、ログ名 `projects/<project>/logs/mypage-metadata-cleanup-health` で絞り込みます。Cloud Run は標準出力の 1 行 JSON も構造化ログとして `run.googleapis.com/stdout` に取り込むため、`health` モードの結果行にも `alert`・`reason` が入ります。ログ名で絞り込まないと、同じ判定を 2 回数えるうえ、`entries:write` が受理されなかった実行も標準出力の行で正常とみなしてしまいます。
+- アラートの条件: 健全性シグナルを数えるログベースの指標は、ログ名 `projects/<project>/logs/mypage-metadata-cleanup-health` で絞り込みます。Cloud Run は標準出力の 1 行 JSON も構造化ログとして `run.googleapis.com/stdout` に取り込むため、`health` モードの結果行にも `alert`・`reason` が入ります。ログ名で絞り込まないと、同じ判定を 2 回数えるうえ、`entries:write` が受理されなかった実行も標準出力の行で正常とみなしてしまいます。
+- アラートの定義: 健全性の警告（`alert=true`）、Job の実行の失敗、`health` と `run` の成功した実行の不在（沈黙）の 3 種類を [`infra/gcp` のモジュール](../../../infra/gcp/modules/mypage-metadata-cleanup-alerts/README.md) で定義し、各環境の主要メール通知先へ通知します。沈黙は Cloud Run Job の組み込み指標（`result = succeeded` の実行数）の不在で検知します。`health` はシグナルが受理されなかった場合に終了コード 1 で終わるため、成功した実行はシグナルの受理を含みます。アラートは最初の `run` が成功した後に有効にします（手順は [GCP Terraform の README](../../../infra/gcp/README.md#mypage-メタデータ削除のアラート)）。
 
 ### 実行時間とスケジュールの設計
 
@@ -36,7 +37,7 @@
 - 起動間隔
   - 削除処理（`Run`）は、成功した走査の開始間隔が 23 時間未満になる頻度で実行します（宣言では 12 時間ごと）。
   - 独立監視（`CheckHealth`）は削除ジョブとは別に起動し、削除ジョブ自体の起動漏れや停止を検知します（宣言では 6 時間ごと。削除ジョブの終了時だけ確認する構成では、次回起動しない障害を検知できません）。
-  - 独立監視自体の未起動や出力先障害を検知する仕組みは、スケジューラー・ランタイム側の失敗監視と組み合わせて確保します。
+  - 独立監視自体の未起動や出力先障害は、`health` の成功した実行の不在と Job の実行の失敗のアラートで検知します（上記のアラートの定義）。
 - シグナル出力先の要件
   - 実行コマンドは Cloud Logging の出力先（上記）を使います。
   - `JSONMetadataCleanupHealthRecorder` は、書き込み中の期限設定（`SetWriteDeadline`）やキャンセルが実際に機能する専用パイプやソケットを必要とします。通常ファイル・標準出力・無期限の `io.Writer` は安全のため拒否します。
