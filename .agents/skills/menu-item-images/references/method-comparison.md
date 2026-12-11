@@ -1,6 +1,16 @@
 # 生成方法の比較
 
-2026 年 12 月に、同じ 5 品（ホットココア、タピオカミルクティー、クロワッサン、みたらし団子、カレーライス）で比べた結果。モデルや API の仕様は変わるので、別の方法を検討するときは同じように並べて比べ直す。
+最終検証日: 2026-12-11
+
+[`benchmark.tsv`](benchmark.tsv) の 5 品（ホットココア、タピオカミルクティー、クロワッサン、みたらし団子、カレーライス）で比べた結果。見直しの手順は [`self-improvement.md`](self-improvement.md) にある。見直したら、この日付と下の表を書き換える。
+
+## 検証したときの版
+
+| 対象 | 版 |
+| --- | --- |
+| 画像生成（採用） | Codex CLI 内蔵の image_gen（gpt-image 系） |
+| トレース（採用） | vtracer 1.0.0（Python） |
+| Gemini | gemini-api CLI 0.7.0、gemini-nano-banana-3、gemini-4-carbon |
 
 ## 採用: gpt-image で PNG を作り、vtracer でトレース
 

@@ -1,11 +1,21 @@
 ---
 name: menu-item-images
-description: YouTube Study Space の「!order」メニューに載せるアイテム画像（SVG）を企画・生成・トレース・レビューするときに使う。既存メニューと揃ったストック素材風のフラットなベクター画像を、gpt-image（Codex の image_gen）で作った透過 PNG を vtracer でトレースする方法で作り、品ごとに実物の大きさに合わせた縮尺で仕上げる。
+description: YouTube Study Space の「!order」メニューに載せるアイテム画像（SVG）を企画・生成・トレース・レビューするときに使う。既存メニューと揃ったストック素材風のフラットなベクター画像を、gpt-image（Codex の image_gen）で作った透過 PNG を vtracer でトレースする方法で作り、品ごとに実物の大きさに合わせた縮尺で仕上げる。方法が古くなっていないかの見直し（新しいモデルとのベンチマーク比較）と、使った後の知見の書き戻しもこのスキルで行う。
 ---
 
 # Menu Item Images
 
 `!order` で注文できるメニューアイテムの画像を追加するためのスキル。企画（どの品を足すか）から、画像生成、SVG 化、大きさの調整、レビュー用ギャラリーの作成までを扱う。
+
+## 最初に: 方法が古くなっていないか確かめる
+
+画像生成モデルや SVG 化の手段は数か月で入れ替わるので、このスキルの方法も古くなる前提で使う。作業を始める前に [`references/method-comparison.md`](references/method-comparison.md) の「最終検証日」を見る。次のどれかに当てはまれば、まとまった数を作る前に [`references/self-improvement.md`](references/self-improvement.md) の手順で見直す。
+
+- 最終検証日から 3 か月以上たっている。
+- 新しい画像生成モデルや SVG 化の手段が出たと分かった。
+- スクリプトが動かない、または描写の工夫では直らない品質の問題が繰り返し出る。
+
+見直しでは、固定のベンチマーク 5 品（[`references/benchmark.tsv`](references/benchmark.tsv)）をいまの方法と候補の方法で作り、`scripts/compare_methods.py` で既存品と並べて比べる。切り替えるかどうかは管理人の確認を取ってから決める。
 
 ## 前提
 
@@ -94,6 +104,10 @@ scripts/build_gallery.py <作業ディレクトリ> --old <既存SVGのディレ
 ### 7. 登録する
 
 採用した SVG を S3 に置き、Firestore の `menu` にドキュメントを追加する。本番データの変更なので、管理人の確認を取ってから行う。
+
+### 8. スキルに書き戻す
+
+作業でわかった、次に役立つこと（新しい失敗と対処、新しい種類の品の倍率、スクリプトの修正）をスキルに反映し、`dev` 向けの PR にする。何をどこに書くかは [`references/self-improvement.md`](references/self-improvement.md) の「使った後に書き戻すこと」に従う。個々の作業記録は書かない。
 
 ## 方法を選んだ理由
 
