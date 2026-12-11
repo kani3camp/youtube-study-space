@@ -35,6 +35,13 @@ run "development_alerts_notify_the_owned_channel" {
     error_message = "Every enabled alert notifies only the owned channel with one condition."
   }
   assert {
+    condition = alltrue([
+      for policy in concat(google_monitoring_alert_policy.health_alert, google_monitoring_alert_policy.execution_failed, values(google_monitoring_alert_policy.missing_success)) :
+      length(policy.user_labels) > 0
+    ])
+    error_message = "Every alert policy carries non-empty user labels; an empty map reads back as null after create and as {} later, which the normal Plan path rejects as refresh drift."
+  }
+  assert {
     condition = (google_logging_metric.health_alert[0].filter == "logName = \"projects/cleanup-test-dev/logs/mypage-metadata-cleanup-health\" AND resource.type = \"cloud_run_job\" AND jsonPayload.alert = true" &&
       google_logging_metric.health_alert[0].label_extractors == tomap({ reason = "EXTRACT(jsonPayload.reason)" }) &&
     google_monitoring_alert_policy.health_alert[0].conditions[0].condition_threshold[0].filter == "metric.type = \"logging.googleapis.com/user/mypage-metadata-cleanup-health-alerts\" AND resource.type = \"cloud_run_job\"")

@@ -38,6 +38,14 @@ variable "notification_channel" {
 }
 
 locals {
+  # Must stay non-empty. The Monitoring API omits empty userLabels, so with an
+  # empty map provider 8.5.0 stores null right after create but {} on every
+  # later read. The normal Plan path rejects that refresh drift, which would
+  # stop every Plan of the root after the first create.
+  user_labels = {
+    managed_by = "terraform"
+    component  = "mypage-metadata-cleanup"
+  }
   # Job names are fixed by the MyPage platform runtime and the cleanup command.
   jobs = {
     cleanup = "mypage-metadata-cleanup"
@@ -108,8 +116,7 @@ resource "google_monitoring_alert_policy" "health_alert" {
   combiner              = "OR"
   enabled               = true
   notification_channels = [var.notification_channel]
-  # Provider read-back returns an empty map; persist the same representation.
-  user_labels = {}
+  user_labels           = local.user_labels
 
   conditions {
     display_name = "Health signal reported alert=true"
@@ -154,7 +161,7 @@ resource "google_monitoring_alert_policy" "execution_failed" {
   combiner              = "OR"
   enabled               = true
   notification_channels = [var.notification_channel]
-  user_labels           = {}
+  user_labels           = local.user_labels
 
   conditions {
     # The complement of missing_success: any non-success result counts, so an
@@ -201,7 +208,7 @@ resource "google_monitoring_alert_policy" "missing_success" {
   combiner              = "OR"
   enabled               = true
   notification_channels = [var.notification_channel]
-  user_labels           = {}
+  user_labels           = local.user_labels
 
   conditions {
     display_name = "No succeeded execution of ${each.value.job}"
