@@ -1,0 +1,104 @@
+---
+name: menu-item-images
+description: YouTube Study Space の「!order」メニューに載せるアイテム画像（SVG）を企画・生成・トレース・レビューするときに使う。既存メニューと揃ったストック素材風のフラットなベクター画像を、gpt-image（Codex の image_gen）で作った透過 PNG を vtracer でトレースする方法で作り、品ごとに実物の大きさに合わせた縮尺で仕上げる。
+---
+
+# Menu Item Images
+
+`!order` で注文できるメニューアイテムの画像を追加するためのスキル。企画（どの品を足すか）から、画像生成、SVG 化、大きさの調整、レビュー用ギャラリーの作成までを扱う。
+
+## 前提
+
+- メニューは Firestore の `menu` コレクションで管理し、各ドキュメントに `code`、`name`、`image`（画像 URL）を持つ。画像は S3 に置く。
+- 配信画面（`youtube-monitor` の `MenuBox`）ではアイコンを 80px 四方で表示する。メニュー表画像（`tools/menu-image-generator`）は 1 ページ 12 品。
+- 既存アイテムの画風は、ストック素材風のフラットなベクターイラスト。グラデーションの陰影、輪郭線なし、透過背景、単品を中央に置いた、やや上からの斜め前の構図。
+
+## ワークフロー
+
+### 1. 現行メニューを確認する
+
+追加候補が既存品と重ならないよう、最新のメニュー一覧（Firestore の `menu`、または最新のメニュー表画像）を確認する。名前だけでなく、80px で見たときに形や色が似すぎる品（例: 牛乳といちごミルク、水と水色のドリンク）にも注意する。
+
+### 2. 候補を企画する
+
+方向性と候補は、Codex（`codex exec`）や agy（`agy -p`）など複数のエージェントに同じプロンプトで出させて比べると偏りが減る。プロンプトには次を含める。
+
+- 配信の前提（勉強・作業中の視聴者向けのバーチャル喫茶、実際の飲食はない、海外の視聴者もいる）
+- 既存メニューの全品名（重複不可）
+- 条件: 80px でも一目で分かる、既存品と形や色が被らない、落ち着いた喫茶の雰囲気に合う、お酒・タバコ・商品名・ブランドは不可、盛り合わせより主役がはっきりした単品
+- 出力形式: `slug<TAB>日本語名<TAB>方向性<TAB>画像生成用の英語の描写`
+
+選ぶときは、複数のエージェントが推した品を優先し、色と形がばらけるようにする。季節限定のように入れ替え制にできる枠は、常設のページ数を増やさずに品数を増やせる。
+
+### 3. 作業ディレクトリと items.tsv を用意する
+
+作業ディレクトリはリポジトリの外（例: `~/Downloads/menu-items-YYYYMMDD/`）に作る。スクリプトは次の構成を前提にする。
+
+```
+<作業ディレクトリ>/
+  items.tsv      候補の一覧（手で書く）
+  png/           生成した透過 PNG（generate.sh が作る）
+  svg/           トレースした SVG（trace_all.sh が作る）
+  runs/          Codex のログ
+  gallery.html   レビュー用（build_gallery.py が作る）
+```
+
+`items.tsv` はヘッダーなし、タブ区切り、5 列。
+
+```
+slug	日本語名	分類	画像生成用の英語の描写	倍率
+kashiwa-mochi	柏餅	spring	a white half-moon mochi folded in one smooth olive-green oak leaf	0.66
+```
+
+- 描写には、器・色・目印になる要素を具体的に書く。曖昧だと別の物に見える（例: 柏の葉を「broad lobed leaf」とだけ書くとレタスのように描かれた）。
+- 倍率は、絵の最大辺が枠に占める割合。全品を枠いっぱいにせず、実物の大きさに合わせる。決め方は [`references/sizing.md`](references/sizing.md) を読む。
+
+### 4. 画像を生成する
+
+まず、画風の参照にする既存品の SVG を PNG にする。既存の SVG は S3 にある（Firestore の `image` の URL）。S3 移行前の版は private リポジトリの git 履歴にも残っている。
+
+```bash
+scripts/render_refs.py <参照画像ディレクトリ> pudding.svg pancakes.svg hamburger.svg melon-float.svg
+scripts/generate.sh <作業ディレクトリ> <参照画像ディレクトリ>
+```
+
+`generate.sh` は Codex の内蔵 image_gen（gpt-image）を `codex exec` から呼び、5 品ずつ 3 並列で透過 PNG を作る。ChatGPT プランの利用枠で動くので、API キーや従量課金は要らない。PNG がすでにある品は飛ばすので、途中で止まっても再実行すれば続きから作る。作り直したい品は、その PNG を消してから再実行する。プロンプトの書き方と参照画像の選び方は [`references/style-prompt.md`](references/style-prompt.md) を読む。
+
+### 5. SVG にトレースする
+
+```bash
+scripts/trace_all.sh <作業ディレクトリ>                              # 全品を items.tsv の倍率で
+scripts/trace.py png/x.png svg/x.svg --preset light --scale 0.66   # 1 品だけ設定を変えて
+```
+
+アルファを二値化して縁のノイズを除き、余白を詰めて倍率どおりに配置してから vtracer でトレースする。プリセットは `standard`、`mid`（既定）、`light`、`fine`。重すぎる（300KB 超）なら `light`、トレースで細部や色の境目が消えるなら `fine` を試す。
+
+### 6. レビューする
+
+```bash
+scripts/contact_sheet.py <作業ディレクトリ> sheet.jpg --with onigiri.svg pancakes.svg  # エージェントが一覧で確認する
+scripts/build_gallery.py <作業ディレクトリ> --old <既存SVGのディレクトリ>             # 人がブラウザで確認する
+```
+
+`contact_sheet.py` は既存品を先頭に同じ枠で並べた一覧画像を作る。`build_gallery.py` は分類ごとの一覧と、既存品を混ぜた 80px の並びを表示する HTML を作る（暗い背景、透過のチェック柄、表示サイズの切り替えつき）。
+
+確認すること:
+
+- 80px で何か分かるか。既存品や他の候補と見分けがつくか。
+- 既存品と並べたとき、大きさの関係が自然か。数値で確かめるなら `scripts/measure.py`。
+- トレースで大事な要素が消えていないか（模様、色のグラデーション、具材など）。
+- ファイルサイズ。目安は 300KB 以下。
+
+うまくいかない品は、描写を具体的にして 2〜3 案を作り直し、並べて選ぶ。倍率だけ変えたいときは、トレースし直さずに `scripts/resize.py`（viewBox を張り直すだけでパスに触らない）を使う。
+
+### 7. 登録する
+
+採用した SVG を S3 に置き、Firestore の `menu` にドキュメントを追加する。本番データの変更なので、管理人の確認を取ってから行う。
+
+## 方法を選んだ理由
+
+gpt-image で PNG を作ってトレースする方法は、Gemini での SVG 直接生成や Nano Banana の SVG 化と比べて選んだ。比較の結果は [`references/method-comparison.md`](references/method-comparison.md) にある。別の方法を試すときも、同じ品で既存品と並べて比べる。
+
+## スクリプトの実行環境
+
+`scripts/*.py` は uv のインラインメタデータで依存（Pillow、vtracer、resvg-py）を宣言しているので、`uv` があればそのまま実行できる。`generate.sh` には Codex CLI（ChatGPT でログイン済み）が要る。
