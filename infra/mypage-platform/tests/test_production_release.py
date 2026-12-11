@@ -179,6 +179,36 @@ class ProductionReleaseTest(unittest.TestCase):
         self.assertNotIn("roles/run.admin", roles)
         self.assertNotIn("roles/iam.serviceAccountTokenCreator", roles)
 
+    def test_production_metadata_cleanup_uses_the_same_declaration_in_the_production_project(self):
+        result = run_production("""
+            import json
+            import operator_release as o
+            import runtime_contract as r
+            contract = r.metadata_cleanup_resource_contract()
+            print(json.dumps({
+                'addresses': sorted(contract),
+                'runtime': sorted(r.resource_contract(runtime=True, public=False)),
+                'schedules': {mode: contract[r.METADATA_SCHEDULE[mode]] for mode in r.METADATA_JOBS},
+                'deployer': contract[r.METADATA_IMAGE_BINDING['run']]['member'],
+                'jobs': o.JOB_NAMES,
+            }))
+        """)
+        self.assertEqual(len(result["addresses"]), 14)
+        self.assertTrue(set(result["addresses"]) <= set(result["runtime"]))
+        for mode, schedule in result["schedules"].items():
+            with self.subTest(mode=mode):
+                self.assertEqual(schedule["project"], "youtube-study-space")
+                self.assertEqual(schedule["region"], "asia-northeast2")
+                target = schedule["http_target"][0]
+                self.assertTrue(target["uri"].startswith(
+                    "https://run.googleapis.com/v2/projects/youtube-study-space/locations/asia-northeast2/jobs/mypage-metadata-"))
+                self.assertEqual(target["oauth_token"][0]["service_account_email"],
+                                 "mypage-metadata-scheduler@youtube-study-space.iam.gserviceaccount.com")
+        self.assertEqual(result["deployer"], "serviceAccount:mypage-operator-deploy@youtube-study-space.iam.gserviceaccount.com")
+        self.assertEqual(result["jobs"], {
+            name: "projects/youtube-study-space/locations/asia-northeast2/jobs/" + name
+            for name in ("mypage-maintenance-operator", "mypage-metadata-cleanup", "mypage-metadata-health")})
+
     def test_dev_bootstrap_scripts_refuse_production(self):
         result = run_production("""
             import json
@@ -206,8 +236,9 @@ class ProductionReleaseTest(unittest.TestCase):
                 for name, module, record in (
                     ('backend', b, {'schemaVersion': 4, 'sourceSHA': 'a' * 40, 'publishStatus': 'confirmed',
                                     'publicReadback': 'passed', 'imageDigest': runtime.REPOSITORY + '@sha256:' + 'b' * 64}),
-                    ('operator', o, {'schemaVersion': 1, 'sourceSHA': 'a' * 40, 'jobStatus': 'confirmed',
-                                     'readback': 'passed', 'imageDigest': runtime.OPERATOR_REPOSITORY + '@sha256:' + 'b' * 64}),
+                    ('operator', o, {'schemaVersion': 2, 'sourceSHA': 'a' * 40, 'readback': 'passed',
+                                     'jobs': [{'name': name, 'status': 'confirmed'} for name in o.JOBS],
+                                     'imageDigest': runtime.OPERATOR_REPOSITORY + '@sha256:' + 'b' * 64}),
                 ):
                     for environment in ('production', 'development'):
                         path = Path(temp) / (name + environment)

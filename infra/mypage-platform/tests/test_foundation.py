@@ -116,6 +116,39 @@ class FoundationTest(unittest.TestCase):
                         {'resource_changes': [{'address': address, 'change': {'actions': ['create']}}]},
                     )
 
+    def test_metadata_cleanup_creates_require_every_fixed_name_to_be_unowned(self):
+        project, region, r = c.PROJECT, c.REGION, ops.runtime_contract
+        expected = {
+            r.METADATA_SA: f'https://iam.googleapis.com/v1/projects/{project}/serviceAccounts/mypage-metadata-cleanup@{project}.iam.gserviceaccount.com',
+            r.METADATA_SCHEDULER_SA: f'https://iam.googleapis.com/v1/projects/{project}/serviceAccounts/mypage-metadata-scheduler@{project}.iam.gserviceaccount.com',
+            r.METADATA_ROLE: f'https://iam.googleapis.com/v1/projects/{project}/roles/mypageMetadataCleanup',
+            r.METADATA_INVOKER_ROLE: f'https://iam.googleapis.com/v1/projects/{project}/roles/mypageMetadataCleanupInvoker',
+            r.METADATA_JOB['run']: f'https://run.googleapis.com/v2/projects/{project}/locations/{region}/jobs/mypage-metadata-cleanup',
+            r.METADATA_JOB['health']: f'https://run.googleapis.com/v2/projects/{project}/locations/{region}/jobs/mypage-metadata-health',
+            r.METADATA_SCHEDULE['run']: f'https://cloudscheduler.googleapis.com/v1/projects/{project}/locations/{region}/jobs/mypage-metadata-cleanup',
+            r.METADATA_SCHEDULE['health']: f'https://cloudscheduler.googleapis.com/v1/projects/{project}/locations/{region}/jobs/mypage-metadata-health',
+        }
+        plan = {'resource_changes': [{'address': address, 'change': {'actions': ['create']}} for address in expected]}
+
+        def absent(url, _token):
+            raise ops.urllib.error.HTTPError(url, 404, 'not found', None, None)
+
+        with patch.object(ops, 'request', side_effect=absent) as request:
+            ops.reject_unowned_resources({'MYPAGE_GCP_ACCESS_TOKEN': 'private-token'}, plan)
+        self.assertEqual({call.args[0] for call in request.call_args_list}, set(expected.values()))
+        for address in expected:
+            single = {'resource_changes': [{'address': address, 'change': {'actions': ['create']}}]}
+            with self.subTest(address=address, outcome='exists'), patch.object(ops, 'request', return_value={}), \
+                 self.assertRaisesRegex(ValueError, '^unowned-resource-exists$'):
+                ops.reject_unowned_resources({'MYPAGE_GCP_ACCESS_TOKEN': 'private-token'}, single)
+
+            def forbidden(url, _token):
+                raise ops.urllib.error.HTTPError(url, 403, 'denied', None, None)
+
+            with self.subTest(address=address, outcome='forbidden'), patch.object(ops, 'request', side_effect=forbidden), \
+                 self.assertRaisesRegex(ValueError, '^unowned-resource-lookup$'):
+                ops.reject_unowned_resources({'MYPAGE_GCP_ACCESS_TOKEN': 'private-token'}, single)
+
     def test_new_maintenance_image_role_is_collision_checked_before_apply(self):
         address = ops.runtime_contract.MAINTENANCE_IMAGE_ROLE
         plan = {"resource_changes": [{"address": address, "change": {"actions": ["create"]}}]}

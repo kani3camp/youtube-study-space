@@ -114,9 +114,9 @@ def directory(env):
     return base / 'mypage-hosting-release'
 
 
-def command(args, *, env=None, cwd=ROOT):
+def command(args, *, env=None, cwd=ROOT, timeout=600):
     result = subprocess.run(args, env=env, cwd=cwd, stdout=subprocess.PIPE,
-                            stderr=subprocess.PIPE, timeout=600)
+                            stderr=subprocess.PIPE, timeout=timeout)
     need(result.returncode == 0, 'local-command')
     return result.stdout
 
@@ -245,7 +245,7 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
-def http(url, *, token=None, method='GET', body=None, binary=False, github=False):
+def http(url, *, token=None, method='GET', body=None, binary=False, github=False, timeout=45):
     if token:
         need(url.startswith(API) or url == RUN or
              url.startswith('https://upload-firebasehosting.googleapis.com/upload/sites/' + SITE + '/versions/') or
@@ -263,7 +263,7 @@ def http(url, *, token=None, method='GET', body=None, binary=False, github=False
         body = body if binary else canonical(body)
     request = urllib.request.Request(url, data=body, method=method, headers=headers)
     try:
-        with urllib.request.build_opener(NoRedirect()).open(request, timeout=45) as response:
+        with urllib.request.build_opener(NoRedirect()).open(request, timeout=timeout) as response:
             data = response.read(MAX_FILE + 1)
             need(len(data) <= MAX_FILE, 'http-size')
             return response.status, dict(response.headers), data
@@ -312,9 +312,9 @@ def backend(token):
     return value
 
 
-def verify_head(env):
+def verify_head(env, timeout=45):
     url = 'https://api.github.com/repos/' + REPOSITORY + '/git/ref/heads/' + REF.removeprefix('refs/heads/')
-    _, _, data = http(url, token=env['GITHUB_TOKEN'], github=True)
+    _, _, data = http(url, token=env['GITHUB_TOKEN'], github=True, timeout=timeout)
     need(json.loads(data)['object']['sha'] == env['GITHUB_SHA'], 'branch-moved')
 
 
