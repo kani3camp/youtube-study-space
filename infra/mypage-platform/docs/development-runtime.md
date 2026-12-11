@@ -24,6 +24,12 @@ bash system/scripts/check-mypage-operator-image.sh mypage-maintenance-operator:c
 
 ---
 
+## メタデータ削除の Job と Cloud Scheduler
+
+runtime module は、公開メタデータ削除（`mypage-metadata-cleanup`、`-mode=run`）と独立監視（`mypage-metadata-health`、`-mode=health`）の 2 つの Cloud Run Job、専用の実行 SA・起動用 SA・カスタムロール、Cloud Scheduler を宣言します。2 つの Job は operator イメージの `/app/mypage-metadata-cleanup` を使い、作成後のイメージは maintenance Job と同じく `Deploy Maintenance Operator` が更新します。宣言の内容、作成用の一時権限（provider が作成直後に Scheduler の `resume` を呼ぶため `cloudscheduler.jobs.enable` を含み、Plan SA には付与しない）、Apply から Operator 配備・自然な実行の確認までの順序は [メタデータ削除の監視実装と接続手順](../../../docs/mypage/release/metadata-monitoring.md#実行基盤の宣言inframypage-platform) にまとめています。
+
+---
+
 ## 2026-10-24 の State 整合・metrics 試験の履歴
 
 ### 既存 State の遅れ整合（serial 8 → 9）

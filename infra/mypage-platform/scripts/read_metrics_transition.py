@@ -76,13 +76,16 @@ def cicd_image_drifts(plan, value):
     for drift in plan.get("resource_drift", []) or []:
         address = drift.get("address")
         change = drift.get("change", {})
-        if address == r.MAINTENANCE_JOB:
+        if address == r.MAINTENANCE_JOB or address in r.METADATA_JOB.values():
             c.need(drift.get("mode") == "managed" and
                    drift.get("provider_name") == "registry.terraform.io/hashicorp/google" and
                    change.get("actions") == ["update"] and not change.get("importing") and
                    not change.get("replace_paths") and not c.has_unknown(change.get("after_unknown")),
                    "metrics-job-image-drift")
-            r.validate_cicd_job_image_refresh(change.get("before"), change.get("after"), value)
+            if address == r.MAINTENANCE_JOB:
+                r.validate_cicd_job_image_refresh(change.get("before"), change.get("after"), value)
+            else:
+                r.validate_cicd_metadata_job_refresh(address, change.get("before"), change.get("after"), value)
             accepted.append(drift)
             continue
         if address == r.SERVICE:
@@ -206,6 +209,17 @@ def validate_plan(plan, value):
     return result | {"updates": 1}
 
 
+# Cloud Run Jobの実行（Schedulerによる起動を含む）だけで変わる出力値。保存Planと切替後の
+# refreshの間にJobが実行されても、Jobの設定とimageは引き続き完全一致で比べる。
+JOB_EXECUTION_OUTPUTS = frozenset({
+    "execution_count", "latest_created_execution", "terminal_condition", "conditions", "reconciling", "etag",
+})
+
+
+def job_without_execution_outputs(job):
+    return {key: value for key, value in job.items() if key not in JOB_EXECUTION_OUTPUTS}
+
+
 def validate_readback(state, plan):
     """古い配信リビジョンを受け入れず、保存Planの結果を検証する。"""
     value = r.settings(plan.get("variables", {}).get("runtime_settings", {}).get("value"))
@@ -231,6 +245,11 @@ def validate_readback(state, plan):
         actual = observed.get("values")
         c.need(type(actual) is dict, "metrics-readback-shape")
         expected = planned["change"]["after"]
+        if planned["address"] == r.MAINTENANCE_JOB or planned["address"] in r.METADATA_JOB.values():
+            c.need(type(expected) is dict and
+                   job_without_execution_outputs(actual) == job_without_execution_outputs(expected),
+                   "metrics-readback-other-resource")
+            continue
         if planned["address"] != r.SERVICE:
             c.need(actual == expected, "metrics-readback-other-resource")
             continue
