@@ -2,11 +2,11 @@
 import { useTranslation } from 'next-i18next/pages'
 import { type FC, memo, useEffect, useState } from 'react'
 import { useInterval } from '../lib/common'
+import { formatMonitorDate, formatMonitorTime } from '../lib/monitor-date'
 import * as styles from '../styles/Clock.styles'
-import { componentBackground, componentStyle } from '../styles/common.style'
 
 const Clock: FC = () => {
-	const { t } = useTranslation()
+	const { i18n } = useTranslation()
 	const [now, setNow] = useState<Date | null>(null)
 
 	useEffect(() => {
@@ -18,25 +18,11 @@ const Clock: FC = () => {
 	}, 1000)
 
 	return (
-		<div css={[styles.shape, componentBackground]}>
-			<div css={[styles.clockStyle, componentStyle]}>
-				<div css={styles.dateStringStyle}>
-					{now
-						? `${now.getFullYear()}${t('year')}${now.getMonth() + 1}${t(
-								'month',
-							)}${now.getDate()}${t('day')}`
-						: '--'}
-				</div>
-				<div css={styles.timeStringStyle}>
-					{now
-						? `${now.getHours()}：${
-								now.getMinutes() < 10
-									? `0${now.getMinutes()}`
-									: now.getMinutes()
-							}`
-						: '--:--'}
-				</div>
+		<div css={styles.clock}>
+			<div css={styles.date}>
+				{now ? formatMonitorDate(now, i18n.language) : '--'}
 			</div>
+			<div css={styles.time}>{now ? formatMonitorTime(now) : '--:--'}</div>
 		</div>
 	)
 }

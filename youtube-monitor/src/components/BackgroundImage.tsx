@@ -9,7 +9,7 @@ const BackgroundImage: FC = () => {
 	// next/image の onError は onerror = null では止まらないため、再試行済みかを自前で持つ。
 	const fallbackTriedRef = useRef(false)
 	return (
-		<div>
+		<div css={styles.frame}>
 			<Image
 				src={BACKGROUND_IMAGE_URL}
 				css={styles.backgroundImage}
@@ -27,7 +27,6 @@ const BackgroundImage: FC = () => {
 				height={Constants.screenHeight}
 				priority={true}
 			/>
-			<div css={styles.blurLayer} />
 		</div>
 	)
 }

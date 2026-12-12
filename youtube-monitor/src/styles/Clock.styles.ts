@@ -1,37 +1,22 @@
 import { css } from '@emotion/react'
-import {
-	Constants,
-	sidebarCardHorizontalInsetPx,
-	sidebarCardVerticalInsetPx,
-} from '../lib/constants'
+import { monitorColor } from './MonitorPalette.styles'
 
-export const shape = css`
-	height: ${Constants.clockHeight}px;
-	width: ${Constants.sideBarWidth}px;
-	position: absolute;
-	top: 0;
-	right: 0;
+export const clock = css`
+	display: flex;
+	align-items: baseline;
+	justify-content: space-between;
+	white-space: nowrap;
 `
 
-export const clockStyle = css`
-	height: calc(100% - ${sidebarCardVerticalInsetPx}px);
-	width: calc(100% - ${sidebarCardHorizontalInsetPx}px);
-	border-radius: 0.6rem;
-	background-color: var(--ambient-panel-strong-bg);
-	border: 1px solid var(--ambient-border);
-	color: var(--ambient-text-primary);
-	padding: 0.2rem;
-	box-sizing: border-box;
+export const date = css`
+	color: ${monitorColor('inkSub')};
+	font-size: 24px;
+	line-height: 1.2;
 `
 
-export const dateStringStyle = css`
-	font-size: 0.6rem;
-	text-align: center;
-`
-
-export const timeStringStyle = css`
-	font-size: 1.4rem;
-	text-align: center;
+export const time = css`
+	font-size: 46px;
 	font-weight: 800;
-	line-height: 1.6rem;
+	line-height: 1;
+	font-variant-numeric: tabular-nums;
 `

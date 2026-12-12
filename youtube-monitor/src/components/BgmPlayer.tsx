@@ -1,12 +1,10 @@
-import { Wave } from '@foobar404/wave'
 import { type IAudioMetadata, parseBlob, parseWebStream } from 'music-metadata'
 import type React from 'react'
 import { memo, useCallback, useEffect, useRef, useState } from 'react'
 import { getCurrentRandomBgm } from '../lib/bgm'
 import { Constants, getBgmVolume } from '../lib/constants'
 import { getCurrentSection, SectionType } from '../lib/time-table'
-import * as styles from '../styles/BgmPlayer.styles'
-import { componentBackground, componentStyle } from '../styles/common.style'
+import BgmLabel from './BgmLabel'
 
 /**
  * BGM の読み込み・再生に連続して失敗した場合に、次の曲への切り替えを諦めるまでの回数。
@@ -19,9 +17,8 @@ const BgmPlayer: React.FC = () => {
 	const [audioTitle, setAudioTitle] = useState('BGM TITLE')
 	const [audioArtist, setAudioArtist] = useState('BGM ARTIST')
 
-	const waveRef = useRef<Wave | null>(null)
+	const hasStartedRef = useRef(false)
 	const bgmAudioRef = useRef<HTMLAudioElement>(null)
-	const audioCanvasRef = useRef<HTMLCanvasElement>(null)
 	const chimeSingleRef = useRef<HTMLAudioElement>(null)
 	const chimeDoubleRef = useRef<HTMLAudioElement>(null)
 	const consecutiveBgmErrorsRef = useRef(0)
@@ -183,38 +180,10 @@ const BgmPlayer: React.FC = () => {
 		}
 	}, [audioNext])
 
-	const _stop = () => {
-		const audio = bgmAudioRef.current
-		if (!audio) {
-			return
-		}
-		audio.pause()
-		setAudioTitle('BGM TITLE')
-		setAudioArtist('BGM ARTIST')
-	}
-
 	useEffect(() => {
-		if (!waveRef.current) {
-			const audioElement = bgmAudioRef.current
-			const canvasElement = audioCanvasRef.current
-			if (!audioElement || !canvasElement) {
-				return
-			}
-
-			const wave = new Wave(audioElement, canvasElement)
-			wave.addAnimation(
-				new wave.animations.Wave({
-					fillColor: '#27272787',
-
-					lineColor: '#0000', // NOTE: alpha=0 で線を非表示にする目的（lineWidth: 0 では効果が見られなかったため）
-					rounded: true,
-					bottom: true,
-					count: 30,
-				}),
-			)
+		if (!hasStartedRef.current) {
+			hasStartedRef.current = true
 			void audioNext()
-
-			waveRef.current = wave
 		}
 	}, [audioNext])
 
@@ -226,26 +195,18 @@ const BgmPlayer: React.FC = () => {
 	}, [updateState])
 
 	return (
-		<div css={[styles.shape, componentBackground]}>
-			<div css={[styles.bgmPlayer, componentStyle]}>
-				<audio ref={bgmAudioRef} autoPlay>
-					<track kind="captions" />
-				</audio>
-
-				<audio ref={chimeSingleRef} src={Constants.chimeSingleFilePath}>
-					<track kind="captions" />
-				</audio>
-				<audio ref={chimeDoubleRef} src={Constants.chimeDoubleFilePath}>
-					<track kind="captions" />
-				</audio>
-				<h4>♪ {audioTitle}</h4>
-				<h4>by {audioArtist}</h4>
-
-				<div css={styles.audioCanvasDiv}>
-					<canvas ref={audioCanvasRef} css={styles.audioCanvas} />
-				</div>
-			</div>
-		</div>
+		<>
+			<audio ref={bgmAudioRef} autoPlay>
+				<track kind="captions" />
+			</audio>
+			<audio ref={chimeSingleRef} src={Constants.chimeSingleFilePath}>
+				<track kind="captions" />
+			</audio>
+			<audio ref={chimeDoubleRef} src={Constants.chimeDoubleFilePath}>
+				<track kind="captions" />
+			</audio>
+			<BgmLabel title={audioTitle} artist={audioArtist} />
+		</>
 	)
 }
 

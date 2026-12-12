@@ -1,12 +1,6 @@
 import { render } from '@testing-library/react'
 import BgmPlayer, { MAX_CONSECUTIVE_BGM_ERRORS } from './BgmPlayer'
 
-vi.mock('@foobar404/wave', () => ({
-	Wave: class {
-		animations = { Wave: class {} }
-		addAnimation() {}
-	},
-}))
 vi.mock('music-metadata', () => ({
 	parseBlob: vi.fn(),
 	parseWebStream: vi.fn(),

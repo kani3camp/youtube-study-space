@@ -198,6 +198,7 @@ const SeatsPage: FC<LayoutPageProps> = (props) => {
 			{propsMemo.roomLayout.floor_image && (
 				<Image
 					alt="room image"
+					css={styles.roomImage}
 					src={propsMemo.roomLayout.floor_image}
 					width={roomShape.widthPx}
 					height={roomShape.heightPx}
