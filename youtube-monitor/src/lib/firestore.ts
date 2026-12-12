@@ -181,8 +181,8 @@ export const firestoreWorkNameTrendConverter: FirestoreDataConverter<WorkNameTre
 			return {
 				ranking: ranking.map((item) => ({
 					...item,
-					genre: item.genre ?? '',
-					examples: item.examples ?? [],
+					genre: readText(item.genre),
+					examples: (item.examples ?? []).map(readText),
 				})),
 				ranked_at: data['ranked-at'],
 			}
