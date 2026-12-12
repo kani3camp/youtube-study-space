@@ -88,7 +88,7 @@ type ProfileImageProps = {
 
 /**
  * プロフィール画像。再試行回数はこのコンポーネントが持つため、
- * 呼び出し側は src を key に渡し、利用者の交代や退室で回数を破棄する。
+ * 呼び出し側は利用者と src を key に渡し、利用者の交代や退室で回数を破棄する。
  */
 const ProfileImage: FC<ProfileImageProps> = ({ src, size }) => {
 	const reloadImage = useMemo(() => createImageReloader(), [])
@@ -457,7 +457,7 @@ const SeatBox: FC<SeatProps> = (props) => {
 									<div css={styles.memberIdentityRow}>
 										{hasProfileImage && (
 											<ProfileImage
-												key={profileImageUrl}
+												key={`${processingSeat.user_id}|${profileImageUrl}`}
 												src={profileImageUrl}
 												size={profileImageSize}
 											/>

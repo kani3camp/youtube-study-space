@@ -128,6 +128,20 @@ describe('SeatBox profile image', () => {
 		menuImageMap: new Map(),
 	})
 
+	test('another user with the same image URL gets a fresh set of retries', () => {
+		vi.spyOn(console, 'error').mockImplementation(() => undefined)
+		const { rerender } = render(<SeatBox {...seatProps(occupiedSeat)} />)
+		for (let i = 0; i <= MAX_IMAGE_RELOAD_ATTEMPTS; i++) {
+			fireEvent.error(screen.getByAltText('profile image'))
+		}
+
+		rerender(<SeatBox {...seatProps({ ...occupiedSeat, user_id: 'user2' })} />)
+		expect(screen.getByAltText('profile image')).toHaveAttribute(
+			'src',
+			'https://example.com/a.png',
+		)
+	})
+
 	test('re-entering the same seat gets a fresh set of retries', () => {
 		vi.spyOn(console, 'error').mockImplementation(() => undefined)
 		const { rerender } = render(<SeatBox {...seatProps(occupiedSeat)} />)
