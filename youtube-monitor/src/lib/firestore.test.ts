@@ -166,3 +166,17 @@ function baseSeat(appearance: Seat['appearance']): Seat {
 test('Seat.state is the work/break literal union shared with the backend', () => {
 	expectTypeOf<Seat['state']>().toEqualTypeOf<'work' | 'break'>()
 })
+
+test('a seat without names is read with empty names', () => {
+	const {
+		'user-display-name': _displayName,
+		'work-name': _workName,
+		...withoutNames
+	} = firestoreSeatWithAppearance(canonicalAppearance)
+	expect(
+		firestoreSeatConverter.fromFirestore(
+			snapshotWith(withoutNames),
+			{} as SnapshotOptions,
+		),
+	).toMatchObject({ user_display_name: '', work_name: '' })
+})
