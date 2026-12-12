@@ -1,6 +1,7 @@
 import { Global as EmotionGlobal } from '@emotion/react'
 import { withThemeFromJSXProvider } from '@storybook/addon-themes'
 import type { Preview } from '@storybook/nextjs-vite'
+import 'react-circular-progressbar/dist/styles.css'
 import { globalStyle } from '../src/styles/global.styles'
 import { storyLocales, withI18n } from './with-i18n'
 

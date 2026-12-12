@@ -1,5 +1,6 @@
 /**
  * 見本の表示中だけ、現在時刻を startsAt から始める。時計は進み続ける。
+ * startsAt は時差を付けずに書き、どのタイムゾーンで開いても同じ時刻を表示する。
  * 戻り値を呼ぶと元の Date に戻る。
  */
 export const startStoryClock = (startsAt: string): (() => void) => {

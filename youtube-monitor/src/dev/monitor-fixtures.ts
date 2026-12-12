@@ -327,8 +327,8 @@ const crowdedSeatVariants: Omit<SeatFixture, 'id'>[] = [
 	},
 ]
 
-/** 臨時ルームまで全部開いた最大の部屋数で、表示する部屋が満席の状態を作る。 */
-export const createCrowdedPages = (currentPageIndex: number): FixturePages => {
+/** 基本ルームと臨時ルームを1つずつ全部開き、表示する部屋が満席の状態を作る。 */
+export const createCrowdedPages = (pageIndex: number): FixturePages => {
 	const pages = [
 		...toPages(
 			[
@@ -345,6 +345,7 @@ export const createCrowdedPages = (currentPageIndex: number): FixturePages => {
 			true,
 		),
 	]
+	const currentPageIndex = Math.min(Math.max(pageIndex, 0), pages.length - 1)
 	const { firstSeatId, roomLayout } = pages[currentPageIndex]
 	const seats = roomLayout.seats.map((_, index) =>
 		createSeatFixture({
