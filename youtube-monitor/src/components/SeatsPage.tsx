@@ -1,6 +1,7 @@
 import Image from 'next/image'
 import { type FC, useMemo } from 'react'
 import { Constants } from '../lib/constants'
+import { getElapsedRatio } from '../lib/seat-time'
 import * as styles from '../styles/SeatsPage.styles'
 import type { Seat, SeatState as SeatStateValue } from '../types/api'
 import type { RoomLayout } from '../types/room-layout'
@@ -132,6 +133,13 @@ const SeatsPage: FC<LayoutPageProps> = (props) => {
 						)
 					: 0
 				const hoursRemaining = isUsed ? Math.floor(minutesRemaining / 60) : 0
+				const elapsedRatio = isUsed
+					? getElapsedRatio(
+							processingSeat.entered_at.toMillis(),
+							processingSeat.until.toMillis(),
+							Date.now(),
+						)
+					: 0
 
 				return (
 					<SeatBox
@@ -146,6 +154,7 @@ const SeatsPage: FC<LayoutPageProps> = (props) => {
 						hoursElapsed={hoursElapsed}
 						minutesRemaining={minutesRemaining}
 						hoursRemaining={hoursRemaining}
+						elapsedRatio={elapsedRatio}
 						menuImageMap={propsMemo.menuImageMap}
 					/>
 				)

@@ -1,4 +1,5 @@
 import { render, screen } from '@testing-library/react'
+import type { Seat } from '../types/api'
 import type { SeatProps } from './SeatBox'
 
 vi.mock('next-i18next/pages', async () =>
@@ -16,25 +17,39 @@ vi.mock('next/font/google', () => ({
 	})),
 }))
 
-test('renders a vacant seat without processingSeat', async () => {
-	const { default: SeatBox } = await import('./SeatBox')
-	const props: SeatProps = {
-		globalSeatId: 123,
-		isUsed: false,
-		memberOnly: false,
-		hoursRemaining: 0,
-		minutesRemaining: 0,
-		hoursElapsed: 0,
-		minutesElapsed: 0,
+test.each([
+	['general', false, undefined, '!123'],
+	['member', true, undefined, '/123'],
+	// 空席にも、同じ部屋のほかの席のデータが渡ることがある。
+	[
+		'general with the data of another seat',
+		false,
+		{ user_display_name: 'ほかの人', work_name: '作業' } as Seat,
+		'!123',
+	],
+])(
+	'renders a vacant %s seat',
+	async (_, memberOnly, processingSeat, command) => {
+		const { default: SeatBox } = await import('./SeatBox')
+		const props: SeatProps = {
+			globalSeatId: 123,
+			isUsed: false,
+			memberOnly,
+			hoursRemaining: 0,
+			minutesRemaining: 0,
+			hoursElapsed: 0,
+			minutesElapsed: 0,
+			elapsedRatio: 0,
+			processingSeat,
+			seatPosition: { x: 0, y: 0, rotate: 0 },
+			seatShape: { widthPx: 140, heightPx: 100 },
+			menuImageMap: new Map<string, string>(),
+		}
 
-		processingSeat: undefined,
-		seatPosition: { x: 0, y: 0, rotate: 0 },
-		seatShape: { widthPx: 140, heightPx: 100 },
-		menuImageMap: new Map<string, string>(),
-	}
+		render(<SeatBox {...props} />)
 
-	render(<SeatBox {...props} />)
-
-	expect(screen.getByText('!123')).toBeInTheDocument()
-	expect(screen.queryByTestId('seat-accent-bar')).not.toBeInTheDocument()
-})
+		expect(screen.getByText(command)).toBeInTheDocument()
+		expect(screen.queryByText('ほかの人')).not.toBeInTheDocument()
+		expect(screen.queryByTestId('seat-accent-bar')).not.toBeInTheDocument()
+	},
+)

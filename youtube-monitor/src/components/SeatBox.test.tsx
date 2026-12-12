@@ -69,7 +69,8 @@ function createBaseProps(overrides: Partial<SeatProps> = {}): SeatProps {
 		hoursRemaining: 0,
 		minutesRemaining: 10,
 		hoursElapsed: 1,
-		minutesElapsed: 3,
+		minutesElapsed: 63,
+		elapsedRatio: 63 / 73,
 		processingSeat: createBaseSeat(),
 		seatPosition: { x: 0, y: 0, rotate: 0 },
 		seatShape: { widthPx: 140, heightPx: 100 },
@@ -134,6 +135,48 @@ describe('SeatBox text fitting', () => {
 		expect(workName.style.fontSize).toBe('calc(26px * var(--seat-scale))')
 	})
 
+	test('stops measuring after the person leaves', () => {
+		const fonts = new EventTarget()
+		Object.defineProperty(document, 'fonts', {
+			configurable: true,
+			value: fonts,
+		})
+		const added = vi.spyOn(fonts, 'addEventListener')
+		const removed = vi.spyOn(fonts, 'removeEventListener')
+		const { rerender } = renderSeat()
+		expect(added).toHaveBeenCalled()
+
+		rerender(<SeatBox {...createBaseProps({ isUsed: false })} />)
+		expect(removed).toHaveBeenCalledTimes(added.mock.calls.length)
+	})
+
+	test.each(['', ' ', '　'])(
+		'makes the name larger when the work name is "%s"',
+		(work_name) => {
+			const { unmount } = renderSeat({ user_display_name: 'そら' })
+			expect(screen.getByText('そら').parentElement?.style.fontSize).toBe(
+				'calc(18px * var(--seat-scale))',
+			)
+			unmount()
+
+			renderSeat({ user_display_name: 'そら', work_name })
+			expect(screen.queryByTestId('seat-work-name')).not.toBeInTheDocument()
+			expect(screen.getByText('そら').parentElement?.style.fontSize).toBe(
+				'calc(23px * var(--seat-scale))',
+			)
+		},
+	)
+
+	test('uses the whole width of a seat wider than the standard one', () => {
+		renderSeat(
+			{ work_name: 'あいうえおかきく' },
+			{ seatShape: { widthPx: 280, heightPx: 100 } },
+		)
+		expect(screen.getByTestId('seat-work-name').style.fontSize).toBe(
+			'calc(27px * var(--seat-scale))',
+		)
+	})
+
 	test.each([
 		[{ widthPx: 140, heightPx: 100 }, '1'],
 		[{ widthPx: 280, heightPx: 200 }, '2'],
@@ -162,9 +205,9 @@ describe('SeatBox break', () => {
 	])(
 		'shows only the leaf next to the %s on a general seat',
 		(_, appearance) => {
-			const { container } = renderSeat({ state: 'break', appearance })
+			renderSeat({ state: 'break', appearance })
 			expect(screen.queryByText(breakLabel)).not.toBeInTheDocument()
-			expect(container.querySelector('svg')).toBeInTheDocument()
+			expect(screen.getByLabelText(breakLabel)).toBeInTheDocument()
 			expect(screen.getByText(/^(R10|★×12)$/)).toBeInTheDocument()
 		},
 	)
@@ -200,6 +243,7 @@ describe('SeatBox member time', () => {
 				minutesElapsed: 90,
 				hoursRemaining: 0,
 				minutesRemaining: 30,
+				elapsedRatio: 0.75,
 			},
 		)
 		expect(screen.getByText('1h 30m')).toBeInTheDocument()
@@ -209,7 +253,7 @@ describe('SeatBox member time', () => {
 		})
 	})
 
-	test('stays full after the seat time has passed', () => {
+	test('shows no remaining time after the seat time has passed', () => {
 		renderSeat(
 			{},
 			{
@@ -217,6 +261,7 @@ describe('SeatBox member time', () => {
 				minutesElapsed: 60,
 				hoursRemaining: -1,
 				minutesRemaining: -1,
+				elapsedRatio: 1,
 			},
 		)
 		expect(screen.getByText('あと0m')).toBeInTheDocument()

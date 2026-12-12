@@ -30,6 +30,8 @@ export type SeatProps = {
 	minutesRemaining: number
 	hoursElapsed: number
 	minutesElapsed: number
+	/** 予定の時間のうち、過ぎた割合（0〜1） */
+	elapsedRatio: number
 	processingSeat: Seat | undefined
 	seatPosition: {
 		x: number
@@ -195,11 +197,12 @@ const SeatBox: FC<SeatProps> = (props) => {
 	}
 
 	const metrics = memberOnly ? memberSeatMetrics : generalSeatMetrics
+	const seatScale = Math.min(
+		seatShape.widthPx / metrics.width,
+		seatShape.heightPx / metrics.height,
+	)
 	const frameStyle = {
-		'--seat-scale': Math.min(
-			seatShape.widthPx / metrics.width,
-			seatShape.heightPx / metrics.height,
-		),
+		'--seat-scale': seatScale,
 		left: `${seatPosition.x}%`,
 		top: `${seatPosition.y}%`,
 		transform: `rotate(${seatPosition.rotate}deg)`,
@@ -235,14 +238,16 @@ const SeatBox: FC<SeatProps> = (props) => {
 	const hasProfileImage =
 		memberOnly && validateString(seat.user_profile_image_url)
 
+	// 基準より横長の座席では、その分だけ1行を長くできる。
+	const cardWidthPx = seatShape.widthPx / seatScale
 	const textWidthPx = memberOnly
-		? memberSeatMetrics.width -
+		? cardWidthPx -
 			memberSeatMetrics.bodyLeft -
 			memberSeatMetrics.bodyRight -
 			(hasProfileImage
 				? memberSeatMetrics.avatarSize + memberSeatMetrics.avatarGap
 				: 0)
-		: generalSeatMetrics.width - 2 * generalSeatMetrics.bodyInlinePadding
+		: cardWidthPx - 2 * generalSeatMetrics.bodyInlinePadding
 	const accentColor = { backgroundColor: appearance.top_bar_color }
 
 	const texts = (
@@ -264,9 +269,8 @@ const SeatBox: FC<SeatProps> = (props) => {
 		</>
 	)
 
-	const elapsedMinutes = Math.max(props.minutesElapsed, 0)
-	const remainingMinutes = Math.max(props.minutesRemaining, 0)
-	const totalMinutes = elapsedMinutes + remainingMinutes
+	// 一般席は幅が足りないため、ランクや★と並ぶときは葉だけにする。
+	const showBreakLabel = memberOnly || !(showRank || showStars)
 
 	return (
 		<div
@@ -278,7 +282,7 @@ const SeatBox: FC<SeatProps> = (props) => {
 				css={memberOnly ? styles.memberSeatNumber : styles.generalSeatNumber}
 				style={accentColor}
 			>
-				{globalSeatId}
+				<span css={styles.seatNumberText}>{globalSeatId}</span>
 			</div>
 			<div
 				data-testid="seat-accent-bar"
@@ -289,10 +293,9 @@ const SeatBox: FC<SeatProps> = (props) => {
 
 			<div css={memberOnly ? styles.memberBadges : styles.generalBadges}>
 				{isBreak && (
-					<div css={styles.breakBadge}>
+					<div css={styles.breakBadge} role="img" aria-label={t('seat.break')}>
 						<LeafIcon />
-						{/* 一般席は幅が足りないため、ランクや★と並ぶときは葉だけにする。 */}
-						{(memberOnly || !(showRank || showStars)) && t('seat.break')}
+						{showBreakLabel && t('seat.break')}
 					</div>
 				)}
 				{showStars && (
@@ -318,7 +321,7 @@ const SeatBox: FC<SeatProps> = (props) => {
 								css={styles.memberTimeProgress}
 								data-testid="seat-time-progress"
 								style={{
-									width: `${totalMinutes > 0 ? (100 * elapsedMinutes) / totalMinutes : 0}%`,
+									width: `${100 * props.elapsedRatio}%`,
 								}}
 							/>
 						</div>

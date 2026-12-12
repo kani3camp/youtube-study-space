@@ -38,4 +38,4 @@ export const numSeatsOfRoomLayouts = (layouts: RoomLayout[]) => {
 }
 
 export const validateString = (value: string | undefined | null): boolean =>
-	value !== undefined && value !== null && value !== ''
+	value !== undefined && value !== null && value.trim() !== ''

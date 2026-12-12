@@ -86,6 +86,12 @@ const seatNumber = css`
 	font-weight: ${seatStrongFontWeight};
 `
 
+/** 番号の上端は色帯の高さまで届くため、帯より手前に置く。 */
+export const seatNumberText = css`
+	position: relative;
+	z-index: 1;
+`
+
 export const generalSeatNumber = css`
 	${seatNumber}
 	min-width: ${seatPx(34)};

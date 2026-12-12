@@ -125,6 +125,7 @@ describe('SeatBox profile image', () => {
 		minutesRemaining: 10,
 		hoursElapsed: 0,
 		minutesElapsed: 3,
+		elapsedRatio: 0,
 
 		processingSeat: seat,
 		seatPosition: { x: 0, y: 0, rotate: 0 },

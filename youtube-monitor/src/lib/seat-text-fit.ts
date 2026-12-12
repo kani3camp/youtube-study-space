@@ -9,7 +9,10 @@ export type MeasureEm = (text: string) => number
 /** 区切りの前後で改行してよいことをブラウザに伝える、幅のない文字 */
 const BREAK_OPPORTUNITY = '​'
 
-const japanese = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}ー]/u
+const startsWithJapanese =
+	/^[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}ー]/u
+const endsWithJapanese =
+	/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}ー]$/u
 /** 前の語から切り離すと読みにくい、短い助詞や送り仮名、記号 */
 const attachesToPrevious = /^(?:\p{Script=Hiragana}{1,2}|[\p{P}\p{S}ー]+)$/u
 const openingMark = /[\p{Ps}\p{Pi}]$/u
@@ -30,7 +33,8 @@ export const splitAtBreaks = (text: string): string[] => {
 			previous !== undefined &&
 			!/^\s/u.test(segment) &&
 			(/\s$/u.test(previous) ||
-				((japanese.test(previous.slice(-1)) || japanese.test(segment[0])) &&
+				((endsWithJapanese.test(previous) ||
+					startsWithJapanese.test(segment)) &&
 					!attachesToPrevious.test(segment) &&
 					!openingMark.test(previous) &&
 					!trailingDigit.test(previous)))
