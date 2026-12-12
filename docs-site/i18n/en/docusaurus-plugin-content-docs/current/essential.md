@@ -1,4 +1,5 @@
 ---
+
 title: Essential Commands
 sidebar_position: 1
 ---
@@ -18,7 +19,6 @@ Commands start with `!`.
 Enter the room and start working.
 
 Your seat will be randomly selected.
-
 
 ### Sit at a specific seat
 

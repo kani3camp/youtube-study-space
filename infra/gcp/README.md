@@ -8,6 +8,12 @@ YouTube Study SpaceのDevelopment／Productionで採用済みのGCP resourceをT
 
 モニター用のメール・パスワード認証は、[認証用モジュール](modules/monitor-auth/README.md)で管理します。`beforeCreate`による新規登録制限は廃止済みで、公開登録と既存アカウントへのパスワード追加を許可しています。モニターデータの閲覧はFirestoreの許可リストで制限しており、DEVに適用済みの旧登録制限については段階撤去の完了後に最終構成へ切り替えます。
 
+## Terraform の配布物の信頼境界
+
+全6 root（Core / MyPage Platform / OAuth TTL の dev・prod）は Terraform CLI `1.16.4`、Google Provider `8.5.0` と既存の `.terraform.lock.hcl` を使用します。CI と認証付き Plan/Apply は共通の [インストーラー](../../.github/scripts/terraform_install.py) で Linux amd64 の CLI ZIP をリポジトリ内の SHA-256 と照合してから実行します。ダウンロード元が提供する最新の checksum をその場で信頼しません。Provider の通常の初期化は `-lockfile=readonly` とし、lockfile の更新はレビュー付き手動変更に限定します。
+
+[HCSEC-2026-64](https://discuss.hashicorp.com/t/hcsec-2026-64-security-update-regarding-hashicorp-ci-systems/78844) の調査と署名・配布認証情報の復旧が公式に確認できるまでは Terraform / Provider を更新せず、`init -upgrade` や lockfile の再生成結果の採用を行わないでください。CLI hash は事件前の第三者の[固定コミット](https://github.com/cashapp/hermit-packages/blob/538c90bb7d5b878e226f3cb65b4fd2e941a9e42a/terraform.hcl)に由来し、インストーラーが対応しない macOS などのローカル実行用の配布物も同じコミットの hash で照合できます。更新再開時も独立した信頼できる情報源で hash を確認し、CLI pin・Provider lock・テストを一括レビューします。ローカル実行でも既知の検証済み配布物を使い、ハッシュが一致しなければ実行を中止してください。
+
 ## 通常のGCP Infrastructure運用
 
 手動操作の入口は `Terraform`（[`terraform.yml`](../../.github/workflows/terraform.yml)）の `workflow_dispatch` です。利用者は以下の 3 項目を選択して実行します。
@@ -166,6 +172,31 @@ python3 infra/gcp/scripts/bootstrap_production_normal_ops.py --apply --enable-ap
 
 確認範囲について、GitHub コードと資格情報なしの CI では本番の実 IAM/State readback、実 `main` での初回認証付き Plan/Apply の成功を証明できません。これらはソースの実装とは独立した有効化の確認段階です。
 
+## MyPage メタデータ削除のアラート
+
+MyPage の公開メタデータを削除する 2 つの Cloud Run Job（`mypage-metadata-cleanup` と `mypage-metadata-health`。管理は [`infra/mypage-platform`](../mypage-platform/README.md)）の失敗・沈黙・健全性の警告を、各環境の主要メール通知先へ通知するアラートを、両 root の `module.mypage_metadata_cleanup_alerts` で定義しています。条件と設計の理由は [モジュールの README](modules/mypage-metadata-cleanup-alerts/README.md) を参照してください。
+
+- 有効化は非秘密の入力 `mypage_metadata_cleanup_alerts_enabled`（既定 `false`）を、その環境の `normal.tfvars.json` に `true` で記載する通常変更です。既定のままなら、両環境とも Plan は変わりません。
+- 有効化には、Terraform が所有する主要メール通知先（managed 入力の `manage_primary_email=true`）が必要です。欠けていれば入力の検証で Plan が止まり、存在しない通知先を参照するアラートは作られません。
+- 最初の `run` が成功する前の `health` は `never_succeeded` を警告します。誤報を避けるため、その環境で最初の `run` が成功してから有効にします。
+- 有効にした Plan は `google_logging_metric` 1 件と `google_monitoring_alert_policy` 4 件の `create` だけです。必要な権限は通常の Apply 用ロール（`logging.logMetrics.*`、`monitoring.alertPolicies.*`）と Plan 用ロールの読み取り（`plan-metadata-read.json`）の範囲にあり、bootstrap の再実行は要りません。ログ一致のアラート（`condition_matched_log`）は `logging.notificationRules.create` を必要とするため使っていません。
+
+手順は DEV・本番とも同じ形です。
+
+1. その環境で `infra/mypage-platform` の 2 つの Job と Scheduler を Apply し、Operator のイメージを配備します。
+2. `mypage-metadata-cleanup` を 1 回実行して成功させ、続く `health` の実行が `healthy` を記録することを確かめます。
+3. 本番では、[主要メール通知先の採用](docs/production-readiness.md#本番の主要メール通知先の採用と通知の修復)の Apply と事後 no-op を先に終えます。通常経路は採用をほかの変更と同じ Plan に混ぜることを拒否するため、有効化は採用の後の別の変更です。DEV の通知先は所有済みです。
+4. `normal.tfvars.json` に `"mypage_metadata_cleanup_alerts_enabled": true` を記載する PR を作ります。DEV はそのブランチから、本番は `main` へ取り込んだ後に `Terraform`（`component=core`、`operation=plan`）を実行し、上記の `create` 5 件だけであることを確かめます。
+5. 同じ HEAD から `operation=apply` を実行し、事後 full-root no-op を確認します。Apply で、作ったばかりのログベースの指標がアラートから見つからないエラーが出た場合は、作成済みの資源を残したまま、新しい `workflow_dispatch` で Plan/Apply をやり直します（認証の条件が初回実行 `run_attempt == 1` を求めるため、`Re-run jobs` は使えません）。
+6. 不在のアラートは、作成後に対象の時系列へ新しい点が届くまで評価を始めません。その前に Scheduler が止まるか起動権限を失うと、何も通知されません。そのため Apply の後、Metrics Explorer で `run.googleapis.com/job/completed_execution_count`（`result = succeeded`）に両 Job の新しい点が届いたことを、次の期限までに確かめます。
+   - `mypage-metadata-health`（6 時間ごと）: Apply の完了から 6 時間と指標の遅延（数分）以内
+   - `mypage-metadata-cleanup`（12 時間ごと）: Apply の完了から 12 時間と指標の遅延（数分）以内
+
+   期限までに届かなければ、有効化を完了とせず、Scheduler・起動権限・Job の実行履歴を調べます。
+7. DEV では、警告や失敗のメールが届くことも確かめます。no-op や有効なポリシーは、メールの到達を証明しません。
+
+無効にするときは入力を `false` に戻します。5 件の `delete` になるため、同じ PR の `normal-operations.json` に各アドレスと `["delete"]` を記載します。
+
 ## 完了済み移行経路の撤去
 
 既存資源の取り込みはDEV・PRODとも完了しています。[Issue #1191](https://github.com/kani3camp/youtube-study-space/issues/1191)に実行記録を残し、
@@ -176,7 +207,7 @@ python3 infra/gcp/scripts/bootstrap_production_normal_ops.py --apply --enable-ap
 
 通常Plan/Applyは既存の管理対象・private tfvarsを維持します。既存Secretのwire schema名と4field形式は互換性のため保持し、
 入力・JSON/圧縮処理、State読取とprovider schema検証は`terraform_runtime.py`を使います。
-新しいimportやStateの初期化が必要な場合は、通常Applyへ流さず、目的と権限を明示して別途設計します。
+新しいimportやStateの初期化が必要な場合は、通常Applyへ流さず、目的と権限を明示して別途設計します。通常経路で許可する取り込みは、型と条件を限定した例外（メール認証設定、[本番の主要メール通知先](docs/production-readiness.md#本番の主要メール通知先の採用と通知の修復)）だけです。
 
 ## ディレクトリと現行の責務
 
@@ -206,6 +237,8 @@ python3 -B infra/gcp/tests/test_terraform_runtime.py
 python3 .github/scripts/test_terraform_authenticated_workflow.py
 python3 -B infra/gcp/tests/test_terraform_normal_ops.py
 python3 -B infra/gcp/tests/test_terraform_normal_ops_native.py
+python3 -B infra/gcp/tests/test_primary_email_adoption.py
+python3 -B infra/gcp/tests/test_mypage_metadata_cleanup_alerts.py
 terraform fmt -check -recursive infra/gcp
 for env in dev prod; do
   (cd "infra/gcp/environments/$env" && terraform init -backend=false -lockfile=readonly && terraform validate)

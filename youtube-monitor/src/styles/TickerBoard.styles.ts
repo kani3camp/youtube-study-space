@@ -2,15 +2,19 @@ import { css } from '@emotion/react'
 import { Constants } from '../lib/constants'
 
 export const shape = css`
-    height: ${Constants.messageBarHeight}px;
-    width: ${Constants.tickerWidth}px;
-    position: absolute;
-    bottom: 0;
-    left: calc(${Constants.screenWidth}px - ${Constants.sideBarWidth}px - ${Constants.tickerWidth}px);
-    pointer-events: none; /* 下地と同じレイヤに重ならないように */
-    display: flex;
-    align-items: center;
-    overflow: hidden;
+	height: ${Constants.messageBarHeight}px;
+	width: ${Constants.tickerWidth}px;
+	position: absolute;
+	bottom: 0;
+	left: calc(
+		${Constants.screenWidth}px -
+		${Constants.sideBarWidth}px -
+		${Constants.tickerWidth}px
+	);
+	pointer-events: none; /* 下地と同じレイヤに重ならないように */
+	display: flex;
+	align-items: center;
+	overflow: hidden;
 `
 
 export const container = css`

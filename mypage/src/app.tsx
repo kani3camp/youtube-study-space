@@ -84,6 +84,10 @@ function message(error: unknown) {
 	return '手続きを完了できませんでした。少し待ってから、もう一度お試しください。'
 }
 
+// NOTE: createApp は runtime / history / privacyServices を閉包で共有するアプリ生成ファクトリで、
+// 内部のコンポーネントとフックはその閉包に依存する。1 回の呼び出しで 1 つのアプリを構築し、
+// 各コンポーネントの同一性はその中で安定するため、biome.json で noComponentHookFactories を
+// このファイルに限り無効化している。
 export function createApp(
 	runtime: BrowserRuntime,
 	history?: RouterHistory,
@@ -225,7 +229,7 @@ export function createApp(
 		const myPageActive = useRouterState({
 			select: (state) =>
 				state.matches.some((match) => match.routeId === '/mypage') &&
-				!state.matches.some((match) => match.globalNotFound),
+				!state.matches.some((match) => match._notFound),
 		})
 		const publicChrome =
 			pathname !== '/mypage' ||
@@ -554,7 +558,6 @@ export function createApp(
 		}
 		return (
 			<main className="main-content public-page">
-				<Link to="/">オンライン作業部屋</Link>
 				<section className="card login-card">
 					<h1>
 						{supportMode ? 'お問い合わせの本人確認' : 'マイページへログイン'}

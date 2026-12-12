@@ -55,14 +55,14 @@ CONTEXT = """
             return str(error)
         return 'admitted'
 
-    dev_ref = 'refs/heads/integration/mypage-canon-20261006'
+    dev_ref = 'refs/heads/dev'
     result = {}
     for name, check, caller in (('backend', b.context, b.CALLER), ('operator', o.context, o.CALLER),
                                 ('hosting', h.context, h.CALLER)):
         env = base(caller)
         result[name] = {
             'main': admitted(check, env),
-            'integration': admitted(check, env | {'GITHUB_REF': dev_ref}),
+            'dev_ref': admitted(check, env | {'GITHUB_REF': dev_ref}),
             'dev_caller': admitted(check, env | {'GITHUB_WORKFLOW_REF': caller.replace('@refs/heads/main', '@' + dev_ref)}),
         }
     result['targets'] = {'site': h.SITE, 'host': h.BACKEND_HOST, 'origin': h.ORIGIN, 'run': h.RUN,
@@ -79,7 +79,7 @@ class ProductionReleaseTest(unittest.TestCase):
         for name in ("backend", "operator", "hosting"):
             with self.subTest(release=name):
                 self.assertEqual(result[name]["main"], "admitted")
-                self.assertNotEqual(result[name]["integration"], "admitted")
+                self.assertNotEqual(result[name]["dev_ref"], "admitted")
                 self.assertNotEqual(result[name]["dev_caller"], "admitted")
         self.assertEqual(result["targets"], {
             "site": SITE, "host": HOST, "origin": "https://moku.work",
@@ -145,6 +145,8 @@ class ProductionReleaseTest(unittest.TestCase):
                 self.assertIn('assertion.event_name == "workflow_dispatch"', condition)
                 self.assertIn('assertion.run_attempt == "1"', condition)
                 self.assertNotIn("integration", condition)
+                self.assertNotIn("refs/heads/dev", condition)
+                self.assertNotIn("mypage-dev-", condition)
                 self.assertNotIn("pull_request", condition)
                 self.assertTrue(member.endswith("/subject/340900071:mypage-prod-" + name + ":54093651"))
                 self.assertIn("/projects/906336399194/", member)
@@ -177,6 +179,36 @@ class ProductionReleaseTest(unittest.TestCase):
         self.assertNotIn("roles/run.admin", roles)
         self.assertNotIn("roles/iam.serviceAccountTokenCreator", roles)
 
+    def test_production_metadata_cleanup_uses_the_same_declaration_in_the_production_project(self):
+        result = run_production("""
+            import json
+            import operator_release as o
+            import runtime_contract as r
+            contract = r.metadata_cleanup_resource_contract()
+            print(json.dumps({
+                'addresses': sorted(contract),
+                'runtime': sorted(r.resource_contract(runtime=True, public=False)),
+                'schedules': {mode: contract[r.METADATA_SCHEDULE[mode]] for mode in r.METADATA_JOBS},
+                'deployer': contract[r.METADATA_IMAGE_BINDING['run']]['member'],
+                'jobs': o.JOB_NAMES,
+            }))
+        """)
+        self.assertEqual(len(result["addresses"]), 14)
+        self.assertTrue(set(result["addresses"]) <= set(result["runtime"]))
+        for mode, schedule in result["schedules"].items():
+            with self.subTest(mode=mode):
+                self.assertEqual(schedule["project"], "youtube-study-space")
+                self.assertEqual(schedule["region"], "asia-northeast2")
+                target = schedule["http_target"][0]
+                self.assertTrue(target["uri"].startswith(
+                    "https://run.googleapis.com/v2/projects/youtube-study-space/locations/asia-northeast2/jobs/mypage-metadata-"))
+                self.assertEqual(target["oauth_token"][0]["service_account_email"],
+                                 "mypage-metadata-scheduler@youtube-study-space.iam.gserviceaccount.com")
+        self.assertEqual(result["deployer"], "serviceAccount:mypage-operator-deploy@youtube-study-space.iam.gserviceaccount.com")
+        self.assertEqual(result["jobs"], {
+            name: "projects/youtube-study-space/locations/asia-northeast2/jobs/" + name
+            for name in ("mypage-maintenance-operator", "mypage-metadata-cleanup", "mypage-metadata-health")})
+
     def test_dev_bootstrap_scripts_refuse_production(self):
         result = run_production("""
             import json
@@ -204,8 +236,9 @@ class ProductionReleaseTest(unittest.TestCase):
                 for name, module, record in (
                     ('backend', b, {'schemaVersion': 4, 'sourceSHA': 'a' * 40, 'publishStatus': 'confirmed',
                                     'publicReadback': 'passed', 'imageDigest': runtime.REPOSITORY + '@sha256:' + 'b' * 64}),
-                    ('operator', o, {'schemaVersion': 1, 'sourceSHA': 'a' * 40, 'jobStatus': 'confirmed',
-                                     'readback': 'passed', 'imageDigest': runtime.OPERATOR_REPOSITORY + '@sha256:' + 'b' * 64}),
+                    ('operator', o, {'schemaVersion': 2, 'sourceSHA': 'a' * 40, 'readback': 'passed',
+                                     'jobs': [{'name': name, 'status': 'confirmed'} for name in o.JOBS],
+                                     'imageDigest': runtime.OPERATOR_REPOSITORY + '@sha256:' + 'b' * 64}),
                 ):
                     for environment in ('production', 'development'):
                         path = Path(temp) / (name + environment)

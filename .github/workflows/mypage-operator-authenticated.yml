@@ -21,8 +21,8 @@ on:
 permissions:
   contents: read
 
-# Serializes Cloud Run changes (Terraform, API, maintenance operator) per environment.
-# Terraform refreshes and PATCHes the whole Job, so it must not interleave.
+# Serializes Cloud Run changes (Terraform, API, Operator image Jobs) per environment.
+# Terraform refreshes and PATCHes whole Jobs, so it must not interleave.
 concurrency:
   group: ${{ inputs.environment == 'production' && 'mypage-prod-cloud-run' || 'mypage-dev-cloud-run' }}
   cancel-in-progress: false
@@ -62,7 +62,7 @@ jobs:
           export_environment_variables: false
           token_format: access_token
           access_token_lifetime: 600s
-      - name: Update only the Job image without executing it
+      - name: Update only the Operator Job images without executing them
         env:
           MYPAGE_OPERATOR_ACCESS_TOKEN: ${{ steps.auth.outputs.access_token }}
           # Read-only branch HEAD check; the token has only contents: read.

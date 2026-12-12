@@ -99,7 +99,7 @@ export const ranks: Rank[] = [
 ]
 
 export const hoursToRank = (hours: number): Rank => {
-	let rank: Rank | undefined = undefined
+	let rank: Rank | undefined
 	ranks.forEach((r) => {
 		if (r.FromHours <= hours && hours < r.ToHours) {
 			rank = r
