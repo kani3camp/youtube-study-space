@@ -1,5 +1,6 @@
 import { act, render, screen } from '@testing-library/react'
 import type { Timestamp } from 'firebase/firestore'
+import { resetMeasureContextForTest } from '../hooks/use-measured-text'
 import type { WorkNameTrend } from '../types/api'
 import BottomBar from './BottomBar'
 import { MAX_TREND_GENRES, TREND_FADE_MS, TREND_HOLD_MS } from './TrendBoard'
@@ -122,6 +123,30 @@ describe('BottomBar work trend', () => {
 		advance(TREND_FADE_MS)
 		expect(shownText()).toBe('集計中です')
 	})
+})
+
+describe('BottomBar measured examples', () => {
+	afterEach(() => {
+		vi.restoreAllMocks()
+		resetMeasureContextForTest()
+	})
+
+	test.each([
+		[100, '英単語・リスニング'],
+		[60, '英単語・リスニング・韓国語の文法と会話'],
+	])(
+		'with %ipx wide characters it shows only whole examples that fit',
+		(charWidthPx, shown) => {
+			vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({
+				font: '',
+				measureText: (text: string) => ({ width: text.length * charWidthPx }),
+			} as unknown as null)
+			const trend = trendOf('語学')
+			trend.ranking[0].examples = ['英単語', 'リスニング', '韓国語の文法と会話']
+			render(bar(trend))
+			expect(screen.getByTestId('trend-examples').textContent).toBe(shown)
+		},
+	)
 })
 
 describe('BottomBar room status', () => {
