@@ -52,7 +52,7 @@ vi.mock('./MenuDisplay', () => ({ default: () => null }))
 vi.mock('./MonitorAuthGate', () => ({
 	default: ({ children }: { children: ReactNode }) => children,
 }))
-vi.mock('./TickerBoard', () => ({ default: () => null }))
+vi.mock('./BottomBar', () => ({ default: () => null }))
 vi.mock('./Timer', () => ({ default: () => null }))
 vi.mock('./Usage', () => ({ default: () => null }))
 vi.mock('../hooks/use-time-theme', () => ({
