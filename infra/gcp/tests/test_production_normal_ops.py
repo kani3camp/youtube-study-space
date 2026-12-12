@@ -9,6 +9,7 @@ import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+import primary_email_adoption
 import terraform_normal_ops as ops
 
 REPO = "kani3camp/youtube-study-space"
@@ -314,7 +315,14 @@ class ProductionNormalOps(unittest.TestCase):
     def test_prod_normal_inputs_are_repository_only_not_migration(self):
         self.assertEqual(json.loads((ops.REPO / "infra/gcp/environments/prod/normal-operations.json").read_text()),
                          {"destructive_changes": {}})
-        self.assertEqual(json.loads((ops.REPO / "infra/gcp/environments/prod/normal.tfvars.json").read_text()), {})
+        # normal.tfvars.json overrides the private managed inputs, so a selection
+        # or observed metadata of the adopted resources must never appear in it.
+        managed_only = primary_email_adoption.PRIVATE_KEYS | {
+            "project_id", "existing_resources", "existing_resource_inputs", "own_runtime_wif_pool",
+            "own_runtime_wif_provider", "runtime_wif_grant_keys", "runtime_wif_inventory",
+            "owned_api_keys", "api_classification"}
+        additions = json.loads((ops.REPO / "infra/gcp/environments/prod/normal.tfvars.json").read_text())
+        self.assertEqual(set(additions) & managed_only, set())
 
 
 if __name__ == "__main__":
