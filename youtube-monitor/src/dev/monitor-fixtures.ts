@@ -240,6 +240,8 @@ export const fixtureRooms = {
 
 export type FixtureRoomName = keyof typeof fixtureRooms
 
+export const fixtureRoomNames = Object.keys(fixtureRooms)
+
 const toPages = (
 	layouts: RoomLayout[],
 	memberOnly: boolean,
@@ -348,7 +350,10 @@ export const createCrowdedPages = (pageIndex: number): FixturePages => {
 			true,
 		),
 	]
-	const currentPageIndex = Math.min(Math.max(pageIndex, 0), pages.length - 1)
+	const currentPageIndex = Math.min(
+		Math.max(Math.trunc(pageIndex) || 0, 0),
+		pages.length - 1,
+	)
 	let numOtherPeople =
 		CROWDED_NUM_PEOPLE - pages[currentPageIndex].roomLayout.seats.length
 	const crowdedPages = pages.map((page, index) => {

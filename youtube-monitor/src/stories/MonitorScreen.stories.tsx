@@ -9,6 +9,7 @@ import {
 	type FixtureRoomName,
 	fixtureMenuImageMap,
 	fixtureMenuItems,
+	fixtureRoomNames,
 	fixtureTrend,
 	longNameMenuItems,
 	longNameTrend,
@@ -77,6 +78,13 @@ const meta = {
 		textTone: 'dark',
 		startsAt: '2026-12-12T10:27:20',
 		room: 'cafeRainy',
+	},
+	argTypes: {
+		room: { control: 'select', options: fixtureRoomNames },
+		trend: { control: 'select', options: Object.keys(trends) },
+		crowdedPageIndex: {
+			control: { type: 'number', min: 0, max: 27, step: 1 },
+		},
 	},
 	beforeEach: ({ args }) => startStoryClock(args.startsAt),
 } satisfies Meta<typeof MonitorStory>
