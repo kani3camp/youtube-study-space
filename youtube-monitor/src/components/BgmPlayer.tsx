@@ -102,7 +102,13 @@ const BgmPlayer: React.FC = () => {
 				return
 			}
 
+			// アンマウントで ref は外れる。待機中に外れた audio は操作しない。
+			const isDetached = () => bgmAudioRef.current !== audio
+
 			const bgm = await getCurrentRandomBgm()
+			if (isDetached()) {
+				return
+			}
 			audio.src = bgm
 
 			const response = await fetch(audio.src)
@@ -128,6 +134,9 @@ const BgmPlayer: React.FC = () => {
 				})
 			}
 
+			if (isDetached()) {
+				return
+			}
 			setAudioTitle(metadata.common.title ?? 'BGM TITLE')
 			setAudioArtist(metadata.common.artist ?? 'BGM ARTIST')
 

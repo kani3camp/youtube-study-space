@@ -52,6 +52,7 @@ vi.mock('./MenuDisplay', () => ({ default: () => null }))
 vi.mock('./MonitorAuthGate', () => ({
 	default: ({ children }: { children: ReactNode }) => children,
 }))
+vi.mock('./TickerBoard', () => ({ default: () => null }))
 vi.mock('./Timer', () => ({ default: () => null }))
 vi.mock('./Usage', () => ({ default: () => null }))
 vi.mock('../hooks/use-time-theme', () => ({
@@ -164,6 +165,39 @@ describe('Monitor Firestore failure boundary', () => {
 				headers: { 'X-Monitor-Auth-Required': 'firestore-error' },
 			}),
 		)
+	})
+
+	test('keeps the monitor running when the max seats request cannot be sent', async () => {
+		const consoleError = vi
+			.spyOn(console, 'error')
+			.mockImplementation(() => undefined)
+		vi.stubEnv('NEXT_PUBLIC_ROOM_CONFIG', 'DEV')
+		vi.stubEnv('NEXT_PUBLIC_API_KEY', undefined)
+		render(<Monitor />)
+		await act(async () =>
+			firestoreMocks.subscriptions.get('config/constants')?.next({
+				exists: () => true,
+				data: () => ({
+					max_seats: 1,
+					member_max_seats: 1,
+					min_vacancy_rate: 0.2,
+					youtube_membership_enabled: true,
+					fixed_max_seats_enabled: false,
+				}),
+			}),
+		)
+		expect(consoleError).toHaveBeenCalledWith(
+			'request failed',
+			expect.any(Error),
+		)
+		expect(
+			screen.queryByText('配信画面を表示できません'),
+		).not.toBeInTheDocument()
+		expect(fetch).not.toHaveBeenCalled()
+		for (const { unsubscribe } of firestoreMocks.subscriptions.values()) {
+			expect(unsubscribe).not.toHaveBeenCalled()
+		}
+		vi.unstubAllEnvs()
 	})
 
 	test('routes a room config failure while reviewing max seats to the read error path', async () => {

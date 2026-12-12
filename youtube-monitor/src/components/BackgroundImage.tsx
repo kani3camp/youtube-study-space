@@ -19,6 +19,8 @@ const BackgroundImage: FC = () => {
 						return
 					}
 					fallbackTriedRef.current = true
+					// next/image が付ける srcset が残っていると、ブラウザは src を候補にしない。
+					currentTarget.removeAttribute('srcset')
 					currentTarget.src = BACKGROUND_IMAGE_URL
 				}}
 				width={Constants.screenWidth}

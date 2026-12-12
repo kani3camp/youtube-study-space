@@ -7,7 +7,7 @@ vi.mock('next/image', () => ({
 	default: (props: ComponentPropsWithoutRef<'img'>) => {
 		const { alt, onError } = props
 		// biome-ignore lint/performance/noImgElement: next/image の代替としてテスト内で描画する
-		return <img alt={alt} onError={onError} />
+		return <img alt={alt} srcSet="/optimized 1x" onError={onError} />
 	},
 }))
 
@@ -23,5 +23,6 @@ describe('BackgroundImage', () => {
 		fireEvent.error(image)
 
 		expect(setSrc).toHaveBeenCalledTimes(1)
+		expect(image).not.toHaveAttribute('srcset')
 	})
 })

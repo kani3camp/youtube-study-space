@@ -386,19 +386,20 @@ const Seats: FC<SeatsProps> = ({ menuItems, onReadError }) => {
 		desiredGeneralMaxSeats: number,
 		desiredMemberMaxSeats: number,
 	) => {
-		await fetcher<SetDesiredMaxSeatsResponse>(api.setDesiredMaxSeats, {
-			method: 'POST',
-			body: JSON.stringify({
-				desired_max_seats: desiredGeneralMaxSeats,
-				desired_member_max_seats: desiredMemberMaxSeats,
-			}),
-		})
-			.then(async () => {
-				console.log('request succeeded')
+		// fetcher は設定不足のとき Promise を返す前に例外を投げるため、try で囲む。
+		// 席数変更の失敗は Firestore の読み取りエラーとして扱わず、購読と表示を続ける。
+		try {
+			await fetcher<SetDesiredMaxSeatsResponse>(api.setDesiredMaxSeats, {
+				method: 'POST',
+				body: JSON.stringify({
+					desired_max_seats: desiredGeneralMaxSeats,
+					desired_member_max_seats: desiredMemberMaxSeats,
+				}),
 			})
-			.catch((e) => {
-				console.error('request failed', e)
-			})
+			console.log('request succeeded')
+		} catch (e) {
+			console.error('request failed', e)
+		}
 	}
 
 	/**

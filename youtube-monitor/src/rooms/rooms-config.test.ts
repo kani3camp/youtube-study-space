@@ -1,5 +1,20 @@
 import { getAllRooms, resolveRoomConfig, roomConfigs } from './rooms-config'
 
+describe('roomConfigs', () => {
+	// 席数の拡張は臨時ルームを順に足して行うため、どの構成にも席のある臨時ルームが要る。
+	test.each(Object.entries(roomConfigs))(
+		'%s: every room has seats and temporary rooms exist for both seat types',
+		(_name, config) => {
+			const rooms = resolveRoomConfig(config)
+			expect(rooms.generalTemporaryRooms).not.toHaveLength(0)
+			expect(rooms.memberTemporaryRooms).not.toHaveLength(0)
+			for (const room of Object.values(rooms).flat()) {
+				expect(room.seats.length).toBeGreaterThan(0)
+			}
+		},
+	)
+})
+
 describe('getAllRooms', () => {
 	afterEach(() => vi.unstubAllEnvs())
 

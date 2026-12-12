@@ -101,4 +101,22 @@ describe('BgmPlayer', () => {
 			'playing',
 		])
 	})
+
+	test('does not start playback on an audio element that was unmounted while loading', async () => {
+		let resolveBgm: (src: string) => void = () => undefined
+		getRandomBgm.mockReturnValue(
+			new Promise((resolve) => {
+				resolveBgm = resolve
+			}),
+		)
+		const { container, unmount } = render(<BgmPlayer />)
+		const bgmAudio = container.querySelector('audio') as HTMLAudioElement
+
+		unmount()
+		resolveBgm('/bgm/a.mp3')
+		await flush()
+
+		expect(bgmAudio).not.toHaveAttribute('src')
+		expect(fetch).not.toHaveBeenCalled()
+	})
 })

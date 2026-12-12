@@ -71,12 +71,39 @@ export function createImageReloader(
 			}
 			attempts.set(imageSrc, attempted + 1)
 			console.error(`retrying to load image... ${imageSrc}`)
+			// next/image が付ける srcset が残っていると、ブラウザは src を候補にしない。
+			event.currentTarget.removeAttribute('srcset')
 			event.currentTarget.src = `${imageSrc}?${Date.now().toString()}`
 		},
 		onLoad: (imageSrc: string): void => {
 			attempts.delete(imageSrc)
 		},
 	}
+}
+
+type ProfileImageProps = {
+	src: string
+	size: number
+}
+
+/**
+ * プロフィール画像。再試行回数はこのコンポーネントが持つため、
+ * 呼び出し側は src を key に渡し、利用者の交代や退室で回数を破棄する。
+ */
+const ProfileImage: FC<ProfileImageProps> = ({ src, size }) => {
+	const reloadImage = useMemo(() => createImageReloader(), [])
+	return (
+		<Image
+			alt="profile image"
+			css={styles.profileImage}
+			src={src}
+			width={size}
+			height={size}
+			onError={(event) => reloadImage.onError(event, src)}
+			onLoad={() => reloadImage.onLoad(src)}
+			priority={true}
+		/>
+	)
 }
 
 let measureTextContext: CanvasRenderingContext2D | null | undefined
@@ -258,8 +285,6 @@ const SeatBox: FC<SeatProps> = (props) => {
 		? Constants.memberSmallIconSize
 		: Constants.memberBigIconSize
 
-	const reloadImage = useMemo(() => createImageReloader(), [])
-
 	const remainingLabel =
 		props.hoursRemaining > 0
 			? `あと${props.hoursRemaining}h ${props.minutesRemaining % 60}m`
@@ -431,17 +456,10 @@ const SeatBox: FC<SeatProps> = (props) => {
 									{/* identity */}
 									<div css={styles.memberIdentityRow}>
 										{hasProfileImage && (
-											<Image
-												alt="profile image"
-												css={styles.profileImage}
+											<ProfileImage
+												key={profileImageUrl}
 												src={profileImageUrl}
-												width={profileImageSize}
-												height={profileImageSize}
-												onError={(event) =>
-													reloadImage.onError(event, profileImageUrl)
-												}
-												onLoad={() => reloadImage.onLoad(profileImageUrl)}
-												priority={true}
+												size={profileImageSize}
 											/>
 										)}
 										<div
