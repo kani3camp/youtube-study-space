@@ -1,6 +1,10 @@
 import { render, screen } from '@testing-library/react'
 import type { SeatProps } from './SeatBox'
 
+vi.mock('next-i18next/pages', async () =>
+	(await import('../dev/test-translation')).mockTranslationModule(),
+)
+
 vi.mock('next/font/google', () => ({
 	M_PLUS_Rounded_1c: vi.fn(() => ({
 		style: { fontFamily: 'M PLUS Rounded 1c' },
@@ -22,7 +26,7 @@ test('renders a vacant seat without processingSeat', async () => {
 		minutesRemaining: 0,
 		hoursElapsed: 0,
 		minutesElapsed: 0,
-		seatFontSizePx: 22.8,
+
 		processingSeat: undefined,
 		seatPosition: { x: 0, y: 0, rotate: 0 },
 		seatShape: { widthPx: 140, heightPx: 100 },

@@ -122,8 +122,8 @@ export const firestoreSeatConverter: FirestoreDataConverter<Seat> = {
 		return {
 			seat_id: data['seat-id'],
 			user_id: data['user-id'],
-			user_display_name: data['user-display-name'],
-			work_name: data['work-name'],
+			user_display_name: data['user-display-name'] ?? '',
+			work_name: data['work-name'] ?? '',
 			entered_at: data['entered-at'],
 			until: data.until,
 			appearance: readSeatAppearanceV2(data.appearance, data['seat-id']),
