@@ -9,6 +9,8 @@
 	"colorBar.title": "累計作業時間",
 	"menu.title": "選單",
 	"menu.notice": "※這是虛擬點餐功能，不會產生實際費用。",
+	"seat.break": "休息中",
+	"seat.remaining": "剩餘 {{time}}",
 	"break": "休息",
 	"study": "工作",
 	"section": "區域{{value}}",

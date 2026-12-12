@@ -1,9 +1,13 @@
-import { render, screen, waitFor } from '@testing-library/react'
+import { act, render, screen } from '@testing-library/react'
 import type { Timestamp } from 'firebase/firestore'
 import type { ComponentPropsWithoutRef } from 'react'
-import { act } from 'react'
+import { resetMeasureContextForTest } from '../hooks/use-measured-text'
 import type { Seat } from '../types/api'
-import type { SeatProps } from './SeatBox'
+import SeatBox, { type SeatProps } from './SeatBox'
+
+vi.mock('next-i18next/pages', async () =>
+	(await import('../dev/test-translation')).mockTranslationModule(),
+)
 
 vi.mock('next/font/google', () => ({
 	M_PLUS_Rounded_1c: vi.fn(() => ({
@@ -30,55 +34,6 @@ vi.mock('next/image', () => ({
 		)
 	},
 }))
-
-async function loadSeatBox() {
-	const seatBoxModule = await import('./SeatBox')
-	seatBoxModule.resetMeasureTextContextForTest()
-	return seatBoxModule.default
-}
-
-const GENERAL_SEAT_FONT_SIZE = 22.8
-const GENERAL_SEAT_WIDTH_PX = 140
-const GENERAL_SEAT_LINE_WIDTH_PX = 115.2
-
-function createDeferredPromise<T>() {
-	let resolve: (value: T | PromiseLike<T>) => void = () => {}
-	const promise = new Promise<T>((innerResolve) => {
-		resolve = innerResolve
-	})
-	return { promise, resolve }
-}
-
-function expectedFontSizePx({
-	text,
-	seatFontSizePx,
-	lineWidthPx,
-	measuredWidthPx,
-	baseEm,
-	minEm,
-}: {
-	text: string
-	seatFontSizePx: number
-	lineWidthPx: number
-	measuredWidthPx: number
-	baseEm: number
-	minEm: number
-}) {
-	let fontSizePx = seatFontSizePx * baseEm
-	if (text === '') return fontSizePx
-	if (measuredWidthPx > lineWidthPx) {
-		fontSizePx *= lineWidthPx / measuredWidthPx
-		fontSizePx *= 0.95
-		if (fontSizePx < seatFontSizePx * minEm) {
-			fontSizePx = seatFontSizePx * minEm
-		}
-	}
-	return fontSizePx
-}
-
-function fontSizePxOf(element: HTMLElement) {
-	return Number.parseFloat(element.style.fontSize)
-}
 
 function createBaseSeat(): Seat {
 	const timestamp = {} as Timestamp
@@ -115,193 +70,164 @@ function createBaseProps(overrides: Partial<SeatProps> = {}): SeatProps {
 		minutesRemaining: 10,
 		hoursElapsed: 1,
 		minutesElapsed: 3,
-		seatFontSizePx: GENERAL_SEAT_FONT_SIZE,
 		processingSeat: createBaseSeat(),
 		seatPosition: { x: 0, y: 0, rotate: 0 },
-		seatShape: { widthPx: GENERAL_SEAT_WIDTH_PX, heightPx: 100 },
+		seatShape: { widthPx: 140, heightPx: 100 },
 		menuImageMap: new Map<string, string>(),
 		...overrides,
 	}
 }
 
-describe('SeatBox general seat font fitting', () => {
-	const originalGetContext = HTMLCanvasElement.prototype.getContext
-	const originalDocumentFonts = document.fonts
+const renderSeat = (
+	seat: Partial<Omit<Seat, 'appearance'>> & {
+		appearance?: Partial<Seat['appearance']>
+	} = {},
+	props: Partial<SeatProps> = {},
+) => {
+	const base = createBaseSeat()
+	return render(
+		<SeatBox
+			{...createBaseProps({
+				...props,
+				processingSeat: {
+					...base,
+					...seat,
+					appearance: { ...base.appearance, ...seat.appearance },
+				},
+			})}
+		/>,
+	)
+}
 
-	function mockMeasureTextWithWidths(widths: number[]) {
-		const measureText = vi.fn(() => {
-			const width = widths.shift()
-			if (width === undefined)
-				throw new Error('measureText width queue is empty')
-			return { width } as TextMetrics
-		})
-		Object.defineProperty(HTMLCanvasElement.prototype, 'getContext', {
-			configurable: true,
-			value: vi.fn(
-				() =>
-					({ font: '', measureText }) as unknown as CanvasRenderingContext2D,
-			),
-		})
-		return measureText
-	}
+const memberSeat: Partial<SeatProps> = {
+	memberOnly: true,
+	seatShape: { widthPx: 230, heightPx: 150 },
+}
 
+describe('SeatBox text fitting', () => {
 	afterEach(() => {
-		Object.defineProperty(HTMLCanvasElement.prototype, 'getContext', {
-			configurable: true,
-			value: originalGetContext,
-		})
-		Object.defineProperty(document, 'fonts', {
-			configurable: true,
-			value: originalDocumentFonts,
-		})
 		vi.restoreAllMocks()
+		Reflect.deleteProperty(document, 'fonts')
+		resetMeasureContextForTest()
 	})
 
-	test('remeasures general work name after web fonts are ready', async () => {
-		const fontsReady = createDeferredPromise<void>()
+	test('measures again when a web font finishes loading', () => {
+		const fonts = new EventTarget()
 		Object.defineProperty(document, 'fonts', {
 			configurable: true,
-			value: { ready: fontsReady.promise },
+			value: fonts,
 		})
-		mockMeasureTextWithWidths([220, 160])
-		const SeatBox = await loadSeatBox()
-		render(
-			<SeatBox
-				{...createBaseProps({
-					processingSeat: {
-						...createBaseSeat(),
-						work_name: 'おかえりなさいませ👋',
-					},
-				})}
-			/>,
-		)
-		const workName = await screen.findByText('おかえりなさいませ👋')
-		const fallback = expectedFontSizePx({
-			text: 'おかえりなさいませ👋',
-			seatFontSizePx: GENERAL_SEAT_FONT_SIZE,
-			lineWidthPx: GENERAL_SEAT_LINE_WIDTH_PX,
-			measuredWidthPx: 220,
-			baseEm: 0.95,
-			minEm: 0.63,
+		let charWidthPx = 100
+		vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({
+			font: '',
+			measureText: (text: string) => ({ width: text.length * charWidthPx }),
+		} as unknown as null)
+
+		renderSeat({ work_name: 'コーディング' })
+		const workName = screen.getByTestId('seat-work-name')
+		expect(workName.style.fontSize).toBe('calc(21px * var(--seat-scale))')
+
+		charWidthPx = 80
+		act(() => {
+			fonts.dispatchEvent(new Event('loadingdone'))
 		})
-		const loaded = expectedFontSizePx({
-			text: 'おかえりなさいませ👋',
-			seatFontSizePx: GENERAL_SEAT_FONT_SIZE,
-			lineWidthPx: GENERAL_SEAT_LINE_WIDTH_PX,
-			measuredWidthPx: 160,
-			baseEm: 0.95,
-			minEm: 0.63,
-		})
-		await waitFor(() => expect(fontSizePxOf(workName)).toBeCloseTo(fallback, 5))
-		await act(async () => {
-			fontsReady.resolve()
-			await fontsReady.promise
-		})
-		await waitFor(() => expect(fontSizePxOf(workName)).toBeCloseTo(loaded, 5))
+		expect(workName.style.fontSize).toBe('calc(26px * var(--seat-scale))')
 	})
 
-	test('remeasures display name when work name is empty', async () => {
-		const fontsReady = createDeferredPromise<void>()
-		Object.defineProperty(document, 'fonts', {
-			configurable: true,
-			value: { ready: fontsReady.promise },
-		})
-		mockMeasureTextWithWidths([240, 150])
-		const SeatBox = await loadSeatBox()
-		render(
-			<SeatBox
-				{...createBaseProps({
-					processingSeat: {
-						...createBaseSeat(),
-						work_name: '',
-						user_display_name: 'おかえりなさいませ👋',
-					},
-				})}
-			/>,
-		)
-		const displayName = await screen.findByText('おかえりなさいませ👋')
-		const fallback = expectedFontSizePx({
-			text: 'おかえりなさいませ👋',
-			seatFontSizePx: GENERAL_SEAT_FONT_SIZE,
-			lineWidthPx: GENERAL_SEAT_LINE_WIDTH_PX,
-			measuredWidthPx: 240,
-			baseEm: 0.8,
-			minEm: 0.5,
-		})
-		const loaded = expectedFontSizePx({
-			text: 'おかえりなさいませ👋',
-			seatFontSizePx: GENERAL_SEAT_FONT_SIZE,
-			lineWidthPx: GENERAL_SEAT_LINE_WIDTH_PX,
-			measuredWidthPx: 150,
-			baseEm: 0.8,
-			minEm: 0.5,
-		})
-		await waitFor(() =>
-			expect(fontSizePxOf(displayName)).toBeCloseTo(fallback, 5),
-		)
-		await act(async () => {
-			fontsReady.resolve()
-			await fontsReady.promise
-		})
-		await waitFor(() =>
-			expect(fontSizePxOf(displayName)).toBeCloseTo(loaded, 5),
-		)
-	})
-
-	test('keeps rendering safely when document.fonts is unavailable', async () => {
-		Object.defineProperty(document, 'fonts', {
-			configurable: true,
-			value: undefined,
-		})
-		mockMeasureTextWithWidths([220])
-		const SeatBox = await loadSeatBox()
-		render(
-			<SeatBox
-				{...createBaseProps({
-					processingSeat: {
-						...createBaseSeat(),
-						work_name: 'おかえりなさいませ👋',
-					},
-				})}
-			/>,
-		)
-		const workName = await screen.findByText('おかえりなさいませ👋')
-		const expected = expectedFontSizePx({
-			text: 'おかえりなさいませ👋',
-			seatFontSizePx: GENERAL_SEAT_FONT_SIZE,
-			lineWidthPx: GENERAL_SEAT_LINE_WIDTH_PX,
-			measuredWidthPx: 220,
-			baseEm: 0.95,
-			minEm: 0.63,
-		})
-		await waitFor(() => expect(fontSizePxOf(workName)).toBeCloseTo(expected, 5))
+	test.each([
+		[{ widthPx: 140, heightPx: 100 }, '1'],
+		[{ widthPx: 280, heightPx: 200 }, '2'],
+		[{ widthPx: 280, heightPx: 100 }, '1'],
+	])('scales the card to the seat frame %o', (seatShape, scale) => {
+		const { container } = renderSeat({}, { seatShape })
+		const card = container.firstElementChild as HTMLElement
+		expect(card.style.getPropertyValue('--seat-scale')).toBe(scale)
+		expect(card.style.width).toBe(`${seatShape.widthPx}px`)
+		expect(card.style.height).toBe(`${seatShape.heightPx}px`)
 	})
 })
 
-describe('SeatBox break-state work name', () => {
-	test('shows the break badge and regular work name during a break', async () => {
-		const SeatBox = await loadSeatBox()
-		render(
-			<SeatBox
-				{...createBaseProps({
-					memberOnly: true,
-					processingSeat: {
-						...createBaseSeat(),
-						work_name: '資格勉強',
-						state: 'break',
-					},
-				})}
-			/>,
-		)
+describe('SeatBox break', () => {
+	const breakLabel = '休憩中'
 
-		expect(screen.getByText('休み')).toBeInTheDocument()
-		expect(screen.getByText('資格勉強')).toBeInTheDocument()
+	test('shows the label on a seat without rank and stars', () => {
+		renderSeat({ state: 'break', work_name: '資格' })
+		expect(screen.getByText(breakLabel)).toBeInTheDocument()
+		expect(screen.getByText('資格')).toBeInTheDocument()
+	})
+
+	test.each([
+		['rank', { rank: 10, rank_visible: true }],
+		['stars', { num_stars: 12 }],
+	])(
+		'shows only the leaf next to the %s on a general seat',
+		(_, appearance) => {
+			const { container } = renderSeat({ state: 'break', appearance })
+			expect(screen.queryByText(breakLabel)).not.toBeInTheDocument()
+			expect(container.querySelector('svg')).toBeInTheDocument()
+			expect(screen.getByText(/^(R10|★×12)$/)).toBeInTheDocument()
+		},
+	)
+
+	test('shows the label next to the rank on a member seat', () => {
+		renderSeat(
+			{ state: 'break', appearance: { rank: 10, rank_visible: true } },
+			memberSeat,
+		)
+		expect(screen.getByText(breakLabel)).toBeInTheDocument()
+		expect(screen.getByText('R10')).toBeInTheDocument()
+	})
+
+	test.each([false, true])('hides the menu item (member: %s)', (memberOnly) => {
+		const menuImageMap = new Map([['coffee', '/images/menu_default.svg']])
+		const props = { ...(memberOnly ? memberSeat : {}), menuImageMap }
+		const { unmount } = renderSeat({ menu_code: 'coffee' }, props)
+		expect(screen.getByLabelText('menu item')).toBeInTheDocument()
+		unmount()
+
+		renderSeat({ menu_code: 'coffee', state: 'break' }, props)
+		expect(screen.queryByLabelText('menu item')).not.toBeInTheDocument()
+	})
+})
+
+describe('SeatBox member time', () => {
+	test('shows the elapsed ratio with both times', () => {
+		renderSeat(
+			{},
+			{
+				...memberSeat,
+				hoursElapsed: 1,
+				minutesElapsed: 90,
+				hoursRemaining: 0,
+				minutesRemaining: 30,
+			},
+		)
+		expect(screen.getByText('1h 30m')).toBeInTheDocument()
+		expect(screen.getByText('あと30m')).toBeInTheDocument()
+		expect(screen.getByTestId('seat-time-progress')).toHaveStyle({
+			width: '75%',
+		})
+	})
+
+	test('stays full after the seat time has passed', () => {
+		renderSeat(
+			{},
+			{
+				...memberSeat,
+				minutesElapsed: 60,
+				hoursRemaining: -1,
+				minutesRemaining: -1,
+			},
+		)
+		expect(screen.getByText('あと0m')).toBeInTheDocument()
+		expect(screen.getByTestId('seat-time-progress')).toHaveStyle({
+			width: '100%',
+		})
 	})
 })
 
 describe('SeatBox SeatAppearance V2 contract', () => {
-	test('shows the rank badge instead of stars when rank is visible', async () => {
-		const SeatBox = await loadSeatBox()
+	test('shows the rank badge instead of stars when rank is visible', () => {
 		const baseSeat = createBaseSeat()
 		render(
 			<SeatBox
@@ -323,9 +249,7 @@ describe('SeatBox SeatAppearance V2 contract', () => {
 		const badge = screen.getByLabelText('ランク R5')
 		expect(badge).toHaveTextContent('R5')
 		expect(badge).toHaveStyle({
-			color: '#6557C7',
-			backgroundColor: '#EEECFB',
-			borderColor: '#4B3FA0',
+			color: '#4B3FA0',
 		})
 		expect(screen.queryByText('★×3')).not.toBeInTheDocument()
 		expect(screen.getByTestId('seat-accent-bar')).toHaveAttribute(
@@ -334,8 +258,7 @@ describe('SeatBox SeatAppearance V2 contract', () => {
 		)
 	})
 
-	test('shows stars when rank is hidden', async () => {
-		const SeatBox = await loadSeatBox()
+	test('shows stars when rank is hidden', () => {
 		const baseSeat = createBaseSeat()
 		render(
 			<SeatBox
@@ -358,8 +281,7 @@ describe('SeatBox SeatAppearance V2 contract', () => {
 		expect(screen.getByText('★×2')).toBeInTheDocument()
 	})
 
-	test('uses top-bar-color regardless of rank visibility', async () => {
-		const SeatBox = await loadSeatBox()
+	test('uses top-bar-color regardless of rank visibility', () => {
 		const baseSeat = createBaseSeat()
 		const { rerender } = render(
 			<SeatBox

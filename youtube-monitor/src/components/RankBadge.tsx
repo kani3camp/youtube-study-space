@@ -1,17 +1,16 @@
 /** @jsxImportSource @emotion/react */
 import type { FC } from 'react'
 import { LuCrown } from 'react-icons/lu'
-import { getRankAppearance } from '../lib/rank-appearance'
+import { getRankColor } from '../lib/rank-appearance'
 import * as styles from '../styles/SeatBox.styles'
 
 type RankBadgeProps = {
 	rank: number
-	fontSizePx: number
 }
 
-const RankBadge: FC<RankBadgeProps> = ({ rank, fontSizePx }) => {
-	const appearance = getRankAppearance(rank)
-	if (appearance === undefined) {
+const RankBadge: FC<RankBadgeProps> = ({ rank }) => {
+	const color = getRankColor(rank)
+	if (color === undefined) {
 		return null
 	}
 
@@ -20,14 +19,13 @@ const RankBadge: FC<RankBadgeProps> = ({ rank, fontSizePx }) => {
 			aria-label={`ランク R${rank.toString()}`}
 			role="img"
 			css={styles.rankBadge}
-			style={{
-				color: appearance.base,
-				backgroundColor: appearance.background,
-				borderColor: appearance.outline,
-				fontSize: `${fontSizePx}px`,
-			}}
+			style={{ color }}
 		>
-			<LuCrown aria-hidden="true" css={styles.rankBadgeCrown} />
+			<LuCrown
+				aria-hidden="true"
+				css={styles.rankBadgeCrown}
+				strokeWidth={2.4}
+			/>
 			<span>{`R${rank.toString()}`}</span>
 		</div>
 	)

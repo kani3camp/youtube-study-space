@@ -1,268 +1,283 @@
 import { css } from '@emotion/react'
-import { Constants } from '../lib/constants'
+import { seatNumberInk } from '../lib/cumulative-work-colors'
 import { fontFamily } from '../lib/fonts'
+import { rankBadgeBackground } from '../lib/rank-appearance'
+import { monitorColor } from './MonitorPalette.styles'
 import {
-	seatDisplayNameFontWeight,
-	seatEmphasisFontWeight,
-	seatIdFontWeight,
-	seatWorkNameTextFontWeight,
+	seatRegularFontWeight,
+	seatStrongFontWeight,
 } from './seatBoxFontWeights'
-import {
-	seatBodyHorizontalPaddingEm,
-	seatBorderWidthPx,
-} from './seatBoxMetrics'
+import { generalSeatMetrics, memberSeatMetrics } from './seatBoxMetrics'
 
+/** 基準の大きさでの px を、実際の座席の大きさに合わせる。 */
+export const seatPx = (px: number): string =>
+	`calc(${px}px * var(--seat-scale))`
+
+/**
+ * 座席の枠いっぱいに敷く不透明なカード。仕切り線に重ならないよう、
+ * 枠の外に出る影や線は付けない。
+ */
 export const seat = css`
+	--seat-ink: ${monitorColor('task')};
+	--seat-ink-sub: ${monitorColor('name')};
+
 	position: absolute;
-	display: flex;
-	flex-direction: column;
 	transform-origin: top left;
-	box-sizing: border-box;
 	overflow: hidden;
-	border: ${seatBorderWidthPx}px solid rgba(84, 75, 62, 0.12);
-	box-shadow: 0 0.2rem 0.55rem rgba(70, 58, 43, 0.08);
+	background-color: ${monitorColor('card')};
+	color: var(--seat-ink-sub);
 	font-family: ${fontFamily};
+	font-weight: ${seatRegularFontWeight};
+	line-height: 1;
 `
 
-export const accentBar = css`
+export const breakSeat = css`
+	--seat-ink: ${monitorColor('breakInk')};
+	--seat-ink-sub: ${monitorColor('breakInk')};
+
+	background-color: ${monitorColor('breakCard')};
+`
+
+export const vacantSeat = css`
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	background-color: ${monitorColor('vacantCard')};
+	color: ${monitorColor('vacantInk')};
+	white-space: nowrap;
+`
+
+export const generalVacantCommand = css`
+	font-size: ${seatPx(42)};
+`
+
+export const memberVacantCommand = css`
+	font-size: ${seatPx(58)};
+`
+
+/** 番号札と同じ色で上端に重ね、札の縁の線がここに出ないようにする。 */
+const accentBar = css`
+	position: absolute;
+	top: 0;
+	left: 0;
+	right: 0;
+`
+
+export const generalAccentBar = css`
+	${accentBar}
+	height: ${seatPx(6)};
+`
+
+export const memberAccentBar = css`
+	${accentBar}
+	height: ${seatPx(8)};
+`
+
+const seatNumber = css`
 	position: absolute;
 	top: 0;
 	left: 0;
 	display: flex;
-	align-items: flex-start;
-	justify-content: flex-end;
-	width: 100%;
+	align-items: center;
+	justify-content: center;
 	box-sizing: border-box;
-	pointer-events: none;
+	box-shadow: 0 0 0 1px rgba(44, 33, 80, 0.13);
+	color: ${seatNumberInk};
+	font-weight: ${seatStrongFontWeight};
 `
 
-export const seatBody = css`
-	position: relative;
-	display: flex;
-	flex: 1;
-	flex-direction: column;
-	min-height: 0;
-	padding: 0.35em ${seatBodyHorizontalPaddingEm}em 0.34em;
+export const generalSeatNumber = css`
+	${seatNumber}
+	min-width: ${seatPx(34)};
+	height: ${seatPx(22)};
+	padding: ${seatPx(1)} ${seatPx(9)} 0 ${seatPx(11)};
+	border-radius: 0 0 ${seatPx(13)} 0;
+	font-size: ${seatPx(17)};
 `
 
-export const headerRow = css`
+export const memberSeatNumber = css`
+	${seatNumber}
+	min-width: ${seatPx(44)};
+	height: ${seatPx(30)};
+	padding: ${seatPx(1)} ${seatPx(12)} 0 ${seatPx(14)};
+	border-radius: 0 0 ${seatPx(16)} 0;
+	font-size: ${seatPx(21)};
+`
+
+const badges = css`
+	position: absolute;
 	display: flex;
 	align-items: center;
-	justify-content: space-between;
-	height: 0.7rem;
+	color: var(--seat-ink);
+	font-weight: ${seatStrongFontWeight};
+	white-space: nowrap;
 `
 
-export const headerLeft = css`
-	display: flex;
-	align-items: center;
-	min-width: 0;
-	gap: 0.2rem;
+export const generalBadges = css`
+	${badges}
+	--rank-inline-padding: ${seatPx(5)};
+
+	top: ${seatPx(6)};
+	right: ${seatPx(8)};
+	height: ${seatPx(19)};
+	gap: ${seatPx(4)};
+	font-size: ${seatPx(14)};
 `
 
-export const generalSeatId = css`
-	margin: 0;
-	color: #5a5146;
-	line-height: 1;
-	font-size: 0.6em;
-	font-weight: ${seatIdFontWeight};
-	letter-spacing: 0.02em;
-`
+export const memberBadges = css`
+	${badges}
+	--rank-inline-padding: ${seatPx(7)};
 
-export const memberSeatId = css`
-	margin: 0;
-	color: #5a5146;
-	line-height: 1;
-	font-size: 0.68em;
-	font-weight: ${seatIdFontWeight};
-	letter-spacing: 0.02em;
-`
-
-export const menuItem = css`
-	flex-shrink: 0;
-	opacity: 0.72;
+	top: ${seatPx(8)};
+	right: ${seatPx(12)};
+	height: ${seatPx(24)};
+	gap: ${seatPx(8)};
+	font-size: ${seatPx(18)};
 `
 
 export const breakBadge = css`
-	color: #2f3d19;
-	background-color: rgba(199, 230, 146, 0.95);
-	z-index: ${Constants.breakBadgeZIndex};
-	font-weight: ${seatDisplayNameFontWeight};
-	line-height: 1;
-	border: 1px solid rgba(67, 90, 29, 0.22);
+	display: flex;
+	align-items: center;
+	gap: ${seatPx(3)};
+
+	& > svg {
+		width: 1em;
+		height: 1em;
+	}
 `
 
 export const starsBadge = css`
-	color: rgba(77, 63, 19, 0.96);
-	position: absolute;
-	top: 0.2rem;
-	right: 0.2rem;
-	font-weight: ${seatEmphasisFontWeight};
-	line-height: 1;
-	white-space: nowrap;
-	transform: translateY(1px);
+	color: var(--seat-ink-sub);
 `
 
 export const rankBadge = css`
-	--rank-badge-inline-padding: 0.3em;
-
-	z-index: 1;
-	display: inline-flex;
-	flex-shrink: 0;
+	display: flex;
 	align-items: center;
-	margin-inline-end: calc(-1 * var(--rank-badge-inline-padding));
-	gap: 0.18em;
-	box-sizing: border-box;
-	padding: 0.13em var(--rank-badge-inline-padding);
-	border: 0.3px solid;
+	gap: ${seatPx(2)};
+	padding: ${seatPx(1)} var(--rank-inline-padding);
 	border-radius: 999px;
-	font-weight: ${seatEmphasisFontWeight};
-	line-height: 1;
-	white-space: nowrap;
+	background-color: ${rankBadgeBackground};
 `
 
 export const rankBadgeCrown = css`
 	width: 1em;
 	height: 1em;
-	flex-shrink: 0;
+	flex: none;
 `
 
-export const memberContent = css`
-	position: relative;
+export const generalBody = css`
+	position: absolute;
+	top: ${seatPx(22)};
+	left: ${seatPx(generalSeatMetrics.bodyInlinePadding)};
+	right: ${seatPx(generalSeatMetrics.bodyInlinePadding)};
+	bottom: ${seatPx(1)};
 	display: flex;
-	gap: 0.2rem;
-	flex: 1;
-	flex-direction: column;
-	min-height: 0;
-`
-
-export const memberMain = css`
-	display: flex;
-	flex: 1;
-	flex-direction: column;
-	justify-content: center;
-	align-items: center;
-	gap: 0.14em;
-	min-height: 0;
-	text-align: center;
-	margin-top: auto;
-`
-
-export const emptyContent = css`
-	display: flex;
-	flex: 1;
-	justify-content: center;
-	align-items: center;
-	min-height: 0;
-	text-align: center;
-`
-
-export const emptySeatCommand = css`
-	margin: 0;
-	color: #4a4338;
-	line-height: 1;
-	font-weight: ${seatEmphasisFontWeight};
-	letter-spacing: 0.02em;
-`
-
-export const memberWorkNameFrame = css`
-	align-self: center;
-	min-width: 50%;
-	padding: 0.1em 0.22em;
-	box-sizing: border-box;
-	border-radius: 0.3rem;
-	background-color: rgba(255, 255, 255, 0.63);
-	text-align: center;
-	padding-top: 0.2em;
-`
-
-export const memberWorkName = css`
-	color: #24317e;
-	text-overflow: ellipsis;
-	font-weight: ${seatWorkNameTextFontWeight};
-	line-height: 1.18;
-	overflow: hidden;
-	word-wrap: break-word;
-	display: -webkit-box;
-	-webkit-line-clamp: 2;
-	-webkit-box-orient: vertical;
-`
-
-export const generalContent = css`
-	display: flex;
-	flex: 1;
 	flex-direction: column;
 	align-items: center;
 	justify-content: center;
-	gap: 0.3rem;
-	min-height: 0;
+	gap: ${seatPx(2)};
 	text-align: center;
 `
 
-export const generalWorkName = css`
-	width: 100%;
-	color: #24317e;
-	font-weight: ${seatWorkNameTextFontWeight};
-	line-height: 1.15;
-	overflow: hidden;
-	text-overflow: ellipsis;
-	white-space: nowrap;
-`
-
-export const generalDisplayName = css`
-	margin: 0;
-	width: 100%;
-	overflow: hidden;
-	text-overflow: ellipsis;
-	white-space: nowrap;
-	color: rgb(75, 71, 66);
-	font-weight: ${seatDisplayNameFontWeight};
-	line-height: 1.15;
-`
-
-export const memberIdentityRow = css`
+export const memberBody = css`
+	position: absolute;
+	top: ${seatPx(30)};
+	left: ${seatPx(memberSeatMetrics.bodyLeft)};
+	right: ${seatPx(memberSeatMetrics.bodyRight)};
+	bottom: ${seatPx(33)};
 	display: flex;
 	align-items: center;
-	overflow: hidden;
-	gap: 0.22em;
+	gap: ${seatPx(memberSeatMetrics.avatarGap)};
+`
+
+export const memberText = css`
+	min-width: 0;
+	display: flex;
+	flex-direction: column;
+	gap: ${seatPx(2)};
+`
+
+/**
+ * 改行してよい位置には幅のない文字が入っている。それ以外では、
+ * 1行より長い語を除いて改行しない。
+ */
+export const workName = css`
 	max-width: 100%;
+	display: -webkit-box;
+	-webkit-box-orient: vertical;
+	-webkit-line-clamp: 2;
+	overflow: hidden;
+	color: var(--seat-ink);
+	font-weight: ${seatStrongFontWeight};
+	line-height: 1.13;
+	word-break: keep-all;
+	overflow-wrap: anywhere;
+	text-wrap: balance;
 `
 
-export const memberDisplayName = css`
+export const nameRow = css`
+	max-width: 100%;
+	display: flex;
+	align-items: center;
+	gap: ${seatPx(4)};
+	line-height: 1.2;
+`
+
+export const displayName = css`
+	min-width: 0;
 	overflow: hidden;
 	text-overflow: ellipsis;
 	white-space: nowrap;
-	color: rgb(75, 71, 66);
-	font-weight: ${seatDisplayNameFontWeight};
-	line-height: 1.15;
-	text-align: center;
+`
+
+/** メニュー画像は絵の周りに余白があるため、行の高さを変えずに少しはみ出させる。 */
+export const generalMenuImage = css`
+	flex: none;
+	width: ${seatPx(25)};
+	height: ${seatPx(25)};
+	margin: ${seatPx(-4)} ${seatPx(-2)};
+	object-fit: contain;
+`
+
+export const memberMenuImage = css`
+	flex: none;
+	width: ${seatPx(27)};
+	height: ${seatPx(27)};
+	margin: ${seatPx(-4)} ${seatPx(-2)};
+	object-fit: contain;
 `
 
 export const profileImage = css`
+	flex: none;
+	width: ${seatPx(memberSeatMetrics.avatarSize)};
+	height: ${seatPx(memberSeatMetrics.avatarSize)};
 	border-radius: 999px;
 	object-fit: cover;
-	opacity: 0.92;
-	flex-shrink: 0;
 `
 
-export const timeElapsed = css`
-	color: rgba(46, 41, 36, 0.72);
-	font-size: 0.42em;
-	line-height: 1;
-	white-space: nowrap;
-	padding-left: 0;
+export const memberTime = css`
 	position: absolute;
-	left: 0.2rem;
-	bottom: 0.2rem;
+	left: ${seatPx(12)};
+	right: ${seatPx(12)};
+	bottom: ${seatPx(7)};
+	font-size: ${seatPx(17)};
+	white-space: nowrap;
 `
 
-export const timeRemaining = css`
-	color: #2a241d;
-	font-size: 0.42em;
-	font-weight: ${seatEmphasisFontWeight};
-	line-height: 1;
-	white-space: nowrap;
-	flex-shrink: 0;
-	position: absolute;
-	right: 0.2rem;
-	bottom: 0.2rem;
+export const memberTimeTrack = css`
+	height: ${seatPx(5)};
+	margin-bottom: ${seatPx(6)};
+	border-radius: ${seatPx(3)};
+	overflow: hidden;
+	background-color: ${monitorColor('progressTrack')};
+`
+
+export const memberTimeProgress = css`
+	height: 100%;
+	background-color: var(--seat-ink);
+`
+
+export const memberTimeLabels = css`
+	display: flex;
+	justify-content: space-between;
 `
