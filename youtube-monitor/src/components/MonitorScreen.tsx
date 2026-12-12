@@ -7,11 +7,7 @@ import { monitorScreen } from '../styles/MonitorScreen.styles'
 import type { Menu } from '../types/api'
 import AmbientFrame from './AmbientFrame'
 import BackgroundImage from './BackgroundImage'
-import Clock from './Clock'
-import ColorBar from './ColorBar'
-import MenuDisplay from './MenuDisplay'
-import Timer from './Timer'
-import Usage from './Usage'
+import Sidebar from './Sidebar'
 
 type MonitorScreenProps = {
 	presentation: ActiveThemePresentation
@@ -42,12 +38,7 @@ const MonitorScreen: FC<MonitorScreenProps> = ({
 			data-bridge-exit={bridgeExit ? 'true' : undefined}
 		>
 			<BackgroundImage />
-			{bgm}
-			<Clock />
-			<Usage />
-			<MenuDisplay menuItems={menuItems} />
-			<Timer />
-			<ColorBar />
+			<Sidebar menuItems={menuItems} bgm={bgm} />
 			{rooms}
 			<AmbientFrame />
 		</div>

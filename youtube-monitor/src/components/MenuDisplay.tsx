@@ -1,8 +1,8 @@
 import { useTranslation } from 'next-i18next/pages'
 import { type FC, memo, useMemo, useState } from 'react'
 import { useInterval } from '../lib/common'
-import { componentBackground, componentStyle } from '../styles/common.style'
 import * as styles from '../styles/Menu.styles'
+import * as sidebarStyles from '../styles/Sidebar.styles'
 import type { Menu } from '../types/api'
 import MenuBox, { type MenuBoxProps } from './MenuBox'
 
@@ -54,32 +54,22 @@ const MenuDisplay: FC<MenuDisplayProps> = ({ menuItems }) => {
 	}, PAGING_INTERVAL_SEC * 1000)
 
 	return (
-		<div css={[styles.shape, componentBackground]}>
-			<div css={[styles.menu, componentStyle]}>
-				<h4 css={styles.menuTitle}>{t('menu.title')}</h4>
-
-				<div
-					id={'menuBoxContainer'}
-					style={{
-						position: 'relative',
-						width: '100%',
-						height: '100%',
-						overflow: 'hidden',
-					}}
-				>
-					{menuBoxList.map((props, index) => (
-						<MenuBox
-							key={props.first.item.code}
-							first={props.first}
-							firstNumber={props.firstNumber}
-							second={props.second}
-							secondNumber={props.secondNumber}
-							display={index === pageIndex}
-						/>
-					))}
-				</div>
-
-				<div css={styles.notice}>{t('menu.notice')}</div>
+		<div css={styles.menu}>
+			<div css={sidebarStyles.heading}>
+				<div css={[sidebarStyles.title, styles.title]}>{t('menu.title')}</div>
+				<div css={[sidebarStyles.note, styles.notice]}>{t('menu.notice')}</div>
+			</div>
+			<div css={styles.pages}>
+				{menuBoxList.map((props, index) => (
+					<MenuBox
+						key={props.first.item.code}
+						first={props.first}
+						firstNumber={props.firstNumber}
+						second={props.second}
+						secondNumber={props.secondNumber}
+						display={index === pageIndex}
+					/>
+				))}
 			</div>
 		</div>
 	)

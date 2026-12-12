@@ -24,5 +24,5 @@ export const translate =
 const t = translate()
 
 export const mockTranslationModule = () => ({
-	useTranslation: () => ({ t }),
+	useTranslation: () => ({ t, i18n: { language: 'ja' } }),
 })

@@ -30,35 +30,15 @@ export const getRoomConfigName = (): RoomConfigName =>
 
 export const getBgmVolume = (): number => (isDebugEnabled() ? 0.1 : 0.3)
 
-export const sidebarCardVerticalInsetPx = 16
-export const sidebarCardHorizontalInsetPx = 40
-
 export const Constants = {
 	screenWidth: 1920,
 	screenHeight: 1080,
 	sideBarWidth: 400,
 	tickerWidth: 600,
 	messageBarHeight: 80,
-	clockHeight: 105,
-	usageHeight: 200,
-	colorBarHeight: 100,
-	menuHeight: 310,
-	timerHeight: 260,
 	chimeVolume: 0.7,
 	chimeSingleFilePath: '/chime/chime1.mp3',
 	chimeDoubleFilePath: '/chime/chime2.mp3',
 	pagingIntervalSeconds: 8,
-	timerProgressStudyColor: '#e03c00',
-	timerProgressBreakColor: '#008c36',
 	primaryTextColor: '#3a1e86',
-	secondaryTextColor: '#f1e8f2',
-	menuIconSize: 80,
 }
-
-export const sidebarBgmHeight =
-	Constants.screenHeight -
-	Constants.clockHeight -
-	Constants.usageHeight -
-	Constants.menuHeight -
-	Constants.timerHeight -
-	Constants.colorBarHeight
