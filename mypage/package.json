@@ -20,22 +20,22 @@
 		"node": ">=24.22.1 <25"
 	},
 	"dependencies": {
-		"@tanstack/react-router": "^1.169.2",
-		"firebase": "^12.13.0",
-		"react": "^19.2.6",
-		"react-dom": "^19.2.6"
+		"@tanstack/react-router": "^1.171.0",
+		"firebase": "^13.4.0",
+		"react": "^19.3.1",
+		"react-dom": "^19.3.1"
 	},
 	"devDependencies": {
-		"@biomejs/biome": "^2.4.15",
+		"@biomejs/biome": "^2.6.10",
 		"@tailwindcss/vite": "4",
-		"@types/node": "^24.12.3",
-		"@types/react": "^19.2.14",
-		"@types/react-dom": "^19.2.3",
-		"@vitejs/plugin-react": "^6.0.1",
+		"@types/node": "^24.19.4",
+		"@types/react": "^19.3.3",
+		"@types/react-dom": "^19.3.0",
+		"@vitejs/plugin-react": "^6.3.1",
 		"tailwindcss": "4",
-		"typescript": "~6.0.2",
-		"vite": "^8.3.5",
-		"vitest": "^4.1.12"
+		"typescript": "~7.0.2",
+		"vite": "^8.4.1",
+		"vitest": "^5.1.2"
 	},
 	"pnpm": {
 		"overrides": {

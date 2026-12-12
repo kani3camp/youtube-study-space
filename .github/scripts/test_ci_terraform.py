@@ -63,6 +63,7 @@ class TerraformWorkflowTest(unittest.TestCase):
             (['infra/gcp/policies/plan-metadata-read.json'], 'true', 'true'),
             (['infra/gcp/scripts/plan_read_access.py'], 'true', 'true'),
             (['.github/ci-validation/plan_policy.py'], 'true', 'true'),
+            (['.github/scripts/terraform_install.py'], 'true', 'true'),
             (['.github/workflows/gcp-terraform-authenticated.yml'], 'true', 'false'),
             (['.github/workflows/mypage-foundation-authenticated.yml'], 'false', 'true'),
             (['.github/scripts/terraform_plan_summary.py', 'docs/README.md'], 'true', 'false'),

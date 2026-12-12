@@ -162,41 +162,41 @@ describe('browser authentication runtime', () => {
 		expect(request).toHaveBeenCalledTimes(2)
 	})
 
-	it.each([
-		false,
-		true,
-	])('channel confirmation during root mount rejects only an actual identity change (%s)', async (changeIdentity) => {
-		browserFixture()
-		const { session, setUID } = sessionFixture()
-		let release: (response: Response) => void = () => {}
-		const runtime = new BrowserRuntime(
-			session,
-			{ privacy: 'p1', terms: 't1' },
-			async () =>
-				new Promise<Response>((resolve) => {
-					release = resolve
+	it.each([false, true])(
+		'channel confirmation during root mount rejects only an actual identity change (%s)',
+		async (changeIdentity) => {
+			browserFixture()
+			const { session, setUID } = sessionFixture()
+			let release: (response: Response) => void = () => {}
+			const runtime = new BrowserRuntime(
+				session,
+				{ privacy: 'p1', terms: 't1' },
+				async () =>
+					new Promise<Response>((resolve) => {
+						release = resolve
+					}),
+			)
+			// コールバックから全画面遷移した場合、Reactの子effectは、ルートeffectが
+			// 初期認証状態を購読する前にチャンネルメタデータを要求する。
+			const done = runtime.channel(new AbortController().signal)
+			await settle()
+			const dispose = runtime.mount()
+			if (changeIdentity) setUID('synthetic-new-identity')
+			release(
+				Response.json({
+					purpose: 'login',
+					displayName: 'Synthetic channel',
+					handle: null,
+					avatarUrl: null,
+					confirmationRef: 'a'.repeat(64),
 				}),
-		)
-		// コールバックから全画面遷移した場合、Reactの子effectは、ルートeffectが
-		// 初期認証状態を購読する前にチャンネルメタデータを要求する。
-		const done = runtime.channel(new AbortController().signal)
-		await settle()
-		const dispose = runtime.mount()
-		if (changeIdentity) setUID('synthetic-new-identity')
-		release(
-			Response.json({
-				purpose: 'login',
-				displayName: 'Synthetic channel',
-				handle: null,
-				avatarUrl: null,
-				confirmationRef: 'a'.repeat(64),
-			}),
-		)
-		if (changeIdentity)
-			await expect(done).rejects.toMatchObject({ code: 'AUTH_REQUIRED' })
-		else await expect(done).resolves.toMatchObject({ purpose: 'login' })
-		dispose()
-	})
+			)
+			if (changeIdentity)
+				await expect(done).rejects.toMatchObject({ code: 'AUTH_REQUIRED' })
+			else await expect(done).resolves.toMatchObject({ purpose: 'login' })
+			dispose()
+		},
+	)
 	it('calls a fetch dependency without assigning the runtime as its receiver', async () => {
 		const { session } = sessionFixture()
 		const request: typeof fetch = async function (this: unknown, path, init) {
@@ -218,44 +218,44 @@ describe('browser authentication runtime', () => {
 		)
 		runtime.memory.dispose()
 	})
-	it.each([
-		'login',
-		'support',
-	])('delayed %s channel metadata respects a restriction epoch while support proof remains available', async (purpose) => {
-		const { session } = sessionFixture()
-		let release: (response: Response) => void = () => {}
-		const runtime = new BrowserRuntime(
-			session,
-			{ privacy: 'p1', terms: 't1' },
-			vi.fn<typeof fetch>(
-				async () =>
-					new Promise<Response>((resolve) => {
-						release = resolve
-					}),
-			),
-		)
-		const done = runtime.channel(new AbortController().signal)
-		await settle()
-		runtime.memory.restrict('DATA_DELETION_IN_PROGRESS')
-		release(
-			Response.json({
-				purpose,
-				...(purpose === 'support' ? { supportPurpose: 'delete' } : {}),
-				displayName: 'synthetic-late-channel',
-				handle: null,
-				avatarUrl: null,
-				confirmationRef: 'a'.repeat(64),
-			}),
-		)
-		if (purpose === 'login')
-			await expect(done).rejects.toMatchObject({
-				status: 403,
-				code: 'DATA_DELETION_IN_PROGRESS',
-			})
-		else await expect(done).resolves.toMatchObject({ purpose: 'support' })
-		expect(runtime.memory.getSnapshot().data).toBeNull()
-		runtime.memory.dispose()
-	})
+	it.each(['login', 'support'])(
+		'delayed %s channel metadata respects a restriction epoch while support proof remains available',
+		async (purpose) => {
+			const { session } = sessionFixture()
+			let release: (response: Response) => void = () => {}
+			const runtime = new BrowserRuntime(
+				session,
+				{ privacy: 'p1', terms: 't1' },
+				vi.fn<typeof fetch>(
+					async () =>
+						new Promise<Response>((resolve) => {
+							release = resolve
+						}),
+				),
+			)
+			const done = runtime.channel(new AbortController().signal)
+			await settle()
+			runtime.memory.restrict('DATA_DELETION_IN_PROGRESS')
+			release(
+				Response.json({
+					purpose,
+					...(purpose === 'support' ? { supportPurpose: 'delete' } : {}),
+					displayName: 'synthetic-late-channel',
+					handle: null,
+					avatarUrl: null,
+					confirmationRef: 'a'.repeat(64),
+				}),
+			)
+			if (purpose === 'login')
+				await expect(done).rejects.toMatchObject({
+					status: 403,
+					code: 'DATA_DELETION_IN_PROGRESS',
+				})
+			else await expect(done).resolves.toMatchObject({ purpose: 'support' })
+			expect(runtime.memory.getSnapshot().data).toBeNull()
+			runtime.memory.dispose()
+		},
+	)
 	it('consent changes and cross-tab withdrawal neither reopen restriction nor store private data or send it to analytics', async () => {
 		browserFixture()
 		const { session, setUID } = sessionFixture()
@@ -317,48 +317,48 @@ describe('browser authentication runtime', () => {
 		stopAnalytics()
 		dispose()
 	})
-	it.each([
-		'SERVICE_ACCESS_RESTRICTED',
-		'DATA_DELETION_IN_PROGRESS',
-	])('keeps an old Firebase session restricted after %s without data reads, automatic retries or bfcache revival', async (code) => {
-		vi.useFakeTimers()
-		const { windowTarget, documentTarget } = browserFixture()
-		const { session, setUID } = sessionFixture()
-		setUID('synthetic-old-session')
-		const request = vi.fn<typeof fetch>(async () =>
-			Response.json({ error: { code } }, { status: 403 }),
-		)
-		const runtime = new BrowserRuntime(
-			session,
-			{ privacy: 'p1', terms: 't1' },
-			request,
-		)
-		const dispose = runtime.mount()
-		await vi.advanceTimersByTimeAsync(0)
-		expect(request.mock.calls.map(([path]) => path)).toEqual([
-			'/api/auth/session/complete',
-		])
-		expect(runtime.memory.getSnapshot()).toMatchObject({
-			phase: 'restricted',
-			data: null,
-			error: code,
-		})
-		windowTarget.dispatchEvent(new Event('pagehide'))
-		windowTarget.dispatchEvent(new Event('pageshow'))
-		documentTarget.visibilityState = 'hidden'
-		documentTarget.dispatchEvent(new Event('visibilitychange'))
-		documentTarget.visibilityState = 'visible'
-		documentTarget.dispatchEvent(new Event('visibilitychange'))
-		await runtime.memory.refresh(true)
-		await vi.advanceTimersByTimeAsync(600_000)
-		expect(request).toHaveBeenCalledTimes(1)
-		expect(session.signOut).not.toHaveBeenCalled()
-		expect(runtime.memory.getSnapshot().phase).toBe('restricted')
-		await runtime.memory.logout()
-		expect(session.signOut).toHaveBeenCalledTimes(1)
-		expect(runtime.memory.getSnapshot().phase).toBe('anonymous')
-		dispose()
-	})
+	it.each(['SERVICE_ACCESS_RESTRICTED', 'DATA_DELETION_IN_PROGRESS'])(
+		'keeps an old Firebase session restricted after %s without data reads, automatic retries or bfcache revival',
+		async (code) => {
+			vi.useFakeTimers()
+			const { windowTarget, documentTarget } = browserFixture()
+			const { session, setUID } = sessionFixture()
+			setUID('synthetic-old-session')
+			const request = vi.fn<typeof fetch>(async () =>
+				Response.json({ error: { code } }, { status: 403 }),
+			)
+			const runtime = new BrowserRuntime(
+				session,
+				{ privacy: 'p1', terms: 't1' },
+				request,
+			)
+			const dispose = runtime.mount()
+			await vi.advanceTimersByTimeAsync(0)
+			expect(request.mock.calls.map(([path]) => path)).toEqual([
+				'/api/auth/session/complete',
+			])
+			expect(runtime.memory.getSnapshot()).toMatchObject({
+				phase: 'restricted',
+				data: null,
+				error: code,
+			})
+			windowTarget.dispatchEvent(new Event('pagehide'))
+			windowTarget.dispatchEvent(new Event('pageshow'))
+			documentTarget.visibilityState = 'hidden'
+			documentTarget.dispatchEvent(new Event('visibilitychange'))
+			documentTarget.visibilityState = 'visible'
+			documentTarget.dispatchEvent(new Event('visibilitychange'))
+			await runtime.memory.refresh(true)
+			await vi.advanceTimersByTimeAsync(600_000)
+			expect(request).toHaveBeenCalledTimes(1)
+			expect(session.signOut).not.toHaveBeenCalled()
+			expect(runtime.memory.getSnapshot().phase).toBe('restricted')
+			await runtime.memory.logout()
+			expect(session.signOut).toHaveBeenCalledTimes(1)
+			expect(runtime.memory.getSnapshot().phase).toBe('anonymous')
+			dispose()
+		},
+	)
 	it('allows fresh normal login after a restriction and rechecks completion before restoring work', async () => {
 		browserFixture()
 		const { session, setUID } = sessionFixture()
@@ -480,56 +480,57 @@ describe('browser authentication runtime', () => {
 		expect(runtime.memory.getSnapshot().phase).toBe('anonymous')
 		expect(signOut).toHaveBeenCalledTimes(2)
 	})
-	it.each([
-		401, 204,
-	])('same-uid logout/relogin makes a delayed completion %i obsolete', async (status) => {
-		vi.stubGlobal('window', new EventTarget())
-		vi.stubGlobal(
-			'document',
-			Object.assign(new EventTarget(), { visibilityState: 'visible' }),
-		)
-		const { session, setUID } = sessionFixture()
-		let resolve: (value: Response) => void = () => {}
-		const pending = new Promise<Response>((yes) => {
-			resolve = yes
-		})
-		let completions = 0
-		const request = vi.fn<typeof fetch>(async (path) => {
-			if (path === '/api/auth/youtube/confirm')
-				return Response.json({
-					purpose: 'login',
-					customToken: 'synthetic-custom',
-				})
-			if (path === '/api/auth/session/complete')
-				return ++completions === 1
-					? pending
-					: new Response(null, { status: 204 })
-			return Response.json(fixture)
-		})
-		const runtime = new BrowserRuntime(
-			session,
-			{ privacy: 'p1', terms: 't1' },
-			request,
-		)
-		const dispose = runtime.mount()
-		const done = runtime.confirm('a'.repeat(64), new AbortController().signal)
-		await settle()
-		expect(completions).toBe(1)
-		setUID(null)
-		setUID('synthetic')
-		resolve(
-			status === 204
-				? new Response(null, { status: 204 })
-				: Response.json({ error: { code: 'AUTH_REQUIRED' } }, { status }),
-		)
-		await expect(done).rejects.toMatchObject({ code: 'AUTH_REQUIRED' })
-		await settle()
-		expect(session.signOut).not.toHaveBeenCalled()
-		expect(session.currentUID()).toBe('synthetic')
-		expect(completions).toBe(2)
-		expect(runtime.memory.getSnapshot().phase).toBe('authenticated')
-		dispose()
-	})
+	it.each([401, 204])(
+		'same-uid logout/relogin makes a delayed completion %i obsolete',
+		async (status) => {
+			vi.stubGlobal('window', new EventTarget())
+			vi.stubGlobal(
+				'document',
+				Object.assign(new EventTarget(), { visibilityState: 'visible' }),
+			)
+			const { session, setUID } = sessionFixture()
+			let resolve: (value: Response) => void = () => {}
+			const pending = new Promise<Response>((yes) => {
+				resolve = yes
+			})
+			let completions = 0
+			const request = vi.fn<typeof fetch>(async (path) => {
+				if (path === '/api/auth/youtube/confirm')
+					return Response.json({
+						purpose: 'login',
+						customToken: 'synthetic-custom',
+					})
+				if (path === '/api/auth/session/complete')
+					return ++completions === 1
+						? pending
+						: new Response(null, { status: 204 })
+				return Response.json(fixture)
+			})
+			const runtime = new BrowserRuntime(
+				session,
+				{ privacy: 'p1', terms: 't1' },
+				request,
+			)
+			const dispose = runtime.mount()
+			const done = runtime.confirm('a'.repeat(64), new AbortController().signal)
+			await settle()
+			expect(completions).toBe(1)
+			setUID(null)
+			setUID('synthetic')
+			resolve(
+				status === 204
+					? new Response(null, { status: 204 })
+					: Response.json({ error: { code: 'AUTH_REQUIRED' } }, { status }),
+			)
+			await expect(done).rejects.toMatchObject({ code: 'AUTH_REQUIRED' })
+			await settle()
+			expect(session.signOut).not.toHaveBeenCalled()
+			expect(session.currentUID()).toBe('synthetic')
+			expect(completions).toBe(2)
+			expect(runtime.memory.getSnapshot().phase).toBe('authenticated')
+			dispose()
+		},
+	)
 	it('pagehide requires a fresh session check even when the restored UID is unchanged', async () => {
 		const { windowTarget } = browserFixture()
 		const { session, setUID } = sessionFixture()

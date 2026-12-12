@@ -35,15 +35,15 @@ pnpm start
 
 以下の環境変数はすべて `NEXT_PUBLIC_` で始まり、ブラウザから見えるコードに組み込まれます。**サーバー専用の認証情報や秘密情報を設定しないでください。** 環境ごとの実際の値も、Issue・ログ・ドキュメントの例には記載しないでください。
 
-| 変数 | 用途 | ブラウザからの参照 |
-| --- | --- | --- |
-| `NEXT_PUBLIC_DEBUG` | モニターのデバッグ動作を有効にします。`true` または `false` を指定します。 | 可 |
-| `NEXT_PUBLIC_ROOM_CONFIG` | 部屋・レイアウトの設定を選択します。`PROD` または `DEV` を指定します。 | 可 |
-| `NEXT_PUBLIC_API_ENDPOINT` | `/set_desired_max_seats` など、モニターが呼び出すAPIのベースURLです。 | 可 |
-| `NEXT_PUBLIC_API_KEY` | fetcherがAPIリクエストに使用するクライアント側の設定です。ブラウザへ配布されるため、サーバーの秘密情報としては扱えません。 | 可 |
-| `NEXT_PUBLIC_FIREBASE_PROJECT_ID` | クライアントが使用するFirebase / FirestoreのプロジェクトIDです。 | 可 |
-| `NEXT_PUBLIC_FIREBASE_API_KEY` | クライアントSDKが使用するFirebaseのWeb APIキーです。ブラウザから見える設定値であり、サーバー用の認証情報ではありません。 | 可 |
-| `NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN` | 任意。FirebaseのAuthドメインです。現在のメール・パスワード認証では未設定でも利用できます。 | 可 |
+| 変数                               | 用途                                                                                                                       | ブラウザからの参照 |
+| ---------------------------------- | -------------------------------------------------------------------------------------------------------------------------- | ------------------ |
+| `NEXT_PUBLIC_DEBUG`                | モニターのデバッグ動作を有効にします。`true` または `false` を指定します。                                                 | 可                 |
+| `NEXT_PUBLIC_ROOM_CONFIG`          | 部屋・レイアウトの設定を選択します。`PROD` または `DEV` を指定します。                                                     | 可                 |
+| `NEXT_PUBLIC_API_ENDPOINT`         | `/set_desired_max_seats` など、モニターが呼び出すAPIのベースURLです。                                                      | 可                 |
+| `NEXT_PUBLIC_API_KEY`              | fetcherがAPIリクエストに使用するクライアント側の設定です。ブラウザへ配布されるため、サーバーの秘密情報としては扱えません。 | 可                 |
+| `NEXT_PUBLIC_FIREBASE_PROJECT_ID`  | クライアントが使用するFirebase / FirestoreのプロジェクトIDです。                                                           | 可                 |
+| `NEXT_PUBLIC_FIREBASE_API_KEY`     | クライアントSDKが使用するFirebaseのWeb APIキーです。ブラウザから見える設定値であり、サーバー用の認証情報ではありません。   | 可                 |
+| `NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN` | 任意。FirebaseのAuthドメインです。現在のメール・パスワード認証では未設定でも利用できます。                                 | 可                 |
 
 値の検証と利用箇所は、`src/lib/firebase-config.ts`、`src/lib/constants.ts`、`src/lib/api-config.ts`、`src/lib/fetcher.ts`、`src/lib/firestore.ts` にあります。
 

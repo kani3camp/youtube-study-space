@@ -34,8 +34,8 @@
 		"@foobar404/wave": "^2.0.5",
 		"firebase": "^12.19.0",
 		"music-metadata": "^11.16.1",
-		"next": "^16.3.7",
-		"next-i18next": "^16.3.1",
+		"next": "^16.5.0",
+		"next-i18next": "^16.5.2",
 		"react": "^18.3.1",
 		"react-circular-progressbar": "^2.2.0",
 		"react-dom": "^18.3.1",
@@ -43,24 +43,24 @@
 		"react-icons": "^5.7.0"
 	},
 	"devDependencies": {
-		"@biomejs/biome": "2.5.14",
-		"@chromatic-com/storybook": "^5.3.1",
+		"@biomejs/biome": "2.6.10",
+		"@chromatic-com/storybook": "^5.6.1",
 		"@storybook/addon-docs": "^10.6.1",
 		"@storybook/addon-onboarding": "^10.6.1",
 		"@storybook/addon-themes": "^10.6.1",
 		"@storybook/nextjs-vite": "^10.6.1",
 		"@testing-library/jest-dom": "^7.0.1",
 		"@testing-library/react": "^16.3.3",
-		"@testing-library/user-event": "^14.6.7",
-		"@types/node": "^24.19.0",
+		"@testing-library/user-event": "^14.6.14",
+		"@types/node": "^24.19.4",
 		"@types/react": "^18.3.28",
 		"@types/react-dom": "^18.3.7",
-		"i18next-http-backend": "^4.0.2",
+		"i18next-http-backend": "^4.1.2",
 		"jsdom": "^30.1.1",
-		"storybook": "^10.6.1",
+		"storybook": "^10.6.2",
 		"ts-node": "^10.9.2",
 		"typescript": "^5.9.3",
-		"vite": "^7.3.5",
-		"vitest": "^5.0.2"
+		"vite": "^8.4.1",
+		"vitest": "^5.1.2"
 	}
 }

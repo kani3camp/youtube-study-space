@@ -156,12 +156,12 @@ GitHub Actions のワークフローを「人間が実行したいユースケ�
 
 | 項目 | API | Maintenance Operator |
 | --- | --- | --- |
-| Dockerfile | `system/Dockerfile.mypage-api`（`./cmd/mypage-server` のみ） | `system/Dockerfile.mypage-maintenance-operator`（`./cmd/mypage-maintenance-operator` のみ） |
+| Dockerfile | `system/Dockerfile.mypage-api`（`./cmd/mypage-server` のみ） | `system/Dockerfile.mypage-maintenance-operator`（`./cmd/mypage-maintenance-operator` と `./cmd/mypage-metadata-cleanup` のみ。ENTRYPOINT は operator） |
 | Artifact Registry | `mypage/mypage-api@sha256:...` | `mypage/mypage-maintenance-operator@sha256:...`（同じ `mypage` リポジトリの別パッケージ。既存の repository 単位の push 権限で対応可） |
-| Deploy 対象 | Cloud Run Service `mypage-api` のみ | Cloud Run Job `mypage-maintenance-operator` のみ |
-| Deployer identity | `mypage-backend-deploy`（Job 権限・maintenance SA `actAs` を削除） | 新設 `mypage-operator-deploy`（Job `run.jobs.get/update` と maintenance runtime SA `actAs` のみ。SA/WIF/Environment は [`operator_identity.py`](../../infra/mypage-platform/scripts/operator_identity.py)、Job IAM は Terraform で作成） |
-| Release record | `mypage-backend-release-record`（schema 4、API digest のみ） | `mypage-operator-release-record`（schema 1、Operator digest のみ） |
-| Terraform | Service イメージは `ignore_changes` | Job イメージは `ignore_changes`（初回作成時だけ `runtime_settings.image_digest` の `mypage-api` イメージ） |
+| Deploy 対象 | Cloud Run Service `mypage-api` のみ | Operator イメージを使う Cloud Run Job（`mypage-maintenance-operator`・`mypage-metadata-cleanup`・`mypage-metadata-health`）のみ。3 つとも存在し設定が契約どおりであることを確かめてから、イメージが異なる Job だけを 1 つずつ更新する |
+| Deployer identity | `mypage-backend-deploy`（Job 権限・maintenance SA `actAs` を削除） | 新設 `mypage-operator-deploy`（3 つの Job それぞれの `run.jobs.get/update` と、各 Job の runtime SA（maintenance・メタデータ削除）への `actAs` のみ。DEV の SA/WIF/Environment は [`operator_identity.py`](../../infra/mypage-platform/scripts/operator_identity.py)、Job IAM と `actAs` は両環境とも Terraform で作成） |
+| Release record | `mypage-backend-release-record`（schema 4、API digest のみ） | `mypage-operator-release-record`（schema 2、Operator digest と Job ごとの旧イメージ・旧 generation・状態） |
+| Terraform | Service イメージは `ignore_changes` | 3 つの Job イメージは `ignore_changes`（初回作成時だけ `runtime_settings.image_digest` の `mypage-api` イメージ） |
 
 - 「API の更新で Job を変更しない」ことは、コード分岐だけでなく API deployer の IAM から Job 権限を外すことで強制しています。
 - `core/mypage` の `MaintenanceControl` や Firestore スキーマを変える PR では、後方・前方互換を保つか API・Operator 両方のデプロイが必要であることを PR 説明に明記してください（平常時に同一 digest へは同期しません）。

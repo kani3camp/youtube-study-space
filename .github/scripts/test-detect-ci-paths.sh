@@ -54,6 +54,9 @@ assert_exact_groups mypage docs/mypage/openapi.yaml
 assert_exact_groups "youtube_monitor mypage" biome.json
 assert_exact_groups "system firestore_integration" system/core/mypage/store.go
 assert_exact_groups "system firestore_integration" system/cmd/mypage-server/main.go
+assert_exact_groups "system firestore_integration" system/cmd/mypage-metadata-cleanup/main.go
+assert_exact_groups "system firestore_integration" system/scripts/check-mypage-operator-image.sh
+assert_exact_groups "system firestore_integration aws_cdk" system/Dockerfile.mypage-maintenance-operator
 assert_exact_groups "system firestore_integration mypage" system/core/mypage/policy.go
 assert_exact_groups "system firestore_integration" system/core/workspaceapp/app.go
 assert_exact_groups "system firestore_integration" system/core/repository/firestore_controller.go
@@ -74,6 +77,11 @@ assert_exact_groups gcp_terraform infra/gcp/README.md
 assert_exact_groups gcp_terraform infra/gcp/environments/dev/main.tf
 assert_exact_groups gcp_terraform infra/gcp/modules/monitor-auth/main.tf
 assert_exact_groups gcp_terraform infra/gcp/scripts/monitor_auth.py
+assert_exact_groups gcp_terraform infra/gcp/scripts/primary_email_adoption.py
+assert_exact_groups gcp_terraform infra/gcp/tests/test_primary_email_adoption.py
+assert_exact_groups gcp_terraform infra/gcp/tests/test_mypage_metadata_cleanup_alerts.py
+assert_exact_groups gcp_terraform infra/gcp/modules/mypage-metadata-cleanup-alerts/main.tf
+assert_exact_groups gcp_terraform infra/gcp/environments/prod/mypage-metadata-cleanup-alerts.tf
 assert_exact_groups gcp_terraform infra/gcp/environments/prod/main.tf
 assert_exact_groups "gcp_terraform mypage" infra/mypage-platform/environments/dev/main.tf
 assert_exact_groups "gcp_terraform mypage" infra/mypage-platform/environments/prod/terraform.tfvars.example

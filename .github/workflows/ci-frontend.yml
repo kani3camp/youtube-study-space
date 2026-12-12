@@ -182,7 +182,7 @@ jobs:
       - name: Reject vulnerable MyPage dependencies
         run: pnpm audit --audit-level=high
       - name: Setup Python
-        uses: actions/setup-python@v6
+        uses: actions/setup-python@v7
         with:
           python-version: '3.12'
       - name: Check incremental cost model contracts
