@@ -1,11 +1,9 @@
 import type { FC, ReactNode } from 'react'
 import { useBridgeExit } from '../hooks/use-bridge-exit'
 import type { ActiveThemePresentation } from '../hooks/use-time-theme'
-import { themedRoot } from '../styles/AmbientFrame.styles'
 import { monitorPaletteRoot } from '../styles/MonitorPalette.styles'
 import { monitorScreen } from '../styles/MonitorScreen.styles'
 import type { Menu } from '../types/api'
-import AmbientFrame from './AmbientFrame'
 import BackgroundImage from './BackgroundImage'
 import Sidebar from './Sidebar'
 
@@ -31,7 +29,7 @@ const MonitorScreen: FC<MonitorScreenProps> = ({
 	const bridgeExit = useBridgeExit(contrastBridge)
 	return (
 		<div
-			css={[themedRoot, monitorPaletteRoot, monitorScreen]}
+			css={[monitorPaletteRoot, monitorScreen]}
 			data-time-theme={timeTheme}
 			data-text-tone={textTone}
 			data-contrast-bridge={contrastBridge ? 'true' : undefined}
@@ -40,7 +38,6 @@ const MonitorScreen: FC<MonitorScreenProps> = ({
 			<BackgroundImage />
 			<Sidebar menuItems={menuItems} bgm={bgm} />
 			{rooms}
-			<AmbientFrame />
 		</div>
 	)
 }

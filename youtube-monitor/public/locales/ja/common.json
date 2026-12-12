@@ -1,8 +1,5 @@
 {
 	"usage.description": "チャットで参加",
-	"usage.seat.id": "座席 No.",
-	"usage.seat.work_name": "作業内容",
-	"usage.seat.user_display_name": "名前",
 	"usage.leave": "退室は {{command}}",
 	"usage.work": "作業名",
 	"colorBar.title": "累計作業時間の色",

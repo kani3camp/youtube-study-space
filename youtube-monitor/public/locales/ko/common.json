@@ -1,8 +1,5 @@
 {
 	"usage.description": "채팅으로 참여",
-	"usage.seat.id": "좌석 No.",
-	"usage.seat.work_name": "작업 내용",
-	"usage.seat.user_display_name": "이름",
 	"usage.leave": "퇴실은 {{command}}",
 	"usage.work": "작업명",
 	"colorBar.title": "누적 작업 시간 색",

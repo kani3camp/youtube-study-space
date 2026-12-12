@@ -1,8 +1,5 @@
 {
 	"usage.description": "透過聊天室參加",
-	"usage.seat.id": "座位編號",
-	"usage.seat.work_name": "工作內容",
-	"usage.seat.user_display_name": "名稱",
 	"usage.leave": "離開 {{command}}",
 	"usage.work": "工作內容",
 	"colorBar.title": "累計工作時間的顏色",
