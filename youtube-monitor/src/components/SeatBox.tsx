@@ -1,9 +1,16 @@
 /** @jsxImportSource @emotion/react */
 import { css } from '@emotion/react'
 import Image from 'next/image'
-import { type FC, type SyntheticEvent, useEffect, useState } from 'react'
-import { fontFamily, validateString } from '../lib/common'
+import {
+	type FC,
+	type SyntheticEvent,
+	useEffect,
+	useMemo,
+	useState,
+} from 'react'
+import { validateString } from '../lib/common'
 import { Constants } from '../lib/constants'
+import { fontFamily } from '../lib/fonts'
 import * as styles from '../styles/SeatBox.styles'
 import {
 	seatDisplayNameFontWeight,
@@ -36,11 +43,67 @@ export type SeatProps = {
 		widthPx: number
 		heightPx: number
 	}
-	roomShape: {
-		widthPx: number
-		heightPx: number
-	}
 	menuImageMap: Map<string, string>
+}
+
+/** 同一画像の読み込み失敗時に再試行する最大回数 */
+export const MAX_IMAGE_RELOAD_ATTEMPTS = 3
+
+/**
+ * 画像の読み込み失敗時に、キャッシュバスター付きで再試行するハンドラを作る。
+ * 画像ごとの再試行回数が上限に達したら、それ以上は再試行しない。
+ * 読み込みに成功した画像の回数は onLoad で戻し、長時間の稼働中に一時的な失敗が
+ * 積み重なっても再試行できるようにする。
+ */
+export function createImageReloader(
+	maxAttempts: number = MAX_IMAGE_RELOAD_ATTEMPTS,
+) {
+	const attempts = new Map<string, number>()
+	return {
+		onError: (
+			event: SyntheticEvent<HTMLImageElement, Event>,
+			imageSrc: string,
+		): void => {
+			const attempted = attempts.get(imageSrc) ?? 0
+			if (attempted >= maxAttempts) {
+				console.error(`giving up loading image: ${imageSrc}`)
+				return
+			}
+			attempts.set(imageSrc, attempted + 1)
+			console.error(`retrying to load image... ${imageSrc}`)
+			// next/image が付ける srcset が残っていると、ブラウザは src を候補にしない。
+			event.currentTarget.removeAttribute('srcset')
+			event.currentTarget.src = `${imageSrc}?${Date.now().toString()}`
+		},
+		onLoad: (imageSrc: string): void => {
+			attempts.delete(imageSrc)
+		},
+	}
+}
+
+type ProfileImageProps = {
+	src: string
+	size: number
+}
+
+/**
+ * プロフィール画像。再試行回数はこのコンポーネントが持つため、
+ * 呼び出し側は利用者と src を key に渡し、利用者の交代や退室で回数を破棄する。
+ */
+const ProfileImage: FC<ProfileImageProps> = ({ src, size }) => {
+	const reloadImage = useMemo(() => createImageReloader(), [])
+	return (
+		<Image
+			alt="profile image"
+			css={styles.profileImage}
+			src={src}
+			width={size}
+			height={size}
+			onError={(event) => reloadImage.onError(event, src)}
+			onLoad={() => reloadImage.onLoad(src)}
+			priority={true}
+		/>
+	)
 }
 
 let measureTextContext: CanvasRenderingContext2D | null | undefined
@@ -222,14 +285,6 @@ const SeatBox: FC<SeatProps> = (props) => {
 		? Constants.memberSmallIconSize
 		: Constants.memberBigIconSize
 
-	const reloadImage = (
-		event: SyntheticEvent<HTMLImageElement, Event>,
-		imageSrc: string,
-	) => {
-		console.error(`retrying to load image... ${imageSrc}`)
-		event.currentTarget.src = `${imageSrc}?${Date.now().toString()}`
-	}
-
 	const remainingLabel =
 		props.hoursRemaining > 0
 			? `あと${props.hoursRemaining}h ${props.minutesRemaining % 60}m`
@@ -401,14 +456,10 @@ const SeatBox: FC<SeatProps> = (props) => {
 									{/* identity */}
 									<div css={styles.memberIdentityRow}>
 										{hasProfileImage && (
-											<Image
-												alt="profile image"
-												css={styles.profileImage}
+											<ProfileImage
+												key={`${processingSeat.user_id}|${profileImageUrl}`}
 												src={profileImageUrl}
-												width={profileImageSize}
-												height={profileImageSize}
-												onError={(event) => reloadImage(event, profileImageUrl)}
-												priority={true}
+												size={profileImageSize}
 											/>
 										)}
 										<div

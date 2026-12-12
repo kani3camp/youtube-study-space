@@ -1,0 +1,40 @@
+import { getAllRooms, resolveRoomConfig, roomConfigs } from './rooms-config'
+
+describe('roomConfigs', () => {
+	// 席数の拡張は臨時ルームを順に足して行うため、どの構成にも席のある臨時ルームが要る。
+	test.each(Object.entries(roomConfigs))(
+		'%s: every room has seats and temporary rooms exist for both seat types',
+		(_name, config) => {
+			const rooms = resolveRoomConfig(config)
+			expect(rooms.generalTemporaryRooms).not.toHaveLength(0)
+			expect(rooms.memberTemporaryRooms).not.toHaveLength(0)
+			for (const room of Object.values(rooms).flat()) {
+				expect(room.seats.length).toBeGreaterThan(0)
+			}
+		},
+	)
+})
+
+describe('getAllRooms', () => {
+	afterEach(() => vi.unstubAllEnvs())
+
+	test('follows NEXT_PUBLIC_ROOM_CONFIG on every call and caches per config name', () => {
+		vi.stubEnv('NEXT_PUBLIC_ROOM_CONFIG', 'DEV')
+		const dev = getAllRooms()
+		expect(dev).toEqual(resolveRoomConfig(roomConfigs.DEV))
+		expect(getAllRooms()).toBe(dev)
+
+		vi.stubEnv('NEXT_PUBLIC_ROOM_CONFIG', 'PROD')
+		const prod = getAllRooms()
+		expect(prod).toEqual(resolveRoomConfig(roomConfigs.PROD))
+		expect(prod).not.toBe(dev)
+
+		vi.stubEnv('NEXT_PUBLIC_ROOM_CONFIG', 'DEV')
+		expect(getAllRooms()).toBe(dev)
+	})
+
+	test('throws for an invalid config name', () => {
+		vi.stubEnv('NEXT_PUBLIC_ROOM_CONFIG', 'INVALID')
+		expect(() => getAllRooms()).toThrow('invalid NEXT_PUBLIC_ROOM_CONFIG')
+	})
+})
