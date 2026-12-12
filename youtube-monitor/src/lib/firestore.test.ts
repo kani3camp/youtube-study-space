@@ -4,7 +4,7 @@ import type {
 	Timestamp,
 } from 'firebase/firestore'
 import type { Seat } from '../types/api'
-import { firestoreSeatConverter } from './firestore'
+import { firestoreMenuConverter, firestoreSeatConverter } from './firestore'
 
 const timestamp = {} as Timestamp
 
@@ -195,4 +195,13 @@ test.each([
 			{} as SnapshotOptions,
 		),
 	).toMatchObject({ user_display_name: expected, work_name: expected })
+})
+
+test('a menu item without a name is read with an empty name', () => {
+	expect(
+		firestoreMenuConverter.fromFirestore(
+			snapshotWith({ code: 'coffee' }),
+			{} as SnapshotOptions,
+		),
+	).toEqual({ code: 'coffee', name: '', image: '' })
 })

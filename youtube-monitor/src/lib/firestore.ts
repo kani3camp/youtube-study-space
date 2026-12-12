@@ -157,7 +157,7 @@ export const firestoreMenuConverter: FirestoreDataConverter<Menu> = {
 		const data = snapshot.data(options)
 		return {
 			code: data.code,
-			name: data.name,
+			name: data.name ?? '',
 			image: data.image ?? '',
 		}
 	},
