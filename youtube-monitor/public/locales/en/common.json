@@ -1,8 +1,5 @@
 {
 	"usage.description": "Join via Chat",
-	"usage.seat.id": "Seat No.",
-	"usage.seat.work_name": "Work Name",
-	"usage.seat.user_display_name": "Name",
 	"usage.leave": "{{command}} to leave",
 	"usage.work": "your task",
 	"colorBar.title": "Total work time colors",
