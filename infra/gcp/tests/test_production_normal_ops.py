@@ -197,6 +197,33 @@ class ProductionNormalOps(unittest.TestCase):
         with patch.object(ops.common, 'google', return_value={'name': 'fixture-bucket', 'projectNumber': '67890'}), self.assertRaises(ValueError):
             ops.verify_storage_ownership(env, plan)
 
+    def test_logging_metric_bucket_name_is_not_a_storage_bucket(self):
+        env = context() | {'NORMAL_PROJECT_NUMBER': '12345'}
+        logging_bucket = 'projects/' + PROD + '/locations/global/buckets/fixture-logs'
+        def metric(name, **extra):
+            values = {'project': PROD, 'bucket_name': name} | extra
+            return {'resource_changes': [{'type': 'google_logging_metric', 'change': {
+                'actions': ['no-op'], 'before': values, 'after': values}}]}
+        with patch.object(ops.common, 'google', side_effect=AssertionError('not a Storage bucket')):
+            for name in ('', logging_bucket):
+                ops.verify_storage_ownership(env, metric(name))
+        # Only that one field is exempt: GCS references stay checked everywhere.
+        foreign = {'name': 'fixture-bucket', 'projectNumber': '67890'}
+        with patch.object(ops.common, 'google', return_value=foreign), self.assertRaises(ValueError):
+            ops.verify_storage_ownership(env, metric('', filter='gs://fixture-bucket/x'))
+        for kind, key in (('google_cloudfunctions_function', 'source_archive_bucket'), ('google_storage_bucket_iam_member', 'bucket'),
+                          ('google_pubsub_topic', 'bucket_name')):
+            plan = {'resource_changes': [{'type': kind, 'change': {
+                'actions': ['no-op'], 'before': {key: ''}, 'after': {key: ''}}}]}
+            with self.subTest(kind=kind), self.assertRaises(ValueError):
+                ops.verify_storage_ownership(env, plan)
+
+    def test_logging_metric_bucket_must_belong_to_production(self):
+        ops.production_references({'bucket_name': 'projects/' + PROD + '/locations/global/buckets/x'}, PROD, '12345')
+        for project in (DEV, 'other-project'):
+            with self.subTest(project=project), self.assertRaises(ValueError):
+                ops.production_references({'bucket_name': 'projects/' + project + '/locations/global/buckets/x'}, PROD, '12345')
+
     def test_initial_noop_marker_cannot_come_from_mutation_partial_root_or_apply(self):
         item = native_plan()['resource_changes'][0]
         item['change']['actions'] = ['no-op']
