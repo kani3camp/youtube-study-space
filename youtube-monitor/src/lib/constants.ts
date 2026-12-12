@@ -44,9 +44,6 @@ export const Constants = {
 	colorBarHeight: 100,
 	menuHeight: 310,
 	timerHeight: 260,
-	seatBackgroundColor: '#F4EFE7',
-	vacantSeatBackgroundColor: '#ded5c6ff',
-	breakBadgeZIndex: 10,
 	chimeVolume: 0.7,
 	chimeSingleFilePath: '/chime/chime1.mp3',
 	chimeDoubleFilePath: '/chime/chime2.mp3',
@@ -55,8 +52,6 @@ export const Constants = {
 	timerProgressBreakColor: '#008c36',
 	primaryTextColor: '#3a1e86',
 	secondaryTextColor: '#f1e8f2',
-	memberBigIconSize: 44,
-	memberSmallIconSize: 26,
 	menuIconSize: 80,
 }
 

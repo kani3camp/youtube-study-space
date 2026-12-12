@@ -44,9 +44,6 @@ const SeatsPage: FC<LayoutPageProps> = (props) => {
 
 	const scale = roomShape.widthPx / propsMemo.roomLayout.room_shape.width
 
-	const seatFontSizePx =
-		roomShape.widthPx * propsMemo.roomLayout.font_size_ratio
-
 	const seatShape = useMemo(
 		() => ({
 			widthPx: propsMemo.roomLayout.seat_shape.width * scale,
@@ -145,7 +142,6 @@ const SeatsPage: FC<LayoutPageProps> = (props) => {
 						processingSeat={processingSeat}
 						seatPosition={seatPositions[index]}
 						seatShape={seatShape}
-						seatFontSizePx={seatFontSizePx}
 						minutesElapsed={minutesElapsed}
 						hoursElapsed={hoursElapsed}
 						minutesRemaining={minutesRemaining}
@@ -162,7 +158,6 @@ const SeatsPage: FC<LayoutPageProps> = (props) => {
 			propsMemo.memberOnly,
 			seatShape,
 			usedSeatIds,
-			seatFontSizePx,
 			seatWithSeatId,
 			propsMemo.menuImageMap,
 		],
@@ -209,6 +204,7 @@ const SeatsPage: FC<LayoutPageProps> = (props) => {
 					priority={true}
 				/>
 			)}
+			<div css={styles.roomShade} />
 
 			{seatList}
 

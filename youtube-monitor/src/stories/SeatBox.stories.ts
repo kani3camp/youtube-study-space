@@ -4,6 +4,7 @@ import React from 'react'
 
 import SeatBox, { type SeatProps } from '../components/SeatBox'
 import { SeatState } from '../components/SeatsPage'
+import { MonitorPaletteFrame } from '../dev/monitor-palette-frame'
 import type { Seat, SeatAppearance } from '../types/api'
 
 const defaultMenuImageMap = new Map<string, string>([
@@ -13,10 +14,14 @@ const defaultMenuImageMap = new Map<string, string>([
 type SeatStoryProps = Omit<SeatProps, 'menuImageMap'>
 
 const SeatBoxStory = (props: SeatStoryProps) =>
-	React.createElement(SeatBox, {
-		...props,
-		menuImageMap: defaultMenuImageMap,
-	})
+	React.createElement(
+		MonitorPaletteFrame,
+		null,
+		React.createElement(SeatBox, {
+			...props,
+			menuImageMap: defaultMenuImageMap,
+		}),
+	)
 
 const meta = {
 	title: 'SeatBox',
@@ -36,8 +41,6 @@ const meta = {
 export default meta
 type Story = StoryObj<typeof meta>
 
-const GENERAL_SEAT_FONT_SIZE = 22.8
-const MEMBER_SEAT_FONT_SIZE = 25.84
 const seatPosition = {
 	x: 3,
 	y: 3,
@@ -56,7 +59,7 @@ const createV2Appearance = (
 	overrides: Partial<SeatAppearance> = {},
 ): SeatAppearance => ({
 	schema_version: 2,
-	top_bar_color: '#5BD27D',
+	top_bar_color: '#9DFF7F',
 	rank: 5,
 	rank_visible: false,
 	num_stars: 0,
@@ -99,7 +102,6 @@ const createBaseArgs = (
 	minutesRemaining: 10,
 	hoursElapsed: 1,
 	minutesElapsed: 3,
-	seatFontSizePx: GENERAL_SEAT_FONT_SIZE,
 	processingSeat: createSeat(),
 	seatPosition,
 	seatShape: generalSeatShape,
@@ -197,7 +199,7 @@ export const V2GeneralRankVisibleFavoriteColor: Story = {
 		isUsed: true,
 		processingSeat: createSeat({
 			appearance: createV2Appearance({
-				top_bar_color: '#243B6B',
+				top_bar_color: '#FF7FFF',
 				rank: 10,
 				rank_visible: true,
 				num_stars: 2,
@@ -230,7 +232,6 @@ export const VacantMember: Story = {
 	name: 'メンバー席 空席',
 	args: createBaseArgs({
 		memberOnly: true,
-		seatFontSizePx: MEMBER_SEAT_FONT_SIZE,
 		seatShape: memberSeatShape,
 	}),
 }
@@ -240,7 +241,6 @@ export const InUseNoWorkNameMember: Story = {
 	args: createBaseArgs({
 		isUsed: true,
 		memberOnly: true,
-		seatFontSizePx: MEMBER_SEAT_FONT_SIZE,
 		seatShape: memberSeatShape,
 		processingSeat: createSeat({
 			work_name: '',
@@ -253,7 +253,6 @@ export const InUseMember: Story = {
 	args: createBaseArgs({
 		isUsed: true,
 		memberOnly: true,
-		seatFontSizePx: MEMBER_SEAT_FONT_SIZE,
 		seatShape: memberSeatShape,
 		processingSeat: createSeat({}),
 	}),
@@ -264,7 +263,6 @@ export const InUseMemberWithTwoLinesWorkName: Story = {
 	args: createBaseArgs({
 		isUsed: true,
 		memberOnly: true,
-		seatFontSizePx: MEMBER_SEAT_FONT_SIZE,
 		seatShape: memberSeatShape,
 		processingSeat: createSeat({
 			work_name: '作業内容は2行まで表示',
@@ -277,7 +275,6 @@ export const InUseMemberWithMenu: Story = {
 	args: createBaseArgs({
 		isUsed: true,
 		memberOnly: true,
-		seatFontSizePx: MEMBER_SEAT_FONT_SIZE,
 		seatShape: memberSeatShape,
 		processingSeat: createSeat({
 			menu_code: 'coffee',
@@ -291,7 +288,6 @@ export const InUseMemberInBreak: Story = {
 	args: createBaseArgs({
 		isUsed: true,
 		memberOnly: true,
-		seatFontSizePx: MEMBER_SEAT_FONT_SIZE,
 		seatShape: memberSeatShape,
 		processingSeat: createSeat({
 			work_name: '実装タスク',
@@ -305,13 +301,12 @@ export const V2MemberRankBadge: Story = {
 	args: createBaseArgs({
 		isUsed: true,
 		memberOnly: true,
-		seatFontSizePx: MEMBER_SEAT_FONT_SIZE,
 		seatShape: memberSeatShape,
 		processingSeat: createSeat({
 			appearance: createV2Appearance({
 				rank: 10,
 				rank_visible: true,
-				top_bar_color: '#243B6B',
+				top_bar_color: '#FF7FFF',
 			}),
 		}),
 	}),
@@ -325,7 +320,7 @@ const previewFrameStyle = (seatShape: SeatProps['seatShape']) => ({
 
 const rankGalleryArgs = Array.from({ length: 10 }, (_, index) => {
 	const rank = index + 1
-	const topBarColor = index % 2 === 0 ? '#F4C96B' : '#243B6B'
+	const topBarColor = index % 2 === 0 ? '#FFC880' : '#947FFF'
 	return createBaseArgs({
 		globalSeatId: rank,
 		isUsed: true,
@@ -343,7 +338,7 @@ const rankGalleryArgs = Array.from({ length: 10 }, (_, index) => {
 })
 
 export const V2RankPalette: Story = {
-	name: 'V2 R1〜R10・明暗の上部バー',
+	name: 'V2 R1〜R10',
 	args: createBaseArgs(),
 	render: () =>
 		React.createElement(

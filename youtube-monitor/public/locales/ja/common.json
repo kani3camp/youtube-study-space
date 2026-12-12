@@ -9,6 +9,8 @@
 	"colorBar.title": "累計作業時間",
 	"menu.title": "メニュー",
 	"menu.notice": "※これは架空の注文機能であり、料金の請求は発生しません。",
+	"seat.break": "休憩中",
+	"seat.remaining": "あと{{time}}",
 	"break": "休憩",
 	"study": "作業",
 	"section": "セクション{{value}}",

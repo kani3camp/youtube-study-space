@@ -8,6 +8,10 @@ import SeatBox, {
 	type SeatProps,
 } from './SeatBox'
 
+vi.mock('next-i18next/pages', async () =>
+	(await import('../dev/test-translation')).mockTranslationModule(),
+)
+
 vi.mock('next/image', () => ({
 	__esModule: true,
 	default: ({ alt, src, onError, onLoad }: ComponentPropsWithoutRef<'img'>) => (
@@ -121,7 +125,7 @@ describe('SeatBox profile image', () => {
 		minutesRemaining: 10,
 		hoursElapsed: 0,
 		minutesElapsed: 3,
-		seatFontSizePx: 30,
+
 		processingSeat: seat,
 		seatPosition: { x: 0, y: 0, rotate: 0 },
 		seatShape: { widthPx: 230, heightPx: 150 },
