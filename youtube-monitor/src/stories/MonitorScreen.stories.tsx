@@ -55,6 +55,8 @@ const MonitorStory: FC<MonitorStoryProps> = ({
 	)
 	return (
 		<MonitorScreen
+			// 時間帯を選び直したら、30秒の変化を待たずに変わり終えた画面を見せる。
+			key={`${timeTheme}-${textTone}`}
 			presentation={{ timeTheme, textTone, contrastBridge: false }}
 			menuItems={longText ? longNameMenuItems : fixtureMenuItems}
 			bgm={null}

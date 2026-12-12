@@ -8,10 +8,9 @@ export const roomGallerySeatStates = [
 ] as const
 export type RoomGallerySeatState = (typeof roomGallerySeatStates)[number]
 
-const fixtureNow = Timestamp.fromMillis(Date.now())
-const fixtureUntil = Timestamp.fromMillis(Date.now() + 45 * 60 * 1000)
-
 const createSeat = (seatId: number, variant: number): Seat => {
+	const now = Timestamp.fromMillis(Date.now())
+	const until = Timestamp.fromMillis(Date.now() + 45 * 60 * 1000)
 	const isBreak = variant === 3
 	const isLong = variant === 2
 	return {
@@ -25,8 +24,8 @@ const createSeat = (seatId: number, variant: number): Seat => {
 			: isBreak
 				? '集中作業に戻る'
 				: `作業サンプル ${seatId}`,
-		entered_at: fixtureNow,
-		until: fixtureUntil,
+		entered_at: now,
+		until,
 		appearance: {
 			schema_version: 2,
 			top_bar_color: variant % 2 === 0 ? '#5BD27D' : '#FF9B71',
@@ -36,8 +35,8 @@ const createSeat = (seatId: number, variant: number): Seat => {
 		},
 		menu_code: variant === 4 ? 'coffee' : '',
 		state: isBreak ? ('break' as Seat['state']) : ('work' as Seat['state']),
-		current_state_started_at: fixtureNow,
-		current_state_until: fixtureUntil,
+		current_state_started_at: now,
+		current_state_until: until,
 		cumulative_work_sec: 60 * 60,
 		daily_cumulative_work_sec: 60 * 60,
 		user_profile_image_url: variant === 4 ? '/images/sample_profile.svg' : '',
