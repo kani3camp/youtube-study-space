@@ -262,6 +262,11 @@ def verify_storage_ownership(env, plan):
             if before.get('name'):
                 existing.add(before['name'])
         for values in (change.get('before'), change.get('after')):
+            if item.get('type') == 'google_logging_metric' and isinstance(values, dict):
+                # This bucket_name is a Cloud Logging bucket resource name, or ""
+                # when the metric is project-scoped; it never names a GCS bucket.
+                # validate() checks the project of every resource name.
+                values = {key: child for key, child in values.items() if key != 'bucket_name'}
             collect(values)
             if item.get('type') == 'google_storage_bucket' and isinstance(values, dict) and values.get('name'):
                 references.add(values['name'])
