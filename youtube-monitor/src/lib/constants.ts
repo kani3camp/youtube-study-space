@@ -34,11 +34,9 @@ export const Constants = {
 	screenWidth: 1920,
 	screenHeight: 1080,
 	sideBarWidth: 400,
-	tickerWidth: 600,
 	messageBarHeight: 80,
 	chimeVolume: 0.7,
 	chimeSingleFilePath: '/chime/chime1.mp3',
 	chimeDoubleFilePath: '/chime/chime2.mp3',
 	pagingIntervalSeconds: 8,
-	primaryTextColor: '#3a1e86',
 }
