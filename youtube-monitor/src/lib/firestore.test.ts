@@ -197,11 +197,15 @@ test.each([
 	).toMatchObject({ user_display_name: expected, work_name: expected })
 })
 
-test('a menu item without a name is read with an empty name', () => {
+test.each([
+	[undefined, ''],
+	[null, ''],
+	[100, '100'],
+])('a menu name of %s is read as text', (name, expected) => {
 	expect(
 		firestoreMenuConverter.fromFirestore(
-			snapshotWith({ code: 'coffee' }),
+			snapshotWith({ code: 'coffee', name }),
 			{} as SnapshotOptions,
 		),
-	).toEqual({ code: 'coffee', name: '', image: '' })
+	).toEqual({ code: 'coffee', name: expected, image: '' })
 })
