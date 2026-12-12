@@ -1,9 +1,8 @@
 import { type FC, useMemo } from 'react'
 import { mainContent } from '../styles/MainContent.styles'
 import type { Seat, WorkNameTrend } from '../types/api'
-import Message from './Message'
+import BottomBar from './BottomBar'
 import SeatsPage, { type LayoutPageProps } from './SeatsPage'
-import TickerBoard from './TickerBoard'
 
 type RoomPagesProps = {
 	pages: LayoutPageProps[]
@@ -38,32 +37,20 @@ const RoomPages: FC<RoomPagesProps> = ({
 		[pages, menuImageMap],
 	)
 
-	const message = useMemo(
-		() => (
-			<Message
-				currentPageIndex={currentPageIndex}
-				currentPagesLength={pages.length}
-				currentPageIsMember={
-					currentPageIndex < pages.length
-						? pages[currentPageIndex].memberOnly
-						: false
-				}
-				seats={seats}
-			/>
-		),
-		[currentPageIndex, seats, pages],
-	)
-
-	const ticker = useMemo(
-		() => <TickerBoard workNameTrend={workNameTrend} />,
-		[workNameTrend],
+	const memberOnlyPages = useMemo(
+		() => pages.map(({ memberOnly }) => memberOnly),
+		[pages],
 	)
 
 	return (
 		<div css={mainContent}>
 			{layoutPages}
-			{message}
-			{ticker}
+			<BottomBar
+				numPeople={seats.length}
+				memberOnlyPages={memberOnlyPages}
+				currentPageIndex={currentPageIndex}
+				workNameTrend={workNameTrend}
+			/>
 		</div>
 	)
 }

@@ -26,11 +26,10 @@
 	"part_type.mid_night1": "심야 파트Ⅰ",
 	"part_type.mid_night2": "심야 파트Ⅱ",
 	"part_type.early_morning": "새벽 파트",
-	"message.room": "페이지 {{index}} / {{length}}",
-	"member": "members only",
-	"message.num_studying_people": "{{value}}명이 작업 중",
-	"work_name_trend.updating": "작업 이름 트렌드 업데이트 중...",
-	"work_name_trend.trend_rank": "작업 이름 트렌드 #{{rank}}",
-	"work_name_trend.count": "{{value}}명",
-	"work_name_trend.ranked_at": "{{date}} {{time}} 업데이트"
+	"message.room": "룸 {{index}}",
+	"member": "멤버 전용",
+	"message.num_studying_people": "{{value}}명 작업 중",
+	"work_name_trend.title": "작업 트렌드",
+	"work_name_trend.updating": "집계 중이에요",
+	"work_name_trend.count": "{{value}}명"
 }

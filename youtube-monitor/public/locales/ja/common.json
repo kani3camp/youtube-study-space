@@ -26,11 +26,10 @@
 	"part_type.mid_night1": "深夜Ⅰ",
 	"part_type.mid_night2": "深夜Ⅱ",
 	"part_type.early_morning": "早朝",
-	"message.room": "ページ{{index}} / {{length}}",
+	"message.room": "ルーム{{index}}",
 	"member": "メンバー限定",
 	"message.num_studying_people": "{{value}}人が作業中",
-	"work_name_trend.updating": "作業トレンド解析中...",
-	"work_name_trend.trend_rank": "作業トレンド #{{rank}}",
-	"work_name_trend.count": "{{value}}人",
-	"work_name_trend.ranked_at": "{{date}} {{time}} 更新"
+	"work_name_trend.title": "作業トレンド",
+	"work_name_trend.updating": "集計中です",
+	"work_name_trend.count": "{{value}}人"
 }
