@@ -1,60 +1,50 @@
 import { css } from '@emotion/react'
-import {
-	Constants,
-	sidebarCardHorizontalInsetPx,
-	sidebarCardVerticalInsetPx,
-} from '../lib/constants'
-
-export const shape = css`
-	height: ${Constants.usageHeight}px;
-	width: ${Constants.sideBarWidth}px;
-	position: absolute;
-	top: ${Constants.clockHeight}px;
-	right: 0;
-`
+import { monitorColor } from './MonitorPalette.styles'
 
 export const usage = css`
-	font-size: 1rem;
-	text-align: center;
-	color: var(--ambient-text-primary);
-	box-sizing: border-box;
-	height: calc(100% - ${sidebarCardVerticalInsetPx}px);
-	width: calc(100% - ${sidebarCardHorizontalInsetPx}px);
-	padding: 0.4rem;
-	border-radius: 0.6rem;
-	background-color: var(--ambient-panel-bg);
-	border: 1px solid var(--ambient-border);
-	backdrop-filter: blur(0.5rem);
 	display: flex;
 	flex-direction: column;
+	gap: 12px;
+`
+
+export const title = css`
+	font-size: 27px;
+`
+
+export const leave = css`
+	font-size: 20px;
+`
+
+/** チャットの入力欄に見立てた枠 */
+export const chatBox = css`
+	height: 68px;
+	box-sizing: border-box;
+	padding: 0 10px 0 18px;
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	border: 3px solid ${monitorColor('command')};
+	border-radius: 999px;
+	background-color: ${monitorColor('surface')};
+`
+
+export const enter = css`
+	display: flex;
+	align-items: center;
+	gap: 13px;
+	font-size: 32px;
+	font-weight: 800;
+	line-height: 1;
+	white-space: nowrap;
+`
+
+export const sendButton = css`
+	width: 46px;
+	height: 46px;
+	display: flex;
+	align-items: center;
 	justify-content: center;
-	gap: 0.15rem;
-`
-
-export const description = css`
-	margin: 0.2rem;
-	font-weight: bold;
-`
-
-export const command = css`
-	margin: 0rem;
-`
-
-export const commandCode = css`
-	font-weight: 700;
-	font-size: 0.8rem;
-	letter-spacing: 0.01em;
-	font-variant-ligatures: none;
-	display: inline-block;
-	background-color: var(--ambient-command-bg);
-	transition: background-color
-		var(--ambient-background-transition-duration, 30s) linear;
-	border-radius: 0.22rem;
-	padding: 0.12rem 0.5rem;
-	margin: 0rem 0.18rem;
-	line-height: 1.35;
-`
-
-export const commandDesc = css`
-	font-size: 0.8rem;
+	border-radius: 999px;
+	background-color: ${monitorColor('command')};
+	color: ${monitorColor('commandInk')};
 `

@@ -1,23 +1,21 @@
 /** @jsxImportSource @emotion/react */
 import { useTranslation } from 'next-i18next/pages'
 import { memo, useCallback, useEffect, useMemo, useState } from 'react'
-import {
-	buildStyles,
-	CircularProgressbarWithChildren,
-} from 'react-circular-progressbar'
-import { AiFillFire } from 'react-icons/ai'
-import { MdFreeBreakfast } from 'react-icons/md'
 import { useInterval } from '../lib/common'
-import { Constants } from '../lib/constants'
 import {
 	computeRemaining,
 	FALLBACK_REMAINING,
 	formatRemainingTime,
 } from '../lib/timer'
-import { componentBackground, componentStyle } from '../styles/common.style'
+import { monitorColor } from '../styles/MonitorPalette.styles'
 import * as styles from '../styles/Timer.styles'
+import { LeafIcon, PencilIcon } from './MonitorIcons'
+import SkyBackdrop from './SkyBackdrop'
 
 const UPDATE_INTERVAL_MS = 100
+
+/** 真上から左回りに1周する輪。残り時間の分だけ塗る。 */
+const RING_PATH = 'M 150,32 a 118,118 0 0 0 0,236 a 118,118 0 0 0 0,-236'
 
 const Timer = memo(function Timer() {
 	const { t } = useTranslation()
@@ -39,66 +37,45 @@ const Timer = memo(function Timer() {
 
 	const { minutes, seconds } = formatRemainingTime(remainingSec)
 	const isReady = now !== null
+	const stateColor = monitorColor(isStudy ? 'work' : 'break')
 
 	return (
-		<div css={[styles.shape, componentBackground]}>
-			<div css={[styles.timer, componentStyle]}>
-				<div css={styles.progressBarContainer}>
-					<CircularProgressbarWithChildren
-						value={isReady ? percentage : 0}
-						strokeWidth={10}
-						styles={buildStyles({
-							strokeLinecap: 'round',
-							pathTransitionDuration: 0,
-							pathColor: isStudy
-								? Constants.timerProgressStudyColor
-								: Constants.timerProgressBreakColor,
-							trailColor: 'rgba(255,255,255,0.35)',
-							backgroundColor: 'transparent',
-						})}
-					>
-						<div css={styles.progressInner}>
-							<div css={styles.stateRow}>
-								{isReady ? (
-									isStudy ? (
-										<>
-											<AiFillFire size={22} css={styles.studyIcon} />
-											<span css={[styles.stateLabel, styles.stateLabelStudy]}>
-												{t('study')}
-											</span>
-										</>
-									) : (
-										<>
-											<MdFreeBreakfast size={22} css={styles.breakIcon} />
-											<span css={[styles.stateLabel, styles.stateLabelBreak]}>
-												{t('break')}
-											</span>
-										</>
-									)
-								) : (
-									<span css={styles.statePlaceholder}>--</span>
-								)}
-							</div>
-							<div css={styles.remaining}>
-								{isReady ? (
-									<>
-										<span css={styles.remainingMinutes}>{minutes}</span>
-										<span css={styles.remainingDivider}>:</span>
-										<span css={styles.remainingSeconds}>{seconds}</span>
-									</>
-								) : (
-									<span css={styles.remainingPlaceholder}>--:--</span>
-								)}
-							</div>
-						</div>
-					</CircularProgressbarWithChildren>
-				</div>
-				{isReady && (
-					<div css={styles.nextRow}>
-						{t('next')} {nextDurationMin}
-						{t('minutes')} {t(nextLabel)}
-					</div>
+		<div css={styles.timer}>
+			<SkyBackdrop />
+			<svg
+				viewBox="0 0 300 300"
+				width="340"
+				height="340"
+				aria-hidden="true"
+				css={styles.ring}
+			>
+				<path d={RING_PATH} stroke={monitorColor('track')} />
+				{isReady && percentage > 0 && (
+					<path
+						data-testid="timer-progress"
+						d={RING_PATH}
+						stroke={stateColor}
+						pathLength={100}
+						strokeDasharray={`${percentage} 200`}
+					/>
 				)}
+			</svg>
+			<div css={styles.labels}>
+				<div css={styles.state} style={{ color: stateColor }}>
+					{isReady && (
+						<>
+							{isStudy ? <PencilIcon /> : <LeafIcon />}
+							{t(isStudy ? 'study' : 'break')}
+						</>
+					)}
+				</div>
+				<div css={styles.remaining}>
+					{isReady ? `${minutes}:${seconds}` : '--:--'}
+				</div>
+				<div css={styles.next}>
+					{isReady &&
+						t('timer.next', { state: t(nextLabel), minutes: nextDurationMin })}
+				</div>
 			</div>
 		</div>
 	)

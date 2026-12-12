@@ -1,5 +1,6 @@
 import type { Meta, StoryObj } from '@storybook/nextjs-vite'
 import { type FC, useMemo } from 'react'
+import BgmLabel from '../components/BgmLabel'
 import MonitorScreen from '../components/MonitorScreen'
 import RoomPages from '../components/RoomPages'
 import {
@@ -62,7 +63,16 @@ const MonitorStory: FC<MonitorStoryProps> = ({
 			key={`${timeTheme}-${textTone}-${startsAt}`}
 			presentation={{ timeTheme, textTone, contrastBridge: false }}
 			menuItems={longText ? longNameMenuItems : fixtureMenuItems}
-			bgm={null}
+			bgm={
+				longText ? (
+					<BgmLabel
+						title="Rainy Afternoon at the Old Library"
+						artist="The Long Name Lo-fi Orchestra"
+					/>
+				) : (
+					<BgmLabel title="BGM TITLE" artist="BGM ARTIST" />
+				)
+			}
 			rooms={
 				<RoomPages
 					{...roomPages}
