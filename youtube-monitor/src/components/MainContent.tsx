@@ -33,7 +33,6 @@ import {
 	numSeatsInGeneralAllBasicRooms,
 	numSeatsInMemberAllBasicRooms,
 } from '../rooms/rooms-config'
-import { mainContent } from '../styles/MainContent.styles'
 import type {
 	Menu,
 	Seat,
@@ -42,9 +41,8 @@ import type {
 } from '../types/api'
 import type { RoomLayout } from '../types/room-layout'
 import CenterLoading from './CenterLoading'
-import Message from './Message'
-import SeatsPage, { type LayoutPageProps } from './SeatsPage'
-import TickerBoard from './TickerBoard'
+import RoomPages from './RoomPages'
+import type { LayoutPageProps } from './SeatsPage'
 
 const PAGING_INTERVAL_MSEC = Constants.pagingIntervalSeconds * 1000
 
@@ -280,22 +278,6 @@ const Seats: FC<SeatsProps> = ({ menuItems, onReadError }) => {
 		setPageProps(newPageProps)
 	}
 
-	const layoutPagesMemo = useMemo(
-		() =>
-			pageProps.map((pageProp) => (
-				<SeatsPage
-					key={`${pageProp.memberOnly ? 'member' : 'general'}-${pageProp.firstSeatId}`}
-					firstSeatId={pageProp.firstSeatId}
-					roomLayout={pageProp.roomLayout}
-					usedSeats={pageProp.usedSeats}
-					display={pageProp.display}
-					memberOnly={pageProp.memberOnly}
-					menuImageMap={menuImageMap}
-				/>
-			)),
-		[pageProps, menuImageMap],
-	)
-
 	/**
 	 * 座席数の見直しを行う。
 	 * 座席数の増減が必要な場合は、APIにリクエストを送信し、ルーム数を調整する。
@@ -479,34 +461,20 @@ const Seats: FC<SeatsProps> = ({ menuItems, onReadError }) => {
 		}
 	}
 
-	const messageMemo = useMemo(
-		() => (
-			<Message
-				currentPageIndex={currentPageIndex}
-				currentPagesLength={pageProps.length}
-				currentPageIsMember={
-					pageProps.length > 0 && currentPageIndex < pageProps.length
-						? pageProps[currentPageIndex].memberOnly
-						: false
-				}
-				seats={latestGeneralSeats.concat(latestMemberSeats)}
-			/>
-		),
-		[currentPageIndex, latestGeneralSeats, latestMemberSeats, pageProps],
-	)
-
-	const tickerMemo = useMemo(
-		() => <TickerBoard workNameTrend={latestWorkNameTrend} />,
-		[latestWorkNameTrend],
+	const allSeats = useMemo(
+		() => latestGeneralSeats.concat(latestMemberSeats),
+		[latestGeneralSeats, latestMemberSeats],
 	)
 
 	if (pageProps.length > 0) {
 		return (
-			<div css={mainContent}>
-				{layoutPagesMemo}
-				{messageMemo}
-				{tickerMemo}
-			</div>
+			<RoomPages
+				pages={pageProps}
+				currentPageIndex={currentPageIndex}
+				seats={allSeats}
+				workNameTrend={latestWorkNameTrend}
+				menuImageMap={menuImageMap}
+			/>
 		)
 	}
 	return <CenterLoading />
