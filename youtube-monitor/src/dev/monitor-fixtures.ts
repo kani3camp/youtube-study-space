@@ -327,6 +327,9 @@ const crowdedSeatVariants: Omit<SeatFixture, 'id'>[] = [
 	},
 ]
 
+/** 混雑時の見本で入室している、全部屋の合計人数 */
+export const CROWDED_NUM_PEOPLE = 128
+
 /** 基本ルームと臨時ルームを1つずつ全部開き、表示する部屋が満席の状態を作る。 */
 export const createCrowdedPages = (pageIndex: number): FixturePages => {
 	const pages = [
@@ -346,21 +349,29 @@ export const createCrowdedPages = (pageIndex: number): FixturePages => {
 		),
 	]
 	const currentPageIndex = Math.min(Math.max(pageIndex, 0), pages.length - 1)
-	const { firstSeatId, roomLayout } = pages[currentPageIndex]
-	const seats = roomLayout.seats.map((_, index) =>
-		createSeatFixture({
-			...crowdedSeatVariants[index % crowdedSeatVariants.length],
-			id: firstSeatId + index,
-		}),
-	)
+	let numOtherPeople =
+		CROWDED_NUM_PEOPLE - pages[currentPageIndex].roomLayout.seats.length
+	const crowdedPages = pages.map((page, index) => {
+		const numSeats = page.roomLayout.seats.length
+		const display = index === currentPageIndex
+		const numPeople = display
+			? numSeats
+			: Math.min(numSeats, Math.max(numOtherPeople, 0))
+		if (!display) {
+			numOtherPeople -= numPeople
+		}
+		const usedSeats = Array.from({ length: numPeople }, (_, seatIndex) =>
+			createSeatFixture({
+				...crowdedSeatVariants[seatIndex % crowdedSeatVariants.length],
+				id: page.firstSeatId + seatIndex,
+			}),
+		)
+		return { ...page, display, usedSeats }
+	})
 	return {
-		pages: pages.map((page, index) =>
-			index === currentPageIndex
-				? { ...page, display: true, usedSeats: seats }
-				: page,
-		),
+		pages: crowdedPages,
 		currentPageIndex,
-		seats,
+		seats: crowdedPages.flatMap(({ usedSeats }) => usedSeats),
 	}
 }
 

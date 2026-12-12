@@ -43,7 +43,7 @@ const clockArea: TextPlacement['surfaces'] = ({ sky, haze }) => [
 	interpolateColors(fromHex(sky), fromHex(haze), CLOCK_GRADIENT_END),
 ]
 
-/** 配信画面で文字が載る面の組み合わせ */
+/** 配信画面で文字とアイコンが載る面の組み合わせ */
 const textPlacements: TextPlacement[] = [
 	{ ink: 'ink', surfaces: on('ground', 'surface') },
 	{ ink: 'ink', surfaces: clockArea },
@@ -56,6 +56,7 @@ const textPlacements: TextPlacement[] = [
 	{ ink: 'name', surfaces: on('card') },
 	{ ink: 'breakInk', surfaces: on('breakCard') },
 	{ ink: 'vacantInk', surfaces: on('vacantCard') },
+	{ ink: 'icon', surfaces: on('ground') },
 ]
 
 const expectReadable = (
@@ -106,6 +107,8 @@ describe('monitor palette', () => {
 	})
 
 	test.each<[MonitorLook, MonitorLook]>([
+		['day', 'dawn'],
+		['day', 'twilightDark'],
 		['dawn', 'day'],
 		['day', 'sunset'],
 		['sunset', 'twilightDark'],
@@ -129,7 +132,13 @@ describe('monitor palette', () => {
 		'%s → %s: text stays readable while its tone flips',
 		(from, to, toTone) => {
 			const fromTone = toTone === 'dark' ? 'light' : 'dark'
-			const bridge = { ...monitorPalettes[to].surfaces, ...bridgeSurfaces }
+			// 途中の面が表示されている間、文字の明暗は切り替え前のままなので、
+			// twilight では行き先と反対側の見た目の色が残る。
+			const bridgeLook = to === 'twilightLight' ? 'twilightDark' : to
+			const bridge = {
+				...monitorPalettes[bridgeLook].surfaces,
+				...bridgeSurfaces,
+			}
 
 			expectReadableDuringTransition(
 				monitorPalettes[from].surfaces,

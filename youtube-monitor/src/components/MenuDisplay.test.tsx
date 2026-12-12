@@ -8,11 +8,13 @@ vi.mock('next/font/google', () => ({
 	Source_Code_Pro: () => ({ style: { fontFamily: 'mock-code-font' } }),
 }))
 
-const menuItems: Menu[] = ['品1', '品2', '品3'].map((name, index) => ({
-	code: `item-${index}`,
-	name,
-	image: '',
-}))
+const menuItems: Menu[] = ['品1', '品2', '品3', '品4', '品5', '品6'].map(
+	(name, index) => ({
+		code: `item-${index}`,
+		name,
+		image: '',
+	}),
+)
 
 const visibleNames = () =>
 	menuItems
@@ -30,8 +32,13 @@ describe('MenuDisplay', () => {
 		vi.useRealTimers()
 	})
 
+	const nextPage = () =>
+		act(() => {
+			vi.advanceTimersByTime(5000)
+		})
+
 	test('shows the first pair immediately and turns the page every 5 seconds', () => {
-		render(<MenuDisplay menuItems={menuItems} />)
+		render(<MenuDisplay menuItems={menuItems.slice(0, 3)} />)
 		expect(visibleNames()).toEqual(['品1', '品2'])
 
 		act(() => {
@@ -42,18 +49,28 @@ describe('MenuDisplay', () => {
 			vi.advanceTimersByTime(1)
 		})
 		expect(visibleNames()).toEqual(['品3'])
-		act(() => {
-			vi.advanceTimersByTime(5000)
-		})
+		nextPage()
 		expect(visibleNames()).toEqual(['品1', '品2'])
 	})
 
-	test('keeps showing a pair when items are removed while the last page is open', () => {
+	test('restarts from the first page when the open page disappears', () => {
 		const { rerender } = render(<MenuDisplay menuItems={menuItems} />)
-		act(() => {
-			vi.advanceTimersByTime(5000)
-		})
-		rerender(<MenuDisplay menuItems={menuItems.slice(0, 2)} />)
+		nextPage()
+		nextPage()
+		expect(visibleNames()).toEqual(['品5', '品6'])
+
+		rerender(<MenuDisplay menuItems={menuItems.slice(0, 4)} />)
+		expect(visibleNames()).toEqual(['品1', '品2'])
+		nextPage()
+		expect(visibleNames()).toEqual(['品3', '品4'])
+	})
+
+	test('starts from the first page when items come back after being empty', () => {
+		const { rerender } = render(<MenuDisplay menuItems={menuItems} />)
+		nextPage()
+		rerender(<MenuDisplay menuItems={[]} />)
+		expect(visibleNames()).toEqual([])
+		rerender(<MenuDisplay menuItems={menuItems} />)
 		expect(visibleNames()).toEqual(['品1', '品2'])
 	})
 })

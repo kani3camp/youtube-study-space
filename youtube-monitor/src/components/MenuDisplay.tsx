@@ -42,14 +42,16 @@ const MenuDisplay: FC<MenuDisplayProps> = ({ menuItems }) => {
 		return boxes
 	}, [menuItems])
 
+	// 表示中のページがなくなったら最初に戻し、次の切り替えで2ページ目へ進める。
+	if (pageIndex > 0 && pageIndex >= menuBoxList.length) {
+		setPageIndex(0)
+	}
+
 	useInterval(() => {
 		if (menuBoxList.length > 0) {
 			setPageIndex((current) => (current + 1) % menuBoxList.length)
 		}
 	}, PAGING_INTERVAL_SEC * 1000)
-
-	// 表示中に品数が減っても、必ずどれか1組を表示する。
-	const visibleIndex = pageIndex < menuBoxList.length ? pageIndex : 0
 
 	return (
 		<div css={[styles.shape, componentBackground]}>
@@ -72,7 +74,7 @@ const MenuDisplay: FC<MenuDisplayProps> = ({ menuItems }) => {
 							firstNumber={props.firstNumber}
 							second={props.second}
 							secondNumber={props.secondNumber}
-							display={index === visibleIndex}
+							display={index === pageIndex}
 						/>
 					))}
 				</div>
