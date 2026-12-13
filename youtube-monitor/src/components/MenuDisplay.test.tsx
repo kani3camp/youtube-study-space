@@ -73,4 +73,21 @@ describe('MenuDisplay', () => {
 		rerender(<MenuDisplay menuItems={menuItems} />)
 		expect(visibleNames()).toEqual(['品1', '品2'])
 	})
+
+	test.each([0, 1])('keeps showing %i items as time passes', (count) => {
+		const items = menuItems.slice(0, count)
+		render(<MenuDisplay menuItems={items} />)
+		nextPage()
+		nextPage()
+		expect(visibleNames()).toEqual(items.map(({ name }) => name))
+	})
+
+	test.each([
+		['短い名前', 24],
+		['少し長いメニュー名', 16],
+		['16pxまで縮めても入らないとても長いメニュー名', 16],
+	])('shows the name "%s" at %ipx', (name, sizePx) => {
+		render(<MenuDisplay menuItems={[{ code: 'item', name, image: '' }]} />)
+		expect(screen.getByText(name).style.fontSize).toBe(`${sizePx}px`)
+	})
 })

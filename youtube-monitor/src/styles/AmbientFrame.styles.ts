@@ -108,17 +108,6 @@ export const themedRoot = css`
 	}
 `
 
-const driftRight = keyframes`
-	0% {
-		background-position: 15% 0%, 85% 70%;
-		opacity: calc(var(--ambient-animation-opacity) * 0.7);
-	}
-	100% {
-		background-position: 65% 35%, 35% 100%;
-		opacity: var(--ambient-animation-opacity);
-	}
-`
-
 const driftBottom = keyframes`
 	0% {
 		background-position: 0% 50%, 70% 50%;
@@ -145,21 +134,6 @@ const lightLayer = css`
 		animation: none;
 		opacity: calc(var(--ambient-animation-opacity) * 0.75);
 	}
-`
-
-export const rightLight = css`
-	${lightLayer};
-	top: 0;
-	right: 0;
-	width: ${Constants.sideBarWidth}px;
-	height: ${Constants.screenHeight}px;
-	background-image:
-		radial-gradient(circle at center, currentColor 0%, transparent 68%),
-		linear-gradient(125deg, transparent 20%, currentColor 50%, transparent 80%);
-	background-size:
-		135% 45%,
-		180% 30%;
-	animation: ${driftRight} 78s ease-in-out infinite alternate;
 `
 
 export const bottomLight = css`
