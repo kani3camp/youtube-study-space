@@ -1,4 +1,6 @@
-import { render } from '@testing-library/react'
+import { act, render, screen } from '@testing-library/react'
+import { type IAudioMetadata, parseBlob } from 'music-metadata'
+import { Constants, getBgmVolume } from '../lib/constants'
 import BgmPlayer, { MAX_CONSECUTIVE_BGM_ERRORS } from './BgmPlayer'
 
 vi.mock('music-metadata', () => ({
@@ -112,5 +114,64 @@ describe('BgmPlayer', () => {
 
 		expect(bgmAudio).not.toHaveAttribute('src')
 		expect(fetch).not.toHaveBeenCalled()
+	})
+
+	test('plays a track with its title and artist, then moves to the next one', async () => {
+		vi.stubGlobal(
+			'fetch',
+			vi.fn(() =>
+				Promise.resolve({ ok: true, body: null, blob: async () => new Blob() }),
+			),
+		)
+		const track = (title: string, artist: string) =>
+			({ common: { title, artist } }) as IAudioMetadata
+		vi.mocked(parseBlob)
+			.mockResolvedValueOnce(track('曲1', '作者1'))
+			.mockResolvedValueOnce(track('曲2', '作者2'))
+		getRandomBgm
+			.mockResolvedValueOnce('/bgm/1.mp3')
+			.mockResolvedValueOnce('/bgm/2.mp3')
+
+		const { container } = render(<BgmPlayer />)
+		const bgmAudio = container.querySelector('audio') as HTMLAudioElement
+		expect(await screen.findByText('曲1')).toBeVisible()
+		expect(screen.getByText('作者1')).toBeVisible()
+		expect(bgmAudio).toHaveAttribute('src', '/bgm/1.mp3')
+		expect(bgmAudio.volume).toBeCloseTo(getBgmVolume())
+		expect(HTMLMediaElement.prototype.play).toHaveBeenCalledTimes(1)
+
+		act(() => {
+			bgmAudio.dispatchEvent(new Event('ended'))
+		})
+		expect(await screen.findByText('曲2')).toBeVisible()
+		expect(bgmAudio).toHaveAttribute('src', '/bgm/2.mp3')
+		expect(HTMLMediaElement.prototype.play).toHaveBeenCalledTimes(2)
+	})
+
+	test.each([
+		['a break starts', '2026-12-12T00:49:58', Constants.chimeDoubleFilePath],
+		['work starts again', '2026-12-12T00:24:58', Constants.chimeSingleFilePath],
+	])('plays its chime once when %s', (_, startsAt, chimePath) => {
+		vi.useFakeTimers({ now: new Date(startsAt) })
+		try {
+			render(<BgmPlayer />)
+			act(() => {
+				vi.advanceTimersByTime(1000)
+			})
+			expect(HTMLMediaElement.prototype.play).not.toHaveBeenCalled()
+			for (let i = 0; i < 5; i++) {
+				act(() => {
+					vi.advanceTimersByTime(1000)
+				})
+			}
+			const played = vi
+				.mocked(HTMLMediaElement.prototype.play)
+				.mock.contexts.map((audio) =>
+					(audio as HTMLAudioElement).getAttribute('src'),
+				)
+			expect(played).toEqual([chimePath])
+		} finally {
+			vi.useRealTimers()
+		}
 	})
 })
