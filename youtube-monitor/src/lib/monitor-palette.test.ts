@@ -122,38 +122,45 @@ describe('monitor palette', () => {
 		)
 	})
 
-	test.each<[MonitorLook, MonitorLook, TextTone]>([
-		['twilightDark', 'twilightLight', 'light'],
-		['midnight', 'dawn', 'dark'],
-		['day', 'night', 'light'],
-		['day', 'midnight', 'light'],
-		['day', 'twilightLight', 'light'],
-	])(
-		'%s → %s: text stays readable while its tone flips',
-		(from, to, toTone) => {
-			const fromTone = toTone === 'dark' ? 'light' : 'dark'
-			// 途中の面が表示されている間、文字の明暗は切り替え前のままなので、
-			// twilight では行き先と反対側の見た目の色が残る。
-			const bridgeLook = to === 'twilightLight' ? 'twilightDark' : to
-			const bridge = {
-				...monitorPalettes[bridgeLook].surfaces,
-				...bridgeSurfaces,
-			}
+	// 時刻が飛んだときは、隣り合わない見た目へも直接切り替わる。
+	const darkTextLooks = ['dawn', 'day', 'sunset', 'twilightDark'] as const
+	const lightTextLooks = ['twilightLight', 'night', 'midnight'] as const
+	test.each(
+		darkTextLooks.flatMap((dark) =>
+			lightTextLooks.flatMap(
+				(light): [MonitorLook, MonitorLook, TextTone][] => [
+					[dark, light, 'light'],
+					[light, dark, 'dark'],
+				],
+			),
+		),
+	)('%s → %s: text stays readable while its tone flips', (from, to, toTone) => {
+		const fromTone = toTone === 'dark' ? 'light' : 'dark'
+		// 途中の面が表示されている間、文字の明暗は切り替え前のままなので、
+		// twilight では行き先と反対側の見た目の色が残る。
+		const oppositeTwilight: Partial<Record<MonitorLook, MonitorLook>> = {
+			twilightLight: 'twilightDark',
+			twilightDark: 'twilightLight',
+		}
+		const bridgeLook = oppositeTwilight[to] ?? to
+		const bridge = {
+			...monitorPalettes[bridgeLook].surfaces,
+			...bridgeSurfaces,
+		}
 
-			expectReadableDuringTransition(
-				monitorPalettes[from].surfaces,
-				bridge,
-				bridgeInks[fromTone],
-			)
-			expectReadable(bridgeInks[fromTone], bridge, 4.5)
-			expectReadable(bridgeInks[toTone], bridge, 4.5)
-			expectReadableDuringTransition(
-				bridge,
-				monitorPalettes[to].surfaces,
-				bridgeInks[toTone],
-			)
-		},
-	)
+		expectReadableDuringTransition(
+			monitorPalettes[from].surfaces,
+			bridge,
+			bridgeInks[fromTone],
+		)
+		expectReadable(bridgeInks[fromTone], bridge, 4.5)
+		expectReadable(bridgeInks[toTone], bridge, 4.5)
+		expectReadableDuringTransition(
+			bridge,
+			monitorPalettes[to].surfaces,
+			bridgeInks[toTone],
+		)
+	})
 
 	test('twilight is split into two looks by text tone', () => {
 		expect(getMonitorLook('twilight', 'dark')).toBe('twilightDark')

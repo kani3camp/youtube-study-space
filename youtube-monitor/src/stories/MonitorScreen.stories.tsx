@@ -41,22 +41,25 @@ const trends = {
 const MonitorStory: FC<MonitorStoryProps> = ({
 	timeTheme,
 	textTone,
+	startsAt,
 	room,
 	crowdedPageIndex,
 	trend = 'normal',
 	longText = false,
 }) => {
+	// 席の入室・退室時刻は見本の時計から作るため、時刻を変えたときも作り直す。
+	// biome-ignore lint/correctness/useExhaustiveDependencies: startsAt は現在時刻を通して結果を変える
 	const roomPages = useMemo(
 		() =>
 			crowdedPageIndex === undefined
 				? createRoomPages(room)
 				: createCrowdedPages(crowdedPageIndex),
-		[room, crowdedPageIndex],
+		[room, crowdedPageIndex, startsAt],
 	)
 	return (
 		<MonitorScreen
-			// 時間帯を選び直したら、30秒の変化を待たずに変わり終えた画面を見せる。
-			key={`${timeTheme}-${textTone}`}
+			// 時間帯や時刻を選び直したら、30秒の変化を待たずに変わり終えた画面を見せる。
+			key={`${timeTheme}-${textTone}-${startsAt}`}
 			presentation={{ timeTheme, textTone, contrastBridge: false }}
 			menuItems={longText ? longNameMenuItems : fixtureMenuItems}
 			bgm={null}
