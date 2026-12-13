@@ -124,26 +124,37 @@ func TestBuildPreviewRefusesWhenVersioningEnabled(t *testing.T) {
 	}
 }
 
-func TestDeletionOrderKeepsRawObjectsUntilLast(t *testing.T) {
+func TestCheckApplyRequestRefusesMismatchedRequests(t *testing.T) {
 	t.Parallel()
 
-	objects := []objectRef{
-		{Name: "snapshot/all_namespaces/kind_live-chat-history/output-0"},
-		{Name: "snapshot/all_namespaces/kind_users/output-0"},
-		{Name: "snapshot/snapshot.overall_export_metadata"},
-		{Name: "snapshot/all_namespaces/kind_live-chat-history/all_namespaces_kind_live-chat-history.export_metadata"},
+	now, prefixes := readyPrefixInventory()
+	preview := buildPreview(now, testGCSTarget("backup-bucket"), bucketInventory{Prefixes: prefixes}, 0)
+	valid := applyOptions{
+		ExpectedPrefixes: preview.CandidateRawChatSnapshotPrefixes,
+		ExpectedObjects:  preview.CandidateObjectCount,
+		Confirm:          preview.RequiredConfirmation,
+	}
+	if err := checkApplyRequest(preview, valid); err != nil {
+		t.Fatalf("checkApplyRequest(valid) error = %v", err)
 	}
 
-	ordered := deletionOrder(objects)
-	seenRaw := false
-	for _, object := range ordered {
-		isRaw := strings.Contains(object.Name, rawLiveChatPathMarker)
-		if isRaw {
-			seenRaw = true
-			continue
-		}
-		if seenRaw {
-			t.Fatalf("non-raw object %q appears after raw object", object.Name)
+	notReady := preview
+	notReady.ReadyToApply = false
+	cases := map[string]struct {
+		preview previewOutput
+		mutate  func(*applyOptions)
+	}{
+		"prefix count":       {preview, func(o *applyOptions) { o.ExpectedPrefixes++ }},
+		"object count":       {preview, func(o *applyOptions) { o.ExpectedObjects++ }},
+		"token":              {preview, func(o *applyOptions) { o.Confirm += "X" }},
+		"production flag":    {preview, func(o *applyOptions) { o.AllowProduction = true }},
+		"safety checks fail": {notReady, func(*applyOptions) {}},
+	}
+	for name, tc := range cases {
+		options := valid
+		tc.mutate(&options)
+		if err := checkApplyRequest(tc.preview, options); err == nil {
+			t.Fatalf("%s: checkApplyRequest() error = nil", name)
 		}
 	}
 }

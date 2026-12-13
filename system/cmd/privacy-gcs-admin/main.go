@@ -124,6 +124,14 @@ func run(ctx context.Context, args []string) error {
 	if command != "preview" && command != "apply" {
 		return usageError()
 	}
+	var options applyOptions
+	if command == "apply" {
+		parsed, err := parseApplyArgs(args[5:])
+		if err != nil {
+			return err
+		}
+		options = parsed
+	}
 
 	utils.LoadEnv(".env")
 	credentialFilePath := strings.TrimSpace(os.Getenv("CREDENTIAL_FILE_LOCATION"))
@@ -162,6 +170,11 @@ func run(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
+	if command == "apply" {
+		if err := validateGCSApplyTarget(target, options.AllowProduction); err != nil {
+			return err
+		}
+	}
 
 	firestoreRawChatRows, err := countRawLiveChatRows(ctx, repo.FirestoreClient())
 	if err != nil {
@@ -190,7 +203,7 @@ func run(ctx context.Context, args []string) error {
 	case "preview":
 		return writeJSON(preview)
 	case "apply":
-		return apply(ctx, bucket, preview, inventory, args[5:])
+		return apply(ctx, bucket, preview, inventory, options)
 	default:
 		return usageError()
 	}
@@ -475,13 +488,14 @@ func buildPreview(
 	return out
 }
 
-func apply(
-	ctx context.Context,
-	bucket *storage.BucketHandle,
-	preview previewOutput,
-	inventory bucketInventory,
-	args []string,
-) error {
+type applyOptions struct {
+	ExpectedPrefixes int
+	ExpectedObjects  int64
+	Confirm          string
+	AllowProduction  bool
+}
+
+func parseApplyArgs(args []string) (applyOptions, error) {
 	flags := flag.NewFlagSet("apply", flag.ContinueOnError)
 	flags.SetOutput(os.Stderr)
 	expectedPrefixes := flags.Int("expected-prefixes", -1, "expected candidate raw-chat snapshot prefix count")
@@ -489,25 +503,49 @@ func apply(
 	confirm := flags.String("confirm", "", "exact confirmation token returned by preview")
 	allowProduction := flags.Bool("allow-production", false, "explicitly allow a production apply")
 	if err := flags.Parse(args); err != nil {
-		return fmt.Errorf("parse apply flags: %w", err)
+		return applyOptions{}, fmt.Errorf("parse apply flags: %w", err)
 	}
 	if flags.NArg() != 0 || *expectedPrefixes < 0 || *expectedObjects < 0 || *confirm == "" {
-		return usageError()
+		return applyOptions{}, usageError()
 	}
-	if err := validateGCSApplyTarget(preview.Target, *allowProduction); err != nil {
+	return applyOptions{
+		ExpectedPrefixes: *expectedPrefixes,
+		ExpectedObjects:  *expectedObjects,
+		Confirm:          *confirm,
+		AllowProduction:  *allowProduction,
+	}, nil
+}
+
+// checkApplyRequest refuses deletion unless the fresh preview is ready and the
+// operator's expected counts and confirmation token match it exactly.
+func checkApplyRequest(preview previewOutput, options applyOptions) error {
+	if err := validateGCSApplyTarget(preview.Target, options.AllowProduction); err != nil {
 		return err
 	}
 	if !preview.ReadyToApply {
 		return errors.New("refusing GCS deletion because preview safety checks are not all satisfied")
 	}
-	if *expectedPrefixes != preview.CandidateRawChatSnapshotPrefixes {
-		return fmt.Errorf("candidate prefix count changed: expected=%d actual=%d", *expectedPrefixes, preview.CandidateRawChatSnapshotPrefixes)
+	if options.ExpectedPrefixes != preview.CandidateRawChatSnapshotPrefixes {
+		return fmt.Errorf("candidate prefix count changed: expected=%d actual=%d", options.ExpectedPrefixes, preview.CandidateRawChatSnapshotPrefixes)
 	}
-	if *expectedObjects != preview.CandidateObjectCount {
-		return fmt.Errorf("candidate object count changed: expected=%d actual=%d", *expectedObjects, preview.CandidateObjectCount)
+	if options.ExpectedObjects != preview.CandidateObjectCount {
+		return fmt.Errorf("candidate object count changed: expected=%d actual=%d", options.ExpectedObjects, preview.CandidateObjectCount)
 	}
-	if *confirm != confirmationToken(preview) {
+	if options.Confirm != confirmationToken(preview) {
 		return errors.New("confirmation token does not match current preview")
+	}
+	return nil
+}
+
+func apply(
+	ctx context.Context,
+	bucket *storage.BucketHandle,
+	preview previewOutput,
+	inventory bucketInventory,
+	options applyOptions,
+) error {
+	if err := checkApplyRequest(preview, options); err != nil {
+		return err
 	}
 
 	candidates := selectCandidatePrefixes(preview.GeneratedAt, inventory)
@@ -525,11 +563,16 @@ func apply(
 		)
 	}
 
+	// Deletion is conditioned on the scanned generation still being live. If an
+	// object was overwritten after the scan, GCS rejects the delete with a
+	// precondition failure instead of reporting the old generation as missing,
+	// so the prefix stops before its raw marker is deleted. Not-found means the
+	// live object is already gone and is treated as deleted.
 	deleteObject := func(ctx context.Context, object objectRef) error {
-		objectHandle := bucket.Object(object.Name)
-		if object.Generation != 0 {
-			objectHandle = objectHandle.Generation(object.Generation)
+		if object.Generation <= 0 {
+			return fmt.Errorf("GCS object %q has no generation; refusing unconditional delete", object.Name)
 		}
+		objectHandle := bucket.Object(object.Name).If(storage.Conditions{GenerationMatch: object.Generation})
 		if err := objectHandle.Delete(ctx); err != nil && !errors.Is(err, storage.ErrObjectNotExist) {
 			return fmt.Errorf("delete GCS object %q: %w", object.Name, err)
 		}
@@ -553,6 +596,11 @@ func apply(
 		return fmt.Errorf("post-delete bucket inspection: %w", err)
 	}
 	postPreview := buildPreview(time.Now().UTC(), preview.Target, postInventory, preview.FirestoreRawChatRows)
+	// The post-check reuses the Firestore count taken before deletion, so it
+	// must not authorize the next wave. The next wave starts from a fresh preview.
+	postPreview.ReadyToApply = false
+	postPreview.RequiredConfirmation = ""
+	postPreview.Notes = append(postPreview.Notes, "post_check never authorizes another wave; run preview again before the next apply")
 	if err := verifyWaveDeleted(candidates, inventory, postInventory); err != nil {
 		return err
 	}
@@ -623,19 +671,6 @@ func verifyWaveDeleted(candidates []prefixInventory, inventory, postInventory bu
 		)
 	}
 	return nil
-}
-
-func deletionOrder(objects []objectRef) []objectRef {
-	ordered := append([]objectRef(nil), objects...)
-	sort.SliceStable(ordered, func(i, j int) bool {
-		iRaw := strings.Contains(ordered[i].Name, rawLiveChatPathMarker)
-		jRaw := strings.Contains(ordered[j].Name, rawLiveChatPathMarker)
-		if iRaw != jRaw {
-			return !iRaw
-		}
-		return ordered[i].Name < ordered[j].Name
-	})
-	return ordered
 }
 
 func confirmationToken(preview previewOutput) string {

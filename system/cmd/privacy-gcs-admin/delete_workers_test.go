@@ -235,3 +235,51 @@ func TestDeleteWaveRefusesPrefixWithoutRawMarker(t *testing.T) {
 		t.Fatalf("deleted %d objects of a clean prefix, want 0", deleted.Load())
 	}
 }
+
+func TestDeleteWaveDeletesRawMarkersAfterNonRawObjectsOfEachPrefix(t *testing.T) {
+	t.Parallel()
+
+	candidates := []prefixInventory{
+		rawPrefixCreated("a/", retentionTestNow, "COLDLINE"),
+		rawPrefixCreated("b/", retentionTestNow, "COLDLINE"),
+	}
+	var mu sync.Mutex
+	var order []string
+	deleteObject := func(_ context.Context, object objectRef) error {
+		mu.Lock()
+		defer mu.Unlock()
+		order = append(order, object.Name)
+		return nil
+	}
+
+	summary, err := deleteWave(context.Background(), candidates, 4, time.Hour, nil, deleteObject)
+	if err != nil {
+		t.Fatalf("deleteWave() error = %v", err)
+	}
+	if summary.DeletedPrefixes != 2 || summary.DeletedObjects != int64(2*testRawObjectsPerPrefix) {
+		t.Fatalf("summary = %+v, want 2 prefixes and %d objects", summary, 2*testRawObjectsPerPrefix)
+	}
+	position := make(map[string]int, len(order))
+	for i, name := range order {
+		position[name] = i
+	}
+	for _, prefix := range candidates {
+		nonRaw, rawMarkers := splitPrefixObjects(prefix)
+		for _, raw := range rawMarkers {
+			for _, other := range nonRaw {
+				if position[raw.Name] < position[other.Name] {
+					t.Fatalf("raw marker %q deleted before %q", raw.Name, other.Name)
+				}
+			}
+		}
+	}
+	lastOfA := position[candidates[0].Objects[0].Name]
+	for _, object := range candidates[0].Objects {
+		lastOfA = max(lastOfA, position[object.Name])
+	}
+	for _, object := range candidates[1].Objects {
+		if position[object.Name] < lastOfA {
+			t.Fatalf("object %q of the second prefix deleted before the first prefix finished", object.Name)
+		}
+	}
+}
