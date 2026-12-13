@@ -186,6 +186,37 @@ describe('BottomBar measured examples', () => {
 	)
 })
 
+describe('BottomBar measured with each font weight', () => {
+	afterEach(() => {
+		vi.restoreAllMocks()
+		resetMeasureContextForTest()
+	})
+
+	// 太さ700の文字は1字0.5em。作業例（40字）は、ジャンル名が1字1emなら収まり、3emなら収まらない。
+	test.each([
+		[1, true],
+		[3, false],
+	])(
+		'measures only the genre in bold: %iem per bold character',
+		(boldEm, fits) => {
+			const context = {
+				font: '',
+				measureText(text: string) {
+					const em = this.font.startsWith('800 ') ? boldEm : 0.5
+					return { width: [...text].length * em * 100 }
+				},
+			}
+			vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(
+				context as unknown as null,
+			)
+			const trend = trendOf('語学')
+			trend.ranking[0].examples = ['あ'.repeat(40)]
+			render(bar(trend))
+			expect(screen.queryByTestId('trend-examples') !== null).toBe(fits)
+		},
+	)
+})
+
 describe('BottomBar room status', () => {
 	test('shows the number of people and a dot for each room', () => {
 		render(bar(trendOf(), { currentPageIndex: 1 }))
