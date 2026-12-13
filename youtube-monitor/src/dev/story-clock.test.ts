@@ -14,6 +14,16 @@ test('shows the same wall clock time in any time zone and restores Date', () => 
 	expect(Date).toBe(RealDate)
 })
 
+test.each(['20261', '104220', '2026-12-12T10:27:'])(
+	'uses the real time while the input is incomplete: %s',
+	(startsAt) => {
+		const realNow = Date.now()
+		const restore = startStoryClock(startsAt)
+		expect(Math.abs(Date.now() - realNow)).toBeLessThan(1000)
+		restore()
+	},
+)
+
 test('recovers after an unreadable time, whatever order the cleanups run in', () => {
 	const RealDate = Date
 	const restoreFirst = startStoryClock('2026-12-12T10:27:')

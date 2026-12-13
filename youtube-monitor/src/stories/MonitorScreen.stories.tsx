@@ -52,7 +52,7 @@ const MonitorStory: FC<MonitorStoryProps> = ({
 	const roomPages = useMemo(
 		() =>
 			crowdedPageIndex === undefined
-				? createRoomPages(room)
+				? createRoomPages(room ?? meta.args.room)
 				: createCrowdedPages(crowdedPageIndex),
 		[room, crowdedPageIndex, startsAt],
 	)
