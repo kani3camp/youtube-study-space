@@ -205,15 +205,17 @@ const SeatsPage: FC<LayoutPageProps> = (props) => {
 			}
 		>
 			{propsMemo.roomLayout.floor_image && (
-				<Image
-					alt="room image"
-					src={propsMemo.roomLayout.floor_image}
-					width={roomShape.widthPx}
-					height={roomShape.heightPx}
-					priority={true}
-				/>
+				<>
+					<Image
+						alt="room image"
+						src={propsMemo.roomLayout.floor_image}
+						width={roomShape.widthPx}
+						height={roomShape.heightPx}
+						priority={true}
+					/>
+					<div css={styles.roomShade} />
+				</>
 			)}
-			<div css={styles.roomShade} />
 
 			{seatList}
 

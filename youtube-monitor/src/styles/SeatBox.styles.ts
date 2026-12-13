@@ -130,6 +130,7 @@ export const generalBadges = css`
 	font-size: ${seatPx(14)};
 `
 
+/** 3桁の番号札と、休憩中・R10 が並んでも重ならない間隔にする。 */
 export const memberBadges = css`
 	${badges}
 	--rank-inline-padding: ${seatPx(7)};
@@ -137,7 +138,7 @@ export const memberBadges = css`
 	top: ${seatPx(8)};
 	right: ${seatPx(12)};
 	height: ${seatPx(24)};
-	gap: ${seatPx(8)};
+	gap: ${seatPx(4)};
 	font-size: ${seatPx(18)};
 `
 

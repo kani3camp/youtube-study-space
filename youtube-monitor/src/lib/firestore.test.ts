@@ -180,3 +180,19 @@ test('a seat without names is read with empty names', () => {
 		),
 	).toMatchObject({ user_display_name: '', work_name: '' })
 })
+
+test.each([
+	[null, ''],
+	[100, '100'],
+])('names of %s in a seat are read as text', (value, expected) => {
+	expect(
+		firestoreSeatConverter.fromFirestore(
+			snapshotWith({
+				...firestoreSeatWithAppearance(canonicalAppearance),
+				'user-display-name': value,
+				'work-name': value,
+			}),
+			{} as SnapshotOptions,
+		),
+	).toMatchObject({ user_display_name: expected, work_name: expected })
+})

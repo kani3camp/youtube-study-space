@@ -7,5 +7,8 @@ export const getElapsedRatio = (
 	if (nowMs >= untilMs) {
 		return 1
 	}
-	return Math.max((nowMs - enteredAtMs) / (untilMs - enteredAtMs), 0)
+	if (nowMs <= enteredAtMs) {
+		return 0
+	}
+	return (nowMs - enteredAtMs) / (untilMs - enteredAtMs)
 }

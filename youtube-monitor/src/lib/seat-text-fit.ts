@@ -14,7 +14,8 @@ const startsWithJapanese =
 const endsWithJapanese =
 	/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}ー]$/u
 /** 前の語から切り離すと読みにくい、短い助詞や送り仮名、記号 */
-const attachesToPrevious = /^(?:\p{Script=Hiragana}{1,2}|[\p{P}\p{S}ー]+)$/u
+const attachesToPrevious =
+	/^(?:\p{Script=Hiragana}{1,2}|(?:(?![\p{Ps}\p{Pi}])[\p{P}\p{S}ー])+)$/u
 const openingMark = /[\p{Ps}\p{Pi}]$/u
 const trailingDigit = /\p{Nd}$/u
 
