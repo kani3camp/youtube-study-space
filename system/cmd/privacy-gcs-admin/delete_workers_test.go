@@ -5,33 +5,24 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 )
 
-func TestSplitDeletionPhasesKeepsRawMarkersSeparate(t *testing.T) {
+func TestSplitPrefixObjectsKeepsRawMarkersSeparate(t *testing.T) {
 	t.Parallel()
 
-	inventory := bucketInventory{Prefixes: []prefixInventory{
-		{
-			Prefix:          "raw/",
-			ContainsRawChat: true,
-			Objects: []objectRef{
-				{Name: "raw/all_namespaces/kind_users/output-0"},
-				{Name: "raw/all_namespaces/kind_live-chat-history/output-0"},
-				{Name: "raw/snapshot.overall_export_metadata"},
-			},
+	nonRaw, rawMarkers := splitPrefixObjects(prefixInventory{
+		Prefix:          "raw/",
+		ContainsRawChat: true,
+		Objects: []objectRef{
+			{Name: "raw/all_namespaces/kind_users/output-0"},
+			{Name: "raw/all_namespaces/kind_live-chat-history/output-0"},
+			{Name: "raw/snapshot.overall_export_metadata"},
 		},
-		{
-			Prefix: "clean/",
-			Objects: []objectRef{
-				{Name: "clean/all_namespaces/kind_users/output-0"},
-			},
-		},
-	}}
-
-	nonRaw, rawMarkers := splitDeletionPhases(inventory.Prefixes)
+	})
 	if len(nonRaw) != 2 {
 		t.Fatalf("len(nonRaw) = %d, want 2", len(nonRaw))
 	}
@@ -40,6 +31,52 @@ func TestSplitDeletionPhasesKeepsRawMarkersSeparate(t *testing.T) {
 	}
 	if !strings.Contains(rawMarkers[0].Name, rawLiveChatPathMarker) {
 		t.Fatalf("raw marker = %q, want live-chat marker", rawMarkers[0].Name)
+	}
+}
+
+func TestDeleteWaveStopsAtFirstFailingPrefix(t *testing.T) {
+	t.Parallel()
+
+	candidates := []prefixInventory{
+		rawPrefixCreated("a/", retentionTestNow, "COLDLINE"),
+		rawPrefixCreated("b/", retentionTestNow, "COLDLINE"),
+		rawPrefixCreated("c/", retentionTestNow, "COLDLINE"),
+	}
+	failing := "b/all_namespaces/kind_users/output-0"
+
+	var mu sync.Mutex
+	deleted := make(map[string]bool)
+	deleteObject := func(_ context.Context, object objectRef) error {
+		if object.Name == failing {
+			return errors.New("retention policy prevents deletion")
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		deleted[object.Name] = true
+		return nil
+	}
+
+	summary, err := deleteWave(context.Background(), candidates, 4, time.Hour, nil, deleteObject)
+	if err == nil {
+		t.Fatal("deleteWave() error = nil, want failure")
+	}
+	if summary.DeletedPrefixes != 1 {
+		t.Fatalf("DeletedPrefixes = %d, want 1", summary.DeletedPrefixes)
+	}
+	for _, object := range candidates[0].Objects {
+		if !deleted[object.Name] {
+			t.Fatalf("object %q of the completed prefix was not deleted", object.Name)
+		}
+	}
+	for _, object := range candidates[1].Objects {
+		if strings.Contains(object.Name, rawLiveChatPathMarker) && deleted[object.Name] {
+			t.Fatalf("raw marker %q of the failing prefix was deleted", object.Name)
+		}
+	}
+	for _, object := range candidates[2].Objects {
+		if deleted[object.Name] {
+			t.Fatalf("object %q of a prefix after the failure was deleted", object.Name)
+		}
 	}
 }
 

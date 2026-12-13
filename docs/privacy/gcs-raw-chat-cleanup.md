@@ -26,8 +26,10 @@
 | --- | --- |
 | `candidate_raw_chat_snapshot_prefixes` / `candidate_object_count` / `candidate_bytes` | 今回のウェーブで削除するプレフィックス・オブジェクト・バイト数 |
 | `oldest_candidate_prefix` / `newest_candidate_prefix` | 今回のウェーブの範囲 |
-| `retained_raw_chat_snapshot_prefixes` / `held_raw_chat_snapshot_prefixes` | retention 未満了 / hold のため今回残す raw プレフィックス数 |
-| `next_raw_chat_deletable_at` / `last_raw_chat_deletable_at` | 残る raw プレフィックスが最初に / 最後に候補になる時刻（hold 中のものは含みません） |
+| `candidate_set_sha256` | 候補オブジェクト全件の名前・generation・サイズのダイジェスト（先頭 16 桁が確認トークンに入ります） |
+| `retained_raw_chat_snapshot_prefixes` / `held_raw_chat_snapshot_prefixes` | retention 未満了 / hold のため今回残す raw プレフィックス数（hold は時間経過では外れないため、残る場合は原因を確認します） |
+| `incomplete_metadata_raw_chat_snapshot_prefixes` | 作成時刻などのメタデータが欠けて判定できない raw プレフィックス数（1 件でもあれば `ready_to_apply=false`） |
+| `next_raw_chat_deletable_at` / `last_raw_chat_deletable_at` | retention のため今回残る raw プレフィックスが最初に / 最後に候補になる時刻（秒単位に切り上げ。hold 中や判定できないものは含みません） |
 | `candidate_storage_class_objects` / `candidate_early_deletion_objects` | 候補のストレージクラス別件数と、最低保存期間（NEARLINE 30 日 / COLDLINE 90 日 / ARCHIVE 365 日）未満のため早期削除料金がかかる件数（作成時刻基準の見積もり） |
 | `bucket_retention_period` / `bucket_retention_locked` / `object_retention_mode` / `bucket_storage_class` | バケットの保持・ストレージ設定 |
 
@@ -52,7 +54,9 @@ go run ./cmd/privacy-gcs-admin apply \
   --confirm '<exact-preview-token>'
 ```
 
-実行時は直前に再スキャンし、対象・raw 件数・ウェーブの範囲・残る raw 数・クリーン世代・件数・トークンのいずれかが変化していたら停止します。各プレフィックス内では non-raw オブジェクトを先に削除し、最後まで raw マーカーを残すため部分失敗後も再発見できます。削除後は、ウェーブのプレフィックスに live オブジェクトが残っていないことと、残る raw プレフィックス数が `preview` の「raw 数 − 候補数」と一致することを確認し、一致しなければ失敗として終了します。
+実行時は直前に再スキャンし、候補のプレフィックス数・オブジェクト数・確認トークン（ウェーブの範囲・残る raw 数・候補オブジェクト集合のダイジェストを含む）のいずれかが `preview` と異なるか、安全性チェック（Firestore raw 0 件・versioning 無効・メタデータ完全・7 世代以上のクリーン世代・最新スナップショット 72 時間以内）を満たさなくなっていたら停止します。
+
+削除はプレフィックスを 1 つずつ完結させ、各プレフィックス内では non-raw オブジェクトを先に削除して raw マーカーを最後まで残します。失敗したプレフィックスで停止して後続のプレフィックスには進まないため、部分的に壊れるのは最大 1 プレフィックスで、そのプレフィックスも raw マーカーが残る限り次の `preview` で再発見されます。削除後は、ウェーブのプレフィックスに live オブジェクトが残っていないことと、live の raw プレフィックス集合がウェーブ外の raw プレフィックス集合と完全に一致することを確認し、一致しなければ失敗として終了します。
 
 production のように retention がある環境では、retention 中のプレフィックスが候補から外れるため、1 回の apply で raw がすべて消えるとは限りません。`next_raw_chat_deletable_at` 以降に改めて `preview` から実行し、raw プレフィックスが 0 件になるまでウェーブを繰り返します（ウェーブごとに前節の条件と承認を確認します）。
 

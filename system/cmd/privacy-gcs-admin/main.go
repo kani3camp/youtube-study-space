@@ -79,12 +79,14 @@ type previewOutput struct {
 	CandidateRawChatSnapshotPrefixes int              `json:"candidate_raw_chat_snapshot_prefixes"`
 	CandidateObjectCount             int64            `json:"candidate_object_count"`
 	CandidateBytes                   int64            `json:"candidate_bytes"`
+	CandidateSetSHA256               string           `json:"candidate_set_sha256,omitempty"`
 	CandidateStorageClassObjects     map[string]int64 `json:"candidate_storage_class_objects,omitempty"`
 	CandidateEarlyDeletionObjects    int64            `json:"candidate_early_deletion_objects"`
 	OldestCandidatePrefix            string           `json:"oldest_candidate_prefix,omitempty"`
 	NewestCandidatePrefix            string           `json:"newest_candidate_prefix,omitempty"`
 	RetainedRawChatSnapshotPrefixes  int              `json:"retained_raw_chat_snapshot_prefixes"`
 	HeldRawChatSnapshotPrefixes      int              `json:"held_raw_chat_snapshot_prefixes"`
+	IncompleteRawChatPrefixes        int              `json:"incomplete_metadata_raw_chat_snapshot_prefixes"`
 	NextRawChatDeletableAt           string           `json:"next_raw_chat_deletable_at,omitempty"`
 	LastRawChatDeletableAt           string           `json:"last_raw_chat_deletable_at,omitempty"`
 	OldestRawChatPrefix              string           `json:"oldest_raw_chat_prefix,omitempty"`
@@ -252,6 +254,9 @@ func inspectBucket(ctx context.Context, bucket *storage.BucketHandle) (bucketInv
 			EventBasedHold:      attrs.EventBasedHold,
 		}
 		if attrs.Retention != nil {
+			if attrs.Retention.RetainUntil.IsZero() {
+				return bucketInventory{}, fmt.Errorf("GCS object %q has object retention without retain-until time; refusing to evaluate", attrs.Name)
+			}
 			object.RetainUntil = attrs.Retention.RetainUntil
 		}
 		entry.Objects = append(entry.Objects, object)
@@ -360,24 +365,26 @@ func buildPreview(
 		switch {
 		case eligibility.Held:
 			out.HeldRawChatSnapshotPrefixes++
+		case eligibility.Incomplete:
+			out.IncompleteRawChatPrefixes++
 		case !eligibility.eligibleAt(now):
 			out.RetainedRawChatSnapshotPrefixes++
 			if nextDeletable.IsZero() || eligibility.DeletableAt.Before(nextDeletable) {
 				nextDeletable = eligibility.DeletableAt
 			}
-		}
-		if !eligibility.Held {
 			lastDeletable = latest(lastDeletable, eligibility.DeletableAt)
 		}
 	}
 	if !nextDeletable.IsZero() {
-		out.NextRawChatDeletableAt = formatTime(nextDeletable.Add(retentionSafetyMargin))
-	}
-	if !lastDeletable.IsZero() {
-		out.LastRawChatDeletableAt = formatTime(lastDeletable.Add(retentionSafetyMargin))
+		out.NextRawChatDeletableAt = formatDeadline(nextDeletable.Add(retentionSafetyMargin))
+		out.LastRawChatDeletableAt = formatDeadline(lastDeletable.Add(retentionSafetyMargin))
 	}
 
-	for _, prefix := range selectCandidatePrefixes(now, inventory) {
+	candidates := selectCandidatePrefixes(now, inventory)
+	if len(candidates) > 0 {
+		out.CandidateSetSHA256 = candidateSetDigest(candidates)
+	}
+	for _, prefix := range candidates {
 		out.CandidateRawChatSnapshotPrefixes++
 		out.CandidateObjectCount += prefix.ObjectCount
 		out.CandidateBytes += prefix.Bytes
@@ -424,6 +431,11 @@ func buildPreview(
 				out.RetainedRawChatSnapshotPrefixes,
 				out.HeldRawChatSnapshotPrefixes,
 			),
+		},
+		{
+			Name:   "raw_chat_metadata_complete",
+			Passed: out.IncompleteRawChatPrefixes == 0,
+			Detail: fmt.Sprintf("incomplete_metadata_raw_prefixes=%d", out.IncompleteRawChatPrefixes),
 		},
 		{
 			Name:   "clean_snapshots_exist_after_raw",
@@ -499,15 +511,17 @@ func apply(
 	}
 
 	candidates := selectCandidatePrefixes(preview.GeneratedAt, inventory)
-	nonRawObjects, rawMarkerObjects := splitDeletionPhases(candidates)
-	phaseObjectCount := int64(len(nonRawObjects) + len(rawMarkerObjects))
-	if len(candidates) != preview.CandidateRawChatSnapshotPrefixes || phaseObjectCount != preview.CandidateObjectCount {
+	var candidateObjects int64
+	for _, prefix := range candidates {
+		candidateObjects += int64(len(prefix.Objects))
+	}
+	if len(candidates) != preview.CandidateRawChatSnapshotPrefixes || candidateObjects != preview.CandidateObjectCount {
 		return fmt.Errorf(
 			"internal candidate mismatch: preview prefixes=%d objects=%d deletion prefixes=%d objects=%d; refusing deletion",
 			preview.CandidateRawChatSnapshotPrefixes,
 			preview.CandidateObjectCount,
 			len(candidates),
-			phaseObjectCount,
+			candidateObjects,
 		)
 	}
 
@@ -522,10 +536,9 @@ func apply(
 		return nil
 	}
 
-	nonRawSummary, err := deleteObjectsBounded(
+	waveResult, err := deleteWave(
 		ctx,
-		"non-raw",
-		nonRawObjects,
+		candidates,
 		defaultDeleteConcurrency,
 		deleteProgressInterval,
 		os.Stderr,
@@ -534,27 +547,13 @@ func apply(
 	if err != nil {
 		return err
 	}
-
-	rawSummary, err := deleteObjectsBounded(
-		ctx,
-		"raw-marker",
-		rawMarkerObjects,
-		defaultDeleteConcurrency,
-		deleteProgressInterval,
-		os.Stderr,
-		deleteObject,
-	)
-	if err != nil {
-		return err
-	}
-	deletedObjects := nonRawSummary.Deleted + rawSummary.Deleted
 
 	postInventory, err := inspectBucket(ctx, bucket)
 	if err != nil {
 		return fmt.Errorf("post-delete bucket inspection: %w", err)
 	}
 	postPreview := buildPreview(time.Now().UTC(), preview.Target, postInventory, preview.FirestoreRawChatRows)
-	if err := verifyWaveDeleted(candidates, preview, postInventory, postPreview); err != nil {
+	if err := verifyWaveDeleted(candidates, inventory, postInventory); err != nil {
 		return err
 	}
 
@@ -569,8 +568,8 @@ func apply(
 	}{
 		Status:                   "deleted live raw-chat snapshot prefixes in this wave",
 		Target:                   preview.Target,
-		DeletedSnapshotPrefixes:  len(candidates),
-		DeletedLiveObjects:       deletedObjects,
+		DeletedSnapshotPrefixes:  waveResult.DeletedPrefixes,
+		DeletedLiveObjects:       waveResult.DeletedObjects,
 		RemainingRawChatPrefixes: postPreview.RawChatSnapshotPrefixes,
 		SoftDeleteRetention:      preview.SoftDeleteRetention,
 		PostCheck:                postPreview,
@@ -578,33 +577,49 @@ func apply(
 }
 
 // verifyWaveDeleted confirms that no deleted wave prefix still has live objects
-// and that the remaining raw-chat prefixes are exactly the ones left out of the
-// wave. A snapshot prefix written during apply would show up as a mismatch.
-func verifyWaveDeleted(
-	candidates []prefixInventory,
-	preview previewOutput,
-	postInventory bucketInventory,
-	postPreview previewOutput,
-) error {
-	livePrefixes := make(map[string]bool, len(postInventory.Prefixes))
-	for _, prefix := range postInventory.Prefixes {
-		livePrefixes[prefix.Prefix] = true
-	}
-	var remainingWavePrefixes int
+// and that the live raw-chat prefixes are exactly the raw-chat prefixes left out
+// of the wave. A raw-chat prefix that appeared or disappeared during apply is
+// reported as a mismatch.
+func verifyWaveDeleted(candidates []prefixInventory, inventory, postInventory bucketInventory) error {
+	candidateSet := make(map[string]bool, len(candidates))
 	for _, candidate := range candidates {
-		if livePrefixes[candidate.Prefix] {
+		candidateSet[candidate.Prefix] = true
+	}
+	expectedRaw := make(map[string]bool)
+	for _, prefix := range inventory.Prefixes {
+		if prefix.ContainsRawChat && !candidateSet[prefix.Prefix] {
+			expectedRaw[prefix.Prefix] = true
+		}
+	}
+
+	var remainingWavePrefixes, unexpectedRaw int
+	actualRaw := make(map[string]bool)
+	for _, prefix := range postInventory.Prefixes {
+		if candidateSet[prefix.Prefix] {
 			remainingWavePrefixes++
+		}
+		if !prefix.ContainsRawChat {
+			continue
+		}
+		actualRaw[prefix.Prefix] = true
+		if !expectedRaw[prefix.Prefix] && !candidateSet[prefix.Prefix] {
+			unexpectedRaw++
 		}
 	}
 	if remainingWavePrefixes != 0 {
 		return fmt.Errorf("post-delete verification failed: %d deleted-wave prefixes still have live objects; rerun preview", remainingWavePrefixes)
 	}
-	expectedRemainingRaw := preview.RawChatSnapshotPrefixes - preview.CandidateRawChatSnapshotPrefixes
-	if postPreview.RawChatSnapshotPrefixes != expectedRemainingRaw {
+	var missingRaw int
+	for prefix := range expectedRaw {
+		if !actualRaw[prefix] {
+			missingRaw++
+		}
+	}
+	if unexpectedRaw != 0 || missingRaw != 0 {
 		return fmt.Errorf(
-			"post-delete verification failed: remaining raw-chat prefixes=%d expected=%d; rerun preview",
-			postPreview.RawChatSnapshotPrefixes,
-			expectedRemainingRaw,
+			"post-delete verification failed: raw-chat prefixes outside the wave changed (unexpected=%d missing=%d); rerun preview",
+			unexpectedRaw,
+			missingRaw,
 		)
 	}
 	return nil
@@ -625,7 +640,7 @@ func deletionOrder(objects []objectRef) []objectRef {
 
 func confirmationToken(preview previewOutput) string {
 	return fmt.Sprintf(
-		"DELETE %d GCS FIRESTORE EXPORT SNAPSHOTS CONTAINING RAW YOUTUBE CHAT (%d OBJECTS) FROM %s PROJECT %s BUCKET %s PREFIXES %s THROUGH %s LEAVING %d RAW SNAPSHOTS",
+		"DELETE %d GCS FIRESTORE EXPORT SNAPSHOTS CONTAINING RAW YOUTUBE CHAT (%d OBJECTS) FROM %s PROJECT %s BUCKET %s PREFIXES %s THROUGH %s LEAVING %d RAW SNAPSHOTS SET %s",
 		preview.CandidateRawChatSnapshotPrefixes,
 		preview.CandidateObjectCount,
 		strings.ToUpper(preview.Target.Environment),
@@ -634,7 +649,16 @@ func confirmationToken(preview previewOutput) string {
 		strings.TrimSuffix(preview.OldestCandidatePrefix, "/"),
 		strings.TrimSuffix(preview.NewestCandidatePrefix, "/"),
 		preview.RawChatSnapshotPrefixes-preview.CandidateRawChatSnapshotPrefixes,
+		shortDigest(preview.CandidateSetSHA256),
 	)
+}
+
+func shortDigest(digest string) string {
+	const length = 16
+	if len(digest) > length {
+		return digest[:length]
+	}
+	return digest
 }
 
 func topLevelPrefix(objectName string) string {
