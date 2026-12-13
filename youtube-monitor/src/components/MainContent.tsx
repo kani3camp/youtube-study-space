@@ -17,19 +17,22 @@ import {
 	firestoreSeatConverter,
 	firestoreWorkNameTrendConverter,
 	getFirebaseApp,
-	type SystemConstants,
 } from '../lib/firestore'
+import {
+	handleConstantsSnapshot,
+	handleSeatsSnapshot,
+	handleWorkNameTrendSnapshot,
+} from '../lib/snapshot-handlers'
 import {
 	buildRoomLayouts,
 	desiredMaxSeatsByVacancyRate,
 	desiredMemberMaxSeats,
 } from '../rooms/max-seats'
 import {
-	allRooms,
+	getAllRooms,
 	numSeatsInGeneralAllBasicRooms,
 	numSeatsInMemberAllBasicRooms,
 } from '../rooms/rooms-config'
-import { mainContent } from '../styles/MainContent.styles'
 import type {
 	Menu,
 	Seat,
@@ -38,9 +41,8 @@ import type {
 } from '../types/api'
 import type { RoomLayout } from '../types/room-layout'
 import CenterLoading from './CenterLoading'
-import Message from './Message'
-import SeatsPage, { type LayoutPageProps } from './SeatsPage'
-import TickerBoard from './TickerBoard'
+import RoomPages from './RoomPages'
+import type { LayoutPageProps } from './SeatsPage'
 
 const PAGING_INTERVAL_MSEC = Constants.pagingIntervalSeconds * 1000
 
@@ -84,8 +86,8 @@ const Seats: FC<SeatsProps> = ({ menuItems, onReadError }) => {
 	// biome-ignore lint/correctness/useExhaustiveDependencies: initFirestore は初期化時のみ呼ぶ意図的な設計
 	useEffect(() => {
 		if (process.env.NEXT_PUBLIC_API_KEY === undefined) {
-			alert(
-				'配信画面を表示できません。ライブチャット、または緊急連絡フォームからご連絡ください。',
+			console.error(
+				'配信画面を表示できません。NEXT_PUBLIC_API_KEY が設定されていません。',
 			)
 		}
 
@@ -137,7 +139,10 @@ const Seats: FC<SeatsProps> = ({ menuItems, onReadError }) => {
 	 */
 	// biome-ignore lint/correctness/useExhaustiveDependencies: これらの依存関係は意図的に指定
 	useEffect(() => {
-		reviewMaxSeats()
+		reviewMaxSeats().catch((error: unknown) => {
+			console.error('failed to review max seats', error)
+			onReadError(error)
+		})
 	}, [
 		latestGeneralSeats,
 		latestMemberSeats,
@@ -187,13 +192,12 @@ const Seats: FC<SeatsProps> = ({ menuItems, onReadError }) => {
 		const unsubscribers = [
 			onSnapshot(
 				generalSeatsQuery,
-				(querySnapshot) => {
-					const seats: Seat[] = []
-					for (const doc of querySnapshot.docs) {
-						seats.push(doc.data())
-					}
-					setLatestGeneralSeats(seats)
-				},
+				(querySnapshot) =>
+					handleSeatsSnapshot(
+						querySnapshot,
+						setLatestGeneralSeats,
+						onReadError,
+					),
 				onReadError,
 			),
 		]
@@ -203,13 +207,8 @@ const Seats: FC<SeatsProps> = ({ menuItems, onReadError }) => {
 		unsubscribers.push(
 			onSnapshot(
 				memberSeatsQuery,
-				(querySnapshot) => {
-					const seats: Seat[] = []
-					for (const doc of querySnapshot.docs) {
-						seats.push(doc.data())
-					}
-					setLatestMemberSeats(seats)
-				},
+				(querySnapshot) =>
+					handleSeatsSnapshot(querySnapshot, setLatestMemberSeats, onReadError),
 				onReadError,
 			),
 		)
@@ -220,19 +219,12 @@ const Seats: FC<SeatsProps> = ({ menuItems, onReadError }) => {
 		unsubscribers.push(
 			onSnapshot(
 				workNameTrendQuery,
-				(querySnapshot) => {
-					const workNameTrend: WorkNameTrend[] = []
-					for (const doc of querySnapshot.docs) {
-						workNameTrend.push(doc.data())
-					}
-					if (workNameTrend.length === 1) {
-						setLatestWorkNameTrend(workNameTrend[0])
-					} else if (workNameTrend.length > 1) {
-						throw new Error(
-							`Found ${workNameTrend.length} work name trend documents in Firestore, but only one is expected. This may cause incorrect application behavior. Please ensure that only one document exists in the 'work-name-trend' collection.`,
-						)
-					}
-				},
+				(querySnapshot) =>
+					handleWorkNameTrendSnapshot(
+						querySnapshot,
+						setLatestWorkNameTrend,
+						onReadError,
+					),
 				onReadError,
 			),
 		)
@@ -240,22 +232,20 @@ const Seats: FC<SeatsProps> = ({ menuItems, onReadError }) => {
 		unsubscribers.push(
 			onSnapshot(
 				doc(db, 'config', 'constants').withConverter(constantsConverter),
-				(doc) => {
-					const generalMaxSeats = (doc.data() as SystemConstants).max_seats
-					const memberMaxSeats = (doc.data() as SystemConstants)
-						.member_max_seats
-					const minVacancyRate = (doc.data() as SystemConstants)
-						.min_vacancy_rate
-					const youtubeMembershipEnabled = (doc.data() as SystemConstants)
-						.youtube_membership_enabled
-					const fixedMaxSeatsEnabled = (doc.data() as SystemConstants)
-						.fixed_max_seats_enabled
-					setLatestGeneralMaxSeats(generalMaxSeats)
-					setLatestMemberMaxSeats(memberMaxSeats)
-					setLatestMinVacancyRate(minVacancyRate)
-					setLatestYoutubeMembershipEnabled(youtubeMembershipEnabled)
-					setLatestFixedMaxSeatsEnabled(fixedMaxSeatsEnabled)
-				},
+				(snapshot) =>
+					handleConstantsSnapshot(
+						snapshot,
+						(constants) => {
+							setLatestGeneralMaxSeats(constants.max_seats)
+							setLatestMemberMaxSeats(constants.member_max_seats)
+							setLatestMinVacancyRate(constants.min_vacancy_rate)
+							setLatestYoutubeMembershipEnabled(
+								constants.youtube_membership_enabled,
+							)
+							setLatestFixedMaxSeatsEnabled(constants.fixed_max_seats_enabled)
+						},
+						onReadError,
+					),
 				onReadError,
 			),
 		)
@@ -288,22 +278,6 @@ const Seats: FC<SeatsProps> = ({ menuItems, onReadError }) => {
 		setPageProps(newPageProps)
 	}
 
-	const layoutPagesMemo = useMemo(
-		() =>
-			pageProps.map((pageProp) => (
-				<SeatsPage
-					key={`${pageProp.memberOnly ? 'member' : 'general'}-${pageProp.firstSeatId}`}
-					firstSeatId={pageProp.firstSeatId}
-					roomLayout={pageProp.roomLayout}
-					usedSeats={pageProp.usedSeats}
-					display={pageProp.display}
-					memberOnly={pageProp.memberOnly}
-					menuImageMap={menuImageMap}
-				/>
-			)),
-		[pageProps, menuImageMap],
-	)
-
 	/**
 	 * 座席数の見直しを行う。
 	 * 座席数の増減が必要な場合は、APIにリクエストを送信し、ルーム数を調整する。
@@ -328,6 +302,7 @@ const Seats: FC<SeatsProps> = ({ menuItems, onReadError }) => {
 			return
 		}
 
+		const allRooms = getAllRooms()
 		const generalBasicRoomSeats = numSeatsInGeneralAllBasicRooms()
 		const memberBasicRoomSeats = numSeatsInMemberAllBasicRooms()
 		const finalDesiredGeneralMaxSeats = snapshotFixedMaxSeatsEnabled
@@ -393,19 +368,20 @@ const Seats: FC<SeatsProps> = ({ menuItems, onReadError }) => {
 		desiredGeneralMaxSeats: number,
 		desiredMemberMaxSeats: number,
 	) => {
-		await fetcher<SetDesiredMaxSeatsResponse>(api.setDesiredMaxSeats, {
-			method: 'POST',
-			body: JSON.stringify({
-				desired_max_seats: desiredGeneralMaxSeats,
-				desired_member_max_seats: desiredMemberMaxSeats,
-			}),
-		})
-			.then(async () => {
-				console.log('request succeeded')
+		// fetcher は設定不足のとき Promise を返す前に例外を投げるため、try で囲む。
+		// 席数変更の失敗は Firestore の読み取りエラーとして扱わず、購読と表示を続ける。
+		try {
+			await fetcher<SetDesiredMaxSeatsResponse>(api.setDesiredMaxSeats, {
+				method: 'POST',
+				body: JSON.stringify({
+					desired_max_seats: desiredGeneralMaxSeats,
+					desired_member_max_seats: desiredMemberMaxSeats,
+				}),
 			})
-			.catch((e) => {
-				console.error('request failed', e)
-			})
+			console.log('request succeeded')
+		} catch (e) {
+			console.error('request failed', e)
+		}
 	}
 
 	/**
@@ -485,34 +461,20 @@ const Seats: FC<SeatsProps> = ({ menuItems, onReadError }) => {
 		}
 	}
 
-	const messageMemo = useMemo(
-		() => (
-			<Message
-				currentPageIndex={currentPageIndex}
-				currentPagesLength={pageProps.length}
-				currentPageIsMember={
-					pageProps.length > 0 && currentPageIndex < pageProps.length
-						? pageProps[currentPageIndex].memberOnly
-						: false
-				}
-				seats={latestGeneralSeats.concat(latestMemberSeats)}
-			/>
-		),
-		[currentPageIndex, latestGeneralSeats, latestMemberSeats, pageProps],
-	)
-
-	const tickerMemo = useMemo(
-		() => <TickerBoard workNameTrend={latestWorkNameTrend} />,
-		[latestWorkNameTrend],
+	const allSeats = useMemo(
+		() => latestGeneralSeats.concat(latestMemberSeats),
+		[latestGeneralSeats, latestMemberSeats],
 	)
 
 	if (pageProps.length > 0) {
 		return (
-			<div css={mainContent}>
-				{layoutPagesMemo}
-				{messageMemo}
-				{tickerMemo}
-			</div>
+			<RoomPages
+				pages={pageProps}
+				currentPageIndex={currentPageIndex}
+				seats={allSeats}
+				workNameTrend={latestWorkNameTrend}
+				menuImageMap={menuImageMap}
+			/>
 		)
 	}
 	return <CenterLoading />

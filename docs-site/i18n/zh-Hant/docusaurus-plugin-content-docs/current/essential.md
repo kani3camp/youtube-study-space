@@ -1,4 +1,5 @@
 ---
+
 title: 必須指令
 sidebar_position: 1
 ---
@@ -18,7 +19,6 @@ sidebar_position: 1
 進入房間並開始工作。
 
 您的座位將被隨機選擇。
-
 
 ### 坐在特定座位
 

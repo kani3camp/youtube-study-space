@@ -1,4 +1,5 @@
 ---
+
 title: 必須コマンド
 sidebar_position: 1
 ---
@@ -6,7 +7,6 @@ sidebar_position: 1
 ## はじめに
 
 コマンドは、`!`から始まります。
-
 
 ## !in
 
@@ -19,7 +19,6 @@ sidebar_position: 1
 入室して作業を始めます。
 
 席はランダムに選ばれます。
-
 
 ### 指定した席に座る
 
@@ -62,7 +61,6 @@ sidebar_position: 1
 /3
 ```
 
-
 ### 作業名を指定する {#work-option}
 
 `work`オプションを付けると、作業名を指定して作業を始められます。
@@ -78,7 +76,6 @@ sidebar_position: 1
 ```text title="例：Send Emailという作業名にする。"
 !in work Send Email
 ```
-
 
 `work `から始まる作業名を使いたいときは、オプション名を省略できません。
 
@@ -116,7 +113,6 @@ sidebar_position: 1
 設定可能な値は`5`～`360`の整数です。
 デフォルト値は`120`のため、指定しない場合は 120 分で自動退室します。
 
-
 ### メニュー注文を指定する {#order-option}
 
 `order`オプションを付けると、メニューの注文を指定して作業を始められます。
@@ -124,7 +120,6 @@ sidebar_position: 1
 ```text title="例：入室と同時にメニューアイテム5を注文する。"
 !in order 5
 ```
-
 
 :::info
 
@@ -161,8 +156,6 @@ sidebar_position: 1
 :::info
 `!in`の代わりに、`!work`が使えます。好きなほうを使ってください。
 :::
-
-
 
 ## !out
 

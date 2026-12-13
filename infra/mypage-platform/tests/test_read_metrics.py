@@ -17,6 +17,9 @@ import foundation_contract as c
 import runtime_contract as r
 
 METRICS = "MYPAGE_READ_METRICS"
+# 既存のSchedulerのretry設定。retry_count以外はAPIの既定値をproviderが記録する。
+METADATA_RETRY = {"retry_count": 0, "max_retry_duration": "0s", "min_backoff_duration": "5s",
+                  "max_backoff_duration": "3600s", "max_doublings": 5}
 
 
 def settings_fixture():
@@ -57,12 +60,15 @@ def plan_fixture(enabled, public=False, action="no-op"):
             }],
         }],
     )
+    existing = set(r.maintenance_resource_contract()) | set(r.metadata_cleanup_resource_contract())
+    for address in r.METADATA_SCHEDULE.values():
+        resources[address].update(retry_config=[dict(METADATA_RETRY)], state="ENABLED")
     return {
         "format_version": "1.2", "complete": True, "errored": False,
         "variables": {"runtime_settings": {"value": value}, "public_invoker": {"value": public}},
         "resource_changes": [
             {"address": address, "mode": "managed", "provider_name": "registry.terraform.io/hashicorp/google",
-             "change": {"actions": ["no-op"] if address == r.INVOKER or address in r.maintenance_resource_contract() else [action],
+             "change": {"actions": ["no-op"] if address == r.INVOKER or address in existing else [action],
                         "after": after, "after_unknown": {}}}
             for address, after in resources.items()
         ],

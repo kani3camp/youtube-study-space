@@ -1,6 +1,6 @@
-"""operator_release.py(DEVオペレーターJob配備)と operator_identity.py が、競合・失敗時に正しく止まるかをテストする。
+"""operator_release.py(Operator imageを使うJobの配備)と operator_identity.py が、競合・失敗時に正しく止まるかをテストする。
 
-目的: イメージ以外の設定が変わる、他のJobを更新する、競合した更新を上書きする、といった配備の不具合を検出する。クラウド認証情報は使わない。
+目的: イメージ以外の設定が変わる、対象外のJobを更新する、Jobの一部だけを黙って更新する、競合した更新を上書きする、といった配備の不具合を検出する。クラウド認証情報は使わない。
 使われる場面: infra/mypage-platform/scripts/check-local.sh の `unittest discover`。CI GCP Terraform の terraform-tests(validate.sh 経由)で実行される。.github/scripts/test_ci_deploy_workflows.py にも名前が出てくる。
 失敗したとき: CI GCP Terraform が失敗し、PRをマージできない。
 なくした場合: オペレーター配備スクリプトの安全装置が壊れても気づけなくなる。構造は test_backend_release.py と似ている。
@@ -37,11 +37,22 @@ def legacy_image():
     return o.runtime.REPOSITORY + '@sha256:' + 'c' * 64
 
 
-def job(*, after=False, image=None):
+MAINTENANCE = 'mypage-maintenance-operator'
+
+
+def built_source():
+    # The source files of a commit whose operator image contains /app/mypage-metadata-cleanup.
+    root = Path(o.__file__).resolve().parents[3]
+    return {o.METADATA_COMMAND_SOURCE: 'package main\n',
+            o.OPERATOR_DOCKERFILE: (root / o.OPERATOR_DOCKERFILE).read_text()}
+
+
+def job(*, after=False, image=None, name=MAINTENANCE):
+    spec = o.JOBS[name]
     container = {
         'image': release()['image_digest'] if after else (image or legacy_image()),
-        'command': ['/app/mypage-maintenance-operator'],
-        'args': [],
+        'command': list(spec['command']),
+        'args': list(spec['args']),
         'resources': {'limits': {'cpu': '1', 'memory': '512Mi'}},
         'env': [
             {'name': 'GOOGLE_CLOUD_PROJECT', 'value': o.c.PROJECT},
@@ -49,8 +60,8 @@ def job(*, after=False, image=None):
         ],
     }
     return {
-        'name': o.JOB_NAME,
-        'uid': 'synthetic-job-uid',
+        'name': o.JOB_NAMES[name],
+        'uid': 'synthetic-job-uid-' + name,
         'etag': 'new-job-etag' if after else 'old-job-etag',
         'generation': '2' if after else '1',
         'observedGeneration': '2' if after else '1',
@@ -68,9 +79,9 @@ def job(*, after=False, image=None):
             'taskCount': 1,
             'parallelism': 1,
             'template': {
-                'serviceAccount': 'mypage-maintenance-job@' + o.c.PROJECT + '.iam.gserviceaccount.com',
+                'serviceAccount': spec['serviceAccount'],
                 'maxRetries': 0,
-                'timeout': '60s',
+                'timeout': spec['timeout'],
                 'executionEnvironment': 'EXECUTION_ENVIRONMENT_GEN2',
                 'containers': [container],
             },
@@ -175,7 +186,7 @@ class OperatorReleaseTest(unittest.TestCase):
                      'done': False}
         urls = []
 
-        def request(token, body=None, *, url=o.JOB_URL, missing_ok=False):
+        def request(token, body=None, *, url=o.JOB_URL, missing_ok=False, timeout=o.REQUEST_TIMEOUT_SECONDS):
             urls.append(url)
             return job(after=len(urls) >= 3) | ({'reconciling': True} if len(urls) == 3 else {})
 
@@ -206,82 +217,285 @@ class OperatorReleaseTest(unittest.TestCase):
                  self.assertRaisesRegex(ValueError, 'operator-job-ready-timeout'):
                 o.wait_job_update('token', operation, job(), release())
 
-    def execute(self, *, moved=False, unchanged=False, superseded=False, without=None):
-        before_job = job(after=unchanged)
-        after_job = deepcopy(before_job) if unchanged else job(after=True)
-        job_calls, gets = [], 0
+    def execute(self, *, moved=None, unchanged=(), superseded=False, without=None, missing=None,
+                source_files=None, advance=None, error=None):
+        """Run deploy() against fake Jobs. unchanged lists Jobs already serving the target image.
+
+        advance(kind, name, timeout) returns the seconds a request takes on the fake clock
+        (kind is head, git, get or patch). Every request's timeout must end by the deadline.
+        """
+        start = 1000.0
+        now = [start]
+
+        def tick(kind, name, timeout):
+            self.assertLessEqual(timeout, start + o.DEPLOY_BUDGET_SECONDS - now[0])
+            if advance:
+                now[0] += advance(kind, name, timeout)
+
+        before_jobs = {name: job(after=name in unchanged, name=name) for name in o.JOBS}
+        after_jobs = {name: deepcopy(before_jobs[name]) if name in unchanged else job(after=True, name=name)
+                      for name in o.JOBS}
+        written, gets = [], {name: 0 for name in o.JOBS}
+        by_url = {url: name for name, url in o.JOB_URLS.items()}
+        by_patch = {url: name for name, url in o.JOB_PATCH_URLS.items()}
         with tempfile.TemporaryDirectory() as directory:
             env = environment() | {'RUNNER_TEMP': directory}
             if without:
                 env.pop(without)
             path = Path(directory) / 'mypage-operator-release-record.json'
 
-            def github(url, *, token=None, github=False):
+            def github(url, *, token=None, github=False, timeout=None):
                 # The real branch HEAD check runs; only the HTTP transport is fake.
+                self.assertTrue(0 < timeout <= o.GITHUB_TIMEOUT_SECONDS)
+                tick('head', None, timeout)
                 self.assertTrue(github and token == 'synthetic-github')
                 self.assertTrue(url.endswith('/git/ref/heads/' + o.c.REF.removeprefix('refs/heads/')))
                 return 200, {}, json.dumps({'object': {'sha': env['GITHUB_SHA']}}).encode()
 
-            def jobrequest(token, body=None, *, url=o.JOB_URL, missing_ok=False):
-                nonlocal gets
+            def jobrequest(token, body=None, *, url=o.JOB_URL, missing_ok=False, timeout=o.REQUEST_TIMEOUT_SECONDS):
+                self.assertTrue(0 < timeout <= o.REQUEST_TIMEOUT_SECONDS)
+                tick('patch' if body is not None else 'get', by_patch.get(url) or by_url.get(url), timeout)
                 if body is not None:
-                    self.assertEqual(url, o.JOB_PATCH_URL)
-                    self.assertEqual(json.loads(path.read_bytes())['jobStatus'], 'pending')
-                    job_calls.append(deepcopy(body))
+                    name = by_patch[url]
+                    entry = next(item for item in json.loads(path.read_bytes())['jobs'] if item['name'] == name)
+                    self.assertEqual(entry['status'], 'pending')
+                    self.assertEqual(body['name'], o.JOB_NAMES[name])
+                    written.append((name, deepcopy(body)))
                     return {'name': 'projects/' + o.c.PROJECT + '/locations/' + o.c.REGION +
                             '/operations/synthetic', 'done': True}
-                if url != o.JOB_URL:
-                    return {'name': url.removeprefix('https://run.googleapis.com/v2/'), 'done': True}
-                gets += 1
-                if moved and gets == 2:
-                    return before_job | {'labels': {'foreign': 'change'}}
-                value = deepcopy(after_job if job_calls else before_job)
-                if superseded and job_calls and gets >= 4:
+                name = by_url[url]
+                gets[name] += 1
+                if name == missing:
+                    self.assertTrue(missing_ok)
+                    return None
+                if name == moved and gets[name] == 2:
+                    return before_jobs[name] | {'labels': {'foreign': 'change'}}
+                done = any(item[0] == name for item in written)
+                value = deepcopy(after_jobs[name] if done else before_jobs[name])
+                if superseded and name == MAINTENANCE and done and gets[name] >= 4:
                     value['labels'] = {'foreign': 'change'}
-                # A maintenance execution may change output-only counters.
+                # An execution may change output-only counters at any time.
                 value['executionCount'] += 10
                 value['latestCreatedExecution'] = {'name': 'executions/concurrent'}
                 return value
 
+            files = source_files if source_files is not None else built_source()
+
+            def git(args, timeout=None):
+                # Only the git transport is fake; verify_metadata_command reads the source as in CI.
+                self.assertTrue(0 < timeout <= o.GIT_TIMEOUT_SECONDS)
+                tick('git', None, timeout)
+                command, target = args[0], args[-1]
+                sha, _, name = target.partition(':')
+                self.assertEqual(sha, release()['image_source_sha'])
+                if name not in files:
+                    return 128, b''
+                return 0, (b'' if command == 'cat-file' else files[name].encode())
+
             with patch.object(o, 'declaration', return_value=release()), \
                  patch.object(o, 'registry'), patch.object(o.hosting, 'http', side_effect=github), \
+                 patch.object(o, 'git_source', side_effect=git), \
+                 patch.object(o.time, 'monotonic', side_effect=lambda: now[0]), \
                  patch.object(o, 'job_request', side_effect=jobrequest), patch.object(o.time, 'sleep'):
-                if moved or superseded or without:
+                if error:
+                    with self.assertRaisesRegex(ValueError, error):
+                        o.deploy(env)
+                elif moved or superseded or without or missing or source_files is not None:
                     with self.assertRaises(ValueError):
                         o.deploy(env)
                 else:
                     o.deploy(env)
             record = json.loads(path.read_bytes()) if path.exists() else None
-        return job_calls, record
+        return written, record
 
-    def test_release_updates_job_once_and_records_previous_image(self):
-        calls, record = self.execute()
-        self.assertEqual(len(calls), 1)
-        self.assertEqual(record['schemaVersion'], 1)
-        self.assertEqual(record['jobStatus'], 'confirmed')
+    def test_release_updates_every_operator_job_once_and_records_previous_images(self):
+        written, record = self.execute()
+        self.assertEqual([name for name, _ in written], list(o.JOBS))
+        self.assertEqual(list(o.JOBS), [MAINTENANCE, 'mypage-metadata-cleanup', 'mypage-metadata-health'])
+        for name, body in written:
+            container = body['template']['template']['containers'][0]
+            self.assertEqual(container['image'], release()['image_digest'])
+            self.assertEqual(container['command'], o.JOBS[name]['command'])
+            self.assertEqual(container['args'], o.JOBS[name]['args'])
+        self.assertEqual(record['schemaVersion'], 2)
         self.assertEqual(record['readback'], 'passed')
-        self.assertEqual(record['previousImageDigest'], legacy_image())
         self.assertEqual(record['imageDigest'], release()['image_digest'])
+        self.assertEqual(record['jobs'], [{'name': name, 'previousImageDigest': legacy_image(),
+                                           'previousGeneration': '1', 'status': 'confirmed'} for name in o.JOBS])
 
-    def test_unchanged_job_is_recorded_without_write(self):
-        calls, record = self.execute(unchanged=True)
-        self.assertEqual(calls, [])
-        self.assertEqual(record['jobStatus'], 'unchanged')
+    def test_release_updates_only_jobs_that_do_not_serve_the_target(self):
+        # After Terraform creates the metadata Jobs with the API bootstrap image,
+        # the maintenance Job may already serve the target image.
+        written, record = self.execute(unchanged=(MAINTENANCE,))
+        self.assertEqual([name for name, _ in written], ['mypage-metadata-cleanup', 'mypage-metadata-health'])
+        self.assertEqual([entry['status'] for entry in record['jobs']], ['unchanged', 'confirmed', 'confirmed'])
         self.assertEqual(record['readback'], 'passed')
+
+    def test_unchanged_jobs_are_recorded_without_write(self):
+        written, record = self.execute(unchanged=tuple(o.JOBS))
+        self.assertEqual(written, [])
+        self.assertEqual([entry['status'] for entry in record['jobs']], ['unchanged'] * 3)
+        self.assertEqual(record['readback'], 'passed')
+
+    def test_missing_job_stops_before_any_write_or_record(self):
+        for name in o.JOBS:
+            with self.subTest(missing=name):
+                written, record = self.execute(missing=name)
+                self.assertEqual(written, [])
+                self.assertIsNone(record)
 
     def test_missing_github_token_stops_before_any_job_write(self):
-        calls, record = self.execute(without='GITHUB_TOKEN')
-        self.assertEqual(calls, [])
+        written, record = self.execute(without='GITHUB_TOKEN')
+        self.assertEqual(written, [])
         self.assertIsNone(record)
 
     def test_competing_job_change_prevents_write_and_late_change_fails_readback(self):
-        calls, record = self.execute(moved=True)
-        self.assertEqual(calls, [])
-        self.assertEqual(record['jobStatus'], 'pending')
-        calls, record = self.execute(superseded=True)
-        self.assertEqual(len(calls), 1)
+        written, record = self.execute(moved=MAINTENANCE)
+        self.assertEqual(written, [])
+        self.assertEqual([entry['status'] for entry in record['jobs']], ['pending'] * 3)
+        # A change to a later Job stops before its write; earlier Jobs stay confirmed.
+        written, record = self.execute(moved='mypage-metadata-health')
+        self.assertEqual([name for name, _ in written], [MAINTENANCE, 'mypage-metadata-cleanup'])
+        self.assertEqual([entry['status'] for entry in record['jobs']], ['confirmed', 'confirmed', 'pending'])
+        self.assertEqual(record['readback'], 'pending')
+        written, record = self.execute(superseded=True)
+        self.assertEqual(len(written), 3)
         self.assertEqual(record['readback'], 'pending')
 
+    def test_operator_image_without_the_metadata_command_is_rejected_before_any_write(self):
+        dockerfile = built_source()[o.OPERATOR_DOCKERFILE]
+        for name, files in (
+            ('no-command-package', {o.OPERATOR_DOCKERFILE: dockerfile}),
+            ('not-built', {o.METADATA_COMMAND_SOURCE: 'package main\n',
+                           o.OPERATOR_DOCKERFILE: dockerfile.replace(o.METADATA_BUILD_LINES[0], '')}),
+            ('not-copied', {o.METADATA_COMMAND_SOURCE: 'package main\n',
+                            o.OPERATOR_DOCKERFILE: dockerfile.replace(o.METADATA_BUILD_LINES[1], '')}),
+            ('no-dockerfile', {o.METADATA_COMMAND_SOURCE: 'package main\n'}),
+        ):
+            with self.subTest(source=name):
+                written, record = self.execute(source_files=files)
+                self.assertEqual(written, [])
+                self.assertIsNone(record)
+        # The current operator Dockerfile builds and ships the command.
+        for line in o.METADATA_BUILD_LINES:
+            self.assertIn(line, dockerfile)
+
+    def test_no_job_is_patched_once_the_shared_budget_is_too_short(self):
+        # The write window ends FINAL_RESERVE_SECONDS before the deadline.
+        window = o.DEPLOY_BUDGET_SECONDS - o.FINAL_RESERVE_SECONDS
+        # The first Job's write uses most of the window; the next PATCH would start
+        # without time left to confirm it, so the release stops before writing it.
+        written, record = self.execute(
+            advance=lambda kind, name, timeout: window - o.MIN_WRITE_SECONDS + 1 if kind == 'patch' else 0,
+            error='^operator-deploy-budget$')
+        self.assertEqual([name for name, _ in written], [MAINTENANCE])
+        self.assertEqual([entry['status'] for entry in record['jobs']], ['confirmed', 'pending', 'pending'])
+        self.assertEqual(record['readback'], 'pending')
+        # Slow pre-checks (inside the same deadline) leave no room for a write:
+        # the release stops with every Job untouched and its recovery record saved.
+        written, record = self.execute(
+            advance=lambda kind, name, timeout: (window - o.MIN_WRITE_SECONDS) / 2 + 1 if kind == 'git' else 0,
+            error='^operator-deploy-budget$')
+        self.assertEqual(written, [])
+        self.assertEqual([entry['status'] for entry in record['jobs']], ['pending'] * 3)
+        # Pre-checks that pass the deadline stop before the record exists.
+        written, record = self.execute(
+            advance=lambda kind, name, timeout: o.DEPLOY_BUDGET_SECONDS if kind == 'head' else 0,
+            error='^operator-deploy-budget$')
+        self.assertEqual(written, [])
+        self.assertIsNone(record)
+        with self.assertRaisesRegex(ValueError, '^operator-deploy-budget$'), \
+             patch.object(o.time, 'monotonic', return_value=1000.0 + o.DEPLOY_BUDGET_SECONDS - 1):
+            o.start_job_update('token', job(), release(), 1000.0 + o.DEPLOY_BUDGET_SECONDS)
+
+    def test_final_readback_fits_in_the_reserve_even_when_every_request_uses_its_timeout(self):
+        # Writes that run up to the end of the write window still leave the final
+        # readback (all Jobs and the branch HEAD) its worst case before the deadline.
+        window = o.DEPLOY_BUDGET_SECONDS - o.FINAL_RESERVE_SECONDS
+        state = {'writes': 0, 'heads': 0}
+
+        def advance(kind, name, timeout):
+            if kind == 'head':
+                state['heads'] += 1
+            if kind == 'patch':
+                state['writes'] += 1
+                # The last write is confirmed just before the write window closes.
+                return (window - o.MIN_WRITE_SECONDS) / 2 if state['writes'] < 3 else 0
+            final = state['writes'] == 3 and (kind == 'get' or state['heads'] == 2)
+            return timeout if final else 0
+
+        written, record = self.execute(advance=advance)
+        self.assertEqual(len(written), 3)
+        self.assertEqual(record['readback'], 'passed')
+        self.assertGreaterEqual(o.FINAL_RESERVE_SECONDS,
+                                len(o.JOBS) * o.REQUEST_TIMEOUT_SECONDS + o.GITHUB_TIMEOUT_SECONDS)
+        # The whole step, with the reserve, stays inside the job's 10-minute limit
+        # and the 600-second deployer token, leaving time for checkout, auth and upload.
+        self.assertLessEqual(o.DEPLOY_BUDGET_SECONDS + 60, 600)
+        guide = (Path(o.hosting.ROOT) / 'docs/mypage/release/backend-ci.md').read_text(encoding='utf-8')
+        self.assertIn('合わせて ' + str(o.DEPLOY_BUDGET_SECONDS) + ' 秒', guide)
+        self.assertIn('最後の ' + str(o.FINAL_RESERVE_SECONDS) + ' 秒', guide)
+
+    def test_job_requests_use_at_most_the_remaining_budget(self):
+        with patch.object(o.time, 'monotonic', return_value=100.0):
+            self.assertEqual(o.remaining(105.0, 'operator-deploy-budget'), 5.0)
+            self.assertEqual(o.remaining(1000.0, 'operator-deploy-budget'), o.REQUEST_TIMEOUT_SECONDS)
+            with self.assertRaisesRegex(ValueError, '^operator-job-ready-timeout$'):
+                o.remaining(100.0, 'operator-job-ready-timeout')
+        for timeout in (0, -1, o.REQUEST_TIMEOUT_SECONDS + 1):
+            with self.subTest(timeout=timeout), self.assertRaisesRegex(ValueError, '^operator-job-timeout$'):
+                o.job_request('token', url=o.JOB_URL, timeout=timeout)
+
+    def test_each_job_baseline_requires_its_own_terraform_owned_configuration(self):
+        for name in o.JOBS:
+            o.job_baseline(job(name=name), release())
+        cleanup, health = 'mypage-metadata-cleanup', 'mypage-metadata-health'
+        for name, mutate in (
+            (cleanup, lambda x: x['template']['template']['containers'][0].update(args=['-mode=health'])),
+            (health, lambda x: x['template']['template']['containers'][0].update(args=[])),
+            (cleanup, lambda x: x['template']['template'].update(timeout='60s')),
+            (health, lambda x: x['template']['template'].update(serviceAccount=o.JOBS[MAINTENANCE]['serviceAccount'])),
+            (MAINTENANCE, lambda x: x['template']['template'].update(serviceAccount=o.JOBS[cleanup]['serviceAccount'])),
+            (MAINTENANCE, lambda x: x['template']['template']['containers'][0].update(args=['-mode=run'])),
+            (cleanup, lambda x: x.update(name=o.JOB_PREFIX + 'other-job')),
+            (cleanup, lambda x: x.update(name='projects/other/locations/' + o.c.REGION + '/jobs/' + cleanup)),
+        ):
+            candidate = job(name=name)
+            mutate(candidate)
+            with self.subTest(name=name, mutate=mutate), self.assertRaises(ValueError):
+                o.job_baseline(candidate, release())
+
+    def test_job_requests_are_limited_to_the_fixed_jobs(self):
+        for url in ('https://run.googleapis.com/v2/' + o.JOB_PREFIX + 'other-job',
+                    o.JOB_URLS['mypage-metadata-cleanup'] + ':run',
+                    'https://run.googleapis.com/v2/projects/' + o.c.PROJECT + '/locations/' + o.c.REGION + '/services/mypage-api'):
+            with self.subTest(url=url), self.assertRaisesRegex(ValueError, '^operator-job-url$'):
+                o.job_request('token', url=url)
+        with self.assertRaisesRegex(ValueError, '^operator-job-url$'):
+            o.job_request('token', {'name': 'x'}, url=o.JOB_URLS['mypage-metadata-health'])
+
+    def test_receipt_requires_every_job_confirmed_or_unchanged(self):
+        record = {'schemaVersion': 2, 'environment': o.c.ENVIRONMENT, 'sourceSHA': 'a' * 40, 'readback': 'passed',
+                  'imageDigest': release()['image_digest'],
+                  'jobs': [{'name': name, 'status': status} for name, status in
+                           zip(o.JOBS, ('unchanged', 'confirmed', 'confirmed'))]}
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'record.json'
+            env = {'RECORD': str(path), 'GITHUB_SHA': 'a' * 40}
+            path.write_text(json.dumps(record))
+            o.receipt(env)
+            for mutate in (
+                lambda x: x['jobs'][2].update(status='accepted'),
+                lambda x: x['jobs'].pop(),
+                lambda x: x['jobs'].reverse(),
+                lambda x: x.update(schemaVersion=1),
+                lambda x: x.update(readback='pending'),
+            ):
+                candidate = deepcopy(record)
+                mutate(candidate)
+                path.write_text(json.dumps(candidate))
+                with self.subTest(mutate=mutate), self.assertRaises(ValueError):
+                    o.receipt(env)
 
 if __name__ == '__main__':
     unittest.main()

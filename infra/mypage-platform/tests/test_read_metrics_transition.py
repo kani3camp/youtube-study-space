@@ -32,8 +32,11 @@ def fixture(enabled=True, public=False):
                                 ("MYPAGE_YOUTUBE_API_KEY", "mypage-youtube-api-key", "youtube_api_key_version")):
         env.append({"name": name, "value_source": [{"secret_key_ref": [{"secret": secret, "version": value[field]}]}]})
     resources = r.resource_contract(public=public, value=value)
-    for address in (r.MAINTENANCE_ROLE, r.MAINTENANCE_IMAGE_ROLE):
+    for address in (r.MAINTENANCE_ROLE, r.MAINTENANCE_IMAGE_ROLE, r.METADATA_ROLE, r.METADATA_INVOKER_ROLE):
         resources[address]["deleted"] = False
+    for address in r.METADATA_SCHEDULE.values():
+        resources[address].update(retry_config=[{"retry_count": 0, "max_retry_duration": "0s", "min_backoff_duration": "5s",
+                                                 "max_backoff_duration": "3600s", "max_doublings": 5}], state="ENABLED")
     resources[r.SERVICE].update(
         scaling=[{"min_instance_count": 0, "max_instance_count": 1, "scaling_mode": "AUTOMATIC"}],
         traffic=[{"type": "TRAFFIC_TARGET_ALLOCATION_TYPE_LATEST", "percent": 100}],
@@ -280,6 +283,42 @@ class MetricsTransitionTest(unittest.TestCase):
             mutation(state)
             with self.subTest(mutation=mutation), self.assertRaises(c.ContractError):
                 m.validate_readback(state, plan)
+
+    def test_readback_tolerates_job_executions_but_not_job_changes(self):
+        jobs = (r.MAINTENANCE_JOB, *r.METADATA_JOB.values())
+
+        def job_state(state, address):
+            return next(x["values"] for x in state["values"]["root_module"]["child_modules"][0]["resources"]
+                        if x["address"] == address)
+
+        for address in jobs:
+            plan = fixture()
+            state = applied_state(plan)
+            # A scheduled execution between the saved Plan and the readback changes only outputs.
+            job_state(state, address).update(
+                execution_count=12, latest_created_execution=[{"name": "executions/scheduled"}],
+                terminal_condition=[{"state": "CONDITION_SUCCEEDED"}], conditions=[], reconciling=False,
+                etag="after-execution")
+            with self.subTest(address=address, change="execution"):
+                m.validate_readback(state, plan)
+            for name, mutate in (
+                ("image", lambda job: job["template"][0]["template"][0]["containers"][0].update(
+                    image=r.OPERATOR_REPOSITORY + "@sha256:" + "e" * 64)),
+                ("timeout", lambda job: job["template"][0]["template"][0].update(timeout="3600s")),
+                ("generation", lambda job: job.update(generation="99")),
+                ("labels", lambda job: job.update(labels={"foreign": "change"})),
+            ):
+                changed = deepcopy(state)
+                mutate(job_state(changed, address))
+                with self.subTest(address=address, change=name), \
+                     self.assertRaisesRegex(c.ContractError, "^metrics-readback-other-resource$"):
+                    m.validate_readback(changed, plan)
+        # Resources other than Jobs are still compared exactly.
+        plan = fixture()
+        state = applied_state(plan)
+        job_state(state, r.METADATA_SCHEDULE["run"]).update(state="PAUSED")
+        with self.assertRaisesRegex(c.ContractError, "^metrics-readback-other-resource$"):
+            m.validate_readback(state, plan)
 
     def test_rollback_binds_newly_observed_revision_not_the_old_plan(self):
         plan = fixture(False)
