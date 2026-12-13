@@ -29,6 +29,7 @@ func TestCurrentArchiveDeletionUsesBoundParameterStableJobAndReread(t *testing.T
 		var body any
 		switch {
 		case r.Method == http.MethodGet && strings.Contains(r.URL.Path, "/tables/"):
+			assert.NotContains(t, r.URL.Path, "/tables/live-chat-history", "retired raw archive table must not be a deletion target")
 			if !strings.HasSuffix(r.URL.Path, "/user-activity-history") {
 				w.WriteHeader(404)
 				assert.NoError(t, json.NewEncoder(w).Encode(map[string]any{"error": map[string]any{"code": 404, "message": "not found"}}))

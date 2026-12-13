@@ -22,7 +22,7 @@ var minimumStorageDurations = map[string]time.Duration{
 
 // prefixEligibility is the deletion eligibility of one complete snapshot
 // prefix. A prefix is deletable only as a whole: if any object is held or still
-// under retention, the entire prefix is excluded from the current wave.
+// under retention, the entire prefix is not deletable.
 type prefixEligibility struct {
 	Held bool
 	// Incomplete marks a prefix whose listing lacks the metadata needed to

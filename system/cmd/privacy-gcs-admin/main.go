@@ -26,9 +26,6 @@ const (
 )
 
 type objectRef struct {
-	Name                string
-	Generation          int64
-	Size                int64
 	Created             time.Time
 	StorageClass        string
 	RetentionExpiration time.Time
@@ -64,7 +61,7 @@ type safetyCheck struct {
 
 type previewOutput struct {
 	GeneratedAt                      time.Time        `json:"generated_at"`
-	Target                           gcsPurgeTarget   `json:"target"`
+	Target                           gcsAuditTarget   `json:"target"`
 	FirestoreRawChatRows             int64            `json:"firestore_raw_chat_rows"`
 	VersioningEnabled                bool             `json:"versioning_enabled"`
 	SoftDeleteRetention              string           `json:"soft_delete_retention,omitempty"`
@@ -104,7 +101,7 @@ func main() {
 }
 
 func run(ctx context.Context, args []string) error {
-	if len(args) < 5 {
+	if len(args) != 5 {
 		return usageError()
 	}
 
@@ -112,7 +109,7 @@ func run(ctx context.Context, args []string) error {
 	environment := strings.TrimSpace(args[2])
 	expectedProjectID := strings.TrimSpace(args[3])
 	expectedBucketName := strings.TrimSpace(args[4])
-	if command != "preview" || len(args) != 5 {
+	if command != "preview" {
 		return usageError()
 	}
 
@@ -143,7 +140,7 @@ func run(ctx context.Context, args []string) error {
 		return fmt.Errorf("resolve GCP project ID: %w", err)
 	}
 	configuredBucketName := strings.TrimSpace(constants.GcsFirestoreExportBucketName)
-	target, err := buildGCSPurgeTarget(
+	target, err := buildGCSAuditTarget(
 		environment,
 		expectedProjectID,
 		actualProjectID,
@@ -224,9 +221,6 @@ func inspectBucket(ctx context.Context, bucket *storage.BucketHandle) (bucketInv
 			byPrefix[prefix] = entry
 		}
 		object := objectRef{
-			Name:                attrs.Name,
-			Generation:          attrs.Generation,
-			Size:                attrs.Size,
 			Created:             attrs.Created,
 			StorageClass:        attrs.StorageClass,
 			RetentionExpiration: attrs.RetentionExpirationTime,
@@ -282,7 +276,7 @@ func inspectBucket(ctx context.Context, bucket *storage.BucketHandle) (bucketInv
 
 // selectCandidatePrefixes returns the raw-chat snapshot prefixes that can be
 // deleted as complete prefixes at now. Prefixes that are held or still under
-// retention are left for a later wave.
+// retention are not deletable yet.
 func selectCandidatePrefixes(now time.Time, inventory bucketInventory) []prefixInventory {
 	var candidates []prefixInventory
 	for _, prefix := range inventory.Prefixes {
@@ -298,7 +292,7 @@ func selectCandidatePrefixes(now time.Time, inventory bucketInventory) []prefixI
 
 func buildPreview(
 	now time.Time,
-	target gcsPurgeTarget,
+	target gcsAuditTarget,
 	inventory bucketInventory,
 	firestoreRawChatRows int64,
 ) previewOutput {

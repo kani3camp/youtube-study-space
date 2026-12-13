@@ -1,13 +1,12 @@
 package main
 
 import (
-	"fmt"
 	"testing"
 	"time"
 )
 
-func testGCSTarget(bucketName string) gcsPurgeTarget {
-	return gcsPurgeTarget{
+func testGCSTarget(bucketName string) gcsAuditTarget {
+	return gcsAuditTarget{
 		Environment: developmentEnvironment,
 		ProjectID:   "youtube-study-space-dev",
 		BucketName:  bucketName,
@@ -18,12 +17,8 @@ func testGCSTarget(bucketName string) gcsPurgeTarget {
 // each, all created at created.
 func rawPrefixWithObjects(name string, created time.Time, count int) prefixInventory {
 	prefix := prefixInventory{Prefix: name, LatestCreatedAt: created, ContainsRawChat: true}
-	for i := range count {
-		objectName := fmt.Sprintf("%sall_namespaces/kind_users/output-%d", name, i)
-		if i == 0 {
-			objectName = name + "all_namespaces/kind_live-chat-history/output-0"
-		}
-		prefix.Objects = append(prefix.Objects, objectRef{Name: objectName, Size: 10, Created: created})
+	for range count {
+		prefix.Objects = append(prefix.Objects, objectRef{Created: created})
 		prefix.ObjectCount++
 		prefix.Bytes += 10
 	}
@@ -33,7 +28,7 @@ func rawPrefixWithObjects(name string, created time.Time, count int) prefixInven
 func cleanPrefix(name string, created time.Time) prefixInventory {
 	return prefixInventory{
 		Prefix:          name,
-		Objects:         []objectRef{{Name: name + "all_namespaces/kind_users/output-0", Size: 10, Created: created}},
+		Objects:         []objectRef{{Created: created}},
 		ObjectCount:     1,
 		Bytes:           10,
 		LatestCreatedAt: created,

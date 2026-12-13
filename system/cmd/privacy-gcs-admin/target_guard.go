@@ -11,19 +11,19 @@ const (
 	productionEnvironment  = "production"
 )
 
-type gcsPurgeTarget struct {
+type gcsAuditTarget struct {
 	Environment string `json:"environment"`
 	ProjectID   string `json:"project_id"`
 	BucketName  string `json:"bucket_name"`
 }
 
-func buildGCSPurgeTarget(
+func buildGCSAuditTarget(
 	environment string,
 	expectedProjectID string,
 	actualProjectID string,
 	expectedBucketName string,
 	configuredBucketName string,
-) (gcsPurgeTarget, error) {
+) (gcsAuditTarget, error) {
 	environment = strings.TrimSpace(environment)
 	expectedProjectID = strings.TrimSpace(expectedProjectID)
 	actualProjectID = strings.TrimSpace(actualProjectID)
@@ -31,7 +31,7 @@ func buildGCSPurgeTarget(
 	configuredBucketName = strings.TrimSpace(configuredBucketName)
 
 	if environment != developmentEnvironment && environment != productionEnvironment {
-		return gcsPurgeTarget{}, fmt.Errorf(
+		return gcsAuditTarget{}, fmt.Errorf(
 			"environment must be %q or %q: %q",
 			developmentEnvironment,
 			productionEnvironment,
@@ -39,33 +39,33 @@ func buildGCSPurgeTarget(
 		)
 	}
 	if expectedProjectID == "" {
-		return gcsPurgeTarget{}, errors.New("expected GCP project ID is required")
+		return gcsAuditTarget{}, errors.New("expected GCP project ID is required")
 	}
 	if actualProjectID == "" {
-		return gcsPurgeTarget{}, errors.New("credential GCP project ID is empty")
+		return gcsAuditTarget{}, errors.New("credential GCP project ID is empty")
 	}
 	if expectedProjectID != actualProjectID {
-		return gcsPurgeTarget{}, fmt.Errorf(
-			"GCP project mismatch: expected=%q credential=%q; refusing to inspect or mutate",
+		return gcsAuditTarget{}, fmt.Errorf(
+			"GCP project mismatch: expected=%q credential=%q; refusing to inspect",
 			expectedProjectID,
 			actualProjectID,
 		)
 	}
 	if expectedBucketName == "" {
-		return gcsPurgeTarget{}, errors.New("expected GCS bucket name is required")
+		return gcsAuditTarget{}, errors.New("expected GCS bucket name is required")
 	}
 	if configuredBucketName == "" {
-		return gcsPurgeTarget{}, errors.New("configured GCS bucket name is empty")
+		return gcsAuditTarget{}, errors.New("configured GCS bucket name is empty")
 	}
 	if expectedBucketName != configuredBucketName {
-		return gcsPurgeTarget{}, fmt.Errorf(
-			"GCS bucket mismatch: expected=%q configured=%q; refusing to inspect or mutate",
+		return gcsAuditTarget{}, fmt.Errorf(
+			"GCS bucket mismatch: expected=%q configured=%q; refusing to inspect",
 			expectedBucketName,
 			configuredBucketName,
 		)
 	}
 
-	return gcsPurgeTarget{
+	return gcsAuditTarget{
 		Environment: environment,
 		ProjectID:   actualProjectID,
 		BucketName:  configuredBucketName,

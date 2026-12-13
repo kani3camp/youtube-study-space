@@ -55,7 +55,7 @@ func (g OwnerDeletionGates) check(e supportdelete.Execution, now time.Time) erro
 	return nil
 }
 
-// CurrentBigQueryDataは現在の固定3テーブルだけを操作する実SDK境界。
+// CurrentBigQueryDataは現在の固定2テーブルと`tmp`だけを操作する実SDK境界。
 type FirebaseDeletionClient interface {
 	GetUser(context.Context, string) (*auth.UserRecord, error)
 	RevokeRefreshTokens(context.Context, string) error

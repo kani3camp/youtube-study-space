@@ -34,6 +34,7 @@ type report struct {
 }
 
 type configAudit struct {
+	ProjectID                      string `json:"project_id"`
 	ConfiguredHistoryRetentionDays int    `json:"configured_history_retention_days"`
 	GCSExportBucketName            string `json:"gcs_export_bucket_name"`
 	GCPRegion                      string `json:"gcp_region"`
@@ -125,6 +126,7 @@ func run(ctx context.Context) error {
 		GeneratedAt: now,
 		Cutoff:      cutoff,
 		Config: configAudit{
+			ProjectID:                      projectID,
 			ConfiguredHistoryRetentionDays: constants.CollectionHistoryRetentionDays,
 			GCSExportBucketName:            constants.GcsFirestoreExportBucketName,
 			GCPRegion:                      constants.GcpRegion,
@@ -136,61 +138,7 @@ func run(ctx context.Context) error {
 		GCS:      gcs,
 	}
 
-	if constants.CollectionHistoryRetentionDays > rawYouTubeDataRetentionDays {
-		report.Warnings = append(
-			report.Warnings,
-			fmt.Sprintf(
-				"configured collection-history-retention-days is %d, greater than the raw YouTube data limit of %d days",
-				constants.CollectionHistoryRetentionDays,
-				rawYouTubeDataRetentionDays,
-			),
-		)
-	}
-	if report.BigQuery.TableExists {
-		report.Warnings = append(
-			report.Warnings,
-			fmt.Sprintf(
-				"retired BigQuery raw live chat table exists again with %d rows; find the writer before handling the rows",
-				report.BigQuery.TotalRows,
-			),
-		)
-	}
-	if len(gcs.LifecycleRules) == 0 {
-		report.Warnings = append(
-			report.Warnings,
-			"GCS export bucket has no lifecycle rule visible to this audit; historical Firestore exports may remain indefinitely",
-		)
-	}
-	if gcs.SoftDeleteRetention != "" && gcs.SoftDeleteRetention != "0s" {
-		report.Warnings = append(
-			report.Warnings,
-			"GCS soft delete retains deleted objects beyond their live-object deletion time; include that duration when evaluating effective retention",
-		)
-	}
-	if gcs.Objects.LiveObjectsOlderThanCutoff > 0 {
-		report.Warnings = append(
-			report.Warnings,
-			fmt.Sprintf(
-				"GCS has %d live objects older than the raw YouTube data cutoff",
-				gcs.Objects.LiveObjectsOlderThanCutoff,
-			),
-		)
-	}
-	if gcs.Objects.SoftDeletedObjectCount > 0 {
-		report.Warnings = append(
-			report.Warnings,
-			fmt.Sprintf(
-				"GCS still retains %d soft-deleted objects until their hard-delete times",
-				gcs.Objects.SoftDeletedObjectCount,
-			),
-		)
-	}
-	if gcs.Objects.LiveListError != "" || gcs.Objects.SoftDeletedListError != "" {
-		report.Warnings = append(
-			report.Warnings,
-			"GCS object inventory was only partially available; inspect list errors before changing retention",
-		)
-	}
+	report.Warnings = auditWarnings(report)
 
 	encoder := json.NewEncoder(os.Stdout)
 	encoder.SetIndent("", "  ")
@@ -278,4 +226,66 @@ func inspectGCS(
 		},
 	)
 	return audit
+}
+
+// auditWarnings lists the retention findings an operator must look at. The
+// retired raw BigQuery table reappearing is always reported.
+func auditWarnings(r report) []string {
+	var warnings []string
+	if r.Config.ConfiguredHistoryRetentionDays > rawYouTubeDataRetentionDays {
+		warnings = append(
+			warnings,
+			fmt.Sprintf(
+				"configured collection-history-retention-days is %d, greater than the raw YouTube data limit of %d days",
+				r.Config.ConfiguredHistoryRetentionDays,
+				rawYouTubeDataRetentionDays,
+			),
+		)
+	}
+	if r.BigQuery.TableExists {
+		warnings = append(
+			warnings,
+			fmt.Sprintf(
+				"retired BigQuery raw live chat table exists again with %d rows; find the writer before handling the rows",
+				r.BigQuery.TotalRows,
+			),
+		)
+	}
+	if len(r.GCS.LifecycleRules) == 0 {
+		warnings = append(
+			warnings,
+			"GCS export bucket has no lifecycle rule visible to this audit; historical Firestore exports may remain indefinitely",
+		)
+	}
+	if r.GCS.SoftDeleteRetention != "" && r.GCS.SoftDeleteRetention != "0s" {
+		warnings = append(
+			warnings,
+			"GCS soft delete retains deleted objects beyond their live-object deletion time; include that duration when evaluating effective retention",
+		)
+	}
+	if r.GCS.Objects.LiveObjectsOlderThanCutoff > 0 {
+		warnings = append(
+			warnings,
+			fmt.Sprintf(
+				"GCS has %d live objects older than the raw YouTube data cutoff",
+				r.GCS.Objects.LiveObjectsOlderThanCutoff,
+			),
+		)
+	}
+	if r.GCS.Objects.SoftDeletedObjectCount > 0 {
+		warnings = append(
+			warnings,
+			fmt.Sprintf(
+				"GCS still retains %d soft-deleted objects until their hard-delete times",
+				r.GCS.Objects.SoftDeletedObjectCount,
+			),
+		)
+	}
+	if r.GCS.Objects.LiveListError != "" || r.GCS.Objects.SoftDeletedListError != "" {
+		warnings = append(
+			warnings,
+			"GCS object inventory was only partially available; inspect list errors before changing retention",
+		)
+	}
+	return warnings
 }

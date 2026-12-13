@@ -26,7 +26,7 @@ YouTube の生ライブチャット（`live-chat-history`）は永続保存し�
 
 ## 再出現の確認（read-only）
 
-`system/` ディレクトリで、`.env` の `CREDENTIAL_FILE_LOCATION` に対象環境の認証情報を指定して実行します。各コマンドは、認証情報のプロジェクトと引数で渡したプロジェクトが一致するかを照合します。
+`system/` ディレクトリで、`.env` の `CREDENTIAL_FILE_LOCATION` に対象環境の認証情報を指定して実行します。`raw-chat-drain-audit` と `privacy-gcs-admin preview` は、認証情報のプロジェクトと引数で渡したプロジェクトが一致するかを照合します。`privacy-retention-audit` は引数を取らないので、出力の `config.project_id` が対象環境と一致することを確認してから結果を読みます。
 
 ```sh
 go run ./cmd/raw-chat-drain-audit <environment> <project-id>
@@ -38,7 +38,7 @@ go run ./cmd/privacy-retention-audit
 | --- | --- |
 | `raw-chat-drain-audit` | `total_rows=0`, `drained=true` |
 | `privacy-gcs-admin preview` | `raw_chat_absent=true`（Firestore raw 0 件、raw を含むスナップショット 0 件、versioning 無効、最新エクスポートが 72 時間以内） |
-| `privacy-retention-audit` の `bigquery` | `table_exists=false` |
+| `privacy-retention-audit` | `config.project_id` が対象環境と一致し、`bigquery.table_exists=false` |
 
 `privacy-gcs-admin preview` が見るのは live の名前空間だけで、soft delete 中のオブジェクトは見ません。soft delete 側を確認するときは、閲覧権限で認証して `gcloud storage ls --soft-deleted 'gs://<bucket>/**'` を実行し、`/kind_live-chat-history/` を含むオブジェクトを数えます。
 

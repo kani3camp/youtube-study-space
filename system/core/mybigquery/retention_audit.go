@@ -31,9 +31,9 @@ type rawLiveChatRetentionAuditRow struct {
 }
 
 // InspectRawLiveChatRetention reports the current age distribution of raw
-// live-chat rows without modifying the table. A missing table is reported as
-// TableExists=false instead of an error, so the read-only audit keeps working
-// after the raw archive table has been retired.
+// live-chat rows without modifying the table. A missing table in an existing
+// dataset is reported as TableExists=false instead of an error, so the
+// read-only audit keeps working after the raw archive table has been retired.
 func (c *BigqueryController) InspectRawLiveChatRetention(
 	ctx context.Context,
 	cutoff time.Time,
@@ -44,7 +44,13 @@ func (c *BigqueryController) InspectRawLiveChatRetention(
 		DatasetName,
 		LiveChatHistoryMainTableName,
 	)
-	if _, err := c.Client.Dataset(DatasetName).Table(LiveChatHistoryMainTableName).Metadata(ctx); err != nil {
+	// tables.get also answers 404 when the dataset or project is wrong, so the
+	// shared dataset must be readable before a table 404 can mean "retired".
+	dataset := c.Client.Dataset(DatasetName)
+	if _, err := dataset.Metadata(ctx); err != nil {
+		return RawLiveChatRetentionAudit{}, fmt.Errorf("read %s dataset metadata: %w", DatasetName, err)
+	}
+	if _, err := dataset.Table(LiveChatHistoryMainTableName).Metadata(ctx); err != nil {
 		var apiErr *googleapi.Error
 		if errors.As(err, &apiErr) && apiErr.Code == http.StatusNotFound {
 			return RawLiveChatRetentionAudit{}, nil

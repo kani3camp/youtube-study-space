@@ -21,14 +21,8 @@ func rawPrefixCreated(name string, created time.Time, storageClass string) prefi
 		LatestCreatedAt: created,
 		ContainsRawChat: true,
 	}
-	for _, objectName := range []string{
-		name + "all_namespaces/kind_users/output-0",
-		name + "all_namespaces/kind_live-chat-history/output-0",
-		name + name[:len(name)-1] + ".overall_export_metadata",
-	} {
+	for range testRawObjectsPerPrefix {
 		prefix.Objects = append(prefix.Objects, objectRef{
-			Name:         objectName,
-			Size:         10,
 			Created:      created,
 			StorageClass: storageClass,
 		})
