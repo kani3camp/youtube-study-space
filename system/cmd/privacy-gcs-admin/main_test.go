@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -14,17 +15,27 @@ func testGCSTarget(bucketName string) gcsPurgeTarget {
 	}
 }
 
+// rawPrefixWithObjects builds a raw-chat prefix with count objects of 10 bytes
+// each, all created at created.
+func rawPrefixWithObjects(name string, created time.Time, count int) prefixInventory {
+	prefix := prefixInventory{Prefix: name, LatestCreatedAt: created, ContainsRawChat: true}
+	for i := range count {
+		objectName := fmt.Sprintf("%sall_namespaces/kind_users/output-%d", name, i)
+		if i == 0 {
+			objectName = name + "all_namespaces/kind_live-chat-history/output-0"
+		}
+		prefix.Objects = append(prefix.Objects, objectRef{Name: objectName, Size: 10, Created: created})
+		prefix.ObjectCount++
+		prefix.Bytes += 10
+	}
+	return prefix
+}
+
 func readyPrefixInventory() (time.Time, []prefixInventory) {
 	now := time.Date(2026, time.August, 14, 14, 15, 0, 0, time.UTC)
 	oldRaw := time.Date(2026, time.August, 5, 15, 0, 0, 0, time.UTC)
 	prefixes := []prefixInventory{
-		{
-			Prefix:          "raw-2026-08-05/",
-			ObjectCount:     12,
-			Bytes:           120,
-			LatestCreatedAt: oldRaw,
-			ContainsRawChat: true,
-		},
+		rawPrefixWithObjects("raw-2026-08-05/", oldRaw, 12),
 	}
 	for day := 1; day <= minimumCleanSnapshotsAfterRaw; day++ {
 		prefixes = append(prefixes, prefixInventory{
@@ -81,12 +92,7 @@ func TestBuildPreviewRefusesWhenNotEnoughCleanSnapshotsFollowRaw(t *testing.T) {
 
 	now := time.Date(2026, time.August, 14, 14, 15, 0, 0, time.UTC)
 	inventory := bucketInventory{Prefixes: []prefixInventory{
-		{
-			Prefix:          "raw/",
-			ObjectCount:     9,
-			LatestCreatedAt: now.Add(-48 * time.Hour),
-			ContainsRawChat: true,
-		},
+		rawPrefixWithObjects("raw/", now.Add(-48*time.Hour), 9),
 		{
 			Prefix:          "clean/",
 			LatestCreatedAt: now.Add(-24 * time.Hour),
@@ -118,26 +124,37 @@ func TestBuildPreviewRefusesWhenVersioningEnabled(t *testing.T) {
 	}
 }
 
-func TestDeletionOrderKeepsRawObjectsUntilLast(t *testing.T) {
+func TestCheckApplyRequestRefusesMismatchedRequests(t *testing.T) {
 	t.Parallel()
 
-	objects := []objectRef{
-		{Name: "snapshot/all_namespaces/kind_live-chat-history/output-0"},
-		{Name: "snapshot/all_namespaces/kind_users/output-0"},
-		{Name: "snapshot/snapshot.overall_export_metadata"},
-		{Name: "snapshot/all_namespaces/kind_live-chat-history/all_namespaces_kind_live-chat-history.export_metadata"},
+	now, prefixes := readyPrefixInventory()
+	preview := buildPreview(now, testGCSTarget("backup-bucket"), bucketInventory{Prefixes: prefixes}, 0)
+	valid := applyOptions{
+		ExpectedPrefixes: preview.CandidateRawChatSnapshotPrefixes,
+		ExpectedObjects:  preview.CandidateObjectCount,
+		Confirm:          preview.RequiredConfirmation,
+	}
+	if err := checkApplyRequest(preview, valid); err != nil {
+		t.Fatalf("checkApplyRequest(valid) error = %v", err)
 	}
 
-	ordered := deletionOrder(objects)
-	seenRaw := false
-	for _, object := range ordered {
-		isRaw := strings.Contains(object.Name, rawLiveChatPathMarker)
-		if isRaw {
-			seenRaw = true
-			continue
-		}
-		if seenRaw {
-			t.Fatalf("non-raw object %q appears after raw object", object.Name)
+	notReady := preview
+	notReady.ReadyToApply = false
+	cases := map[string]struct {
+		preview previewOutput
+		mutate  func(*applyOptions)
+	}{
+		"prefix count":       {preview, func(o *applyOptions) { o.ExpectedPrefixes++ }},
+		"object count":       {preview, func(o *applyOptions) { o.ExpectedObjects++ }},
+		"token":              {preview, func(o *applyOptions) { o.Confirm += "X" }},
+		"production flag":    {preview, func(o *applyOptions) { o.AllowProduction = true }},
+		"safety checks fail": {notReady, func(*applyOptions) {}},
+	}
+	for name, tc := range cases {
+		options := valid
+		tc.mutate(&options)
+		if err := checkApplyRequest(tc.preview, options); err == nil {
+			t.Fatalf("%s: checkApplyRequest() error = nil", name)
 		}
 	}
 }

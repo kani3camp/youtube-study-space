@@ -27,20 +27,95 @@ type deletionResult struct {
 	err error
 }
 
-func splitDeletionPhases(inventory bucketInventory) (nonRawObjects, rawMarkerObjects []objectRef) {
-	for _, prefix := range inventory.Prefixes {
-		if !prefix.ContainsRawChat {
+type waveSummary struct {
+	DeletedPrefixes int
+	DeletedObjects  int64
+}
+
+// splitPrefixObjects splits one candidate prefix so that every raw marker
+// object is deleted after all non-raw objects of the same prefix. A partially
+// deleted prefix therefore still contains its raw marker and is rediscovered by
+// the next preview.
+func splitPrefixObjects(prefix prefixInventory) (nonRawObjects, rawMarkerObjects []objectRef) {
+	for _, object := range prefix.Objects {
+		if strings.Contains(object.Name, rawLiveChatPathMarker) {
+			rawMarkerObjects = append(rawMarkerObjects, object)
 			continue
 		}
-		for _, object := range prefix.Objects {
-			if strings.Contains(object.Name, rawLiveChatPathMarker) {
-				rawMarkerObjects = append(rawMarkerObjects, object)
-				continue
-			}
-			nonRawObjects = append(nonRawObjects, object)
-		}
+		nonRawObjects = append(nonRawObjects, object)
 	}
 	return nonRawObjects, rawMarkerObjects
+}
+
+// deleteWave deletes the candidate prefixes one prefix at a time and stops at
+// the first prefix that cannot be deleted completely. At most one prefix is
+// left partially deleted, and that prefix keeps its raw marker unless only raw
+// marker deletions failed.
+func deleteWave(
+	ctx context.Context,
+	candidates []prefixInventory,
+	concurrency int,
+	progressInterval time.Duration,
+	progressWriter io.Writer,
+	deleteObject objectDeleteFunc,
+) (waveSummary, error) {
+	var summary waveSummary
+	if progressWriter == nil {
+		progressWriter = io.Discard
+	}
+	if progressInterval <= 0 {
+		progressInterval = deleteProgressInterval
+	}
+	writeProgress(progressWriter, "privacy-gcs-admin: delete wave started prefixes=%d\n", len(candidates))
+	lastProgress := time.Now()
+	for index, prefix := range candidates {
+		if err := ctx.Err(); err != nil {
+			return summary, fmt.Errorf(
+				"delete wave canceled after deleted_prefixes=%d/%d; rerun preview before retrying: %w",
+				summary.DeletedPrefixes, len(candidates), err,
+			)
+		}
+		nonRawObjects, rawMarkerObjects := splitPrefixObjects(prefix)
+		if !prefix.ContainsRawChat || len(rawMarkerObjects) == 0 {
+			return summary, fmt.Errorf(
+				"delete wave refused prefix %d/%d because it has no raw-chat marker; only raw-chat prefixes may be deleted",
+				index+1, len(candidates),
+			)
+		}
+		for _, phase := range []struct {
+			name    string
+			objects []objectRef
+		}{
+			{name: "non-raw", objects: nonRawObjects},
+			{name: "raw-marker", objects: rawMarkerObjects},
+		} {
+			phaseSummary, err := deleteObjectsBounded(
+				ctx, phase.name, phase.objects, concurrency, progressInterval, io.Discard, deleteObject,
+			)
+			summary.DeletedObjects += phaseSummary.Deleted
+			if err != nil {
+				return summary, fmt.Errorf(
+					"delete wave stopped at prefix %d/%d after deleted_prefixes=%d deleted_objects=%d; rerun preview before retrying: %w",
+					index+1, len(candidates), summary.DeletedPrefixes, summary.DeletedObjects, err,
+				)
+			}
+		}
+		summary.DeletedPrefixes++
+		if time.Since(lastProgress) >= progressInterval {
+			writeProgress(
+				progressWriter,
+				"privacy-gcs-admin: delete wave progress prefixes=%d/%d objects=%d\n",
+				summary.DeletedPrefixes, len(candidates), summary.DeletedObjects,
+			)
+			lastProgress = time.Now()
+		}
+	}
+	writeProgress(
+		progressWriter,
+		"privacy-gcs-admin: delete wave finished prefixes=%d objects=%d\n",
+		summary.DeletedPrefixes, summary.DeletedObjects,
+	)
+	return summary, nil
 }
 
 func deleteObjectsBounded(
