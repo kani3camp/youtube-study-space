@@ -67,7 +67,10 @@ describe('Sidebar', () => {
 		// 「!in作業名」と続けて読まれないよう、コマンドと作業名の間を空白より広く空ける
 		const enterCommand = screen.getByText('!in')
 		expect(enterCommand.nextElementSibling).toHaveTextContent('作業名')
-		expect(enterCommand.parentElement).toHaveStyle({ gap: '0.5em' })
+		expect(enterCommand.parentElement).toHaveStyle({
+			display: 'inline-flex',
+			gap: '0.5em',
+		})
 		expect(screen.getByText('!out').parentElement).toHaveTextContent(
 			'退室は !out',
 		)
