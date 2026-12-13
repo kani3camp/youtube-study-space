@@ -60,7 +60,7 @@ go run ./cmd/privacy-retention-admin apply-bigquery \
   --expected-rows <preview-count> --confirm '<exact-preview-token>'
 ```
 
-GCS については [GCS の追加条件](gcs-raw-chat-cleanup.md) で retention・hold・費用・復元カバー範囲を確認したうえで実施してください（一部のみ削除可能な状態で一括 apply は使いません）。
+GCS については [GCS の追加条件](gcs-raw-chat-cleanup.md) で retention・hold・費用・復元カバー範囲を確認したうえで実施してください（retention / hold 中のプレフィックスは自動で次のウェーブへ残るため、raw が 0 件になるまでウェーブを繰り返します）。
 
 purge 後は、Firestore raw が 0 件、指定 cutoff の BigQuery 候補が 0 件、GCS 本番名前空間の raw プレフィックスが 0 件であること、および共有データセット・バケット・保持テーブルと通常サービスが正常であることを確認します（GCS は名前空間からの削除と soft-delete 期間後の完全削除を分けて記録し、失敗や `unknown` を完了扱いしません）。
 

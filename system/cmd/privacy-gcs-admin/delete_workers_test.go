@@ -31,7 +31,7 @@ func TestSplitDeletionPhasesKeepsRawMarkersSeparate(t *testing.T) {
 		},
 	}}
 
-	nonRaw, rawMarkers := splitDeletionPhases(inventory)
+	nonRaw, rawMarkers := splitDeletionPhases(inventory.Prefixes)
 	if len(nonRaw) != 2 {
 		t.Fatalf("len(nonRaw) = %d, want 2", len(nonRaw))
 	}

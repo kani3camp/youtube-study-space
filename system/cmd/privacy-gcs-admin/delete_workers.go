@@ -27,8 +27,12 @@ type deletionResult struct {
 	err error
 }
 
-func splitDeletionPhases(inventory bucketInventory) (nonRawObjects, rawMarkerObjects []objectRef) {
-	for _, prefix := range inventory.Prefixes {
+// splitDeletionPhases splits the objects of the given candidate raw-chat
+// prefixes so that every raw marker object is deleted after all non-raw objects.
+// A partially deleted prefix therefore still contains its raw marker and is
+// rediscovered by the next preview.
+func splitDeletionPhases(candidates []prefixInventory) (nonRawObjects, rawMarkerObjects []objectRef) {
+	for _, prefix := range candidates {
 		if !prefix.ContainsRawChat {
 			continue
 		}
