@@ -8,17 +8,11 @@ import {
 import type { GetStaticProps } from 'next'
 import { serverSideTranslations } from 'next-i18next/pages/serverSideTranslations'
 import { type FC, useCallback, useEffect, useState } from 'react'
-import AmbientFrame from '../components/AmbientFrame'
-import BackgroundImage from '../components/BackgroundImage'
 import BgmPlayer from '../components/BgmPlayer'
-import Clock from '../components/Clock'
-import ColorBar from '../components/ColorBar'
 import Seats from '../components/MainContent'
-import MenuDisplay from '../components/MenuDisplay'
 import MonitorAccessStatus from '../components/MonitorAccessStatus'
 import MonitorAuthGate from '../components/MonitorAuthGate'
-import Timer from '../components/Timer'
-import Usage from '../components/Usage'
+import MonitorScreen from '../components/MonitorScreen'
 import { useTimeTheme } from '../hooks/use-time-theme'
 import { firestoreMenuConverter, getFirebaseApp } from '../lib/firestore'
 import { reportMonitorAccessIssue } from '../lib/monitor-access-issues'
@@ -26,7 +20,6 @@ import {
 	classifyMonitorFirestoreError,
 	type MonitorFirestoreIssue,
 } from '../lib/monitor-firestore-access'
-import { themedRoot } from '../styles/AmbientFrame.styles'
 import type { Menu } from '../types/api'
 
 export const Monitor: FC = () => {
@@ -34,7 +27,7 @@ export const Monitor: FC = () => {
 	const [readFailure, setReadFailure] = useState<MonitorFirestoreIssue | null>(
 		null,
 	)
-	const { timeTheme, textTone, contrastBridge } = useTimeTheme()
+	const presentation = useTimeTheme()
 	const handleReadError = useCallback((error: unknown) => {
 		setReadFailure((current) => current ?? classifyMonitorFirestoreError(error))
 	}, [])
@@ -84,28 +77,12 @@ export const Monitor: FC = () => {
 	}
 
 	return (
-		<div
-			css={themedRoot}
-			data-time-theme={timeTheme}
-			data-text-tone={textTone}
-			data-contrast-bridge={contrastBridge ? 'true' : undefined}
-			style={{
-				height: 1080,
-				width: 1920,
-				margin: 0,
-				position: 'relative',
-			}}
-		>
-			<BackgroundImage />
-			<BgmPlayer />
-			<Clock />
-			<Usage />
-			<MenuDisplay menuItems={menuItems} />
-			<Timer />
-			<ColorBar />
-			<Seats menuItems={menuItems} onReadError={handleReadError} />
-			<AmbientFrame />
-		</div>
+		<MonitorScreen
+			presentation={presentation}
+			menuItems={menuItems}
+			bgm={<BgmPlayer />}
+			rooms={<Seats menuItems={menuItems} onReadError={handleReadError} />}
+		/>
 	)
 }
 

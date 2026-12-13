@@ -4,7 +4,11 @@ import type {
 	Timestamp,
 } from 'firebase/firestore'
 import type { Seat } from '../types/api'
-import { firestoreSeatConverter } from './firestore'
+import {
+	firestoreMenuConverter,
+	firestoreSeatConverter,
+	firestoreWorkNameTrendConverter,
+} from './firestore'
 
 const timestamp = {} as Timestamp
 
@@ -165,4 +169,72 @@ function baseSeat(appearance: Seat['appearance']): Seat {
 
 test('Seat.state is the work/break literal union shared with the backend', () => {
 	expectTypeOf<Seat['state']>().toEqualTypeOf<'work' | 'break'>()
+})
+
+test('a seat without names is read with empty names', () => {
+	const {
+		'user-display-name': _displayName,
+		'work-name': _workName,
+		...withoutNames
+	} = firestoreSeatWithAppearance(canonicalAppearance)
+	expect(
+		firestoreSeatConverter.fromFirestore(
+			snapshotWith(withoutNames),
+			{} as SnapshotOptions,
+		),
+	).toMatchObject({ user_display_name: '', work_name: '' })
+})
+
+test.each([
+	[null, ''],
+	[100, '100'],
+])('names of %s in a seat are read as text', (value, expected) => {
+	expect(
+		firestoreSeatConverter.fromFirestore(
+			snapshotWith({
+				...firestoreSeatWithAppearance(canonicalAppearance),
+				'user-display-name': value,
+				'work-name': value,
+			}),
+			{} as SnapshotOptions,
+		),
+	).toMatchObject({ user_display_name: expected, work_name: expected })
+})
+
+test.each([
+	[undefined, ''],
+	[null, ''],
+	[100, '100'],
+])('a menu name of %s is read as text', (name, expected) => {
+	expect(
+		firestoreMenuConverter.fromFirestore(
+			snapshotWith({ code: 'coffee', name }),
+			{} as SnapshotOptions,
+		),
+	).toEqual({ code: 'coffee', name: expected, image: '' })
+})
+
+test('an empty ranking or examples saved as null is read as an empty list', () => {
+	const read = (ranking: unknown) =>
+		firestoreWorkNameTrendConverter.fromFirestore(
+			snapshotWith({ ranking, 'ranked-at': timestamp }),
+			{} as SnapshotOptions,
+		).ranking
+	expect(read(null)).toEqual([])
+	expect(read([{ rank: 1, genre: '語学', count: 2, examples: null }])).toEqual([
+		{ rank: 1, genre: '語学', count: 2, examples: [] },
+	])
+})
+
+test('a genre and examples that are not text are read as text', () => {
+	const { ranking } = firestoreWorkNameTrendConverter.fromFirestore(
+		snapshotWith({
+			ranking: [{ rank: 1, genre: null, count: 2, examples: ['英単語', 100] }],
+			'ranked-at': timestamp,
+		}),
+		{} as SnapshotOptions,
+	)
+	expect(ranking).toEqual([
+		{ rank: 1, genre: '', count: 2, examples: ['英単語', '100'] },
+	])
 })

@@ -1,8 +1,47 @@
 import Image from 'next/image'
-import { type FC, useMemo } from 'react'
-import { Constants } from '../lib/constants'
+import { type FC, useCallback } from 'react'
+import { useMeasuredText } from '../hooks/use-measured-text'
+import { fitSingleLineSize, type MeasureEm } from '../lib/seat-text-fit'
 import * as styles from '../styles/Menu.styles'
 import type { MenuItemAndImage } from './MenuDisplay'
+
+type MenuCardProps = {
+	itemAndImage: MenuItemAndImage
+	number: number
+}
+
+const MenuCard: FC<MenuCardProps> = ({
+	itemAndImage: { item, imageUrl },
+	number,
+}) => {
+	const computeSize = useCallback(
+		(measureEm: MeasureEm) =>
+			fitSingleLineSize(
+				item.name,
+				styles.menuNameWidthPx,
+				styles.menuNameMaxSizePx,
+				styles.menuNameMinSizePx,
+				measureEm,
+			),
+		[item.name],
+	)
+	const nameSizePx = useMeasuredText(styles.menuNameFontWeight, computeSize)
+	return (
+		<div css={styles.card}>
+			<Image
+				src={imageUrl}
+				alt="menu item"
+				width={76}
+				height={76}
+				css={styles.image}
+			/>
+			<div css={styles.name} style={{ fontSize: nameSizePx }}>
+				{item.name}
+			</div>
+			<div css={styles.command}>{`!order ${number}`}</div>
+		</div>
+	)
+}
 
 export type MenuBoxProps = {
 	first: MenuItemAndImage
@@ -12,63 +51,21 @@ export type MenuBoxProps = {
 	display: boolean
 }
 
-const MenuBox: FC<MenuBoxProps> = (props: MenuBoxProps) => {
-	const propsMemo = useMemo(() => props, [props])
-
-	const imageList = [propsMemo.first, propsMemo.second].map(
-		(itemAndImage) =>
-			itemAndImage && (
-				<div
-					key={itemAndImage.item.code}
-					css={[styles.listItem, styles.image]}
-					style={{
-						width: `${Constants.menuIconSize}px`,
-						height: `${Constants.menuIconSize}px`,
-					}}
-				>
-					<Image
-						src={itemAndImage.imageUrl}
-						alt="menu item"
-						fill
-						style={{ objectFit: 'contain' }}
-					/>
-				</div>
-			),
-	)
-
-	const nameList = [propsMemo.first, propsMemo.second].map(
-		(itemAndImage) =>
-			itemAndImage && (
-				<div key={itemAndImage.item.code} css={[styles.listItem, styles.name]}>
-					{itemAndImage.item.name}
-				</div>
-			),
-	)
-
-	const commandList = [propsMemo.firstNumber, propsMemo.secondNumber].map(
-		(number) =>
-			number && (
-				<div key={`order-${number}`}>
-					<span css={[styles.listItem, styles.commandCode]}>
-						!order　{number}
-					</span>
-				</div>
-			),
-	)
-
-	return (
-		<div
-			style={{
-				display: propsMemo.display ? 'block' : 'none',
-				position: 'absolute',
-				width: '100%',
-			}}
-		>
-			<div css={styles.list}>{imageList}</div>
-			<div css={styles.list}>{nameList}</div>
-			<div css={styles.list}>{commandList}</div>{' '}
-		</div>
-	)
-}
+const MenuBox: FC<MenuBoxProps> = ({
+	first,
+	firstNumber,
+	second,
+	secondNumber,
+	display,
+}) => (
+	<div css={styles.page} style={{ display: display ? 'flex' : 'none' }}>
+		<MenuCard itemAndImage={first} number={firstNumber} />
+		{second && secondNumber ? (
+			<MenuCard itemAndImage={second} number={secondNumber} />
+		) : (
+			<div css={styles.emptyCard} />
+		)}
+	</div>
+)
 
 export default MenuBox

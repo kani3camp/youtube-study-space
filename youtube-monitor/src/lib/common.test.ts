@@ -1,4 +1,4 @@
-import { numSeatsOfRoomLayouts } from './common'
+import { numSeatsOfRoomLayouts, validateString } from './common'
 
 test('numSeatsOfRoomLayouts', () => {
 	expect(numSeatsOfRoomLayouts([])).toBe(0)
@@ -29,4 +29,16 @@ const roomLayoutWithSeats = (
 	partition_shapes: [],
 	seats,
 	partitions: [],
+})
+
+test.each([
+	['作業', true],
+	['', false],
+	[' 　', false],
+	[undefined, false],
+	[null, false],
+	// Firestore の値は型が保証されない。
+	[0, false],
+])('validateString(%j) is %s', (value, expected) => {
+	expect(validateString(value as string | null | undefined)).toBe(expected)
 })

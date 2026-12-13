@@ -43,7 +43,6 @@ vi.mock('next/font/google', () => ({
 	Source_Code_Pro: () => ({ style: { fontFamily: 'mock-code-font' } }),
 }))
 
-vi.mock('./AmbientFrame', () => ({ default: () => null }))
 vi.mock('./BackgroundImage', () => ({ default: () => null }))
 vi.mock('./BgmPlayer', () => ({ default: () => null }))
 vi.mock('./Clock', () => ({ default: () => null }))
@@ -52,7 +51,7 @@ vi.mock('./MenuDisplay', () => ({ default: () => null }))
 vi.mock('./MonitorAuthGate', () => ({
 	default: ({ children }: { children: ReactNode }) => children,
 }))
-vi.mock('./TickerBoard', () => ({ default: () => null }))
+vi.mock('./BottomBar', () => ({ default: () => null }))
 vi.mock('./Timer', () => ({ default: () => null }))
 vi.mock('./Usage', () => ({ default: () => null }))
 vi.mock('../hooks/use-time-theme', () => ({
@@ -69,7 +68,6 @@ vi.mock('../lib/firestore', () => ({
 	firestoreWorkNameTrendConverter: {},
 	getFirebaseApp: vi.fn(() => ({})),
 }))
-vi.mock('../styles/AmbientFrame.styles', () => ({ themedRoot: {} }))
 
 describe('Monitor Firestore failure boundary', () => {
 	beforeEach(() => {

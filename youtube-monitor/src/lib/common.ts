@@ -37,5 +37,6 @@ export const numSeatsOfRoomLayouts = (layouts: RoomLayout[]) => {
 	return count
 }
 
+/** 表示できる文字がある文字列かどうか */
 export const validateString = (value: string | undefined | null): boolean =>
-	value !== undefined && value !== null && value !== ''
+	typeof value === 'string' && value.trim() !== ''
