@@ -131,6 +131,9 @@ func run(ctx context.Context, args []string) error {
 			return err
 		}
 		options = parsed
+		if err := validateGCSApplyTarget(gcsPurgeTarget{Environment: environment}, options.AllowProduction); err != nil {
+			return err
+		}
 	}
 
 	utils.LoadEnv(".env")
@@ -552,6 +555,11 @@ func apply(
 	var candidateObjects int64
 	for _, prefix := range candidates {
 		candidateObjects += int64(len(prefix.Objects))
+		for _, object := range prefix.Objects {
+			if object.Generation <= 0 {
+				return fmt.Errorf("GCS object %q has no generation; refusing deletion before deleting anything", object.Name)
+			}
+		}
 	}
 	if len(candidates) != preview.CandidateRawChatSnapshotPrefixes || candidateObjects != preview.CandidateObjectCount {
 		return fmt.Errorf(
