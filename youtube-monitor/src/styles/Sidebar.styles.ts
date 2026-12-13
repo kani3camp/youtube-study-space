@@ -72,3 +72,11 @@ export const command = css`
 	color: ${monitorColor('command')};
 	font-weight: 800;
 `
+
+// コマンドと引数の間には空白が要る（「!in作業名」は無効）。初めて見る人にも区切りが
+// 分かるよう、ふつうの空白より広く空ける。
+export const commandWithArgument = css`
+	display: inline-flex;
+	align-items: baseline;
+	gap: 0.5em;
+`
