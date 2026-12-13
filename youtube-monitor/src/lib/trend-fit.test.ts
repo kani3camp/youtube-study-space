@@ -32,6 +32,21 @@ test('leaves a small margin for the difference between measuring and drawing', (
 	expect(countFittingExamples(exactly(392), measure(392))).toBe(0)
 })
 
+test('measures the genre with its own weight', () => {
+	// 作業例は 390px で、残りの 391px に収まる。
+	const texts = {
+		label: '作業トレンド',
+		genre: '語学',
+		count: '9人',
+		examples: ['例'],
+	}
+	const measureEm = (text: string) => (text === '例' ? 19.5 : [...text].length)
+	expect(countFittingExamples(texts, measureEm)).toBe(1)
+	// ジャンル名を太い文字で測ると 1.56px 広くなり、作業例は収まらない。
+	const measureGenreEm = (text: string) => [...text].length * 1.03
+	expect(countFittingExamples(texts, measureEm, measureGenreEm)).toBe(0)
+})
+
 test('shows no examples when the genre already fills the width', () => {
 	expect(countExamples('あ'.repeat(40), ['英単語'])).toBe(0)
 	expect(countExamples('語学', [])).toBe(0)

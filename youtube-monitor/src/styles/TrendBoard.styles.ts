@@ -2,8 +2,8 @@ import { css } from '@emotion/react'
 import { trendMetrics } from '../lib/trend-fit'
 import { monitorColor } from './MonitorPalette.styles'
 
-/** 収まる作業例の数を数えるときの太さ。一番太い文字で測り、足りなくならないようにする。 */
-export const trendMeasureFontWeight = 800
+/** 作業例の数は、この太さで描く幅を測って決める。 */
+export const trendFontWeights = { text: 700, genre: 800 } as const
 
 export const trendBoard = css`
 	flex: none;
@@ -11,6 +11,7 @@ export const trendBoard = css`
 	display: flex;
 	align-items: center;
 	gap: ${trendMetrics.labelGap}px;
+	font-weight: ${trendFontWeights.text};
 `
 
 export const label = css`
@@ -36,7 +37,7 @@ export const genre = css`
 	text-overflow: ellipsis;
 	margin-right: ${trendMetrics.countGap}px;
 	font-size: ${trendMetrics.genreSize}px;
-	font-weight: 800;
+	font-weight: ${trendFontWeights.genre};
 `
 
 export const count = css`

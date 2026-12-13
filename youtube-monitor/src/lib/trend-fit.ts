@@ -28,18 +28,19 @@ type TrendTexts = {
 
 /**
  * 途中で切れずに表示できる作業例の数。先頭から順に数え、
- * 入らない例があればそこで止める。
+ * 入らない例があればそこで止める。ジャンル名だけは太い文字で測る。
  */
 export const countFittingExamples = (
 	{ label, genre, count, examples }: TrendTexts,
 	measureEm: MeasureEm,
+	measureGenreEm: MeasureEm = measureEm,
 ): number => {
 	const m = trendMetrics
 	let remaining =
 		m.width -
 		FIT_MARGIN_PX -
 		(m.iconWidth + m.iconGap + measureEm(label) * m.labelSize + m.labelGap) -
-		measureEm(genre) * m.genreSize -
+		measureGenreEm(genre) * m.genreSize -
 		(m.countGap + measureEm(count) * m.countSize) -
 		m.examplesGap
 	for (const [index, example] of examples.entries()) {

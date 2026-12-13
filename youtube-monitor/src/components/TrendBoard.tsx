@@ -1,8 +1,7 @@
 import { useTranslation } from 'next-i18next/pages'
 import { type FC, memo, useCallback, useMemo } from 'react'
-import { useMeasuredText } from '../hooks/use-measured-text'
+import { type MeasureEmAt, useMeasuredTextAt } from '../hooks/use-measured-text'
 import { useRotatingItem } from '../hooks/use-rotating-item'
-import type { MeasureEm } from '../lib/seat-text-fit'
 import { countFittingExamples, TREND_EXAMPLE_SEPARATOR } from '../lib/trend-fit'
 import * as styles from '../styles/TrendBoard.styles'
 import type { WorkNameTrend } from '../types/api'
@@ -27,17 +26,15 @@ const GenreContent: FC<{ genre: TrendGenre; label: string }> = ({
 	const { t } = useTranslation()
 	const countLabel = t('work_name_trend.count', { value: count })
 	const computeExampleCount = useCallback(
-		(measureEm: MeasureEm) =>
+		(measureAt: MeasureEmAt) =>
 			countFittingExamples(
 				{ label, genre, count: countLabel, examples },
-				measureEm,
+				measureAt(styles.trendFontWeights.text),
+				measureAt(styles.trendFontWeights.genre),
 			),
 		[label, genre, countLabel, examples],
 	)
-	const exampleCount = useMeasuredText(
-		styles.trendMeasureFontWeight,
-		computeExampleCount,
-	)
+	const exampleCount = useMeasuredTextAt(computeExampleCount)
 	return (
 		<>
 			<div css={styles.genre}>{genre}</div>
