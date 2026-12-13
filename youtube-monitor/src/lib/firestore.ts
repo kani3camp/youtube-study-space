@@ -176,8 +176,14 @@ export const firestoreWorkNameTrendConverter: FirestoreDataConverter<WorkNameTre
 			options: SnapshotOptions,
 		): WorkNameTrend {
 			const data = snapshot.data(options)
+			// バックエンドの空の配列は null として届く。
+			const ranking: WorkNameTrend['ranking'] = data.ranking ?? []
 			return {
-				ranking: data.ranking,
+				ranking: ranking.map((item) => ({
+					...item,
+					genre: readText(item.genre),
+					examples: (item.examples ?? []).map(readText),
+				})),
 				ranked_at: data['ranked-at'],
 			}
 		},

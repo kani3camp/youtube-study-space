@@ -26,11 +26,10 @@
 	"part_type.mid_night1": "Mid Night Part I",
 	"part_type.mid_night2": "Mid Night Part Ⅱ",
 	"part_type.early_morning": "Early Morning Part",
-	"message.room": "Page {{index}} / {{length}}",
-	"member": "members only",
-	"message.num_studying_people": "{{value}} people working",
-	"work_name_trend.updating": "Analyzing work name trend...",
-	"work_name_trend.trend_rank": "Work Name Trend #{{rank}}",
-	"work_name_trend.count": "{{value}} people",
-	"work_name_trend.ranked_at": "{{date}} {{time}} updated"
+	"message.room": "Room {{index}}",
+	"member": "Members only",
+	"message.num_studying_people": "{{value}} working",
+	"work_name_trend.title": "Work trends",
+	"work_name_trend.updating": "Counting…",
+	"work_name_trend.count": "{{value}} people"
 }

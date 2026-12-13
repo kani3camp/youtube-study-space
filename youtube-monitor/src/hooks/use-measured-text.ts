@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { fontFamily } from '../lib/fonts'
 import type { MeasureEm } from '../lib/seat-text-fit'
 
@@ -25,13 +25,19 @@ export const resetMeasureContextForTest = (): void => {
 	context = undefined
 }
 
+/** 太さを指定して文字幅を測る関数を返す。 */
+export type MeasureEmAt = (fontWeight: number) => MeasureEm
+
+const measureEmAt: MeasureEmAt = createMeasureEm
+const estimateEmAt: MeasureEmAt = () => estimateEm
+
 /**
  * computeSize の結果を返す。日本語のフォントは使う文字の分だけ後から読み込まれるため、
  * 読み込みが終わるたびに測り直す。computeSize は useCallback で固定して渡す。
+ * 太さの違う文字を並べて測るときに使う。
  */
-export const useMeasuredText = (
-	fontWeight: number,
-	computeSize: (measureEm: MeasureEm) => number,
+export const useMeasuredTextAt = (
+	computeSize: (measureAt: MeasureEmAt) => number,
 ): number => {
 	const [measured, setMeasured] = useState<{
 		computeSize: typeof computeSize
@@ -40,7 +46,7 @@ export const useMeasuredText = (
 
 	useEffect(() => {
 		const measure = () => {
-			const value = computeSize(createMeasureEm(fontWeight))
+			const value = computeSize(measureEmAt)
 			setMeasured((current) =>
 				current?.computeSize === computeSize && current.value === value
 					? current
@@ -55,9 +61,21 @@ export const useMeasuredText = (
 		}
 		fonts.addEventListener('loadingdone', measure)
 		return () => fonts.removeEventListener('loadingdone', measure)
-	}, [computeSize, fontWeight])
+	}, [computeSize])
 
 	return measured?.computeSize === computeSize
 		? measured.value
-		: computeSize(estimateEm)
+		: computeSize(estimateEmAt)
 }
+
+/** fontWeight の太さで測った computeSize の結果を返す。 */
+export const useMeasuredText = (
+	fontWeight: number,
+	computeSize: (measureEm: MeasureEm) => number,
+): number =>
+	useMeasuredTextAt(
+		useCallback(
+			(measureAt: MeasureEmAt) => computeSize(measureAt(fontWeight)),
+			[fontWeight, computeSize],
+		),
+	)

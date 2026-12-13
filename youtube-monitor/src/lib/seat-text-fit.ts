@@ -17,6 +17,8 @@ const endsWithJapanese =
 const attachesToPrevious =
 	/^(?:\p{Script=Hiragana}{1,2}|(?:(?![\p{Ps}\p{Pi}])[\p{P}\p{S}ー])+)$/u
 const openingMark = /[\p{Ps}\p{Pi}]$/u
+/** 英字や記号の後でも、前で改行してよい全角の開き括弧 */
+const startsWithWideOpeningMark = /^(?![([{])[\p{Ps}\p{Pi}]/u
 const trailingDigit = /\p{Nd}$/u
 
 let wordSegmenter: Intl.Segmenter | undefined
@@ -34,6 +36,8 @@ export const splitAtBreaks = (text: string): string[] => {
 			previous !== undefined &&
 			!/^\s/u.test(segment) &&
 			(/\s$/u.test(previous) ||
+				(startsWithWideOpeningMark.test(segment) &&
+					!openingMark.test(previous)) ||
 				((endsWithJapanese.test(previous) ||
 					startsWithJapanese.test(segment)) &&
 					!attachesToPrevious.test(segment) &&

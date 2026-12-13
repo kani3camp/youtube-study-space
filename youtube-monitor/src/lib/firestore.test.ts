@@ -4,7 +4,11 @@ import type {
 	Timestamp,
 } from 'firebase/firestore'
 import type { Seat } from '../types/api'
-import { firestoreMenuConverter, firestoreSeatConverter } from './firestore'
+import {
+	firestoreMenuConverter,
+	firestoreSeatConverter,
+	firestoreWorkNameTrendConverter,
+} from './firestore'
 
 const timestamp = {} as Timestamp
 
@@ -208,4 +212,29 @@ test.each([
 			{} as SnapshotOptions,
 		),
 	).toEqual({ code: 'coffee', name: expected, image: '' })
+})
+
+test('an empty ranking or examples saved as null is read as an empty list', () => {
+	const read = (ranking: unknown) =>
+		firestoreWorkNameTrendConverter.fromFirestore(
+			snapshotWith({ ranking, 'ranked-at': timestamp }),
+			{} as SnapshotOptions,
+		).ranking
+	expect(read(null)).toEqual([])
+	expect(read([{ rank: 1, genre: '語学', count: 2, examples: null }])).toEqual([
+		{ rank: 1, genre: '語学', count: 2, examples: [] },
+	])
+})
+
+test('a genre and examples that are not text are read as text', () => {
+	const { ranking } = firestoreWorkNameTrendConverter.fromFirestore(
+		snapshotWith({
+			ranking: [{ rank: 1, genre: null, count: 2, examples: ['英単語', 100] }],
+			'ranked-at': timestamp,
+		}),
+		{} as SnapshotOptions,
+	)
+	expect(ranking).toEqual([
+		{ rank: 1, genre: '', count: 2, examples: ['英単語', '100'] },
+	])
 })
