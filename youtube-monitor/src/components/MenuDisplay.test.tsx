@@ -98,7 +98,10 @@ describe('MenuDisplay', () => {
 			orderCommands.map((command) => command.nextElementSibling?.textContent),
 		).toEqual(['1', '2'])
 		for (const command of orderCommands) {
-			expect(command.parentElement).toHaveStyle({ gap: '0.5em' })
+			expect(command.parentElement).toHaveStyle({
+				display: 'inline-flex',
+				gap: '0.5em',
+			})
 		}
 	})
 })
