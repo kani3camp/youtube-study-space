@@ -3,6 +3,7 @@ import { type FC, useCallback } from 'react'
 import { useMeasuredText } from '../hooks/use-measured-text'
 import { fitSingleLineSize, type MeasureEm } from '../lib/seat-text-fit'
 import * as styles from '../styles/Menu.styles'
+import * as sidebarStyles from '../styles/Sidebar.styles'
 import type { MenuItemAndImage } from './MenuDisplay'
 
 type MenuCardProps = {
@@ -38,7 +39,10 @@ const MenuCard: FC<MenuCardProps> = ({
 			<div css={styles.name} style={{ fontSize: nameSizePx }}>
 				{item.name}
 			</div>
-			<div css={styles.command}>{`!order ${number}`}</div>
+			<div css={[styles.command, sidebarStyles.commandWithArgument]}>
+				<span>!order</span>
+				<span>{number}</span>
+			</div>
 		</div>
 	)
 }

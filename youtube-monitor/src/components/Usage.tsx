@@ -28,8 +28,9 @@ const Usage: FC = () => {
 			<div css={styles.chatBox}>
 				<div css={styles.enter}>
 					<ChatIcon />
-					<div>
-						<span css={sidebarStyles.command}>!in</span> {t('usage.work')}
+					<div css={sidebarStyles.commandWithArgument}>
+						<span css={sidebarStyles.command}>!in</span>
+						<span>{t('usage.work')}</span>
 					</div>
 				</div>
 				<div css={styles.sendButton}>
