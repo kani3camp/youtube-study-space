@@ -19,9 +19,17 @@ test('drops whole examples from the first one that does not fit', () => {
 })
 
 test('leaves a small margin for the difference between measuring and drawing', () => {
-	// 見出し・ジャンル名・人数などで 310px を使い、残りは 392px。380px の作業例は余裕が足りない。
-	expect(countExamples('語学', ['あ'.repeat(18)])).toBe(1)
-	expect(countExamples('語学', ['あ'.repeat(19)])).toBe(0)
+	// 見出し・ジャンル名・人数などで 310px を使い、残りは 392px。
+	const exactly = (px: number) => ({
+		label: '作業トレンド',
+		genre: '語学',
+		count: '9人',
+		examples: [`${px}`],
+	})
+	const measure = (px: number) => (text: string) =>
+		text === `${px}` ? px / 20 : [...text].length
+	expect(countFittingExamples(exactly(391), measure(391))).toBe(1)
+	expect(countFittingExamples(exactly(392), measure(392))).toBe(0)
 })
 
 test('shows no examples when the genre already fills the width', () => {

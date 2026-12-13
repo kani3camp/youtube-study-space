@@ -1,4 +1,4 @@
-import { type MeasureEm, WIDTH_MARGIN } from './seat-text-fit'
+import type { MeasureEm } from './seat-text-fit'
 
 /** 下部バーの作業トレンドの寸法（px） */
 export const trendMetrics = {
@@ -15,6 +15,9 @@ export const trendMetrics = {
 } as const
 
 export const TREND_EXAMPLE_SEPARATOR = '・'
+
+/** 計測と描画の端数の差で、ジャンル名が「…」にならないようにする余裕（px） */
+const FIT_MARGIN_PX = 1
 
 type TrendTexts = {
 	label: string
@@ -33,7 +36,8 @@ export const countFittingExamples = (
 ): number => {
 	const m = trendMetrics
 	let remaining =
-		m.width * WIDTH_MARGIN -
+		m.width -
+		FIT_MARGIN_PX -
 		(m.iconWidth + m.iconGap + measureEm(label) * m.labelSize + m.labelGap) -
 		measureEm(genre) * m.genreSize -
 		(m.countGap + measureEm(count) * m.countSize) -
