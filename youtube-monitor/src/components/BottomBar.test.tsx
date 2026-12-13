@@ -93,6 +93,43 @@ describe('BottomBar work trend', () => {
 		}
 	})
 
+	test.each([
+		['a second genre', trendOf('語学', '資格試験'), '資格試験9人資格試験の例'],
+		[
+			'a new count',
+			{
+				...trendOf('語学'),
+				ranking: [{ ...trendOf('語学').ranking[0], count: 20 }],
+			},
+			'語学20人語学の例',
+		],
+		['no genres', trendOf(), '集計中です'],
+	])(
+		'a genre that has stayed for a while moves on to %s',
+		(_, nextTrend, shown) => {
+			const { rerender } = render(bar(trendOf('語学')))
+			advance(TREND_HOLD_MS)
+			advance(TREND_HOLD_MS)
+			rerender(bar(nextTrend))
+			advance(TREND_HOLD_MS)
+			expect(opacity()).toBe('0')
+			advance(TREND_FADE_MS)
+			expect(opacity()).toBe('1')
+			expect(shownText()).toBe(shown)
+		},
+	)
+
+	test('frequent updates neither delay the next genre nor fade the same one', () => {
+		const { rerender } = render(bar(trendOf('語学', '資格試験')))
+		for (let i = 0; i < 9; i++) {
+			advance(TREND_HOLD_MS / 10)
+			rerender(bar(trendOf('語学', '資格試験')))
+			expect(opacity()).toBe('1')
+		}
+		advance(TREND_HOLD_MS / 10)
+		expect(opacity()).toBe('0')
+	})
+
 	test('shows the waiting text without data and the first genre as soon as it arrives', () => {
 		const { rerender } = render(bar(trendOf()))
 		expect(shownText()).toBe('集計中です')

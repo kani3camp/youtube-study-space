@@ -18,6 +18,12 @@ test('drops whole examples from the first one that does not fit', () => {
 	expect(countExamples('語学', [tooLong, '韓国語'])).toBe(0)
 })
 
+test('leaves a small margin for the difference between measuring and drawing', () => {
+	// 見出し・ジャンル名・人数などで 310px を使い、残りは 392px。380px の作業例は余裕が足りない。
+	expect(countExamples('語学', ['あ'.repeat(18)])).toBe(1)
+	expect(countExamples('語学', ['あ'.repeat(19)])).toBe(0)
+})
+
 test('shows no examples when the genre already fills the width', () => {
 	expect(countExamples('あ'.repeat(40), ['英単語'])).toBe(0)
 	expect(countExamples('語学', [])).toBe(0)

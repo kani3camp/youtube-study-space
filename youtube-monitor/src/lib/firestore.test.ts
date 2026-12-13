@@ -225,3 +225,16 @@ test('an empty ranking or examples saved as null is read as an empty list', () =
 		{ rank: 1, genre: '語学', count: 2, examples: [] },
 	])
 })
+
+test('a genre and examples that are not text are read as text', () => {
+	const { ranking } = firestoreWorkNameTrendConverter.fromFirestore(
+		snapshotWith({
+			ranking: [{ rank: 1, genre: null, count: 2, examples: ['英単語', 100] }],
+			'ranked-at': timestamp,
+		}),
+		{} as SnapshotOptions,
+	)
+	expect(ranking).toEqual([
+		{ rank: 1, genre: '', count: 2, examples: ['英単語', '100'] },
+	])
+})

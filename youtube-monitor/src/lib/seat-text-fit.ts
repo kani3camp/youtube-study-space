@@ -52,7 +52,7 @@ export const withBreakOpportunities = (text: string): string =>
 	splitAtBreaks(text).join(BREAK_OPPORTUNITY)
 
 /** 計測と実際の描画のわずかな差で折り返しが増えないようにする余裕 */
-const WIDTH_MARGIN = 0.98
+export const WIDTH_MARGIN = 0.98
 
 const countLines = (pieceWidths: number[], lineWidth: number): number => {
 	let lines = 1
