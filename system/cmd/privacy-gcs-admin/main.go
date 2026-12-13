@@ -363,10 +363,10 @@ func buildPreview(
 
 		eligibility := evaluatePrefix(prefix, inventory.RetentionPeriod)
 		switch {
-		case eligibility.Held:
-			out.HeldRawChatSnapshotPrefixes++
 		case eligibility.Incomplete:
 			out.IncompleteRawChatPrefixes++
+		case eligibility.Held:
+			out.HeldRawChatSnapshotPrefixes++
 		case !eligibility.eligibleAt(now):
 			out.RetainedRawChatSnapshotPrefixes++
 			if nextDeletable.IsZero() || eligibility.DeletableAt.Before(nextDeletable) {

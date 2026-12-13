@@ -215,3 +215,23 @@ func TestDeleteObjectsBoundedWritesProgress(t *testing.T) {
 		t.Fatalf("progress output = %q", got)
 	}
 }
+
+func TestDeleteWaveRefusesPrefixWithoutRawMarker(t *testing.T) {
+	t.Parallel()
+
+	clean := prefixInventory{
+		Prefix:  "clean/",
+		Objects: []objectRef{{Name: "clean/all_namespaces/kind_users/output-0"}},
+	}
+	var deleted atomic.Int64
+	deleteObject := func(context.Context, objectRef) error {
+		deleted.Add(1)
+		return nil
+	}
+	if _, err := deleteWave(context.Background(), []prefixInventory{clean}, 4, time.Hour, nil, deleteObject); err == nil {
+		t.Fatal("deleteWave() error = nil for a prefix without a raw-chat marker")
+	}
+	if deleted.Load() != 0 {
+		t.Fatalf("deleted %d objects of a clean prefix, want 0", deleted.Load())
+	}
+}

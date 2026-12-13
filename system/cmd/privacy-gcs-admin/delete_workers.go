@@ -76,6 +76,12 @@ func deleteWave(
 			)
 		}
 		nonRawObjects, rawMarkerObjects := splitPrefixObjects(prefix)
+		if !prefix.ContainsRawChat || len(rawMarkerObjects) == 0 {
+			return summary, fmt.Errorf(
+				"delete wave refused prefix %d/%d because it has no raw-chat marker; only raw-chat prefixes may be deleted",
+				index+1, len(candidates),
+			)
+		}
 		for _, phase := range []struct {
 			name    string
 			objects []objectRef
