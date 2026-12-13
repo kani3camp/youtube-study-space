@@ -1,10 +1,6 @@
 package main
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
-	"fmt"
-	"sort"
 	"strings"
 	"time"
 )
@@ -106,27 +102,4 @@ func formatDeadline(t time.Time) string {
 		rounded = rounded.Add(time.Second)
 	}
 	return formatTime(rounded)
-}
-
-// candidateSetDigest is a SHA-256 over every candidate object's name,
-// generation and size in a deterministic order. Binding it into the
-// confirmation token makes apply refuse when any candidate object differs from
-// the preview, without printing object names.
-func candidateSetDigest(candidates []prefixInventory) string {
-	var objects []objectRef
-	for _, prefix := range candidates {
-		objects = append(objects, prefix.Objects...)
-	}
-	sort.Slice(objects, func(i, j int) bool {
-		if objects[i].Name != objects[j].Name {
-			return objects[i].Name < objects[j].Name
-		}
-		return objects[i].Generation < objects[j].Generation
-	})
-	var canonical []byte
-	for _, object := range objects {
-		canonical = fmt.Appendf(canonical, "%s\x00%d\x00%d\n", object.Name, object.Generation, object.Size)
-	}
-	sum := sha256.Sum256(canonical)
-	return hex.EncodeToString(sum[:])
 }

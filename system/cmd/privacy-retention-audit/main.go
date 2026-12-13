@@ -146,6 +146,15 @@ func run(ctx context.Context) error {
 			),
 		)
 	}
+	if report.BigQuery.TableExists {
+		report.Warnings = append(
+			report.Warnings,
+			fmt.Sprintf(
+				"retired BigQuery raw live chat table exists again with %d rows; find the writer before handling the rows",
+				report.BigQuery.TotalRows,
+			),
+		)
+	}
 	if len(gcs.LifecycleRules) == 0 {
 		report.Warnings = append(
 			report.Warnings,

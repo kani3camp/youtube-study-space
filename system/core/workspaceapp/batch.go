@@ -442,11 +442,11 @@ func (app *WorkspaceApp) BackupCollectionHistoryFromGcsToBigquery(ctx context.Co
 			ctx,
 			gcsTargetFolderName,
 			app.Configs.Constants.GcsFirestoreExportBucketName,
-			[]string{repository.LiveChatHistory, repository.UserActivities, repository.OrderHistory},
+			[]string{repository.UserActivities, repository.OrderHistory},
 		); err != nil {
 			return fmt.Errorf("in ReadCollectionsFromGcs(): %w", err)
 		}
-		slog.Info("successfully transfer yesterday's live chat history to bigquery.")
+		slog.Info("successfully transfer yesterday's user activities and order history to bigquery.")
 
 		// 一定期間前のライブチャットおよびユーザー行動ログを削除
 		// 何日以降分を保持するか求める

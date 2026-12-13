@@ -61,20 +61,3 @@ func TestBuildGCSPurgeTargetRejectsUnknownEnvironment(t *testing.T) {
 		t.Fatalf("error = %v, want environment validation error", err)
 	}
 }
-
-func TestValidateGCSApplyTarget(t *testing.T) {
-	t.Parallel()
-
-	if err := validateGCSApplyTarget(gcsPurgeTarget{Environment: developmentEnvironment}, false); err != nil {
-		t.Fatalf("development apply rejected: %v", err)
-	}
-	if err := validateGCSApplyTarget(gcsPurgeTarget{Environment: developmentEnvironment}, true); err == nil {
-		t.Fatal("development apply accepted --allow-production")
-	}
-	if err := validateGCSApplyTarget(gcsPurgeTarget{Environment: productionEnvironment}, false); err == nil {
-		t.Fatal("production apply accepted without --allow-production")
-	}
-	if err := validateGCSApplyTarget(gcsPurgeTarget{Environment: productionEnvironment}, true); err != nil {
-		t.Fatalf("production apply rejected with --allow-production: %v", err)
-	}
-}

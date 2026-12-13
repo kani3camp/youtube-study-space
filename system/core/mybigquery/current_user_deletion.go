@@ -29,7 +29,7 @@ func (c *BigqueryController) ApplyChannelDeletion(ctx context.Context, channel, 
 		return errors.New("archive inventory unavailable")
 	}
 	for _, table := range []struct{ name, field string }{
-		{LiveChatHistoryMainTableName, "author_channel_id"}, {UserActivityHistoryMainTableName, "user_id"}, {OrderHistoryMainTableName, "user_id"}, {TemporaryTableName, "user_id"},
+		{UserActivityHistoryMainTableName, "user_id"}, {OrderHistoryMainTableName, "user_id"}, {TemporaryTableName, "user_id"},
 	} {
 		schema, err := dataset.Table(table.name).Metadata(ctx)
 		var api *googleapi.Error

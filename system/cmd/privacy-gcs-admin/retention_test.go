@@ -1,7 +1,6 @@
 package main
 
 import (
-	"strings"
 	"testing"
 	"time"
 )
@@ -51,7 +50,7 @@ func retentionInventory(retention time.Duration, rawAges ...time.Duration) bucke
 			"COLDLINE",
 		))
 	}
-	for i := minimumCleanSnapshotsAfterRaw; i >= 1; i-- {
+	for i := 7; i >= 1; i-- {
 		created := retentionTestNow.Add(-time.Duration(i) * day)
 		inventory.Prefixes = append(inventory.Prefixes, prefixInventory{
 			Prefix:          "clean-" + created.Format("2006-01-02") + "/",
@@ -68,8 +67,8 @@ func TestBuildPreviewSelectsOnlyRetentionExpiredRawPrefixes(t *testing.T) {
 	inventory := retentionInventory(productionRetention, 120*day, 95*day, 60*day)
 	got := buildPreview(retentionTestNow, testGCSTarget("backup-bucket"), inventory, 0)
 
-	if !got.ReadyToApply {
-		t.Fatalf("ReadyToApply = false, safety checks = %#v", got.SafetyChecks)
+	if got.RawChatAbsent {
+		t.Fatal("RawChatAbsent = true while raw-chat prefixes remain")
 	}
 	if got.RawChatSnapshotPrefixes != 3 || got.CandidateRawChatSnapshotPrefixes != 2 || got.RetainedRawChatSnapshotPrefixes != 1 {
 		t.Fatalf("raw/candidate/retained = %d/%d/%d, want 3/2/1",
@@ -85,9 +84,6 @@ func TestBuildPreviewSelectsOnlyRetentionExpiredRawPrefixes(t *testing.T) {
 	if got.NextRawChatDeletableAt != wantNext || got.LastRawChatDeletableAt != wantNext {
 		t.Fatalf("next/last deletable = %q/%q, want %q", got.NextRawChatDeletableAt, got.LastRawChatDeletableAt, wantNext)
 	}
-	if !strings.Contains(got.RequiredConfirmation, "DELETE 2 ") || !strings.Contains(got.RequiredConfirmation, "LEAVING 1 RAW SNAPSHOTS SET "+got.CandidateSetSHA256[:16]) {
-		t.Fatalf("RequiredConfirmation does not bind the wave: %q", got.RequiredConfirmation)
-	}
 	if got.CandidateEarlyDeletionObjects != 0 {
 		t.Fatalf("CandidateEarlyDeletionObjects = %d, want 0 for COLDLINE objects past retention", got.CandidateEarlyDeletionObjects)
 	}
@@ -100,8 +96,8 @@ func TestBuildPreviewRefusesWhenEveryRawPrefixIsRetained(t *testing.T) {
 	t.Parallel()
 
 	got := buildPreview(retentionTestNow, testGCSTarget("backup-bucket"), retentionInventory(productionRetention, 80*day, 70*day), 0)
-	if got.ReadyToApply || got.RequiredConfirmation != "" {
-		t.Fatalf("ReadyToApply/RequiredConfirmation = %t/%q, want false/empty", got.ReadyToApply, got.RequiredConfirmation)
+	if got.RawChatAbsent {
+		t.Fatal("RawChatAbsent = true while retained raw-chat prefixes remain")
 	}
 	if got.CandidateRawChatSnapshotPrefixes != 0 || got.RetainedRawChatSnapshotPrefixes != 2 {
 		t.Fatalf("candidate/retained = %d/%d, want 0/2", got.CandidateRawChatSnapshotPrefixes, got.RetainedRawChatSnapshotPrefixes)
@@ -156,37 +152,6 @@ func TestBuildPreviewWithoutBucketRetentionReportsEarlyDeletion(t *testing.T) {
 	}
 }
 
-func TestVerifyWaveDeleted(t *testing.T) {
-	t.Parallel()
-
-	inventory := retentionInventory(productionRetention, 120*day, 95*day, 60*day, 50*day)
-	candidates := selectCandidatePrefixes(retentionTestNow, inventory)
-	if len(candidates) != 2 {
-		t.Fatalf("len(candidates) = %d, want 2", len(candidates))
-	}
-	withPrefixes := func(prefixes ...prefixInventory) bucketInventory {
-		return bucketInventory{RetentionPeriod: productionRetention, Prefixes: prefixes}
-	}
-	retainedA, retainedB := inventory.Prefixes[2], inventory.Prefixes[3]
-
-	if err := verifyWaveDeleted(candidates, inventory, withPrefixes(inventory.Prefixes[2:]...)); err != nil {
-		t.Fatalf("verifyWaveDeleted() error = %v", err)
-	}
-	failures := map[string]bucketInventory{
-		"wave prefix still live": withPrefixes(inventory.Prefixes[1:]...),
-		"raw prefix swapped": withPrefixes(
-			retainedA,
-			rawPrefixCreated("late-raw/", retentionTestNow, "COLDLINE"),
-		),
-		"retained raw prefix disappeared": withPrefixes(retainedB),
-	}
-	for name, post := range failures {
-		if err := verifyWaveDeleted(candidates, inventory, post); err == nil {
-			t.Fatalf("%s: verifyWaveDeleted() error = nil", name)
-		}
-	}
-}
-
 func TestBuildPreviewFailsClosedOnIncompleteMetadata(t *testing.T) {
 	t.Parallel()
 
@@ -198,32 +163,14 @@ func TestBuildPreviewFailsClosedOnIncompleteMetadata(t *testing.T) {
 	if got.CandidateRawChatSnapshotPrefixes != 1 || got.IncompleteRawChatPrefixes != 1 {
 		t.Fatalf("candidate/incomplete = %d/%d, want 1/1", got.CandidateRawChatSnapshotPrefixes, got.IncompleteRawChatPrefixes)
 	}
-	if got.ReadyToApply || got.RequiredConfirmation != "" {
-		t.Fatalf("ReadyToApply/RequiredConfirmation = %t/%q, want false/empty with incomplete metadata", got.ReadyToApply, got.RequiredConfirmation)
+	if got.RawChatAbsent {
+		t.Fatal("RawChatAbsent = true with incomplete raw-chat metadata")
 	}
 
 	empty := retentionInventory(productionRetention, 120*day)
 	empty.Prefixes[0].Objects = nil
 	if candidates := selectCandidatePrefixes(retentionTestNow, empty); len(candidates) != 0 {
 		t.Fatalf("selectCandidatePrefixes() = %d prefixes for a prefix without listed objects, want 0", len(candidates))
-	}
-}
-
-func TestConfirmationTokenBindsCandidateObjectSet(t *testing.T) {
-	t.Parallel()
-
-	inventory := retentionInventory(productionRetention, 120*day, 110*day)
-	before := buildPreview(retentionTestNow, testGCSTarget("backup-bucket"), inventory, 0)
-
-	inventory.Prefixes[0].Objects = append([]objectRef(nil), inventory.Prefixes[0].Objects...)
-	inventory.Prefixes[0].Objects[0].Generation++
-	after := buildPreview(retentionTestNow, testGCSTarget("backup-bucket"), inventory, 0)
-
-	if before.CandidateObjectCount != after.CandidateObjectCount || before.CandidateRawChatSnapshotPrefixes != after.CandidateRawChatSnapshotPrefixes {
-		t.Fatal("test setup must keep candidate counts unchanged")
-	}
-	if before.RequiredConfirmation == "" || before.RequiredConfirmation == after.RequiredConfirmation {
-		t.Fatalf("RequiredConfirmation did not change when a candidate generation changed: %q", after.RequiredConfirmation)
 	}
 }
 

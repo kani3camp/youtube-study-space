@@ -71,13 +71,3 @@ func buildGCSPurgeTarget(
 		BucketName:  configuredBucketName,
 	}, nil
 }
-
-func validateGCSApplyTarget(target gcsPurgeTarget, allowProduction bool) error {
-	if target.Environment == productionEnvironment && !allowProduction {
-		return errors.New("production apply requires --allow-production")
-	}
-	if target.Environment == developmentEnvironment && allowProduction {
-		return errors.New("--allow-production is only valid with environment=production")
-	}
-	return nil
-}

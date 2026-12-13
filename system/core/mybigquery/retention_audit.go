@@ -2,13 +2,19 @@ package mybigquery
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"net/http"
 	"time"
 
 	"cloud.google.com/go/bigquery"
+	"google.golang.org/api/googleapi"
 )
 
 type RawLiveChatRetentionAudit struct {
+	// TableExists is false once the retired raw archive table is absent. The
+	// row counts are then zero because no raw rows can exist in BigQuery.
+	TableExists         bool   `json:"table_exists"`
 	TotalRows           int64  `json:"total_rows"`
 	RowsOlderThanCutoff int64  `json:"rows_older_than_cutoff"`
 	UndatedRows         int64  `json:"undated_rows"`
@@ -25,7 +31,9 @@ type rawLiveChatRetentionAuditRow struct {
 }
 
 // InspectRawLiveChatRetention reports the current age distribution of raw
-// live-chat rows without modifying the table.
+// live-chat rows without modifying the table. A missing table is reported as
+// TableExists=false instead of an error, so the read-only audit keeps working
+// after the raw archive table has been retired.
 func (c *BigqueryController) InspectRawLiveChatRetention(
 	ctx context.Context,
 	cutoff time.Time,
@@ -36,6 +44,14 @@ func (c *BigqueryController) InspectRawLiveChatRetention(
 		DatasetName,
 		LiveChatHistoryMainTableName,
 	)
+	if _, err := c.Client.Dataset(DatasetName).Table(LiveChatHistoryMainTableName).Metadata(ctx); err != nil {
+		var apiErr *googleapi.Error
+		if errors.As(err, &apiErr) && apiErr.Code == http.StatusNotFound {
+			return RawLiveChatRetentionAudit{}, nil
+		}
+		return RawLiveChatRetentionAudit{}, fmt.Errorf("read raw live chat table metadata: %w", err)
+	}
+
 	query := c.Client.Query(fmt.Sprintf(`
 SELECT
   COUNT(*) AS total_rows,
@@ -58,5 +74,12 @@ FROM %s
 		return RawLiveChatRetentionAudit{}, fmt.Errorf("read raw live chat retention audit row: %w", err)
 	}
 
-	return RawLiveChatRetentionAudit(row), nil
+	return RawLiveChatRetentionAudit{
+		TableExists:         true,
+		TotalRows:           row.TotalRows,
+		RowsOlderThanCutoff: row.RowsOlderThanCutoff,
+		UndatedRows:         row.UndatedRows,
+		OldestPublishedAt:   row.OldestPublishedAt,
+		NewestPublishedAt:   row.NewestPublishedAt,
+	}, nil
 }

@@ -20,7 +20,6 @@ import (
 	"app.modules/core/studyspaceerror"
 	"app.modules/core/timeutil"
 	"app.modules/core/utils"
-	"app.modules/core/youtubebot"
 	"app.modules/internal/logging"
 )
 
@@ -430,31 +429,6 @@ func (app *WorkspaceApp) MinAvailableSeatIDForUser(ctx context.Context, tx *fire
 		searchingSeatID += 1
 	}
 	return -1, studyspaceerror.ErrNoSeatAvailable
-}
-
-func (app *WorkspaceApp) AddLiveChatHistoryDoc(ctx context.Context, chatMessage *youtube.LiveChatMessage) error {
-	// example of publishedAt: "2021-11-13T07:21:30.486982+00:00"
-	publishedAt, err := time.Parse(time.RFC3339Nano, chatMessage.Snippet.PublishedAt)
-	if err != nil {
-		return fmt.Errorf("failed to Parse publishedAt: %w", err)
-	}
-	publishedAt = publishedAt.In(timeutil.JapanLocation())
-
-	liveChatHistoryDoc := repository.LiveChatHistoryDoc{
-		AuthorChannelID:       chatMessage.AuthorDetails.ChannelId,
-		AuthorDisplayName:     chatMessage.AuthorDetails.DisplayName,
-		AuthorProfileImageURL: chatMessage.AuthorDetails.ProfileImageUrl,
-		AuthorIsChatModerator: chatMessage.AuthorDetails.IsChatModerator,
-		ID:                    chatMessage.Id,
-		LiveChatID:            chatMessage.Snippet.LiveChatId,
-		MessageText:           youtubebot.ExtractTextMessageByAuthor(chatMessage),
-		PublishedAt:           publishedAt,
-		Type:                  chatMessage.Snippet.Type,
-	}
-	if err := app.Repository.CreateLiveChatHistoryDoc(ctx, nil, liveChatHistoryDoc); err != nil {
-		return fmt.Errorf("create live chat history: %w", err)
-	}
-	return nil
 }
 
 func (app *WorkspaceApp) DeleteCollectionHistoryBeforeDate(ctx context.Context, date time.Time) (int, int, int, error) {
