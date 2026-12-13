@@ -9,6 +9,8 @@
 	"colorBar.title": "Cumulative work time",
 	"menu.title": "Menu",
 	"menu.notice": "※This is a virtual order function and no charges will be incurred.",
+	"seat.break": "Break",
+	"seat.remaining": "{{time}} left",
 	"break": "Break",
 	"study": "Work",
 	"section": "#{{value}}",
