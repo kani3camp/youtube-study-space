@@ -19,7 +19,7 @@ export const leave = css`
 export const chatBox = css`
 	height: 68px;
 	box-sizing: border-box;
-	padding: 0 10px 0 18px;
+	padding: 0 10px 0 14px;
 	display: flex;
 	align-items: center;
 	justify-content: space-between;
@@ -31,7 +31,7 @@ export const chatBox = css`
 export const enter = css`
 	display: flex;
 	align-items: center;
-	gap: 13px;
+	gap: 10px;
 	font-size: 32px;
 	font-weight: 800;
 	line-height: 1;
