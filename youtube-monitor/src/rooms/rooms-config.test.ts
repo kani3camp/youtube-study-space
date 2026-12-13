@@ -2,10 +2,14 @@ import { getAllRooms, resolveRoomConfig, roomConfigs } from './rooms-config'
 
 describe('roomConfigs', () => {
 	// 席数の拡張は臨時ルームを順に足して行うため、どの構成にも席のある臨時ルームが要る。
+	// メンバーシップが有効な間、/set_desired_max_seats はメンバー席 1 席以上を求めるため、
+	// メンバーの基本ルームも 1 部屋以上要る。
 	test.each(Object.entries(roomConfigs))(
-		'%s: every room has seats and temporary rooms exist for both seat types',
+		'%s: every room has seats, and basic and temporary rooms exist for both seat types',
 		(_name, config) => {
 			const rooms = resolveRoomConfig(config)
+			expect(rooms.generalBasicRooms).not.toHaveLength(0)
+			expect(rooms.memberBasicRooms).not.toHaveLength(0)
 			expect(rooms.generalTemporaryRooms).not.toHaveLength(0)
 			expect(rooms.memberTemporaryRooms).not.toHaveLength(0)
 			for (const room of Object.values(rooms).flat()) {
