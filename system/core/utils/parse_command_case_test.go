@@ -147,7 +147,35 @@ func TestParseCommandNameCaseInsensitiveDetails(t *testing.T) {
 			},
 		},
 		{
-			// オプション（d / work / min など）の大文字・小文字の扱いは #1732 で再設計するまで変えない。
+			Name:  "!の後に空白がある大文字コマンドでも引数を切り出す",
+			Input: "! IN work=AWS",
+			Output: &CommandDetails{
+				CommandType: In,
+				InOption: InOption{
+					MinWorkOrderOption: &MinWorkOrderOption{
+						IsWorkNameSet: true,
+						WorkName:      "AWS",
+					},
+				},
+			},
+		},
+		{
+			Name:  "オプションキーと同じ英単語で始まる作業名を保つ",
+			Input: "!IN Work report",
+			Output: &CommandDetails{
+				CommandType: In,
+				InOption: InOption{
+					MinWorkOrderOption: &MinWorkOrderOption{
+						IsWorkNameSet: true,
+						WorkName:      "Work report",
+					},
+				},
+			},
+		},
+		{
+			// オプション名は自由入力の作業名と区切りなしで並ぶため、大文字・小文字を区別しないと
+			// 作業名中の英単語（Work / Min / Order など）をオプションと取り違える。
+			// そのためオプション名は小文字のみ認識する（作業名との境界規則は #1732 で再設計する）。
 			Name:  "オプションは小文字のみ認識する",
 			Input: "!INFO D",
 			Output: &CommandDetails{
