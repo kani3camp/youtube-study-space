@@ -117,9 +117,9 @@ func run(ctx context.Context) error {
 
 	gcs := inspectGCS(
 		ctx,
-		clientOption,
 		constants.GcsFirestoreExportBucketName,
 		cutoff,
+		clientOption,
 	)
 
 	report := report{
@@ -170,22 +170,27 @@ func countOldFirestoreRawChat(
 	return countValue.GetIntegerValue(), nil
 }
 
+// inspectGCS fails closed: whenever the bucket attributes cannot be read, the
+// object listing is skipped and reported as incomplete instead of as zero objects.
 func inspectGCS(
 	ctx context.Context,
-	clientOption option.ClientOption,
 	bucketName string,
 	cutoff time.Time,
+	clientOptions ...option.ClientOption,
 ) gcsAudit {
 	audit := gcsAudit{BucketName: bucketName}
-	if strings.TrimSpace(bucketName) == "" {
-		audit.AttributesInspectionError = "GCS export bucket name is empty"
+	skip := func(reason string) gcsAudit {
+		audit.AttributesInspectionError = reason
+		audit.Objects = skippedGCSObjectInventory(reason)
 		return audit
 	}
+	if strings.TrimSpace(bucketName) == "" {
+		return skip("GCS export bucket name is empty")
+	}
 
-	client, err := storage.NewClient(ctx, clientOption)
+	client, err := storage.NewClient(ctx, clientOptions...)
 	if err != nil {
-		audit.AttributesInspectionError = fmt.Sprintf("initialize GCS client: %v", err)
-		return audit
+		return skip(fmt.Sprintf("initialize GCS client: %v", err))
 	}
 	defer func() {
 		if err := client.Close(); err != nil && audit.AttributesInspectionError == "" {
@@ -196,8 +201,7 @@ func inspectGCS(
 	bucket := client.Bucket(bucketName)
 	attrs, err := bucket.Attrs(ctx)
 	if err != nil {
-		audit.AttributesInspectionError = fmt.Sprintf("read bucket attributes: %v", err)
-		return audit
+		return skip(fmt.Sprintf("read bucket attributes: %v", err))
 	}
 
 	audit.Location = attrs.Location
@@ -281,10 +285,17 @@ func auditWarnings(r report) []string {
 			),
 		)
 	}
-	if r.GCS.Objects.LiveListError != "" || r.GCS.Objects.SoftDeletedListError != "" {
+	if r.GCS.AttributesInspectionError != "" {
 		warnings = append(
 			warnings,
-			"GCS object inventory was only partially available; inspect list errors before changing retention",
+			"GCS bucket attributes could not be inspected; the object inventory is incomplete and its zero counts do not prove absence",
+		)
+	}
+	if !r.GCS.Objects.LiveListingComplete || !r.GCS.Objects.SoftDeletedListingComplete ||
+		r.GCS.Objects.LiveListError != "" || r.GCS.Objects.SoftDeletedListError != "" {
+		warnings = append(
+			warnings,
+			"GCS object inventory was only partially available; inspect list errors before changing retention or treating counts as zero",
 		)
 	}
 	return warnings
