@@ -165,6 +165,10 @@ assert_exact_groups "$all_groups" .github/ci-validation/Dockerfile
 assert_exact_groups "$all_groups" .github/scripts/base-image-pin-check.mjs
 assert_exact_groups "$all_groups" .github/ci-validation/validate.sh
 assert_exact_groups "$all_groups" .github/actions/prepare-ci-validation/action.yml
+# The deploy path guard and its path list are CI helpers: changing them runs every check.
+for deploy_path_guard_path in .github/scripts/deploy_path_guard.py .github/scripts/deploy-paths.json .github/scripts/test_ci_deploy_path_guard.py; do
+	assert_exact_groups "$all_groups" "$deploy_path_guard_path"
+done
 # Every repository script that the GCP Terraform CI executes must route to it,
 # so a change to that script alone still runs its own test.
 # Only the Terraform kinds of the isolated validation; the repository kinds run on every CI.
