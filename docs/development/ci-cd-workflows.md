@@ -201,6 +201,13 @@ GitHub Settings → Actions → Policies（2026-10-31 オーナー設定）で�
 
 > [!IMPORTANT]
 > ワークフローを追加・改名する際は同じ PR の作業として「Block unregistered workflows」の除外リストと該当ポリシーを必ず更新し、削除時は各リストから外してください（未登録だと `startup_failure` で起動しません）。
+>
+> ポリシーは認証なしの CI からは読めないため、ワークフローを追加・改名する PR ではマージ前に次で登録漏れを確かめます（未登録があれば exit 1。除外リストにだけある項目は他ブランチ用の場合があるため情報表示のみ）。
+>
+> ```bash
+> gh api repos/kani3camp/youtube-study-space/actions/policies/10289 \
+>   | python3 .github/scripts/check_workflow_policy_registration.py
+> ```
 
 これにより協力者や外部 PR が新しいワークフローを追加して起動することや、制限対象をオーナー以外が起動することを防げます。既存 `ci.yml` などの書き換え自体は防げませんが、その場合も DEV Environment の Secret に資格情報はなく、クラウド資格情報は trust の actor 検査で取得できません（3.2）。なお参照されていても呼ばれない reusable（`main` の `ci.yml` が参照する撤去済み `gcp-user-activity-schema-audit.yml`）は起動の妨げになりません。
 

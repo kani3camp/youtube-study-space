@@ -44,6 +44,7 @@ assert_exact_groups "" .github/scripts/test_check_doc_references.py
 assert_exact_groups formal_spec formal-spec/README.md
 assert_exact_groups formal_spec formal-spec/fsl/specs/seat_session.fsl
 assert_exact_groups formal_spec .github/scripts/run-formal-spec-tests.sh
+assert_exact_groups formal_spec .github/scripts/fsl_upstream_guard.py
 assert_exact_groups firestore_integration firebase/firebase.json
 assert_exact_groups firestore_integration firebase/firestore.rules
 assert_exact_groups firestore_integration firebase/firestore.indexes.json
@@ -149,6 +150,8 @@ assert_exact_groups "system firestore_integration youtube_monitor" system/core/a
 all_groups="system room_image_prompt menu_image_generator video_maker_simulator figma_plugin youtube_monitor mypage docs_site aws_cdk gcp_terraform node_projects firestore_integration formal_spec all"
 assert_exact_groups "$all_groups" .github/scripts/terraform_source_pin.py
 assert_exact_groups "$all_groups" .github/scripts/test_ci_terraform_source.py
+assert_exact_groups "$all_groups" .github/scripts/test_ci_fsl_upstream_guard.py
+assert_exact_groups "$all_groups" .github/workflows/formal-spec-upstream-watch.yml
 assert_exact_groups "$all_groups" .github/ci-validation/Dockerfile
 assert_exact_groups "$all_groups" .github/scripts/base-image-pin-check.mjs
 assert_exact_groups "$all_groups" .github/ci-validation/validate.sh
