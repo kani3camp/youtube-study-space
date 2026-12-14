@@ -7,12 +7,16 @@ aws-cdk/test/github-oidc-deploy.test.ts が合成結果に対して固定する�
 使われる場面: CI Repository ワークフローの contracts 検査(.github/ci-validation/validate.sh が `unittest discover -p 'test_ci_*.py'` で実行)。ローカルでも同じ方法で実行できる。
 失敗したとき: CI Repository が失敗し、PRをマージできない。
 """
+import contextlib
 import fnmatch
 import importlib.util
+import io
 import os
+from pathlib import Path
 import re
 import shlex
 import subprocess
+import sys
 import unittest
 
 from test_ci_workflows import ROOT, load
@@ -243,136 +247,106 @@ class AwsCdkDeployGuardTest(unittest.TestCase):
             with self.subTest(identity=identity), self.assertRaises(deploy.Stop):
                 deploy.check_identity(identity, env, target)
 
-    def test_cdk_runs_only_the_application_stack_and_gates_security_changes(self):
-        target = CONFIG['targets']['development']
-        stack = CONFIG['stackName']
-        parameters = []
-        for key, value in target['parameters'].items():
-            parameters += ['--parameters', f'{stack}:{key}={value}']
-        common = ['--exclusively', '--region', 'ap-northeast-1', '--method', 'change-set', *parameters]
-        # diff は変更セットを作れなければ失敗する（テンプレート比較の auto へ切り替えない）。
-        self.assertEqual(deploy.cdk_command(CONFIG, target, 'diff', False),
-                         ['pnpm', 'exec', 'cdk', 'diff', stack, *common])
-        self.assertEqual(deploy.cdk_command(CONFIG, target, 'deploy', False),
-                         ['pnpm', 'exec', 'cdk', 'deploy', stack, *common, '--require-approval', 'broadening'])
-        approved = deploy.cdk_command(CONFIG, target, 'deploy', True)
-        self.assertEqual(approved[approved.index('--require-approval') + 1], 'never')
-        for command in (deploy.cdk_command(CONFIG, target, 'deploy', True),
-                        deploy.cdk_command(CONFIG, target, 'diff', False)):
-            self.assertNotIn(target['trustStackName'], command)
-            self.assertFalse({'--all', '--yes', '-v', '--verbose', '--debug', '--trace'} & set(command))
-
-    # 公開してよい行の完全な列挙。これ以外の行（件数・行数・CDK の出力の文字列）は出さない。
+    # 公開してよい行の完全な列挙（aws-cdk/test/github-deploy-runner.test.ts と同じ）。
     ALLOWED_LINES = {
         'NO_CHANGES', 'CHANGES_PRESENT', 'CHANGES UNKNOWN', 'SECURITY_CHANGES', 'RESULT ok', 'RESULT failed',
-        'FAILURE unclassified', 'FAILURE security-approval-required', 'FAILURE access-denied',
-        'FAILURE cloudformation-validation-error', 'FAILURE asset-build-failed', 'FAILURE asset-publish-failed',
-        'FAILURE stack-rolled-back',
+        'FAILURE security-approval-required', 'FAILURE unexpected-prompt', 'FAILURE prompt-declined',
+        'FAILURE synth-failed', 'FAILURE authentication-failed', 'FAILURE bootstrap-required',
+        'FAILURE change-set-creation-failed', 'FAILURE asset-build-failed', 'FAILURE asset-publish-failed',
+        'FAILURE stack-deployment-failed', 'FAILURE access-denied', 'FAILURE cloudformation-validation-error',
+        'FAILURE throttled', 'FAILURE unclassified',
     }
+    SECRET = 'Zq9SecretValue123'
 
-    def summary(self, lines, mode='diff', returncode=0):
-        report = deploy.summarize(lines, CONFIG['stackName'], mode, returncode)
-        self.assertLessEqual(set(report), self.ALLOWED_LINES)
-        self.assertEqual(len(report), len(set(report)))
-        return report
-
-    def test_published_lines_are_exactly_the_fixed_codes(self):
+    def test_published_lines_are_exactly_the_fixed_codes_of_both_sides(self):
         self.assertEqual(deploy.PUBLISHED_LINES, self.ALLOWED_LINES)
+        runner = (ROOT / 'aws-cdk/lib/github-deploy-runner.ts').read_text(encoding='utf-8')
+        block = runner[runner.index('export const FAILURE_CODES = ['):runner.index('] as const')]
+        self.assertEqual(tuple(re.findall(r"'([a-z-]+)'", block)), deploy.FAILURE_CODES)
 
-    # 実際の `cdk diff` の出力（--template でローカルのテンプレートと比較した結果）と同じ形式。
-    REAL_DIFF = [
-        'Stack AwsCdkStack\n', 'IAM Statement Changes\n',
-        '┌───┬──────────────────────────────┬────────┬────────────────┐\n',
-        '│ + │ ${Custom::Vpc/Role.Arn}       │ Allow  │ sts:AssumeRole │\n', '\n',
-        'Resources\n',
-        '[-] AWS::SNS::Topic OldTopic123 destroy\n',
-        '[+] AWS::IAM::Role Custom::VpcRestrictDefaultSGCustomResourceProvider/Role CustomVpcRole26592FE0\n',
-        '[~] AWS::Lambda::Function sns_notify_discord snsnotifydiscordF72A1D21\n',
-        ' └─ [~] Environment\n', '     └─ [~] .Variables:\n', '         └─ [-] Removed: .OLD_TOKEN\n',
-        '[~] AWS::ECS::TaskDefinition DailyBatchTaskDefinition DailyBatchTaskDefinitionB1 replace\n',
-        '\n', '\n', '✨  Number of stacks with differences: 1\n',
-    ]
+    def test_runner_is_the_toolkit_lib_entry_for_the_application_stack(self):
+        command = deploy.runner_command('development', 'diff', Path('/tmp/r'), Path('/tmp/o'))
+        self.assertEqual(command, ['pnpm', 'exec', 'ts-node', '--prefer-ts-exts', 'bin/github-deploy.ts',
+                                   'development', 'diff', '/tmp/r', '/tmp/o'])
+        self.assertTrue((ROOT / 'aws-cdk/bin/github-deploy.ts').is_file())
+        # CDK CLI を呼ばない（出力の文字列を解析する経路を作らない）。
+        self.assertNotIn('cdk', command[:3])
 
-    def test_diff_publishes_only_whether_the_stack_changed(self):
-        report = self.summary(self.REAL_DIFF)
-        self.assertEqual(report, ['CHANGES_PRESENT', 'SECURITY_CHANGES', 'RESULT ok'])
+    def fake_runner(self, result: str | None, returncode: int):
+        """CDK の代わりに、秘密値を stdout / stderr / 子プロセスへ出し、指定した結果を書くランナー。"""
+        def command(target_name, mode, result_file, outdir):
+            script = (
+                'import os, sys, subprocess\n'
+                f'print({self.SECRET!r}); print({self.SECRET!r}, file=sys.stderr)\n'
+                f'subprocess.run(["sh", "-c", "echo docker build {self.SECRET}; echo {self.SECRET} >&2"])\n'
+                'os.makedirs(sys.argv[2], exist_ok=True)\n'
+                f'result = {result!r}\n'
+                'if result is not None:\n'
+                '    open(sys.argv[1], "w").write(result)\n'
+                f'sys.exit({returncode})\n'
+            )
+            return [sys.executable, '-I', '-c', script, str(result_file), str(outdir)]
+        return command
 
-    def test_no_differences(self):
-        lines = ['Stack AwsCdkStack\n', 'There were no differences\n', '\n',
-                 '✨  Number of stacks with differences: 0\n']
-        self.assertEqual(self.summary(lines), ['NO_CHANGES', 'RESULT ok'])
+    def run_fake(self, result, returncode):
+        target = CONFIG['targets']['development']
+        stdout, stderr = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+            code = deploy.run('development', target, 'diff', self.fake_runner(result, returncode))
+        published = stdout.getvalue()
+        self.assertNotIn(self.SECRET, published + stderr.getvalue())
+        lines = published.splitlines()
+        self.assertLessEqual(set(lines), self.ALLOWED_LINES)
+        return code, lines
 
-    def test_resource_lines_that_text_parsing_used_to_miss_do_not_produce_wrong_information(self):
-        # construct のパスに空白を含むリソースの追加と、別のリソースの変更（CDK 2.1149 の差分フォーマッターの形式）。
-        lines = ['Stack AwsCdkStack\n', 'Resources\n',
-                 '[+] AWS::SNS::Topic My Topic/Resource MyTopic12345678\n',
-                 '[~] AWS::Lambda::Function fn fnABC\n', ' └─ [~] Timeout\n', '\n',
-                 '✨  Number of stacks with differences: 1\n']
-        self.assertEqual(self.summary(lines), ['CHANGES_PRESENT', 'RESULT ok'])
-        # 本文の量を変えても公開する内容は変わらない（行数を出さない）。
-        self.assertEqual(self.summary(lines[:4] + ['extra\n'] * 5 + lines[4:]), ['CHANGES_PRESENT', 'RESULT ok'])
+    def test_four_runner_outcomes_are_published_as_fixed_codes_only(self):
+        for result, returncode, expected_code in (
+            ('NO_CHANGES\nRESULT ok\n', 0, 0),
+            ('CHANGES_PRESENT\nRESULT ok\n', 0, 0),
+            ('CHANGES_PRESENT\nSECURITY_CHANGES\nRESULT ok\n', 0, 0),
+            ('SECURITY_CHANGES\nFAILURE security-approval-required\nRESULT failed\n', 1, 1),
+            ('FAILURE change-set-creation-failed\nFAILURE access-denied\nRESULT failed\n', 1, 1),
+        ):
+            with self.subTest(result=result):
+                code, lines = self.run_fake(result, returncode)
+                self.assertEqual(code, expected_code)
+                self.assertEqual(lines, result.splitlines())
 
-    def test_multiline_values_shaped_like_old_allowlisted_lines_are_never_published(self):
-        secret = 'Zq9SecretValue123'
-        forged = [
-            # スタック出力・失敗理由の複数行の値の続きが、以前の許可形式（リソース行・イベント行）と同じ形をしている。
-            'Outputs:\n', 'AwsCdkStack.Multi = first\n',
-            f'[+] AWS::IAM::Role path {secret}\n', f'[+] Custom::{secret} path Abc{secret}\n',
-            f'AwsCdkStack | 1/1 | 12:00 | {secret.upper()} | AWS::S3::Bucket | b ({secret})\n',
-            f'AwsCdkStack | 1/1 | 12:00 | UPDATE_FAILED | Custom::{secret} | x/Resource ({secret}) reason\n',
-            f'❌  AwsCdkStack failed: Error: {secret}\n', ' ✅  AwsCdkStack (no changes)\n', f'{secret}\n',
-        ]
-        for mode in ('diff', 'deploy'):
-            for returncode in (0, 1):
-                with self.subTest(mode=mode, returncode=returncode):
-                    report = self.summary(forged, mode, returncode)
-                    published = '\n'.join(report)
-                    self.assertNotIn(secret, published)
-                    self.assertNotIn(secret.upper(), published)
-                    if mode == 'diff' and returncode == 0:
-                        # CDK の集計行がないため、変更の有無は確定しない。
-                        self.assertEqual(report[0], 'CHANGES UNKNOWN')
-                    if mode == 'deploy':
-                        # deploy の出力にはスタック出力の値が混ざるため、変更の有無は出さない。
-                        self.assertNotIn('NO_CHANGES', report)
+    def test_unexpected_runner_results_are_never_published(self):
+        for result, returncode in (
+            (None, 1),  # 結果ファイルがない
+            (None, 0),
+            ('', 0),
+            ('NO_CHANGES\nRESULT ok', 0),  # 改行で終わらない
+            (f'NO_CHANGES\n{self.SECRET}\nRESULT ok\n', 0),  # 許可していない行
+            (f'FAILURE {self.SECRET}\nRESULT failed\n', 1),
+            ('NO_CHANGES\nRESULT ok\n', 1),  # 終了コードと結果が食い違う
+            ('FAILURE unclassified\nRESULT failed\n', 0),
+            ('RESULT ok\nRESULT ok\n', 0),  # 重複
+            ('RESULT ok\nNO_CHANGES\n', 0),  # RESULT が最後にない
+            ('NO_CHANGES\n' * 2000 + 'RESULT ok\n', 0),  # 大きすぎる
+            ('NO_CHANGES\r\nRESULT ok\n', 0),
+        ):
+            with self.subTest(result=result, returncode=returncode):
+                code, lines = self.run_fake(result, returncode)
+                self.assertEqual((code, lines), (1, ['FAILURE unclassified', 'RESULT failed']))
 
-    def test_change_state_fails_closed_unless_cdk_reports_exactly_one_stack_count(self):
-        cases = (
-            ['Resources\n', '[+] AWS::SNS::Topic T TopicA\n', '\n'],  # CDK の集計行がない
-            # 値の中に集計行と同じ形の行が混ざり、集計行が複数になる
-            ['✨  Number of stacks with differences: 0\n', '✨  Number of stacks with differences: 1\n'],
-            ['Number of stacks with differences: 0\n'] * 2,
-            ['✨  Number of stacks with differences: 2\n'],  # 単一スタックとして矛盾する
-        )
-        for lines in cases:
-            with self.subTest(lines=lines):
-                report = self.summary(lines)
-                self.assertEqual(report[0], 'CHANGES UNKNOWN')
-                self.assertFalse({'NO_CHANGES', 'CHANGES_PRESENT'} & set(report))
+    def test_result_and_cdk_out_live_in_a_temporary_directory_that_is_removed(self):
+        seen = []
 
-    def test_errors_are_reduced_to_fixed_failure_codes(self):
-        lines = [
-            'AwsCdkStack | 3/3 | 12:00:02 PM | UPDATE_FAILED | AWS::Lambda::Function | '
-            'fn/Resource (fnABC) Resource handler returned message: "token=supersecret"\n',
-            '    at stack trace line with /home/runner/path\n',
-            'AwsCdkStack | 4/4 | 12:00:03 PM | UPDATE_ROLLBACK_COMPLETE | AWS::CloudFormation::Stack | AwsCdkStack\n',
-            '❌  AwsCdkStack failed: ValidationError: Parameter value secret-ish is invalid\n',
-            'User: arn:aws:sts::123456789012:assumed-role/x is not authorized to perform: iam:PassRole\n',
-            'AwsCdkStack: This deployment will make potentially sensitive changes, but terminal (TTY) '
-            'is not attached so we are unable to get a confirmation from the user\n',
-        ]
-        report = self.summary(lines, 'deploy', 1)
-        self.assertEqual(report, ['FAILURE stack-rolled-back', 'FAILURE cloudformation-validation-error',
-                                  'FAILURE access-denied', 'FAILURE security-approval-required',
-                                  'RESULT failed'])
-        self.assertEqual(self.summary(['something unexpected\n'], 'diff', 2),
-                         ['FAILURE unclassified', 'RESULT failed'])
+        def command(target_name, mode, result_file, outdir):
+            seen.append((result_file, outdir))
+            script = ('import os, sys; os.makedirs(sys.argv[2]); open(os.path.join(sys.argv[2], "t"), "w").write("x");'
+                      ' open(sys.argv[1], "w").write("RESULT ok\\n")')
+            return [sys.executable, '-I', '-c', script, str(result_file), str(outdir)]
 
-    def test_deploy_reports_only_the_result_and_security_flag(self):
-        self.assertEqual(self.summary([' ✅  AwsCdkStack (no changes)\n', 'Outputs:\n',
-                                       'AwsCdkStack.ApiEndpointUrl = https://x.execute-api/\n'], 'deploy'),
-                         ['RESULT ok'])
-        self.assertEqual(self.summary(self.REAL_DIFF, 'deploy'), ['SECURITY_CHANGES', 'RESULT ok'])
+        target = CONFIG['targets']['development']
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(deploy.run('development', target, 'deploy', command), 0)
+        result_file, outdir = seen[0]
+        self.assertEqual(outdir.parent, result_file.parent)
+        self.assertNotEqual(outdir.parent, deploy.CDK_DIR)
+        self.assertFalse(result_file.parent.exists())
 
 
 if __name__ == '__main__':

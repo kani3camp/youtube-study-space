@@ -153,6 +153,8 @@ for aws_cdk_deploy_path in .github/workflows/deploy-aws-cdk.yml .github/workflow
 done
 assert_exact_groups aws_cdk aws-cdk/deploy/github-deploy-targets.json
 assert_exact_groups aws_cdk aws-cdk/lib/github-oidc-deploy-stack.ts
+assert_exact_groups aws_cdk aws-cdk/lib/github-deploy-runner.ts
+assert_exact_groups aws_cdk aws-cdk/bin/github-deploy.ts
 
 all_groups="system room_image_prompt menu_image_generator video_maker_simulator figma_plugin youtube_monitor mypage docs_site aws_cdk gcp_terraform node_projects firestore_integration formal_spec all"
 assert_exact_groups "$all_groups" .github/scripts/terraform_source_pin.py

@@ -8,12 +8,12 @@
   セキュリティ変更の承認が確認済みの SHA に結び付いていることを検査する。`--require-vars` では Environment の変数
   （アカウント ID・ロール ARN・リージョン）が正本で固定した DEV のアカウント・リージョン・ロールと一致することも検査する。
 - identity: OIDC で得た資格情報が、正本のアカウントの対象ロールであり、使うリージョンが正本と一致することを確かめる。
-- run: `cdk diff` / `cdk deploy` を AwsCdkStack だけに限定し、正本のリージョンで実行する。
+- run: toolkit-lib のランナー（aws-cdk/bin/github-deploy.ts）で AwsCdkStack だけを diff / deploy する。
 
-公開ログには固定のコードだけを出す（PUBLISHED_LINES）。CDK の出力（差分本文・失敗理由・スタック出力・エラー本文）は、
-論理 ID・型・状態のような一部の文字列も、リソースの件数や出力の行数も含めて公開しない。複数行の値の続きは
-リソース行と区別できず、テキストからの件数の集計は書式に依存して誤りうるため。変更の有無を確定できないときは
-UNKNOWN を出す。件数と詳細は AWS 側（CloudFormation の変更セットとイベント）で確認する。
+公開ログには固定のコードだけを出す（PUBLISHED_LINES）。CDK の出力（差分本文・失敗理由・スタック出力・エラー本文・
+docker build の出力）は stdout / stderr ごと捨て、ファイルにも残さない。ランナーは変更の有無・権限の拡大・失敗の種類を
+toolkit-lib の構造化された値と例外の型から決め、固定コードだけを一時ディレクトリの結果ファイルに書く。ここではその行を
+許可リストで確かめてから出力する。件数と詳細は AWS 側（CloudFormation の変更セットとイベント）で確認する。
 """
 from __future__ import annotations
 
@@ -23,6 +23,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
 CDK_DIR = ROOT / 'aws-cdk'
@@ -103,99 +104,65 @@ def check_identity(identity: dict, env: dict, target: dict) -> None:
     need(arn.startswith(prefix) and '/' not in arn[len(prefix):] and len(arn) > len(prefix), 'identity-role')
 
 
-def cdk_command(config: dict, target: dict, mode: str, approve: bool) -> list[str]:
-    stack = config['stackName']
-    command = ['pnpm', 'exec', 'cdk', mode, stack,
-               # 依存スタックや GitHub OIDC 信頼スタックを巻き込まない。
-               '--exclusively', '--region', target['region'],
-               # diff も deploy も変更セットで計算する。diff は変更セットを作れなければテンプレート比較に切り替えず失敗する。
-               '--method', 'change-set']
-    for key, value in target['parameters'].items():
-        command += ['--parameters', f'{stack}:{key}={value}']
-    if mode == 'deploy':
-        # 既定では IAM・セキュリティグループの拡大を含む変更を止める（CI に TTY はないため確認できず失敗する）。
-        # 変更セット（AWS 側）で内容を確認し、確認したコミットを明示して承認した実行だけ never にする。
-        command += ['--require-approval', 'never' if approve else 'broadening']
-    return command
-
-
-ANSI = re.compile(r'\x1b\[[0-9;]*[A-Za-z]')
-# `cdk diff` が最後に必ず 1 行だけ出す、差分のあったスタックの数。
-STACKS_WITH_DIFFERENCES = re.compile(r'^(?:✨ +)?Number of stacks with differences: (\d+)$')
-SECURITY_HEADINGS = ('IAM Statement Changes', 'IAM Policy Changes', 'Security Group Changes')
-# 失敗の分類。出力の本文は公開せず、該当した固定コードだけを出す。
+# 公開してよい行の完全な集合。aws-cdk/lib/github-deploy-runner.ts の PUBLISHED_LINES と同じ。
 FAILURE_CODES = (
-    ('terminal (TTY) is not attached', 'security-approval-required'),
-    ('AccessDenied', 'access-denied'),
-    ('is not authorized to perform', 'access-denied'),
-    ('ValidationError', 'cloudformation-validation-error'),
-    ('Failed to build asset', 'asset-build-failed'),
-    ('Failed to publish asset', 'asset-publish-failed'),
-    ('ROLLBACK', 'stack-rolled-back'),
+    'security-approval-required', 'unexpected-prompt', 'prompt-declined', 'synth-failed',
+    'authentication-failed', 'bootstrap-required', 'change-set-creation-failed', 'asset-build-failed',
+    'asset-publish-failed', 'stack-deployment-failed', 'access-denied', 'cloudformation-validation-error',
+    'throttled', 'unclassified',
 )
-# 公開してよい行の完全な集合（FAILURE は FAILURE_CODES の固定コードと unclassified）。
 PUBLISHED_LINES = frozenset(
-    ['NO_CHANGES', 'CHANGES_PRESENT', 'CHANGES UNKNOWN', 'SECURITY_CHANGES', 'RESULT ok', 'RESULT failed',
-     'FAILURE unclassified'] + [f'FAILURE {code}' for _, code in FAILURE_CODES])
+    ['NO_CHANGES', 'CHANGES_PRESENT', 'CHANGES UNKNOWN', 'SECURITY_CHANGES', 'RESULT ok', 'RESULT failed']
+    + [f'FAILURE {code}' for code in FAILURE_CODES])
+FAILED = ['FAILURE unclassified', 'RESULT failed']
+RESULT_LIMIT = 4096
 
 
-def summarize(lines, stack: str, mode: str, returncode: int) -> list[str]:
-    """CDK の出力から、公開してよい固定コードだけを作る。出力の文字列・件数・行数は一切返さない。
-
-    リソースの件数は出さない。差分本文の書式（construct のパスに空白を含むなど）や複数行の値によって
-    テキストからの集計が誤りうるため。件数とリソースごとの変更は AWS 側の変更セットで確認する。
-    変更の有無は、CDK の集計行がちょうど 1 行あり、単一スタックとして矛盾しないときだけ確定する。
-    deploy の出力にはスタック出力の値（複数行を含む）が混ざり変更の有無を確実に判定できないため、結果だけを出す。
-    """
-    stacks_with_differences = []
-    security_changes = False
-    failures = []
-    for raw in lines:
-        line = ANSI.sub('', raw).rstrip('\r\n')
-        text = line.strip()
-        for needle, code in FAILURE_CODES:
-            if needle in line and code not in failures:
-                failures.append(code)
-        if text in SECURITY_HEADINGS:
-            security_changes = True
-        match = STACKS_WITH_DIFFERENCES.match(text)
-        if match:
-            stacks_with_differences.append(int(match[1]))
-
-    report = []
-    if mode == 'diff' and returncode == 0:
-        if stacks_with_differences == [0]:
-            report.append('NO_CHANGES')
-        elif stacks_with_differences == [1]:
-            report.append('CHANGES_PRESENT')
-        else:
-            report.append('CHANGES UNKNOWN')
-    if security_changes:
-        report.append('SECURITY_CHANGES')
-    if returncode == 0:
-        report.append('RESULT ok')
-    else:
-        report += [f'FAILURE {code}' for code in failures or ['unclassified']]
-        report.append('RESULT failed')
-    # 固定コード以外は、どの経路でも公開しない（python -O でも外れないよう assert は使わない）。
-    if not set(report) <= PUBLISHED_LINES:
-        raise RuntimeError('summary-not-allowlisted')
-    return report
+def runner_command(target_name: str, mode: str, result_file: Path, outdir: Path) -> list[str]:
+    # CDK は CLI ではなく toolkit-lib で動かす（aws-cdk/bin/github-deploy.ts）。差分の有無・権限の拡大・失敗を
+    # 構造化された値と例外で判定し、CDK の出力の文字列は解析しない。
+    return ['pnpm', 'exec', 'ts-node', '--prefer-ts-exts', 'bin/github-deploy.ts',
+            target_name, mode, str(result_file), str(outdir)]
 
 
-def run(config: dict, target: dict, mode: str, approve: bool) -> int:
-    command = cdk_command(config, target, mode, approve)
-    env = dict(os.environ, CDK_DISABLE_CLI_TELEMETRY='true', CDK_DISABLE_VERSION_CHECK='true',
-               FORCE_COLOR='0', NO_COLOR='1',
-               # 認証後に設定された値に関わらず、正本のリージョンを使う。
+def read_result(result_file: Path, returncode: int) -> list[str]:
+    """ランナーが書いた結果を、許可した固定コードの並びとして確かめる。それ以外は中身を出さずに失敗にする。"""
+    try:
+        with open(result_file, 'rb') as result:
+            data = result.read(RESULT_LIMIT + 1)
+    except OSError:
+        return FAILED
+    try:
+        text = data.decode('ascii')
+    except UnicodeDecodeError:
+        return FAILED
+    if len(data) > RESULT_LIMIT or not text.endswith('\n'):
+        return FAILED
+    lines = text[:-1].split('\n')
+    if (not set(lines) <= PUBLISHED_LINES or len(lines) != len(set(lines))
+            or lines[-1] != ('RESULT ok' if returncode == 0 else 'RESULT failed')
+            or any(line.startswith('RESULT') for line in lines[:-1])):
+        return FAILED
+    return lines
+
+
+def run(target_name: str, target: dict, mode: str, command=runner_command) -> int:
+    env = dict(os.environ,
+               # 認証後に設定された値に関わらず、正本のリージョンを使う（ランナーも既定リージョンに指定する）。
                AWS_REGION=target['region'], AWS_DEFAULT_REGION=target['region'])
-    # CDK の出力は runner のメモリだけで扱い、公開ログには固定コードだけを書く。
-    with subprocess.Popen(command, cwd=CDK_DIR, env=env, stdout=subprocess.PIPE,
-                          stderr=subprocess.STDOUT, text=True, errors='replace') as process:
-        output = process.stdout.readlines()
-    for line in summarize(output, config['stackName'], mode, process.returncode):
+    # 結果ファイルと cdk.out（合成したテンプレートとアセット）は一時ディレクトリに置き、終了時に必ず消す。
+    with tempfile.TemporaryDirectory(prefix='aws-cdk-run-') as work:
+        result_file = Path(work) / 'result'
+        outdir = Path(work) / 'cdk.out'
+        # CDK の出力は toolkit-lib の IoHost を通らないもの（docker build など）も含めてすべて捨てる。
+        # 公開ログに書くのは、結果ファイルの固定コードを許可リストで確かめたものだけ。
+        process = subprocess.run(command(target_name, mode, result_file, outdir), cwd=CDK_DIR, env=env,
+                                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                 stderr=subprocess.DEVNULL, check=False)
+        lines = read_result(result_file, process.returncode)
+    for line in lines:
         print(line, flush=True)
-    return process.returncode
+    return 0 if lines[-1] == 'RESULT ok' else 1
 
 
 def write_output(name: str, value: str) -> None:
@@ -234,8 +201,8 @@ def main(argv: list[str]) -> int:
         if command == 'run' and len(argv) == 2:
             target = check_context(env, config)
             check_vars(env, target)
-            _, mode, approve = selection(env, config)
-            return run(config, target, mode, approve)
+            _, mode, _ = selection(env, config)
+            return run(env['AWS_CDK_TARGET'], target, mode)
         raise Stop('usage')
     except Stop as stop:
         print(f'::error::AWS CDK deploy stopped: {stop}', file=sys.stderr)
