@@ -328,21 +328,18 @@ export function executionStack(
 							Resource: `arn:aws:ecr:${region}:${account}:repository/cdk-${bootstrapQualifier}-container-assets-${account}-${region}`,
 						},
 						{
-							// AWS IAM の仕様上、これら 3 アクションは task-definition ARN でのリソース絞り込みに非対応のため
-							// Resource: "*" + aws:RequestedRegion とし、PassRole 限定と変更セット事前検査で対象を固定する。
+							// RegisterTaskDefinition と ListTagsForResource は対象バッチのファミリー ARN に限定する。
 							Effect: 'Allow',
-							Action: [
-								'ecs:RegisterTaskDefinition',
-								'ecs:DescribeTaskDefinition',
-								'ecs:DeregisterTaskDefinition',
-							],
-							Resource: '*',
-							Condition: { StringEquals: { 'aws:RequestedRegion': region } },
+							Action: ['ecs:RegisterTaskDefinition', 'ecs:ListTagsForResource'],
+							Resource: `${taskDefPrefix}*`,
 						},
 						{
+							// AWS IAM の仕様上、DescribeTaskDefinition と DeregisterTaskDefinition は
+							// task-definition ARN でのリソース絞り込みに非対応のため、リージョン条件付き "*" とする。
 							Effect: 'Allow',
-							Action: 'ecs:ListTagsForResource',
-							Resource: `${taskDefPrefix}*`,
+							Action: ['ecs:DescribeTaskDefinition', 'ecs:DeregisterTaskDefinition'],
+							Resource: '*',
+							Condition: { StringEquals: { 'aws:RequestedRegion': region } },
 						},
 						{
 							Effect: 'Allow',

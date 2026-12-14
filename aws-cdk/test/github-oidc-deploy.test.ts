@@ -246,30 +246,40 @@ describe('GitHubOidcDeployStack (production)', () => {
 	const resources = template.Resources
 	const deployRole = resources.GitHubCdkDeployRole.Properties
 	const stackRole = resources.ProductionStackRole.Properties
+	const diffRole = resources.GitHubCdkDiffRole.Properties
+	const diffStackRole = resources.ProductionDiffStackRole.Properties
 	const roles = productionRoles(prod)
 
 	test('treats a cloned production target value identically (no reference-identity reliance)', () => {
 		const clonedProdTemplate = synthTrust({ ...prod })
 		expect(clonedProdTemplate.Resources.ProductionStackRole).toBeDefined()
+		expect(clonedProdTemplate.Resources.ProductionDiffStackRole).toBeDefined()
+		expect(clonedProdTemplate.Resources.GitHubCdkDiffRole).toBeDefined()
 		expect(clonedProdTemplate.Resources.GitHubCdkDeployRole.Properties.Policies[0].PolicyName).toBe(
 			'AssumeProductionRolesOnly',
 		)
 	})
 
-	test('defines only the OIDC deploy role, scoped stack role and optional OIDC provider', () => {
+	test('defines separated deploy and diff OIDC/stack roles plus an optional OIDC provider', () => {
 		expect(Object.values(resources).map((r) => r.Type).sort()).toEqual([
 			'AWS::IAM::OIDCProvider',
+			'AWS::IAM::Role',
+			'AWS::IAM::Role',
 			'AWS::IAM::Role',
 			'AWS::IAM::Role',
 		])
 		expect(deployRole.RoleName).toBe('youtube-study-space-aws-cdk-deploy-prod')
 		expect(stackRole.RoleName).toBe('youtube-study-space-aws-cdk-stack-prod')
+		expect(diffRole.RoleName).toBe('youtube-study-space-aws-cdk-diff-prod')
+		expect(diffStackRole.RoleName).toBe('youtube-study-space-aws-cdk-stack-diff-prod')
 		expect(deployRole.ManagedPolicyArns).toBeUndefined()
 		expect(stackRole.ManagedPolicyArns).toBeUndefined()
+		expect(diffRole.ManagedPolicyArns).toBeUndefined()
+		expect(diffStackRole.ManagedPolicyArns).toBeUndefined()
 	})
 
-	test('trusts only the exact production Environment subject on main, audience and owner', () => {
-		const expectedSubject = [
+	test('trusts distinct exact OIDC subjects for aws-cdk-prod-deploy and aws-cdk-prod-diff on main', () => {
+		const expectedDeploySubject = [
 			'repository_id:340900071',
 			'repository_owner_id:54093651',
 			'environment:aws-cdk-prod-deploy',
@@ -278,33 +288,78 @@ describe('GitHubOidcDeployStack (production)', () => {
 			'job_workflow_ref:kani3camp/youtube-study-space/.github/workflows/aws-cdk-authenticated.yml@refs/heads/main',
 			'event_name:workflow_dispatch',
 		].join(':')
-		expect(githubSubject(config, prod)).toBe(expectedSubject)
-		const [trust] = deployRole.AssumeRolePolicyDocument.Statement
-		expect(trust.Condition).toEqual({
+		const expectedDiffSubject = expectedDeploySubject.replace(
+			'environment:aws-cdk-prod-deploy',
+			'environment:aws-cdk-prod-diff',
+		)
+		expect(githubSubject(config, prod)).toBe(expectedDeploySubject)
+		expect(githubSubject(config, prod, prod.diffGithubEnvironment)).toBe(expectedDiffSubject)
+
+		const [deployTrust] = deployRole.AssumeRolePolicyDocument.Statement
+		expect(deployTrust.Condition).toEqual({
 			StringEquals: {
 				[`${ISSUER}:aud`]: 'sts.amazonaws.com',
-				[`${ISSUER}:sub`]: expectedSubject,
+				[`${ISSUER}:sub`]: expectedDeploySubject,
 				[`${ISSUER}:actor_id`]: '54093651',
 			},
 		})
-		expect(JSON.stringify(trust.Condition)).not.toMatch(/[*?]/)
+		const [diffTrust] = diffRole.AssumeRolePolicyDocument.Statement
+		expect(diffTrust.Condition).toEqual({
+			StringEquals: {
+				[`${ISSUER}:aud`]: 'sts.amazonaws.com',
+				[`${ISSUER}:sub`]: expectedDiffSubject,
+				[`${ISSUER}:actor_id`]: '54093651',
+			},
+		})
+		expect(JSON.stringify(deployTrust.Condition)).not.toMatch(/[*?]/)
+		expect(JSON.stringify(diffTrust.Condition)).not.toMatch(/[*?]/)
 	})
 
-	test('deploy role assumes only publishing roles and the scoped production stack role (never admin bootstrap deploy)', () => {
-		const statements = deployRole.Policies[0].PolicyDocument.Statement
-		expect(statements).toHaveLength(1)
-		const granted = statements[0].Resource.map(render)
-		expect(granted).toEqual([
+	test('deploy role and diff role assume strictly separated least-privilege roles (never admin bootstrap deploy)', () => {
+		const deployGranted = deployRole.Policies[0].PolicyDocument.Statement[0].Resource.map(render)
+		expect(deployGranted).toEqual([
 			`arn:\${AWS::Partition}:iam::${PROD_ACCOUNT}:role/cdk-hnb659fds-file-publishing-role-${PROD_ACCOUNT}-${REGION}`,
 			`arn:\${AWS::Partition}:iam::${PROD_ACCOUNT}:role/cdk-hnb659fds-image-publishing-role-${PROD_ACCOUNT}-${REGION}`,
 			roles.stack,
 		])
-		expect(JSON.stringify(granted)).not.toContain('deploy-role')
-		expect(JSON.stringify(granted)).not.toContain('lookup-role')
-		expect(JSON.stringify(granted)).not.toContain('cfn-exec-role')
+		expect(JSON.stringify(deployGranted)).not.toContain('deploy-role')
+		expect(JSON.stringify(deployGranted)).not.toContain('lookup-role')
+		expect(JSON.stringify(deployGranted)).not.toContain('cfn-exec-role')
+
+		// diff ロールは file-publishing と diff 専用 stack ロールだけを引き受け、image-publishing や deploy stack ロールを持たない。
+		const diffGranted = diffRole.Policies[0].PolicyDocument.Statement[0].Resource.map(render)
+		expect(diffGranted).toEqual([
+			`arn:\${AWS::Partition}:iam::${PROD_ACCOUNT}:role/cdk-hnb659fds-file-publishing-role-${PROD_ACCOUNT}-${REGION}`,
+			roles.diffStack,
+		])
+		expect(JSON.stringify(diffGranted)).not.toContain('image-publishing')
+		expect(JSON.stringify(diffGranted)).not.toContain(roles.stack)
 	})
 
-	test('production stack role scopes change sets to AwsCdkStack and pins RoleArn to the dedicated execution role', () => {
+	test('diff stack role cannot execute change sets or touch gha-* change sets', () => {
+		const [trust] = diffStackRole.AssumeRolePolicyDocument.Statement
+		expect(trust).toEqual({
+			Effect: 'Allow',
+			Action: 'sts:AssumeRole',
+			Principal: { AWS: { 'Fn::GetAtt': ['GitHubCdkDiffRole', 'Arn'] } },
+		})
+		const statements = diffStackRole.Policies[0].PolicyDocument.Statement as any[]
+		const serialized = JSON.stringify(statements)
+		expect(serialized).not.toContain('ExecuteChangeSet')
+		expect(serialized).not.toContain('gha-*')
+		expect(serialized).not.toContain('UpdateStack')
+		expect(serialized).not.toContain('CreateStack')
+		expect(serialized).not.toContain('DeleteStack')
+
+		const create = statements.find((s) => s.Action === 'cloudformation:CreateChangeSet')
+		expect(create.Condition.ArnEquals).toEqual({ 'cloudformation:RoleArn': roles.execution })
+		expect(create.Condition.StringLike['cloudformation:ChangeSetName']).toEqual([
+			'cdk-diff-change-set-*',
+			`arn:aws:cloudformation:${REGION}:${PROD_ACCOUNT}:changeSet/cdk-diff-change-set-*/*`,
+		])
+	})
+
+	test('production deploy stack role scopes gha-* change sets to AwsCdkStack and pins RoleArn to the dedicated execution role', () => {
 		const [trust] = stackRole.AssumeRolePolicyDocument.Statement
 		expect(trust).toEqual({
 			Effect: 'Allow',
@@ -313,14 +368,15 @@ describe('GitHubOidcDeployStack (production)', () => {
 		})
 		const statements = stackRole.Policies[0].PolicyDocument.Statement as any[]
 		const stackArn = `arn:aws:cloudformation:${REGION}:${PROD_ACCOUNT}:stack/AwsCdkStack/*`
+		const readStmt = statements.find((s) => Array.isArray(s.Action) && s.Action.includes('cloudformation:DescribeStacks'))
+		expect(readStmt.Action).toContain('cloudformation:ListChangeSets')
+
 		const create = statements.find((s) => s.Action === 'cloudformation:CreateChangeSet')
 		expect(create.Resource).toBe(stackArn)
 		expect(create.Condition.ArnEquals).toEqual({ 'cloudformation:RoleArn': roles.execution })
 		expect(create.Condition.StringLike['cloudformation:ChangeSetName']).toEqual([
 			'gha-*',
 			`arn:aws:cloudformation:${REGION}:${PROD_ACCOUNT}:changeSet/gha-*/*`,
-			'cdk-diff-change-set-*',
-			`arn:aws:cloudformation:${REGION}:${PROD_ACCOUNT}:changeSet/cdk-diff-change-set-*/*`,
 		])
 
 		const executeStmt = statements.find((s) => s.Action === 'cloudformation:ExecuteChangeSet')
@@ -345,19 +401,27 @@ describe('GitHubOidcDeployStack (production)', () => {
 		expect(serialized).not.toContain('DeleteStack')
 	})
 
-	test('production deploy role grants every role that production AwsCdkStack assembly needs', () => {
-		const app = new cdk.App()
-		configureApp(app, true)
-		const assembly = app.synth()
-		const artifact = assembly.getStackByName(config.stackName)
-		expect(artifact.assumeRoleArn).toBe(roles.stack)
-		expect(artifact.lookupRole?.arn).toBe(roles.stack)
-		expect(artifact.cloudFormationExecutionRoleArn).toBe(roles.execution)
+	test('production deploy and diff roles grant the exact roles needed by AwsCdkStack assembly in each mode', () => {
+		const deployApp = new cdk.App()
+		configureApp(deployApp, 'deploy')
+		const deployAssembly = deployApp.synth()
+		const deployArtifact = deployAssembly.getStackByName(config.stackName)
+		expect(deployArtifact.assumeRoleArn).toBe(roles.stack)
+		expect(deployArtifact.lookupRole?.arn).toBe(roles.stack)
+		expect(deployArtifact.cloudFormationExecutionRoleArn).toBe(roles.execution)
 
-		const needed = new Set<string>([artifact.assumeRoleArn!, artifact.lookupRole!.arn])
-		for (const dependency of artifact.dependencies) {
+		const diffApp = new cdk.App()
+		configureApp(diffApp, 'diff')
+		const diffAssembly = diffApp.synth()
+		const diffArtifact = diffAssembly.getStackByName(config.stackName)
+		expect(diffArtifact.assumeRoleArn).toBe(roles.diffStack)
+		expect(diffArtifact.lookupRole?.arn).toBe(roles.diffStack)
+		expect(diffArtifact.cloudFormationExecutionRoleArn).toBe(roles.execution)
+
+		const needed = new Set<string>([deployArtifact.assumeRoleArn!, deployArtifact.lookupRole!.arn])
+		for (const dependency of deployArtifact.dependencies) {
 			const manifest = JSON.parse(
-				fs.readFileSync(path.resolve(assembly.directory, (dependency as any).file), 'utf8'),
+				fs.readFileSync(path.resolve(deployAssembly.directory, (dependency as any).file), 'utf8'),
 			)
 			for (const kind of ['files', 'dockerImages']) {
 				for (const asset of Object.values<any>(manifest[kind] ?? {})) {
@@ -492,19 +556,21 @@ describe('AwsCdkGitHubExecutionProd (least-privilege execution role and SFN perm
 		expect(JSON.stringify(lambdaPass.Resource)).not.toContain('CustomVpc')
 		expect(JSON.stringify(lambdaPass.Resource)).not.toContain('LogRetention')
 
-		const ecsTd = statements.find((s) => Array.isArray(s.Action) && s.Action.includes('ecs:RegisterTaskDefinition'))
-		expect(ecsTd).toEqual({
+		const ecsRegister = statements.find((s) => Array.isArray(s.Action) && s.Action.includes('ecs:RegisterTaskDefinition'))
+		expect(ecsRegister).toEqual({
 			Effect: 'Allow',
-			Action: ['ecs:RegisterTaskDefinition', 'ecs:DescribeTaskDefinition', 'ecs:DeregisterTaskDefinition'],
-			Resource: '*',
-			Condition: { StringEquals: { 'aws:RequestedRegion': REGION } },
+			Action: ['ecs:RegisterTaskDefinition', 'ecs:ListTagsForResource'],
+			Resource: `arn:aws:ecs:${REGION}:${PROD_ACCOUNT}:task-definition/${PRODUCTION_BATCH_TASK_DEFINITION.family}:*`,
 		})
 
-		const ecsListTags = statements.find((s) => s.Action === 'ecs:ListTagsForResource')
-		expect(ecsListTags).toEqual({
+		const ecsDescribeDeregister = statements.find(
+			(s) => Array.isArray(s.Action) && s.Action.includes('ecs:DeregisterTaskDefinition'),
+		)
+		expect(ecsDescribeDeregister).toEqual({
 			Effect: 'Allow',
-			Action: 'ecs:ListTagsForResource',
-			Resource: `arn:aws:ecs:${REGION}:${PROD_ACCOUNT}:task-definition/${PRODUCTION_BATCH_TASK_DEFINITION.family}:*`,
+			Action: ['ecs:DescribeTaskDefinition', 'ecs:DeregisterTaskDefinition'],
+			Resource: '*',
+			Condition: { StringEquals: { 'aws:RequestedRegion': REGION } },
 		})
 
 		const ecsPass = statements.find(

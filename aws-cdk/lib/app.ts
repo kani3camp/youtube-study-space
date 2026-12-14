@@ -41,7 +41,14 @@ class DirectCredentialsProductionSynthesizer extends cdk.DefaultStackSynthesizer
 	}
 }
 
-export const configureApp = (app: cdk.App, production = false): void => {
+export type ProductionDeployMode = false | 'diff' | 'deploy'
+
+export const configureApp = (
+	app: cdk.App,
+	production: ProductionDeployMode | boolean = false,
+): void => {
+	const productionMode: ProductionDeployMode =
+		production === true ? 'deploy' : production === false ? false : production
 	if (app.node.tryGetContext('githubExecution') === 'production') {
 		const config = loadGitHubDeployTargets()
 		executionStack(app, config, readInventory(config), bootstrapQualifierOf(app))
@@ -64,15 +71,16 @@ export const configureApp = (app: cdk.App, production = false): void => {
 	 * Account/Region-dependent features and context lookups will not work,
 	 * but a single synthesized template can be deployed anywhere. */
 	const adminExec = app.node.tryGetContext(PRODUCTION_ADMIN_EXEC_ROLE_CONTEXT)
-	const useAdminDirectExec = !production && (adminExec === true || adminExec === 'true')
+	const useAdminDirectExec = !productionMode && (adminExec === true || adminExec === 'true')
 	const roles =
-		production || useAdminDirectExec
+		productionMode || useAdminDirectExec
 			? productionRoles(loadGitHubDeployTargets().targets.production)
 			: undefined
-	const synthesizer = production
+	const stackRoleArn = productionMode === 'diff' ? roles!.diffStack : roles?.stack
+	const synthesizer = productionMode
 		? new cdk.DefaultStackSynthesizer({
-				deployRoleArn: roles!.stack,
-				lookupRoleArn: roles!.stack,
+				deployRoleArn: stackRoleArn,
+				lookupRoleArn: stackRoleArn,
 				cloudFormationExecutionRole: roles!.execution,
 			})
 		: useAdminDirectExec

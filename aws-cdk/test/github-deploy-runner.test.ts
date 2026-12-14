@@ -20,6 +20,7 @@ import {
 	classifyDiff,
 	classifyFailure,
 	compareProductionTemplates,
+	containsFnTransform,
 	deployChangeSetName,
 	execute,
 	inspectProductionTemplateDiff,
@@ -31,6 +32,7 @@ import {
 	securityApproval,
 	stackSelector,
 	validateProductionChangeSet,
+	validateProductionChangeSetParameters,
 	type ProductionCfnClient,
 	type ToolkitLike,
 } from '../lib/github-deploy-runner'
@@ -593,7 +595,12 @@ describe('production two-phase deploy and change-set inspection gate', () => {
 		isDifferent: true,
 		isAddition: false,
 		isRemoval: false,
-		otherChanges: { Metadata: { oldValue: 'a', newValue: 'b' } },
+		otherChanges: {
+			Metadata: {
+				oldValue: { 'aws:cdk:path': 'AwsCdkStack/sns_notify_discord/Resource', 'aws:asset:path': `asset.${oldTag}` },
+				newValue: { 'aws:cdk:path': 'AwsCdkStack/sns_notify_discord/Resource', 'aws:asset:path': `asset.${newTag}` },
+			},
+		},
 		propertyUpdates: {
 			Code: {
 				oldValue: { ImageUri: subImageUri(oldTag) },
@@ -882,8 +889,12 @@ describe('production two-phase deploy and change-set inspection gate', () => {
 			const deleteChangeSet = jest.fn(async () => {
 				if (deleteThrows) throw new Error('delete-failed')
 			})
+			const purgeExistingGhaChangeSets = jest.fn(async () => {})
 			const cfnClient: ProductionCfnClient = {
 				getDeployedTemplate: jest.fn(),
+				getDeployedParameters: jest.fn(),
+				getChangeSetTemplate: jest.fn(),
+				purgeExistingGhaChangeSets,
 				deleteChangeSet,
 			}
 			const deploy = jest.fn(async () => {
@@ -912,11 +923,173 @@ describe('production two-phase deploy and change-set inspection gate', () => {
 				changeSetDiffMethod(prodTarget),
 				cfnClient,
 			)
+			expect(purgeExistingGhaChangeSets).toHaveBeenCalledTimes(1)
 			expect(deploy).toHaveBeenCalledTimes(1)
 			expect(deleteChangeSet).toHaveBeenCalledWith(PROD_CHANGESET_ARN)
 			expect(lines).toEqual(['CHANGES_PRESENT', 'FAILURE disallowed-production-change', 'RESULT failed'])
 			expectPublishable(lines)
 		}
+	})
+
+	test('verifies the ChangeSet own Original template and rejects S3 template mismatch or parameter-value-only change', async () => {
+		const app = new cdk.App()
+		new AwsCdkStack(app, 'AwsCdkStack')
+		const synthesized = structuredClone(app.synth().getStackByName('AwsCdkStack').template) as Record<string, any>
+		const deployed = structuredClone(synthesized)
+		deployed.Resources[PRODUCTION_BATCH_TASK_DEFINITION.logicalId].Properties.ContainerDefinitions[0].Image =
+			subImageUri(OLD_TAG)
+
+		const deployedParameters: Record<string, string> = {
+			...prodTarget.parameters,
+			AlarmEmail: '',
+			BootstrapVersion: '/cdk-bootstrap/hnb659fds/version',
+		}
+		const goodParams = Object.entries(deployedParameters).map(([ParameterKey, ParameterValue]) => ({
+			ParameterKey,
+			ParameterValue,
+		}))
+
+		// 1) ChangeSet 自身のテンプレートが合成結果と食い違う（S3 差し替え等）場合は拒否して削除する。
+		const tamperedS3Template = structuredClone(synthesized)
+		tamperedS3Template.Resources[PRODUCTION_LAMBDA_TARGETS[0].logicalId].Properties.Timeout = 900
+		const deleteOnTamper = jest.fn(async () => {})
+		const cfnClientTampered: ProductionCfnClient = {
+			getDeployedTemplate: jest.fn(async () => deployed),
+			getDeployedParameters: jest.fn(async () => deployedParameters),
+			getChangeSetTemplate: jest.fn(async () => tamperedS3Template),
+			purgeExistingGhaChangeSets: jest.fn(async () => {}),
+			deleteChangeSet: deleteOnTamper,
+		}
+		const hostTampered = new SilentDecisionIoHost(false, {
+			stackName: 'AwsCdkStack',
+			target: prodTarget,
+			templates: { deployed, synthesized, deployedParameters },
+		})
+		const deployTampered = jest.fn(async () => {
+			await hostTampered.requestResponse(
+				request('CDK_TOOLKIT_I5060', { permissionChangeType: PermissionChangeType.NONE, templateDiffs: makeTemplateDiffs({}) }, true),
+			)
+			await hostTampered.notify({
+				time: new Date(),
+				level: 'info',
+				action: 'deploy',
+				code: 'CDK_TOOLKIT_I5900',
+				message: 'prepared',
+				data: {
+					type: 'did-deploy-stack',
+					noOp: false,
+					outputs: {},
+					stackArn: PROD_STACK_ARN,
+					changeSet: makeChangeSet([batchChange()], { Parameters: goodParams }),
+				},
+			})
+			return { stacks: [] }
+		})
+		const tamperLines = await execute(
+			{ diff: jest.fn(), deploy: deployTampered } as unknown as ToolkitLike,
+			hostTampered,
+			{} as never,
+			config,
+			prodTarget,
+			'deploy',
+			CHANGE_SET_NAME,
+			changeSetDiffMethod(prodTarget),
+			cfnClientTampered,
+		)
+		expect(deployTampered).toHaveBeenCalledTimes(1)
+		expect(deleteOnTamper).toHaveBeenCalledWith(PROD_CHANGESET_ARN)
+		expect(tamperLines).toEqual(['CHANGES_PRESENT', 'FAILURE disallowed-production-change', 'RESULT failed'])
+
+		// 2) パラメータの値だけの変更（AlarmEmail や WIF パラメータの書き換え）は確実に拒否する。
+		for (const mutatedParams of [
+			goodParams.map((p) => (p.ParameterKey === 'AlarmEmail' ? { ...p, ParameterValue: 'attacker@example.com' } : p)),
+			goodParams.map((p) => (p.ParameterKey === 'GoogleCloudProject' ? { ...p, ParameterValue: 'other-gcp-project' } : p)),
+			[...goodParams, { ParameterKey: 'ExtraParam', ParameterValue: 'x' }],
+		]) {
+			expect(() =>
+				validateProductionChangeSetParameters(
+					makeChangeSet([batchChange()], { Parameters: mutatedParams }) as any,
+					prodTarget,
+					deployedParameters,
+					synthesized,
+				),
+			).toThrow(ToolkitError)
+		}
+		expect(() =>
+			validateProductionChangeSetParameters(
+				makeChangeSet([batchChange()], { Parameters: goodParams }) as any,
+				prodTarget,
+				deployedParameters,
+				synthesized,
+			),
+		).not.toThrow()
+	})
+
+	test('rejects top-level Metadata edits, disallowed resource Metadata edits, and Fn::Transform macros anywhere in a template', () => {
+		const app = new cdk.App({
+			context: {
+				'aws:cdk:enable-path-metadata': true,
+				'aws:cdk:enable-asset-metadata': true,
+			},
+		})
+		new AwsCdkStack(app, 'AwsCdkStack')
+		const synthesized = structuredClone(app.synth().getStackByName('AwsCdkStack').template) as Record<string, any>
+		const lambdaId = PRODUCTION_LAMBDA_TARGETS[0].logicalId
+		const batchId = PRODUCTION_BATCH_TASK_DEFINITION.logicalId
+		// cdk synth 相当の Metadata が生成されていることを確認した上で検証する。
+		expect(synthesized.Resources[lambdaId].Metadata?.['aws:asset:path']).toMatch(/^asset\.[0-9a-f]{64}$/)
+		expect(synthesized.Resources[batchId].Metadata?.['aws:cdk:path']).toBeDefined()
+		const deployed = structuredClone(synthesized)
+		deployed.Resources[lambdaId].Properties.Code.ImageUri = subImageUri(OLD_TAG)
+		deployed.Resources[lambdaId].Metadata['aws:asset:path'] = `asset.${OLD_TAG}`
+
+		// Baseline (Lambda Code.ImageUri + matching aws:asset:path only) is valid.
+		const baseline = compareProductionTemplates(deployed, synthesized, prodTarget)
+		expect(baseline.valid).toBe(true)
+		expect(baseline.validLambdaImageIds.has(PRODUCTION_LAMBDA_TARGETS[0].logicalId)).toBe(true)
+
+		// 1) 最上位の Metadata の変更は拒否する。
+		const withTopMetadata = structuredClone(synthesized)
+		withTopMetadata.Metadata = { CustomTopKey: 'injected' }
+		expect(compareProductionTemplates(deployed, withTopMetadata, prodTarget).valid).toBe(false)
+		expect(
+			inspectProductionTemplateDiff(
+				{
+					AwsCdkStack: {
+						...makeTemplateDiffs({}).AwsCdkStack,
+						metadata: { isEmpty: false },
+					},
+				},
+				'AwsCdkStack',
+				prodTarget,
+			).valid,
+		).toBe(false)
+
+		// 2) リソース内の Metadata（aws:asset:path 以外のキー変更、または TaskDefinition/SFN ポリシーの Metadata 変更）は拒否する。
+		const withLambdaExtraMeta = structuredClone(synthesized)
+		withLambdaExtraMeta.Resources[PRODUCTION_LAMBDA_TARGETS[0].logicalId].Metadata['AWS::CloudFormation::Init'] = {}
+		expect(
+			compareProductionTemplates(deployed, withLambdaExtraMeta, prodTarget).validLambdaImageIds.has(
+				PRODUCTION_LAMBDA_TARGETS[0].logicalId,
+			),
+		).toBe(false)
+
+		const withBatchMeta = structuredClone(synthesized)
+		deployed.Resources[PRODUCTION_BATCH_TASK_DEFINITION.logicalId].Properties.ContainerDefinitions[0].Image =
+			subImageUri(OLD_TAG)
+		withBatchMeta.Resources[PRODUCTION_BATCH_TASK_DEFINITION.logicalId].Metadata['extra'] = 'nope'
+		expect(compareProductionTemplates(deployed, withBatchMeta, prodTarget).validBatchImageChange).toBe(false)
+
+		// 3) リソースの中のマクロ（Fn::Transform）はどこにあっても拒否する。
+		const withResourceMacro = structuredClone(synthesized)
+		withResourceMacro.Resources[PRODUCTION_LAMBDA_TARGETS[0].logicalId].Properties.Environment = {
+			Variables: {
+				'Fn::Transform': { Name: 'AWS::Include', Parameters: { Location: 's3://bucket/injected.json' } },
+			},
+		}
+		expect(containsFnTransform(withResourceMacro)).toBe(true)
+		expect(() => assertProductionTemplateStructure(withResourceMacro)).toThrow(ToolkitError)
+		expect(compareProductionTemplates(deployed, withResourceMacro, prodTarget).valid).toBe(false)
 	})
 
 	test('real DiffFormatter with IncludePropertyValues (BeforeValue-only and Before/AfterContext) passes unchanged SFN policies and rejects modified PolicyDocument', async () => {
@@ -943,6 +1116,16 @@ describe('production two-phase deploy and change-set inspection gate', () => {
 				typeof part === 'string' ? part.replace(/[^\x00-\x7F]/g, '?') : part,
 			)
 
+		const deployedParameters: Record<string, string> = {
+			...prodTarget.parameters,
+			AlarmEmail: '',
+			BootstrapVersion: '/cdk-bootstrap/hnb659fds/version',
+		}
+		const changeSetParams = Object.entries(deployedParameters).map(([ParameterKey, ParameterValue]) => ({
+			ParameterKey,
+			ParameterValue,
+		}))
+
 		const beforeCtx = JSON.stringify({
 			Properties: {
 				PolicyDocument: {
@@ -959,34 +1142,37 @@ describe('production two-phase deploy and change-set inspection gate', () => {
 
 		// 1) BeforeValue のみ（動的参照で AfterValue が欠落する実 CloudFormation 挙動）+ Before/AfterContext の両方で通過する。
 		for (const variant of ['beforeValueOnly', 'beforeAndAfterContext'] as const) {
-			const cs = makeChangeSet([
-				batchChange(),
-				...PRODUCTION_SFN_POLICIES.map((p) => ({
-					Type: 'Resource',
-					ResourceChange: {
-						Action: 'Modify',
-						LogicalResourceId: p.policyLogicalId,
-						ResourceType: 'AWS::IAM::Policy',
-						Replacement: 'False',
-						Scope: ['Properties'],
-						BeforeContext: beforeCtx,
-						...(variant === 'beforeAndAfterContext' ? { AfterContext: beforeCtx } : {}),
-						Details: [
-							{
-								Target: {
-									Attribute: 'Properties',
-									Name: 'PolicyDocument',
-									BeforeValue: beforeCtx,
-									...(variant === 'beforeAndAfterContext' ? { AfterValue: beforeCtx } : {}),
+			const cs = makeChangeSet(
+				[
+					batchChange(),
+					...PRODUCTION_SFN_POLICIES.map((p) => ({
+						Type: 'Resource',
+						ResourceChange: {
+							Action: 'Modify',
+							LogicalResourceId: p.policyLogicalId,
+							ResourceType: 'AWS::IAM::Policy',
+							Replacement: 'False',
+							Scope: ['Properties'],
+							BeforeContext: beforeCtx,
+							...(variant === 'beforeAndAfterContext' ? { AfterContext: beforeCtx } : {}),
+							Details: [
+								{
+									Target: {
+										Attribute: 'Properties',
+										Name: 'PolicyDocument',
+										BeforeValue: beforeCtx,
+										...(variant === 'beforeAndAfterContext' ? { AfterValue: beforeCtx } : {}),
+									},
+									Evaluation: 'Dynamic',
+									ChangeSource: 'ResourceReference',
+									CausingEntity: PRODUCTION_BATCH_TASK_DEFINITION.logicalId,
 								},
-								Evaluation: 'Dynamic',
-								ChangeSource: 'ResourceReference',
-								CausingEntity: PRODUCTION_BATCH_TASK_DEFINITION.logicalId,
-							},
-						],
-					},
-				})),
-			])
+							],
+						},
+					})),
+				],
+				{ Parameters: changeSetParams },
+			)
 
 			const formatter = new DiffFormatter({
 				templateInfo: {
@@ -1012,8 +1198,15 @@ describe('production two-phase deploy and change-set inspection gate', () => {
 			const host = new SilentDecisionIoHost(false, {
 				stackName: 'AwsCdkStack',
 				target: prodTarget,
-				templates: { deployed, synthesized },
+				templates: { deployed, synthesized, deployedParameters },
 			})
+			const cfnClient: ProductionCfnClient = {
+				getDeployedTemplate: jest.fn(async () => deployed),
+				getDeployedParameters: jest.fn(async () => deployedParameters),
+				getChangeSetTemplate: jest.fn(async () => structuredClone(synthesized)),
+				purgeExistingGhaChangeSets: jest.fn(async () => {}),
+				deleteChangeSet: jest.fn(async () => {}),
+			}
 			const deploy = jest.fn(async (_cx: unknown, options: any) => {
 				if (options.deploymentMethod.method === 'change-set') {
 					const ok = await host.requestResponse(
@@ -1039,8 +1232,12 @@ describe('production two-phase deploy and change-set inspection gate', () => {
 				prodTarget,
 				'deploy',
 				CHANGE_SET_NAME,
+				changeSetDiffMethod(prodTarget),
+				cfnClient,
 			)
 			expect(lines).toEqual(['CHANGES_PRESENT', 'RESULT ok'])
+			expect(cfnClient.purgeExistingGhaChangeSets).toHaveBeenCalledTimes(1)
+			expect(cfnClient.getChangeSetTemplate).toHaveBeenCalledWith(PROD_CHANGESET_ARN)
 			expect(deploy).toHaveBeenCalledTimes(2)
 			expect(deploy.mock.calls[1][1].deploymentMethod).toEqual({
 				method: 'execute-change-set',

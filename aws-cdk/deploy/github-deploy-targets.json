@@ -33,12 +33,15 @@
     },
     "production": {
       "githubEnvironment": "aws-cdk-prod-deploy",
+      "diffGithubEnvironment": "aws-cdk-prod-diff",
       "ref": "refs/heads/main",
       "account": "652333062396",
       "region": "ap-northeast-1",
       "trustStackName": "AwsCdkGitHubDeployProd",
       "roleName": "youtube-study-space-aws-cdk-deploy-prod",
+      "diffRoleName": "youtube-study-space-aws-cdk-diff-prod",
       "stackRoleName": "youtube-study-space-aws-cdk-stack-prod",
+      "diffStackRoleName": "youtube-study-space-aws-cdk-stack-diff-prod",
       "executionRoleName": "youtube-study-space-aws-cdk-cfn-exec-prod",
       "sfnBoundaryPolicyName": "youtube-study-space-aws-cdk-sfn-boundary-prod",
       "parameters": {

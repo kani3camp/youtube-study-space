@@ -41,6 +41,7 @@ def good_env(**changes):
     ref = target['ref']
     mode = changes.get('AWS_CDK_MODE', 'deploy')
     approved_sha = 'a' * 40 if (target_name == 'production' and mode == 'deploy') else ''
+    role_name = deploy.mode_role_name(target, mode)
     env = {
         'AWS_CDK_TARGET': 'development', 'AWS_CDK_MODE': 'deploy',
         'AWS_CDK_APPROVE_SECURITY_CHANGES': 'false', 'AWS_CDK_APPROVED_SHA': approved_sha,
@@ -53,7 +54,7 @@ def good_env(**changes):
         'GITHUB_WORKFLOW_REF': 'kani3camp/youtube-study-space/.github/workflows/' + CALLER + '@' + ref,
         'AWS_CDK_ACCOUNT_ID': account, 'AWS_CDK_REGION': target['region'],
         'AWS_REGION': target['region'], 'AWS_DEFAULT_REGION': target['region'],
-        'AWS_CDK_DEPLOY_ROLE_ARN': f'arn:aws:iam::{account}:role/' + target['roleName'],
+        'AWS_CDK_DEPLOY_ROLE_ARN': f'arn:aws:iam::{account}:role/{role_name}',
     }
     env.update(changes)
     return env
@@ -194,16 +195,42 @@ class AwsCdkDeployWorkflowTest(unittest.TestCase):
 class AwsCdkDeployGuardTest(unittest.TestCase):
     def test_owner_first_dispatch_from_the_target_branch_passes(self):
         target = deploy.check_context(good_env(), CONFIG)
-        self.assertEqual(target['githubEnvironment'], 'aws-cdk-dev-deploy')
-        deploy.check_vars(good_env(), target)
+        self.assertEqual(deploy.mode_environment(target, 'deploy'), 'aws-cdk-dev-deploy')
+        self.assertEqual(deploy.mode_environment(target, 'diff'), 'aws-cdk-dev-deploy')
+        deploy.check_vars(good_env(), target, 'deploy')
 
         prod_env = good_env(AWS_CDK_TARGET='production', AWS_CDK_MODE='deploy', AWS_CDK_APPROVED_SHA='a' * 40)
         prod_target = deploy.check_context(prod_env, CONFIG)
-        self.assertEqual(prod_target['githubEnvironment'], 'aws-cdk-prod-deploy')
-        deploy.check_vars(prod_env, prod_target)
+        self.assertEqual(deploy.mode_environment(prod_target, 'deploy'), 'aws-cdk-prod-deploy')
+        self.assertEqual(deploy.mode_role_name(prod_target, 'deploy'), 'youtube-study-space-aws-cdk-deploy-prod')
+        deploy.check_vars(prod_env, prod_target, 'deploy')
 
         prod_diff = good_env(AWS_CDK_TARGET='production', AWS_CDK_MODE='diff', AWS_CDK_APPROVED_SHA='')
-        self.assertEqual(deploy.check_context(prod_diff, CONFIG)['githubEnvironment'], 'aws-cdk-prod-deploy')
+        prod_diff_target = deploy.check_context(prod_diff, CONFIG)
+        self.assertEqual(deploy.mode_environment(prod_diff_target, 'diff'), 'aws-cdk-prod-diff')
+        self.assertEqual(deploy.mode_role_name(prod_diff_target, 'diff'), 'youtube-study-space-aws-cdk-diff-prod')
+        deploy.check_vars(prod_diff, prod_diff_target, 'diff')
+
+        # diff モードで deploy ロール、または deploy モードで diff ロールを渡した場合は認証前・認証後とも拒否する。
+        with self.assertRaises(deploy.Stop):
+            deploy.check_vars(
+                good_env(AWS_CDK_TARGET='production', AWS_CDK_MODE='diff',
+                         AWS_CDK_DEPLOY_ROLE_ARN=f"arn:aws:iam::{PROD_ACCOUNT}:role/{prod_target['roleName']}"),
+                prod_target, 'diff')
+        with self.assertRaises(deploy.Stop):
+            deploy.check_vars(
+                good_env(AWS_CDK_TARGET='production', AWS_CDK_MODE='deploy',
+                         AWS_CDK_DEPLOY_ROLE_ARN=f"arn:aws:iam::{PROD_ACCOUNT}:role/{prod_target['diffRoleName']}"),
+                prod_target, 'deploy')
+        with self.assertRaises(deploy.Stop):
+            deploy.check_identity(
+                {'Account': PROD_ACCOUNT,
+                 'Arn': f"arn:aws:sts::{PROD_ACCOUNT}:assumed-role/{prod_target['roleName']}/s"},
+                prod_diff, prod_target, 'diff')
+        deploy.check_identity(
+            {'Account': PROD_ACCOUNT,
+             'Arn': f"arn:aws:sts::{PROD_ACCOUNT}:assumed-role/{prod_target['diffRoleName']}/s"},
+            prod_diff, prod_target, 'diff')
 
     def test_unexpected_context_is_rejected_before_credentials(self):
         workflows = 'kani3camp/youtube-study-space/.github/workflows/'
@@ -278,7 +305,12 @@ class AwsCdkDeployGuardTest(unittest.TestCase):
         prod = CONFIG['targets']['production']
         self.assertEqual((dev['account'], dev['region']), (DEV_ACCOUNT, 'ap-northeast-1'))
         self.assertEqual((prod['account'], prod['region']), (PROD_ACCOUNT, 'ap-northeast-1'))
+        self.assertEqual(prod['githubEnvironment'], 'aws-cdk-prod-deploy')
+        self.assertEqual(prod['diffGithubEnvironment'], 'aws-cdk-prod-diff')
+        self.assertEqual(prod['roleName'], 'youtube-study-space-aws-cdk-deploy-prod')
+        self.assertEqual(prod['diffRoleName'], 'youtube-study-space-aws-cdk-diff-prod')
         self.assertEqual(prod['stackRoleName'], 'youtube-study-space-aws-cdk-stack-prod')
+        self.assertEqual(prod['diffStackRoleName'], 'youtube-study-space-aws-cdk-stack-diff-prod')
         self.assertEqual(prod['executionRoleName'], 'youtube-study-space-aws-cdk-cfn-exec-prod')
         self.assertEqual(prod['sfnBoundaryPolicyName'], 'youtube-study-space-aws-cdk-sfn-boundary-prod')
 

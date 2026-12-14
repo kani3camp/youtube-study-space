@@ -11,13 +11,16 @@ export const GITHUB_DEPLOY_TARGETS_PATH = path.resolve(
 
 export type GitHubDeployTarget = {
 	githubEnvironment: string
+	diffGithubEnvironment?: string
 	ref: string
 	// 信頼スタックの適用先と、ワークフローがデプロイする先（認証前の変数検査・認証後の STS 照合）を固定する。
 	account: string
 	region: string
 	trustStackName: string
 	roleName: string
+	diffRoleName?: string
 	stackRoleName?: string
+	diffStackRoleName?: string
 	executionRoleName?: string
 	sfnBoundaryPolicyName?: string
 	parameters: Record<string, string>
@@ -50,12 +53,13 @@ export const loadGitHubDeployTargets = (
 export const githubSubject = (
 	config: GitHubDeployTargets,
 	target: GitHubDeployTarget,
+	environmentName: string = target.githubEnvironment,
 ): string => {
 	const workflows = `${config.repository}/.github/workflows/`
 	const claims: Record<string, string> = {
 		repository_id: config.repositoryId,
 		repository_owner_id: config.repositoryOwnerId,
-		environment: target.githubEnvironment,
+		environment: environmentName,
 		ref: target.ref,
 		workflow_ref: `${workflows}${config.callerWorkflow}@${target.ref}`,
 		job_workflow_ref: `${workflows}${config.reusableWorkflow}@${target.ref}`,
@@ -94,13 +98,23 @@ export const isProductionTarget = (
 ): boolean => sameTargetIdentity(target, config.targets.production)
 
 export const productionRoles = (target: GitHubDeployTarget) => {
-	if (!target.stackRoleName || !target.executionRoleName || !target.sfnBoundaryPolicyName) {
+	if (
+		!target.diffGithubEnvironment ||
+		!target.diffRoleName ||
+		!target.stackRoleName ||
+		!target.diffStackRoleName ||
+		!target.executionRoleName ||
+		!target.sfnBoundaryPolicyName
+	) {
 		throw new Error('Missing production role')
 	}
 	const rolePrefix = `arn:aws:iam::${target.account}:role/`
 	const policyPrefix = `arn:aws:iam::${target.account}:policy/`
 	return {
+		deploy: rolePrefix + target.roleName,
+		diff: rolePrefix + target.diffRoleName,
 		stack: rolePrefix + target.stackRoleName,
+		diffStack: rolePrefix + target.diffStackRoleName,
 		execution: rolePrefix + target.executionRoleName,
 		sfnBoundary: policyPrefix + target.sfnBoundaryPolicyName,
 	}

@@ -104,6 +104,20 @@ export class GitHubOidcDeployStack extends cdk.Stack {
 
 		if (production) bootstrapRoleArns.push(productionRoles(target).stack)
 
+		const oidcTrustStatement = (environmentName: string) => ({
+			Effect: 'Allow',
+			Action: 'sts:AssumeRoleWithWebIdentity',
+			Principal: { Federated: providerArn },
+			Condition: {
+				StringEquals: {
+					[`${GITHUB_OIDC_ISSUER}:aud`]: STS_AUDIENCE,
+					[`${GITHUB_OIDC_ISSUER}:sub`]: githubSubject(config, target, environmentName),
+					// 変わらない owner の数値 ID も STS 側で照合する（ワークフロー内の検査だけに頼らない）。
+					[`${GITHUB_OIDC_ISSUER}:actor_id`]: config.ownerActorId,
+				},
+			},
+		})
+
 		const role = new iam.CfnRole(this, 'GitHubCdkDeployRole', {
 			roleName: target.roleName,
 			description: production
@@ -112,21 +126,7 @@ export class GitHubOidcDeployStack extends cdk.Stack {
 			maxSessionDuration: 3600,
 			assumeRolePolicyDocument: {
 				Version: '2012-10-17',
-				Statement: [
-					{
-						Effect: 'Allow',
-						Action: 'sts:AssumeRoleWithWebIdentity',
-						Principal: { Federated: providerArn },
-						Condition: {
-							StringEquals: {
-								[`${GITHUB_OIDC_ISSUER}:aud`]: STS_AUDIENCE,
-								[`${GITHUB_OIDC_ISSUER}:sub`]: githubSubject(config, target),
-								// 変わらない owner の数値 ID も STS 側で照合する（ワークフロー内の検査だけに頼らない）。
-								[`${GITHUB_OIDC_ISSUER}:actor_id`]: config.ownerActorId,
-							},
-						},
-					},
-				],
+				Statement: [oidcTrustStatement(target.githubEnvironment)],
 			},
 			policies: [
 				{
@@ -146,66 +146,189 @@ export class GitHubOidcDeployStack extends cdk.Stack {
 		})
 
 		if (production) {
+			const roles = productionRoles(target)
 			const resource = `arn:aws:cloudformation:${target.region}:${target.account}:`
 			const stack = resource + `stack/${config.stackName}/*`
-			const execution = productionRoles(target).execution
-			const names = ['gha-*', 'cdk-diff-change-set-*']
-			// ExecuteChangeSet は RoleArn 条件をサポートしない。作成時の明示と専用名を必須にする。
+			const execution = roles.execution
+			const bootstrapVersionParam = `arn:aws:ssm:${target.region}:${target.account}:parameter/cdk-bootstrap/${bootstrapQualifier}/version`
+			const templateAssetObjects = `arn:aws:s3:::cdk-${bootstrapQualifier}-assets-${target.account}-${target.region}/*.json`
+			// ExecuteChangeSet は RoleArn 条件をサポートしない。作成時の明示と専用名（gha-*）、
+			// さらに diff 専用ロールからの ExecuteChangeSet 排除で分離する。
 			const nameCondition = (patterns: string[]) => ({
-				StringLike: { 'cloudformation:ChangeSetName': patterns.flatMap(
-					(name) => [name, resource + 'changeSet/' + name + '/*'],
-				) },
+				StringLike: {
+					'cloudformation:ChangeSetName': patterns.flatMap((name) => [
+						name,
+						resource + 'changeSet/' + name + '/*',
+					]),
+				},
 			})
+
 			const stackRole = new iam.CfnRole(this, 'ProductionStackRole', {
 				roleName: target.stackRoleName,
-				description: `Scoped CloudFormation change-set role for ${config.stackName} production deploys.`,
+				description: `Scoped CloudFormation deploy change-set role for ${config.stackName} production deploys.`,
 				maxSessionDuration: 3600,
 				assumeRolePolicyDocument: {
 					Version: '2012-10-17',
 					Statement: [{ Effect: 'Allow', Action: 'sts:AssumeRole', Principal: { AWS: role.attrArn } }],
 				},
-				policies: [{
-					policyName: 'ManageApplicationChangeSets',
-					policyDocument: {
-						Version: '2012-10-17',
-						Statement: [
-							{
-								Effect: 'Allow', Resource: stack,
-								Action: ['cloudformation:DescribeStacks', 'cloudformation:GetTemplate',
-									'cloudformation:DescribeStackEvents', 'cloudformation:DescribeChangeSet',
-									'cloudformation:ListStackResources'],
-							},
-							{
-								Effect: 'Allow', Resource: stack, Action: 'cloudformation:CreateChangeSet',
-								Condition: { ...nameCondition(names), ArnEquals: { 'cloudformation:RoleArn': execution } },
-							},
-							{
-								Effect: 'Allow', Resource: stack, Action: 'cloudformation:DeleteChangeSet',
-								Condition: nameCondition(names),
-							},
-							{
-								Effect: 'Allow', Resource: stack, Action: 'cloudformation:ExecuteChangeSet',
-								Condition: nameCondition(['gha-*']),
-							},
-							{
-								Effect: 'Allow', Resource: execution, Action: 'iam:PassRole',
-								Condition: { StringEquals: { 'iam:PassedToService': 'cloudformation.amazonaws.com' } },
-							},
-							{
-								Effect: 'Allow', Action: ['ssm:GetParameter', 'ssm:GetParameters'],
-								Resource: `arn:aws:ssm:${target.region}:${target.account}:parameter/cdk-bootstrap/${bootstrapQualifier}/version`,
-							},
-							{
-								Effect: 'Allow', Action: 's3:GetObject',
-								Resource: `arn:aws:s3:::cdk-${bootstrapQualifier}-assets-${target.account}-${target.region}/*.json`,
-							},
-						],
+				policies: [
+					{
+						policyName: 'ManageApplicationChangeSets',
+						policyDocument: {
+							Version: '2012-10-17',
+							Statement: [
+								{
+									Effect: 'Allow',
+									Resource: stack,
+									Action: [
+										'cloudformation:DescribeStacks',
+										'cloudformation:GetTemplate',
+										'cloudformation:DescribeStackEvents',
+										'cloudformation:DescribeChangeSet',
+										'cloudformation:ListStackResources',
+										'cloudformation:ListChangeSets',
+									],
+								},
+								{
+									Effect: 'Allow',
+									Resource: stack,
+									Action: 'cloudformation:CreateChangeSet',
+									Condition: { ...nameCondition(['gha-*']), ArnEquals: { 'cloudformation:RoleArn': execution } },
+								},
+								{
+									Effect: 'Allow',
+									Resource: stack,
+									Action: 'cloudformation:DeleteChangeSet',
+									Condition: nameCondition(['gha-*']),
+								},
+								{
+									Effect: 'Allow',
+									Resource: stack,
+									Action: 'cloudformation:ExecuteChangeSet',
+									Condition: nameCondition(['gha-*']),
+								},
+								{
+									Effect: 'Allow',
+									Resource: execution,
+									Action: 'iam:PassRole',
+									Condition: { StringEquals: { 'iam:PassedToService': 'cloudformation.amazonaws.com' } },
+								},
+								{
+									Effect: 'Allow',
+									Action: ['ssm:GetParameter', 'ssm:GetParameters'],
+									Resource: bootstrapVersionParam,
+								},
+								{
+									Effect: 'Allow',
+									Action: 's3:GetObject',
+									Resource: templateAssetObjects,
+								},
+							],
+						},
 					},
-				}],
+				],
+			})
+
+			// 本番 diff 専用 OIDC ロールと stack ロール（aws-cdk-prod-diff 限定、ExecuteChangeSet なし・gha-* なし）。
+			const filePublishingRoleArn = `arn:${cdk.Aws.PARTITION}:iam::${target.account}:role/cdk-${bootstrapQualifier}-file-publishing-role-${target.account}-${target.region}`
+			const diffRole = new iam.CfnRole(this, 'GitHubCdkDiffRole', {
+				roleName: target.diffRoleName,
+				description: `GitHub Actions ${target.diffGithubEnvironment} diffs ${config.stackName} without ExecuteChangeSet.`,
+				maxSessionDuration: 3600,
+				assumeRolePolicyDocument: {
+					Version: '2012-10-17',
+					Statement: [oidcTrustStatement(target.diffGithubEnvironment!)],
+				},
+				policies: [
+					{
+						policyName: 'AssumeProductionDiffRolesOnly',
+						policyDocument: {
+							Version: '2012-10-17',
+							Statement: [
+								{
+									Effect: 'Allow',
+									Action: 'sts:AssumeRole',
+									Resource: [filePublishingRoleArn, roles.diffStack],
+								},
+							],
+						},
+					},
+				],
+			})
+
+			const diffStackRole = new iam.CfnRole(this, 'ProductionDiffStackRole', {
+				roleName: target.diffStackRoleName,
+				description: `Read-only CloudFormation diff change-set role for ${config.stackName} production diffs (no ExecuteChangeSet).`,
+				maxSessionDuration: 3600,
+				assumeRolePolicyDocument: {
+					Version: '2012-10-17',
+					Statement: [{ Effect: 'Allow', Action: 'sts:AssumeRole', Principal: { AWS: diffRole.attrArn } }],
+				},
+				policies: [
+					{
+						policyName: 'InspectApplicationChangeSetsOnly',
+						policyDocument: {
+							Version: '2012-10-17',
+							Statement: [
+								{
+									Effect: 'Allow',
+									Resource: stack,
+									Action: [
+										'cloudformation:DescribeStacks',
+										'cloudformation:GetTemplate',
+										'cloudformation:DescribeStackEvents',
+										'cloudformation:DescribeChangeSet',
+										'cloudformation:ListStackResources',
+									],
+								},
+								{
+									Effect: 'Allow',
+									Resource: stack,
+									Action: 'cloudformation:CreateChangeSet',
+									Condition: {
+										...nameCondition(['cdk-diff-change-set-*']),
+										ArnEquals: { 'cloudformation:RoleArn': execution },
+									},
+								},
+								{
+									Effect: 'Allow',
+									Resource: stack,
+									Action: 'cloudformation:DeleteChangeSet',
+									Condition: nameCondition(['cdk-diff-change-set-*']),
+								},
+								{
+									Effect: 'Allow',
+									Resource: execution,
+									Action: 'iam:PassRole',
+									Condition: { StringEquals: { 'iam:PassedToService': 'cloudformation.amazonaws.com' } },
+								},
+								{
+									Effect: 'Allow',
+									Action: ['ssm:GetParameter', 'ssm:GetParameters'],
+									Resource: bootstrapVersionParam,
+								},
+								{
+									Effect: 'Allow',
+									Action: 's3:GetObject',
+									Resource: templateAssetObjects,
+								},
+							],
+						},
+					},
+				],
+			})
+
+			new cdk.CfnOutput(this, 'GitHubCdkDiffRoleArn', {
+				value: diffRole.attrArn,
+				description: `Set as Environment variable AWS_CDK_DEPLOY_ROLE_ARN of ${target.diffGithubEnvironment}.`,
 			})
 			new cdk.CfnOutput(this, 'ProductionStackRoleArn', {
 				value: stackRole.attrArn,
-				description: `Scoped CloudFormation change-set role assumed by ${target.roleName}.`,
+				description: `Scoped CloudFormation deploy change-set role assumed by ${target.roleName}.`,
+			})
+			new cdk.CfnOutput(this, 'ProductionDiffStackRoleArn', {
+				value: diffStackRole.attrArn,
+				description: `Scoped CloudFormation diff-only change-set role assumed by ${target.diffRoleName}.`,
 			})
 		}
 

@@ -85,25 +85,48 @@ def check_context(env: dict, config: dict) -> dict:
     return target
 
 
-def check_vars(env: dict, target: dict) -> None:
+def mode_environment(target: dict, mode: str) -> str:
+    """本番では diff / deploy で別の GitHub Environment（と OIDC sub・ロール）を使う。"""
+    if mode == 'diff' and 'diffGithubEnvironment' in target:
+        return target['diffGithubEnvironment']
+    return target['githubEnvironment']
+
+
+def mode_role_name(target: dict, mode: str) -> str:
+    if mode == 'diff' and 'diffRoleName' in target:
+        return target['diffRoleName']
+    return target['roleName']
+
+
+def mode_stack_role_name(target: dict, mode: str) -> str | None:
+    if mode == 'diff' and 'diffStackRoleName' in target:
+        return target['diffStackRoleName']
+    return target.get('stackRoleName')
+
+
+def check_vars(env: dict, target: dict, mode: str | None = None) -> None:
     """Environment の変数は秘密ではないが、正本で固定した対象環境のアカウント・リージョン・ロール以外を認証前に拒否する。
 
     別アカウント（PROD など）に同名のロールを作り、その値を DEV の Environment に設定しても先へ進ませない。
     """
+    resolved_mode = env.get('AWS_CDK_MODE', 'deploy') if mode is None else mode
     account = target['account']
+    role_name = mode_role_name(target, resolved_mode)
     need(env.get('AWS_CDK_ACCOUNT_ID') == account, 'account-var')
     need(env.get('AWS_CDK_REGION') == target['region'], 'region-var')
-    need(env.get('AWS_CDK_DEPLOY_ROLE_ARN') == f"arn:aws:iam::{account}:role/{target['roleName']}", 'role-var')
+    need(env.get('AWS_CDK_DEPLOY_ROLE_ARN') == f'arn:aws:iam::{account}:role/{role_name}', 'role-var')
 
 
-def check_identity(identity: dict, env: dict, target: dict) -> None:
+def check_identity(identity: dict, env: dict, target: dict, mode: str | None = None) -> None:
     # configure-aws-credentials が設定したリージョンも正本と一致させる（CDK と AWS CLI が使う既定値）。
+    resolved_mode = env.get('AWS_CDK_MODE', 'deploy') if mode is None else mode
     need(env.get('AWS_REGION') == target['region'] and env.get('AWS_DEFAULT_REGION') == target['region'],
          'identity-region')
     account = target['account']
     need(identity.get('Account') == account, 'identity-account')
     arn = identity.get('Arn', '')
-    prefix = f"arn:aws:sts::{account}:assumed-role/{target['roleName']}/"
+    role_name = mode_role_name(target, resolved_mode)
+    prefix = f'arn:aws:sts::{account}:assumed-role/{role_name}/'
     need(arn.startswith(prefix) and '/' not in arn[len(prefix):] and len(arn) > len(prefix), 'identity-role')
 
 
@@ -128,9 +151,9 @@ def check_stack_execution_role(stacks_response: dict, config: dict, target: dict
     need(stack.get('RoleARN') == expected_role, 'stack-execution-role')
 
 
-def verify_production_stack_role(env: dict, config: dict, target: dict) -> None:
-    """本番では専用 stack ロールを引き受けて AwsCdkStack の現行 RoleARN を確認する。"""
-    stack_role_name = target.get('stackRoleName')
+def verify_production_stack_role(env: dict, config: dict, target: dict, mode: str) -> None:
+    """本番ではモード別の専用 stack ロールを引き受けて AwsCdkStack の現行 RoleARN を確認する。"""
+    stack_role_name = mode_stack_role_name(target, mode)
     execution_role_name = target.get('executionRoleName')
     if not stack_role_name and not execution_role_name:
         return
@@ -281,14 +304,16 @@ def main(argv: list[str]) -> int:
         if command == 'context' and len(argv) in (2, 3):
             need(len(argv) == 2 or argv[2] == '--require-vars', 'usage')
             target = check_context(env, config)
+            _, mode, _ = selection(env, config)
             if len(argv) == 3:
-                check_vars(env, target)
-            write_output('github_environment', target['githubEnvironment'])
+                check_vars(env, target, mode)
+            write_output('github_environment', mode_environment(target, mode))
             print('AWS_CDK_CONTEXT: PASS')
             return 0
         if command == 'identity' and len(argv) == 2:
             target = check_context(env, config)
-            check_vars(env, target)
+            _, mode, _ = selection(env, config)
+            check_vars(env, target, mode)
             result = subprocess.run(['aws', 'sts', 'get-caller-identity', '--output', 'json'],
                                     capture_output=True, text=True, timeout=60, check=False)
             need(result.returncode == 0, 'identity-call')
@@ -296,14 +321,14 @@ def main(argv: list[str]) -> int:
                 identity = json.loads(result.stdout)
             except ValueError:
                 raise Stop('identity-response') from None
-            check_identity(identity, env, target)
-            verify_production_stack_role(env, config, target)
+            check_identity(identity, env, target, mode)
+            verify_production_stack_role(env, config, target, mode)
             print('AWS_CDK_IDENTITY: PASS')
             return 0
         if command == 'run' and len(argv) == 2:
             target = check_context(env, config)
-            check_vars(env, target)
             _, mode, _ = selection(env, config)
+            check_vars(env, target, mode)
             return run(env['AWS_CDK_TARGET'], target, mode)
         raise Stop('usage')
     except Stop as stop:
