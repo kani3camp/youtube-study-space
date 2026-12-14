@@ -307,8 +307,8 @@ describe('execute with a toolkit double', () => {
 			'deploy',
 			deployChangeSetName({ GITHUB_RUN_ID: '9876543210', GITHUB_RUN_ATTEMPT: '3' }),
 		)
-		// 確認が求められずに終わった（変更セットに変更がなかった）。
-		expect(lines).toEqual(['NO_CHANGES', 'RESULT ok'])
+		// 確認が求められずに終わっても、何も変えなかったとは確定できない。
+		expect(lines).toEqual(['CHANGES UNKNOWN', 'RESULT ok'])
 		const options = deploy.mock.calls[0][1]
 		expect(options.stacks).toEqual(stackSelector('AwsCdkStack'))
 		// 既定名（cdk-deploy-change-set）ではなく、実行ごとの名前を使う。
@@ -360,6 +360,44 @@ describe('execute with a toolkit double', () => {
 		} finally {
 			write.mockRestore()
 		}
+	})
+
+	// toolkit-lib 1.46.2 の deploy-stack.js（changeSetDeployment）と同じ順序の二重化: 変更セットを作り、空かどうかを
+	// 判定する前に削除保護を更新し、空なら確認（CDK_TOOLKIT_I5060）を出さずに noOp で終わる。削除保護の更新は
+	// debug の文字列でしか通知されない。
+	test('a deploy that only changes termination protection is never reported as NO_CHANGES', async () => {
+		const host = new SilentDecisionIoHost(false)
+		const stack = { terminationProtection: true }
+		const deploy = jest.fn(async () => {
+			const desired = false
+			if (stack.terminationProtection !== desired) {
+				// ioHelper.defaults.debug(): code も data もない文字列だけの通知。
+				await host.notify({
+					time: new Date(),
+					level: 'debug',
+					action: 'deploy',
+					message: 'Updating termination protection from true to false for stack AwsCdkStack',
+					data: undefined,
+				})
+				stack.terminationProtection = desired
+			}
+			// テンプレートに差分がないので変更セットは空になり、確認は出ない。
+			await host.notify({
+				time: new Date(),
+				level: 'info',
+				action: 'deploy',
+				code: 'CDK_TOOLKIT_I5900',
+				message: 'AwsCdkStack (no changes)',
+				data: { type: 'did-deploy-stack', noOp: true, outputs: {}, stackArn: SECRET },
+			})
+			return { stacks: [] }
+		})
+		const toolkit = { diff: jest.fn(), deploy } as unknown as ToolkitLike
+		const lines = await execute(toolkit, host, cx, config, target, 'deploy', CHANGE_SET_NAME)
+		expect(stack.terminationProtection).toBe(false)
+		expect(lines).not.toContain('NO_CHANGES')
+		expect(lines).toEqual(['CHANGES UNKNOWN', 'RESULT ok'])
+		expectPublishable(lines)
 	})
 
 	test('a deploy that fails before the confirmation reports no change state', async () => {

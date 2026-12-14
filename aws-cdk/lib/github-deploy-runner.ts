@@ -65,7 +65,7 @@ export type DiffReport = {
 export class SilentDecisionIoHost implements IIoHost {
 	public readonly diffReports: DiffReport[] = []
 	public securityChangesSeen = false
-	// deploy の確認は、変更セットに変更があるときだけ求められる（変更なしなら toolkit-lib が確認を省く）。
+	// deploy の確認は、変更セットに変更があるときだけ求められる（変更セットが空なら toolkit-lib が確認を省く）。
 	public deployConfirmationRequested = false
 	public securityApprovalRequired = false
 	public unexpectedPrompt = false
@@ -292,12 +292,15 @@ export const execute = async (
 	diffMethod: DiffMethod = changeSetDiffMethod(target),
 ): Promise<string[]> => {
 	const stacks = stackSelector(config.stackName)
-	// deploy で確認が求められたら、変更セットに変更があった（変更がなければ toolkit-lib は確認を省く）。
+	// deploy で確認が求められたら、変更セットに変更があった。確認なしで成功しても、何も変えなかったとは
+	// 確定できない。toolkit-lib（1.46.2）は変更セットが空かどうかを判定する前に削除保護（termination
+	// protection）を更新し、アセットも公開する。それを示す構造化された通知はなく（debug の文字列だけ）、
+	// 空の変更セットとして noOp を返す。そのため deploy では NO_CHANGES を出さない。
 	const deployChanges = (succeeded: boolean): string[] => [
 		...(host.deployConfirmationRequested
 			? ['CHANGES_PRESENT']
 			: succeeded
-				? ['NO_CHANGES']
+				? ['CHANGES UNKNOWN']
 				: []),
 		...(host.securityChangesSeen ? ['SECURITY_CHANGES'] : []),
 	]

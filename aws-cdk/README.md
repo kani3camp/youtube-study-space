@@ -111,14 +111,16 @@ CDK の出力には、デプロイ済みテンプレートとの差分本文（�
 
 | 行 | 内容 |
 | --- | --- |
-| `NO_CHANGES` | 変更なし。`mode=diff` は `numStacksWithChanges` が 0（`cdk diff --fail` が 0 を返す条件と同じ）。`mode=deploy` は確認プロンプトなしで成功した（toolkit-lib は変更セットに変更がないときだけ確認を省く） |
+| `NO_CHANGES` | `mode=diff` で変更なし（`numStacksWithChanges` が 0。`cdk diff --fail` が 0 を返す条件と同じ）。`mode=deploy` では出さない |
 | `CHANGES_PRESENT` | 変更あり。`mode=diff` は `numStacksWithChanges` が 1。`mode=deploy` は確認プロンプト（`CDK_TOOLKIT_I5060`）が出た |
-| `CHANGES UNKNOWN` | `mode=diff` で変更の有無を確定できない（差分の通知が 1 件でない、戻り値の差分が空なのに変更ありと通知された、権限の変更があるのに変更なしと通知された、など） |
+| `CHANGES UNKNOWN` | 変更の有無を確定できない。`mode=diff` は、差分の通知が 1 件でない、戻り値の差分が空なのに変更ありと通知された、権限の変更があるのに変更なしと通知された、など。`mode=deploy` は確認プロンプトなしで成功した（下記） |
 | `SECURITY_CHANGES` | IAM・セキュリティグループの権限を広げる変更を含む（`permissionChanges` が `broadening`、または種類が分からない。deploy では確認プロンプトで検出） |
 | `FAILURE <code>` | 失敗の分類。1 つだけ出す（ランナー自身の判定を優先し、次に外側の例外から順にたどって最初に分類できたもの）（`security-approval-required`・`unexpected-prompt`・`prompt-declined`・`synth-failed`・`authentication-failed`・`bootstrap-required`・`change-set-creation-failed`・`asset-build-failed`・`asset-publish-failed`・`stack-deployment-failed`・`access-denied`・`cloudformation-validation-error`・`throttled`・`unclassified`） |
 | `RESULT ok` / `RESULT failed` | 終了状態 |
 
 変更の有無は、`toolkit.diff()` の戻り値（`TemplateDiff`）ではなく `CDK_TOOLKIT_I4002` の通知を正とする。戻り値には、表示から除かれる CDK のメタデータや、CloudFormation で化ける非 ASCII 文字の変更が残ることがあるため。整合として「戻り値が空なら変更なし」の向きだけを確かめ、崩れていれば `CHANGES UNKNOWN` にする。`mode=deploy` が確認プロンプトより前に失敗したときは、変更の状態を出さない。
+
+`mode=deploy` は、確認プロンプトが出たときだけ `CHANGES_PRESENT` を出し、確認なしで成功したときは `NO_CHANGES` ではなく `CHANGES UNKNOWN` を出す。toolkit-lib（1.46.2）は変更セットが空かどうかを判定する前に、スタックの削除保護（termination protection）を CDK の設定に合わせて更新し、アセットも公開する。そのうえで変更セットが空なら、確認を出さずに「変更なし」（`noOp`）として終わる。削除保護の更新は debug の文字列でしか通知されず、構造化された値からは「何も変えなかった」と確定できないため。実際に変わったものは、CloudFormation のスタックの設定（削除保護）とイベントで確認する。
 
 リソースの件数、どのリソースがどう変わるか、IAM の変更内容、失敗理由は、DEV アカウントの管理者が AWS 側で確認する。
 
@@ -239,6 +241,7 @@ gh workflow run deploy-aws-cdk.yml --ref dev -f environment=development -f mode=
   - Required reviewers を必須にする。
   - Prevent self-review を有効にする（起動した本人は承認できない。owner 以外の承認者が必要になる）。
   - 管理者によるバイパスを無効にする（`can_admins_bypass: false`）。
+- 確認プロンプトで判定した変更セットと実行する変更セットを、名前ではなく変更セットの ID で結び付ける（必須）。実行しない変更セットを作り（`execute: false`）、その ID を指定して実行する二段の方式にし、判定から実行までの間に同じ名前の変更セットを作り直されても、判定と異なる変更セットを実行しないようにする（上記「残るリスク」）。
 
 ## 日次バッチと通知の運用メモ
 
