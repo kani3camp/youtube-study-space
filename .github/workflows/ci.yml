@@ -52,6 +52,58 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: bash .github/scripts/detect-ci-paths.sh
 
+  # Flags (never blocks) PRs that change a deploy path listed in
+  # .github/scripts/deploy-paths.json; see docs/development/ci-cd-workflows.md.
+  deploy-path-guard:
+    name: Deploy Path Guard
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      matched: ${{ steps.guard.outputs.matched }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Report deploy path changes
+        id: guard
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: python3 -I .github/scripts/deploy_path_guard.py report
+
+  # Best effort: the warning and summary above are the guaranteed signal. Runs
+  # only for same-repository PRs (fork tokens are read-only), never checks out
+  # code, and keeps the label in step with the latest diff.
+  deploy-path-label:
+    name: Deploy Path Label
+    needs: deploy-path-guard
+    if: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (needs.deploy-path-guard.outputs.matched == 'true' || contains(github.event.pull_request.labels.*.name, 'deploy-path')) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    permissions:
+      pull-requests: write
+    steps:
+      - name: Sync deploy-path label
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MATCHED: ${{ needs.deploy-path-guard.outputs.matched }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          if [[ "$MATCHED" == "true" ]]; then
+            gh api --method POST "repos/${REPOSITORY}/issues/${PR_NUMBER}/labels" -f 'labels[]=deploy-path' >/dev/null \
+              || echo "::notice title=Deploy Path Label::deploy-path ラベルを付けられませんでした。警告とジョブサマリーを確認してください。"
+          else
+            gh api --method DELETE "repos/${REPOSITORY}/issues/${PR_NUMBER}/labels/deploy-path" >/dev/null \
+              || echo "::notice title=Deploy Path Label::deploy-path ラベルを外せませんでした。"
+          fi
+
   system:
     name: System
     needs: changes
@@ -109,6 +161,8 @@ jobs:
     if: always()
     needs:
       - changes
+      - deploy-path-guard
+      - deploy-path-label
       - system
       - frontend
       - tools

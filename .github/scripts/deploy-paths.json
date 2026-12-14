@@ -1,0 +1,59 @@
+{
+  "label": "deploy-path",
+  "categories": [
+    {
+      "id": "aws-cdk-workflows",
+      "title": "AWS CDK の認証付きワークフローと事前検査",
+      "review": "AWS 資格情報を取得する経路と、その前に動く検査です。トリガー・permissions・Environment・ref と実行者の検査・if 条件が緩んでいないか、認証前の検査（ci-infra.yml のテストと synth）が省かれていないかを確認してください。",
+      "patterns": [
+        ".github/workflows/deploy-aws-cdk.yml",
+        ".github/workflows/aws-cdk-authenticated.yml",
+        ".github/workflows/ci-infra.yml",
+        ".github/scripts/aws_cdk_deploy.py",
+        ".github/scripts/test_ci_aws_cdk_deploy.py"
+      ]
+    },
+    {
+      "id": "aws-cdk-app",
+      "title": "AWS CDK のアプリ・デプロイ先・依存",
+      "review": "管理者権限のロールで synth / deploy されるコードです。デプロイ先（deploy/github-deploy-targets.json）、OIDC trust（lib/github-oidc-deploy-stack.ts）、依存（package.json・pnpm-lock.yaml）の変更と、trust を固定するテストの弱体化がないかを確認してください。",
+      "patterns": [
+        "aws-cdk/**"
+      ]
+    },
+    {
+      "id": "aws-cdk-build-inputs",
+      "title": "AWS CDK のデプロイで使う実行環境とイメージ定義",
+      "review": "CDK デプロイのジョブ（AWS 資格情報あり）が使う Node.js のバージョンと、そこでビルドするイメージの定義です。ベースイメージの出所やビルド手順の追加が意図どおりかを確認してください。",
+      "patterns": [
+        ".node-version",
+        "system/Dockerfile.lambda",
+        "system/Dockerfile.fargate",
+        "system/.dockerignore"
+      ]
+    },
+    {
+      "id": "guard",
+      "title": "デプロイ経路の目印の仕組み",
+      "review": "この警告を出す仕組み自体です。対象パスの削除・絞り込みや、ci.yml のジョブ・条件の変更で検知が弱まっていないかを確認してください。",
+      "patterns": [
+        ".github/scripts/deploy-paths.json",
+        ".github/scripts/deploy_path_guard.py",
+        ".github/scripts/test_ci_deploy_path_guard.py",
+        ".github/scripts/check-ci-results.py",
+        ".github/workflows/ci.yml"
+      ]
+    },
+    {
+      "id": "other-credentialed-workflows",
+      "title": "そのほかの資格情報・書き込み権限を使うワークフロー",
+      "review": "MyPage・GCP Terraform・ドキュメント公開の、クラウド資格情報またはリポジトリへの書き込み権限を使うワークフローです（呼び出すスクリプトは対象外）。トリガー・permissions・Environment・ref と実行者の検査が緩んでいないかを確認してください。",
+      "patterns": [
+        ".github/workflows/deploy-*.yml",
+        ".github/workflows/*-authenticated.yml",
+        ".github/workflows/terraform.yml",
+        ".github/workflows/mypage-maintenance.yml"
+      ]
+    }
+  ]
+}

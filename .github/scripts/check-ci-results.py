@@ -17,7 +17,10 @@ DOMAIN_GROUPS = {
     'infra': ('aws_cdk', 'node_projects'),
     'gcp-terraform-validate': ('gcp_terraform',),
 }
-DEPENDENCIES = {'changes', 'repository', *DOMAIN_GROUPS}
+# The deploy path guard only warns, but a broken guard must not go unnoticed.
+REQUIRED = ('changes', 'repository', 'deploy-path-guard')
+# The label is best effort: skipped (no match, fork PR) or success.
+DEPENDENCIES = {*REQUIRED, 'deploy-path-label', *DOMAIN_GROUPS}
 
 
 def validate(needs):
@@ -27,7 +30,7 @@ def validate(needs):
         result = job.get('result')
         if result not in ('success', 'skipped'):
             raise ValueError(f'{name}: rejected result {result!r}')
-    for name in ('changes', 'repository'):
+    for name in REQUIRED:
         if needs[name]['result'] != 'success':
             raise ValueError(f'{name}: must succeed')
     outputs = needs['changes'].get('outputs', {})

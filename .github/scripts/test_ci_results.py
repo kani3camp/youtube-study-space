@@ -19,6 +19,7 @@ class GateResultsTest(unittest.TestCase):
         needs = {name: {'result': 'skipped'} for name in gate.DEPENDENCIES}
         needs['changes'] = {'result': 'success', 'outputs': dict.fromkeys(gate.GROUPS, 'false') | outputs}
         needs['repository']['result'] = 'success'
+        needs['deploy-path-guard']['result'] = 'success'
         return needs
 
     def test_unselected_domains_can_skip_and_no_operation_dependency_exists(self):
@@ -53,8 +54,8 @@ class GateResultsTest(unittest.TestCase):
                 with self.subTest(name=name, result=result), self.assertRaises(ValueError):
                     gate.validate(needs)
 
-    def test_detection_or_repository_skip_cannot_pass(self):
-        for name in ('changes', 'repository'):
+    def test_detection_repository_or_deploy_path_guard_skip_cannot_pass(self):
+        for name in ('changes', 'repository', 'deploy-path-guard'):
             needs = self.fixture()
             needs[name]['result'] = 'skipped'
             with self.subTest(name=name), self.assertRaises(ValueError):
@@ -75,6 +76,13 @@ class GateResultsTest(unittest.TestCase):
                     needs['changes']['outputs'][group] = bad
                 with self.subTest(group=group, bad=bad), self.assertRaises(ValueError):
                     gate.validate(needs)
+
+    def test_deploy_path_label_is_best_effort(self):
+        for result in ('success', 'skipped'):
+            needs = self.fixture()
+            needs['deploy-path-label']['result'] = result
+            with self.subTest(result=result):
+                gate.validate(needs)
 
     def test_terraform_only_selection_requires_terraform_and_repository(self):
         needs = self.fixture(gcp_terraform='true')
