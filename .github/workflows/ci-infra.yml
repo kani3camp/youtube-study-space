@@ -2,6 +2,14 @@ name: CI Infra
 
 on:
   workflow_call:
+    inputs:
+      quiet_synth:
+        description: >-
+          Discard the synth output and print only a fixed failure code. Set by the AWS CDK deploy
+          workflow, whose public logs must not contain the synthesized template or synth errors.
+        type: boolean
+        required: false
+        default: false
 
 permissions:
   contents: read
@@ -31,4 +39,13 @@ jobs:
       - name: Run tests
         run: pnpm test
       - name: Run CDK synth
+        if: ${{ !inputs.quiet_synth }}
         run: pnpm cdk:synth
+      - name: Run CDK synth (output discarded)
+        if: ${{ inputs.quiet_synth }}
+        # The template and synth errors never reach the log; only the exit code is used.
+        run: |
+          if ! pnpm cdk:synth --quiet >/dev/null 2>&1; then
+            echo "FAILURE synth-failed"
+            exit 1
+          fi

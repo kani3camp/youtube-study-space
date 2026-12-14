@@ -1,0 +1,35 @@
+{
+  "repository": "kani3camp/youtube-study-space",
+  "repositoryId": "340900071",
+  "repositoryOwnerId": "54093651",
+  "ownerActorId": "54093651",
+  "ownerLogin": "kani3camp",
+  "callerWorkflow": "deploy-aws-cdk.yml",
+  "reusableWorkflow": "aws-cdk-authenticated.yml",
+  "eventName": "workflow_dispatch",
+  "subjectClaimKeys": [
+    "repository_id",
+    "repository_owner_id",
+    "environment",
+    "ref",
+    "workflow_ref",
+    "job_workflow_ref",
+    "event_name"
+  ],
+  "stackName": "AwsCdkStack",
+  "targets": {
+    "development": {
+      "githubEnvironment": "aws-cdk-dev-deploy",
+      "ref": "refs/heads/dev",
+      "account": "657533259235",
+      "region": "ap-northeast-1",
+      "trustStackName": "AwsCdkGitHubDeployDev",
+      "roleName": "youtube-study-space-aws-cdk-deploy-dev",
+      "parameters": {
+        "GoogleCloudProject": "test-youtube-study-space",
+        "GcpWifAudience": "//iam.googleapis.com/projects/48101442817/locations/global/workloadIdentityPools/aws-runtime/providers/aws-provider",
+        "GcpWifServiceAccountEmail": "test-youtube-study-space@appspot.gserviceaccount.com"
+      }
+    }
+  }
+}

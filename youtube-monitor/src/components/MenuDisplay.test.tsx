@@ -90,4 +90,18 @@ describe('MenuDisplay', () => {
 		render(<MenuDisplay menuItems={[{ code: 'item', name, image: '' }]} />)
 		expect(screen.getByText(name).style.fontSize).toBe(`${sizePx}px`)
 	})
+
+	test('separates !order and the item number by more than a space', () => {
+		render(<MenuDisplay menuItems={menuItems.slice(0, 2)} />)
+		const orderCommands = screen.getAllByText('!order')
+		expect(
+			orderCommands.map((command) => command.nextElementSibling?.textContent),
+		).toEqual(['1', '2'])
+		for (const command of orderCommands) {
+			expect(command.parentElement).toHaveStyle({
+				display: 'inline-flex',
+				gap: '0.5em',
+			})
+		}
+	})
 })
