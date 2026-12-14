@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"flag"
 	"fmt"
 	"os"
 	"sort"
@@ -21,16 +20,12 @@ import (
 )
 
 const (
-	rawLiveChatPathMarker         = "/all_namespaces/kind_live-chat-history/"
-	firestoreCountAlias           = "row_count"
-	minimumCleanSnapshotsAfterRaw = 7
-	maximumLatestSnapshotAge      = 72 * time.Hour
+	rawLiveChatPathMarker    = "/all_namespaces/kind_live-chat-history/"
+	firestoreCountAlias      = "row_count"
+	maximumLatestSnapshotAge = 72 * time.Hour
 )
 
 type objectRef struct {
-	Name                string
-	Generation          int64
-	Size                int64
 	Created             time.Time
 	StorageClass        string
 	RetentionExpiration time.Time
@@ -66,7 +61,7 @@ type safetyCheck struct {
 
 type previewOutput struct {
 	GeneratedAt                      time.Time        `json:"generated_at"`
-	Target                           gcsPurgeTarget   `json:"target"`
+	Target                           gcsAuditTarget   `json:"target"`
 	FirestoreRawChatRows             int64            `json:"firestore_raw_chat_rows"`
 	VersioningEnabled                bool             `json:"versioning_enabled"`
 	SoftDeleteRetention              string           `json:"soft_delete_retention,omitempty"`
@@ -79,7 +74,6 @@ type previewOutput struct {
 	CandidateRawChatSnapshotPrefixes int              `json:"candidate_raw_chat_snapshot_prefixes"`
 	CandidateObjectCount             int64            `json:"candidate_object_count"`
 	CandidateBytes                   int64            `json:"candidate_bytes"`
-	CandidateSetSHA256               string           `json:"candidate_set_sha256,omitempty"`
 	CandidateStorageClassObjects     map[string]int64 `json:"candidate_storage_class_objects,omitempty"`
 	CandidateEarlyDeletionObjects    int64            `json:"candidate_early_deletion_objects"`
 	OldestCandidatePrefix            string           `json:"oldest_candidate_prefix,omitempty"`
@@ -92,13 +86,10 @@ type previewOutput struct {
 	OldestRawChatPrefix              string           `json:"oldest_raw_chat_prefix,omitempty"`
 	NewestRawChatPrefix              string           `json:"newest_raw_chat_prefix,omitempty"`
 	NewestRawChatCreatedAt           string           `json:"newest_raw_chat_created_at,omitempty"`
-	CleanSnapshotsAfterNewestRaw     int              `json:"clean_snapshots_after_newest_raw"`
-	NewestCleanPrefix                string           `json:"newest_clean_prefix,omitempty"`
 	LatestSnapshotPrefix             string           `json:"latest_snapshot_prefix,omitempty"`
 	LatestSnapshotCreatedAt          string           `json:"latest_snapshot_created_at,omitempty"`
 	SafetyChecks                     []safetyCheck    `json:"safety_checks"`
-	ReadyToApply                     bool             `json:"ready_to_apply"`
-	RequiredConfirmation             string           `json:"required_confirmation,omitempty"`
+	RawChatAbsent                    bool             `json:"raw_chat_absent"`
 	Notes                            []string         `json:"notes,omitempty"`
 }
 
@@ -110,7 +101,7 @@ func main() {
 }
 
 func run(ctx context.Context, args []string) error {
-	if len(args) < 5 {
+	if len(args) != 5 {
 		return usageError()
 	}
 
@@ -118,22 +109,8 @@ func run(ctx context.Context, args []string) error {
 	environment := strings.TrimSpace(args[2])
 	expectedProjectID := strings.TrimSpace(args[3])
 	expectedBucketName := strings.TrimSpace(args[4])
-	if command == "preview" && len(args) != 5 {
+	if command != "preview" {
 		return usageError()
-	}
-	if command != "preview" && command != "apply" {
-		return usageError()
-	}
-	var options applyOptions
-	if command == "apply" {
-		parsed, err := parseApplyArgs(args[5:])
-		if err != nil {
-			return err
-		}
-		options = parsed
-		if err := validateGCSApplyTarget(gcsPurgeTarget{Environment: environment}, options.AllowProduction); err != nil {
-			return err
-		}
 	}
 
 	utils.LoadEnv(".env")
@@ -163,7 +140,7 @@ func run(ctx context.Context, args []string) error {
 		return fmt.Errorf("resolve GCP project ID: %w", err)
 	}
 	configuredBucketName := strings.TrimSpace(constants.GcsFirestoreExportBucketName)
-	target, err := buildGCSPurgeTarget(
+	target, err := buildGCSAuditTarget(
 		environment,
 		expectedProjectID,
 		actualProjectID,
@@ -172,11 +149,6 @@ func run(ctx context.Context, args []string) error {
 	)
 	if err != nil {
 		return err
-	}
-	if command == "apply" {
-		if err := validateGCSApplyTarget(target, options.AllowProduction); err != nil {
-			return err
-		}
 	}
 
 	firestoreRawChatRows, err := countRawLiveChatRows(ctx, repo.FirestoreClient())
@@ -200,23 +172,12 @@ func run(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	preview := buildPreview(now, target, inventory, firestoreRawChatRows)
-
-	switch command {
-	case "preview":
-		return writeJSON(preview)
-	case "apply":
-		return apply(ctx, bucket, preview, inventory, options)
-	default:
-		return usageError()
-	}
+	return writeJSON(buildPreview(now, target, inventory, firestoreRawChatRows))
 }
 
 func usageError() error {
 	return errors.New(
-		"usage: privacy-gcs-admin preview <development|production> <expected-project-id> <expected-bucket-name> OR " +
-			"privacy-gcs-admin apply <development|production> <expected-project-id> <expected-bucket-name> " +
-			"--expected-prefixes <count> --expected-objects <count> --confirm <token> [--allow-production]",
+		"usage: privacy-gcs-admin preview <development|production> <expected-project-id> <expected-bucket-name>",
 	)
 }
 
@@ -260,9 +221,6 @@ func inspectBucket(ctx context.Context, bucket *storage.BucketHandle) (bucketInv
 			byPrefix[prefix] = entry
 		}
 		object := objectRef{
-			Name:                attrs.Name,
-			Generation:          attrs.Generation,
-			Size:                attrs.Size,
 			Created:             attrs.Created,
 			StorageClass:        attrs.StorageClass,
 			RetentionExpiration: attrs.RetentionExpirationTime,
@@ -318,7 +276,7 @@ func inspectBucket(ctx context.Context, bucket *storage.BucketHandle) (bucketInv
 
 // selectCandidatePrefixes returns the raw-chat snapshot prefixes that can be
 // deleted as complete prefixes at now. Prefixes that are held or still under
-// retention are left for a later wave.
+// retention are not deletable yet.
 func selectCandidatePrefixes(now time.Time, inventory bucketInventory) []prefixInventory {
 	var candidates []prefixInventory
 	for _, prefix := range inventory.Prefixes {
@@ -334,7 +292,7 @@ func selectCandidatePrefixes(now time.Time, inventory bucketInventory) []prefixI
 
 func buildPreview(
 	now time.Time,
-	target gcsPurgeTarget,
+	target gcsAuditTarget,
 	inventory bucketInventory,
 	firestoreRawChatRows int64,
 ) previewOutput {
@@ -396,11 +354,7 @@ func buildPreview(
 		out.LastRawChatDeletableAt = formatDeadline(lastDeletable.Add(retentionSafetyMargin))
 	}
 
-	candidates := selectCandidatePrefixes(now, inventory)
-	if len(candidates) > 0 {
-		out.CandidateSetSHA256 = candidateSetDigest(candidates)
-	}
-	for _, prefix := range candidates {
+	for _, prefix := range selectCandidatePrefixes(now, inventory) {
 		out.CandidateRawChatSnapshotPrefixes++
 		out.CandidateObjectCount += prefix.ObjectCount
 		out.CandidateBytes += prefix.Bytes
@@ -417,14 +371,6 @@ func buildPreview(
 		out.NewestCandidatePrefix = prefix.Prefix
 	}
 
-	for _, prefix := range inventory.Prefixes {
-		if prefix.ContainsRawChat || newestRaw.IsZero() || !prefix.LatestCreatedAt.After(newestRaw) {
-			continue
-		}
-		out.CleanSnapshotsAfterNewestRaw++
-		out.NewestCleanPrefix = prefix.Prefix
-	}
-
 	latestRecent := !latestSnapshot.IsZero() && now.Sub(latestSnapshot) <= maximumLatestSnapshotAge
 	checks := []safetyCheck{
 		{
@@ -438,10 +384,10 @@ func buildPreview(
 			Detail: fmt.Sprintf("versioning_enabled=%t", inventory.VersioningEnabled),
 		},
 		{
-			Name:   "deletable_raw_chat_snapshots_present",
-			Passed: out.CandidateRawChatSnapshotPrefixes > 0,
+			Name:   "raw_chat_snapshots_absent",
+			Passed: out.RawChatSnapshotPrefixes == 0,
 			Detail: fmt.Sprintf(
-				"raw=%d candidate=%d retained=%d held=%d",
+				"raw=%d deletable=%d retained=%d held=%d",
 				out.RawChatSnapshotPrefixes,
 				out.CandidateRawChatSnapshotPrefixes,
 				out.RetainedRawChatSnapshotPrefixes,
@@ -454,33 +400,22 @@ func buildPreview(
 			Detail: fmt.Sprintf("incomplete_metadata_raw_prefixes=%d", out.IncompleteRawChatPrefixes),
 		},
 		{
-			Name:   "clean_snapshots_exist_after_raw",
-			Passed: out.CleanSnapshotsAfterNewestRaw >= minimumCleanSnapshotsAfterRaw,
-			Detail: fmt.Sprintf("clean_after_raw=%d required=%d", out.CleanSnapshotsAfterNewestRaw, minimumCleanSnapshotsAfterRaw),
-		},
-		{
 			Name:   "latest_snapshot_is_recent",
 			Passed: latestRecent,
 			Detail: fmt.Sprintf("latest=%s max_age=%s", out.LatestSnapshotCreatedAt, maximumLatestSnapshotAge),
 		},
 	}
 	out.SafetyChecks = checks
-	out.ReadyToApply = true
+	out.RawChatAbsent = true
 	for _, check := range checks {
 		if !check.Passed {
-			out.ReadyToApply = false
+			out.RawChatAbsent = false
 		}
 	}
-	if out.ReadyToApply {
-		out.RequiredConfirmation = confirmationToken(out)
-	}
 	out.Notes = []string{
-		"preview is read-only",
-		"apply deletes complete Firestore export prefixes that contain raw live-chat data; it does not partially edit snapshots",
-		"a raw-chat prefix is a candidate only when no object in it is held and every object is outside bucket, server-reported and object retention",
-		"held or retained raw-chat prefixes are left in place for a later wave; holds and retention policies are never changed",
-		"Firestore live-chat-history must be fully drained before GCS deletion becomes ready",
-		"at least seven clean snapshots newer than the newest raw-chat snapshot are preserved",
+		"preview is read-only; this repository has no command that deletes GCS export snapshots",
+		"a raw-chat prefix counts as deletable only when no object in it is held and every object is outside bucket, server-reported and object retention",
+		"raw-chat snapshots that reappear must be handled under a newly approved procedure; holds and retention policies are never changed by this tool",
 	}
 	if out.CandidateEarlyDeletionObjects > 0 {
 		out.Notes = append(out.Notes, "candidate_early_deletion_objects are younger than their storage class minimum storage duration and incur an early deletion fee")
@@ -489,219 +424,6 @@ func buildPreview(
 		out.Notes = append(out.Notes, "deleted objects remain recoverable in GCS soft delete until the configured retention expires")
 	}
 	return out
-}
-
-type applyOptions struct {
-	ExpectedPrefixes int
-	ExpectedObjects  int64
-	Confirm          string
-	AllowProduction  bool
-}
-
-func parseApplyArgs(args []string) (applyOptions, error) {
-	flags := flag.NewFlagSet("apply", flag.ContinueOnError)
-	flags.SetOutput(os.Stderr)
-	expectedPrefixes := flags.Int("expected-prefixes", -1, "expected candidate raw-chat snapshot prefix count")
-	expectedObjects := flags.Int64("expected-objects", -1, "expected object count across candidate prefixes")
-	confirm := flags.String("confirm", "", "exact confirmation token returned by preview")
-	allowProduction := flags.Bool("allow-production", false, "explicitly allow a production apply")
-	if err := flags.Parse(args); err != nil {
-		return applyOptions{}, fmt.Errorf("parse apply flags: %w", err)
-	}
-	if flags.NArg() != 0 || *expectedPrefixes < 0 || *expectedObjects < 0 || *confirm == "" {
-		return applyOptions{}, usageError()
-	}
-	return applyOptions{
-		ExpectedPrefixes: *expectedPrefixes,
-		ExpectedObjects:  *expectedObjects,
-		Confirm:          *confirm,
-		AllowProduction:  *allowProduction,
-	}, nil
-}
-
-// checkApplyRequest refuses deletion unless the fresh preview is ready and the
-// operator's expected counts and confirmation token match it exactly.
-func checkApplyRequest(preview previewOutput, options applyOptions) error {
-	if err := validateGCSApplyTarget(preview.Target, options.AllowProduction); err != nil {
-		return err
-	}
-	if !preview.ReadyToApply {
-		return errors.New("refusing GCS deletion because preview safety checks are not all satisfied")
-	}
-	if options.ExpectedPrefixes != preview.CandidateRawChatSnapshotPrefixes {
-		return fmt.Errorf("candidate prefix count changed: expected=%d actual=%d", options.ExpectedPrefixes, preview.CandidateRawChatSnapshotPrefixes)
-	}
-	if options.ExpectedObjects != preview.CandidateObjectCount {
-		return fmt.Errorf("candidate object count changed: expected=%d actual=%d", options.ExpectedObjects, preview.CandidateObjectCount)
-	}
-	if options.Confirm != confirmationToken(preview) {
-		return errors.New("confirmation token does not match current preview")
-	}
-	return nil
-}
-
-func apply(
-	ctx context.Context,
-	bucket *storage.BucketHandle,
-	preview previewOutput,
-	inventory bucketInventory,
-	options applyOptions,
-) error {
-	if err := checkApplyRequest(preview, options); err != nil {
-		return err
-	}
-
-	candidates := selectCandidatePrefixes(preview.GeneratedAt, inventory)
-	var candidateObjects int64
-	for _, prefix := range candidates {
-		candidateObjects += int64(len(prefix.Objects))
-		for _, object := range prefix.Objects {
-			if object.Generation <= 0 {
-				return fmt.Errorf("GCS object %q has no generation; refusing deletion before deleting anything", object.Name)
-			}
-		}
-	}
-	if len(candidates) != preview.CandidateRawChatSnapshotPrefixes || candidateObjects != preview.CandidateObjectCount {
-		return fmt.Errorf(
-			"internal candidate mismatch: preview prefixes=%d objects=%d deletion prefixes=%d objects=%d; refusing deletion",
-			preview.CandidateRawChatSnapshotPrefixes,
-			preview.CandidateObjectCount,
-			len(candidates),
-			candidateObjects,
-		)
-	}
-
-	// Deletion is conditioned on the scanned generation still being live. If an
-	// object was overwritten after the scan, GCS rejects the delete with a
-	// precondition failure instead of reporting the old generation as missing,
-	// so the prefix stops before its raw marker is deleted. Not-found means the
-	// live object is already gone and is treated as deleted.
-	deleteObject := func(ctx context.Context, object objectRef) error {
-		if object.Generation <= 0 {
-			return fmt.Errorf("GCS object %q has no generation; refusing unconditional delete", object.Name)
-		}
-		objectHandle := bucket.Object(object.Name).If(storage.Conditions{GenerationMatch: object.Generation})
-		if err := objectHandle.Delete(ctx); err != nil && !errors.Is(err, storage.ErrObjectNotExist) {
-			return fmt.Errorf("delete GCS object %q: %w", object.Name, err)
-		}
-		return nil
-	}
-
-	waveResult, err := deleteWave(
-		ctx,
-		candidates,
-		defaultDeleteConcurrency,
-		deleteProgressInterval,
-		os.Stderr,
-		deleteObject,
-	)
-	if err != nil {
-		return err
-	}
-
-	postInventory, err := inspectBucket(ctx, bucket)
-	if err != nil {
-		return fmt.Errorf("post-delete bucket inspection: %w", err)
-	}
-	postPreview := buildPreview(time.Now().UTC(), preview.Target, postInventory, preview.FirestoreRawChatRows)
-	// The post-check reuses the Firestore count taken before deletion, so it
-	// must not authorize the next wave. The next wave starts from a fresh preview.
-	postPreview.ReadyToApply = false
-	postPreview.RequiredConfirmation = ""
-	postPreview.Notes = append(postPreview.Notes, "post_check never authorizes another wave; run preview again before the next apply")
-	if err := verifyWaveDeleted(candidates, inventory, postInventory); err != nil {
-		return err
-	}
-
-	return writeJSON(struct {
-		Status                   string         `json:"status"`
-		Target                   gcsPurgeTarget `json:"target"`
-		DeletedSnapshotPrefixes  int            `json:"deleted_snapshot_prefixes"`
-		DeletedLiveObjects       int64          `json:"deleted_live_objects"`
-		RemainingRawChatPrefixes int            `json:"remaining_raw_chat_snapshot_prefixes"`
-		SoftDeleteRetention      string         `json:"soft_delete_retention,omitempty"`
-		PostCheck                previewOutput  `json:"post_check"`
-	}{
-		Status:                   "deleted live raw-chat snapshot prefixes in this wave",
-		Target:                   preview.Target,
-		DeletedSnapshotPrefixes:  waveResult.DeletedPrefixes,
-		DeletedLiveObjects:       waveResult.DeletedObjects,
-		RemainingRawChatPrefixes: postPreview.RawChatSnapshotPrefixes,
-		SoftDeleteRetention:      preview.SoftDeleteRetention,
-		PostCheck:                postPreview,
-	})
-}
-
-// verifyWaveDeleted confirms that no deleted wave prefix still has live objects
-// and that the live raw-chat prefixes are exactly the raw-chat prefixes left out
-// of the wave. A raw-chat prefix that appeared or disappeared during apply is
-// reported as a mismatch.
-func verifyWaveDeleted(candidates []prefixInventory, inventory, postInventory bucketInventory) error {
-	candidateSet := make(map[string]bool, len(candidates))
-	for _, candidate := range candidates {
-		candidateSet[candidate.Prefix] = true
-	}
-	expectedRaw := make(map[string]bool)
-	for _, prefix := range inventory.Prefixes {
-		if prefix.ContainsRawChat && !candidateSet[prefix.Prefix] {
-			expectedRaw[prefix.Prefix] = true
-		}
-	}
-
-	var remainingWavePrefixes, unexpectedRaw int
-	actualRaw := make(map[string]bool)
-	for _, prefix := range postInventory.Prefixes {
-		if candidateSet[prefix.Prefix] {
-			remainingWavePrefixes++
-		}
-		if !prefix.ContainsRawChat {
-			continue
-		}
-		actualRaw[prefix.Prefix] = true
-		if !expectedRaw[prefix.Prefix] && !candidateSet[prefix.Prefix] {
-			unexpectedRaw++
-		}
-	}
-	if remainingWavePrefixes != 0 {
-		return fmt.Errorf("post-delete verification failed: %d deleted-wave prefixes still have live objects; rerun preview", remainingWavePrefixes)
-	}
-	var missingRaw int
-	for prefix := range expectedRaw {
-		if !actualRaw[prefix] {
-			missingRaw++
-		}
-	}
-	if unexpectedRaw != 0 || missingRaw != 0 {
-		return fmt.Errorf(
-			"post-delete verification failed: raw-chat prefixes outside the wave changed (unexpected=%d missing=%d); rerun preview",
-			unexpectedRaw,
-			missingRaw,
-		)
-	}
-	return nil
-}
-
-func confirmationToken(preview previewOutput) string {
-	return fmt.Sprintf(
-		"DELETE %d GCS FIRESTORE EXPORT SNAPSHOTS CONTAINING RAW YOUTUBE CHAT (%d OBJECTS) FROM %s PROJECT %s BUCKET %s PREFIXES %s THROUGH %s LEAVING %d RAW SNAPSHOTS SET %s",
-		preview.CandidateRawChatSnapshotPrefixes,
-		preview.CandidateObjectCount,
-		strings.ToUpper(preview.Target.Environment),
-		preview.Target.ProjectID,
-		preview.Target.BucketName,
-		strings.TrimSuffix(preview.OldestCandidatePrefix, "/"),
-		strings.TrimSuffix(preview.NewestCandidatePrefix, "/"),
-		preview.RawChatSnapshotPrefixes-preview.CandidateRawChatSnapshotPrefixes,
-		shortDigest(preview.CandidateSetSHA256),
-	)
-}
-
-func shortDigest(digest string) string {
-	const length = 16
-	if len(digest) > length {
-		return digest[:length]
-	}
-	return digest
 }
 
 func topLevelPrefix(objectName string) string {

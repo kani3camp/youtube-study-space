@@ -514,13 +514,6 @@ func (c *FirestoreControllerImplements) DeleteSeat(ctx context.Context, tx *fire
 	return c.delete(ctx, tx, ref)
 }
 
-func (c *FirestoreControllerImplements) CreateLiveChatHistoryDoc(ctx context.Context, tx *firestore.Transaction,
-	liveChatHistoryDoc LiveChatHistoryDoc,
-) error {
-	ref := c.liveChatHistoryCollection().NewDoc()
-	return c.create(ctx, tx, ref, liveChatHistoryDoc)
-}
-
 func (c *FirestoreControllerImplements) Get500LiveChatHistoryDocIDsBeforeDate(ctx context.Context,
 	date time.Time,
 ) *firestore.DocumentIterator {

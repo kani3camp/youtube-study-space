@@ -17,6 +17,9 @@ type countRow struct {
 }
 
 // ApplyChannelDeletion handles only the current fixed primary archive tables.
+// The retired raw archive table is never a DELETE target; instead both inspect
+// and delete modes first require it to be absent, so a reappeared table (or an
+// unverifiable absence) stops the step before it can be recorded as complete.
 // Export snapshots, backups and other copies require the separate owner Runbook gate.
 // Stable job IDs reconcile a lost DML acknowledgement without inventing completion.
 func (c *BigqueryController) ApplyChannelDeletion(ctx context.Context, channel, operation string, inspect bool) error {
@@ -28,8 +31,11 @@ func (c *BigqueryController) ApplyChannelDeletion(ctx context.Context, channel, 
 	if err != nil || metadata.Location == "" {
 		return errors.New("archive inventory unavailable")
 	}
+	if err := requireRawLiveChatTableAbsent(ctx, dataset); err != nil {
+		return fmt.Errorf("verify retired raw archive absence: %w", err)
+	}
 	for _, table := range []struct{ name, field string }{
-		{LiveChatHistoryMainTableName, "author_channel_id"}, {UserActivityHistoryMainTableName, "user_id"}, {OrderHistoryMainTableName, "user_id"}, {TemporaryTableName, "user_id"},
+		{UserActivityHistoryMainTableName, "user_id"}, {OrderHistoryMainTableName, "user_id"}, {TemporaryTableName, "user_id"},
 	} {
 		schema, err := dataset.Table(table.name).Metadata(ctx)
 		var api *googleapi.Error

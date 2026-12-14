@@ -80,4 +80,6 @@ func TestYoutubeBotDoesNotPersistRawLiveChatHistory(t *testing.T) {
 
 	assert.NotContains(t, string(source), "AddLiveChatHistoryDoc(")
 	assert.NotContains(t, string(source), "failed to add live chat history")
+	assert.NotContains(t, string(source), "LiveChatHistory")
+	assert.NotContains(t, string(source), "live-chat-history")
 }

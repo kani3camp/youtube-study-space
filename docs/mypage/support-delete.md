@@ -16,7 +16,7 @@
 | 確認済み SupportRequest | 初回 Acquire で目的・環境・チャンネル・fresh OAuth の証拠を照合し、proof claim・実行 checkpoint・`privacyDeletion` を同じトランザクションで確保します |
 | Firestore | 現行の固定コレクションを直接操作します。対象クエリの先頭ページを繰り返し削除し、各ページで所有者・世代を照合して完了前に全ストアを再読み取りします |
 | Firebase Auth | チャンネル ID と同じ UID のみを対象にします。無効化前に creation timestamp を保存して別アカウント生成（re-incarnation）の混入を防ぎ、削除後に不存在を再読み取りして確認します |
-| BigQuery | 固定 `firestore_export` の 3 テーブルと `tmp` のみを対象にします。メタデータで存在・所有フィールドを確認し、パラメータ化 `DELETE`、安定ジョブ ID による ACK 消失照合、`COUNT` による対象 0 件確認を行います |
+| BigQuery | 固定 `firestore_export` の 2 テーブル（`user-activity-history` / `order-history`）と `tmp` のみを対象にします。メタデータで存在・所有フィールドを確認し、パラメータ化 `DELETE`、安定ジョブ ID による ACK 消失照合、`COUNT` による対象 0 件確認を行います。廃止済みの `live-chat-history` は削除対象にせず、先にメタデータで不存在（404）を確認します。テーブルが存在する場合や確認がエラーになる場合（403 など）は、このステップを完了させずに停止します |
 | Writer / BFF キャッシュ | 所有者が全実行系の停止・完了待ち（drain）、キャッシュ破棄、古いキュー・import・restore の排除を実確認し、非公開の確認記録に残します |
 | Legacy / Backup / Vendor / Log | 自動削除済みとみなさず、所有者が実棚卸しと処置を行ってスコープ別の非公開記録へ参照を残します（未確認の `unknown` がある場合は停止） |
 
@@ -30,6 +30,19 @@
 2. 対象環境・認証プロジェクト・チャンネル・`request` / `proof` / `execution` 参照を非公開に照合します（DEV は `test-youtube-study-space`、Production は `youtube-study-space`。認証情報ファイル・エミュレーター・矛盾するプロジェクト指定は CLI が拒否します）。
 3. [削除対象一覧](support-delete-inventory.md) をもとに、稼働中リビジョン/インスタンス、配信 PC の Bot、AWS Batch / SFN、手動 runner、export / restore、ベンダー側のコピーを調査します（旧合成 checkpoint が実環境に存在しないことも配備前に確認します）。
 4. パーミッション `0600` の通常ファイルにマニフェストを保存します（`schemaVersion: 1`、`operation: delete`、`target`、`requestRef`、`executionRef`、`proofRef`、同値の `confirmation` を設定。UID や参照を CLI 引数・公開ログ・PR に貼らないでください）。
+5. `--execute` の前に、実行と同じ所有者の ADC で BigQuery を事前確認します。`firestore_export` データセットのメタデータが `200`、廃止済みの `live-chat-history` テーブルのメタデータが `404` であることを確かめます。所有者 ADC には、データセットのメタデータ取得権限に加え、データセットまたはプロジェクトのレベルで `bigquery.tables.get` が必要です（ないとテーブル確認が `403` になり、BigQuery ステップは完了せずに停止します）。`curl` には `-q` を最初の引数として付け、既定の設定ファイル（`~/.curlrc` など）を読ませません。設定に `verbose` などがあると、アクセストークンが標準エラーに出るためです。テーブルが `200` の場合は実行せず、[生ライブチャット履歴アーカイブの廃止](../privacy/raw-live-chat-archive-retirement-runbook.md#再出現した場合) の手順に従います。
+
+```sh
+# 対象環境のプロジェクト ID を指定。トークンはコマンド引数に出さず、標準入力からヘッダーとして渡す
+# -q（必ず最初の引数）で ~/.curlrc などの既定の設定を読まない。設定に verbose などがあると、-sS でもトークン入りのヘッダーが標準エラーに出るため
+project=test-youtube-study-space
+base="https://bigquery.googleapis.com/bigquery/v2/projects/${project}/datasets/firestore_export"
+gcloud auth application-default print-access-token | sed 's/^/Authorization: Bearer /' |
+  curl -q -sS -o /dev/null -w 'dataset: %{http_code}\n' -H @- "${base}"                          # 200 であること
+gcloud auth application-default print-access-token | sed 's/^/Authorization: Bearer /' |
+  curl -q -sS -o /dev/null -w 'live-chat-history: %{http_code}\n' -H @- "${base}/tables/live-chat-history"  # 404 であること
+```
+
 
 ```sh
 # system/ で実行（既定の plan モードは ADC 探索・読み取り・変更を行いません）
