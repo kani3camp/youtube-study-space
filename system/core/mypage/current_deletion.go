@@ -62,6 +62,7 @@ type FirebaseDeletionClient interface {
 }
 
 // CurrentBigQueryDataは現在の固定2テーブルと`tmp`だけを操作する実SDK境界。
+// 廃止済みの生テーブルは削除せず、不存在（404）を確認できない限りステップを完了させない。
 type CurrentBigQueryData interface {
 	ApplyChannelDeletion(context.Context, string, string, bool) error
 }

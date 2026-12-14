@@ -17,7 +17,7 @@ import (
 
 // rawAuditServer answers BigQuery dataset/table metadata with the given status
 // codes and returns one synthetic audit row for queries.
-func rawAuditServer(t *testing.T, datasetStatus, tableStatus int) *httptest.Server {
+func rawAuditServer(t *testing.T, datasetStatus, tableStatus, queryStatus int) *httptest.Server {
 	t.Helper()
 	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -34,7 +34,7 @@ func rawAuditServer(t *testing.T, datasetStatus, tableStatus int) *httptest.Serv
 		case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/datasets/"+DatasetName):
 			writeStatus(datasetStatus, map[string]any{"location": "US"})
 		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/queries"):
-			writeStatus(http.StatusOK, map[string]any{
+			writeStatus(queryStatus, map[string]any{
 				"jobComplete": true,
 				"totalRows":   "1",
 				"schema": map[string]any{"fields": []any{
@@ -63,9 +63,10 @@ func TestInspectRawLiveChatRetention(t *testing.T) {
 	t.Parallel()
 
 	tests := map[string]struct {
-		datasetStatus, tableStatus int
-		want                       RawLiveChatRetentionAudit
-		wantErr                    bool
+		datasetStatus, tableStatus, queryStatus int
+		want                                    RawLiveChatRetentionAudit
+		wantErr                                 bool
+		wantIs                                  error
 	}{
 		"retired table in existing dataset": {
 			datasetStatus: http.StatusOK, tableStatus: http.StatusNotFound,
@@ -77,7 +78,12 @@ func TestInspectRawLiveChatRetention(t *testing.T) {
 		},
 		"table metadata failure is an error": {
 			datasetStatus: http.StatusOK, tableStatus: http.StatusForbidden,
-			wantErr: true,
+			wantErr: true, wantIs: ErrRawLiveChatTableUnverified,
+		},
+		"reappeared table stays reported when the row aggregation fails": {
+			datasetStatus: http.StatusOK, tableStatus: http.StatusOK, queryStatus: http.StatusBadRequest,
+			want:    RawLiveChatRetentionAudit{TableExists: true},
+			wantErr: true, wantIs: ErrRawLiveChatTableReappeared,
 		},
 		"reappeared table is reported with its rows": {
 			datasetStatus: http.StatusOK, tableStatus: http.StatusOK,
@@ -95,7 +101,11 @@ func TestInspectRawLiveChatRetention(t *testing.T) {
 			t.Parallel()
 			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 			defer cancel()
-			server := rawAuditServer(t, tc.datasetStatus, tc.tableStatus)
+			queryStatus := tc.queryStatus
+			if queryStatus == 0 {
+				queryStatus = http.StatusOK
+			}
+			server := rawAuditServer(t, tc.datasetStatus, tc.tableStatus, queryStatus)
 			defer server.Close()
 			client, err := bigquery.NewClient(ctx, "demo-youtube-study-space-ci", option.WithEndpoint(server.URL), option.WithoutAuthentication())
 			require.NoError(t, err)
@@ -104,6 +114,10 @@ func TestInspectRawLiveChatRetention(t *testing.T) {
 			got, err := (&BigqueryController{Client: client}).InspectRawLiveChatRetention(ctx, time.Date(2026, time.January, 15, 0, 0, 0, 0, time.UTC))
 			if tc.wantErr {
 				require.Error(t, err)
+				if tc.wantIs != nil {
+					require.ErrorIs(t, err, tc.wantIs)
+				}
+				require.Equal(t, tc.want, got)
 				return
 			}
 			require.NoError(t, err)

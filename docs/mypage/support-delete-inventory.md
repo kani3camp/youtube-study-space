@@ -18,7 +18,7 @@
 | `firestore-support-relations` | 対象者の全受付レコード、チャレンジ/リクエストインデックス、サポート OAuth | 他受付を含む所有権照合、完了依存関係を保ったうえでの関連整理 |
 | `legacy-mappings` | 旧チャンネル所有者 / 旧 UID アカウント / 連携済み Auth | 旧 UID の有無と逆引き・重複・移行関係、旧 writer / restore の確認 |
 | `firebase-auth` | 現行チャンネル UID、トークン発行・セッション（旧 UID / テナントは legacy Gate） | プロジェクト・テナント・UID の明示、発行と配信の drain、無効化・削除結果の再読み取り |
-| `bigquery` | 2 テーブル（`user-activity-history` / `order-history`）、`tmp`、load / query / copy / export ジョブと結果コピー | 本表・`tmp` からの不存在、実行中・再開可能な古いジョブ/ソースから再投入されないこと |
+| `bigquery` | 2 テーブル（`user-activity-history` / `order-history`）、`tmp`、load / query / copy / export ジョブと結果コピー | 本表・`tmp` からの不存在、廃止済み `live-chat-history` テーブルの不存在（404 のみ通過）、実行中・再開可能な古いジョブ/ソースから再投入されないこと |
 | `backups-exports` | 混合 GCS スナップショット、generation / soft delete、マネージドバックアップ / PITR、ローカル JSON / export コピー | スナップショット整合性を保った帰属確認・残存処置、復元可能コピーとリストア経路の確認 |
 | `derived-vendor` | 全体トレンド・例文、OpenAI 保存 Responses、Discord / YouTube 上のコピー | チャンネル索引のない派生データの由来、外部サービスの所有・削除・残存確認（個別処置は [所有者 Gate](support-delete.md#所有者gate) を参照） |
 | `platform-logs` | ローカル / CloudWatch / SFN / API / Hosting / Cloud Run / 外部サービスログ、転送ペイロード | 各出力先の実帰属と処置、遅延転送の drain、実設定のマスキング確認 |

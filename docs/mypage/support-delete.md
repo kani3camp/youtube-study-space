@@ -16,7 +16,7 @@
 | 確認済み SupportRequest | 初回 Acquire で目的・環境・チャンネル・fresh OAuth の証拠を照合し、proof claim・実行 checkpoint・`privacyDeletion` を同じトランザクションで確保します |
 | Firestore | 現行の固定コレクションを直接操作します。対象クエリの先頭ページを繰り返し削除し、各ページで所有者・世代を照合して完了前に全ストアを再読み取りします |
 | Firebase Auth | チャンネル ID と同じ UID のみを対象にします。無効化前に creation timestamp を保存して別アカウント生成（re-incarnation）の混入を防ぎ、削除後に不存在を再読み取りして確認します |
-| BigQuery | 固定 `firestore_export` の 2 テーブル（`user-activity-history` / `order-history`）と `tmp` のみを対象にします。メタデータで存在・所有フィールドを確認し、パラメータ化 `DELETE`、安定ジョブ ID による ACK 消失照合、`COUNT` による対象 0 件確認を行います |
+| BigQuery | 固定 `firestore_export` の 2 テーブル（`user-activity-history` / `order-history`）と `tmp` のみを対象にします。メタデータで存在・所有フィールドを確認し、パラメータ化 `DELETE`、安定ジョブ ID による ACK 消失照合、`COUNT` による対象 0 件確認を行います。廃止済みの `live-chat-history` は削除対象にせず、先にメタデータで不存在（404）を確認します。テーブルが存在する場合や確認がエラーになる場合（403 など）は、このステップを完了させずに停止します |
 | Writer / BFF キャッシュ | 所有者が全実行系の停止・完了待ち（drain）、キャッシュ破棄、古いキュー・import・restore の排除を実確認し、非公開の確認記録に残します |
 | Legacy / Backup / Vendor / Log | 自動削除済みとみなさず、所有者が実棚卸しと処置を行ってスコープ別の非公開記録へ参照を残します（未確認の `unknown` がある場合は停止） |
 
