@@ -64,9 +64,13 @@ describe('Sidebar', () => {
 
 	test('tells how to enter and leave by chat', () => {
 		renderAt(new Date(2026, 11, 12, 10, 27, 20))
-		expect(screen.getByText('!in').parentElement).toHaveTextContent(
-			'!in 作業名',
-		)
+		// 「!in作業名」と続けて読まれないよう、コマンドと作業名の間を空白より広く空ける
+		const enterCommand = screen.getByText('!in')
+		expect(enterCommand.nextElementSibling).toHaveTextContent('作業名')
+		expect(enterCommand.parentElement).toHaveStyle({
+			display: 'inline-flex',
+			gap: '0.5em',
+		})
 		expect(screen.getByText('!out').parentElement).toHaveTextContent(
 			'退室は !out',
 		)
