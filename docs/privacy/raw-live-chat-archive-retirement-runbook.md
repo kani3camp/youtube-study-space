@@ -49,21 +49,28 @@ go run ./cmd/privacy-retention-audit
 
 ```sh
 (
-  listing="$(mktemp)"
-  trap 'rm -f "$listing"' EXIT INT TERM
-  if gcloud storage ls --soft-deleted --exhaustive 'gs://<bucket>/**' >"$listing"; then
-    count="$(awk '/\/kind_live-chat-history\// { n++ } END { print n + 0 }' "$listing")"
-    echo "listing complete: ${count} raw objects"
-  else
-    echo "listing incomplete: raw soft-deleted objects are NOT confirmed absent" >&2
-  fi
+  incomplete() { echo "listing incomplete: $1; raw soft-deleted objects are NOT confirmed absent" >&2; exit "$2"; }
+  listing="$(mktemp)" || incomplete "mktemp failed" 1
+  trap 'rm -f "$listing"' EXIT
+  trap 'incomplete "interrupted" 130' INT
+  trap 'incomplete "terminated" 143' TERM
+  gcloud storage ls --soft-deleted --exhaustive 'gs://<bucket>/**' >"$listing" ||
+    incomplete "gcloud storage ls failed" 1
+  count="$(awk '/\/kind_live-chat-history\// { n++ } END { print n + 0 }' "$listing")" ||
+    incomplete "counting failed" 1
+  case "$count" in
+    '' | *[!0-9]*) incomplete "count is not a number" 1 ;;
+  esac
+  echo "listing complete: ${count} raw objects"
 )
 ```
 
-サブシェルの中で `trap` を設定するので、成功・失敗・中断のどの場合も一時ファイルは削除されます。件数は `awk` で数えるので、0 件でも終了コードが 0 以外になりません（`set -e` の環境でも途中で止まりません）。
-
+- サブシェルの `EXIT` trap で、どの終わり方でも一時ファイルを削除します。
+- 列挙・集計の失敗、件数が数値でない場合、`INT` / `TERM` を受けた場合は、`listing incomplete: ...` を標準エラーに出し、非ゼロで終了します。
+- `listing complete: N raw objects` は、列挙と集計がどちらも成功し、件数が数値として取れたときだけ出力します（終了コード 0）。
+- 0 件の場合も、`awk` で数えているので終了コードは 0 です。
 - soft delete 中のオブジェクトを列挙する API は、途中で空のページを返すことがあります。`--exhaustive` を付けないと、空ページ以降のページを読み飛ばすおそれがあります。
-- **終了コード 0 で全ページの列挙を終えたときだけ**、出力した件数を結果として採用します。`0 raw objects` なら、soft delete 中の raw オブジェクトは 0 件です。
+- **終了コード 0 で `listing complete:` が出たときだけ**、出力した件数を結果として採用します。`0 raw objects` なら、soft delete 中の raw オブジェクトは 0 件です。
 - 終了コードが 0 以外のとき、または中断・タイムアウトしたときは、件数を判定しません。権限エラーや一時的な失敗のほか、一致するオブジェクトが 1 件もなくて終了する場合も、このコマンドだけでは 0 件と確認できないものとして扱います。この場合は再実行するか、`privacy-retention-audit` の出力で次の条件が**すべて**成り立つことを確認します。
 
   | 項目 | 条件 |
