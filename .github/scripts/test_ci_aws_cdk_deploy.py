@@ -9,8 +9,10 @@ aws-cdk/test/github-oidc-deploy.test.ts が合成結果に対して固定する�
 """
 import fnmatch
 import importlib.util
+import os
 import re
 import shlex
+import subprocess
 import unittest
 
 from test_ci_workflows import ROOT, load
@@ -23,20 +25,23 @@ CONFIG = deploy.load_config()
 CALLER = CONFIG['callerWorkflow']
 REUSABLE = CONFIG['reusableWorkflow']
 PINNED = re.compile(r'^[A-Za-z0-9_.-]+/[A-Za-z0-9_./-]+@[0-9a-f]{40}$')
+DEV_ACCOUNT = '657533259235'
+PROD_ACCOUNT = '652333062396'
 
 
 def good_env(**changes):
     target = CONFIG['targets']['development']
     env = {
         'AWS_CDK_TARGET': 'development', 'AWS_CDK_MODE': 'deploy',
-        'AWS_CDK_APPROVE_SECURITY_CHANGES': 'false', 'AWS_CDK_EXPECTED_SHA': 'a' * 40,
+        'AWS_CDK_APPROVE_SECURITY_CHANGES': 'false', 'AWS_CDK_APPROVED_SHA': '',
+        'AWS_CDK_EXPECTED_SHA': 'a' * 40,
         'GITHUB_EVENT_NAME': 'workflow_dispatch', 'GITHUB_REPOSITORY': 'kani3camp/youtube-study-space',
         'GITHUB_REPOSITORY_ID': '340900071', 'GITHUB_REPOSITORY_OWNER_ID': '54093651',
         'GITHUB_ACTOR_ID': '54093651', 'GITHUB_TRIGGERING_ACTOR': 'kani3camp', 'GITHUB_RUN_ATTEMPT': '1',
         'GITHUB_REF': 'refs/heads/dev', 'GITHUB_SHA': 'a' * 40,
         'GITHUB_WORKFLOW_REF': 'kani3camp/youtube-study-space/.github/workflows/' + CALLER + '@refs/heads/dev',
-        'AWS_CDK_ACCOUNT_ID': '111111111111', 'AWS_CDK_REGION': 'ap-northeast-1',
-        'AWS_CDK_DEPLOY_ROLE_ARN': 'arn:aws:iam::111111111111:role/' + target['roleName'],
+        'AWS_CDK_ACCOUNT_ID': DEV_ACCOUNT, 'AWS_CDK_REGION': 'ap-northeast-1',
+        'AWS_CDK_DEPLOY_ROLE_ARN': f'arn:aws:iam::{DEV_ACCOUNT}:role/' + target['roleName'],
     }
     env.update(changes)
     return env
@@ -163,17 +168,51 @@ class AwsCdkDeployGuardTest(unittest.TestCase):
             {'GITHUB_REF': 'refs/pull/1/merge', 'GITHUB_WORKFLOW_REF': workflows + CALLER + '@refs/pull/1/merge'},
             {'GITHUB_WORKFLOW_REF': workflows + 'ci.yml@refs/heads/dev'},
             {'AWS_CDK_EXPECTED_SHA': 'b' * 40}, {'GITHUB_SHA': 'A' * 40, 'AWS_CDK_EXPECTED_SHA': 'A' * 40},
+            # セキュリティ変更の承認は、このコミットの SHA を明示したときだけ。
+            {'AWS_CDK_APPROVE_SECURITY_CHANGES': 'true'},
+            {'AWS_CDK_APPROVE_SECURITY_CHANGES': 'true', 'AWS_CDK_APPROVED_SHA': 'b' * 40},
+            {'AWS_CDK_APPROVE_SECURITY_CHANGES': 'true', 'AWS_CDK_APPROVED_SHA': 'a' * 39},
+            {'AWS_CDK_APPROVED_SHA': 'a' * 40},
         ):
             with self.subTest(changes=changes), self.assertRaises(deploy.Stop):
                 deploy.check_context(good_env(**changes), CONFIG)
 
-    def test_environment_variables_must_name_the_contract_role(self):
+    def test_security_approval_is_bound_to_this_commit(self):
+        target, mode, approve = deploy.selection(good_env(
+            AWS_CDK_APPROVE_SECURITY_CHANGES='true', AWS_CDK_APPROVED_SHA='a' * 40), CONFIG)
+        self.assertEqual((mode, approve), ('deploy', True))
+        # 最上位 workflow の select ジョブ（資格情報なし）でも同じ規則で止まることを、実際のスクリプトで確かめる。
+        script = next(step['run'] for step in load(WORKFLOWS / CALLER)['jobs']['select']['steps']
+                      if step.get('name', '').startswith('Require'))
+        sha = 'a' * 40
+        for mode, approve, approved, ok in (
+            ('deploy', 'false', '', True), ('diff', 'false', '', True), ('deploy', 'true', sha, True),
+            ('deploy', 'true', '', False), ('deploy', 'true', 'b' * 40, False),
+            ('deploy', 'false', sha, False), ('diff', 'true', sha, False),
+        ):
+            env = {'PATH': os.environ.get('PATH', os.defpath), 'TARGET': 'development',
+                   'GITHUB_REF': 'refs/heads/dev', 'GITHUB_SHA': sha, 'MODE': mode,
+                   'APPROVE_SECURITY_CHANGES': approve, 'APPROVED_SHA': approved}
+            with self.subTest(mode=mode, approve=approve, approved=approved):
+                result = subprocess.run(['bash', '-c', script], env=env, capture_output=True)
+                self.assertEqual(result.returncode == 0, ok)
+        call = load(WORKFLOWS / CALLER)['jobs']['cdk']['with']
+        self.assertEqual(call['approved_sha'], '${{ inputs.approved_sha }}')
+
+    def test_the_deploy_target_is_pinned_to_the_dev_account_and_region(self):
         target = CONFIG['targets']['development']
+        self.assertEqual((target['account'], target['region']), (DEV_ACCOUNT, 'ap-northeast-1'))
+
+    def test_environment_variables_must_name_the_pinned_dev_account_region_and_role(self):
+        target = CONFIG['targets']['development']
+        role = target['roleName']
         for changes in (
             {'AWS_CDK_ACCOUNT_ID': ''}, {'AWS_CDK_ACCOUNT_ID': '12345'},
-            {'AWS_CDK_DEPLOY_ROLE_ARN': 'arn:aws:iam::222222222222:role/' + target['roleName']},
-            {'AWS_CDK_DEPLOY_ROLE_ARN': 'arn:aws:iam::111111111111:role/Admin'},
-            {'AWS_CDK_REGION': ''}, {'AWS_CDK_REGION': 'ap-northeast-1; echo'},
+            # 本番アカウントに同名ロールを作って DEV の Environment に設定した場合（整合していても拒否する）。
+            {'AWS_CDK_ACCOUNT_ID': PROD_ACCOUNT, 'AWS_CDK_DEPLOY_ROLE_ARN': f'arn:aws:iam::{PROD_ACCOUNT}:role/{role}'},
+            {'AWS_CDK_DEPLOY_ROLE_ARN': f'arn:aws:iam::{PROD_ACCOUNT}:role/{role}'},
+            {'AWS_CDK_DEPLOY_ROLE_ARN': f'arn:aws:iam::{DEV_ACCOUNT}:role/Admin'},
+            {'AWS_CDK_REGION': ''}, {'AWS_CDK_REGION': 'us-east-1'}, {'AWS_CDK_REGION': 'ap-northeast-1; echo'},
         ):
             with self.subTest(changes=changes), self.assertRaises(deploy.Stop):
                 deploy.check_vars(good_env(**changes), target)
@@ -181,17 +220,20 @@ class AwsCdkDeployGuardTest(unittest.TestCase):
     def test_authenticated_identity_must_be_the_contract_role_in_the_expected_account(self):
         target = CONFIG['targets']['development']
         role = target['roleName']
-        deploy.check_identity({'Account': '111111111111',
-                               'Arn': f'arn:aws:sts::111111111111:assumed-role/{role}/aws-cdk-1'},
+        deploy.check_identity({'Account': DEV_ACCOUNT,
+                               'Arn': f'arn:aws:sts::{DEV_ACCOUNT}:assumed-role/{role}/aws-cdk-1'},
                               good_env(), target)
-        for identity in (
-            {'Account': '222222222222', 'Arn': f'arn:aws:sts::222222222222:assumed-role/{role}/s'},
-            {'Account': '111111111111', 'Arn': 'arn:aws:sts::111111111111:assumed-role/Other/s'},
-            {'Account': '111111111111', 'Arn': f'arn:aws:sts::111111111111:assumed-role/{role}/'},
-            {'Account': '111111111111', 'Arn': 'arn:aws:iam::111111111111:user/admin'},
+        for identity, env in (
+            ({'Account': PROD_ACCOUNT, 'Arn': f'arn:aws:sts::{PROD_ACCOUNT}:assumed-role/{role}/s'}, good_env()),
+            # 変数を本番に揃えても、正本の DEV アカウントと照合する。
+            ({'Account': PROD_ACCOUNT, 'Arn': f'arn:aws:sts::{PROD_ACCOUNT}:assumed-role/{role}/s'},
+             good_env(AWS_CDK_ACCOUNT_ID=PROD_ACCOUNT)),
+            ({'Account': DEV_ACCOUNT, 'Arn': f'arn:aws:sts::{DEV_ACCOUNT}:assumed-role/Other/s'}, good_env()),
+            ({'Account': DEV_ACCOUNT, 'Arn': f'arn:aws:sts::{DEV_ACCOUNT}:assumed-role/{role}/'}, good_env()),
+            ({'Account': DEV_ACCOUNT, 'Arn': f'arn:aws:iam::{DEV_ACCOUNT}:user/admin'}, good_env()),
         ):
             with self.subTest(identity=identity), self.assertRaises(deploy.Stop):
-                deploy.check_identity(identity, good_env(), target)
+                deploy.check_identity(identity, env, target)
 
     def test_cdk_runs_only_the_application_stack_and_gates_security_changes(self):
         target = CONFIG['targets']['development']
@@ -211,23 +253,79 @@ class AwsCdkDeployGuardTest(unittest.TestCase):
             self.assertNotIn(target['trustStackName'], command)
             self.assertFalse({'--all', '--yes', '-v', '--verbose', '--debug', '--trace'} & set(command))
 
-    def test_only_stack_output_values_are_omitted_from_the_public_log(self):
-        stack = CONFIG['stackName']
-        lines = ['Stack AwsCdkStack\n', 'IAM Statement Changes\n', ' ✅  AwsCdkStack\n', 'Outputs:\n',
-                 f'{stack}.ApiEndpointUrl = https://example.execute-api.ap-northeast-1.amazonaws.com/default/\n',
-                 f'{stack}.BatchVpcId = vpc-0123\n', 'Stack ARN:\n', 'arn:aws:cloudformation:***\n']
+    def summary(self, lines):
         written = []
-        deploy.filter_outputs(lines, stack, written.append)
-        log = ''.join(written)
-        self.assertNotIn('execute-api', log)
-        self.assertNotIn('vpc-0123', log)
-        self.assertIn('IAM Statement Changes', log)
-        self.assertIn('(stack outputs omitted from the public log: 2)', log)
-        self.assertIn('Stack ARN:', log)
-        written = []
-        deploy.filter_outputs(['Outputs:\n', f'{stack}.X = y\n'], stack, written.append)
-        self.assertEqual(written, ['(stack outputs omitted from the public log: 1)\n'])
+        result = deploy.summarize(lines, CONFIG['stackName'], written.append)
+        return ''.join(written), result
 
+    def test_public_log_keeps_only_resource_changes_and_events(self):
+        log, result = self.summary([
+            'Stack AwsCdkStack\n',
+            'Resources\n',
+            '[~] AWS::Lambda::Function sns_notify_discord snsnotifydiscordA1B2C3 \n',
+            ' └─ [~] Environment\n',
+            '     └─ [~] .Variables:\n',
+            '         └─ [+] Added: .TOKEN\n',
+            '[+] AWS::IAM::Role NewRole NewRoleD4E5F6\n',
+            '[-] AWS::SNS::Topic OldTopic OldTopic123 destroy\n',
+            # 削除されたリソースには construct path がない（実際の cdk diff の形式）。
+            '[-] AWS::SNS::Topic RemovedTopic456 destroy\n',
+            'IAM Statement Changes\n',
+            '│ + │ arn:aws:iam::123456789012:role/x │ Allow │ sts:AssumeRole │\n',
+            'AwsCdkStack | 1/3 | 12:00:00 PM | UPDATE_IN_PROGRESS   | AWS::Lambda::Function | '
+            'sns_notify_discord/Resource (snsnotifydiscordA1B2C3) secret-reason-text\n',
+            'AwsCdkStack | 2/3 | 12:00:01 PM | UPDATE_COMPLETE      | AWS::CloudFormation::Stack | AwsCdkStack \n',
+        ])
+        self.assertEqual(log.splitlines()[:6], [
+            'CHANGE update AWS::Lambda::Function snsnotifydiscordA1B2C3',
+            'CHANGE add AWS::IAM::Role NewRoleD4E5F6',
+            'CHANGE remove AWS::SNS::Topic OldTopic123 destroy',
+            'CHANGE remove AWS::SNS::Topic RemovedTopic456 destroy',
+            'EVENT UPDATE_IN_PROGRESS AWS::Lambda::Function snsnotifydiscordA1B2C3',
+            'EVENT UPDATE_COMPLETE AWS::CloudFormation::Stack AwsCdkStack',
+        ])
+        for hidden in ('TOKEN', '123456789012', 'secret-reason-text', 'sns_notify_discord/'):
+            self.assertNotIn(hidden, log)
+        self.assertIn('SECURITY_CHANGES present', log)
+        self.assertTrue(result['security_changes'])
+
+    def test_multiline_output_values_are_never_published(self):
+        stack = CONFIG['stackName']
+        log, _ = self.summary([
+            'Outputs:\n', f'{stack}.ApiEndpointUrl = https://abc.execute-api.ap-northeast-1.amazonaws.com/default/\n',
+            f'{stack}.Multi = first line\n', 'second-line-of-value\n', 'AKIAEXAMPLEEXAMPLE12\n',
+            'Stack ARN:\n', 'arn:aws:cloudformation:ap-northeast-1:123456789012:stack/AwsCdkStack/x\n',
+        ])
+        for hidden in ('execute-api', 'second-line', 'AKIA', '123456789012', 'Outputs', 'Stack ARN'):
+            self.assertNotIn(hidden, log)
+        self.assertEqual(log, 'OMITTED_LINES 7\n')
+
+    def test_errors_are_reduced_to_fixed_failure_codes(self):
+        log, result = self.summary([
+            'AwsCdkStack | 3/3 | 12:00:02 PM | UPDATE_FAILED        | AWS::Lambda::Function | '
+            'fn/Resource (fnABC) Resource handler returned message: "token=supersecret"\n',
+            '    at stack trace line with /home/runner/path\n',
+            'AwsCdkStack | 4/4 | 12:00:03 PM | UPDATE_ROLLBACK_COMPLETE | AWS::CloudFormation::Stack | AwsCdkStack\n',
+            '❌  AwsCdkStack failed: ValidationError: Parameter value secret-ish is invalid\n',
+            'User: arn:aws:sts::123456789012:assumed-role/x is not authorized to perform: iam:PassRole\n',
+            'AwsCdkStack: This deployment will make potentially sensitive changes, but terminal (TTY) '
+            'is not attached so we are unable to get a confirmation from the user\n',
+        ])
+        for hidden in ('supersecret', '/home/runner', 'secret-ish', '123456789012', 'PassRole'):
+            self.assertNotIn(hidden, log)
+        self.assertIn('EVENT UPDATE_FAILED AWS::Lambda::Function fnABC', log)
+        self.assertEqual(result['failures'], ['stack-rolled-back', 'cloudformation-validation-error',
+                                              'access-denied', 'security-approval-required'])
+
+    def test_unknown_formats_are_omitted(self):
+        log, result = self.summary([
+            'some future CDK message with value=abc\n', '\x1b[31m[~] colored but unknown\x1b[0m\n',
+            'OtherStack | 1/1 | 12:00 | UPDATE_COMPLETE | AWS::S3::Bucket | b (bucketX) hidden\n',
+            '[~] AWS::Lambda::Function path with spaces ...\n', '{"json": "blob"}\n',
+            '[+] Output ApiEndpointUrl {"Value":"https://x"}\n',
+        ])
+        self.assertEqual(log, 'OMITTED_LINES 6\n')
+        self.assertEqual(result['failures'], [])
 
 if __name__ == '__main__':
     unittest.main()

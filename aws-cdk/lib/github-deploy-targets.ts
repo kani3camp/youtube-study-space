@@ -12,6 +12,9 @@ export const GITHUB_DEPLOY_TARGETS_PATH = path.resolve(
 export type GitHubDeployTarget = {
 	githubEnvironment: string
 	ref: string
+	// 信頼スタックの適用先と、ワークフローがデプロイする先（認証前の変数検査・認証後の STS 照合）を固定する。
+	account: string
+	region: string
 	trustStackName: string
 	roleName: string
 	parameters: Record<string, string>

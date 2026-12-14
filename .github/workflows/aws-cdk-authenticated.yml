@@ -17,6 +17,9 @@ on:
       approve_security_changes:
         required: true
         type: boolean
+      approved_sha:
+        required: true
+        type: string
       expected_sha:
         required: true
         type: string
@@ -41,6 +44,7 @@ jobs:
       AWS_CDK_TARGET: ${{ inputs.environment }}
       AWS_CDK_MODE: ${{ inputs.mode }}
       AWS_CDK_APPROVE_SECURITY_CHANGES: ${{ inputs.approve_security_changes }}
+      AWS_CDK_APPROVED_SHA: ${{ inputs.approved_sha }}
       AWS_CDK_EXPECTED_SHA: ${{ inputs.expected_sha }}
     steps:
       - name: Checkout reviewed source
@@ -66,9 +70,14 @@ jobs:
       AWS_CDK_TARGET: ${{ inputs.environment }}
       AWS_CDK_MODE: ${{ inputs.mode }}
       AWS_CDK_APPROVE_SECURITY_CHANGES: ${{ inputs.approve_security_changes }}
+      AWS_CDK_APPROVED_SHA: ${{ inputs.approved_sha }}
       AWS_CDK_EXPECTED_SHA: ${{ inputs.expected_sha }}
-      # Environment variables, not secrets: identifiers checked before and after
-      # authentication. They are never written to the job summary.
+      # Environment variables, not secrets: they must equal the DEV account,
+      # region and role fixed in aws-cdk/deploy/github-deploy-targets.json
+      # (checked before and after authentication). The account ID is masked
+      # only after configure-aws-credentials registers it; earlier steps print
+      # these values in their env listing. It is a published identifier, not a
+      # credential (see aws-cdk/README.md).
       AWS_CDK_ACCOUNT_ID: ${{ vars.AWS_CDK_ACCOUNT_ID }}
       AWS_CDK_DEPLOY_ROLE_ARN: ${{ vars.AWS_CDK_DEPLOY_ROLE_ARN }}
       AWS_CDK_REGION: ${{ vars.AWS_CDK_REGION }}

@@ -4,13 +4,15 @@
 正本は aws-cdk/deploy/github-deploy-targets.json。AWS の信頼ポリシー（aws-cdk/lib/github-oidc-deploy-stack.ts）
 も同じファイルから作るため、ここで許可する Environment・ref・workflow は信頼ポリシーの sub と一致する。
 
-- context: 資格情報を得る前に、対象・モード・起動元（owner の初回 workflow_dispatch・ref・workflow・SHA）を検査する。
-  `--require-vars` では Environment の変数（アカウント ID・ロール ARN・リージョン）の形と対象ロール名も検査する。
-- identity: OIDC で得た資格情報が、期待するアカウントの対象ロールであることを確かめる。
-- run: `cdk diff` / `cdk deploy` を AwsCdkStack だけに限定して実行する。差分・進捗はそのまま公開ログへ出し、
-  デプロイ後のスタック出力の値だけを省く。
+- context: 資格情報を得る前に、対象・モード・起動元（owner の初回 workflow_dispatch・ref・workflow・SHA）と、
+  セキュリティ変更の承認が確認済みの SHA に結び付いていることを検査する。`--require-vars` では Environment の変数
+  （アカウント ID・ロール ARN・リージョン）が正本で固定した DEV のアカウント・リージョン・ロールと一致することも検査する。
+- identity: OIDC で得た資格情報が、正本のアカウントの対象ロールであることを確かめる。
+- run: `cdk diff` / `cdk deploy` を AwsCdkStack だけに限定して実行する。
 
-検査の結果として公開ログに出すのは固定の理由コードだけで、入力値や API 応答は出さない。
+公開ログは許可リスト方式にする。CDK の出力（デプロイ済みテンプレートとの差分本文・失敗理由・スタック出力・
+エラー本文を含む）は公開せず、固定の結果コードと、リソースの論理 ID・型・変更の種類・CloudFormation の状態だけを出す。
+詳細は AWS 側（CloudFormation のイベントと変更セット）で確認する。
 """
 from __future__ import annotations
 
@@ -48,6 +50,13 @@ def selection(env: dict, config: dict) -> tuple[dict, str, bool]:
     approve = env.get('AWS_CDK_APPROVE_SECURITY_CHANGES', '')
     need(approve in ('true', 'false'), 'invalid-approval-flag')
     need(mode == 'deploy' or approve == 'false', 'approval-flag-requires-deploy')
+    # セキュリティ変更の承認は、diff で確認したコミットにだけ有効にする（別のコミットへ流用させない）。
+    approved_sha = env.get('AWS_CDK_APPROVED_SHA', '')
+    if approve == 'true':
+        need(re.fullmatch(r'[0-9a-f]{40}', approved_sha) is not None
+             and approved_sha == env.get('GITHUB_SHA'), 'approved-sha-mismatch')
+    else:
+        need(approved_sha == '', 'approved-sha-without-approval')
     return config['targets'][name], mode, approve == 'true'
 
 
@@ -72,15 +81,18 @@ def check_context(env: dict, config: dict) -> dict:
 
 
 def check_vars(env: dict, target: dict) -> None:
-    """Environment の変数は秘密ではないが、取り違え（別アカウント・別ロール）を認証前に拒否する。"""
-    account = env.get('AWS_CDK_ACCOUNT_ID', '')
-    need(re.fullmatch(r'[0-9]{12}', account) is not None, 'account-var')
+    """Environment の変数は秘密ではないが、正本で固定した DEV のアカウント・リージョン・ロール以外を認証前に拒否する。
+
+    別アカウント（PROD など）に同名のロールを作り、その値を DEV の Environment に設定しても先へ進ませない。
+    """
+    account = target['account']
+    need(env.get('AWS_CDK_ACCOUNT_ID') == account, 'account-var')
+    need(env.get('AWS_CDK_REGION') == target['region'], 'region-var')
     need(env.get('AWS_CDK_DEPLOY_ROLE_ARN') == f"arn:aws:iam::{account}:role/{target['roleName']}", 'role-var')
-    need(re.fullmatch(r'[a-z]{2}(-[a-z]+)+-[0-9]', env.get('AWS_CDK_REGION', '')) is not None, 'region-var')
 
 
 def check_identity(identity: dict, env: dict, target: dict) -> None:
-    account = env.get('AWS_CDK_ACCOUNT_ID', '')
+    account = target['account']
     need(identity.get('Account') == account, 'identity-account')
     arn = identity.get('Arn', '')
     prefix = f"arn:aws:sts::{account}:assumed-role/{target['roleName']}/"
@@ -102,39 +114,81 @@ def cdk_command(config: dict, target: dict, mode: str, approve: bool) -> list[st
     return command
 
 
-def filter_outputs(lines, stack: str, write) -> None:
-    """デプロイ後の `Outputs:` ブロック（エンドポイント URL・ARN など）の値だけを公開ログから省く。
+ANSI = re.compile(r'\x1b\[[0-9;]*[A-Za-z]')
+LOGICAL_ID = r'[A-Za-z][A-Za-z0-9]{0,254}'
+RESOURCE_TYPE = r'(?:AWS|Custom)::[A-Za-z0-9]+(?:::[A-Za-z0-9]+)*'
+DIFF_OPERATIONS = {'+': 'add', '~': 'update', '-': 'remove', '←': 'import'}
+# cdk diff のリソース行: `[~] AWS::Lambda::Function <construct path> <LogicalId> [影響]`
+DIFF_RESOURCE = re.compile(
+    r'^\[(?P<op>[+~←-])\] (?P<type>' + RESOURCE_TYPE + r') (?:\S+ )?'
+    r'(?P<id>(?!(?:replace|destroy|orphan|import)(?: |$))' + LOGICAL_ID + r')'
+    r'(?: (?P<impact>may be replaced|replace|destroy|orphan|import))?'
+    r'(?: \(OR move (?:from|to) \S+ via refactoring\))? *$')
+# --progress events の行: `Stack | 3/45 | 12:00:00 | STATUS | Type | path (LogicalId) 理由…`
+EVENT = re.compile(
+    r'^(?P<stack>\S+) \| (?:\d+/\d+ \| )?[^|]* \| (?P<status>[A-Z_]+)(?: \(skipped\))? *\| '
+    r'(?P<type>' + RESOURCE_TYPE + r') *\| (?P<name>\S+)(?: \((?P<id>' + LOGICAL_ID + r')\))?')
+# 失敗の分類。出力の本文は公開せず、該当した固定コードだけを出す。
+FAILURE_CODES = (
+    ('terminal (TTY) is not attached', 'security-approval-required'),
+    ('AccessDenied', 'access-denied'),
+    ('is not authorized to perform', 'access-denied'),
+    ('ValidationError', 'cloudformation-validation-error'),
+    ('Failed to build asset', 'asset-build-failed'),
+    ('Failed to publish asset', 'asset-publish-failed'),
+    ('ROLLBACK', 'stack-rolled-back'),
+)
 
-    出力は秘密ではないが、公開ログに残す必要もない。差分・進捗・エラーはそのまま出す。
-    CI モードの CDK は進捗も stdout に書くため、ストリームの分離ではなく行単位で省く。
-    """
-    omitting = False
-    omitted = 0
-    for line in lines:
-        if omitting and line.startswith(stack + '.'):
-            omitted += 1
+
+def summarize(lines, stack: str, write) -> dict:
+    """CDK の出力を許可リストで要約する。許可した形式以外の行（未知の形式・複数行の値・エラー本文）は出さない。"""
+    summary = {'omitted': 0, 'security_changes': False, 'no_changes': False, 'failures': []}
+    for raw in lines:
+        line = ANSI.sub('', raw).rstrip('\r\n')
+        text = line.strip()
+        for needle, code in FAILURE_CODES:
+            if needle in line and code not in summary['failures']:
+                summary['failures'].append(code)
+        match = DIFF_RESOURCE.match(text)
+        if match:
+            impact = ' ' + match['impact'] if match['impact'] else ''
+            write(f"CHANGE {DIFF_OPERATIONS[match['op']]} {match['type']} {match['id']}{impact}\n")
             continue
-        if omitting:
-            write(f'(stack outputs omitted from the public log: {omitted})\n')
-            omitting = False
-        if line.rstrip('\r\n') == 'Outputs:':
-            omitting, omitted = True, 0
-            continue
-        write(line)
-    if omitting:
-        write(f'(stack outputs omitted from the public log: {omitted})\n')
+        match = EVENT.match(text)
+        if match and match['stack'] == stack:
+            logical_id = match['id'] or match['name']
+            if re.fullmatch(LOGICAL_ID, logical_id):
+                write(f"EVENT {match['status']} {match['type']} {logical_id}\n")
+                continue
+        summary['omitted'] += 1
+        if text in ('IAM Statement Changes', 'IAM Policy Changes', 'Security Group Changes'):
+            summary['security_changes'] = True
+        if text.endswith(stack + ' (no changes)') or text == 'There were no differences':
+            summary['no_changes'] = True
+    if summary['security_changes']:
+        write('SECURITY_CHANGES present (IAM / security group); review them in the CloudFormation change set\n')
+    if summary['no_changes']:
+        write('NO_CHANGES\n')
+    write(f"OMITTED_LINES {summary['omitted']}\n")
+    return summary
 
 
 def run(config: dict, target: dict, mode: str, approve: bool) -> int:
     command = cdk_command(config, target, mode, approve)
     env = dict(os.environ, CDK_DISABLE_CLI_TELEMETRY='true', CDK_DISABLE_VERSION_CHECK='true',
                FORCE_COLOR='0', NO_COLOR='1')
+
+    def write(text):
+        sys.stdout.write(text)
+        sys.stdout.flush()
+
     with subprocess.Popen(command, cwd=CDK_DIR, env=env, stdout=subprocess.PIPE,
-                          stderr=subprocess.STDOUT, text=True, bufsize=1) as process:
-        def write(text):
-            sys.stdout.write(text)
-            sys.stdout.flush()
-        filter_outputs(process.stdout, config['stackName'], write)
+                          stderr=subprocess.STDOUT, text=True, errors='replace',
+                          bufsize=1) as process:
+        summary = summarize(process.stdout, config['stackName'], write)
+    if process.returncode != 0:
+        for code in summary['failures'] or ['unclassified']:
+            write(f'FAILURE {code}\n')
     return process.returncode
 
 

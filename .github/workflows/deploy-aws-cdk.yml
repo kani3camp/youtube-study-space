@@ -28,6 +28,11 @@ on:
         required: true
         default: false
         type: boolean
+      approved_sha:
+        description: Required with approve_security_changes. The 40-character commit whose diff you reviewed; must equal this run's commit
+        required: false
+        default: ""
+        type: string
 
 permissions:
   contents: read
@@ -43,16 +48,19 @@ jobs:
       TARGET: ${{ inputs.environment }}
       MODE: ${{ inputs.mode }}
       APPROVE_SECURITY_CHANGES: ${{ inputs.approve_security_changes }}
+      APPROVED_SHA: ${{ inputs.approved_sha }}
     steps:
       - name: Record dispatch inputs
         env:
-          DISPATCH_INPUTS: environment mode approve_security_changes
+          DISPATCH_INPUTS: environment mode approve_security_changes approved_sha
           DISPATCH_VALUE_ENVIRONMENT: ${{ inputs.environment }}
           DISPATCH_DEFAULT_ENVIRONMENT: development
           DISPATCH_VALUE_MODE: ${{ inputs.mode }}
           DISPATCH_DEFAULT_MODE: diff
           DISPATCH_VALUE_APPROVE_SECURITY_CHANGES: ${{ inputs.approve_security_changes }}
           DISPATCH_DEFAULT_APPROVE_SECURITY_CHANGES: false
+          DISPATCH_VALUE_APPROVED_SHA: ${{ inputs.approved_sha }}
+          DISPATCH_DEFAULT_APPROVED_SHA: ""
         # Records only the inputs listed in DISPATCH_INPUTS, before any credential.
         # Values arrive through env only and are escaped for a Markdown table.
         # continue-on-error: recording never changes whether the run proceeds.
@@ -113,6 +121,16 @@ jobs:
               exit 1
               ;;
           esac
+          # The approval covers only the commit whose diff was reviewed.
+          if [[ "${APPROVE_SECURITY_CHANGES}" == "true" ]]; then
+            [[ "${APPROVED_SHA}" =~ ^[0-9a-f]{40}$ && "${APPROVED_SHA}" == "${GITHUB_SHA}" ]] || {
+              echo "::error::approved_sha must equal the commit of this run."
+              exit 1
+            }
+          elif [[ -n "${APPROVED_SHA}" ]]; then
+            echo "::error::approved_sha is used only with approve_security_changes."
+            exit 1
+          fi
 
   validate:
     name: Credentialless CDK Validation
@@ -133,4 +151,5 @@ jobs:
       environment: ${{ inputs.environment }}
       mode: ${{ inputs.mode }}
       approve_security_changes: ${{ inputs.approve_security_changes }}
+      approved_sha: ${{ inputs.approved_sha }}
       expected_sha: ${{ github.sha }}

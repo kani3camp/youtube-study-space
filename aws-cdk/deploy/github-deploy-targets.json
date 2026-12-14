@@ -21,6 +21,8 @@
     "development": {
       "githubEnvironment": "aws-cdk-dev-deploy",
       "ref": "refs/heads/dev",
+      "account": "657533259235",
+      "region": "ap-northeast-1",
       "trustStackName": "AwsCdkGitHubDeployDev",
       "roleName": "youtube-study-space-aws-cdk-deploy-dev",
       "parameters": {

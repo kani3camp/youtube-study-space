@@ -4,6 +4,7 @@ import * as path from 'node:path'
 import * as cdk from 'aws-cdk-lib'
 import { Template } from 'aws-cdk-lib/assertions'
 
+import { configureApp } from '../lib/app'
 import { AwsCdkStack } from '../lib/aws-cdk-stack'
 import {
 	githubSubject,
@@ -17,6 +18,8 @@ import {
 const config = loadGitHubDeployTargets()
 const dev = config.targets.development
 const ISSUER = 'token.actions.githubusercontent.com'
+const DEV_ACCOUNT = '657533259235'
+const DEV_REGION = 'ap-northeast-1'
 
 // CloudFormation の Fn::Join / Ref を、比較しやすい `${AWS::AccountId}` 形式の文字列へ戻す。
 const render = (value: unknown): string => {
@@ -98,7 +101,7 @@ describe('GitHubOidcDeployStack', () => {
 		const [, created, existing] = trust.Principal.Federated['Fn::If']
 		expect(created).toEqual({ 'Fn::GetAtt': ['GitHubOidcProvider', 'Arn'] })
 		expect(render(existing)).toBe(
-			'arn:${AWS::Partition}:iam::${AWS::AccountId}:oidc-provider/' + ISSUER,
+			`arn:\${AWS::Partition}:iam::${DEV_ACCOUNT}:oidc-provider/${ISSUER}`,
 		)
 	})
 
@@ -113,9 +116,7 @@ describe('GitHubOidcDeployStack', () => {
 		expect(grant.Resource.map(render)).toEqual(
 			['deploy', 'file-publishing', 'image-publishing', 'lookup'].map(
 				(kind) =>
-					'arn:${AWS::Partition}:iam::${AWS::AccountId}:role/cdk-hnb659fds-' +
-					kind +
-					'-role-${AWS::AccountId}-${AWS::Region}',
+					`arn:\${AWS::Partition}:iam::${DEV_ACCOUNT}:role/cdk-hnb659fds-${kind}-role-${DEV_ACCOUNT}-${DEV_REGION}`,
 			),
 		)
 	})
@@ -138,19 +139,27 @@ describe('GitHubOidcDeployStack', () => {
 				}
 			}
 		}
+		// AwsCdkStack は環境非依存で合成し、デプロイ時の資格情報（DEV に固定）のアカウント・リージョンを使う。
+		const resolved = [...needed].map((arn) =>
+			arn
+				.split('${AWS::AccountId}').join(DEV_ACCOUNT)
+				.split('${AWS::Region}').join(DEV_REGION),
+		)
 		const granted = new Set<string>(
 			role.Policies[0].PolicyDocument.Statement[0].Resource.map(render),
 		)
-		expect([...needed].filter((arn) => !granted.has(arn))).toEqual([])
+		expect(resolved.filter((arn) => !granted.has(arn))).toEqual([])
 		expect(needed.size).toBe(4)
 	})
 
 	test('the deploy target contract stays dev-only and branch-pinned', () => {
 		expect(Object.keys(config.targets)).toEqual(['development'])
-		// bin/aws-cdk.ts が作るアプリケーションスタックと同じ名前だけをデプロイする。
+		// lib/app.ts が作るアプリケーションスタックと同じ名前だけをデプロイする。
 		expect(config.stackName).toBe('AwsCdkStack')
 		expect(dev.githubEnvironment).toBe('aws-cdk-dev-deploy')
 		expect(dev.ref).toBe('refs/heads/dev')
+		// DEV の AWS アカウント・リージョン（README の環境表と同じ）に固定する。
+		expect([dev.account, dev.region]).toEqual([DEV_ACCOUNT, DEV_REGION])
 		// DEV の Lambda が本番 GCP を向かないよう、パラメータは DEV project の値だけ。
 		expect(dev.parameters).toEqual({
 			GoogleCloudProject: 'test-youtube-study-space',
@@ -163,6 +172,42 @@ describe('GitHubOidcDeployStack', () => {
 			expect(
 				fs.existsSync(path.resolve(__dirname, '../../.github/workflows', workflow)),
 			).toBe(true)
+		}
+	})
+})
+
+describe('CDK app stack selection', () => {
+	const stacksOf = (context?: Record<string, unknown>) => {
+		const app = new cdk.App({ context })
+		configureApp(app)
+		return app.synth().stacks.map((stack) => [stack.stackName, stack.environment.name])
+	}
+
+	test('ordinary synth, diff and deploy see only AwsCdkStack', () => {
+		expect(stacksOf()).toEqual([['AwsCdkStack', 'aws://unknown-account/unknown-region']])
+		expect(stacksOf({ githubOidcTrust: 'false' })).toEqual([
+			['AwsCdkStack', 'aws://unknown-account/unknown-region'],
+		])
+	})
+
+	test('the trust stack is synthesized only on request and only for the DEV account and region', () => {
+		// CDK は env と異なるアカウント・リージョンの資格情報ではデプロイしない。
+		expect(stacksOf({ githubOidcTrust: 'true' })).toEqual([
+			['AwsCdkGitHubDeployDev', `aws://${DEV_ACCOUNT}/${DEV_REGION}`],
+		])
+	})
+
+	test('rejects a malformed target account or region', () => {
+		for (const changes of [{ account: '12345' }, { region: 'tokyo' }, { account: '' }]) {
+			const app = new cdk.App()
+			expect(
+				() =>
+					new GitHubOidcDeployStack(app, 'Trust', {
+						config,
+						target: { ...dev, ...changes },
+						bootstrapQualifier: 'hnb659fds',
+					}),
+			).toThrow('Unsupported deploy target account or region')
 		}
 	})
 })
