@@ -409,6 +409,13 @@ func (app *WorkspaceApp) UpdateUserRP(ctx context.Context, userID string, jstNow
 	})
 }
 
+// collectionHistoryRetentionCutoff は日次バッチが Firestore の履歴（生ライブチャット・ユーザー行動ログ・注文履歴）を
+// 削除する境界を返す。now から retentionDays 日前の日付の 0 時（now と同じロケーション）より前の行が削除対象になる。
+func collectionHistoryRetentionCutoff(now time.Time, retentionDays int) time.Time {
+	from := now.Add(-time.Duration(retentionDays*24) * time.Hour)
+	return time.Date(from.Year(), from.Month(), from.Day(), 0, 0, 0, 0, from.Location())
+}
+
 func (app *WorkspaceApp) BackupCollectionHistoryFromGcsToBigquery(ctx context.Context, clientOption option.ClientOption) error {
 	slog.Info(utils.NameOf(app.BackupCollectionHistoryFromGcsToBigquery))
 	// 時間がかかる処理なのでトランザクションはなし
@@ -449,11 +456,7 @@ func (app *WorkspaceApp) BackupCollectionHistoryFromGcsToBigquery(ctx context.Co
 		slog.Info("successfully transfer yesterday's user activities and order history to bigquery.")
 
 		// 一定期間前のライブチャットおよびユーザー行動ログを削除
-		// 何日以降分を保持するか求める
-		retentionFromDate := now.Add(-time.Duration(app.Configs.Constants.CollectionHistoryRetentionDays*24) * time.
-			Hour)
-		retentionFromDate = time.Date(retentionFromDate.Year(), retentionFromDate.Month(), retentionFromDate.Day(),
-			0, 0, 0, 0, retentionFromDate.Location())
+		retentionFromDate := collectionHistoryRetentionCutoff(now, app.Configs.Constants.CollectionHistoryRetentionDays)
 
 		// ライブチャット・ユーザー行動ログ削除
 		numRowsLiveChat, numRowsUserActivity, numRowsOrderHistory, err := app.DeleteCollectionHistoryBeforeDate(ctx, retentionFromDate)
