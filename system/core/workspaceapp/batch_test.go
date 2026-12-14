@@ -2,6 +2,8 @@ package workspaceapp
 
 import (
 	"context"
+	"errors"
+	"slices"
 	"testing"
 	"time"
 
@@ -100,12 +102,21 @@ func TestUpdateUserRPBatchReturnsOnlyUnprocessedUserIDs(t *testing.T) {
 		// 開始時刻に続き、各ユーザーの時間チェックで返す開始からの経過時間
 		elapsedAtChecks []time.Duration
 		wantProcessed   []string
-		wantRemaining   []string
+		// wantProcessed のうち UpdateUserRP がエラーになるユーザー
+		failingUserIDs []string
+		wantRemaining  []string
 	}{
 		{
 			name:            "time limit exceeded midway",
 			elapsedAtChecks: []time.Duration{0, 5 * time.Second, 11 * time.Second},
 			wantProcessed:   []string{"user-1", "user-2"},
+			wantRemaining:   []string{"user-3", "user-4"},
+		},
+		{
+			name:            "failed user is not returned after time limit exceeded",
+			elapsedAtChecks: []time.Duration{0, 5 * time.Second, 11 * time.Second},
+			wantProcessed:   []string{"user-1", "user-2"},
+			failingUserIDs:  []string{"user-2"},
 			wantRemaining:   []string{"user-3", "user-4"},
 		},
 		{
@@ -126,6 +137,11 @@ func TestUpdateUserRPBatchReturnsOnlyUnprocessedUserIDs(t *testing.T) {
 				},
 			).Times(len(tc.wantProcessed))
 			for _, userID := range tc.wantProcessed {
+				if slices.Contains(tc.failingUserIDs, userID) {
+					mockDB.EXPECT().ReadUser(gomock.Any(), gomock.Any(), userID).
+						Return(repository.UserDoc{}, errors.New("read user failed"))
+					continue
+				}
 				// 当日処理済みとして返し、書き込みなしで UpdateUserRP を成功させる。
 				mockDB.EXPECT().ReadUser(gomock.Any(), gomock.Any(), userID).
 					Return(repository.UserDoc{LastRPProcessed: start}, nil)
@@ -137,7 +153,8 @@ func TestUpdateUserRPBatchReturnsOnlyUnprocessedUserIDs(t *testing.T) {
 			}
 			calls := 0
 			app := WorkspaceApp{
-				Repository: mockDB,
+				Repository:    mockDB,
+				alertOwnerBot: moderatorbot.DummyMessageBot{},
 				nowFunc: func() time.Time {
 					if calls >= len(times) {
 						t.Fatalf("currentTime called %d times, want at most %d", calls+1, len(times))
