@@ -7,6 +7,7 @@ import {
 	DiffMethod,
 	type IoRequest,
 	PermissionChangeType,
+	StackParameters,
 	ToolkitError,
 	Toolkit,
 } from '@aws-cdk/toolkit-lib'
@@ -22,6 +23,7 @@ import {
 	compareProductionTemplates,
 	containsFnTransform,
 	deployChangeSetName,
+	diffParameters,
 	execute,
 	inspectProductionTemplateDiff,
 	isAllowedBootstrapImageUri,
@@ -1090,6 +1092,123 @@ describe('production two-phase deploy and change-set inspection gate', () => {
 		expect(containsFnTransform(withResourceMacro)).toBe(true)
 		expect(() => assertProductionTemplateStructure(withResourceMacro)).toThrow(ToolkitError)
 		expect(compareProductionTemplates(deployed, withResourceMacro, prodTarget).valid).toBe(false)
+	})
+
+	test('rejects any out-of-allowlist template changes (DeletionPolicy, UpdateReplacePolicy, DependsOn, Rules, Description, resource keys)', () => {
+		const app = new cdk.App()
+		new AwsCdkStack(app, 'AwsCdkStack')
+		const synthesized = structuredClone(app.synth().getStackByName('AwsCdkStack').template) as Record<string, any>
+		const deployed = structuredClone(synthesized)
+		deployed.Resources[PRODUCTION_BATCH_TASK_DEFINITION.logicalId].Properties.ContainerDefinitions[0].Image =
+			subImageUri(OLD_TAG)
+		// 既知の SFN 完了メッセージ日本語→? 化は許容される。
+		deployed.Resources.dailybatchsfn40EFB89E.Properties.DefinitionString['Fn::Join'][1] =
+			deployed.Resources.dailybatchsfn40EFB89E.Properties.DefinitionString['Fn::Join'][1].map((part: unknown) =>
+				typeof part === 'string' ? part.replace(/[^\x00-\x7F]/g, '?') : part,
+			)
+		expect(compareProductionTemplates(deployed, synthesized, prodTarget).valid).toBe(true)
+
+		// 許可リスト外リソース（AlarmsTopic）の DeletionPolicy / UpdateReplacePolicy / DependsOn 変更を拒否する。
+		const otherLogicalId = Object.keys(synthesized.Resources).find((id) => id.startsWith('AlarmsTopic'))!
+		expect(otherLogicalId).toBeDefined()
+
+		const withDeletionPolicy = structuredClone(synthesized)
+		withDeletionPolicy.Resources[otherLogicalId].DeletionPolicy = 'Delete'
+		expect(compareProductionTemplates(deployed, withDeletionPolicy, prodTarget).valid).toBe(false)
+
+		const withUpdateReplacePolicy = structuredClone(synthesized)
+		withUpdateReplacePolicy.Resources[otherLogicalId].UpdateReplacePolicy = 'Snapshot'
+		expect(compareProductionTemplates(deployed, withUpdateReplacePolicy, prodTarget).valid).toBe(false)
+
+		const withDependsOn = structuredClone(synthesized)
+		withDependsOn.Resources[otherLogicalId].DependsOn = [PRODUCTION_BATCH_TASK_DEFINITION.logicalId]
+		expect(compareProductionTemplates(deployed, withDependsOn, prodTarget).valid).toBe(false)
+
+		// 最上位 Rules / Description の変更・追加を拒否する。
+		const withRulesChange = structuredClone(synthesized)
+		withRulesChange.Rules = { ...(withRulesChange.Rules ?? {}), ExtraRule: { Assertions: [] } }
+		expect(compareProductionTemplates(deployed, withRulesChange, prodTarget).valid).toBe(false)
+
+		const withDescription = structuredClone(synthesized)
+		withDescription.Description = 'modified description'
+		expect(compareProductionTemplates(deployed, withDescription, prodTarget).valid).toBe(false)
+
+		// Resources のキー集合不一致（追加・削除）を拒否する。
+		const withExtraResource = structuredClone(synthesized)
+		withExtraResource.Resources.ExtraHiddenResource = { Type: 'AWS::SNS::Topic', Properties: {} }
+		expect(compareProductionTemplates(deployed, withExtraResource, prodTarget).valid).toBe(false)
+
+		// dailybatchsfn40EFB89E でも DeletionPolicy や ASCII 文字列の変更は拒否する。
+		const withSfnDeletionPolicy = structuredClone(synthesized)
+		withSfnDeletionPolicy.Resources.dailybatchsfn40EFB89E.DeletionPolicy = 'Retain'
+		expect(compareProductionTemplates(deployed, withSfnDeletionPolicy, prodTarget).valid).toBe(false)
+
+		const withSfnAsciiEdit = structuredClone(synthesized)
+		withSfnAsciiEdit.Resources.dailybatchsfn40EFB89E.Properties.DefinitionString['Fn::Join'][1] =
+			withSfnAsciiEdit.Resources.dailybatchsfn40EFB89E.Properties.DefinitionString['Fn::Join'][1].map(
+				(part: unknown) => (typeof part === 'string' ? part.replace('notify-on-failure-sns', 'tampered-state') : part),
+			)
+		expect(compareProductionTemplates(deployed, withSfnAsciiEdit, prodTarget).valid).toBe(false)
+	})
+
+	test('diff and deploy resolve identical effective parameter values when deployed stack has non-empty AlarmEmail', () => {
+		const toolkitDir = path.dirname(require.resolve('@aws-cdk/toolkit-lib/package.json'))
+		// eslint-disable-next-line @typescript-eslint/no-require-imports
+		const { TemplateParameters } = require(path.join(toolkitDir, 'lib/api/deployments/cfn-api.js')) as {
+			TemplateParameters: {
+				fromTemplate(template: Record<string, unknown>): {
+					supplyAll(updates: Record<string, string | undefined>): {
+						values: Record<string, string>
+						apiParameters: Array<{ ParameterKey: string; ParameterValue?: string; UsePreviousValue?: boolean }>
+					}
+					updateExisting(
+						updates: Record<string, string | undefined>,
+						previousValues: Record<string, string>,
+					): {
+						values: Record<string, string>
+						apiParameters: Array<{ ParameterKey: string; ParameterValue?: string; UsePreviousValue?: boolean }>
+					}
+				}
+			}
+		}
+
+		const app = new cdk.App()
+		new AwsCdkStack(app, 'AwsCdkStack')
+		const template = app.synth().getStackByName('AwsCdkStack').template as Record<string, unknown>
+		const templateParams = TemplateParameters.fromTemplate(template)
+		const deployedParameters: Record<string, string> = {
+			...prodTarget.parameters,
+			AlarmEmail: 'ops-alerts@example.com',
+		}
+
+		// deploy 側（StackParameters.withExisting + updateExisting）が使う実効パラメータ値
+		const deployInput = StackParameters.withExisting(prodTarget.parameters)
+		expect(deployInput.keepExistingParameters).toBe(true)
+		const deployEffective = templateParams.updateExisting(
+			Object.fromEntries(deployInput.parameters),
+			deployedParameters,
+		)
+		expect(deployEffective.values.AlarmEmail).toBe('ops-alerts@example.com')
+		expect(deployEffective.apiParameters).toContainEqual({
+			ParameterKey: 'AlarmEmail',
+			UsePreviousValue: true,
+		})
+
+		// diff 側（deployedParameters を引き継いだ changeSetDiffMethod）が使う実効パラメータ値
+		const diffMethod = changeSetDiffMethod(prodTarget, deployedParameters)
+		expect(diffParameters(prodTarget, deployedParameters).AlarmEmail).toBe('ops-alerts@example.com')
+		const diffEffective = templateParams.supplyAll(
+			(diffMethod.options as { parameters?: Record<string, string | undefined> }).parameters ?? {},
+		)
+		expect(diffEffective.values).toEqual(deployEffective.values)
+		expect(diffEffective.apiParameters).toContainEqual({
+			ParameterKey: 'AlarmEmail',
+			ParameterValue: 'ops-alerts@example.com',
+		})
+
+		// 比較対象: deployedParameters を渡さない場合は toolkit-lib の supplyAll が Default の '' を使ってしまい不一致になる。
+		const withoutExisting = templateParams.supplyAll(prodTarget.parameters)
+		expect(withoutExisting.values.AlarmEmail).toBe('')
 	})
 
 	test('real DiffFormatter with IncludePropertyValues (BeforeValue-only and Before/AfterContext) passes unchanged SFN policies and rejects modified PolicyDocument', async () => {

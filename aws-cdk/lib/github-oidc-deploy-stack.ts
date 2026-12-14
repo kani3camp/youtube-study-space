@@ -5,6 +5,7 @@ import { Construct } from 'constructs'
 import {
 	githubSubject,
 	isProductionTarget,
+	PRODUCTION_DIFF_TEMPLATE_BUCKET_PREFIX,
 	productionRoles,
 	type GitHubDeployTarget,
 	type GitHubDeployTargets,
@@ -151,15 +152,27 @@ export class GitHubOidcDeployStack extends cdk.Stack {
 			const stack = resource + `stack/${config.stackName}/*`
 			const execution = roles.execution
 			const bootstrapVersionParam = `arn:aws:ssm:${target.region}:${target.account}:parameter/cdk-bootstrap/${bootstrapQualifier}/version`
-			const templateAssetObjects = `arn:aws:s3:::cdk-${bootstrapQualifier}-assets-${target.account}-${target.region}/*.json`
+			const assetsBucketName = `cdk-${bootstrapQualifier}-assets-${target.account}-${target.region}`
+			const assetsBucketArn = `arn:aws:s3:::${assetsBucketName}`
+			const diffPrefix = PRODUCTION_DIFF_TEMPLATE_BUCKET_PREFIX
+			const templateAssetObjects = `${assetsBucketArn}/*.json`
+			const diffTemplateAssetObjects = `${assetsBucketArn}/${diffPrefix}*.json`
+			const diffPrefixAnyObject = `${assetsBucketArn}/${diffPrefix}*`
+			const s3ViaServiceCondition = {
+				StringEquals: { 'kms:ViaService': `s3.${target.region}.amazonaws.com` },
+			}
+			const accountKmsKeys = `arn:${cdk.Aws.PARTITION}:kms:${target.region}:${target.account}:key/*`
+			const templateUrlPatterns = (objectGlob: string) => [
+				`https://s3.${target.region}.amazonaws.com/${assetsBucketName}/${objectGlob}`,
+				`https://${assetsBucketName}.s3.${target.region}.amazonaws.com/${objectGlob}`,
+			]
 			// ExecuteChangeSet は RoleArn 条件をサポートしない。作成時の明示と専用名（gha-*）、
 			// さらに diff 専用ロールからの ExecuteChangeSet 排除で分離する。
+			const changeSetNamePatterns = (patterns: string[]) =>
+				patterns.flatMap((name) => [name, resource + 'changeSet/' + name + '/*'])
 			const nameCondition = (patterns: string[]) => ({
 				StringLike: {
-					'cloudformation:ChangeSetName': patterns.flatMap((name) => [
-						name,
-						resource + 'changeSet/' + name + '/*',
-					]),
+					'cloudformation:ChangeSetName': changeSetNamePatterns(patterns),
 				},
 			})
 
@@ -193,7 +206,32 @@ export class GitHubOidcDeployStack extends cdk.Stack {
 									Effect: 'Allow',
 									Resource: stack,
 									Action: 'cloudformation:CreateChangeSet',
-									Condition: { ...nameCondition(['gha-*']), ArnEquals: { 'cloudformation:RoleArn': execution } },
+									Condition: {
+										StringLike: {
+											'cloudformation:ChangeSetName': changeSetNamePatterns(['gha-*']),
+											'cloudformation:TemplateUrl': templateUrlPatterns('*.json'),
+										},
+										ArnEquals: { 'cloudformation:RoleArn': execution },
+										Null: { 'cloudformation:ImportResourceTypes': 'true' },
+									},
+								},
+								{
+									// IMPORT 型変更セット（ResourcesToImport 指定）は明示的に拒否する。
+									Effect: 'Deny',
+									Resource: stack,
+									Action: 'cloudformation:CreateChangeSet',
+									Condition: { Null: { 'cloudformation:ImportResourceTypes': 'false' } },
+								},
+								{
+									// diff 専用プレフィックスに置かれたテンプレートは deploy から参照・作成させない。
+									Effect: 'Deny',
+									Resource: stack,
+									Action: 'cloudformation:CreateChangeSet',
+									Condition: {
+										StringLike: {
+											'cloudformation:TemplateUrl': templateUrlPatterns(`${diffPrefix}*`),
+										},
+									},
 								},
 								{
 									Effect: 'Allow',
@@ -223,17 +261,29 @@ export class GitHubOidcDeployStack extends cdk.Stack {
 									Action: 's3:GetObject',
 									Resource: templateAssetObjects,
 								},
+								{
+									Effect: 'Deny',
+									Action: 's3:GetObject',
+									Resource: diffPrefixAnyObject,
+								},
+								{
+									Effect: 'Allow',
+									Action: ['kms:Decrypt', 'kms:DescribeKey'],
+									Resource: accountKmsKeys,
+									Condition: s3ViaServiceCondition,
+								},
 							],
 						},
 					},
 				],
 			})
 
-			// 本番 diff 専用 OIDC ロールと stack ロール（aws-cdk-prod-diff 限定、ExecuteChangeSet なし・gha-* なし）。
-			const filePublishingRoleArn = `arn:${cdk.Aws.PARTITION}:iam::${target.account}:role/cdk-${bootstrapQualifier}-file-publishing-role-${target.account}-${target.region}`
+			// 本番 diff 専用 OIDC ロール・diff 専用テンプレート公開ロール・diff 専用 stack ロール
+			// （aws-cdk-prod-diff 限定、bootstrap の file-publishing / image-publishing には触れず、
+			// ExecuteChangeSet なし・gha-* なし・zip アセットへの書込/削除なし）。
 			const diffRole = new iam.CfnRole(this, 'GitHubCdkDiffRole', {
 				roleName: target.diffRoleName,
-				description: `GitHub Actions ${target.diffGithubEnvironment} diffs ${config.stackName} without ExecuteChangeSet.`,
+				description: `GitHub Actions ${target.diffGithubEnvironment} diffs ${config.stackName} using isolated diff-only roles.`,
 				maxSessionDuration: 3600,
 				assumeRolePolicyDocument: {
 					Version: '2012-10-17',
@@ -248,7 +298,55 @@ export class GitHubOidcDeployStack extends cdk.Stack {
 								{
 									Effect: 'Allow',
 									Action: 'sts:AssumeRole',
-									Resource: [filePublishingRoleArn, roles.diffStack],
+									Resource: [roles.diffFilePublishing, roles.diffStack],
+								},
+							],
+						},
+					},
+				],
+			})
+
+			const diffFilePublishingRole = new iam.CfnRole(this, 'ProductionDiffFilePublishingRole', {
+				roleName: target.diffFilePublishingRoleName,
+				description: `Scoped S3 template publisher for ${config.stackName} production diffs (${diffPrefix}*.json only, no delete, no zip assets).`,
+				maxSessionDuration: 3600,
+				assumeRolePolicyDocument: {
+					Version: '2012-10-17',
+					Statement: [{ Effect: 'Allow', Action: 'sts:AssumeRole', Principal: { AWS: diffRole.attrArn } }],
+				},
+				policies: [
+					{
+						policyName: 'PublishDiffTemplatesOnly',
+						policyDocument: {
+							Version: '2012-10-17',
+							Statement: [
+								{
+									Effect: 'Allow',
+									Action: ['s3:GetBucketLocation', 's3:GetEncryptionConfiguration'],
+									Resource: assetsBucketArn,
+								},
+								{
+									Effect: 'Allow',
+									Action: 's3:ListBucket',
+									Resource: assetsBucketArn,
+									Condition: { StringLike: { 's3:prefix': [`${diffPrefix}*.json`] } },
+								},
+								{
+									Effect: 'Allow',
+									Action: ['s3:PutObject', 's3:AbortMultipartUpload'],
+									Resource: diffTemplateAssetObjects,
+								},
+								{
+									Effect: 'Allow',
+									Action: [
+										'kms:Encrypt',
+										'kms:Decrypt',
+										'kms:ReEncrypt*',
+										'kms:GenerateDataKey*',
+										'kms:DescribeKey',
+									],
+									Resource: accountKmsKeys,
+									Condition: s3ViaServiceCondition,
 								},
 							],
 						},
@@ -258,7 +356,7 @@ export class GitHubOidcDeployStack extends cdk.Stack {
 
 			const diffStackRole = new iam.CfnRole(this, 'ProductionDiffStackRole', {
 				roleName: target.diffStackRoleName,
-				description: `Read-only CloudFormation diff change-set role for ${config.stackName} production diffs (no ExecuteChangeSet).`,
+				description: `Scoped CloudFormation diff change-set role for ${config.stackName} production diffs (no ExecuteChangeSet).`,
 				maxSessionDuration: 3600,
 				assumeRolePolicyDocument: {
 					Version: '2012-10-17',
@@ -277,18 +375,34 @@ export class GitHubOidcDeployStack extends cdk.Stack {
 										'cloudformation:DescribeStacks',
 										'cloudformation:GetTemplate',
 										'cloudformation:DescribeStackEvents',
-										'cloudformation:DescribeChangeSet',
 										'cloudformation:ListStackResources',
 									],
 								},
 								{
 									Effect: 'Allow',
 									Resource: stack,
+									Action: 'cloudformation:DescribeChangeSet',
+									Condition: nameCondition(['cdk-diff-change-set-*']),
+								},
+								{
+									Effect: 'Allow',
+									Resource: stack,
 									Action: 'cloudformation:CreateChangeSet',
 									Condition: {
-										...nameCondition(['cdk-diff-change-set-*']),
+										StringLike: {
+											'cloudformation:ChangeSetName': changeSetNamePatterns(['cdk-diff-change-set-*']),
+											'cloudformation:TemplateUrl': templateUrlPatterns(`${diffPrefix}*.json`),
+										},
 										ArnEquals: { 'cloudformation:RoleArn': execution },
+										Null: { 'cloudformation:ImportResourceTypes': 'true' },
 									},
+								},
+								{
+									// IMPORT 型変更セット（ResourcesToImport 指定）は明示的に拒否する。
+									Effect: 'Deny',
+									Resource: stack,
+									Action: 'cloudformation:CreateChangeSet',
+									Condition: { Null: { 'cloudformation:ImportResourceTypes': 'false' } },
 								},
 								{
 									Effect: 'Allow',
@@ -310,7 +424,13 @@ export class GitHubOidcDeployStack extends cdk.Stack {
 								{
 									Effect: 'Allow',
 									Action: 's3:GetObject',
-									Resource: templateAssetObjects,
+									Resource: diffTemplateAssetObjects,
+								},
+								{
+									Effect: 'Allow',
+									Action: ['kms:Decrypt', 'kms:DescribeKey'],
+									Resource: accountKmsKeys,
+									Condition: s3ViaServiceCondition,
 								},
 							],
 						},
@@ -321,6 +441,10 @@ export class GitHubOidcDeployStack extends cdk.Stack {
 			new cdk.CfnOutput(this, 'GitHubCdkDiffRoleArn', {
 				value: diffRole.attrArn,
 				description: `Set as Environment variable AWS_CDK_DEPLOY_ROLE_ARN of ${target.diffGithubEnvironment}.`,
+			})
+			new cdk.CfnOutput(this, 'ProductionDiffFilePublishingRoleArn', {
+				value: diffFilePublishingRole.attrArn,
+				description: `Scoped S3 diff template publishing role assumed by ${target.diffRoleName}.`,
 			})
 			new cdk.CfnOutput(this, 'ProductionStackRoleArn', {
 				value: stackRole.attrArn,

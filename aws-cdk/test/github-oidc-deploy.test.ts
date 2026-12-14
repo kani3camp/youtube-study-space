@@ -247,22 +247,40 @@ describe('GitHubOidcDeployStack (production)', () => {
 	const deployRole = resources.GitHubCdkDeployRole.Properties
 	const stackRole = resources.ProductionStackRole.Properties
 	const diffRole = resources.GitHubCdkDiffRole.Properties
+	const diffFilePublishingRole = resources.ProductionDiffFilePublishingRole.Properties
 	const diffStackRole = resources.ProductionDiffStackRole.Properties
 	const roles = productionRoles(prod)
+	const assetsBucket = `cdk-hnb659fds-assets-${PROD_ACCOUNT}-${REGION}`
+	const assetsBucketArn = `arn:aws:s3:::${assetsBucket}`
+
+	const iamWildcardMatch = (pattern: string, value: string): boolean => {
+		const escaped = pattern.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*').replace(/\?/g, '.')
+		return new RegExp(`^${escaped}$`).test(value)
+	}
+	const statementMatchesActionAndResource = (stmt: any, action: string, resourceArn: string): boolean => {
+		const actions: string[] = Array.isArray(stmt.Action) ? stmt.Action : [stmt.Action]
+		const resList: string[] = (Array.isArray(stmt.Resource) ? stmt.Resource : [stmt.Resource]).map(render)
+		return (
+			actions.some((a) => iamWildcardMatch(a, action)) &&
+			resList.some((r) => iamWildcardMatch(r, resourceArn))
+		)
+	}
 
 	test('treats a cloned production target value identically (no reference-identity reliance)', () => {
 		const clonedProdTemplate = synthTrust({ ...prod })
 		expect(clonedProdTemplate.Resources.ProductionStackRole).toBeDefined()
 		expect(clonedProdTemplate.Resources.ProductionDiffStackRole).toBeDefined()
+		expect(clonedProdTemplate.Resources.ProductionDiffFilePublishingRole).toBeDefined()
 		expect(clonedProdTemplate.Resources.GitHubCdkDiffRole).toBeDefined()
 		expect(clonedProdTemplate.Resources.GitHubCdkDeployRole.Properties.Policies[0].PolicyName).toBe(
 			'AssumeProductionRolesOnly',
 		)
 	})
 
-	test('defines separated deploy and diff OIDC/stack roles plus an optional OIDC provider', () => {
+	test('defines separated deploy and diff OIDC/stack/file-publishing roles plus an optional OIDC provider', () => {
 		expect(Object.values(resources).map((r) => r.Type).sort()).toEqual([
 			'AWS::IAM::OIDCProvider',
+			'AWS::IAM::Role',
 			'AWS::IAM::Role',
 			'AWS::IAM::Role',
 			'AWS::IAM::Role',
@@ -271,10 +289,12 @@ describe('GitHubOidcDeployStack (production)', () => {
 		expect(deployRole.RoleName).toBe('youtube-study-space-aws-cdk-deploy-prod')
 		expect(stackRole.RoleName).toBe('youtube-study-space-aws-cdk-stack-prod')
 		expect(diffRole.RoleName).toBe('youtube-study-space-aws-cdk-diff-prod')
+		expect(diffFilePublishingRole.RoleName).toBe('youtube-study-space-aws-cdk-file-diff-prod')
 		expect(diffStackRole.RoleName).toBe('youtube-study-space-aws-cdk-stack-diff-prod')
 		expect(deployRole.ManagedPolicyArns).toBeUndefined()
 		expect(stackRole.ManagedPolicyArns).toBeUndefined()
 		expect(diffRole.ManagedPolicyArns).toBeUndefined()
+		expect(diffFilePublishingRole.ManagedPolicyArns).toBeUndefined()
 		expect(diffStackRole.ManagedPolicyArns).toBeUndefined()
 	})
 
@@ -326,17 +346,60 @@ describe('GitHubOidcDeployStack (production)', () => {
 		expect(JSON.stringify(deployGranted)).not.toContain('lookup-role')
 		expect(JSON.stringify(deployGranted)).not.toContain('cfn-exec-role')
 
-		// diff ロールは file-publishing と diff 専用 stack ロールだけを引き受け、image-publishing や deploy stack ロールを持たない。
+		// diff ロールは diff 専用の file-publishing と diff 専用 stack ロールだけを引き受け、
+		// 共有 bootstrap ロール（file-publishing / image-publishing / deploy / lookup）を一切引き受けない。
 		const diffGranted = diffRole.Policies[0].PolicyDocument.Statement[0].Resource.map(render)
-		expect(diffGranted).toEqual([
-			`arn:\${AWS::Partition}:iam::${PROD_ACCOUNT}:role/cdk-hnb659fds-file-publishing-role-${PROD_ACCOUNT}-${REGION}`,
-			roles.diffStack,
-		])
+		expect(diffGranted).toEqual([roles.diffFilePublishing, roles.diffStack])
+		expect(JSON.stringify(diffGranted)).not.toContain('cdk-hnb659fds-')
 		expect(JSON.stringify(diffGranted)).not.toContain('image-publishing')
 		expect(JSON.stringify(diffGranted)).not.toContain(roles.stack)
 	})
 
-	test('diff stack role cannot execute change sets or touch gha-* change sets', () => {
+	test('diff identity cannot write or delete deploy S3 objects (zip assets or root templates) in IAM', () => {
+		const [filePubTrust] = diffFilePublishingRole.AssumeRolePolicyDocument.Statement
+		expect(filePubTrust).toEqual({
+			Effect: 'Allow',
+			Action: 'sts:AssumeRole',
+			Principal: { AWS: { 'Fn::GetAtt': ['GitHubCdkDiffRole', 'Arn'] } },
+		})
+
+		const allDiffStatements = [
+			...diffRole.Policies[0].PolicyDocument.Statement,
+			...diffFilePublishingRole.Policies[0].PolicyDocument.Statement,
+			...diffStackRole.Policies[0].PolicyDocument.Statement,
+		] as any[]
+
+		// s3:Delete* は diff のどのロールにも付与されない。
+		expect(JSON.stringify(allDiffStatements)).not.toContain('s3:Delete')
+
+		const deployOnlyObjects = [
+			`${assetsBucketArn}/deadbeef0123456789abcdef.zip`,
+			`${assetsBucketArn}/deadbeef0123456789abcdef.json`,
+			`${assetsBucketArn}/cdk-diff/evil.zip`,
+		]
+		for (const objectArn of deployOnlyObjects) {
+			for (const action of ['s3:PutObject', 's3:DeleteObject', 's3:AbortMultipartUpload']) {
+				const allowed = allDiffStatements.some(
+					(s) => s.Effect === 'Allow' && statementMatchesActionAndResource(s, action, objectArn),
+				)
+				expect({ objectArn, action, allowed }).toEqual({ objectArn, action, allowed: false })
+			}
+		}
+
+		// cdk-diff/*.json への PutObject だけが許可される。
+		const diffTemplateArn = `${assetsBucketArn}/cdk-diff/abc123.json`
+		expect(
+			diffFilePublishingRole.Policies[0].PolicyDocument.Statement.some(
+				(s: any) => s.Effect === 'Allow' && statementMatchesActionAndResource(s, 's3:PutObject', diffTemplateArn),
+			),
+		).toBe(true)
+		const listStmt = diffFilePublishingRole.Policies[0].PolicyDocument.Statement.find(
+			(s: any) => s.Action === 's3:ListBucket',
+		)
+		expect(listStmt.Condition).toEqual({ StringLike: { 's3:prefix': ['cdk-diff/*.json'] } })
+	})
+
+	test('diff stack role scopes DescribeChangeSet/CreateChangeSet/TemplateUrl, denies IMPORT, and never executes change sets', () => {
 		const [trust] = diffStackRole.AssumeRolePolicyDocument.Statement
 		expect(trust).toEqual({
 			Effect: 'Allow',
@@ -351,15 +414,37 @@ describe('GitHubOidcDeployStack (production)', () => {
 		expect(serialized).not.toContain('CreateStack')
 		expect(serialized).not.toContain('DeleteStack')
 
-		const create = statements.find((s) => s.Action === 'cloudformation:CreateChangeSet')
+		// DescribeChangeSet は cdk-diff-change-set-* に限定する（無条件読み取りステートメントには含めない）。
+		const generalRead = statements.find((s) => Array.isArray(s.Action) && s.Action.includes('cloudformation:DescribeStacks'))
+		expect(generalRead.Action).not.toContain('cloudformation:DescribeChangeSet')
+		const describeCs = statements.find((s) => s.Action === 'cloudformation:DescribeChangeSet')
+		expect(describeCs.Condition.StringLike['cloudformation:ChangeSetName']).toEqual([
+			'cdk-diff-change-set-*',
+			`arn:aws:cloudformation:${REGION}:${PROD_ACCOUNT}:changeSet/cdk-diff-change-set-*/*`,
+		])
+
+		const create = statements.find((s) => s.Effect === 'Allow' && s.Action === 'cloudformation:CreateChangeSet')
 		expect(create.Condition.ArnEquals).toEqual({ 'cloudformation:RoleArn': roles.execution })
+		expect(create.Condition.Null).toEqual({ 'cloudformation:ImportResourceTypes': 'true' })
 		expect(create.Condition.StringLike['cloudformation:ChangeSetName']).toEqual([
 			'cdk-diff-change-set-*',
 			`arn:aws:cloudformation:${REGION}:${PROD_ACCOUNT}:changeSet/cdk-diff-change-set-*/*`,
 		])
+		expect(create.Condition.StringLike['cloudformation:TemplateUrl']).toEqual([
+			`https://s3.${REGION}.amazonaws.com/${assetsBucket}/cdk-diff/*.json`,
+			`https://${assetsBucket}.s3.${REGION}.amazonaws.com/cdk-diff/*.json`,
+		])
+
+		const denyImport = statements.find(
+			(s) => s.Effect === 'Deny' && s.Action === 'cloudformation:CreateChangeSet' && s.Condition?.Null?.['cloudformation:ImportResourceTypes'] === 'false',
+		)
+		expect(denyImport).toBeDefined()
+
+		const s3Get = statements.find((s) => s.Effect === 'Allow' && s.Action === 's3:GetObject')
+		expect(s3Get.Resource).toBe(`${assetsBucketArn}/cdk-diff/*.json`)
 	})
 
-	test('production deploy stack role scopes gha-* change sets to AwsCdkStack and pins RoleArn to the dedicated execution role', () => {
+	test('production deploy stack role scopes gha-* change sets, TemplateUrl, denies IMPORT and cdk-diff/*, and pins RoleArn', () => {
 		const [trust] = stackRole.AssumeRolePolicyDocument.Statement
 		expect(trust).toEqual({
 			Effect: 'Allow',
@@ -371,13 +456,35 @@ describe('GitHubOidcDeployStack (production)', () => {
 		const readStmt = statements.find((s) => Array.isArray(s.Action) && s.Action.includes('cloudformation:DescribeStacks'))
 		expect(readStmt.Action).toContain('cloudformation:ListChangeSets')
 
-		const create = statements.find((s) => s.Action === 'cloudformation:CreateChangeSet')
+		const create = statements.find((s) => s.Effect === 'Allow' && s.Action === 'cloudformation:CreateChangeSet')
 		expect(create.Resource).toBe(stackArn)
 		expect(create.Condition.ArnEquals).toEqual({ 'cloudformation:RoleArn': roles.execution })
+		expect(create.Condition.Null).toEqual({ 'cloudformation:ImportResourceTypes': 'true' })
 		expect(create.Condition.StringLike['cloudformation:ChangeSetName']).toEqual([
 			'gha-*',
 			`arn:aws:cloudformation:${REGION}:${PROD_ACCOUNT}:changeSet/gha-*/*`,
 		])
+		expect(create.Condition.StringLike['cloudformation:TemplateUrl']).toEqual([
+			`https://s3.${REGION}.amazonaws.com/${assetsBucket}/*.json`,
+			`https://${assetsBucket}.s3.${REGION}.amazonaws.com/*.json`,
+		])
+
+		const denyImport = statements.find(
+			(s) => s.Effect === 'Deny' && s.Action === 'cloudformation:CreateChangeSet' && s.Condition?.Null?.['cloudformation:ImportResourceTypes'] === 'false',
+		)
+		expect(denyImport).toBeDefined()
+		const denyDiffTemplateUrl = statements.find(
+			(s) =>
+				s.Effect === 'Deny' &&
+				s.Action === 'cloudformation:CreateChangeSet' &&
+				Array.isArray(s.Condition?.StringLike?.['cloudformation:TemplateUrl']),
+		)
+		expect(denyDiffTemplateUrl.Condition.StringLike['cloudformation:TemplateUrl']).toEqual([
+			`https://s3.${REGION}.amazonaws.com/${assetsBucket}/cdk-diff/*`,
+			`https://${assetsBucket}.s3.${REGION}.amazonaws.com/cdk-diff/*`,
+		])
+		const denyDiffS3Get = statements.find((s) => s.Effect === 'Deny' && s.Action === 's3:GetObject')
+		expect(denyDiffS3Get.Resource).toBe(`${assetsBucketArn}/cdk-diff/*`)
 
 		const executeStmt = statements.find((s) => s.Action === 'cloudformation:ExecuteChangeSet')
 		expect(executeStmt.Resource).toBe(stackArn)
@@ -401,7 +508,11 @@ describe('GitHubOidcDeployStack (production)', () => {
 		expect(serialized).not.toContain('DeleteStack')
 	})
 
-	test('production deploy and diff roles grant the exact roles needed by AwsCdkStack assembly in each mode', () => {
+	test('production deploy and diff modes emit identical templates while isolating diff template uploads under cdk-diff/*.json', () => {
+		const normalApp = new cdk.App()
+		configureApp(normalApp, false)
+		const normalTemplate = normalApp.synth().getStackByName(config.stackName).template
+
 		const deployApp = new cdk.App()
 		configureApp(deployApp, 'deploy')
 		const deployAssembly = deployApp.synth()
@@ -409,6 +520,7 @@ describe('GitHubOidcDeployStack (production)', () => {
 		expect(deployArtifact.assumeRoleArn).toBe(roles.stack)
 		expect(deployArtifact.lookupRole?.arn).toBe(roles.stack)
 		expect(deployArtifact.cloudFormationExecutionRoleArn).toBe(roles.execution)
+		expect(deployArtifact.template).toEqual(normalTemplate)
 
 		const diffApp = new cdk.App()
 		configureApp(diffApp, 'diff')
@@ -417,6 +529,38 @@ describe('GitHubOidcDeployStack (production)', () => {
 		expect(diffArtifact.assumeRoleArn).toBe(roles.diffStack)
 		expect(diffArtifact.lookupRole?.arn).toBe(roles.diffStack)
 		expect(diffArtifact.cloudFormationExecutionRoleArn).toBe(roles.execution)
+		// diff の合成テンプレートは通常 / deploy とバイト同一（zip アセットの S3Key に cdk-diff/ が混入しない）。
+		expect(diffArtifact.template).toEqual(normalTemplate)
+		expect(diffArtifact.stackTemplateAssetObjectUrl).toMatch(
+			/^s3:\/\/cdk-hnb659fds-assets-\$\{AWS::AccountId\}-\$\{AWS::Region\}\/cdk-diff\/[0-9a-f]{64}\.json$/,
+		)
+
+		// diff アセットマニフェストの .template.json だけが cdk-diff/*.json + diffFilePublishingRole へ向き、
+		// toolkit-lib が diff で公開対象にするファイルアセット（.template.json）はすべて diff ロールの権限内に収まる。
+		const diffTemplateRoles = new Set<string>([diffArtifact.assumeRoleArn!, diffArtifact.lookupRole!.arn])
+		let templateEntries = 0
+		let zipEntries = 0
+		for (const dependency of diffArtifact.dependencies) {
+			const manifest = JSON.parse(
+				fs.readFileSync(path.resolve(diffAssembly.directory, (dependency as any).file), 'utf8'),
+			)
+			for (const asset of Object.values<any>(manifest.files ?? {})) {
+				const dest = Object.values<any>(asset.destinations)[0]
+				if (asset.source.path.endsWith('.template.json')) {
+					templateEntries++
+					expect(dest.objectKey).toMatch(/^cdk-diff\/[0-9a-f]{64}\.json$/)
+					expect(dest.assumeRoleArn).toBe(roles.diffFilePublishing)
+					diffTemplateRoles.add(dest.assumeRoleArn)
+				} else {
+					zipEntries++
+					expect(dest.objectKey).not.toMatch(/^cdk-diff\//)
+				}
+			}
+		}
+		expect(templateEntries).toBe(1)
+		expect(zipEntries).toBeGreaterThan(0)
+		const diffGranted = new Set<string>(diffRole.Policies[0].PolicyDocument.Statement[0].Resource.map(render))
+		expect([...diffTemplateRoles].filter((arn) => !diffGranted.has(arn))).toEqual([])
 
 		const needed = new Set<string>([deployArtifact.assumeRoleArn!, deployArtifact.lookupRole!.arn])
 		for (const dependency of deployArtifact.dependencies) {
@@ -563,6 +707,14 @@ describe('AwsCdkGitHubExecutionProd (least-privilege execution role and SFN perm
 			Resource: `arn:aws:ecs:${REGION}:${PROD_ACCOUNT}:task-definition/${PRODUCTION_BATCH_TASK_DEFINITION.family}:*`,
 		})
 
+		const ecsTag = statements.find((s) => s.Action === 'ecs:TagResource')
+		expect(ecsTag).toEqual({
+			Effect: 'Allow',
+			Action: 'ecs:TagResource',
+			Resource: `arn:aws:ecs:${REGION}:${PROD_ACCOUNT}:task-definition/${PRODUCTION_BATCH_TASK_DEFINITION.family}:*`,
+			Condition: { StringEquals: { 'ecs:CreateAction': 'RegisterTaskDefinition' } },
+		})
+
 		const ecsDescribeDeregister = statements.find(
 			(s) => Array.isArray(s.Action) && s.Action.includes('ecs:DeregisterTaskDefinition'),
 		)
@@ -572,6 +724,34 @@ describe('AwsCdkGitHubExecutionProd (least-privilege execution role and SFN perm
 			Resource: '*',
 			Condition: { StringEquals: { 'aws:RequestedRegion': REGION } },
 		})
+
+		// UpdateFunctionConfiguration の多層防御: Layer / VPC / Subnet / SecurityGroup はキーごとに別 Deny で拒否する。
+		for (const key of ['lambda:Layer', 'lambda:VpcIds', 'lambda:SubnetIds', 'lambda:SecurityGroupIds']) {
+			const denyStmt = statements.find(
+				(s) =>
+					s.Effect === 'Deny' &&
+					s.Action === 'lambda:UpdateFunctionConfiguration' &&
+					s.Resource === '*' &&
+					s.Condition?.Null?.[key] === 'false',
+			)
+			expect(denyStmt).toBeDefined()
+			// 各 Deny ステートメントは 1 キーだけを持つ（AND 評価による抜け穴を防ぐ）。
+			expect(Object.keys(denyStmt.Condition.Null)).toEqual([key])
+		}
+
+		// 許可対象の 7 Lambda が実際にイメージ形式で Layer / VPC を使っていないことを合成結果で固定する。
+		const appCheck = new cdk.App()
+		const appStackCheck = new AwsCdkStack(appCheck, config.stackName)
+		const appTemplateResources = Template.fromStack(appStackCheck).toJSON().Resources as Record<
+			string,
+			{ Properties: any }
+		>
+		for (const targetFn of PRODUCTION_LAMBDA_TARGETS) {
+			const props = appTemplateResources[targetFn.logicalId].Properties
+			expect(props.PackageType).toBe('Image')
+			expect(props.VpcConfig).toBeUndefined()
+			expect(props.Layers).toBeUndefined()
+		}
 
 		const ecsPass = statements.find(
 			(s) => s.Action === 'iam:PassRole' && s.Condition?.StringEquals?.['iam:PassedToService'] === 'ecs-tasks.amazonaws.com',

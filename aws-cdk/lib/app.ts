@@ -2,7 +2,11 @@ import * as cdk from 'aws-cdk-lib'
 
 import { AwsCdkStack } from './aws-cdk-stack'
 import { executionStack, readInventory } from './github-production-execution'
-import { loadGitHubDeployTargets, productionRoles } from './github-deploy-targets'
+import {
+	loadGitHubDeployTargets,
+	PRODUCTION_DIFF_TEMPLATE_BUCKET_PREFIX,
+	productionRoles,
+} from './github-deploy-targets'
 import {
 	bootstrapQualifierOf,
 	GitHubOidcDeployStack,
@@ -41,6 +45,42 @@ class DirectCredentialsProductionSynthesizer extends cdk.DefaultStackSynthesizer
 	}
 }
 
+// 本番 diff 専用 synthesizer。Custom::LogRetention / Custom::VpcRestrictDefaultSG 等の zip アセットは
+// 通常のキー（プレフィックスなし）のままにして合成テンプレートを deploy とバイト同一に保ちつつ、
+// diff の変更セット作成に必要なスタックテンプレート（*.template.json）だけを diff 専用プレフィックス
+// （cdk-diff/*.json）と diff 専用ファイル公開ロール（youtube-study-space-aws-cdk-file-diff-prod）へ向ける。
+// toolkit-lib 1.46.2 の uploadStackTemplateAssets は *.template.json だけを公開し zip アセットは公開しない。
+class ProductionDiffSynthesizer extends cdk.DefaultStackSynthesizer {
+	constructor(props: {
+		deployRoleArn: string
+		cloudFormationExecutionRole: string
+		fileAssetPublishingRoleArn: string
+		qualifier: string
+	}) {
+		super({
+			qualifier: props.qualifier,
+			deployRoleArn: props.deployRoleArn,
+			lookupRoleArn: props.deployRoleArn,
+			cloudFormationExecutionRole: props.cloudFormationExecutionRole,
+			fileAssetPublishingRoleArn: props.fileAssetPublishingRoleArn,
+		})
+	}
+
+	public override addFileAsset(asset: cdk.FileAssetSource): cdk.FileAssetLocation {
+		if (asset.fileName?.endsWith('.template.json')) {
+			const self = this as unknown as { bucketPrefix?: string }
+			const previous = self.bucketPrefix
+			self.bucketPrefix = PRODUCTION_DIFF_TEMPLATE_BUCKET_PREFIX
+			try {
+				return super.addFileAsset(asset)
+			} finally {
+				self.bucketPrefix = previous
+			}
+		}
+		return super.addFileAsset(asset)
+	}
+}
+
 export type ProductionDeployMode = false | 'diff' | 'deploy'
 
 export const configureApp = (
@@ -76,16 +116,25 @@ export const configureApp = (
 		productionMode || useAdminDirectExec
 			? productionRoles(loadGitHubDeployTargets().targets.production)
 			: undefined
-	const stackRoleArn = productionMode === 'diff' ? roles!.diffStack : roles?.stack
-	const synthesizer = productionMode
-		? new cdk.DefaultStackSynthesizer({
-				deployRoleArn: stackRoleArn,
-				lookupRoleArn: stackRoleArn,
-				cloudFormationExecutionRole: roles!.execution,
-			})
-		: useAdminDirectExec
-			? new DirectCredentialsProductionSynthesizer(roles!.execution, bootstrapQualifierOf(app))
-			: undefined
+	const qualifier = bootstrapQualifierOf(app)
+	const synthesizer =
+		productionMode === 'diff'
+			? new ProductionDiffSynthesizer({
+					qualifier,
+					deployRoleArn: roles!.diffStack,
+					cloudFormationExecutionRole: roles!.execution,
+					fileAssetPublishingRoleArn: roles!.diffFilePublishing,
+				})
+			: productionMode === 'deploy'
+				? new cdk.DefaultStackSynthesizer({
+						qualifier,
+						deployRoleArn: roles!.stack,
+						lookupRoleArn: roles!.stack,
+						cloudFormationExecutionRole: roles!.execution,
+					})
+				: useAdminDirectExec
+					? new DirectCredentialsProductionSynthesizer(roles!.execution, qualifier)
+					: undefined
 	const stack = new AwsCdkStack(app, 'AwsCdkStack', synthesizer ? { synthesizer } : {})
 	requireNonEmptyStringParameters(stack, [
 		'GoogleCloudProject',

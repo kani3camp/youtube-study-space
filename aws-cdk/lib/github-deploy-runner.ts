@@ -348,8 +348,68 @@ const isPureUnchangedSfnPolicy = (deployed: unknown, synthesized: unknown): bool
 	return util.isDeepStrictEqual(deployed, synthesized)
 }
 
+const DAILY_BATCH_SFN_LOGICAL_ID = 'dailybatchsfn40EFB89E'
+
+// CloudFormation の GetTemplate は日次バッチ SFN 完了メッセージの日本語（非 ASCII 文字）を '?' 化して返す。
+// テンプレート全体比較で許容するのは、この既知の非 ASCII→'?' 変換のみ（ASCII 文字や構造の差異はすべて拒否）。
+const matchesKnownNonAsciiMangling = (deployedValue: unknown, synthesizedValue: unknown): boolean => {
+	if (typeof deployedValue === 'string' && typeof synthesizedValue === 'string') {
+		return (
+			deployedValue === synthesizedValue ||
+			deployedValue === synthesizedValue.replace(/[^\x00-\x7F]/g, '?')
+		)
+	}
+	if (Array.isArray(deployedValue) && Array.isArray(synthesizedValue)) {
+		return (
+			deployedValue.length === synthesizedValue.length &&
+			deployedValue.every((item, index) => matchesKnownNonAsciiMangling(item, synthesizedValue[index]))
+		)
+	}
+	if (isRecord(deployedValue) && isRecord(synthesizedValue)) {
+		const deployedKeys = Object.keys(deployedValue)
+		const synthesizedKeys = Object.keys(synthesizedValue)
+		return (
+			deployedKeys.length === synthesizedKeys.length &&
+			deployedKeys.every(
+				(key) =>
+					Object.prototype.hasOwnProperty.call(synthesizedValue, key) &&
+					matchesKnownNonAsciiMangling(deployedValue[key], synthesizedValue[key]),
+			)
+		)
+	}
+	return util.isDeepStrictEqual(deployedValue, synthesizedValue)
+}
+
+const isDailyBatchSfnOnlyNonAsciiDiff = (deployed: unknown, synthesized: unknown): boolean => {
+	if (!isRecord(deployed) || !isRecord(synthesized)) return false
+	if (
+		deployed.Type !== 'AWS::StepFunctions::StateMachine' ||
+		synthesized.Type !== 'AWS::StepFunctions::StateMachine'
+	) {
+		return false
+	}
+	if (!isRecord(deployed.Properties) || !isRecord(synthesized.Properties)) return false
+	// DeletionPolicy / UpdateReplacePolicy / DependsOn / Metadata / Condition 等のリソース属性は完全一致を要求する。
+	if (!util.isDeepStrictEqual(withoutKey(deployed, 'Properties'), withoutKey(synthesized, 'Properties'))) {
+		return false
+	}
+	if (
+		!util.isDeepStrictEqual(
+			withoutKey(deployed.Properties, 'DefinitionString'),
+			withoutKey(synthesized.Properties, 'DefinitionString'),
+		)
+	) {
+		return false
+	}
+	return matchesKnownNonAsciiMangling(deployed.Properties.DefinitionString, synthesized.Properties.DefinitionString)
+}
+
 // ChangeSet の IncludePropertyValues（動的参照の BeforeValue のみ等）をマージする fullDiff に依存せず、
-// デプロイ済み Original テンプレートと合成済みテンプレートを直接比較して許可対象の変更と SFN ポリシー無改変を判定する。
+// デプロイ済み Original テンプレートと合成済みテンプレートの全体を直接比較する。
+// 許可するフィールド（7 Lambda の Code.ImageUri + 対応する aws:asset:path、DailyBatchTaskDefinition の
+// ContainerDefinitions[0].Image、および日次バッチ SFN DefinitionString の既知非 ASCII→'?' 変換）を除き、
+// 最上位キー（Rules / Description / Metadata 等）と全リソース・全属性（DeletionPolicy / DependsOn 等）の
+// 完全一致を必須とする。
 export const compareProductionTemplates = (
 	deployedTemplate: unknown,
 	synthesizedTemplate: unknown,
@@ -371,46 +431,81 @@ export const compareProductionTemplates = (
 	) {
 		return empty
 	}
-	for (const section of ['Metadata', 'Conditions', 'Mappings', 'Parameters', 'Outputs'] as const) {
-		if (
-			!util.isDeepStrictEqual(
-				normalizeTemplateSection(deployedTemplate[section]),
-				normalizeTemplateSection(synthesizedTemplate[section]),
-			)
-		) {
-			return empty
-		}
+	// Resources 以外の最上位キー（AWSTemplateFormatVersion / Description / Metadata / Parameters /
+	// Rules / Mappings / Conditions / Outputs 等）の完全一致を検証する。
+	if (
+		!util.isDeepStrictEqual(
+			withoutKey(deployedTemplate, 'Resources'),
+			withoutKey(synthesizedTemplate, 'Resources'),
+		)
+	) {
+		return empty
 	}
-	for (const resource of Object.values(synthesizedTemplate.Resources)) {
-		if (!isRecord(resource) || resource.Type === 'AWS::CloudFormation::Stack') {
-			return empty
-		}
+	const deployedIds = Object.keys(deployedTemplate.Resources)
+	const synthesizedIds = Object.keys(synthesizedTemplate.Resources)
+	if (
+		deployedIds.length !== synthesizedIds.length ||
+		!deployedIds.every((id) => Object.prototype.hasOwnProperty.call(synthesizedTemplate.Resources, id))
+	) {
+		return empty
 	}
 
 	const validLambdaImageIds = new Set<string>()
-	for (const logicalId of ALLOWED_PRODUCTION_LAMBDA_IDS) {
-		if (
-			isPureLambdaImageUriOnlyChange(
-				deployedTemplate.Resources[logicalId],
-				synthesizedTemplate.Resources[logicalId],
-				target,
-			)
-		) {
-			validLambdaImageIds.add(logicalId)
-		}
-	}
-
 	const batchId = PRODUCTION_BATCH_TASK_DEFINITION.logicalId
-	const validBatchImageChange = isPureBatchImageOnlyChange(
-		deployedTemplate.Resources[batchId],
-		synthesizedTemplate.Resources[batchId],
-		target,
-	)
-
+	let validBatchImageChange = false
 	const unchangedSfnPolicyIds = new Set<string>()
-	for (const policyId of ALLOWED_PRODUCTION_SFN_POLICY_IDS) {
-		if (isPureUnchangedSfnPolicy(deployedTemplate.Resources[policyId], synthesizedTemplate.Resources[policyId])) {
-			unchangedSfnPolicyIds.add(policyId)
+
+	for (const logicalId of synthesizedIds) {
+		const deployedRes = deployedTemplate.Resources[logicalId]
+		const synthesizedRes = synthesizedTemplate.Resources[logicalId]
+		if (
+			!isRecord(deployedRes) ||
+			!isRecord(synthesizedRes) ||
+			deployedRes.Type === 'AWS::CloudFormation::Stack' ||
+			synthesizedRes.Type === 'AWS::CloudFormation::Stack'
+		) {
+			return empty
+		}
+		if (ALLOWED_PRODUCTION_LAMBDA_IDS.has(logicalId)) {
+			if (util.isDeepStrictEqual(deployedRes, synthesizedRes)) {
+				continue
+			}
+			if (isPureLambdaImageUriOnlyChange(deployedRes, synthesizedRes, target)) {
+				validLambdaImageIds.add(logicalId)
+				continue
+			}
+			return empty
+		}
+		if (logicalId === batchId) {
+			if (util.isDeepStrictEqual(deployedRes, synthesizedRes)) {
+				continue
+			}
+			if (isPureBatchImageOnlyChange(deployedRes, synthesizedRes, target)) {
+				validBatchImageChange = true
+				continue
+			}
+			return empty
+		}
+		if (ALLOWED_PRODUCTION_SFN_POLICY_IDS.has(logicalId)) {
+			if (isPureUnchangedSfnPolicy(deployedRes, synthesizedRes)) {
+				unchangedSfnPolicyIds.add(logicalId)
+				continue
+			}
+			return empty
+		}
+		if (logicalId === DAILY_BATCH_SFN_LOGICAL_ID) {
+			if (
+				util.isDeepStrictEqual(deployedRes, synthesizedRes) ||
+				isDailyBatchSfnOnlyNonAsciiDiff(deployedRes, synthesizedRes)
+			) {
+				continue
+			}
+			return empty
+		}
+		// 許可リスト外の全リソースは全属性（DeletionPolicy / UpdateReplacePolicy / DependsOn / Metadata / Properties 等）
+		// を含めて完全一致でなければ拒否する。
+		if (!util.isDeepStrictEqual(deployedRes, synthesizedRes)) {
+			return empty
 		}
 	}
 
@@ -702,6 +797,87 @@ export const validateProductionChangeSet = (
 	}
 }
 
+const assumeRoleForCloudFormation = (
+	roleArn: string,
+	region: string,
+	sessionName: string,
+): NodeJS.ProcessEnv => {
+	const raw = execFileSync(
+		'aws',
+		[
+			'sts',
+			'assume-role',
+			'--role-arn',
+			roleArn,
+			'--role-session-name',
+			sessionName,
+			'--duration-seconds',
+			'900',
+			'--region',
+			region,
+			'--output',
+			'json',
+		],
+		{ encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] },
+	)
+	const creds = (JSON.parse(raw) as { Credentials?: Record<string, string> }).Credentials
+	if (!creds?.AccessKeyId || !creds?.SecretAccessKey || !creds?.SessionToken) {
+		throw new ToolkitError('AssumeRoleFailed', 'failed to assume stack role')
+	}
+	return {
+		PATH: process.env.PATH,
+		AWS_ACCESS_KEY_ID: creds.AccessKeyId,
+		AWS_SECRET_ACCESS_KEY: creds.SecretAccessKey,
+		AWS_SESSION_TOKEN: creds.SessionToken,
+		AWS_REGION: region,
+		AWS_DEFAULT_REGION: region,
+	}
+}
+
+export const readDeployedStackParameters = (
+	config: GitHubDeployTargets,
+	target: GitHubDeployTarget,
+	roleArn: string,
+	runId: string,
+): Record<string, string> => {
+	const raw = execFileSync(
+		'aws',
+		[
+			'cloudformation',
+			'describe-stacks',
+			'--stack-name',
+			config.stackName,
+			'--region',
+			target.region,
+			'--output',
+			'json',
+		],
+		{
+			encoding: 'utf8',
+			env: assumeRoleForCloudFormation(roleArn, target.region, `aws-cdk-params-${runId}`),
+			stdio: ['ignore', 'pipe', 'ignore'],
+		},
+	)
+	const parsed = JSON.parse(raw) as {
+		Stacks?: Array<{
+			StackId?: string
+			Parameters?: Array<{ ParameterKey?: string; ParameterValue?: string }>
+		}>
+	}
+	const stacks = parsed.Stacks
+	const prefix = `arn:aws:cloudformation:${target.region}:${target.account}:stack/${config.stackName}/`
+	if (!Array.isArray(stacks) || stacks.length !== 1 || !stacks[0].StackId?.startsWith(prefix)) {
+		throw new ToolkitError('DisallowedProductionChange', 'unexpected deployed stack')
+	}
+	const result: Record<string, string> = {}
+	for (const param of stacks[0].Parameters ?? []) {
+		if (typeof param.ParameterKey === 'string' && typeof param.ParameterValue === 'string') {
+			result[param.ParameterKey] = param.ParameterValue
+		}
+	}
+	return result
+}
+
 // 本番専用 stack ロールを引き受け、デプロイ済みテンプレート/パラメータ取得、変更セット本体のテンプレート取得、
 // 既存 gha-* 変更セットの事前掃除、および拒否済み変更セットの削除を行う。
 export const createAwsCliProductionCfnClient = (
@@ -710,38 +886,8 @@ export const createAwsCliProductionCfnClient = (
 	runId: string,
 ): ProductionCfnClient => {
 	const stackRoleArn = productionRoles(target).stack
-	const assumedEnv = (): NodeJS.ProcessEnv => {
-		const raw = execFileSync(
-			'aws',
-			[
-				'sts',
-				'assume-role',
-				'--role-arn',
-				stackRoleArn,
-				'--role-session-name',
-				`aws-cdk-guard-${runId}`,
-				'--duration-seconds',
-				'900',
-				'--region',
-				target.region,
-				'--output',
-				'json',
-			],
-			{ encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] },
-		)
-		const creds = (JSON.parse(raw) as { Credentials?: Record<string, string> }).Credentials
-		if (!creds?.AccessKeyId || !creds?.SecretAccessKey || !creds?.SessionToken) {
-			throw new ToolkitError('AssumeRoleFailed', 'failed to assume production stack role')
-		}
-		return {
-			PATH: process.env.PATH,
-			AWS_ACCESS_KEY_ID: creds.AccessKeyId,
-			AWS_SECRET_ACCESS_KEY: creds.SecretAccessKey,
-			AWS_SESSION_TOKEN: creds.SessionToken,
-			AWS_REGION: target.region,
-			AWS_DEFAULT_REGION: target.region,
-		}
-	}
+	const assumedEnv = (): NodeJS.ProcessEnv =>
+		assumeRoleForCloudFormation(stackRoleArn, target.region, `aws-cdk-guard-${runId}`)
 
 	const getTemplate = (extraArgs: string[]): Record<string, unknown> => {
 		const raw = execFileSync(
@@ -791,38 +937,7 @@ export const createAwsCliProductionCfnClient = (
 			return getTemplate([])
 		},
 		async getDeployedParameters(): Promise<Record<string, string>> {
-			const raw = execFileSync(
-				'aws',
-				[
-					'cloudformation',
-					'describe-stacks',
-					'--stack-name',
-					config.stackName,
-					'--region',
-					target.region,
-					'--output',
-					'json',
-				],
-				{ encoding: 'utf8', env: assumedEnv(), stdio: ['ignore', 'pipe', 'ignore'] },
-			)
-			const parsed = JSON.parse(raw) as {
-				Stacks?: Array<{
-					StackId?: string
-					Parameters?: Array<{ ParameterKey?: string; ParameterValue?: string }>
-				}>
-			}
-			const stacks = parsed.Stacks
-			const prefix = `arn:aws:cloudformation:${target.region}:${target.account}:stack/${config.stackName}/`
-			if (!Array.isArray(stacks) || stacks.length !== 1 || !stacks[0].StackId?.startsWith(prefix)) {
-				throw new ToolkitError('DisallowedProductionChange', 'unexpected deployed stack')
-			}
-			const result: Record<string, string> = {}
-			for (const param of stacks[0].Parameters ?? []) {
-				if (typeof param.ParameterKey === 'string' && typeof param.ParameterValue === 'string') {
-					result[param.ParameterKey] = param.ParameterValue
-				}
-			}
-			return result
+			return readDeployedStackParameters(config, target, stackRoleArn, runId)
 		},
 		async getChangeSetTemplate(changeSetId: string): Promise<Record<string, unknown>> {
 			return getTemplate(['--change-set-name', changeSetId])
@@ -1143,11 +1258,26 @@ export const stackSelector = (stackName: string): StackSelector => ({
 	expand: ExpandStackSelection.NONE,
 })
 
+// toolkit-lib の DiffMethod.ChangeSet は deploy の StackParameters.withExisting と異なり、
+// 未指定パラメータを前回値（UsePreviousValue）ではなくテンプレート既定値で評価する。
+// そのため AlarmEmail などの既存パラメータ値をデプロイ済みスタックから引き継ぎ、diff と deploy で
+// 実効パラメータ値を一致させる。
+export const diffParameters = (
+	target: GitHubDeployTarget,
+	deployedParameters?: Readonly<Record<string, string>>,
+): Record<string, string> => ({
+	...(deployedParameters ?? {}),
+	...target.parameters,
+})
+
 // 変更セットを作れないときにテンプレート比較へ切り替えない（既定では切り替わる）。
-export const changeSetDiffMethod = (target: GitHubDeployTarget): DiffMethod =>
+export const changeSetDiffMethod = (
+	target: GitHubDeployTarget,
+	deployedParameters?: Readonly<Record<string, string>>,
+): DiffMethod =>
 	DiffMethod.ChangeSet({
 		fallbackToTemplate: false,
-		parameters: target.parameters,
+		parameters: diffParameters(target, deployedParameters),
 	})
 
 export type ToolkitLike = Pick<Toolkit, 'diff' | 'deploy'>
@@ -1378,6 +1508,25 @@ export const runFromEnvironment = async (
 				})
 				activeToolkit = createToolkit(host)
 			}
+			let deployedDiffParameters: Record<string, string> | undefined
+			if (args.mode === 'diff') {
+				const diffReadRoleArn = production
+					? productionRoles(target).diffStack
+					: `arn:aws:iam::${target.account}:role/cdk-hnb659fds-deploy-role-${target.account}-${target.region}`
+				try {
+					deployedDiffParameters = readDeployedStackParameters(
+						args.config,
+						target,
+						diffReadRoleArn,
+						env.GITHUB_RUN_ID ?? '0',
+					)
+				} catch (error) {
+					// 本番 diff では既存パラメータ（AlarmEmail 等）の引き継ぎ失敗を黙殺せず停止する。
+					if (production) {
+						throw error
+					}
+				}
+			}
 			lines = await execute(
 				activeToolkit,
 				host,
@@ -1386,7 +1535,7 @@ export const runFromEnvironment = async (
 				target,
 				args.mode,
 				changeSetName,
-				changeSetDiffMethod(target),
+				changeSetDiffMethod(target, deployedDiffParameters),
 				productionCfnClient,
 			)
 		} catch (error) {

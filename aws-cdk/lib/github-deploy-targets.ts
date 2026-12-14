@@ -9,6 +9,8 @@ export const GITHUB_DEPLOY_TARGETS_PATH = path.resolve(
 	'../deploy/github-deploy-targets.json',
 )
 
+export const PRODUCTION_DIFF_TEMPLATE_BUCKET_PREFIX = 'cdk-diff/'
+
 export type GitHubDeployTarget = {
 	githubEnvironment: string
 	diffGithubEnvironment?: string
@@ -19,6 +21,7 @@ export type GitHubDeployTarget = {
 	trustStackName: string
 	roleName: string
 	diffRoleName?: string
+	diffFilePublishingRoleName?: string
 	stackRoleName?: string
 	diffStackRoleName?: string
 	executionRoleName?: string
@@ -101,6 +104,7 @@ export const productionRoles = (target: GitHubDeployTarget) => {
 	if (
 		!target.diffGithubEnvironment ||
 		!target.diffRoleName ||
+		!target.diffFilePublishingRoleName ||
 		!target.stackRoleName ||
 		!target.diffStackRoleName ||
 		!target.executionRoleName ||
@@ -113,6 +117,7 @@ export const productionRoles = (target: GitHubDeployTarget) => {
 	return {
 		deploy: rolePrefix + target.roleName,
 		diff: rolePrefix + target.diffRoleName,
+		diffFilePublishing: rolePrefix + target.diffFilePublishingRoleName,
 		stack: rolePrefix + target.stackRoleName,
 		diffStack: rolePrefix + target.diffStackRoleName,
 		execution: rolePrefix + target.executionRoleName,

@@ -334,6 +334,14 @@ export function executionStack(
 							Resource: `${taskDefPrefix}*`,
 						},
 						{
+							// AWS::ECS::TaskDefinition の create ハンドラはタスク定義登録時に ecs:TagResource を
+							// 要求するため、対象ファミリー ARN かつ RegisterTaskDefinition 経由に限定して許可する。
+							Effect: 'Allow',
+							Action: 'ecs:TagResource',
+							Resource: `${taskDefPrefix}*`,
+							Condition: { StringEquals: { 'ecs:CreateAction': 'RegisterTaskDefinition' } },
+						},
+						{
 							// AWS IAM の仕様上、DescribeTaskDefinition と DeregisterTaskDefinition は
 							// task-definition ARN でのリソース絞り込みに非対応のため、リージョン条件付き "*" とする。
 							Effect: 'Allow',
@@ -362,6 +370,33 @@ export function executionStack(
 							Effect: 'Allow',
 							Resource: sfnRoleArns,
 							Action: 'iam:GetRolePolicy',
+						},
+						// 許可対象の 7 Lambda はすべてコンテナイメージ形式で Layer / VPC を使わない。
+						// UpdateFunctionConfiguration による多層防御として、各条件キーが 1 つでも指定されたら拒否する
+						// （IAM の Condition は AND 評価のためキーごとに別 Deny ステートメントへ分ける）。
+						{
+							Effect: 'Deny',
+							Action: 'lambda:UpdateFunctionConfiguration',
+							Resource: '*',
+							Condition: { Null: { 'lambda:Layer': 'false' } },
+						},
+						{
+							Effect: 'Deny',
+							Action: 'lambda:UpdateFunctionConfiguration',
+							Resource: '*',
+							Condition: { Null: { 'lambda:VpcIds': 'false' } },
+						},
+						{
+							Effect: 'Deny',
+							Action: 'lambda:UpdateFunctionConfiguration',
+							Resource: '*',
+							Condition: { Null: { 'lambda:SubnetIds': 'false' } },
+						},
+						{
+							Effect: 'Deny',
+							Action: 'lambda:UpdateFunctionConfiguration',
+							Resource: '*',
+							Condition: { Null: { 'lambda:SecurityGroupIds': 'false' } },
 						},
 					],
 				},
