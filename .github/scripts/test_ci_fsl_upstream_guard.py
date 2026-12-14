@@ -99,6 +99,7 @@ class ClassifyTest(unittest.TestCase):
         for status, body in (
             (403, b'{"message": "API rate limit exceeded for 192.0.2.1."}'),
             (403, b'{"message": "Repository access blocked"}'),
+            (403, b'{"message": "Resource not accessible by integration", "block": {"reason": "tos"}}'),
             (200, BLOCKED_RESPONSE[1]),
             (404, b'{"message": "Not Found"}'),
             (502, b'<html>Bad gateway</html>'),
