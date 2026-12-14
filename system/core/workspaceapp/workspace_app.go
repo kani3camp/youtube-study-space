@@ -38,6 +38,10 @@ type WorkspaceApp struct {
 	SortedMenuItems []repository.MenuDoc // メニューコードで昇順ソートして格納
 
 	nowFunc func() time.Time // テストの時刻注入用
+
+	// transferCollectionHistoryFunc は日次バッチの前日分 BigQuery 転送を差し替えるテスト用の注入点。
+	// nil のときは transferYesterdayCollectionHistoryToBigquery を使う。
+	transferCollectionHistoryFunc func(ctx context.Context, clientOption option.ClientOption) error
 }
 
 // Configs WorkspaceApp生成時に初期化すべきフィールド値
@@ -142,6 +146,8 @@ func NewWorkspaceApp(ctx context.Context, interactive bool, clientOption option.
 		logModeratorsBot:   discordSharedLogBot,
 		SortedMenuItems:    sortedMenuItems,
 		nowFunc:            nil,
+
+		transferCollectionHistoryFunc: nil,
 	}, nil
 }
 

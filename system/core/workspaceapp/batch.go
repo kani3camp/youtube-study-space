@@ -416,17 +416,11 @@ func collectionHistoryRetentionCutoff(now time.Time, retentionDays int) time.Tim
 	return time.Date(from.Year(), from.Month(), from.Day(), 0, 0, 0, 0, from.Location())
 }
 
+// BackupCollectionHistoryFromGcsToBigquery は日次バッチの履歴処理の入口。前回の転送と別の日であれば、
+// 前日分の BigQuery 転送が成功したときだけ、保持期間を過ぎた Firestore の履歴（生ライブチャットを含む）を
+// 削除し、最終転送日時を更新する。転送に失敗した日は何も削除しない。
 func (app *WorkspaceApp) BackupCollectionHistoryFromGcsToBigquery(ctx context.Context, clientOption option.ClientOption) error {
 	slog.Info(utils.NameOf(app.BackupCollectionHistoryFromGcsToBigquery))
-	return app.transferAndPurgeCollectionHistory(ctx, func(ctx context.Context) error {
-		return app.transferYesterdayCollectionHistoryToBigquery(ctx, clientOption)
-	})
-}
-
-// transferAndPurgeCollectionHistory は日次バッチの履歴処理の本体。前回の転送と別の日であれば、
-// transfer（前日分の BigQuery 転送）が成功したときだけ、保持期間を過ぎた Firestore の履歴
-// （生ライブチャットを含む）を削除し、最終転送日時を更新する。
-func (app *WorkspaceApp) transferAndPurgeCollectionHistory(ctx context.Context, transfer func(context.Context) error) error {
 	// 時間がかかる処理なのでトランザクションはなし
 	previousDate := app.Configs.Constants.LastTransferCollectionHistoryBigquery.In(timeutil.JapanLocation())
 	now := app.currentTime()
@@ -435,8 +429,12 @@ func (app *WorkspaceApp) transferAndPurgeCollectionHistory(ctx context.Context, 
 		app.MessageToOwner(ctx, "yesterday's collection histories are already reset today.")
 		return nil
 	}
-	if err := transfer(ctx); err != nil {
-		return err
+	transfer := app.transferYesterdayCollectionHistoryToBigquery
+	if app.transferCollectionHistoryFunc != nil {
+		transfer = app.transferCollectionHistoryFunc
+	}
+	if err := transfer(ctx, clientOption); err != nil {
+		return fmt.Errorf("transfer yesterday's collection history to BigQuery: %w", err)
 	}
 
 	// 一定期間前のライブチャットおよびユーザー行動ログを削除
