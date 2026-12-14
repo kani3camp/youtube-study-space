@@ -12,6 +12,7 @@ import (
 	"cloud.google.com/go/bigquery"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/api/googleapi"
 	"google.golang.org/api/option"
 )
 
@@ -67,6 +68,8 @@ func TestInspectRawLiveChatRetention(t *testing.T) {
 		want                                    RawLiveChatRetentionAudit
 		wantErr                                 bool
 		wantIs                                  error
+		wantNotIs                               []error
+		wantAPIStatus                           int
 	}{
 		"retired table in existing dataset": {
 			datasetStatus: http.StatusOK, tableStatus: http.StatusNotFound,
@@ -74,16 +77,17 @@ func TestInspectRawLiveChatRetention(t *testing.T) {
 		},
 		"missing dataset is an error": {
 			datasetStatus: http.StatusNotFound, tableStatus: http.StatusNotFound,
-			wantErr: true,
+			wantErr: true, wantAPIStatus: http.StatusNotFound,
+			wantNotIs: []error{ErrRawLiveChatTableUnverified, ErrRawLiveChatTableReappeared},
 		},
 		"table metadata failure is an error": {
 			datasetStatus: http.StatusOK, tableStatus: http.StatusForbidden,
-			wantErr: true, wantIs: ErrRawLiveChatTableUnverified,
+			wantErr: true, wantIs: ErrRawLiveChatTableUnverified, wantAPIStatus: http.StatusForbidden,
 		},
 		"reappeared table stays reported when the row aggregation fails": {
 			datasetStatus: http.StatusOK, tableStatus: http.StatusOK, queryStatus: http.StatusBadRequest,
 			want:    RawLiveChatRetentionAudit{TableExists: true},
-			wantErr: true, wantIs: ErrRawLiveChatTableReappeared,
+			wantErr: true, wantIs: ErrRawLiveChatTableReappeared, wantAPIStatus: http.StatusBadRequest,
 		},
 		"reappeared table is reported with its rows": {
 			datasetStatus: http.StatusOK, tableStatus: http.StatusOK,
@@ -116,6 +120,14 @@ func TestInspectRawLiveChatRetention(t *testing.T) {
 				require.Error(t, err)
 				if tc.wantIs != nil {
 					require.ErrorIs(t, err, tc.wantIs)
+				}
+				for _, notIs := range tc.wantNotIs {
+					require.NotErrorIs(t, err, notIs)
+				}
+				if tc.wantAPIStatus != 0 {
+					var apiErr *googleapi.Error
+					require.ErrorAs(t, err, &apiErr)
+					require.Equal(t, tc.wantAPIStatus, apiErr.Code)
 				}
 				require.Equal(t, tc.want, got)
 				return
