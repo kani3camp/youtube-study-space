@@ -262,14 +262,22 @@ class AwsCdkDeployGuardTest(unittest.TestCase):
             self.assertNotIn(target['trustStackName'], command)
             self.assertFalse({'--all', '--yes', '-v', '--verbose', '--debug', '--trace'} & set(command))
 
+    # 公開してよい行の完全な列挙。これ以外の行（件数・行数・CDK の出力の文字列）は出さない。
+    ALLOWED_LINES = {
+        'NO_CHANGES', 'CHANGES_PRESENT', 'CHANGES UNKNOWN', 'SECURITY_CHANGES', 'RESULT ok', 'RESULT failed',
+        'FAILURE unclassified', 'FAILURE security-approval-required', 'FAILURE access-denied',
+        'FAILURE cloudformation-validation-error', 'FAILURE asset-build-failed', 'FAILURE asset-publish-failed',
+        'FAILURE stack-rolled-back',
+    }
+
     def summary(self, lines, mode='diff', returncode=0):
         report = deploy.summarize(lines, CONFIG['stackName'], mode, returncode)
-        # 公開する行は固定コードと件数だけ。
-        for line in report:
-            self.assertRegex(line, r'^(CHANGES (UNKNOWN|add=\d+ modify=\d+ remove=\d+ import=\d+ replace=\d+)'
-                                   r'|NO_CHANGES|SECURITY_CHANGES|RESULT (ok|failed)|OUTPUT_LINES \d+'
-                                   r'|FAILURE [a-z-]+)$')
+        self.assertLessEqual(set(report), self.ALLOWED_LINES)
+        self.assertEqual(len(report), len(set(report)))
         return report
+
+    def test_published_lines_are_exactly_the_fixed_codes(self):
+        self.assertEqual(deploy.PUBLISHED_LINES, self.ALLOWED_LINES)
 
     # 実際の `cdk diff` の出力（--template でローカルのテンプレートと比較した結果）と同じ形式。
     REAL_DIFF = [
@@ -285,56 +293,62 @@ class AwsCdkDeployGuardTest(unittest.TestCase):
         '\n', '\n', '✨  Number of stacks with differences: 1\n',
     ]
 
-    def test_diff_publishes_only_counts(self):
+    def test_diff_publishes_only_whether_the_stack_changed(self):
         report = self.summary(self.REAL_DIFF)
-        self.assertEqual(report, ['CHANGES add=1 modify=2 remove=1 import=0 replace=1', 'SECURITY_CHANGES',
-                                  'RESULT ok', f'OUTPUT_LINES {len(self.REAL_DIFF)}'])
-        published = '\n'.join(report)
-        for hidden in ('OldTopic123', 'AWS::', 'snsnotifydiscord', 'OLD_TOKEN', 'Custom'):
-            self.assertNotIn(hidden, published)
+        self.assertEqual(report, ['CHANGES_PRESENT', 'SECURITY_CHANGES', 'RESULT ok'])
 
     def test_no_differences(self):
         lines = ['Stack AwsCdkStack\n', 'There were no differences\n', '\n',
                  '✨  Number of stacks with differences: 0\n']
-        self.assertEqual(self.summary(lines)[:2], ['CHANGES add=0 modify=0 remove=0 import=0 replace=0', 'NO_CHANGES'])
+        self.assertEqual(self.summary(lines), ['NO_CHANGES', 'RESULT ok'])
+
+    def test_resource_lines_that_text_parsing_used_to_miss_do_not_produce_wrong_information(self):
+        # construct のパスに空白を含むリソースの追加と、別のリソースの変更（CDK 2.1149 の差分フォーマッターの形式）。
+        lines = ['Stack AwsCdkStack\n', 'Resources\n',
+                 '[+] AWS::SNS::Topic My Topic/Resource MyTopic12345678\n',
+                 '[~] AWS::Lambda::Function fn fnABC\n', ' └─ [~] Timeout\n', '\n',
+                 '✨  Number of stacks with differences: 1\n']
+        self.assertEqual(self.summary(lines), ['CHANGES_PRESENT', 'RESULT ok'])
+        # 本文の量を変えても公開する内容は変わらない（行数を出さない）。
+        self.assertEqual(self.summary(lines[:4] + ['extra\n'] * 5 + lines[4:]), ['CHANGES_PRESENT', 'RESULT ok'])
 
     def test_multiline_values_shaped_like_old_allowlisted_lines_are_never_published(self):
         secret = 'Zq9SecretValue123'
         forged = [
             # スタック出力・失敗理由の複数行の値の続きが、以前の許可形式（リソース行・イベント行）と同じ形をしている。
-            'Outputs:\n', f'AwsCdkStack.Multi = first\n',
+            'Outputs:\n', 'AwsCdkStack.Multi = first\n',
             f'[+] AWS::IAM::Role path {secret}\n', f'[+] Custom::{secret} path Abc{secret}\n',
             f'AwsCdkStack | 1/1 | 12:00 | {secret.upper()} | AWS::S3::Bucket | b ({secret})\n',
             f'AwsCdkStack | 1/1 | 12:00 | UPDATE_FAILED | Custom::{secret} | x/Resource ({secret}) reason\n',
-            f'❌  AwsCdkStack failed: Error: {secret}\n', f'{secret}\n',
+            f'❌  AwsCdkStack failed: Error: {secret}\n', ' ✅  AwsCdkStack (no changes)\n', f'{secret}\n',
         ]
         for mode in ('diff', 'deploy'):
             for returncode in (0, 1):
                 with self.subTest(mode=mode, returncode=returncode):
-                    published = '\n'.join(self.summary(forged, mode, returncode))
+                    report = self.summary(forged, mode, returncode)
+                    published = '\n'.join(report)
                     self.assertNotIn(secret, published)
                     self.assertNotIn(secret.upper(), published)
-                    self.assertNotIn('Custom', published)
                     if mode == 'diff' and returncode == 0:
-                        # Resources 節の外の行は数えない。CDK の集計もないため件数は確定しない。
-                        self.assertIn('CHANGES UNKNOWN', published)
+                        # CDK の集計行がないため、変更の有無は確定しない。
+                        self.assertEqual(report[0], 'CHANGES UNKNOWN')
+                    if mode == 'deploy':
+                        # deploy の出力にはスタック出力の値が混ざるため、変更の有無は出さない。
+                        self.assertNotIn('NO_CHANGES', report)
 
-    def test_counts_fail_closed_when_they_do_not_match_cdk(self):
-        resources = ['Resources\n', '[+] AWS::SNS::Topic T TopicA\n', '\n']
+    def test_change_state_fails_closed_unless_cdk_reports_exactly_one_stack_count(self):
         cases = (
-            resources,  # CDK の集計行がない
-            resources + ['✨  Number of stacks with differences: 0\n'],  # 件数と CDK の集計が矛盾する
-            ['Resources\n', '\n', '✨  Number of stacks with differences: 1\n'],  # 数えられない変更（出力のみの差分など）
-            ['Resources\n', '[+] AWS::SNS::Topic T TopicA\n', '[~] AWS::SNS::Topic T TopicA\n', '\n',
-             '✨  Number of stacks with differences: 1\n'],  # 同じ論理 ID が重複する
-            resources + ['✨  Number of stacks with differences: 1\n'] * 2,  # 集計行が複数ある
-            resources + ['✨  Number of stacks with differences: 2\n'],
+            ['Resources\n', '[+] AWS::SNS::Topic T TopicA\n', '\n'],  # CDK の集計行がない
+            # 値の中に集計行と同じ形の行が混ざり、集計行が複数になる
+            ['✨  Number of stacks with differences: 0\n', '✨  Number of stacks with differences: 1\n'],
+            ['Number of stacks with differences: 0\n'] * 2,
+            ['✨  Number of stacks with differences: 2\n'],  # 単一スタックとして矛盾する
         )
         for lines in cases:
             with self.subTest(lines=lines):
                 report = self.summary(lines)
                 self.assertEqual(report[0], 'CHANGES UNKNOWN')
-                self.assertNotIn('NO_CHANGES', report)
+                self.assertFalse({'NO_CHANGES', 'CHANGES_PRESENT'} & set(report))
 
     def test_errors_are_reduced_to_fixed_failure_codes(self):
         lines = [
@@ -350,16 +364,16 @@ class AwsCdkDeployGuardTest(unittest.TestCase):
         report = self.summary(lines, 'deploy', 1)
         self.assertEqual(report, ['FAILURE stack-rolled-back', 'FAILURE cloudformation-validation-error',
                                   'FAILURE access-denied', 'FAILURE security-approval-required',
-                                  'RESULT failed', f'OUTPUT_LINES {len(lines)}'])
+                                  'RESULT failed'])
         self.assertEqual(self.summary(['something unexpected\n'], 'diff', 2),
-                         ['FAILURE unclassified', 'RESULT failed', 'OUTPUT_LINES 1'])
+                         ['FAILURE unclassified', 'RESULT failed'])
 
-    def test_deploy_reports_only_result_and_no_change_flag(self):
+    def test_deploy_reports_only_the_result_and_security_flag(self):
         self.assertEqual(self.summary([' ✅  AwsCdkStack (no changes)\n', 'Outputs:\n',
                                        'AwsCdkStack.ApiEndpointUrl = https://x.execute-api/\n'], 'deploy'),
-                         ['NO_CHANGES', 'RESULT ok', 'OUTPUT_LINES 3'])
-        self.assertEqual(self.summary(self.REAL_DIFF, 'deploy'), ['SECURITY_CHANGES', 'RESULT ok',
-                                                                  f'OUTPUT_LINES {len(self.REAL_DIFF)}'])
+                         ['RESULT ok'])
+        self.assertEqual(self.summary(self.REAL_DIFF, 'deploy'), ['SECURITY_CHANGES', 'RESULT ok'])
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -91,27 +91,33 @@ DEV の `AwsCdkStack` は、GitHub Actions の `Deploy AWS CDK`（[`deploy-aws-c
 | IAM 権限 | GitHub が引き受けるロールは、DEV アカウント・リージョンの CDK bootstrap ロール（`deploy` / `file-publishing` / `image-publishing` / `lookup`）への `sts:AssumeRole` だけを持つ |
 | GitHub Environment | `aws-cdk-dev-deploy`。デプロイできるブランチは `dev` だけ。Secret は置かず、識別子だけを Environment の変数に置く |
 | デプロイ対象 | `cdk diff` / `cdk deploy AwsCdkStack --exclusively --method change-set` だけ。diff は変更セットを作れなければテンプレート比較に切り替えずに失敗する。OIDC 信頼スタックはワークフローから変更しない |
-| ログ | 秘密値はテンプレートに置かない（OpenAI キーは Secrets Manager、API キーの値は AWS が生成）。Lambda/ECS の環境変数とパラメータは [`deploy-log-exposure.test.ts`](test/deploy-log-exposure.test.ts) の許可リストで固定する。CDK の出力の文字列は公開せず、固定コードと件数だけを出す（次節） |
+| ログ | 秘密値はテンプレートに置かない（OpenAI キーは Secrets Manager、API キーの値は AWS が生成）。Lambda/ECS の環境変数とパラメータは [`deploy-log-exposure.test.ts`](test/deploy-log-exposure.test.ts) の許可リストで固定する。CDK の出力の文字列・件数・行数は公開せず、固定コードだけを出す（次節） |
 
 正本は [`deploy/github-deploy-targets.json`](deploy/github-deploy-targets.json)。信頼ポリシー（[`lib/github-oidc-deploy-stack.ts`](lib/github-oidc-deploy-stack.ts)）と認証前の検査が同じファイルを読む。合成結果は [`github-oidc-deploy.test.ts`](test/github-oidc-deploy.test.ts)、ワークフローと検査は [`test_ci_aws_cdk_deploy.py`](../.github/scripts/test_ci_aws_cdk_deploy.py) で固定する。workflow のファイル名・Environment 名・ブランチを変えると `sub` が変わるため、信頼スタックの再適用が必要になる。
 
 #### 公開ログに出すもの
 
-CDK の出力には、デプロイ済みテンプレートとの差分本文（既存の環境変数名や値を含みうる）、CloudFormation の失敗理由、エラー本文、スタック出力の値（複数行を含む）が混ざる。複数行の値の続きはリソース行や進捗行と区別できず、論理 ID や `Custom::` の型名もテンプレート側で自由に決められる。そのため `aws_cdk_deploy.py run` は CDK の出力の文字列を一切公開せず、次の固定コードと件数だけを出す。
+CDK の出力には、デプロイ済みテンプレートとの差分本文（既存の環境変数名や値を含みうる）、CloudFormation の失敗理由、エラー本文、スタック出力の値（複数行を含む）が混ざる。複数行の値の続きはリソース行や進捗行と区別できず、論理 ID や `Custom::` の型名もテンプレート側で自由に決められる。差分本文の書式（construct のパスに空白を含むリソースなど）によっては、テキストからリソースの件数を数えると誤る。出力の行数からも、差分本文の量が分かってしまう。そのため `aws_cdk_deploy.py run` は、CDK の出力の文字列・リソースの件数・出力の行数を一切公開しない。出すのは次の固定コードだけで、この集合はテストで完全に列挙して固定している。
 
 | 行 | 内容 |
 | --- | --- |
-| `CHANGES add=<n> modify=<n> remove=<n> import=<n> replace=<n>` | `mode=diff` のリソース単位の変更件数（`replace` は置き換えを伴う、または伴いうる変更の件数） |
-| `CHANGES UNKNOWN` | 件数を確定できない。`Resources` 節の行数が CDK 自身の集計（`Number of stacks with differences`）と矛盾する、集計行がない、論理 ID が重複する、出力やパラメータだけの差分で数えられない、など |
-| `NO_CHANGES` | 変更なし（diff は件数が確定し 0 件のとき、deploy は CDK が変更なしと報告したとき） |
+| `NO_CHANGES` | `mode=diff` で、CDK の集計行（`Number of stacks with differences`）がちょうど 1 行あり、値が 0 |
+| `CHANGES_PRESENT` | `mode=diff` で、CDK の集計行がちょうど 1 行あり、値が 1 |
+| `CHANGES UNKNOWN` | `mode=diff` で変更の有無を確定できない（集計行がない、複数ある、単一スタックとして矛盾する値） |
 | `SECURITY_CHANGES` | IAM・セキュリティグループの変更を含む |
 | `FAILURE <code>` | 失敗の分類（`security-approval-required`・`access-denied`・`cloudformation-validation-error`・`asset-build-failed`・`asset-publish-failed`・`stack-rolled-back`・`unclassified`） |
 | `RESULT ok` / `RESULT failed` | 終了状態 |
-| `OUTPUT_LINES <n>` | CDK の出力の行数（本文は公開しない） |
 
-どのリソースがどう変わるか、IAM の変更内容、失敗理由は、DEV アカウントの管理者が AWS 側で確認する。
+`mode=deploy` は変更の有無を出さない（出力にスタック出力の値が混ざり、確実に判定できないため）。
 
-- 変更内容: ワークフローの `mode=diff` は変更セットを作って比較し、終わると削除する。同じ内容を確認するには、手元で同じ方法の diff を実行する（`pnpm cdk:diff AwsCdkStack --profile soraride-dev --method change-set --parameters ...`。パラメータは上記 dev の手順と同じ）。コンソールで確認する場合は、`pnpm cdk:deploy AwsCdkStack --profile soraride-dev --method prepare-change-set --change-set-name review --parameters ...` で実行しない変更セットを作り、CloudFormation コンソールの `AwsCdkStack` →「変更セット」で内容を見てから削除する。
+リソースの件数、どのリソースがどう変わるか、IAM の変更内容、失敗理由は、DEV アカウントの管理者が AWS 側で確認する。
+
+- 件数と変更内容: ワークフローの `mode=diff` は変更セットを作って比較し、終わると削除する。そのため、確認したいコミットを手元で checkout し、実行しない変更セットを作る。
+  1. `pnpm cdk:deploy AwsCdkStack --profile soraride-dev --method prepare-change-set --change-set-name review --parameters ...` を実行する（パラメータは上記 dev の手順と同じ）。
+  2. CloudFormation コンソールの `AwsCdkStack` →「変更セット」→ `review` を開く。または `aws cloudformation describe-change-set --stack-name AwsCdkStack --change-set-name review --region ap-northeast-1 --profile soraride-dev` を実行する。`Changes[].ResourceChange` の `Action`（`Add` / `Modify` / `Remove` / `Import`）と `Replacement` が、リソースごとの変更と件数になる。
+  3. 確認が終わったら `aws cloudformation delete-change-set --stack-name AwsCdkStack --change-set-name review --region ap-northeast-1 --profile soraride-dev` で削除する。
+
+  手元で `pnpm cdk:diff AwsCdkStack --profile soraride-dev --method change-set --parameters ...` を実行しても、ワークフローと同じ方法の差分を見られる。
 - 失敗理由・進捗: CloudFormation コンソールで `AwsCdkStack` の「イベント」を開く。または `aws cloudformation describe-stack-events --stack-name AwsCdkStack --region ap-northeast-1 --profile soraride-dev` で `ResourceStatusReason` を見る。
 - アセットのビルド失敗: 手元で `pnpm cdk:synth` と `docker build`（`system/Dockerfile.lambda` / `Dockerfile.fargate`）を実行して再現する。
 
@@ -200,7 +206,7 @@ gh workflow run deploy-aws-cdk.yml --ref dev -f environment=development -f mode=
 
 - 同じ Run の中で、資格情報の取得前に `aws-cdk` のテストと `cdk synth`（`ci-infra.yml`）を実行する。
 - `deploy` は `--require-approval broadening` で実行する。IAM やセキュリティグループを広げる変更があると、CI では確認できないため `FAILURE security-approval-required` で失敗する（`mode=diff` では `SECURITY_CHANGES` が出る）。
-- セキュリティ変更を承認するときは、まず `mode=diff` を実行し、Job Summary の `sha` と `CHANGES` の件数を確認する。変更の中身と IAM の内容は、上記「公開ログに出すもの」の手順で同じコミットを AWS 側の変更セットとして確認する。そのうえで同じコミットに対して `approve_security_changes=true` と `approved_sha=<確認した 40 桁の SHA>` を付けて実行する（`--require-approval never`）。`approved_sha` が実行時のコミットと一致しないと、資格情報の取得前に止まる。`dev` が先に進んでいたら、新しいコミットで diff からやり直す。
+- セキュリティ変更を承認するときは、まず `mode=diff` を実行し、Job Summary の `sha` と、`CHANGES_PRESENT` と `SECURITY_CHANGES` が出たことを確認する。件数・変更の中身・IAM の内容は、上記「公開ログに出すもの」の手順で、同じコミットから作った AWS 側の変更セットで確認する。そのうえで同じコミットに対して `approve_security_changes=true` と `approved_sha=<確認した 40 桁の SHA>` を付けて実行する（`--require-approval never`）。`approved_sha` が実行時のコミットと一致しないと、資格情報の取得前に止まる。`dev` が先に進んでいたら、新しいコミットで diff からやり直す。
 
   ```text
   gh workflow run deploy-aws-cdk.yml --ref dev -f environment=development -f mode=deploy -f approve_security_changes=true -f approved_sha=<SHA>

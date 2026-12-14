@@ -10,10 +10,10 @@
 - identity: OIDC で得た資格情報が、正本のアカウントの対象ロールであり、使うリージョンが正本と一致することを確かめる。
 - run: `cdk diff` / `cdk deploy` を AwsCdkStack だけに限定し、正本のリージョンで実行する。
 
-公開ログには固定のコードと件数だけを出す。CDK の出力（差分本文・失敗理由・スタック出力・エラー本文）は、
-論理 ID・型・状態のような一部の文字列も含めて公開しない。複数行の値の続きはリソース行と区別できないため、
-文字列を許可リストで通す方式は採らない。件数が出力の解釈に依存して確定できないときは UNKNOWN を出す。
-詳細は AWS 側（CloudFormation の変更セットとイベント）で確認する。
+公開ログには固定のコードだけを出す（PUBLISHED_LINES）。CDK の出力（差分本文・失敗理由・スタック出力・エラー本文）は、
+論理 ID・型・状態のような一部の文字列も、リソースの件数や出力の行数も含めて公開しない。複数行の値の続きは
+リソース行と区別できず、テキストからの件数の集計は書式に依存して誤りうるため。変更の有無を確定できないときは
+UNKNOWN を出す。件数と詳細は AWS 側（CloudFormation の変更セットとイベント）で確認する。
 """
 from __future__ import annotations
 
@@ -120,14 +120,7 @@ def cdk_command(config: dict, target: dict, mode: str, approve: bool) -> list[st
 
 
 ANSI = re.compile(r'\x1b\[[0-9;]*[A-Za-z]')
-# cdk diff のリソース行（`[~] AWS::Lambda::Function <path> <LogicalId> [影響]`）。件数を数えるためだけに使い、
-# 型・論理 ID などの文字列は公開しない。
-DIFF_RESOURCE = re.compile(
-    r'^\[(?P<op>[+~←-])\] (?:AWS|Custom)::[A-Za-z0-9]+(?:::[A-Za-z0-9]+)* (?:\S+ )?'
-    r'(?P<id>(?!(?:replace|destroy|orphan|import)(?: |$))[A-Za-z][A-Za-z0-9]{0,254})'
-    r'(?: (?P<impact>may be replaced|replace|destroy|orphan|import))?'
-    r'(?: \(OR move (?:from|to) \S+ via refactoring\))? *$')
-DIFF_KINDS = {'+': 'add', '~': 'modify', '-': 'remove', '←': 'import'}
+# `cdk diff` が最後に必ず 1 行だけ出す、差分のあったスタックの数。
 STACKS_WITH_DIFFERENCES = re.compile(r'^(?:✨ +)?Number of stacks with differences: (\d+)$')
 SECURITY_HEADINGS = ('IAM Statement Changes', 'IAM Policy Changes', 'Security Group Changes')
 # 失敗の分類。出力の本文は公開せず、該当した固定コードだけを出す。
@@ -140,19 +133,24 @@ FAILURE_CODES = (
     ('Failed to publish asset', 'asset-publish-failed'),
     ('ROLLBACK', 'stack-rolled-back'),
 )
+# 公開してよい行の完全な集合（FAILURE は FAILURE_CODES の固定コードと unclassified）。
+PUBLISHED_LINES = frozenset(
+    ['NO_CHANGES', 'CHANGES_PRESENT', 'CHANGES UNKNOWN', 'SECURITY_CHANGES', 'RESULT ok', 'RESULT failed',
+     'FAILURE unclassified'] + [f'FAILURE {code}' for _, code in FAILURE_CODES])
 
 
 def summarize(lines, stack: str, mode: str, returncode: int) -> list[str]:
-    """CDK の出力から、公開してよい固定コードと件数だけを作る。出力の文字列は一切返さない。"""
-    counts = {'add': 0, 'modify': 0, 'remove': 0, 'import': 0, 'replace': 0}
-    logical_ids = []
+    """CDK の出力から、公開してよい固定コードだけを作る。出力の文字列・件数・行数は一切返さない。
+
+    リソースの件数は出さない。差分本文の書式（construct のパスに空白を含むなど）や複数行の値によって
+    テキストからの集計が誤りうるため。件数とリソースごとの変更は AWS 側の変更セットで確認する。
+    変更の有無は、CDK の集計行がちょうど 1 行あり、単一スタックとして矛盾しないときだけ確定する。
+    deploy の出力にはスタック出力の値（複数行を含む）が混ざり変更の有無を確実に判定できないため、結果だけを出す。
+    """
     stacks_with_differences = []
-    in_resources = False
-    security_changes = no_changes = False
+    security_changes = False
     failures = []
-    total = 0
     for raw in lines:
-        total += 1
         line = ANSI.sub('', raw).rstrip('\r\n')
         text = line.strip()
         for needle, code in FAILURE_CODES:
@@ -160,42 +158,18 @@ def summarize(lines, stack: str, mode: str, returncode: int) -> list[str]:
                 failures.append(code)
         if text in SECURITY_HEADINGS:
             security_changes = True
-        if text == stack + ' (no changes)' or text.endswith(' ' + stack + ' (no changes)'):
-            no_changes = True
         match = STACKS_WITH_DIFFERENCES.match(text)
         if match:
             stacks_with_differences.append(int(match[1]))
-        # リソース行は `cdk diff` の Resources 節の中だけで数える。節は空行で終わる。
-        if mode == 'diff':
-            if line == 'Resources':
-                in_resources = True
-                continue
-            if in_resources and not text:
-                in_resources = False
-            if in_resources and not line.startswith((' ', '│', '└', '├')):
-                match = DIFF_RESOURCE.match(line)
-                if match:
-                    counts[DIFF_KINDS[match['op']]] += 1
-                    logical_ids.append(match['id'])
-                    if match['impact'] in ('replace', 'may be replaced'):
-                        counts['replace'] += 1
 
     report = []
     if mode == 'diff' and returncode == 0:
-        changed = sum(counts[kind] for kind in ('add', 'modify', 'remove', 'import'))
-        # CDK 自身の集計と一致し、論理 ID が重複しないときだけ件数を確定する。
-        consistent = (len(stacks_with_differences) == 1
-                      and stacks_with_differences[0] in (0, 1)
-                      and (stacks_with_differences[0] == 1) == (changed > 0)
-                      and len(logical_ids) == len(set(logical_ids)))
-        if consistent:
-            report.append('CHANGES ' + ' '.join(f'{kind}={counts[kind]}' for kind in counts))
+        if stacks_with_differences == [0]:
+            report.append('NO_CHANGES')
+        elif stacks_with_differences == [1]:
+            report.append('CHANGES_PRESENT')
         else:
             report.append('CHANGES UNKNOWN')
-        if consistent and changed == 0:
-            report.append('NO_CHANGES')
-    if mode == 'deploy' and returncode == 0 and no_changes:
-        report.append('NO_CHANGES')
     if security_changes:
         report.append('SECURITY_CHANGES')
     if returncode == 0:
@@ -203,7 +177,9 @@ def summarize(lines, stack: str, mode: str, returncode: int) -> list[str]:
     else:
         report += [f'FAILURE {code}' for code in failures or ['unclassified']]
         report.append('RESULT failed')
-    report.append(f'OUTPUT_LINES {total}')
+    # 固定コード以外は、どの経路でも公開しない（python -O でも外れないよう assert は使わない）。
+    if not set(report) <= PUBLISHED_LINES:
+        raise RuntimeError('summary-not-allowlisted')
     return report
 
 
@@ -213,7 +189,7 @@ def run(config: dict, target: dict, mode: str, approve: bool) -> int:
                FORCE_COLOR='0', NO_COLOR='1',
                # 認証後に設定された値に関わらず、正本のリージョンを使う。
                AWS_REGION=target['region'], AWS_DEFAULT_REGION=target['region'])
-    # CDK の出力は runner のメモリだけで扱い、公開ログには固定コードと件数だけを書く。
+    # CDK の出力は runner のメモリだけで扱い、公開ログには固定コードだけを書く。
     with subprocess.Popen(command, cwd=CDK_DIR, env=env, stdout=subprocess.PIPE,
                           stderr=subprocess.STDOUT, text=True, errors='replace') as process:
         output = process.stdout.readlines()
