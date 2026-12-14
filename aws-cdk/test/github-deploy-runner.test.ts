@@ -14,23 +14,33 @@ import * as cdk from 'aws-cdk-lib'
 import * as iam from 'aws-cdk-lib/aws-iam'
 import * as sns from 'aws-cdk-lib/aws-sns'
 import {
+	assertProductionTemplateStructure,
 	changeSetDiffMethod,
 	classifyDiff,
 	classifyFailure,
 	deployChangeSetName,
 	execute,
+	inspectProductionTemplateDiff,
+	isAllowedBootstrapImageUri,
 	isPublishableSummary,
 	PUBLISHED_LINES,
 	runFromEnvironment,
 	SilentDecisionIoHost,
 	securityApproval,
 	stackSelector,
+	validateProductionChangeSet,
 	type ToolkitLike,
 } from '../lib/github-deploy-runner'
 import { loadGitHubDeployTargets } from '../lib/github-deploy-targets'
+import {
+	PRODUCTION_BATCH_TASK_DEFINITION,
+	PRODUCTION_LAMBDA_TARGETS,
+	PRODUCTION_SFN_POLICIES,
+} from '../lib/github-production-execution'
 
 const config = loadGitHubDeployTargets()
 const target = config.targets.development
+const prodTarget = config.targets.production
 const SECRET = 'Zq9SecretValue123'
 const SHA = 'a'.repeat(40)
 
@@ -43,6 +53,7 @@ const ALLOWED_LINES = [
 	'RESULT ok',
 	'RESULT failed',
 	'FAILURE security-approval-required',
+	'FAILURE disallowed-production-change',
 	'FAILURE unexpected-prompt',
 	'FAILURE prompt-declined',
 	'FAILURE synth-failed',
@@ -514,11 +525,37 @@ describe('runner entry', () => {
 		try {
 			const resultFile = path.join(dir, 'result')
 			const code = await runFromEnvironment(
-				{ config, targetName: 'production', mode: 'diff', resultFile, outdir: path.join(dir, 'out'), appDirectory: dir },
+				{ config, targetName: 'staging', mode: 'diff', resultFile, outdir: path.join(dir, 'out'), appDirectory: dir },
 				{},
 			)
 			expect(code).toBe(1)
 			expect(fs.readFileSync(resultFile, 'utf8')).toBe('FAILURE unclassified\nRESULT failed\n')
+		} finally {
+			fs.rmSync(dir, { recursive: true, force: true })
+		}
+	})
+
+	test('production deploy requires approved_sha and rejects approve_security_changes', async () => {
+		const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'github-deploy-entry-prod-'))
+		try {
+			const resultFile = path.join(dir, 'result')
+			for (const env of [
+				{ AWS_CDK_MODE: 'deploy', GITHUB_SHA: SHA, AWS_CDK_APPROVED_SHA: '' },
+				{ AWS_CDK_MODE: 'deploy', GITHUB_SHA: SHA, AWS_CDK_APPROVED_SHA: 'b'.repeat(40) },
+				{
+					AWS_CDK_MODE: 'deploy',
+					GITHUB_SHA: SHA,
+					AWS_CDK_APPROVED_SHA: SHA,
+					AWS_CDK_APPROVE_SECURITY_CHANGES: 'true',
+				},
+			]) {
+				const code = await runFromEnvironment(
+					{ config, targetName: 'production', mode: 'deploy', resultFile, outdir: path.join(dir, 'out'), appDirectory: dir },
+					env,
+				)
+				expect(code).toBe(1)
+				expect(fs.readFileSync(resultFile, 'utf8')).toBe('FAILURE unclassified\nRESULT failed\n')
+			}
 		} finally {
 			fs.rmSync(dir, { recursive: true, force: true })
 		}
@@ -537,5 +574,329 @@ describe('runner entry', () => {
 		} finally {
 			fs.rmSync(dir, { recursive: true, force: true })
 		}
+	})
+})
+
+describe('production two-phase deploy and change-set inspection gate', () => {
+	const PROD_STACK_ARN = `arn:aws:cloudformation:${prodTarget.region}:${prodTarget.account}:stack/AwsCdkStack/11111111-2222-3333-4444-555555555555`
+	const PROD_CHANGESET_ARN = `arn:aws:cloudformation:${prodTarget.region}:${prodTarget.account}:changeSet/${CHANGE_SET_NAME}/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee`
+	const OLD_TAG = '0'.repeat(64)
+	const NEW_TAG = 'f'.repeat(64)
+	const subImageUri = (tag: string) => ({
+		'Fn::Sub': `\${AWS::AccountId}.dkr.ecr.\${AWS::Region}.\${AWS::URLSuffix}/cdk-hnb659fds-container-assets-\${AWS::AccountId}-\${AWS::Region}:${tag}`,
+	})
+
+	const makeLambdaDiff = (oldTag = OLD_TAG, newTag = NEW_TAG) => ({
+		isDifferent: true,
+		isAddition: false,
+		isRemoval: false,
+		otherChanges: { Metadata: { oldValue: 'a', newValue: 'b' } },
+		propertyUpdates: {
+			Code: {
+				oldValue: { ImageUri: subImageUri(oldTag) },
+				newValue: { ImageUri: subImageUri(newTag) },
+			},
+		},
+	})
+
+	const makeBatchDiff = (oldTag = OLD_TAG, newTag = NEW_TAG) => ({
+		isDifferent: true,
+		isAddition: false,
+		isRemoval: false,
+		otherChanges: {},
+		propertyUpdates: {
+			ContainerDefinitions: {
+				oldValue: [{ Name: 'daily-batch', Essential: true, Image: subImageUri(oldTag) }],
+				newValue: [{ Name: 'daily-batch', Essential: true, Image: subImageUri(newTag) }],
+			},
+		},
+	})
+
+	const makeTemplateDiffs = (resourceDiffs: Record<string, unknown>) => ({
+		AwsCdkStack: {
+			transform: undefined,
+			unknown: { isEmpty: true },
+			conditions: { isEmpty: true },
+			mappings: { isEmpty: true },
+			parameters: { isEmpty: true },
+			outputs: { isEmpty: true },
+			iamChanges: { hasChanges: false },
+			securityGroupChanges: { hasChanges: false },
+			resources: { diffs: resourceDiffs },
+		},
+	})
+
+	const makeChangeSet = (changes: unknown[], extra: Record<string, unknown> = {}) => ({
+		ChangeSetId: PROD_CHANGESET_ARN,
+		ChangeSetName: CHANGE_SET_NAME,
+		StackId: PROD_STACK_ARN,
+		StackName: 'AwsCdkStack',
+		Status: 'CREATE_COMPLETE',
+		ExecutionStatus: 'AVAILABLE',
+		Changes: changes,
+		...extra,
+	})
+
+	const lambdaChange = (logicalId: string = PRODUCTION_LAMBDA_TARGETS[0].logicalId) => ({
+		Type: 'Resource',
+		ResourceChange: {
+			Action: 'Modify',
+			LogicalResourceId: logicalId,
+			ResourceType: 'AWS::Lambda::Function',
+			Replacement: 'False',
+			Scope: ['Properties', 'Metadata'],
+			Details: [
+				{ Target: { Attribute: 'Properties', Name: 'Code' } },
+				{ Target: { Attribute: 'Metadata' } },
+			],
+		},
+	})
+
+	const batchChange = () => ({
+		Type: 'Resource',
+		ResourceChange: {
+			Action: 'Modify',
+			LogicalResourceId: PRODUCTION_BATCH_TASK_DEFINITION.logicalId,
+			ResourceType: 'AWS::ECS::TaskDefinition',
+			Replacement: 'True',
+			Scope: ['Properties'],
+			Details: [{ Target: { Attribute: 'Properties', Name: 'ContainerDefinitions' } }],
+		},
+	})
+
+	const sfnPolicyDynamicChange = (policyLogicalId: string = PRODUCTION_SFN_POLICIES[0].policyLogicalId) => ({
+		Type: 'Resource',
+		ResourceChange: {
+			Action: 'Modify',
+			LogicalResourceId: policyLogicalId,
+			ResourceType: 'AWS::IAM::Policy',
+			Replacement: 'False',
+			Scope: ['Properties'],
+			Details: [
+				{
+					Target: { Attribute: 'Properties', Name: 'PolicyDocument' },
+					Evaluation: 'Dynamic',
+					ChangeSource: 'ResourceReference',
+					CausingEntity: PRODUCTION_BATCH_TASK_DEFINITION.logicalId,
+				},
+			],
+		},
+	})
+
+	test('validates bootstrap ECR image URIs and rejects external images', () => {
+		expect(isAllowedBootstrapImageUri(subImageUri(NEW_TAG), prodTarget)).toBe(true)
+		expect(
+			isAllowedBootstrapImageUri(
+				`${prodTarget.account}.dkr.ecr.${prodTarget.region}.amazonaws.com/cdk-hnb659fds-container-assets-${prodTarget.account}-${prodTarget.region}:${NEW_TAG}`,
+				prodTarget,
+			),
+		).toBe(true)
+		expect(isAllowedBootstrapImageUri('public.ecr.aws/evil/img:latest', prodTarget)).toBe(false)
+		expect(
+			isAllowedBootstrapImageUri(
+				`657533259235.dkr.ecr.ap-northeast-1.amazonaws.com/cdk-hnb659fds-container-assets-657533259235-ap-northeast-1:${NEW_TAG}`,
+				prodTarget,
+			),
+		).toBe(false)
+		expect(isAllowedBootstrapImageUri({ 'Fn::Sub': 'not-bootstrap:latest' }, prodTarget)).toBe(false)
+	})
+
+	test('allows production Lambda + Batch image update with dynamic SFN policies and executes the verified ChangeSet ARN', async () => {
+		const host = new SilentDecisionIoHost(false, { stackName: 'AwsCdkStack', target: prodTarget })
+		const templateDiffs = makeTemplateDiffs({
+			[PRODUCTION_LAMBDA_TARGETS[0].logicalId]: makeLambdaDiff(),
+			[PRODUCTION_BATCH_TASK_DEFINITION.logicalId]: makeBatchDiff(),
+			// 既知の日本語→?化のような非変更リソースがテンプレート差分に混入していても ChangeSet 外なら誤拒否しない。
+			dailybatchsfn40EFB89E: { isDifferent: true, propertyUpdates: { DefinitionString: {} } },
+		})
+		const changeSet = makeChangeSet([
+			lambdaChange(),
+			batchChange(),
+			...PRODUCTION_SFN_POLICIES.map((p) => sfnPolicyDynamicChange(p.policyLogicalId)),
+		])
+
+		const deploy = jest.fn(async (_cx: unknown, options: any) => {
+			if (options.deploymentMethod.method === 'change-set') {
+				expect(options.deploymentMethod).toEqual({
+					method: 'change-set',
+					changeSetName: CHANGE_SET_NAME,
+					execute: false,
+				})
+				const confirmed = await host.requestResponse(
+					request('CDK_TOOLKIT_I5060', { permissionChangeType: PermissionChangeType.NONE, templateDiffs }, true),
+				)
+				expect(confirmed).toBe(true)
+				await host.notify({
+					time: new Date(),
+					level: 'info',
+					action: 'deploy',
+					code: 'CDK_TOOLKIT_I5900',
+					message: 'prepared',
+					data: { type: 'did-deploy-stack', noOp: false, outputs: {}, stackArn: PROD_STACK_ARN, changeSet },
+				})
+				return { stacks: [] }
+			}
+			expect(options.deploymentMethod).toEqual({
+				method: 'execute-change-set',
+				changeSetName: PROD_CHANGESET_ARN,
+			})
+			return { stacks: [] }
+		})
+
+		const lines = await execute(
+			{ diff: jest.fn(), deploy } as unknown as ToolkitLike,
+			host,
+			{} as never,
+			config,
+			prodTarget,
+			'deploy',
+			CHANGE_SET_NAME,
+		)
+		expect(lines).toEqual(['CHANGES_PRESENT', 'RESULT ok'])
+		expect(deploy).toHaveBeenCalledTimes(2)
+		expectPublishable(lines)
+	})
+
+	test('skips execute-change-set when production prepared change set is a noOp', async () => {
+		const host = new SilentDecisionIoHost(false, { stackName: 'AwsCdkStack', target: prodTarget })
+		const deploy = jest.fn(async () => {
+			await host.notify({
+				time: new Date(),
+				level: 'info',
+				action: 'deploy',
+				code: 'CDK_TOOLKIT_I5900',
+				message: 'noOp',
+				data: { type: 'did-deploy-stack', noOp: true, outputs: {}, stackArn: PROD_STACK_ARN },
+			})
+			return { stacks: [] }
+		})
+		const lines = await execute(
+			{ diff: jest.fn(), deploy } as unknown as ToolkitLike,
+			host,
+			{} as never,
+			config,
+			prodTarget,
+			'deploy',
+			CHANGE_SET_NAME,
+		)
+		expect(lines).toEqual(['CHANGES UNKNOWN', 'RESULT ok'])
+		expect(deploy).toHaveBeenCalledTimes(1)
+		expectPublishable(lines)
+	})
+
+	test.each([
+		['new resource Add', [lambdaChange(), { Type: 'Resource', ResourceChange: { Action: 'Add', LogicalResourceId: 'NewBucket', ResourceType: 'AWS::S3::Bucket', Replacement: 'False', Scope: ['Properties'], Details: [{ Target: { Attribute: 'Properties', Name: 'BucketName' } }] } }]],
+		['resource Remove', [{ Type: 'Resource', ResourceChange: { Action: 'Remove', LogicalResourceId: PRODUCTION_LAMBDA_TARGETS[0].logicalId, ResourceType: 'AWS::Lambda::Function', Replacement: 'False', Scope: ['Properties'], Details: [{ Target: { Attribute: 'Properties', Name: 'Code' } }] } }]],
+		['VPC / SecurityGroup change', [{ Type: 'Resource', ResourceChange: { Action: 'Modify', LogicalResourceId: 'BatchSecurityGroup77EC865F', ResourceType: 'AWS::EC2::SecurityGroup', Replacement: 'False', Scope: ['Properties'], Details: [{ Target: { Attribute: 'Properties', Name: 'SecurityGroupEgress' } }] } }]],
+		['other IAM Role change', [{ Type: 'Resource', ResourceChange: { Action: 'Modify', LogicalResourceId: 'dailybatchsfnRoleAA7A1262', ResourceType: 'AWS::IAM::Role', Replacement: 'False', Scope: ['Properties'], Details: [{ Target: { Attribute: 'Properties', Name: 'AssumeRolePolicyDocument' } }] } }]],
+		['Lambda Permission change', [{ Type: 'Resource', ResourceChange: { Action: 'Modify', LogicalResourceId: 'snsnotifydiscordAllowInvokeAwsCdkStackAlarmsTopicB2B9E3CEEF84A8BA', ResourceType: 'AWS::Lambda::Permission', Replacement: 'False', Scope: ['Properties'], Details: [{ Target: { Attribute: 'Properties', Name: 'Principal' } }] } }]],
+		['API Gateway / Secrets / Scheduler change', [{ Type: 'Resource', ResourceChange: { Action: 'Modify', LogicalResourceId: 'YoutubeStudySpaceSecret0B4DBBEF', ResourceType: 'AWS::SecretsManager::Secret', Replacement: 'False', Scope: ['Properties'], Details: [{ Target: { Attribute: 'Properties', Name: 'Description' } }] } }]],
+		['SFN IAM::Policy without DailyBatchTaskDefinition change', [sfnPolicyDynamicChange()]],
+		['SFN IAM::Policy with Static/DirectModification change', [batchChange(), { Type: 'Resource', ResourceChange: { Action: 'Modify', LogicalResourceId: PRODUCTION_SFN_POLICIES[0].policyLogicalId, ResourceType: 'AWS::IAM::Policy', Replacement: 'False', Scope: ['Properties'], Details: [{ Target: { Attribute: 'Properties', Name: 'PolicyDocument' }, Evaluation: 'Static', ChangeSource: 'DirectModification' }] } }]],
+		['Lambda property other than Code (Environment)', [{ Type: 'Resource', ResourceChange: { Action: 'Modify', LogicalResourceId: PRODUCTION_LAMBDA_TARGETS[0].logicalId, ResourceType: 'AWS::Lambda::Function', Replacement: 'False', Scope: ['Properties'], Details: [{ Target: { Attribute: 'Properties', Name: 'Environment' } }] } }]],
+		['Lambda Replacement: True', [{ Type: 'Resource', ResourceChange: { Action: 'Modify', LogicalResourceId: PRODUCTION_LAMBDA_TARGETS[0].logicalId, ResourceType: 'AWS::Lambda::Function', Replacement: 'True', Scope: ['Properties'], Details: [{ Target: { Attribute: 'Properties', Name: 'Code' } }] } }]],
+		['TaskDefinition property other than ContainerDefinitions (ExecutionRoleArn)', [{ Type: 'Resource', ResourceChange: { Action: 'Modify', LogicalResourceId: PRODUCTION_BATCH_TASK_DEFINITION.logicalId, ResourceType: 'AWS::ECS::TaskDefinition', Replacement: 'True', Scope: ['Properties'], Details: [{ Target: { Attribute: 'Properties', Name: 'ExecutionRoleArn' } }] } }]],
+		['Nested stack ChangeSetId on resource', [{ Type: 'Resource', ResourceChange: { Action: 'Modify', LogicalResourceId: PRODUCTION_LAMBDA_TARGETS[0].logicalId, ResourceType: 'AWS::Lambda::Function', Replacement: 'False', Scope: ['Properties'], ChangeSetId: 'arn:nested', Details: [{ Target: { Attribute: 'Properties', Name: 'Code' } }] } }]],
+		['Non-Resource change type (macro/transform)', [{ Type: 'Transform' }]],
+	])('rejects disallowed change set before execution: %s', (_label, changes) => {
+		const summary = inspectProductionTemplateDiff(
+			makeTemplateDiffs({
+				[PRODUCTION_LAMBDA_TARGETS[0].logicalId]: makeLambdaDiff(),
+				[PRODUCTION_BATCH_TASK_DEFINITION.logicalId]: makeBatchDiff(),
+			}),
+			'AwsCdkStack',
+			prodTarget,
+		)
+		expect(() => validateProductionChangeSet(makeChangeSet(changes) as any, summary)).toThrow(ToolkitError)
+	})
+
+	test('rejects tampered SFN IAM::Policy template content even if ChangeSet reports Dynamic ref', () => {
+		const summary = inspectProductionTemplateDiff(
+			makeTemplateDiffs({
+				[PRODUCTION_BATCH_TASK_DEFINITION.logicalId]: makeBatchDiff(),
+				[PRODUCTION_SFN_POLICIES[0].policyLogicalId]: {
+					isDifferent: true,
+					isAddition: false,
+					isRemoval: false,
+					propertyUpdates: { PolicyDocument: { oldValue: {}, newValue: { Statement: [] } } },
+					otherChanges: {},
+				},
+			}),
+			'AwsCdkStack',
+			prodTarget,
+		)
+		expect(summary.unchangedSfnPolicyIds.has(PRODUCTION_SFN_POLICIES[0].policyLogicalId)).toBe(false)
+		expect(() =>
+			validateProductionChangeSet(makeChangeSet([batchChange(), sfnPolicyDynamicChange()]) as any, summary),
+		).toThrow(ToolkitError)
+	})
+
+	test('rejects paginated or nested ChangeSet metadata and synthesized Transform / NestedStack', () => {
+		const summary = inspectProductionTemplateDiff(
+			makeTemplateDiffs({ [PRODUCTION_LAMBDA_TARGETS[0].logicalId]: makeLambdaDiff() }),
+			'AwsCdkStack',
+			prodTarget,
+		)
+		expect(() =>
+			validateProductionChangeSet(makeChangeSet([lambdaChange()], { NextToken: 'page2' }) as any, summary),
+		).toThrow(ToolkitError)
+		expect(() =>
+			validateProductionChangeSet(makeChangeSet([lambdaChange()], { ParentChangeSetId: 'arn:parent' }) as any, summary),
+		).toThrow(ToolkitError)
+		expect(() => assertProductionTemplateStructure({ Transform: 'AWS::Serverless-2016-10-31', Resources: {} })).toThrow(ToolkitError)
+		expect(() =>
+			assertProductionTemplateStructure({ Resources: { Nested: { Type: 'AWS::CloudFormation::Stack' } } }),
+		).toThrow(ToolkitError)
+		expect(() =>
+			assertProductionTemplateStructure({ Resources: { Fn: { Type: 'AWS::Lambda::Function' } } }),
+		).not.toThrow()
+	})
+
+	test('disallowed production change aborts before execute-change-set with fixed code', async () => {
+		const host = new SilentDecisionIoHost(false, { stackName: 'AwsCdkStack', target: prodTarget })
+		const templateDiffs = makeTemplateDiffs({
+			[PRODUCTION_BATCH_TASK_DEFINITION.logicalId]: makeBatchDiff(),
+		})
+		const badChangeSet = makeChangeSet([
+			batchChange(),
+			{
+				Type: 'Resource',
+				ResourceChange: {
+					Action: 'Add',
+					LogicalResourceId: 'RogueRole',
+					ResourceType: 'AWS::IAM::Role',
+					Replacement: 'False',
+					Scope: ['Properties'],
+					Details: [{ Target: { Attribute: 'Properties', Name: 'AssumeRolePolicyDocument' } }],
+				},
+			},
+		])
+		const deploy = jest.fn(async () => {
+			await host.requestResponse(
+				request('CDK_TOOLKIT_I5060', { permissionChangeType: PermissionChangeType.NONE, templateDiffs }, true),
+			)
+			await host.notify({
+				time: new Date(),
+				level: 'info',
+				action: 'deploy',
+				code: 'CDK_TOOLKIT_I5900',
+				message: 'prepared',
+				data: { type: 'did-deploy-stack', noOp: false, outputs: {}, stackArn: PROD_STACK_ARN, changeSet: badChangeSet },
+			})
+			return { stacks: [] }
+		})
+		const lines = await execute(
+			{ diff: jest.fn(), deploy } as unknown as ToolkitLike,
+			host,
+			{} as never,
+			config,
+			prodTarget,
+			'deploy',
+			CHANGE_SET_NAME,
+		)
+		// execute-change-set (2nd deploy call) must NEVER happen!
+		expect(deploy).toHaveBeenCalledTimes(1)
+		expect(lines).toEqual(['CHANGES_PRESENT', 'FAILURE disallowed-production-change', 'RESULT failed'])
+		expectPublishable(lines)
 	})
 })

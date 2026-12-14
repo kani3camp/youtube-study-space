@@ -9,17 +9,30 @@ import { AwsCdkStack } from '../lib/aws-cdk-stack'
 import {
 	githubSubject,
 	loadGitHubDeployTargets,
+	productionRoles,
+	type GitHubDeployTarget,
 } from '../lib/github-deploy-targets'
 import {
 	bootstrapQualifierOf,
 	GitHubOidcDeployStack,
 } from '../lib/github-oidc-deploy-stack'
+import {
+	executionStack,
+	PRODUCTION_BATCH_TASK_DEFINITION,
+	PRODUCTION_EXECUTION_STACK_NAME,
+	PRODUCTION_LAMBDA_TARGETS,
+	PRODUCTION_SFN_POLICIES,
+	PRODUCTION_SFN_TOPICS,
+	type StackResourceSummary,
+} from '../lib/github-production-execution'
 
 const config = loadGitHubDeployTargets()
 const dev = config.targets.development
+const prod = config.targets.production
 const ISSUER = 'token.actions.githubusercontent.com'
 const DEV_ACCOUNT = '657533259235'
-const DEV_REGION = 'ap-northeast-1'
+const PROD_ACCOUNT = '652333062396'
+const REGION = 'ap-northeast-1'
 
 // CloudFormation の Fn::Join / Ref を、比較しやすい `${AWS::AccountId}` 形式の文字列へ戻す。
 const render = (value: unknown): string => {
@@ -31,21 +44,96 @@ const render = (value: unknown): string => {
 	throw new Error(`Unsupported intrinsic: ${JSON.stringify(value)}`)
 }
 
-const synthTrust = () => {
+const synthTrust = (target: GitHubDeployTarget) => {
 	const app = new cdk.App()
-	const stack = new GitHubOidcDeployStack(app, dev.trustStackName, {
+	const stack = new GitHubOidcDeployStack(app, target.trustStackName, {
 		config,
-		target: dev,
+		target,
 		bootstrapQualifier: bootstrapQualifierOf(app),
 	})
 	return Template.fromStack(stack).toJSON() as {
 		Parameters: Record<string, { AllowedValues?: string[]; Default?: string }>
 		Resources: Record<string, { Type: string; Condition?: string; Properties: any }>
+		Outputs?: Record<string, { Value: unknown }>
 	}
 }
 
-describe('GitHubOidcDeployStack', () => {
-	const template = synthTrust()
+const sampleInventory = (): StackResourceSummary[] => [
+	...PRODUCTION_LAMBDA_TARGETS.flatMap(({ logicalId, functionName, serviceRoleLogicalId }, idx) => [
+		{
+			LogicalResourceId: logicalId,
+			ResourceType: 'AWS::Lambda::Function',
+			PhysicalResourceId: functionName,
+			ResourceStatus: 'UPDATE_COMPLETE',
+		},
+		{
+			LogicalResourceId: serviceRoleLogicalId,
+			ResourceType: 'AWS::IAM::Role',
+			PhysicalResourceId: `AwsCdkStack-lambdaRole${idx}-ABC123`,
+			ResourceStatus: 'CREATE_COMPLETE',
+		},
+	]),
+	{
+		LogicalResourceId: PRODUCTION_BATCH_TASK_DEFINITION.logicalId,
+		ResourceType: 'AWS::ECS::TaskDefinition',
+		PhysicalResourceId: `arn:aws:ecs:${REGION}:${PROD_ACCOUNT}:task-definition/${PRODUCTION_BATCH_TASK_DEFINITION.family}:12`,
+		ResourceStatus: 'UPDATE_COMPLETE',
+	},
+	{
+		LogicalResourceId: PRODUCTION_BATCH_TASK_DEFINITION.executionRoleLogicalId,
+		ResourceType: 'AWS::IAM::Role',
+		PhysicalResourceId: 'AwsCdkStack-DailyBatchExecRole-EX123',
+		ResourceStatus: 'CREATE_COMPLETE',
+	},
+	{
+		LogicalResourceId: PRODUCTION_BATCH_TASK_DEFINITION.taskRoleLogicalId,
+		ResourceType: 'AWS::IAM::Role',
+		PhysicalResourceId: 'AwsCdkStack-DailyBatchTaskRole-TK123',
+		ResourceStatus: 'CREATE_COMPLETE',
+	},
+	...PRODUCTION_SFN_POLICIES.flatMap(({ policyLogicalId, roleLogicalId }, idx) => [
+		{
+			LogicalResourceId: policyLogicalId,
+			ResourceType: 'AWS::IAM::Policy',
+			PhysicalResourceId: `AwsCd-sfnpo-POL${idx}`,
+			ResourceStatus: 'UPDATE_COMPLETE',
+		},
+		{
+			LogicalResourceId: roleLogicalId,
+			ResourceType: 'AWS::IAM::Role',
+			PhysicalResourceId: `AwsCdkStack-sfnRole${idx}-SFN123`,
+			ResourceStatus: 'CREATE_COMPLETE',
+		},
+	]),
+	{
+		LogicalResourceId: PRODUCTION_SFN_TOPICS[0],
+		ResourceType: 'AWS::SNS::Topic',
+		PhysicalResourceId: `arn:aws:sns:${REGION}:${PROD_ACCOUNT}:AwsCdkStack-AlarmsTopic-ALM123`,
+		ResourceStatus: 'CREATE_COMPLETE',
+	},
+	{
+		LogicalResourceId: PRODUCTION_SFN_TOPICS[1],
+		ResourceType: 'AWS::SNS::Topic',
+		PhysicalResourceId: `arn:aws:sns:${REGION}:${PROD_ACCOUNT}:AwsCdkStack-BatchCompletionTopic-CMP123`,
+		ResourceStatus: 'CREATE_COMPLETE',
+	},
+	// Custom Resource Lambda や無関係なロールがインベントリにあっても取り込まれないことを確かめる。
+	{
+		LogicalResourceId: 'LogRetentionaae0aa3c5b4d4f87b02d85b201efdd8aFD4BFC8A',
+		ResourceType: 'AWS::Lambda::Function',
+		PhysicalResourceId: 'AwsCdkStack-LogRetention-XYZ',
+		ResourceStatus: 'CREATE_COMPLETE',
+	},
+	{
+		LogicalResourceId: 'CustomVpcRestrictDefaultSGCustomResourceProviderRole26592FE0',
+		ResourceType: 'AWS::IAM::Role',
+		PhysicalResourceId: 'AwsCdkStack-CustomVpcRole-XYZ',
+		ResourceStatus: 'CREATE_COMPLETE',
+	},
+]
+
+describe('GitHubOidcDeployStack (development)', () => {
+	const template = synthTrust(dev)
 	const resources = Object.values(template.Resources)
 	const role = resources.find((r) => r.Type === 'AWS::IAM::Role')!.Properties
 
@@ -116,7 +204,7 @@ describe('GitHubOidcDeployStack', () => {
 		expect(grant.Resource.map(render)).toEqual(
 			['deploy', 'file-publishing', 'image-publishing', 'lookup'].map(
 				(kind) =>
-					`arn:\${AWS::Partition}:iam::${DEV_ACCOUNT}:role/cdk-hnb659fds-${kind}-role-${DEV_ACCOUNT}-${DEV_REGION}`,
+					`arn:\${AWS::Partition}:iam::${DEV_ACCOUNT}:role/cdk-hnb659fds-${kind}-role-${DEV_ACCOUNT}-${REGION}`,
 			),
 		)
 	})
@@ -143,7 +231,7 @@ describe('GitHubOidcDeployStack', () => {
 		const resolved = [...needed].map((arn) =>
 			arn
 				.split('${AWS::AccountId}').join(DEV_ACCOUNT)
-				.split('${AWS::Region}').join(DEV_REGION),
+				.split('${AWS::Region}').join(REGION),
 		)
 		const granted = new Set<string>(
 			role.Policies[0].PolicyDocument.Statement[0].Resource.map(render),
@@ -151,35 +239,380 @@ describe('GitHubOidcDeployStack', () => {
 		expect(resolved.filter((arn) => !granted.has(arn))).toEqual([])
 		expect(needed.size).toBe(4)
 	})
+})
 
-	test('the deploy target contract stays dev-only and branch-pinned', () => {
-		expect(Object.keys(config.targets)).toEqual(['development'])
-		// lib/app.ts が作るアプリケーションスタックと同じ名前だけをデプロイする。
+describe('GitHubOidcDeployStack (production)', () => {
+	const template = synthTrust(prod)
+	const resources = template.Resources
+	const deployRole = resources.GitHubCdkDeployRole.Properties
+	const stackRole = resources.ProductionStackRole.Properties
+	const roles = productionRoles(prod)
+
+	test('defines only the OIDC deploy role, scoped stack role and optional OIDC provider', () => {
+		expect(Object.values(resources).map((r) => r.Type).sort()).toEqual([
+			'AWS::IAM::OIDCProvider',
+			'AWS::IAM::Role',
+			'AWS::IAM::Role',
+		])
+		expect(deployRole.RoleName).toBe('youtube-study-space-aws-cdk-deploy-prod')
+		expect(stackRole.RoleName).toBe('youtube-study-space-aws-cdk-stack-prod')
+		expect(deployRole.ManagedPolicyArns).toBeUndefined()
+		expect(stackRole.ManagedPolicyArns).toBeUndefined()
+	})
+
+	test('trusts only the exact production Environment subject on main, audience and owner', () => {
+		const expectedSubject = [
+			'repository_id:340900071',
+			'repository_owner_id:54093651',
+			'environment:aws-cdk-prod-deploy',
+			'ref:refs/heads/main',
+			'workflow_ref:kani3camp/youtube-study-space/.github/workflows/deploy-aws-cdk.yml@refs/heads/main',
+			'job_workflow_ref:kani3camp/youtube-study-space/.github/workflows/aws-cdk-authenticated.yml@refs/heads/main',
+			'event_name:workflow_dispatch',
+		].join(':')
+		expect(githubSubject(config, prod)).toBe(expectedSubject)
+		const [trust] = deployRole.AssumeRolePolicyDocument.Statement
+		expect(trust.Condition).toEqual({
+			StringEquals: {
+				[`${ISSUER}:aud`]: 'sts.amazonaws.com',
+				[`${ISSUER}:sub`]: expectedSubject,
+				[`${ISSUER}:actor_id`]: '54093651',
+			},
+		})
+		expect(JSON.stringify(trust.Condition)).not.toMatch(/[*?]/)
+	})
+
+	test('deploy role assumes only publishing roles and the scoped production stack role (never admin bootstrap deploy)', () => {
+		const statements = deployRole.Policies[0].PolicyDocument.Statement
+		expect(statements).toHaveLength(1)
+		const granted = statements[0].Resource.map(render)
+		expect(granted).toEqual([
+			`arn:\${AWS::Partition}:iam::${PROD_ACCOUNT}:role/cdk-hnb659fds-file-publishing-role-${PROD_ACCOUNT}-${REGION}`,
+			`arn:\${AWS::Partition}:iam::${PROD_ACCOUNT}:role/cdk-hnb659fds-image-publishing-role-${PROD_ACCOUNT}-${REGION}`,
+			roles.stack,
+		])
+		expect(JSON.stringify(granted)).not.toContain('deploy-role')
+		expect(JSON.stringify(granted)).not.toContain('lookup-role')
+		expect(JSON.stringify(granted)).not.toContain('cfn-exec-role')
+	})
+
+	test('production stack role scopes change sets to AwsCdkStack and pins RoleArn to the dedicated execution role', () => {
+		const [trust] = stackRole.AssumeRolePolicyDocument.Statement
+		expect(trust).toEqual({
+			Effect: 'Allow',
+			Action: 'sts:AssumeRole',
+			Principal: { AWS: { 'Fn::GetAtt': ['GitHubCdkDeployRole', 'Arn'] } },
+		})
+		const statements = stackRole.Policies[0].PolicyDocument.Statement as any[]
+		const stackArn = `arn:aws:cloudformation:${REGION}:${PROD_ACCOUNT}:stack/AwsCdkStack/*`
+		const create = statements.find((s) => s.Action === 'cloudformation:CreateChangeSet')
+		expect(create.Resource).toBe(stackArn)
+		expect(create.Condition.ArnEquals).toEqual({ 'cloudformation:RoleArn': roles.execution })
+		expect(create.Condition.StringLike['cloudformation:ChangeSetName']).toEqual([
+			'gha-*',
+			`arn:aws:cloudformation:${REGION}:${PROD_ACCOUNT}:changeSet/gha-*/*`,
+			'cdk-diff-change-set-*',
+			`arn:aws:cloudformation:${REGION}:${PROD_ACCOUNT}:changeSet/cdk-diff-change-set-*/*`,
+		])
+
+		const executeStmt = statements.find((s) => s.Action === 'cloudformation:ExecuteChangeSet')
+		expect(executeStmt.Resource).toBe(stackArn)
+		expect(executeStmt.Condition.StringLike['cloudformation:ChangeSetName']).toEqual([
+			'gha-*',
+			`arn:aws:cloudformation:${REGION}:${PROD_ACCOUNT}:changeSet/gha-*/*`,
+		])
+
+		const passRole = statements.find((s) => s.Action === 'iam:PassRole')
+		expect(passRole).toEqual({
+			Effect: 'Allow',
+			Resource: roles.execution,
+			Action: 'iam:PassRole',
+			Condition: { StringEquals: { 'iam:PassedToService': 'cloudformation.amazonaws.com' } },
+		})
+
+		// 直接の UpdateStack / CreateStack / DeleteStack は許可しない。
+		const serialized = JSON.stringify(statements)
+		expect(serialized).not.toContain('UpdateStack')
+		expect(serialized).not.toContain('CreateStack')
+		expect(serialized).not.toContain('DeleteStack')
+	})
+
+	test('production deploy role grants every role that production AwsCdkStack assembly needs', () => {
+		const app = new cdk.App()
+		configureApp(app, true)
+		const assembly = app.synth()
+		const artifact = assembly.getStackByName(config.stackName)
+		expect(artifact.assumeRoleArn).toBe(roles.stack)
+		expect(artifact.lookupRole?.arn).toBe(roles.stack)
+		expect(artifact.cloudFormationExecutionRoleArn).toBe(roles.execution)
+
+		const needed = new Set<string>([artifact.assumeRoleArn!, artifact.lookupRole!.arn])
+		for (const dependency of artifact.dependencies) {
+			const manifest = JSON.parse(
+				fs.readFileSync(path.resolve(assembly.directory, (dependency as any).file), 'utf8'),
+			)
+			for (const kind of ['files', 'dockerImages']) {
+				for (const asset of Object.values<any>(manifest[kind] ?? {})) {
+					for (const destination of Object.values<any>(asset.destinations)) {
+						needed.add(destination.assumeRoleArn)
+					}
+				}
+			}
+		}
+		const resolved = [...needed].map((arn) =>
+			arn
+				.split('${AWS::AccountId}').join(PROD_ACCOUNT)
+				.split('${AWS::Region}').join(REGION)
+				.split('${AWS::Partition}').join('aws'),
+		)
+		const granted = new Set<string>(
+			deployRole.Policies[0].PolicyDocument.Statement[0].Resource
+				.map(render)
+				.map((arn: string) => arn.split('${AWS::Partition}').join('aws')),
+		)
+		expect(resolved.filter((arn) => !granted.has(arn))).toEqual([])
+		expect(needed.size).toBe(3)
+	})
+})
+
+describe('AwsCdkGitHubExecutionProd (least-privilege execution role and SFN permissions boundary)', () => {
+	const synthExecution = (inventory = sampleInventory()) => {
+		const app = new cdk.App()
+		const stack = executionStack(app, config, inventory)
+		return Template.fromStack(stack).toJSON() as {
+			Resources: Record<string, { Type: string; Properties: any }>
+			Outputs: Record<string, { Value: unknown }>
+		}
+	}
+
+	test('production resource allowlist matches the synthesized AwsCdkStack 1-to-1', () => {
+		const app = new cdk.App()
+		const stack = new AwsCdkStack(app, config.stackName)
+		const resources = Template.fromStack(stack).toJSON().Resources as Record<
+			string,
+			{ Type: string; Properties: any }
+		>
+
+		// 7 image Lambdas (excluding Custom Resource providers without FunctionName)
+		const userLambdaIds = Object.entries(resources)
+			.filter(([, r]) => r.Type === 'AWS::Lambda::Function' && typeof r.Properties?.FunctionName === 'string')
+			.map(([id]) => id)
+			.sort()
+		expect(PRODUCTION_LAMBDA_TARGETS.map((t) => t.logicalId).sort()).toEqual(userLambdaIds)
+		for (const entry of PRODUCTION_LAMBDA_TARGETS) {
+			const fn = resources[entry.logicalId]
+			expect(fn.Type).toBe('AWS::Lambda::Function')
+			expect(fn.Properties.FunctionName).toBe(entry.functionName)
+			expect(fn.Properties.Role).toEqual({ 'Fn::GetAtt': [entry.serviceRoleLogicalId, 'Arn'] })
+			expect(resources[entry.serviceRoleLogicalId].Type).toBe('AWS::IAM::Role')
+		}
+
+		// Batch TaskDefinition & its two roles
+		const td = resources[PRODUCTION_BATCH_TASK_DEFINITION.logicalId]
+		expect(td.Type).toBe('AWS::ECS::TaskDefinition')
+		expect(td.Properties.Family).toBe(PRODUCTION_BATCH_TASK_DEFINITION.family)
+		expect(td.Properties.ExecutionRoleArn).toEqual({
+			'Fn::GetAtt': [PRODUCTION_BATCH_TASK_DEFINITION.executionRoleLogicalId, 'Arn'],
+		})
+		expect(td.Properties.TaskRoleArn).toEqual({
+			'Fn::GetAtt': [PRODUCTION_BATCH_TASK_DEFINITION.taskRoleLogicalId, 'Arn'],
+		})
+
+		// Exactly the 4 SFN IAM::Policy resources referencing DailyBatchTaskDefinition
+		const referencingPolicies = Object.entries(resources)
+			.filter(
+				([id, r]) =>
+					id !== PRODUCTION_BATCH_TASK_DEFINITION.logicalId &&
+					JSON.stringify(r).includes(PRODUCTION_BATCH_TASK_DEFINITION.logicalId),
+			)
+			.map(([id, r]) => ({ id, type: r.Type }))
+		expect(referencingPolicies.every((p) => p.type === 'AWS::IAM::Policy')).toBe(true)
+		expect(referencingPolicies.map((p) => p.id).sort()).toEqual(
+			PRODUCTION_SFN_POLICIES.map((p) => p.policyLogicalId).sort(),
+		)
+		for (const entry of PRODUCTION_SFN_POLICIES) {
+			const pol = resources[entry.policyLogicalId]
+			expect(pol.Properties.Roles).toEqual([{ Ref: entry.roleLogicalId }])
+			expect(resources[entry.roleLogicalId].Type).toBe('AWS::IAM::Role')
+		}
+
+		// SNS topics used by the 4 SFN policies
+		for (const topicId of PRODUCTION_SFN_TOPICS) {
+			expect(resources[topicId].Type).toBe('AWS::SNS::Topic')
+		}
+	})
+
+	test('defines only the execution role and SFN permissions boundary with strict scoping', () => {
+		const template = synthExecution()
+		expect(Object.values(template.Resources).map((r) => r.Type).sort()).toEqual([
+			'AWS::IAM::ManagedPolicy',
+			'AWS::IAM::Role',
+		])
+
+		const role = template.Resources.ExecutionRole.Properties
+		const boundary = template.Resources.SfnRolePermissionsBoundary.Properties
+		expect(role.RoleName).toBe('youtube-study-space-aws-cdk-cfn-exec-prod')
+		expect(boundary.ManagedPolicyName).toBe('youtube-study-space-aws-cdk-sfn-boundary-prod')
+
+		// Confused-deputy protection on CloudFormation trust policy
+		expect(role.AssumeRolePolicyDocument.Statement).toEqual([
+			{
+				Effect: 'Allow',
+				Action: 'sts:AssumeRole',
+				Principal: { Service: 'cloudformation.amazonaws.com' },
+				Condition: {
+					StringEquals: { 'aws:SourceAccount': PROD_ACCOUNT },
+					ArnLike: {
+						'aws:SourceArn': `arn:aws:cloudformation:${REGION}:${PROD_ACCOUNT}:stack/AwsCdkStack/*`,
+					},
+				},
+			},
+		])
+
+		const statements = role.Policies[0].PolicyDocument.Statement as any[]
+		const lambdaUpdate = statements.find((s) => Array.isArray(s.Action) && s.Action.includes('lambda:UpdateFunctionCode'))
+		expect(lambdaUpdate.Resource).toHaveLength(7)
+		expect(lambdaUpdate.Resource).toEqual(
+			PRODUCTION_LAMBDA_TARGETS.map((t) => `arn:aws:lambda:${REGION}:${PROD_ACCOUNT}:function:${t.functionName}`),
+		)
+
+		const lambdaPass = statements.find(
+			(s) => s.Action === 'iam:PassRole' && s.Condition?.StringEquals?.['iam:PassedToService'] === 'lambda.amazonaws.com',
+		)
+		expect(lambdaPass.Resource).toHaveLength(7)
+		expect(JSON.stringify(lambdaPass.Resource)).not.toContain('CustomVpc')
+		expect(JSON.stringify(lambdaPass.Resource)).not.toContain('LogRetention')
+
+		const ecsTd = statements.find((s) => Array.isArray(s.Action) && s.Action.includes('ecs:RegisterTaskDefinition'))
+		expect(ecsTd).toEqual({
+			Effect: 'Allow',
+			Action: ['ecs:RegisterTaskDefinition', 'ecs:DescribeTaskDefinition', 'ecs:DeregisterTaskDefinition'],
+			Resource: '*',
+			Condition: { StringEquals: { 'aws:RequestedRegion': REGION } },
+		})
+
+		const ecsPass = statements.find(
+			(s) => s.Action === 'iam:PassRole' && s.Condition?.StringEquals?.['iam:PassedToService'] === 'ecs-tasks.amazonaws.com',
+		)
+		expect(ecsPass.Resource).toEqual([
+			`arn:aws:iam::${PROD_ACCOUNT}:role/AwsCdkStack-DailyBatchExecRole-EX123`,
+			`arn:aws:iam::${PROD_ACCOUNT}:role/AwsCdkStack-DailyBatchTaskRole-TK123`,
+		])
+
+		// SFN inline policy writes MUST require the SFN Permissions Boundary!
+		const putPolicy = statements.find((s) => s.Action === 'iam:PutRolePolicy')
+		expect(putPolicy.Resource).toHaveLength(4)
+		expect(putPolicy.Condition).toEqual({
+			ArnEquals: { 'iam:PermissionsBoundary': { Ref: 'SfnRolePermissionsBoundary' } },
+		})
+
+		// Dangerous IAM / infra actions must NEVER be granted to the execution role
+		const serialized = JSON.stringify(statements)
+		for (const forbidden of [
+			'iam:DeleteRolePolicy',
+			'iam:AttachRolePolicy',
+			'iam:CreateRole',
+			'iam:DeleteRole',
+			'iam:UpdateAssumeRolePolicy',
+			'iam:PutRolePermissionsBoundary',
+			'iam:DeleteRolePermissionsBoundary',
+			'iam:CreatePolicyVersion',
+			'lambda:CreateFunction',
+			'lambda:DeleteFunction',
+			'lambda:AddPermission',
+			'secretsmanager:',
+			'ec2:',
+			'apigateway:',
+			'scheduler:',
+			'states:',
+		]) {
+			expect(serialized).not.toContain(forbidden)
+		}
+	})
+
+	test('SFN permissions boundary covers every action required by all 4 SFN policies in AwsCdkStack', () => {
+		const app = new cdk.App()
+		const appStack = new AwsCdkStack(app, config.stackName)
+		const appResources = Template.fromStack(appStack).toJSON().Resources as Record<
+			string,
+			{ Type: string; Properties: any }
+		>
+		const boundaryStatements = synthExecution().Resources.SfnRolePermissionsBoundary.Properties.PolicyDocument
+			.Statement as Array<{ Action: string | string[]; Resource: string | string[] }>
+		const boundaryActions = new Set(
+			boundaryStatements.flatMap((s) => (Array.isArray(s.Action) ? s.Action : [s.Action])),
+		)
+
+		for (const { policyLogicalId } of PRODUCTION_SFN_POLICIES) {
+			const policyStatements = appResources[policyLogicalId].Properties.PolicyDocument.Statement as Array<{
+				Action: string | string[]
+			}>
+			for (const stmt of policyStatements) {
+				const actions = Array.isArray(stmt.Action) ? stmt.Action : [stmt.Action]
+				for (const action of actions) {
+					expect(boundaryActions.has(action)).toBe(true)
+				}
+			}
+		}
+		// Boundary must stay narrowly scoped (no admin / IAM mutation / secrets / lambda / s3)
+		for (const forbidden of ['*', 'iam:PutRolePolicy', 'iam:CreateRole', 'secretsmanager:', 'lambda:', 's3:', 'cloudformation:']) {
+			expect(boundaryActions.has(forbidden)).toBe(false)
+		}
+	})
+
+	test('rejects unexpected, unhealthy or malformed production inventory entries', () => {
+		const mutate = (fn: (inv: StackResourceSummary[]) => void) => {
+			const inv = sampleInventory()
+			fn(inv)
+			return () => executionStack(new cdk.App(), config, inv)
+		}
+		expect(mutate((inv) => { inv[0].PhysicalResourceId = 'wrong_lambda_name' })).toThrow(/Unexpected inventory/)
+		expect(mutate((inv) => { inv[1].PhysicalResourceId = 'NotAwsCdkStack-Role' })).toThrow(/Unexpected inventory/)
+		expect(mutate((inv) => { inv[0].ResourceStatus = 'DELETE_COMPLETE' })).toThrow(/Unexpected inventory/)
+		expect(mutate((inv) => {
+			const td = inv.find((r) => r.LogicalResourceId === PRODUCTION_BATCH_TASK_DEFINITION.logicalId)!
+			td.PhysicalResourceId = `arn:aws:ecs:${REGION}:${PROD_ACCOUNT}:task-definition/OtherFamily:1`
+		})).toThrow(/Unexpected inventory/)
+		expect(mutate((inv) => { inv.pop(); inv.splice(0, 1) })).toThrow(/Unexpected inventory/)
+	})
+
+	test('deploy target contract stays pinned for both development and production', () => {
+		expect(Object.keys(config.targets)).toEqual(['development', 'production'])
 		expect(config.stackName).toBe('AwsCdkStack')
-		expect(dev.githubEnvironment).toBe('aws-cdk-dev-deploy')
-		expect(dev.ref).toBe('refs/heads/dev')
-		// DEV の AWS アカウント・リージョン（README の環境表と同じ）に固定する。
-		expect([dev.account, dev.region]).toEqual([DEV_ACCOUNT, DEV_REGION])
-		// DEV の Lambda が本番 GCP を向かないよう、パラメータは DEV project の値だけ。
+		expect([dev.githubEnvironment, dev.ref, dev.account, dev.region]).toEqual([
+			'aws-cdk-dev-deploy',
+			'refs/heads/dev',
+			DEV_ACCOUNT,
+			REGION,
+		])
+		expect([prod.githubEnvironment, prod.ref, prod.account, prod.region]).toEqual([
+			'aws-cdk-prod-deploy',
+			'refs/heads/main',
+			PROD_ACCOUNT,
+			REGION,
+		])
 		expect(dev.parameters).toEqual({
 			GoogleCloudProject: 'test-youtube-study-space',
 			GcpWifAudience:
 				'//iam.googleapis.com/projects/48101442817/locations/global/workloadIdentityPools/aws-runtime/providers/aws-provider',
-			GcpWifServiceAccountEmail:
-				'test-youtube-study-space@appspot.gserviceaccount.com',
+			GcpWifServiceAccountEmail: 'test-youtube-study-space@appspot.gserviceaccount.com',
+		})
+		expect(prod.parameters).toEqual({
+			GoogleCloudProject: 'youtube-study-space',
+			GcpWifAudience:
+				'//iam.googleapis.com/projects/906336399194/locations/global/workloadIdentityPools/aws-runtime/providers/aws-provider',
+			GcpWifServiceAccountEmail: 'youtube-study-space@appspot.gserviceaccount.com',
 		})
 		for (const workflow of [config.callerWorkflow, config.reusableWorkflow]) {
-			expect(
-				fs.existsSync(path.resolve(__dirname, '../../.github/workflows', workflow)),
-			).toBe(true)
+			expect(fs.existsSync(path.resolve(__dirname, '../../.github/workflows', workflow))).toBe(true)
 		}
 	})
 })
 
 describe('CDK app stack selection', () => {
-	const stacksOf = (context?: Record<string, unknown>) => {
+	const stacksOf = (context?: Record<string, unknown>, production = false) => {
 		const app = new cdk.App({ context })
-		configureApp(app)
+		configureApp(app, production)
 		return app.synth().stacks.map((stack) => [stack.stackName, stack.environment.name])
 	}
 
@@ -188,13 +621,20 @@ describe('CDK app stack selection', () => {
 		expect(stacksOf({ githubOidcTrust: 'false' })).toEqual([
 			['AwsCdkStack', 'aws://unknown-account/unknown-region'],
 		])
+		expect(stacksOf(undefined, true)).toEqual([
+			['AwsCdkStack', 'aws://unknown-account/unknown-region'],
+		])
 	})
 
-	test('the trust stack is synthesized only on request and only for the DEV account and region', () => {
-		// CDK は env と異なるアカウント・リージョンの資格情報ではデプロイしない。
+	test('the trust stacks are synthesized only on request for the pinned accounts and regions', () => {
 		expect(stacksOf({ githubOidcTrust: 'true' })).toEqual([
-			['AwsCdkGitHubDeployDev', `aws://${DEV_ACCOUNT}/${DEV_REGION}`],
+			['AwsCdkGitHubDeployDev', `aws://${DEV_ACCOUNT}/${REGION}`],
+			['AwsCdkGitHubDeployProd', `aws://${PROD_ACCOUNT}/${REGION}`],
 		])
+	})
+
+	test('execution stack name is pinned', () => {
+		expect(PRODUCTION_EXECUTION_STACK_NAME).toBe('AwsCdkGitHubExecutionProd')
 	})
 
 	test('rejects a malformed target account or region', () => {

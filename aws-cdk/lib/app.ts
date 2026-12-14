@@ -1,7 +1,8 @@
 import * as cdk from 'aws-cdk-lib'
 
 import { AwsCdkStack } from './aws-cdk-stack'
-import { loadGitHubDeployTargets } from './github-deploy-targets'
+import { executionStack, readInventory } from './github-production-execution'
+import { loadGitHubDeployTargets, productionRoles } from './github-deploy-targets'
 import {
 	bootstrapQualifierOf,
 	GitHubOidcDeployStack,
@@ -13,7 +14,12 @@ import { requireNonEmptyStringParameters } from './required-parameter-guard'
 // 常に AwsCdkStack だけを対象にする。
 export const GITHUB_OIDC_TRUST_CONTEXT = 'githubOidcTrust'
 
-export const configureApp = (app: cdk.App): void => {
+export const configureApp = (app: cdk.App, production = false): void => {
+	if (app.node.tryGetContext('githubExecution') === 'production') {
+		const config = loadGitHubDeployTargets()
+		executionStack(app, config, readInventory(config), bootstrapQualifierOf(app))
+		return
+	}
 	const trust = app.node.tryGetContext(GITHUB_OIDC_TRUST_CONTEXT)
 	if (trust === true || trust === 'true') {
 		const deployTargets = loadGitHubDeployTargets()
@@ -30,7 +36,14 @@ export const configureApp = (app: cdk.App): void => {
 	/* If you don't specify 'env', this stack will be environment-agnostic.
 	 * Account/Region-dependent features and context lookups will not work,
 	 * but a single synthesized template can be deployed anywhere. */
-	const stack = new AwsCdkStack(app, 'AwsCdkStack')
+	const roles = production ? productionRoles(loadGitHubDeployTargets().targets.production) : undefined
+	const stack = new AwsCdkStack(app, 'AwsCdkStack', roles ? {
+		synthesizer: new cdk.DefaultStackSynthesizer({
+			deployRoleArn: roles.stack,
+			lookupRoleArn: roles.stack,
+			cloudFormationExecutionRole: roles.execution,
+		}),
+	} : {})
 	requireNonEmptyStringParameters(stack, [
 		'GoogleCloudProject',
 		'GcpWifAudience',

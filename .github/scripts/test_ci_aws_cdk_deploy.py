@@ -35,20 +35,25 @@ PROD_ACCOUNT = '652333062396'
 
 
 def good_env(**changes):
-    target = CONFIG['targets']['development']
+    target_name = changes.get('AWS_CDK_TARGET', 'development')
+    target = CONFIG['targets'].get(target_name, CONFIG['targets']['development'])
+    account = target['account']
+    ref = target['ref']
+    mode = changes.get('AWS_CDK_MODE', 'deploy')
+    approved_sha = 'a' * 40 if (target_name == 'production' and mode == 'deploy') else ''
     env = {
         'AWS_CDK_TARGET': 'development', 'AWS_CDK_MODE': 'deploy',
-        'AWS_CDK_APPROVE_SECURITY_CHANGES': 'false', 'AWS_CDK_APPROVED_SHA': '',
+        'AWS_CDK_APPROVE_SECURITY_CHANGES': 'false', 'AWS_CDK_APPROVED_SHA': approved_sha,
         'AWS_CDK_EXPECTED_SHA': 'a' * 40,
         'GITHUB_EVENT_NAME': 'workflow_dispatch', 'GITHUB_REPOSITORY': 'kani3camp/youtube-study-space',
         'GITHUB_REPOSITORY_ID': '340900071', 'GITHUB_REPOSITORY_OWNER_ID': '54093651',
         'GITHUB_ACTOR_ID': '54093651', 'GITHUB_TRIGGERING_ACTOR': 'kani3camp', 'GITHUB_RUN_ATTEMPT': '1',
         'GITHUB_RUN_ID': '9876543210',
-        'GITHUB_REF': 'refs/heads/dev', 'GITHUB_SHA': 'a' * 40,
-        'GITHUB_WORKFLOW_REF': 'kani3camp/youtube-study-space/.github/workflows/' + CALLER + '@refs/heads/dev',
-        'AWS_CDK_ACCOUNT_ID': DEV_ACCOUNT, 'AWS_CDK_REGION': 'ap-northeast-1',
-        'AWS_REGION': 'ap-northeast-1', 'AWS_DEFAULT_REGION': 'ap-northeast-1',
-        'AWS_CDK_DEPLOY_ROLE_ARN': f'arn:aws:iam::{DEV_ACCOUNT}:role/' + target['roleName'],
+        'GITHUB_REF': ref, 'GITHUB_SHA': 'a' * 40,
+        'GITHUB_WORKFLOW_REF': 'kani3camp/youtube-study-space/.github/workflows/' + CALLER + '@' + ref,
+        'AWS_CDK_ACCOUNT_ID': account, 'AWS_CDK_REGION': target['region'],
+        'AWS_REGION': target['region'], 'AWS_DEFAULT_REGION': target['region'],
+        'AWS_CDK_DEPLOY_ROLE_ARN': f'arn:aws:iam::{account}:role/' + target['roleName'],
     }
     env.update(changes)
     return env
@@ -192,12 +197,28 @@ class AwsCdkDeployGuardTest(unittest.TestCase):
         self.assertEqual(target['githubEnvironment'], 'aws-cdk-dev-deploy')
         deploy.check_vars(good_env(), target)
 
+        prod_env = good_env(AWS_CDK_TARGET='production', AWS_CDK_MODE='deploy', AWS_CDK_APPROVED_SHA='a' * 40)
+        prod_target = deploy.check_context(prod_env, CONFIG)
+        self.assertEqual(prod_target['githubEnvironment'], 'aws-cdk-prod-deploy')
+        deploy.check_vars(prod_env, prod_target)
+
+        prod_diff = good_env(AWS_CDK_TARGET='production', AWS_CDK_MODE='diff', AWS_CDK_APPROVED_SHA='')
+        self.assertEqual(deploy.check_context(prod_diff, CONFIG)['githubEnvironment'], 'aws-cdk-prod-deploy')
+
     def test_unexpected_context_is_rejected_before_credentials(self):
         workflows = 'kani3camp/youtube-study-space/.github/workflows/'
         for changes in (
-            {'AWS_CDK_TARGET': 'production'}, {'AWS_CDK_TARGET': ''}, {'AWS_CDK_MODE': 'destroy'},
+            {'AWS_CDK_TARGET': 'staging'}, {'AWS_CDK_TARGET': ''}, {'AWS_CDK_MODE': 'destroy'},
             {'AWS_CDK_MODE': 'diff', 'AWS_CDK_APPROVE_SECURITY_CHANGES': 'true'},
             {'AWS_CDK_APPROVE_SECURITY_CHANGES': 'yes'},
+            # 本番では dev ブランチ・approve_security_changes・approved_sha なしの deploy・diff への approved_sha を拒否。
+            {'AWS_CDK_TARGET': 'production', 'GITHUB_REF': 'refs/heads/dev',
+             'GITHUB_WORKFLOW_REF': workflows + CALLER + '@refs/heads/dev'},
+            {'AWS_CDK_TARGET': 'production', 'AWS_CDK_MODE': 'deploy', 'AWS_CDK_APPROVED_SHA': ''},
+            {'AWS_CDK_TARGET': 'production', 'AWS_CDK_MODE': 'deploy', 'AWS_CDK_APPROVED_SHA': 'b' * 40},
+            {'AWS_CDK_TARGET': 'production', 'AWS_CDK_MODE': 'deploy', 'AWS_CDK_APPROVED_SHA': 'a' * 40,
+             'AWS_CDK_APPROVE_SECURITY_CHANGES': 'true'},
+            {'AWS_CDK_TARGET': 'production', 'AWS_CDK_MODE': 'diff', 'AWS_CDK_APPROVED_SHA': 'a' * 40},
             {'GITHUB_EVENT_NAME': 'pull_request'}, {'GITHUB_EVENT_NAME': 'pull_request_target'},
             {'GITHUB_EVENT_NAME': 'push'}, {'GITHUB_REPOSITORY': 'someone/youtube-study-space'},
             {'GITHUB_REPOSITORY_ID': '1'}, {'GITHUB_REPOSITORY_OWNER_ID': '1'}, {'GITHUB_ACTOR_ID': '1'},
@@ -226,23 +247,64 @@ class AwsCdkDeployGuardTest(unittest.TestCase):
         script = next(step['run'] for step in load(WORKFLOWS / CALLER)['jobs']['select']['steps']
                       if step.get('name', '').startswith('Require'))
         sha = 'a' * 40
-        for mode, approve, approved, ok in (
-            ('deploy', 'false', '', True), ('diff', 'false', '', True), ('deploy', 'true', sha, True),
-            ('deploy', 'true', '', False), ('deploy', 'true', 'b' * 40, False),
-            ('deploy', 'false', sha, False), ('diff', 'true', sha, False),
+        for target_name, ref, mode, approve, approved, ok in (
+            ('development', 'refs/heads/dev', 'deploy', 'false', '', True),
+            ('development', 'refs/heads/dev', 'diff', 'false', '', True),
+            ('development', 'refs/heads/dev', 'deploy', 'true', sha, True),
+            ('development', 'refs/heads/dev', 'deploy', 'true', '', False),
+            ('development', 'refs/heads/dev', 'deploy', 'true', 'b' * 40, False),
+            ('development', 'refs/heads/dev', 'deploy', 'false', sha, False),
+            ('development', 'refs/heads/dev', 'diff', 'true', sha, False),
+            ('production', 'refs/heads/main', 'diff', 'false', '', True),
+            ('production', 'refs/heads/main', 'deploy', 'false', sha, True),
+            ('production', 'refs/heads/main', 'deploy', 'false', '', False),
+            ('production', 'refs/heads/main', 'deploy', 'false', 'b' * 40, False),
+            ('production', 'refs/heads/main', 'deploy', 'true', sha, False),
+            ('production', 'refs/heads/main', 'diff', 'false', sha, False),
+            ('production', 'refs/heads/dev', 'diff', 'false', '', False),
+            ('development', 'refs/heads/main', 'diff', 'false', '', False),
         ):
-            env = {'PATH': os.environ.get('PATH', os.defpath), 'TARGET': 'development',
-                   'GITHUB_REF': 'refs/heads/dev', 'GITHUB_SHA': sha, 'MODE': mode,
+            env = {'PATH': os.environ.get('PATH', os.defpath), 'TARGET': target_name,
+                   'GITHUB_REF': ref, 'GITHUB_SHA': sha, 'MODE': mode,
                    'APPROVE_SECURITY_CHANGES': approve, 'APPROVED_SHA': approved}
-            with self.subTest(mode=mode, approve=approve, approved=approved):
+            with self.subTest(target=target_name, ref=ref, mode=mode, approve=approve, approved=approved):
                 result = subprocess.run(['bash', '-c', script], env=env, capture_output=True)
                 self.assertEqual(result.returncode == 0, ok)
         call = load(WORKFLOWS / CALLER)['jobs']['cdk']['with']
         self.assertEqual(call['approved_sha'], '${{ inputs.approved_sha }}')
 
-    def test_the_deploy_target_is_pinned_to_the_dev_account_and_region(self):
-        target = CONFIG['targets']['development']
-        self.assertEqual((target['account'], target['region']), (DEV_ACCOUNT, 'ap-northeast-1'))
+    def test_the_deploy_targets_are_pinned_to_expected_accounts_and_regions(self):
+        dev = CONFIG['targets']['development']
+        prod = CONFIG['targets']['production']
+        self.assertEqual((dev['account'], dev['region']), (DEV_ACCOUNT, 'ap-northeast-1'))
+        self.assertEqual((prod['account'], prod['region']), (PROD_ACCOUNT, 'ap-northeast-1'))
+        self.assertEqual(prod['stackRoleName'], 'youtube-study-space-aws-cdk-stack-prod')
+        self.assertEqual(prod['executionRoleName'], 'youtube-study-space-aws-cdk-cfn-exec-prod')
+        self.assertEqual(prod['sfnBoundaryPolicyName'], 'youtube-study-space-aws-cdk-sfn-boundary-prod')
+
+    def test_production_stack_execution_role_must_be_switched_from_admin_bootstrap(self):
+        prod = CONFIG['targets']['production']
+        good_stack_id = f'arn:aws:cloudformation:ap-northeast-1:{PROD_ACCOUNT}:stack/AwsCdkStack/1111-2222'
+        good_role = f"arn:aws:iam::{PROD_ACCOUNT}:role/{prod['executionRoleName']}"
+        deploy.check_stack_execution_role(
+            {'Stacks': [{'StackId': good_stack_id, 'RoleARN': good_role}]}, CONFIG, prod)
+        # DEV は専用実行ロール未設定なので no-op。
+        deploy.check_stack_execution_role({}, CONFIG, CONFIG['targets']['development'])
+        for response in (
+            {},
+            {'Stacks': []},
+            {'Stacks': [{'StackId': good_stack_id}]},
+            {'Stacks': [{'StackId': good_stack_id,
+                         'RoleARN': f'arn:aws:iam::{PROD_ACCOUNT}:role/cdk-hnb659fds-cfn-exec-role-{PROD_ACCOUNT}-ap-northeast-1'}]},
+            {'Stacks': [{'StackId': good_stack_id,
+                         'RoleARN': f"arn:aws:iam::{DEV_ACCOUNT}:role/{prod['executionRoleName']}"}]},
+            {'Stacks': [{'StackId': f'arn:aws:cloudformation:ap-northeast-1:{PROD_ACCOUNT}:stack/OtherStack/1111',
+                         'RoleARN': good_role}]},
+            {'Stacks': [{'StackId': good_stack_id, 'RoleARN': good_role},
+                        {'StackId': good_stack_id, 'RoleARN': good_role}]},
+        ):
+            with self.subTest(response=response), self.assertRaises(deploy.Stop):
+                deploy.check_stack_execution_role(response, CONFIG, prod)
 
     def test_environment_variables_must_name_the_pinned_dev_account_region_and_role(self):
         target = CONFIG['targets']['development']
@@ -286,7 +348,8 @@ class AwsCdkDeployGuardTest(unittest.TestCase):
     # 公開してよい行の完全な列挙（aws-cdk/test/github-deploy-runner.test.ts と同じ）。
     ALLOWED_LINES = {
         'NO_CHANGES', 'CHANGES_PRESENT', 'CHANGES UNKNOWN', 'SECURITY_CHANGES', 'RESULT ok', 'RESULT failed',
-        'FAILURE security-approval-required', 'FAILURE unexpected-prompt', 'FAILURE prompt-declined',
+        'FAILURE security-approval-required', 'FAILURE disallowed-production-change',
+        'FAILURE unexpected-prompt', 'FAILURE prompt-declined',
         'FAILURE synth-failed', 'FAILURE authentication-failed', 'FAILURE bootstrap-required',
         'FAILURE change-set-creation-failed', 'FAILURE asset-build-failed', 'FAILURE asset-publish-failed',
         'FAILURE stack-deployment-failed', 'FAILURE access-denied', 'FAILURE cloudformation-validation-error',

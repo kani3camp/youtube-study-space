@@ -1,5 +1,6 @@
 import * as fs from 'node:fs'
 import * as path from 'node:path'
+import * as util from 'node:util'
 import {
 	BaseCredentials,
 	DiffMethod,
@@ -12,6 +13,7 @@ import {
 	StackParameters,
 	StackSelectionStrategy,
 	type StackSelector,
+	type SuccessfulDeployStackResult,
 	Toolkit,
 	ToolkitError,
 } from '@aws-cdk/toolkit-lib'
@@ -19,6 +21,11 @@ import type {
 	GitHubDeployTarget,
 	GitHubDeployTargets,
 } from './github-deploy-targets'
+import {
+	ALLOWED_PRODUCTION_LAMBDA_IDS,
+	ALLOWED_PRODUCTION_SFN_POLICY_IDS,
+	PRODUCTION_BATCH_TASK_DEFINITION,
+} from './github-production-execution'
 
 // GitHub Actions から AwsCdkStack を diff / deploy する。公開ログに出してよいのは次の固定コードだけで、
 // CDK の出力（差分本文・失敗理由・スタック出力・エラー本文）はこのプロセスから一切書き出さない。
@@ -26,6 +33,7 @@ import type {
 // （.github/scripts/aws_cdk_deploy.py）が stdout / stderr を捨て、結果ファイルの行を許可リストで検証する。
 export const FAILURE_CODES = [
 	'security-approval-required',
+	'disallowed-production-change',
 	'unexpected-prompt',
 	'prompt-declined',
 	'synth-failed',
@@ -60,19 +68,373 @@ export type DiffReport = {
 	permissionChanges: string
 }
 
+export type ProductionGuardContext = {
+	stackName: string
+	target: GitHubDeployTarget
+}
+
+// テンプレート差分の検査結果。秘密値や差分本文は保持せず、許可対象 ID の判定結果だけを保持する。
+export type ProductionTemplateDiffSummary = {
+	valid: boolean
+	validLambdaImageIds: ReadonlySet<string>
+	validBatchImageChange: boolean
+	unchangedSfnPolicyIds: ReadonlySet<string>
+}
+
+export type PreparedChangeSet = {
+	id: string
+	changeSet: NonNullable<SuccessfulDeployStackResult['changeSet']>
+}
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+	typeof value === 'object' && value !== null && !Array.isArray(value)
+
+const withoutKey = (obj: Record<string, unknown>, omitted: string): Record<string, unknown> => {
+	const copy: Record<string, unknown> = {}
+	for (const [key, value] of Object.entries(obj)) {
+		if (key !== omitted) {
+			copy[key] = value
+		}
+	}
+	return copy
+}
+
+const isEmptyDiffSection = (section: unknown): boolean => {
+	if (section === undefined || section === null) return true
+	if (!isRecord(section)) return false
+	if (typeof section.isEmpty === 'boolean') return section.isEmpty
+	if (typeof section.differenceCount === 'number') return section.differenceCount === 0
+	if (isRecord(section.diffs)) return Object.keys(section.diffs).length === 0
+	return false
+}
+
+// 許可するイメージ URI は自アカウント・自リージョンの CDK bootstrap ECR リポジトリの 64 桁 hex タグのみ。
+export const isAllowedBootstrapImageUri = (
+	value: unknown,
+	target: GitHubDeployTarget,
+	bootstrapQualifier = 'hnb659fds',
+): boolean => {
+	const subPrefix = `\${AWS::AccountId}.dkr.ecr.\${AWS::Region}.\${AWS::URLSuffix}/cdk-${bootstrapQualifier}-container-assets-\${AWS::AccountId}-\${AWS::Region}:`
+	if (isRecord(value)) {
+		const keys = Object.keys(value)
+		if (keys.length === 1 && keys[0] === 'Fn::Sub' && typeof value['Fn::Sub'] === 'string') {
+			const expr = value['Fn::Sub']
+			return (
+				expr.startsWith(subPrefix) &&
+				/^[0-9a-f]{64}$/.test(expr.slice(subPrefix.length))
+			)
+		}
+		return false
+	}
+	if (typeof value === 'string') {
+		const literalPrefix = `${target.account}.dkr.ecr.${target.region}.amazonaws.com/cdk-${bootstrapQualifier}-container-assets-${target.account}-${target.region}:`
+		return (
+			value.startsWith(literalPrefix) &&
+			/^[0-9a-f]{64}$/.test(value.slice(literalPrefix.length))
+		)
+	}
+	return false
+}
+
+const isLambdaImageUriOnlyDiff = (
+	resourceDiff: Record<string, unknown>,
+	target: GitHubDeployTarget,
+): boolean => {
+	if (resourceDiff.isAddition === true || resourceDiff.isRemoval === true) return false
+	const otherChanges = isRecord(resourceDiff.otherChanges) ? resourceDiff.otherChanges : {}
+	if (!Object.keys(otherChanges).every((key) => key === 'Metadata')) return false
+	const propertyUpdates = isRecord(resourceDiff.propertyUpdates) ? resourceDiff.propertyUpdates : {}
+	const propKeys = Object.keys(propertyUpdates)
+	if (propKeys.length !== 1 || propKeys[0] !== 'Code') return false
+	const codeDiff = propertyUpdates.Code
+	if (!isRecord(codeDiff) || !isRecord(codeDiff.oldValue) || !isRecord(codeDiff.newValue)) {
+		return false
+	}
+	const newCodeKeys = Object.keys(codeDiff.newValue)
+	if (newCodeKeys.length !== 1 || newCodeKeys[0] !== 'ImageUri') return false
+	if (!util.isDeepStrictEqual(withoutKey(codeDiff.oldValue, 'ImageUri'), withoutKey(codeDiff.newValue, 'ImageUri'))) {
+		return false
+	}
+	return isAllowedBootstrapImageUri(codeDiff.newValue.ImageUri, target)
+}
+
+const isBatchImageOnlyDiff = (
+	resourceDiff: Record<string, unknown>,
+	target: GitHubDeployTarget,
+): boolean => {
+	if (resourceDiff.isAddition === true || resourceDiff.isRemoval === true) return false
+	const otherChanges = isRecord(resourceDiff.otherChanges) ? resourceDiff.otherChanges : {}
+	if (!Object.keys(otherChanges).every((key) => key === 'Metadata')) return false
+	const propertyUpdates = isRecord(resourceDiff.propertyUpdates) ? resourceDiff.propertyUpdates : {}
+	const propKeys = Object.keys(propertyUpdates)
+	if (propKeys.length !== 1 || propKeys[0] !== 'ContainerDefinitions') return false
+	const cdDiff = propertyUpdates.ContainerDefinitions
+	if (!isRecord(cdDiff) || !Array.isArray(cdDiff.oldValue) || !Array.isArray(cdDiff.newValue)) {
+		return false
+	}
+	if (cdDiff.oldValue.length !== 1 || cdDiff.newValue.length !== 1) return false
+	const oldContainer = cdDiff.oldValue[0]
+	const newContainer = cdDiff.newValue[0]
+	if (!isRecord(oldContainer) || !isRecord(newContainer)) return false
+	if (!util.isDeepStrictEqual(withoutKey(oldContainer, 'Image'), withoutKey(newContainer, 'Image'))) {
+		return false
+	}
+	return isAllowedBootstrapImageUri(newContainer.Image, target)
+}
+
+const isUnchangedResourceDiff = (resourceDiff: unknown): boolean => {
+	if (resourceDiff === undefined || resourceDiff === null) return true
+	if (!isRecord(resourceDiff)) return false
+	if (resourceDiff.isAddition === true || resourceDiff.isRemoval === true || resourceDiff.isDifferent === true) {
+		return false
+	}
+	const propertyUpdates = isRecord(resourceDiff.propertyUpdates) ? resourceDiff.propertyUpdates : {}
+	const otherChanges = isRecord(resourceDiff.otherChanges) ? resourceDiff.otherChanges : {}
+	return Object.keys(propertyUpdates).length === 0 && Object.keys(otherChanges).length === 0
+}
+
+// CDK_TOOLKIT_I5060 が渡す templateDiffs を検査し、本番で許可する変更（既存 Lambda 7 本の
+// Code.ImageUri・DailyBatchTaskDefinition の ContainerDefinitions[0].Image・変更なしの 4 SFN Policy）
+// だけが揃っているかを判定する。
+export const inspectProductionTemplateDiff = (
+	templateDiffs: unknown,
+	stackName: string,
+	target: GitHubDeployTarget,
+): ProductionTemplateDiffSummary => {
+	const empty: ProductionTemplateDiffSummary = {
+		valid: false,
+		validLambdaImageIds: new Set(),
+		validBatchImageChange: false,
+		unchangedSfnPolicyIds: new Set(),
+	}
+	if (!isRecord(templateDiffs)) return empty
+	const stackNames = Object.keys(templateDiffs)
+	if (stackNames.length !== 1 || stackNames[0] !== stackName) return empty
+	const stackDiff = templateDiffs[stackName]
+	if (!isRecord(stackDiff)) return empty
+	if (
+		!isEmptyDiffSection(stackDiff.transform) ||
+		!isEmptyDiffSection(stackDiff.unknown) ||
+		!isEmptyDiffSection(stackDiff.conditions) ||
+		!isEmptyDiffSection(stackDiff.mappings) ||
+		!isEmptyDiffSection(stackDiff.parameters) ||
+		!isEmptyDiffSection(stackDiff.outputs)
+	) {
+		return empty
+	}
+	if (isRecord(stackDiff.iamChanges) && stackDiff.iamChanges.hasChanges === true) return empty
+	if (isRecord(stackDiff.securityGroupChanges) && stackDiff.securityGroupChanges.hasChanges === true) {
+		return empty
+	}
+	const resources = isRecord(stackDiff.resources) && isRecord(stackDiff.resources.diffs)
+		? stackDiff.resources.diffs
+		: undefined
+	if (resources === undefined) return empty
+
+	const validLambdaImageIds = new Set<string>()
+	for (const logicalId of ALLOWED_PRODUCTION_LAMBDA_IDS) {
+		const rd = resources[logicalId]
+		if (isRecord(rd) && rd.isDifferent === true && isLambdaImageUriOnlyDiff(rd, target)) {
+			validLambdaImageIds.add(logicalId)
+		}
+	}
+
+	const batchRd = resources[PRODUCTION_BATCH_TASK_DEFINITION.logicalId]
+	const validBatchImageChange =
+		isRecord(batchRd) && batchRd.isDifferent === true && isBatchImageOnlyDiff(batchRd, target)
+
+	const unchangedSfnPolicyIds = new Set<string>()
+	for (const policyId of ALLOWED_PRODUCTION_SFN_POLICY_IDS) {
+		if (isUnchangedResourceDiff(resources[policyId])) {
+			unchangedSfnPolicyIds.add(policyId)
+		}
+	}
+
+	return {
+		valid: true,
+		validLambdaImageIds,
+		validBatchImageChange,
+		unchangedSfnPolicyIds,
+	}
+}
+
+// 合成済みテンプレート自体に Transform（マクロ）やネストスタックが含まれていないことを確かめる。
+export const assertProductionTemplateStructure = (template: unknown): void => {
+	if (!isRecord(template) || !isRecord(template.Resources)) {
+		throw new ToolkitError('DisallowedProductionChange', 'invalid synthesized template')
+	}
+	if (template.Transform !== undefined) {
+		throw new ToolkitError('DisallowedProductionChange', 'template transforms are disallowed in production')
+	}
+	for (const resource of Object.values(template.Resources)) {
+		if (!isRecord(resource) || resource.Type === 'AWS::CloudFormation::Stack') {
+			throw new ToolkitError('DisallowedProductionChange', 'nested stacks are disallowed in production')
+		}
+	}
+}
+
+const ALLOWED_CHANGE_SCOPES = new Set(['Properties', 'Metadata'])
+const ALLOWED_BATCH_REPLACEMENTS = new Set(['True', 'False', 'Conditional'])
+
+// CloudFormation の実際の DescribeChangeSet 結果とテンプレート差分の両方を突き合わせ、
+// 許可対象以外の変更（新規作成・削除・ネットワーク・その他 IAM・Lambda 権限・API・シークレット・
+// Scheduler・マクロ/ネスト・SFN IAM::Policy 本文の改変）を実行前に拒否する。
+export const validateProductionChangeSet = (
+	changeSet: NonNullable<SuccessfulDeployStackResult['changeSet']>,
+	templateSummary: ProductionTemplateDiffSummary | undefined,
+): void => {
+	const reject = (reason: string): never => {
+		throw new ToolkitError('DisallowedProductionChange', reason)
+	}
+	if (templateSummary === undefined || !templateSummary.valid) {
+		reject('invalid template diff summary')
+	}
+	const summary = templateSummary!
+	if (changeSet.NextToken !== undefined) {
+		reject('paginated change set is disallowed')
+	}
+	if (changeSet.ParentChangeSetId !== undefined || changeSet.RootChangeSetId !== undefined) {
+		reject('nested change set is disallowed')
+	}
+	const changes = changeSet.Changes
+	if (!Array.isArray(changes) || changes.length === 0) {
+		reject('empty change set')
+	}
+
+	const hasBatchTaskDefinitionChange = changes!.some(
+		(change) =>
+			change.Type === 'Resource' &&
+			change.ResourceChange?.LogicalResourceId === PRODUCTION_BATCH_TASK_DEFINITION.logicalId,
+	)
+
+	for (const change of changes!) {
+		if (change.Type !== 'Resource' || change.ResourceChange === undefined) {
+			reject('non-resource change is disallowed')
+		}
+		const rc = change.ResourceChange!
+		if (rc.ChangeSetId !== undefined) {
+			reject('nested stack change is disallowed')
+		}
+		if (rc.Action !== 'Modify') {
+			reject('only Modify action is allowed')
+		}
+		const scope = rc.Scope
+		if (!Array.isArray(scope) || scope.length === 0 || !scope.every((s) => ALLOWED_CHANGE_SCOPES.has(s))) {
+			reject('disallowed change scope')
+		}
+		const details = rc.Details
+		if (!Array.isArray(details) || details.length === 0) {
+			reject('missing change details')
+		}
+		const logicalId = rc.LogicalResourceId ?? ''
+
+		if (ALLOWED_PRODUCTION_LAMBDA_IDS.has(logicalId)) {
+			if (rc.ResourceType !== 'AWS::Lambda::Function' || rc.Replacement !== 'False') {
+				reject('disallowed lambda change')
+			}
+			let hasCodeProperty = false
+			for (const detail of details!) {
+				const attr = detail.Target?.Attribute
+				if (attr === 'Properties') {
+					if (detail.Target?.Name !== 'Code') {
+						reject('disallowed lambda property change')
+					}
+					hasCodeProperty = true
+				} else if (attr !== 'Metadata') {
+					reject('disallowed lambda attribute change')
+				}
+			}
+			if (!hasCodeProperty || !summary.validLambdaImageIds.has(logicalId)) {
+				reject('lambda change is not limited to Code.ImageUri')
+			}
+			continue
+		}
+
+		if (logicalId === PRODUCTION_BATCH_TASK_DEFINITION.logicalId) {
+			if (
+				rc.ResourceType !== 'AWS::ECS::TaskDefinition' ||
+				!ALLOWED_BATCH_REPLACEMENTS.has(rc.Replacement ?? '')
+			) {
+				reject('disallowed task definition change')
+			}
+			let hasContainerDefinitions = false
+			for (const detail of details!) {
+				const attr = detail.Target?.Attribute
+				if (attr === 'Properties') {
+					if (detail.Target?.Name !== 'ContainerDefinitions') {
+						reject('disallowed task definition property change')
+					}
+					hasContainerDefinitions = true
+				} else if (attr !== 'Metadata') {
+					reject('disallowed task definition attribute change')
+				}
+			}
+			if (!hasContainerDefinitions || !summary.validBatchImageChange) {
+				reject('task definition change is not limited to ContainerDefinitions[0].Image')
+			}
+			continue
+		}
+
+		if (ALLOWED_PRODUCTION_SFN_POLICY_IDS.has(logicalId)) {
+			if (
+				!hasBatchTaskDefinitionChange ||
+				rc.ResourceType !== 'AWS::IAM::Policy' ||
+				rc.Replacement !== 'False'
+			) {
+				reject('disallowed sfn policy change')
+			}
+			let hasDynamicPolicyDocument = false
+			for (const detail of details!) {
+				const attr = detail.Target?.Attribute
+				if (attr === 'Properties') {
+					if (
+						detail.Target?.Name !== 'PolicyDocument' ||
+						detail.Evaluation !== 'Dynamic' ||
+						detail.ChangeSource !== 'ResourceReference' ||
+						detail.CausingEntity !== PRODUCTION_BATCH_TASK_DEFINITION.logicalId
+					) {
+						reject('sfn policy change must be a dynamic reference to DailyBatchTaskDefinition')
+					}
+					hasDynamicPolicyDocument = true
+				} else if (attr !== 'Metadata') {
+					reject('disallowed sfn policy attribute change')
+				}
+			}
+			if (!hasDynamicPolicyDocument || !summary.unchangedSfnPolicyIds.has(logicalId)) {
+				reject('sfn policy template document was modified')
+			}
+			continue
+		}
+
+		reject('resource outside production allowlist')
+	}
+}
+
 // 出力をしない IoHost。判定に使うフラグだけを記録し、確認プロンプトは `--require-approval broadening`
-// （承認したときは `never`）と同じ規則で答える。それ以外のプロンプトは拒否する（fail-closed）。
+// （承認したときは `never`）と同じ規則で答える。本番 deploy では許可外の差分・権限変更も拒否する（fail-closed）。
 export class SilentDecisionIoHost implements IIoHost {
 	public readonly diffReports: DiffReport[] = []
+	private readonly results: Pick<SuccessfulDeployStackResult, 'type' | 'noOp' | 'stackArn' | 'changeSet'>[] = []
 	public securityChangesSeen = false
 	// deploy の確認は、変更セットに変更があるときだけ求められる（変更セットが空なら toolkit-lib が確認を省く）。
 	public deployConfirmationRequested = false
 	public securityApprovalRequired = false
+	public disallowedProductionChange = false
 	public unexpectedPrompt = false
+	public productionTemplateDiff: ProductionTemplateDiffSummary | undefined = undefined
 
-	constructor(private readonly approveSecurityChanges: boolean) {}
+	constructor(
+		private readonly approveSecurityChanges: boolean,
+		private readonly productionGuard?: ProductionGuardContext,
+	) {}
 
 	public async notify(msg: IoMessage<unknown>): Promise<void> {
+		// execute: false の結果は確認に使った変更セットを含む。出力値や差分本文は保持しない。
+		if (msg.code === 'CDK_TOOLKIT_I5900') {
+			const { type, noOp, stackArn, changeSet } = msg.data as SuccessfulDeployStackResult
+			this.results.push({ type, noOp, stackArn, changeSet })
+			return
+		}
 		if (msg.code !== 'CDK_TOOLKIT_I4002') {
 			return
 		}
@@ -92,11 +454,71 @@ export class SilentDecisionIoHost implements IIoHost {
 		})
 	}
 
+	// 判定後に同名の変更セットへ差し替えられても、名前から ID を引き直さない。
+	public preparedChangeSet(
+		target: GitHubDeployTarget,
+		stack: string,
+		name: string,
+	): PreparedChangeSet | undefined {
+		const result = this.results[0]
+		const change = result?.changeSet
+		const prefix = `arn:aws:cloudformation:${target.region}:${target.account}:`
+		const matches = (arn: unknown, resourcePath: string): arn is string =>
+			typeof arn === 'string' &&
+			arn.startsWith(prefix + resourcePath) &&
+			/^[a-zA-Z0-9-]+$/.test(arn.slice((prefix + resourcePath).length))
+		if (
+			this.results.length === 1 &&
+			result.type === 'did-deploy-stack' &&
+			!this.unexpectedPrompt &&
+			!this.securityApprovalRequired &&
+			!this.disallowedProductionChange
+		) {
+			if (result.noOp === true && change === undefined && !this.deployConfirmationRequested) {
+				return undefined
+			}
+			if (
+				result.noOp === false &&
+				this.deployConfirmationRequested &&
+				change?.Status === 'CREATE_COMPLETE' &&
+				change.ExecutionStatus === 'AVAILABLE' &&
+				change.StackName === stack &&
+				change.StackId === result.stackArn &&
+				matches(change.StackId, `stack/${stack}/`) &&
+				change.ChangeSetName === name &&
+				matches(change.ChangeSetId, `changeSet/${name}/`)
+			) {
+				return { id: change.ChangeSetId, changeSet: change }
+			}
+		}
+		throw new ToolkitError('ChangeSetCreationFailed', 'invalid preparation result')
+	}
+
 	public async requestResponse<T>(msg: IoRequest<unknown, T>): Promise<T> {
 		if (msg.code === 'CDK_TOOLKIT_I5060') {
 			this.deployConfirmationRequested = true
-			const type = (msg.data as { permissionChangeType?: unknown })
-				?.permissionChangeType
+			const data = msg.data as { permissionChangeType?: unknown; templateDiffs?: unknown } | undefined
+			const type = data?.permissionChangeType
+			if (this.productionGuard !== undefined) {
+				if (type !== PermissionChangeType.NONE) {
+					if (type !== PermissionChangeType.NON_BROADENING) {
+						this.securityChangesSeen = true
+					}
+					this.disallowedProductionChange = true
+					return false as T
+				}
+				const summary = inspectProductionTemplateDiff(
+					data?.templateDiffs,
+					this.productionGuard.stackName,
+					this.productionGuard.target,
+				)
+				this.productionTemplateDiff = summary
+				if (!summary.valid) {
+					this.disallowedProductionChange = true
+					return false as T
+				}
+				return true as T
+			}
 			if (type === PermissionChangeType.BROADENING) {
 				this.securityChangesSeen = true
 				if (!this.approveSecurityChanges) {
@@ -175,6 +597,7 @@ const FAILURE_BY_ERROR_NAME: Readonly<Record<string, FailureCode>> = {
 	NoStacksMatched: 'synth-failed',
 	AmbiguousStackSelection: 'synth-failed',
 	ChangeSetCreationFailed: 'change-set-creation-failed',
+	DisallowedProductionChange: 'disallowed-production-change',
 	AssetBuildFailed: 'asset-build-failed',
 	AssetPublishFailed: 'asset-publish-failed',
 	DeploymentError: 'stack-deployment-failed',
@@ -199,8 +622,8 @@ const FAILURE_BY_ERROR_NAME: Readonly<Record<string, FailureCode>> = {
 }
 
 // 例外の種類（toolkit-lib のエラー型と名前、cause をたどった先の AWS SDK 例外の名前）だけを固定コードに対応付ける。
-// message と stack は読まない。公開するのは、ランナー自身の判定（承認の拒否・想定外の確認）を優先し、
-// 次に外側の例外から順にたどって最初に分類できたもの 1 つだけ。
+// message と stack は読まない。公開するのは、ランナー自身の判定（許可外の本番変更・承認の拒否・想定外の確認）を
+// 優先し、次に外側の例外から順にたどって最初に分類できたもの 1 つだけ。
 export const classifyFailure = (
 	error: unknown,
 	host: SilentDecisionIoHost,
@@ -215,6 +638,9 @@ const failureCandidates = (
 		if (code !== undefined && !codes.includes(code)) {
 			codes.push(code)
 		}
+	}
+	if (host.disallowedProductionChange) {
+		add('disallowed-production-change')
 	}
 	if (host.securityApprovalRequired) {
 		add('security-approval-required')
@@ -267,10 +693,7 @@ export const changeSetDiffMethod = (target: GitHubDeployTarget): DiffMethod =>
 
 export type ToolkitLike = Pick<Toolkit, 'diff' | 'deploy'>
 
-// deploy の変更セット名。toolkit-lib は確認（CDK_TOOLKIT_I5060）の判定に使った変更セットを、実行時に名前で
-// 引き直す。既定名（cdk-deploy-change-set）は手元の `cdk deploy` と共有され、判定のあとに置き換えられうるため、
-// 実行ごとに一意な名前にする。toolkit-lib 1.46.2 は判定した変更セットの ID / ARN を公開しないため、ID では
-// 結び付けられない（残るリスクは README の「残るリスク」）。
+// DEV の既定名との衝突を避け、本番ではさらにこの名前を含む変更セット ARN を検証する。
 export const deployChangeSetName = (env: NodeJS.ProcessEnv): string => {
 	const runId = env.GITHUB_RUN_ID ?? ''
 	const attempt = env.GITHUB_RUN_ATTEMPT ?? ''
@@ -312,12 +735,23 @@ export const execute = async (
 				'RESULT ok',
 			]
 		}
+		const production = target !== config.targets.development
 		await toolkit.deploy(cx, {
 			stacks,
-			deploymentMethod: { method: 'change-set', changeSetName },
+			deploymentMethod: { method: 'change-set', changeSetName, ...(production && { execute: false }) },
 			// 渡さないパラメータ（AlarmEmail）は CloudFormation の前回値を使う。
 			parameters: StackParameters.withExisting(target.parameters),
 		})
+		if (production) {
+			const prepared = host.preparedChangeSet(target, config.stackName, changeSetName)
+			if (prepared !== undefined) {
+				validateProductionChangeSet(prepared.changeSet, host.productionTemplateDiff)
+				await toolkit.deploy(cx, {
+					stacks,
+					deploymentMethod: { method: 'execute-change-set', changeSetName: prepared.id },
+				})
+			}
+		}
 		return [...deployChanges(true), 'RESULT ok']
 	} catch (error) {
 		return [
@@ -330,15 +764,17 @@ export const execute = async (
 
 // セキュリティ変更の承認は、diff で確認したコミットと実行中のコミットが一致するときだけ有効にする。
 // 呼び出し側でも認証前に同じ検査をしており、ここでは不一致なら承認しない側に倒す。
-export const securityApproval = (env: NodeJS.ProcessEnv): boolean => {
+const approvedCommit = (env: NodeJS.ProcessEnv): boolean => {
 	const approved = env.AWS_CDK_APPROVED_SHA ?? ''
 	return (
 		env.AWS_CDK_MODE === 'deploy' &&
-		env.AWS_CDK_APPROVE_SECURITY_CHANGES === 'true' &&
 		/^[0-9a-f]{40}$/.test(approved) &&
 		approved === env.GITHUB_SHA
 	)
 }
+
+export const securityApproval = (env: NodeJS.ProcessEnv): boolean =>
+	env.AWS_CDK_APPROVE_SECURITY_CHANGES === 'true' && approvedCommit(env)
 
 const CHANGE_STATES = ['NO_CHANGES', 'CHANGES_PRESENT', 'CHANGES UNKNOWN']
 
@@ -386,10 +822,19 @@ export const runFromEnvironment = async (
 ): Promise<number> => {
 	const target = args.config.targets[args.targetName]
 	let lines: string[]
-	if (target === undefined) {
+	const production = args.targetName === 'production'
+	const productionDeploy = production && args.mode === 'deploy'
+	if (
+		target === undefined ||
+		(productionDeploy && !approvedCommit(env)) ||
+		(production && env.AWS_CDK_APPROVE_SECURITY_CHANGES === 'true')
+	) {
 		lines = ['FAILURE unclassified', 'RESULT failed']
 	} else {
-		const host = new SilentDecisionIoHost(securityApproval(env))
+		const host = new SilentDecisionIoHost(
+			production ? false : securityApproval(env),
+			productionDeploy ? { stackName: args.config.stackName, target } : undefined,
+		)
 		try {
 			// 合成や認証より前に、実行ごとの変更セット名を確定する。
 			const changeSetName = deployChangeSetName(env)
@@ -411,11 +856,19 @@ export const runFromEnvironment = async (
 				workingDirectory: args.appDirectory,
 				outdir: args.outdir,
 				lookups: false,
+				env: { CDK_GITHUB_PRODUCTION: String(production) },
 			})
+			// 本番の作成・実行で同じ合成結果を使い、Transform やネストスタックがないことも確かめる。
+			await using assembly = productionDeploy ? await toolkit.synth(cx) : undefined
+			if (assembly !== undefined) {
+				assertProductionTemplateStructure(
+					assembly.cloudAssembly.getStackByName(args.config.stackName).template,
+				)
+			}
 			lines = await execute(
 				toolkit,
 				host,
-				cx,
+				assembly ?? cx,
 				args.config,
 				target,
 				args.mode,

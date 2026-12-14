@@ -17,6 +17,9 @@ export type GitHubDeployTarget = {
 	region: string
 	trustStackName: string
 	roleName: string
+	stackRoleName?: string
+	executionRoleName?: string
+	sfnBoundaryPolicyName?: string
 	parameters: Record<string, string>
 }
 
@@ -67,4 +70,17 @@ export const githubSubject = (
 			return `${key}:${value.replace(/:/g, '%3A')}`
 		})
 		.join(':')
+}
+
+export const productionRoles = (target: GitHubDeployTarget) => {
+	if (!target.stackRoleName || !target.executionRoleName || !target.sfnBoundaryPolicyName) {
+		throw new Error('Missing production role')
+	}
+	const rolePrefix = `arn:aws:iam::${target.account}:role/`
+	const policyPrefix = `arn:aws:iam::${target.account}:policy/`
+	return {
+		stack: rolePrefix + target.stackRoleName,
+		execution: rolePrefix + target.executionRoleName,
+		sfnBoundary: policyPrefix + target.sfnBoundaryPolicyName,
+	}
 }
