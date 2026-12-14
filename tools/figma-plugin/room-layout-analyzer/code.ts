@@ -25,11 +25,16 @@ function getFramesInCurrentPage(): RoomLayoutFrame[] {
   const layoutFrames: RoomLayoutFrame[] = [];
   
   type Seat = ComponentNode | InstanceNode;
+  type ParsedSeat = {
+    seat: Seat,
+    seatId: number,
+    seatNumberText: string,
+  };
 
-  function getSeatNumberText(seatGroup: Seat): string {
+  function getSeatNumberText(frame: FrameNode, seatGroup: Seat): string {
     const textNode = seatGroup.findChild((node) => node.type === "TEXT");
     if (!textNode || textNode.type !== "TEXT") {
-      throw new Error(`Seat "${seatGroup.name}" に座席番号のTEXTノードが見つかりません`);
+      throw new Error(`フレーム "${frame.name}" の Seat "${seatGroup.name}" に座席番号のTEXTノードが見つかりません`);
     }
     return (textNode as TextNode).characters;
   }
@@ -38,35 +43,57 @@ function getFramesInCurrentPage(): RoomLayoutFrame[] {
     console.log('\n' + frame.name);
     
     const seatGroups = frame.findAll((node) => (node.type === "COMPONENT" || node.type === "INSTANCE") && node.name === "Seat") as Array<Seat>;
-    seatGroups.sort((a: Seat, b: Seat) => {
-      return parseInt(getSeatNumberText(a)) - parseInt(getSeatNumberText(b));
+    // 座席番号は1回だけ読み取って検証し、以降のソート・重複チェック・出力では検証済みの seatId を使う。
+    const parsedSeats: ParsedSeat[] = seatGroups.map((seat) => {
+      const seatNumberText = getSeatNumberText(frame, seat);
+      return { seat, seatId: parseSeatId(seatNumberText, frame.name), seatNumberText };
     });
-    for (const seatGroup of seatGroups) {
-      const seatNumStr = getSeatNumberText(seatGroup);
-      console.log(`${seatNumStr} ${roundToDecimalPlace(seatGroup.x, POSITION_DECIMAL_PLACES)} ${roundToDecimalPlace(seatGroup.y, POSITION_DECIMAL_PLACES)}`);
-    }
-    
-    // 座席番号の重複チェック
-    const seatNumSet = new Set<string>();
-    for (const seatGroup of seatGroups) {
-      const seatNumStr = getSeatNumberText(seatGroup);
-      if (seatNumSet.has(seatNumStr)) {
-        throw new Error(`座席番号 ${seatNumStr} が重複しています`);
+
+    // 座席番号の重複チェック（"1" と "01" のように表記が違っても同じ番号なら重複とみなす）
+    const seatNumberTextById = new Map<number, string>();
+    for (const { seatId, seatNumberText } of parsedSeats) {
+      const existingText = seatNumberTextById.get(seatId);
+      if (existingText !== undefined) {
+        throw new Error(`フレーム "${frame.name}" で座席番号 ${seatId} が重複しています（"${existingText}" と "${seatNumberText}"）`);
       }
-      seatNumSet.add(seatNumStr);
+      seatNumberTextById.set(seatId, seatNumberText);
+    }
+
+    parsedSeats.sort((a, b) => a.seatId - b.seatId);
+    for (const { seat, seatId } of parsedSeats) {
+      console.log(`${seatId} ${roundToDecimalPlace(seat.x, POSITION_DECIMAL_PLACES)} ${roundToDecimalPlace(seat.y, POSITION_DECIMAL_PLACES)}`);
     }
     
     layoutFrames.push({
       frameName: frame.name,
-      layoutStr: seatGroups.map((seatGroup: Seat) => {
-        const seatNumStr = getSeatNumberText(seatGroup);
-        const seatStr = `{id: ${seatNumStr}, x: ${roundToDecimalPlace(seatGroup.x, POSITION_DECIMAL_PLACES)}, y: ${roundToDecimalPlace(seatGroup.y, POSITION_DECIMAL_PLACES)}, rotate: 0,},`
+      layoutStr: parsedSeats.map(({ seat, seatId }) => {
+        const seatStr = `{id: ${seatId}, x: ${roundToDecimalPlace(seat.x, POSITION_DECIMAL_PLACES)}, y: ${roundToDecimalPlace(seat.y, POSITION_DECIMAL_PLACES)}, rotate: 0,},`
         return seatStr;
       }).join('\n'),
     })
   }
 
   return layoutFrames;
+}
+
+/**
+ * 座席番号のテキストを検証済みの座席IDに変換する。
+ *
+ * 前後の空白は無視し、ASCII数字のみからなる1以上の安全な整数だけを受け付ける。
+ * 出力はルーム定義の `id: number` にそのまま埋め込まれるため、数値として解釈できない値はエラーにする。
+ * 座席ID 0 はアプリ側で「座席指定なし」を表すため、座席番号としては使えない。
+ *
+ * @param seatNumberText - 座席番号のTEXTノードの文字列。
+ * @param frameName - エラーメッセージで対象を特定するためのフレーム名。
+ * @returns 検証済みの座席ID。
+ */
+function parseSeatId(seatNumberText: string, frameName: string): number {
+  const normalized = seatNumberText.trim();
+  const seatId = Number(normalized);
+  if (!/^[0-9]+$/.test(normalized) || !Number.isSafeInteger(seatId) || seatId < 1) {
+    throw new Error(`フレーム "${frameName}" の座席番号 "${seatNumberText}" は1以上の整数ではありません`);
+  }
+  return seatId;
 }
 
 /**
