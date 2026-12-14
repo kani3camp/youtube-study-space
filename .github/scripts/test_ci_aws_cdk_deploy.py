@@ -41,6 +41,7 @@ def good_env(**changes):
         'GITHUB_REF': 'refs/heads/dev', 'GITHUB_SHA': 'a' * 40,
         'GITHUB_WORKFLOW_REF': 'kani3camp/youtube-study-space/.github/workflows/' + CALLER + '@refs/heads/dev',
         'AWS_CDK_ACCOUNT_ID': DEV_ACCOUNT, 'AWS_CDK_REGION': 'ap-northeast-1',
+        'AWS_REGION': 'ap-northeast-1', 'AWS_DEFAULT_REGION': 'ap-northeast-1',
         'AWS_CDK_DEPLOY_ROLE_ARN': f'arn:aws:iam::{DEV_ACCOUNT}:role/' + target['roleName'],
     }
     env.update(changes)
@@ -231,6 +232,13 @@ class AwsCdkDeployGuardTest(unittest.TestCase):
             ({'Account': DEV_ACCOUNT, 'Arn': f'arn:aws:sts::{DEV_ACCOUNT}:assumed-role/Other/s'}, good_env()),
             ({'Account': DEV_ACCOUNT, 'Arn': f'arn:aws:sts::{DEV_ACCOUNT}:assumed-role/{role}/'}, good_env()),
             ({'Account': DEV_ACCOUNT, 'Arn': f'arn:aws:iam::{DEV_ACCOUNT}:user/admin'}, good_env()),
+            # 認証後に CDK・AWS CLI が使うリージョンも正本と一致させる。
+            ({'Account': DEV_ACCOUNT, 'Arn': f'arn:aws:sts::{DEV_ACCOUNT}:assumed-role/{role}/s'},
+             good_env(AWS_REGION='us-east-1')),
+            ({'Account': DEV_ACCOUNT, 'Arn': f'arn:aws:sts::{DEV_ACCOUNT}:assumed-role/{role}/s'},
+             good_env(AWS_DEFAULT_REGION='us-east-1')),
+            ({'Account': DEV_ACCOUNT, 'Arn': f'arn:aws:sts::{DEV_ACCOUNT}:assumed-role/{role}/s'},
+             {k: v for k, v in good_env().items() if k != 'AWS_REGION'}),
         ):
             with self.subTest(identity=identity), self.assertRaises(deploy.Stop):
                 deploy.check_identity(identity, env, target)
@@ -241,11 +249,12 @@ class AwsCdkDeployGuardTest(unittest.TestCase):
         parameters = []
         for key, value in target['parameters'].items():
             parameters += ['--parameters', f'{stack}:{key}={value}']
+        common = ['--exclusively', '--region', 'ap-northeast-1', '--method', 'change-set', *parameters]
+        # diff は変更セットを作れなければ失敗する（テンプレート比較の auto へ切り替えない）。
         self.assertEqual(deploy.cdk_command(CONFIG, target, 'diff', False),
-                         ['pnpm', 'exec', 'cdk', 'diff', stack, '--exclusively', *parameters])
+                         ['pnpm', 'exec', 'cdk', 'diff', stack, *common])
         self.assertEqual(deploy.cdk_command(CONFIG, target, 'deploy', False),
-                         ['pnpm', 'exec', 'cdk', 'deploy', stack, '--exclusively', *parameters,
-                          '--require-approval', 'broadening', '--progress', 'events'])
+                         ['pnpm', 'exec', 'cdk', 'deploy', stack, *common, '--require-approval', 'broadening'])
         approved = deploy.cdk_command(CONFIG, target, 'deploy', True)
         self.assertEqual(approved[approved.index('--require-approval') + 1], 'never')
         for command in (deploy.cdk_command(CONFIG, target, 'deploy', True),
@@ -253,56 +262,83 @@ class AwsCdkDeployGuardTest(unittest.TestCase):
             self.assertNotIn(target['trustStackName'], command)
             self.assertFalse({'--all', '--yes', '-v', '--verbose', '--debug', '--trace'} & set(command))
 
-    def summary(self, lines):
-        written = []
-        result = deploy.summarize(lines, CONFIG['stackName'], written.append)
-        return ''.join(written), result
+    def summary(self, lines, mode='diff', returncode=0):
+        report = deploy.summarize(lines, CONFIG['stackName'], mode, returncode)
+        # 公開する行は固定コードと件数だけ。
+        for line in report:
+            self.assertRegex(line, r'^(CHANGES (UNKNOWN|add=\d+ modify=\d+ remove=\d+ import=\d+ replace=\d+)'
+                                   r'|NO_CHANGES|SECURITY_CHANGES|RESULT (ok|failed)|OUTPUT_LINES \d+'
+                                   r'|FAILURE [a-z-]+)$')
+        return report
 
-    def test_public_log_keeps_only_resource_changes_and_events(self):
-        log, result = self.summary([
-            'Stack AwsCdkStack\n',
-            'Resources\n',
-            '[~] AWS::Lambda::Function sns_notify_discord snsnotifydiscordA1B2C3 \n',
-            ' └─ [~] Environment\n',
-            '     └─ [~] .Variables:\n',
-            '         └─ [+] Added: .TOKEN\n',
-            '[+] AWS::IAM::Role NewRole NewRoleD4E5F6\n',
-            '[-] AWS::SNS::Topic OldTopic OldTopic123 destroy\n',
-            # 削除されたリソースには construct path がない（実際の cdk diff の形式）。
-            '[-] AWS::SNS::Topic RemovedTopic456 destroy\n',
-            'IAM Statement Changes\n',
-            '│ + │ arn:aws:iam::123456789012:role/x │ Allow │ sts:AssumeRole │\n',
-            'AwsCdkStack | 1/3 | 12:00:00 PM | UPDATE_IN_PROGRESS   | AWS::Lambda::Function | '
-            'sns_notify_discord/Resource (snsnotifydiscordA1B2C3) secret-reason-text\n',
-            'AwsCdkStack | 2/3 | 12:00:01 PM | UPDATE_COMPLETE      | AWS::CloudFormation::Stack | AwsCdkStack \n',
-        ])
-        self.assertEqual(log.splitlines()[:6], [
-            'CHANGE update AWS::Lambda::Function snsnotifydiscordA1B2C3',
-            'CHANGE add AWS::IAM::Role NewRoleD4E5F6',
-            'CHANGE remove AWS::SNS::Topic OldTopic123 destroy',
-            'CHANGE remove AWS::SNS::Topic RemovedTopic456 destroy',
-            'EVENT UPDATE_IN_PROGRESS AWS::Lambda::Function snsnotifydiscordA1B2C3',
-            'EVENT UPDATE_COMPLETE AWS::CloudFormation::Stack AwsCdkStack',
-        ])
-        for hidden in ('TOKEN', '123456789012', 'secret-reason-text', 'sns_notify_discord/'):
-            self.assertNotIn(hidden, log)
-        self.assertIn('SECURITY_CHANGES present', log)
-        self.assertTrue(result['security_changes'])
+    # 実際の `cdk diff` の出力（--template でローカルのテンプレートと比較した結果）と同じ形式。
+    REAL_DIFF = [
+        'Stack AwsCdkStack\n', 'IAM Statement Changes\n',
+        '┌───┬──────────────────────────────┬────────┬────────────────┐\n',
+        '│ + │ ${Custom::Vpc/Role.Arn}       │ Allow  │ sts:AssumeRole │\n', '\n',
+        'Resources\n',
+        '[-] AWS::SNS::Topic OldTopic123 destroy\n',
+        '[+] AWS::IAM::Role Custom::VpcRestrictDefaultSGCustomResourceProvider/Role CustomVpcRole26592FE0\n',
+        '[~] AWS::Lambda::Function sns_notify_discord snsnotifydiscordF72A1D21\n',
+        ' └─ [~] Environment\n', '     └─ [~] .Variables:\n', '         └─ [-] Removed: .OLD_TOKEN\n',
+        '[~] AWS::ECS::TaskDefinition DailyBatchTaskDefinition DailyBatchTaskDefinitionB1 replace\n',
+        '\n', '\n', '✨  Number of stacks with differences: 1\n',
+    ]
 
-    def test_multiline_output_values_are_never_published(self):
-        stack = CONFIG['stackName']
-        log, _ = self.summary([
-            'Outputs:\n', f'{stack}.ApiEndpointUrl = https://abc.execute-api.ap-northeast-1.amazonaws.com/default/\n',
-            f'{stack}.Multi = first line\n', 'second-line-of-value\n', 'AKIAEXAMPLEEXAMPLE12\n',
-            'Stack ARN:\n', 'arn:aws:cloudformation:ap-northeast-1:123456789012:stack/AwsCdkStack/x\n',
-        ])
-        for hidden in ('execute-api', 'second-line', 'AKIA', '123456789012', 'Outputs', 'Stack ARN'):
-            self.assertNotIn(hidden, log)
-        self.assertEqual(log, 'OMITTED_LINES 7\n')
+    def test_diff_publishes_only_counts(self):
+        report = self.summary(self.REAL_DIFF)
+        self.assertEqual(report, ['CHANGES add=1 modify=2 remove=1 import=0 replace=1', 'SECURITY_CHANGES',
+                                  'RESULT ok', f'OUTPUT_LINES {len(self.REAL_DIFF)}'])
+        published = '\n'.join(report)
+        for hidden in ('OldTopic123', 'AWS::', 'snsnotifydiscord', 'OLD_TOKEN', 'Custom'):
+            self.assertNotIn(hidden, published)
+
+    def test_no_differences(self):
+        lines = ['Stack AwsCdkStack\n', 'There were no differences\n', '\n',
+                 '✨  Number of stacks with differences: 0\n']
+        self.assertEqual(self.summary(lines)[:2], ['CHANGES add=0 modify=0 remove=0 import=0 replace=0', 'NO_CHANGES'])
+
+    def test_multiline_values_shaped_like_old_allowlisted_lines_are_never_published(self):
+        secret = 'Zq9SecretValue123'
+        forged = [
+            # スタック出力・失敗理由の複数行の値の続きが、以前の許可形式（リソース行・イベント行）と同じ形をしている。
+            'Outputs:\n', f'AwsCdkStack.Multi = first\n',
+            f'[+] AWS::IAM::Role path {secret}\n', f'[+] Custom::{secret} path Abc{secret}\n',
+            f'AwsCdkStack | 1/1 | 12:00 | {secret.upper()} | AWS::S3::Bucket | b ({secret})\n',
+            f'AwsCdkStack | 1/1 | 12:00 | UPDATE_FAILED | Custom::{secret} | x/Resource ({secret}) reason\n',
+            f'❌  AwsCdkStack failed: Error: {secret}\n', f'{secret}\n',
+        ]
+        for mode in ('diff', 'deploy'):
+            for returncode in (0, 1):
+                with self.subTest(mode=mode, returncode=returncode):
+                    published = '\n'.join(self.summary(forged, mode, returncode))
+                    self.assertNotIn(secret, published)
+                    self.assertNotIn(secret.upper(), published)
+                    self.assertNotIn('Custom', published)
+                    if mode == 'diff' and returncode == 0:
+                        # Resources 節の外の行は数えない。CDK の集計もないため件数は確定しない。
+                        self.assertIn('CHANGES UNKNOWN', published)
+
+    def test_counts_fail_closed_when_they_do_not_match_cdk(self):
+        resources = ['Resources\n', '[+] AWS::SNS::Topic T TopicA\n', '\n']
+        cases = (
+            resources,  # CDK の集計行がない
+            resources + ['✨  Number of stacks with differences: 0\n'],  # 件数と CDK の集計が矛盾する
+            ['Resources\n', '\n', '✨  Number of stacks with differences: 1\n'],  # 数えられない変更（出力のみの差分など）
+            ['Resources\n', '[+] AWS::SNS::Topic T TopicA\n', '[~] AWS::SNS::Topic T TopicA\n', '\n',
+             '✨  Number of stacks with differences: 1\n'],  # 同じ論理 ID が重複する
+            resources + ['✨  Number of stacks with differences: 1\n'] * 2,  # 集計行が複数ある
+            resources + ['✨  Number of stacks with differences: 2\n'],
+        )
+        for lines in cases:
+            with self.subTest(lines=lines):
+                report = self.summary(lines)
+                self.assertEqual(report[0], 'CHANGES UNKNOWN')
+                self.assertNotIn('NO_CHANGES', report)
 
     def test_errors_are_reduced_to_fixed_failure_codes(self):
-        log, result = self.summary([
-            'AwsCdkStack | 3/3 | 12:00:02 PM | UPDATE_FAILED        | AWS::Lambda::Function | '
+        lines = [
+            'AwsCdkStack | 3/3 | 12:00:02 PM | UPDATE_FAILED | AWS::Lambda::Function | '
             'fn/Resource (fnABC) Resource handler returned message: "token=supersecret"\n',
             '    at stack trace line with /home/runner/path\n',
             'AwsCdkStack | 4/4 | 12:00:03 PM | UPDATE_ROLLBACK_COMPLETE | AWS::CloudFormation::Stack | AwsCdkStack\n',
@@ -310,22 +346,20 @@ class AwsCdkDeployGuardTest(unittest.TestCase):
             'User: arn:aws:sts::123456789012:assumed-role/x is not authorized to perform: iam:PassRole\n',
             'AwsCdkStack: This deployment will make potentially sensitive changes, but terminal (TTY) '
             'is not attached so we are unable to get a confirmation from the user\n',
-        ])
-        for hidden in ('supersecret', '/home/runner', 'secret-ish', '123456789012', 'PassRole'):
-            self.assertNotIn(hidden, log)
-        self.assertIn('EVENT UPDATE_FAILED AWS::Lambda::Function fnABC', log)
-        self.assertEqual(result['failures'], ['stack-rolled-back', 'cloudformation-validation-error',
-                                              'access-denied', 'security-approval-required'])
+        ]
+        report = self.summary(lines, 'deploy', 1)
+        self.assertEqual(report, ['FAILURE stack-rolled-back', 'FAILURE cloudformation-validation-error',
+                                  'FAILURE access-denied', 'FAILURE security-approval-required',
+                                  'RESULT failed', f'OUTPUT_LINES {len(lines)}'])
+        self.assertEqual(self.summary(['something unexpected\n'], 'diff', 2),
+                         ['FAILURE unclassified', 'RESULT failed', 'OUTPUT_LINES 1'])
 
-    def test_unknown_formats_are_omitted(self):
-        log, result = self.summary([
-            'some future CDK message with value=abc\n', '\x1b[31m[~] colored but unknown\x1b[0m\n',
-            'OtherStack | 1/1 | 12:00 | UPDATE_COMPLETE | AWS::S3::Bucket | b (bucketX) hidden\n',
-            '[~] AWS::Lambda::Function path with spaces ...\n', '{"json": "blob"}\n',
-            '[+] Output ApiEndpointUrl {"Value":"https://x"}\n',
-        ])
-        self.assertEqual(log, 'OMITTED_LINES 6\n')
-        self.assertEqual(result['failures'], [])
+    def test_deploy_reports_only_result_and_no_change_flag(self):
+        self.assertEqual(self.summary([' ✅  AwsCdkStack (no changes)\n', 'Outputs:\n',
+                                       'AwsCdkStack.ApiEndpointUrl = https://x.execute-api/\n'], 'deploy'),
+                         ['NO_CHANGES', 'RESULT ok', 'OUTPUT_LINES 3'])
+        self.assertEqual(self.summary(self.REAL_DIFF, 'deploy'), ['SECURITY_CHANGES', 'RESULT ok',
+                                                                  f'OUTPUT_LINES {len(self.REAL_DIFF)}'])
 
 if __name__ == '__main__':
     unittest.main()

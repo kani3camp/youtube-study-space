@@ -7,12 +7,13 @@
 - context: 資格情報を得る前に、対象・モード・起動元（owner の初回 workflow_dispatch・ref・workflow・SHA）と、
   セキュリティ変更の承認が確認済みの SHA に結び付いていることを検査する。`--require-vars` では Environment の変数
   （アカウント ID・ロール ARN・リージョン）が正本で固定した DEV のアカウント・リージョン・ロールと一致することも検査する。
-- identity: OIDC で得た資格情報が、正本のアカウントの対象ロールであることを確かめる。
-- run: `cdk diff` / `cdk deploy` を AwsCdkStack だけに限定して実行する。
+- identity: OIDC で得た資格情報が、正本のアカウントの対象ロールであり、使うリージョンが正本と一致することを確かめる。
+- run: `cdk diff` / `cdk deploy` を AwsCdkStack だけに限定し、正本のリージョンで実行する。
 
-公開ログは許可リスト方式にする。CDK の出力（デプロイ済みテンプレートとの差分本文・失敗理由・スタック出力・
-エラー本文を含む）は公開せず、固定の結果コードと、リソースの論理 ID・型・変更の種類・CloudFormation の状態だけを出す。
-詳細は AWS 側（CloudFormation のイベントと変更セット）で確認する。
+公開ログには固定のコードと件数だけを出す。CDK の出力（差分本文・失敗理由・スタック出力・エラー本文）は、
+論理 ID・型・状態のような一部の文字列も含めて公開しない。複数行の値の続きはリソース行と区別できないため、
+文字列を許可リストで通す方式は採らない。件数が出力の解釈に依存して確定できないときは UNKNOWN を出す。
+詳細は AWS 側（CloudFormation の変更セットとイベント）で確認する。
 """
 from __future__ import annotations
 
@@ -92,6 +93,9 @@ def check_vars(env: dict, target: dict) -> None:
 
 
 def check_identity(identity: dict, env: dict, target: dict) -> None:
+    # configure-aws-credentials が設定したリージョンも正本と一致させる（CDK と AWS CLI が使う既定値）。
+    need(env.get('AWS_REGION') == target['region'] and env.get('AWS_DEFAULT_REGION') == target['region'],
+         'identity-region')
     account = target['account']
     need(identity.get('Account') == account, 'identity-account')
     arn = identity.get('Arn', '')
@@ -103,31 +107,29 @@ def cdk_command(config: dict, target: dict, mode: str, approve: bool) -> list[st
     stack = config['stackName']
     command = ['pnpm', 'exec', 'cdk', mode, stack,
                # 依存スタックや GitHub OIDC 信頼スタックを巻き込まない。
-               '--exclusively']
+               '--exclusively', '--region', target['region'],
+               # diff も deploy も変更セットで計算する。diff は変更セットを作れなければテンプレート比較に切り替えず失敗する。
+               '--method', 'change-set']
     for key, value in target['parameters'].items():
         command += ['--parameters', f'{stack}:{key}={value}']
     if mode == 'deploy':
         # 既定では IAM・セキュリティグループの拡大を含む変更を止める（CI に TTY はないため確認できず失敗する）。
-        # 差分をログで確認したうえで、明示的に承認した実行だけ never にする。
-        command += ['--require-approval', 'never' if approve else 'broadening',
-                    '--progress', 'events']
+        # 変更セット（AWS 側）で内容を確認し、確認したコミットを明示して承認した実行だけ never にする。
+        command += ['--require-approval', 'never' if approve else 'broadening']
     return command
 
 
 ANSI = re.compile(r'\x1b\[[0-9;]*[A-Za-z]')
-LOGICAL_ID = r'[A-Za-z][A-Za-z0-9]{0,254}'
-RESOURCE_TYPE = r'(?:AWS|Custom)::[A-Za-z0-9]+(?:::[A-Za-z0-9]+)*'
-DIFF_OPERATIONS = {'+': 'add', '~': 'update', '-': 'remove', '←': 'import'}
-# cdk diff のリソース行: `[~] AWS::Lambda::Function <construct path> <LogicalId> [影響]`
+# cdk diff のリソース行（`[~] AWS::Lambda::Function <path> <LogicalId> [影響]`）。件数を数えるためだけに使い、
+# 型・論理 ID などの文字列は公開しない。
 DIFF_RESOURCE = re.compile(
-    r'^\[(?P<op>[+~←-])\] (?P<type>' + RESOURCE_TYPE + r') (?:\S+ )?'
-    r'(?P<id>(?!(?:replace|destroy|orphan|import)(?: |$))' + LOGICAL_ID + r')'
+    r'^\[(?P<op>[+~←-])\] (?:AWS|Custom)::[A-Za-z0-9]+(?:::[A-Za-z0-9]+)* (?:\S+ )?'
+    r'(?P<id>(?!(?:replace|destroy|orphan|import)(?: |$))[A-Za-z][A-Za-z0-9]{0,254})'
     r'(?: (?P<impact>may be replaced|replace|destroy|orphan|import))?'
     r'(?: \(OR move (?:from|to) \S+ via refactoring\))? *$')
-# --progress events の行: `Stack | 3/45 | 12:00:00 | STATUS | Type | path (LogicalId) 理由…`
-EVENT = re.compile(
-    r'^(?P<stack>\S+) \| (?:\d+/\d+ \| )?[^|]* \| (?P<status>[A-Z_]+)(?: \(skipped\))? *\| '
-    r'(?P<type>' + RESOURCE_TYPE + r') *\| (?P<name>\S+)(?: \((?P<id>' + LOGICAL_ID + r')\))?')
+DIFF_KINDS = {'+': 'add', '~': 'modify', '-': 'remove', '←': 'import'}
+STACKS_WITH_DIFFERENCES = re.compile(r'^(?:✨ +)?Number of stacks with differences: (\d+)$')
+SECURITY_HEADINGS = ('IAM Statement Changes', 'IAM Policy Changes', 'Security Group Changes')
 # 失敗の分類。出力の本文は公開せず、該当した固定コードだけを出す。
 FAILURE_CODES = (
     ('terminal (TTY) is not attached', 'security-approval-required'),
@@ -140,55 +142,83 @@ FAILURE_CODES = (
 )
 
 
-def summarize(lines, stack: str, write) -> dict:
-    """CDK の出力を許可リストで要約する。許可した形式以外の行（未知の形式・複数行の値・エラー本文）は出さない。"""
-    summary = {'omitted': 0, 'security_changes': False, 'no_changes': False, 'failures': []}
+def summarize(lines, stack: str, mode: str, returncode: int) -> list[str]:
+    """CDK の出力から、公開してよい固定コードと件数だけを作る。出力の文字列は一切返さない。"""
+    counts = {'add': 0, 'modify': 0, 'remove': 0, 'import': 0, 'replace': 0}
+    logical_ids = []
+    stacks_with_differences = []
+    in_resources = False
+    security_changes = no_changes = False
+    failures = []
+    total = 0
     for raw in lines:
+        total += 1
         line = ANSI.sub('', raw).rstrip('\r\n')
         text = line.strip()
         for needle, code in FAILURE_CODES:
-            if needle in line and code not in summary['failures']:
-                summary['failures'].append(code)
-        match = DIFF_RESOURCE.match(text)
+            if needle in line and code not in failures:
+                failures.append(code)
+        if text in SECURITY_HEADINGS:
+            security_changes = True
+        if text == stack + ' (no changes)' or text.endswith(' ' + stack + ' (no changes)'):
+            no_changes = True
+        match = STACKS_WITH_DIFFERENCES.match(text)
         if match:
-            impact = ' ' + match['impact'] if match['impact'] else ''
-            write(f"CHANGE {DIFF_OPERATIONS[match['op']]} {match['type']} {match['id']}{impact}\n")
-            continue
-        match = EVENT.match(text)
-        if match and match['stack'] == stack:
-            logical_id = match['id'] or match['name']
-            if re.fullmatch(LOGICAL_ID, logical_id):
-                write(f"EVENT {match['status']} {match['type']} {logical_id}\n")
+            stacks_with_differences.append(int(match[1]))
+        # リソース行は `cdk diff` の Resources 節の中だけで数える。節は空行で終わる。
+        if mode == 'diff':
+            if line == 'Resources':
+                in_resources = True
                 continue
-        summary['omitted'] += 1
-        if text in ('IAM Statement Changes', 'IAM Policy Changes', 'Security Group Changes'):
-            summary['security_changes'] = True
-        if text.endswith(stack + ' (no changes)') or text == 'There were no differences':
-            summary['no_changes'] = True
-    if summary['security_changes']:
-        write('SECURITY_CHANGES present (IAM / security group); review them in the CloudFormation change set\n')
-    if summary['no_changes']:
-        write('NO_CHANGES\n')
-    write(f"OMITTED_LINES {summary['omitted']}\n")
-    return summary
+            if in_resources and not text:
+                in_resources = False
+            if in_resources and not line.startswith((' ', '│', '└', '├')):
+                match = DIFF_RESOURCE.match(line)
+                if match:
+                    counts[DIFF_KINDS[match['op']]] += 1
+                    logical_ids.append(match['id'])
+                    if match['impact'] in ('replace', 'may be replaced'):
+                        counts['replace'] += 1
+
+    report = []
+    if mode == 'diff' and returncode == 0:
+        changed = sum(counts[kind] for kind in ('add', 'modify', 'remove', 'import'))
+        # CDK 自身の集計と一致し、論理 ID が重複しないときだけ件数を確定する。
+        consistent = (len(stacks_with_differences) == 1
+                      and stacks_with_differences[0] in (0, 1)
+                      and (stacks_with_differences[0] == 1) == (changed > 0)
+                      and len(logical_ids) == len(set(logical_ids)))
+        if consistent:
+            report.append('CHANGES ' + ' '.join(f'{kind}={counts[kind]}' for kind in counts))
+        else:
+            report.append('CHANGES UNKNOWN')
+        if consistent and changed == 0:
+            report.append('NO_CHANGES')
+    if mode == 'deploy' and returncode == 0 and no_changes:
+        report.append('NO_CHANGES')
+    if security_changes:
+        report.append('SECURITY_CHANGES')
+    if returncode == 0:
+        report.append('RESULT ok')
+    else:
+        report += [f'FAILURE {code}' for code in failures or ['unclassified']]
+        report.append('RESULT failed')
+    report.append(f'OUTPUT_LINES {total}')
+    return report
 
 
 def run(config: dict, target: dict, mode: str, approve: bool) -> int:
     command = cdk_command(config, target, mode, approve)
     env = dict(os.environ, CDK_DISABLE_CLI_TELEMETRY='true', CDK_DISABLE_VERSION_CHECK='true',
-               FORCE_COLOR='0', NO_COLOR='1')
-
-    def write(text):
-        sys.stdout.write(text)
-        sys.stdout.flush()
-
+               FORCE_COLOR='0', NO_COLOR='1',
+               # 認証後に設定された値に関わらず、正本のリージョンを使う。
+               AWS_REGION=target['region'], AWS_DEFAULT_REGION=target['region'])
+    # CDK の出力は runner のメモリだけで扱い、公開ログには固定コードと件数だけを書く。
     with subprocess.Popen(command, cwd=CDK_DIR, env=env, stdout=subprocess.PIPE,
-                          stderr=subprocess.STDOUT, text=True, errors='replace',
-                          bufsize=1) as process:
-        summary = summarize(process.stdout, config['stackName'], write)
-    if process.returncode != 0:
-        for code in summary['failures'] or ['unclassified']:
-            write(f'FAILURE {code}\n')
+                          stderr=subprocess.STDOUT, text=True, errors='replace') as process:
+        output = process.stdout.readlines()
+    for line in summarize(output, config['stackName'], mode, process.returncode):
+        print(line, flush=True)
     return process.returncode
 
 
@@ -229,9 +259,7 @@ def main(argv: list[str]) -> int:
             target = check_context(env, config)
             check_vars(env, target)
             _, mode, approve = selection(env, config)
-            code = run(config, target, mode, approve)
-            print(f'AWS_CDK_{mode.upper()}: ' + ('PASS' if code == 0 else 'FAIL'))
-            return code
+            return run(config, target, mode, approve)
         raise Stop('usage')
     except Stop as stop:
         print(f'::error::AWS CDK deploy stopped: {stop}', file=sys.stderr)

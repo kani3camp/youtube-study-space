@@ -85,32 +85,33 @@ DEV の `AwsCdkStack` は、GitHub Actions の `Deploy AWS CDK`（[`deploy-aws-c
 | 境界 | 実装 |
 | --- | --- |
 | 起動 | `workflow_dispatch` だけ。`pull_request` / `pull_request_target` / `push` からは AWS 認証へ到達しない。資格情報は reusable の [`aws-cdk-authenticated.yml`](../.github/workflows/aws-cdk-authenticated.yml) の中だけで取得する |
-| デプロイ先の固定 | DEV のアカウント ID（`657533259235`）と `ap-northeast-1` を正本に固定し、3 か所で照合する。信頼スタックは CDK の `env` とロール ARN にこの値を持ち、他のアカウント・リージョンの資格情報では CDK が適用を拒否する。Environment の変数が正本と一致しなければ認証前に止める。認証後は `sts get-caller-identity` で同じアカウントの対象ロールであることを確かめる |
+| デプロイ先の固定 | DEV のアカウント ID（`657533259235`）と `ap-northeast-1` を正本に固定し、次の 4 か所で使う。(1) 信頼スタックは CDK の `env` とロール ARN にこの値を持ち、他のアカウント・リージョンの資格情報では CDK が適用を拒否する。(2) Environment の変数（アカウント ID・ロール ARN・リージョン）が正本と一致しなければ認証前に止める。(3) 認証後は `sts get-caller-identity` で正本のアカウントの対象ロールであること、`AWS_REGION` / `AWS_DEFAULT_REGION` が正本のリージョンであることを確かめる。(4) `cdk` には正本のリージョンを `--region` と `AWS_REGION` / `AWS_DEFAULT_REGION` で明示して渡す |
 | 認証前の検査 | [`aws_cdk_deploy.py`](../.github/scripts/aws_cdk_deploy.py) が、owner の初回 `workflow_dispatch`・repository/owner の数値 ID・ref・呼び出し元 workflow・SHA と、セキュリティ変更の承認 SHA を検査する |
 | OIDC 信頼 | `aud = sts.amazonaws.com`、リポジトリのカスタム `sub`（`repository_id`・`repository_owner_id`・`environment`・`ref`・`workflow_ref`・`job_workflow_ref`・`event_name`）、owner の `actor_id` を `StringEquals` で完全一致させる。ワイルドカードは使わない。`sub` に `workflow_ref` と `job_workflow_ref` が入るため、呼び出し元と reusable の両 workflow・`dev` ブランチ・Environment に固定される |
 | IAM 権限 | GitHub が引き受けるロールは、DEV アカウント・リージョンの CDK bootstrap ロール（`deploy` / `file-publishing` / `image-publishing` / `lookup`）への `sts:AssumeRole` だけを持つ |
 | GitHub Environment | `aws-cdk-dev-deploy`。デプロイできるブランチは `dev` だけ。Secret は置かず、識別子だけを Environment の変数に置く |
-| デプロイ対象 | `cdk diff` / `cdk deploy AwsCdkStack --exclusively` だけ。OIDC 信頼スタックはワークフローから変更しない |
-| ログ | 秘密値はテンプレートに置かない（OpenAI キーは Secrets Manager、API キーの値は AWS が生成）。Lambda/ECS の環境変数とパラメータは [`deploy-log-exposure.test.ts`](test/deploy-log-exposure.test.ts) の許可リストで固定する。CDK の出力は許可リストで要約し、それ以外は公開しない（次節） |
+| デプロイ対象 | `cdk diff` / `cdk deploy AwsCdkStack --exclusively --method change-set` だけ。diff は変更セットを作れなければテンプレート比較に切り替えずに失敗する。OIDC 信頼スタックはワークフローから変更しない |
+| ログ | 秘密値はテンプレートに置かない（OpenAI キーは Secrets Manager、API キーの値は AWS が生成）。Lambda/ECS の環境変数とパラメータは [`deploy-log-exposure.test.ts`](test/deploy-log-exposure.test.ts) の許可リストで固定する。CDK の出力の文字列は公開せず、固定コードと件数だけを出す（次節） |
 
 正本は [`deploy/github-deploy-targets.json`](deploy/github-deploy-targets.json)。信頼ポリシー（[`lib/github-oidc-deploy-stack.ts`](lib/github-oidc-deploy-stack.ts)）と認証前の検査が同じファイルを読む。合成結果は [`github-oidc-deploy.test.ts`](test/github-oidc-deploy.test.ts)、ワークフローと検査は [`test_ci_aws_cdk_deploy.py`](../.github/scripts/test_ci_aws_cdk_deploy.py) で固定する。workflow のファイル名・Environment 名・ブランチを変えると `sub` が変わるため、信頼スタックの再適用が必要になる。
 
 #### 公開ログに出すもの
 
-CDK の出力には、デプロイ済みテンプレートとの差分本文（既存の環境変数名や値を含みうる）、CloudFormation の失敗理由、エラー本文、スタック出力の値（複数行を含む）が混ざる。`aws_cdk_deploy.py run` はこれらを公開せず、許可した形式だけを次の固定形式で出す。
+CDK の出力には、デプロイ済みテンプレートとの差分本文（既存の環境変数名や値を含みうる）、CloudFormation の失敗理由、エラー本文、スタック出力の値（複数行を含む）が混ざる。複数行の値の続きはリソース行や進捗行と区別できず、論理 ID や `Custom::` の型名もテンプレート側で自由に決められる。そのため `aws_cdk_deploy.py run` は CDK の出力の文字列を一切公開せず、次の固定コードと件数だけを出す。
 
 | 行 | 内容 |
 | --- | --- |
-| `CHANGE <add\|update\|remove\|import> <リソース型> <論理 ID> [replace など]` | `cdk diff` のリソース単位の変更 |
-| `EVENT <CloudFormation の状態> <リソース型> <論理 ID>` | `cdk deploy` の進捗（失敗理由は出さない） |
-| `SECURITY_CHANGES present` | IAM・セキュリティグループの変更を含む |
-| `NO_CHANGES` | 変更なし |
+| `CHANGES add=<n> modify=<n> remove=<n> import=<n> replace=<n>` | `mode=diff` のリソース単位の変更件数（`replace` は置き換えを伴う、または伴いうる変更の件数） |
+| `CHANGES UNKNOWN` | 件数を確定できない。`Resources` 節の行数が CDK 自身の集計（`Number of stacks with differences`）と矛盾する、集計行がない、論理 ID が重複する、出力やパラメータだけの差分で数えられない、など |
+| `NO_CHANGES` | 変更なし（diff は件数が確定し 0 件のとき、deploy は CDK が変更なしと報告したとき） |
+| `SECURITY_CHANGES` | IAM・セキュリティグループの変更を含む |
 | `FAILURE <code>` | 失敗の分類（`security-approval-required`・`access-denied`・`cloudformation-validation-error`・`asset-build-failed`・`asset-publish-failed`・`stack-rolled-back`・`unclassified`） |
-| `OMITTED_LINES <n>` | 公開しなかった行数 |
+| `RESULT ok` / `RESULT failed` | 終了状態 |
+| `OUTPUT_LINES <n>` | CDK の出力の行数（本文は公開しない） |
 
-未知の形式の行は出さない。プロパティ単位の差分、IAM の変更内容、失敗理由は、DEV アカウントの管理者が AWS 側で確認する。
+どのリソースがどう変わるか、IAM の変更内容、失敗理由は、DEV アカウントの管理者が AWS 側で確認する。
 
-- 変更セット: `cdk diff` は `AwsCdkStack` に変更セットを作って比較し、終わると削除する。IAM の変更内容まで確認するときは、手元で `pnpm cdk:diff AwsCdkStack --profile soraride-dev ...`（上記 dev の手順）を実行する。
+- 変更内容: ワークフローの `mode=diff` は変更セットを作って比較し、終わると削除する。同じ内容を確認するには、手元で同じ方法の diff を実行する（`pnpm cdk:diff AwsCdkStack --profile soraride-dev --method change-set --parameters ...`。パラメータは上記 dev の手順と同じ）。コンソールで確認する場合は、`pnpm cdk:deploy AwsCdkStack --profile soraride-dev --method prepare-change-set --change-set-name review --parameters ...` で実行しない変更セットを作り、CloudFormation コンソールの `AwsCdkStack` →「変更セット」で内容を見てから削除する。
 - 失敗理由・進捗: CloudFormation コンソールで `AwsCdkStack` の「イベント」を開く。または `aws cloudformation describe-stack-events --stack-name AwsCdkStack --region ap-northeast-1 --profile soraride-dev` で `ResourceStatusReason` を見る。
 - アセットのビルド失敗: 手元で `pnpm cdk:synth` と `docker build`（`system/Dockerfile.lambda` / `Dockerfile.fargate`）を実行して再現する。
 
@@ -198,8 +199,8 @@ gh workflow run deploy-aws-cdk.yml --ref dev -f environment=development -f mode=
 ```
 
 - 同じ Run の中で、資格情報の取得前に `aws-cdk` のテストと `cdk synth`（`ci-infra.yml`）を実行する。
-- `deploy` は `--require-approval broadening` で実行する。IAM やセキュリティグループを広げる変更があると、CI では確認できないため `FAILURE security-approval-required` で失敗する。
-- セキュリティ変更を承認するときは、まず `mode=diff` を実行し、Job Summary の `sha` と `CHANGE` の行を確認する。IAM の内容は上記「公開ログに出すもの」の手順で AWS 側の差分を確認する。そのうえで同じコミットに対して `approve_security_changes=true` と `approved_sha=<確認した 40 桁の SHA>` を付けて実行する（`--require-approval never`）。`approved_sha` が実行時のコミットと一致しないと、資格情報の取得前に止まる。`dev` が先に進んでいたら、新しいコミットで diff からやり直す。
+- `deploy` は `--require-approval broadening` で実行する。IAM やセキュリティグループを広げる変更があると、CI では確認できないため `FAILURE security-approval-required` で失敗する（`mode=diff` では `SECURITY_CHANGES` が出る）。
+- セキュリティ変更を承認するときは、まず `mode=diff` を実行し、Job Summary の `sha` と `CHANGES` の件数を確認する。変更の中身と IAM の内容は、上記「公開ログに出すもの」の手順で同じコミットを AWS 側の変更セットとして確認する。そのうえで同じコミットに対して `approve_security_changes=true` と `approved_sha=<確認した 40 桁の SHA>` を付けて実行する（`--require-approval never`）。`approved_sha` が実行時のコミットと一致しないと、資格情報の取得前に止まる。`dev` が先に進んでいたら、新しいコミットで diff からやり直す。
 
   ```text
   gh workflow run deploy-aws-cdk.yml --ref dev -f environment=development -f mode=deploy -f approve_security_changes=true -f approved_sha=<SHA>
