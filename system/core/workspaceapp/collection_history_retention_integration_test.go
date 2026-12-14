@@ -4,20 +4,26 @@ package workspaceapp
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/require"
 
+	"app.modules/core/moderatorbot"
 	"app.modules/core/repository"
 	"app.modules/core/timeutil"
 	"app.modules/internal/integrationtest"
 )
 
+var errSyntheticTransfer = errors.New("synthetic BigQuery transfer failure")
+
 // Bot は生ライブチャットを書き込まないが、古い writer が再び書いた場合に備えて、
 // 日次バッチは保持期間を過ぎた live-chat-history を Firestore から削除し続ける。
-// 1 回のトランザクションの上限（500 件）を超える期限切れ行も削除し、期限内の行は残すことを固定する。
+// 日次バッチの入口（BackupCollectionHistoryFromGcsToBigquery が委ねる transferAndPurgeCollectionHistory）を通して、
+// 転送が失敗した日は何も削除しないこと、転送が成功した日は 1 回のトランザクションの上限（500 件）を超える
+// 期限切れ行も削除して期限内の行は残すこと、同じ日の再実行では転送も削除も行わないことを固定する。
 func TestDailyBatchPurgesExpiredRawLiveChatAndKeepsRecentRows(t *testing.T) {
 	integrationtest.ResetFirestore(t)
 	repo := integrationtest.NewFirestoreController(t)
@@ -26,8 +32,13 @@ func TestDailyBatchPurgesExpiredRawLiveChatAndKeepsRecentRows(t *testing.T) {
 
 	const retentionDays = 5
 	now := time.Date(2026, 12, 14, 10, 0, 0, 0, timeutil.JapanLocation())
+	previousTransfer := now.AddDate(0, 0, -1)
 	cutoff := collectionHistoryRetentionCutoff(now, retentionDays)
 	require.Equal(t, time.Date(2026, 12, 9, 0, 0, 0, 0, timeutil.JapanLocation()), cutoff)
+
+	constants := repository.ConstantsConfigDoc{CollectionHistoryRetentionDays: retentionDays, LastTransferCollectionHistoryBigquery: previousTransfer}
+	_, err := client.Collection(repository.CONFIG).Doc(repository.SystemConstantsConfigDocName).Set(ctx, constants)
+	require.NoError(t, err)
 
 	const expiredRawRows = repository.FirestoreWritesLimitPerRequest + 1
 	create := func(collection, id, field string, at time.Time) {
@@ -38,36 +49,63 @@ func TestDailyBatchPurgesExpiredRawLiveChatAndKeepsRecentRows(t *testing.T) {
 	for i := range expiredRawRows {
 		create(repository.LiveChatHistory, fmt.Sprintf("expired-%04d", i), repository.PublishedAtDocProperty, cutoff.Add(-time.Duration(i+1)*time.Minute))
 	}
-	retained := map[string]time.Time{
-		"at-cutoff": cutoff,
-		"recent":    now.Add(-time.Hour),
-	}
-	for id, publishedAt := range retained {
-		create(repository.LiveChatHistory, id, repository.PublishedAtDocProperty, publishedAt)
-	}
+	retained := []string{"at-cutoff", "recent"}
+	create(repository.LiveChatHistory, "at-cutoff", repository.PublishedAtDocProperty, cutoff)
+	create(repository.LiveChatHistory, "recent", repository.PublishedAtDocProperty, now.Add(-time.Hour))
 	create(repository.UserActivities, "expired-activity", repository.TakenAtDocProperty, cutoff.Add(-time.Minute))
 	create(repository.OrderHistory, "expired-order", repository.OrderedAtDocProperty, cutoff.Add(-time.Minute))
 
-	app := &WorkspaceApp{Repository: repo}
-	liveChat, activities, orders, err := app.DeleteCollectionHistoryBeforeDate(ctx, cutoff)
-	require.NoError(t, err)
-	require.Equal(t, expiredRawRows, liveChat)
-	require.Equal(t, 1, activities)
-	require.Equal(t, 1, orders)
+	count := func(collection string) int {
+		t.Helper()
+		rows, err := client.Collection(collection).Documents(ctx).GetAll()
+		require.NoError(t, err)
+		return len(rows)
+	}
+	lastTransfer := func() time.Time {
+		t.Helper()
+		stored, err := repo.ReadSystemConstantsConfig(ctx, nil)
+		require.NoError(t, err)
+		return stored.LastTransferCollectionHistoryBigquery
+	}
+	app := &WorkspaceApp{Configs: &Configs{Constants: constants}, Repository: repo, alertOwnerBot: moderatorbot.DummyMessageBot{}, nowFunc: func() time.Time { return now }}
 
+	// 転送が失敗した日は、Firestore の履歴を削除せず、最終転送日時も更新しない。
+	transfers := 0
+	err = app.transferAndPurgeCollectionHistory(ctx, func(context.Context) error {
+		transfers++
+		return errSyntheticTransfer
+	})
+	require.ErrorIs(t, err, errSyntheticTransfer)
+	require.Equal(t, 1, transfers)
+	require.Equal(t, expiredRawRows+len(retained), count(repository.LiveChatHistory))
+	require.True(t, lastTransfer().Equal(previousTransfer))
+
+	// 転送が成功した日は、期限切れの生ライブチャットをすべて削除し、境界ちょうど・期限内の行は残す。
+	err = app.transferAndPurgeCollectionHistory(ctx, func(context.Context) error {
+		transfers++
+		return nil
+	})
+	require.NoError(t, err)
+	require.Equal(t, 2, transfers)
 	rows, err := client.Collection(repository.LiveChatHistory).Documents(ctx).GetAll()
 	require.NoError(t, err)
 	remaining := make([]string, 0, len(rows))
 	for _, row := range rows {
 		remaining = append(remaining, row.Ref.ID)
 	}
-	require.ElementsMatch(t, []string{"at-cutoff", "recent"}, remaining)
+	require.ElementsMatch(t, retained, remaining)
+	require.Zero(t, count(repository.UserActivities))
+	require.Zero(t, count(repository.OrderHistory))
+	require.True(t, lastTransfer().Equal(now))
 
-	// 2 回目の実行は削除対象がなく、期限内の行もそのまま残る。
-	liveChat, _, _, err = app.DeleteCollectionHistoryBeforeDate(ctx, cutoff)
+	// 同じ日の再実行では、転送も削除も行わない。
+	app.Configs.Constants.LastTransferCollectionHistoryBigquery = lastTransfer()
+	create(repository.LiveChatHistory, "expired-after-run", repository.PublishedAtDocProperty, cutoff.Add(-time.Minute))
+	err = app.transferAndPurgeCollectionHistory(ctx, func(context.Context) error {
+		transfers++
+		return nil
+	})
 	require.NoError(t, err)
-	require.Zero(t, liveChat)
-	rows, err = client.Collection(repository.LiveChatHistory).Documents(ctx).GetAll()
-	require.NoError(t, err)
-	require.Len(t, rows, len(retained))
+	require.Equal(t, 2, transfers)
+	require.Equal(t, len(retained)+1, count(repository.LiveChatHistory))
 }
