@@ -140,4 +140,48 @@ describe('production template match check', () => {
 			fs.rmSync(dir, { recursive: true, force: true })
 		}
 	})
+
+	// README の手順と同じ呼び出し方（pnpm スクリプト経由）で確かめる。pnpm は非ゼロの終了コードを 1 にまとめるため、
+	// 不一致と入力不正は出力行で区別する。
+	test('published pnpm script exits zero only on match and prints only the fixed result line', () => {
+		const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'template-match-pnpm-'))
+		try {
+			const deployedFile = path.join(dir, 'deployed.json')
+			const synthesizedFile = path.join(dir, 'synthesized.json')
+			const withoutRuleFile = path.join(dir, 'without-rule.json')
+			fs.writeFileSync(deployedFile, getTemplateOutput(deployed))
+			fs.writeFileSync(synthesizedFile, synthesizedText)
+			const withoutRule = structuredClone(synthesized)
+			delete withoutRule.Rules.RequireGoogleCloudProject
+			fs.writeFileSync(withoutRuleFile, JSON.stringify(withoutRule))
+
+			const execPath = process.env.npm_execpath
+			const [command, prefix] =
+				execPath && path.basename(execPath).includes('pnpm')
+					? [process.execPath, [execPath]]
+					: ['pnpm', [] as string[]]
+			const run = (...args: string[]) =>
+				spawnSync(command, [...prefix, '--silent', 'prod:check-template-match', ...args], {
+					cwd: path.resolve(__dirname, '..'),
+					encoding: 'utf8',
+				})
+
+			const matched = run(deployedFile, synthesizedFile)
+			expect(matched.status).toBe(0)
+			expect(matched.stdout).toBe('TEMPLATE_MATCH\n')
+			expect(matched.stderr).toBe('')
+
+			const mismatched = run(deployedFile, withoutRuleFile)
+			expect(mismatched.status).not.toBe(0)
+			expect(mismatched.stdout).toBe('')
+			expect(mismatched.stderr).toBe('TEMPLATE_MISMATCH\n')
+
+			const invalid = run(synthesizedFile, synthesizedFile)
+			expect(invalid.status).not.toBe(0)
+			expect(invalid.stdout).toBe('')
+			expect(invalid.stderr).toBe('TEMPLATE_INPUT_INVALID\n')
+		} finally {
+			fs.rmSync(dir, { recursive: true, force: true })
+		}
+	}, 180_000)
 })

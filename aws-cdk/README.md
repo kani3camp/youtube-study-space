@@ -335,7 +335,7 @@ AWS の IAM と `AwsCdkStack` の `RoleARN` を変更するため、本番アカ
    - **差分ゼロ時の `RoleARN` 切り替え手順（テンプレート・パラメータに差分がない場合）**: **この手順の開始から末尾チェックリストの完了確認まで、本番の GitHub Actions（`diff` / `deploy`）は実行しない（停止しておく）。** CloudFormation はテンプレート・パラメータ・タグが同一のままでは `--role-arn` を変えても `No updates are to be performed` を返し、テンプレート最上位の `Metadata` だけの変更も更新対象として受け付けない。**スタックタグ（`--tags`）は使わず**（タグ変更が配下リソースへ伝播し、`cfn-exec-prod` で権限不足になるため）、次のいずれかで切り替える。
      - **(a) 次のイメージ更新とまとめて戻す**: 次のイメージ更新を `-c productionAdminExecRole=true` 付きで 1 回手元適用する。
      - **(b) 単一リソース（`BatchLogGroupFA0EEAC1`）の `Metadata` 属性を一時変更して戻す（即時切替）**: `soraride-prod` 管理者プロファイルから、物理リソースや稼働に影響しない `BatchLogGroupFA0EEAC1` の **リソース属性 `Metadata`** を一時変更 → 復元する。**`aws cloudformation get-template` の出力は `dailybatchsfn40EFB89E` の日本語が `?` に化けておりそのまま再提出すると SFN の `DefinitionString` 更新が混入するため、提出には使わない（差分確認の比較入力にだけ使う）。** また `AwsCdkStack.template.json` は約 114 KiB あり CloudFormation `--template-body` の上限（51,200 バイト）を超えるため、bootstrap バケットに実行ごとの一意なキーで配置して `--template-url` で渡す（バージョニング有効バケットに実体が残らないよう、後始末では対象キーの全バージョンと削除マーカーを `--version-id` 付きで削除する）。
-       - **差分ゼロの確認の正本**は `pnpm --silent prod:check-template-match <get-template の出力> cdk.out/AwsCdkStack.template.json`（[`bin/check-production-template-match.ts`](bin/check-production-template-match.ts)）とする。`aws cloudformation get-template --template-stage Original` の `TemplateBody` と合成済みテンプレートの **全体**（`Rules` / `Parameters` / `Outputs` などの最上位セクションを含む）を比べ、`dailybatchsfn40EFB89E` の既知の日本語（Message / Subject）が `?` になっている位置だけを許容する。一致すれば `TEMPLATE_MATCH`（終了コード 0）、不一致なら `TEMPLATE_MISMATCH`（1）、入力が読めなければ `TEMPLATE_INPUT_INVALID`（2）だけを出力し、テンプレートの本文は出力しない。
+       - **差分ゼロの確認の正本**は `pnpm --silent prod:check-template-match <get-template の出力> cdk.out/AwsCdkStack.template.json`（[`bin/check-production-template-match.ts`](bin/check-production-template-match.ts)）とする。`aws cloudformation get-template --template-stage Original` の `TemplateBody` と合成済みテンプレートの **全体**（`Rules` / `Parameters` / `Outputs` などの最上位セクションを含む）を比べ、`dailybatchsfn40EFB89E` の既知の日本語（Message / Subject）が `?` になっている位置だけを許容する。一致すれば `TEMPLATE_MATCH` を出力して終了コード 0、不一致なら `TEMPLATE_MISMATCH`、入力が読めなければ `TEMPLATE_INPUT_INVALID` を出力して非ゼロで終了する（pnpm を通すと非ゼロの値は 1 にまとめられるため、不一致と入力不正は出力行で区別する）。テンプレートの本文は出力しない。
          - `cdk diff --method=template --fail` はリソース単位の差分表示の補助として残すが、`Rules` などの最上位セクションの変更では失敗しないため、差分ゼロの判定には使わない。`--strict` は既知の `?` 化を差分と判定するため使わない。後段の `describe-change-set` もリソースの変更しか示さない。
        - 以下の本体と後始末は、それぞれファイルに保存して `bash <ファイル>` で実行する（`set -euo pipefail` のため、対話シェルに貼り付けると失敗時にそのシェルごと終了する）。差分ゼロの確認、各変更セットの `jq -e` 機械検証、各 `wait`、復元後の `UPDATE_COMPLETE` + `RoleARN` 確認、復元後のテンプレート一致確認のどれか 1 つでも失敗すれば即座に非ゼロで停止し、復元完了前には復旧用テンプレート（`${WORK_DIR}/original.json` および S3 の `${KEY_ORIG}`）を削除しない。本体は最初に `RUN_TAG=...` を表示するので、後始末のために控えておく。
 
@@ -504,8 +504,9 @@ AWS の IAM と `AwsCdkStack` の `RoleARN` を変更するため、本番アカ
        ```
 
        - **途中で停止した場合の後始末**:
-         - まず `aws cloudformation describe-stacks --stack-name AwsCdkStack --region ap-northeast-1 --profile soraride-prod --query "Stacks[0].[StackStatus,RoleARN]"` と `describe-stack-events` でスタック状態を確認する。1 回目（`${RUN_TAG}-add`）実行後に 2 回目（`${RUN_TAG}-revert`）が失敗・停止した場合は、**復元が完了するまで `${WORK_DIR}/original.json` と S3 の `${KEY_ORIG}` を削除しない**。
-         - 復元が完了してから、本体が表示した `RUN_TAG` を設定して次を実行する（本体と同じく、ファイルに保存して `bash <ファイル>` で実行する）。未実行の変更セットを削除し、デプロイ済みテンプレートが合成済みテンプレートと一致する（一時キーが残っていない）ことを確認できたときだけ、S3 の対象キーの全バージョン・削除マーカーとローカル作業ディレクトリを削除する。`put-object` の応答が失われて VersionId がわからない場合も、`list-object-versions` の一覧から削除する。`RUN_TAG` がわからない場合は、`aws s3api list-object-versions --bucket <バケット> --prefix manual-role-switch/ --query "[Versions,DeleteMarkers][].Key"` でキー名から確認する。
+         - まず `aws cloudformation describe-stacks --stack-name AwsCdkStack --region ap-northeast-1 --profile soraride-prod --query "Stacks[0].[StackStatus,RoleARN]"` と `describe-stack-events` でスタック状態を確認する。1 回目（`${RUN_TAG}-add`）実行後に 2 回目（`${RUN_TAG}-revert`）が失敗・停止した場合は、**復元が完了するまで変更セット `${RUN_TAG}-revert`、S3 の `${KEY_ORIG}`、`${WORK_DIR}/original.json` を削除しない**。
+         - 本体が表示した `RUN_TAG` を設定して次を実行する（本体と同じく、ファイルに保存して `bash <ファイル>` で実行する）。このブロックは **最初に復元の完了を確認する**（スタックが更新中でなく、デプロイ済みテンプレートが合成済みテンプレートと一致して一時キーが残っていないこと）。確認できたときだけ、未実行の変更セット、S3 の対象キーの全バージョン・削除マーカー、ローカル作業ディレクトリを削除する。`put-object` の応答が失われて VersionId がわからない場合も、`list-object-versions` の一覧から削除する。`RUN_TAG` がわからない場合は、`aws s3api list-object-versions --bucket <バケット> --prefix manual-role-switch/ --query "[Versions,DeleteMarkers][].Key"` でキー名から確認する。
+         - 復元を確認できなければ、変更セット・S3・ローカルのどれも削除せず、`RESTORE_PENDING: ...` の 1 行を表示して非ゼロで止まる。その場合は復元してから、このブロックを再実行する。`${RUN_TAG}-revert` が残っていれば、本体の `verify_metadata_only_changeset` と同じ条件を確かめてから `execute-change-set` と `wait stack-update-complete` を実行する。残っていなければ、本体の (h) と同じ手順で `${KEY_ORIG}` から作り直す。
 
          ```bash
          set -euo pipefail
@@ -523,23 +524,32 @@ AWS の IAM と `AwsCdkStack` の `RoleARN` を変更するため、本番アカ
          KEY_ADD="manual-role-switch/${RUN_TAG}-add-meta.json"
          KEY_ORIG="manual-role-switch/${RUN_TAG}-original.json"
 
+         # 何かを削除する前に、復元が完了していること（スタックが更新中でなく、デプロイ済みテンプレートが
+         # 合成済みテンプレートと一致すること）を確認する。確認できなければ、復旧に使う変更セット・S3・ローカルの
+         # 原本をすべて残して止まる。
+         CHECK_DIR=$(mktemp -d)
+         restore_confirmed() {
+           aws cloudformation describe-stacks \
+             --stack-name "${STACK}" --region "${REGION}" --profile "${PROFILE}" --output json \
+           | jq -e '(.Stacks | length == 1) and (.Stacks[0].StackStatus | test("_COMPLETE$")) and (.Stacks[0].StackStatus | test("IN_PROGRESS") | not)' > /dev/null \
+           && pnpm cdk:synth "${STACK}" --quiet \
+           && aws cloudformation get-template \
+             --stack-name "${STACK}" --template-stage Original \
+             --region "${REGION}" --profile "${PROFILE}" --output json \
+             > "${CHECK_DIR}/deployed.json" \
+           && pnpm --silent prod:check-template-match "${CHECK_DIR}/deployed.json" cdk.out/AwsCdkStack.template.json
+         }
+         if ! restore_confirmed; then
+           rm -rf "${CHECK_DIR}"
+           echo "RESTORE_PENDING: 復元を確認できないため、変更セット ${RUN_TAG}-add / ${RUN_TAG}-revert、S3 の ${KEY_ADD} / ${KEY_ORIG}、ローカルの ${TMPDIR:-/tmp}/${RUN_TAG}.* を復旧用に残しました" >&2
+           exit 1
+         fi
+
          # 未実行の変更セットが残っていれば削除する（実行済み・未作成のものはエラーを無視する）。
          for cs in "${RUN_TAG}-add" "${RUN_TAG}-revert"; do
            aws cloudformation delete-change-set --stack-name "${STACK}" --change-set-name "${cs}" \
              --region "${REGION}" --profile "${PROFILE}" > /dev/null 2>&1 || true
          done
-
-         # 復元が完了していること（スタックが更新中でなく、デプロイ済みテンプレートが合成済みテンプレートと一致すること）を確認する。
-         aws cloudformation describe-stacks \
-           --stack-name "${STACK}" --region "${REGION}" --profile "${PROFILE}" --output json \
-         | jq -e '(.Stacks | length == 1) and (.Stacks[0].StackStatus | test("_COMPLETE$")) and (.Stacks[0].StackStatus | test("IN_PROGRESS") | not)' > /dev/null
-         CHECK_DIR=$(mktemp -d)
-         pnpm cdk:synth "${STACK}" --quiet
-         aws cloudformation get-template \
-           --stack-name "${STACK}" --template-stage Original \
-           --region "${REGION}" --profile "${PROFILE}" --output json \
-           > "${CHECK_DIR}/deployed.json"
-         pnpm --silent prod:check-template-match "${CHECK_DIR}/deployed.json" cdk.out/AwsCdkStack.template.json
 
          # 対象キーの全バージョンと削除マーカーを --version-id 付きで削除し、何も残っていないことを確認する。
          for key in "${KEY_ADD}" "${KEY_ORIG}"; do
