@@ -192,14 +192,15 @@ GitHub Actions の concurrency group は 1 ジョブ 1 つのため、「Terrafo
 
 ### 3.6 Actions の実行保護（オーナー設定）
 
-GitHub Settings → Actions → Policies（2026-10-31 オーナー設定）で、全ブランチのワークフローに対して起動者とイベントを制限しています。`gh api repos/kani3camp/youtube-study-space/actions/policies` で一覧（ID と名前）を取得し、ID ごとに `gh api repos/kani3camp/youtube-study-space/actions/policies/<policy_id>` で対象パス（`conditions`）と許可ルール（`rules`）を確認できます。
+GitHub Settings → Actions → Policies（2026-10-31 オーナー設定。AWS CDK の 2 つは 2026-12-14 に追加）で、全ブランチのワークフローに対して起動者とイベントを制限しています。`gh api repos/kani3camp/youtube-study-space/actions/policies` で一覧（ID と名前）を取得し、ID ごとに `gh api repos/kani3camp/youtube-study-space/actions/policies/<policy_id>` で対象パス（`conditions`）と許可ルール（`rules`）を確認できます。
 
 | Policy | 対象ワークフロー | 許可する actor / event |
 | --- | --- | --- |
 | Allow base image report `pull_request_target` | `base-image-update-report.yml` | owner と `dependabot[bot]` / `pull_request_target` |
 | Restrict Terraform execution | `terraform.yml` | owner / `pull_request`・`workflow_dispatch` |
 | Restrict manual MyPage operations | `deploy-mypage-api.yml`・`deploy-mypage-frontend.yml`・`deploy-mypage-maintenance.yml`・`mypage-maintenance.yml` | owner / `workflow_dispatch` |
-| Protect authenticated reusable workflows | 資格情報を扱う reusable（`gcp-terraform-authenticated.yml`・`mypage-*-authenticated.yml`） | owner / `workflow_call` |
+| Restrict manual AWS CDK deploy | `deploy-aws-cdk.yml` | owner / `workflow_dispatch` |
+| Protect authenticated reusable workflows | 資格情報を扱う reusable（`gcp-terraform-authenticated.yml`・`mypage-*-authenticated.yml`・`aws-cdk-authenticated.yml`） | owner / `workflow_call` |
 | Block unregistered workflows | 除外リストにない全ワークフロー | なし（起動不可） |
 
 > [!IMPORTANT]

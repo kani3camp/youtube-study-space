@@ -207,7 +207,17 @@ AWS の IAM と GitHub の設定を変更するため、DEV アカウントの�
    gh variable set AWS_CDK_REGION --env aws-cdk-dev-deploy --body "ap-northeast-1"
    ```
 
-6. Actions の実行保護（[workflow 設計 3.6](../docs/development/ci-cd-workflows.md#36-actions-の実行保護オーナー設定)）に、`deploy-aws-cdk.yml`（owner / `workflow_dispatch`）と `aws-cdk-authenticated.yml`（owner / `workflow_call`）を登録し、「Block unregistered workflows」の除外リストにも加える。登録しないと `startup_failure` で起動しない。
+6. Actions の実行保護（[workflow 設計 3.6](../docs/development/ci-cd-workflows.md#36-actions-の実行保護オーナー設定)）への登録。2026-12-14 に登録済みで、通常は不要。ポリシーを作り直す、またはワークフローを改名するときは、次の順に行う（制限をかける前に除外リストへ加えると、その間は誰でも起動できる）。
+   1. `aws-cdk-authenticated.yml` を「Protect authenticated reusable workflows」の対象に加える（owner / `workflow_call`）。
+   2. `deploy-aws-cdk.yml` を「Restrict manual AWS CDK deploy」の対象にする（owner / `workflow_dispatch`）。
+   3. 1・2 のあとで、2 つを「Block unregistered workflows」の除外リストに加える。除外リストにないと `startup_failure` で起動しない。
+
+   既存のポリシーを `PUT repos/kani3camp/youtube-study-space/actions/policies/<id>` で更新するときは、全体が置き換わってもよいように、`GET` で取得した `name`・`enforcement`・`conditions`・`rules` をすべて残したうえで対象のパスだけを足して送る。新しいポリシーは `POST repos/kani3camp/youtube-study-space/actions/policies` で作る。登録後は次で確かめる。
+
+   ```bash
+   gh api repos/kani3camp/youtube-study-space/actions/policies/10289 \
+     | python3 .github/scripts/check_workflow_policy_registration.py
+   ```
 
 7. `dev` ブランチから `mode=diff` で実行し、認証と差分の表示を確認してから `mode=deploy` を実行する。
 
