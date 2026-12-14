@@ -307,6 +307,7 @@ export function executionStack(
 							Resource: functionArns,
 							Action: [
 								'lambda:GetFunction',
+								'lambda:GetFunctionConfiguration',
 								'lambda:GetFunctionCodeSigningConfig',
 								'lambda:GetFunctionRecursionConfig',
 								'lambda:GetRuntimeManagementConfig',
@@ -337,6 +338,11 @@ export function executionStack(
 							],
 							Resource: '*',
 							Condition: { StringEquals: { 'aws:RequestedRegion': region } },
+						},
+						{
+							Effect: 'Allow',
+							Action: 'ecs:ListTagsForResource',
+							Resource: `${taskDefPrefix}*`,
 						},
 						{
 							Effect: 'Allow',

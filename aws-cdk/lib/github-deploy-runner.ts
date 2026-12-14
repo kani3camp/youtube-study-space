@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process'
 import * as fs from 'node:fs'
 import * as path from 'node:path'
 import * as util from 'node:util'
@@ -17,9 +18,11 @@ import {
 	Toolkit,
 	ToolkitError,
 } from '@aws-cdk/toolkit-lib'
-import type {
-	GitHubDeployTarget,
-	GitHubDeployTargets,
+import {
+	isDevelopmentTarget,
+	productionRoles,
+	type GitHubDeployTarget,
+	type GitHubDeployTargets,
 } from './github-deploy-targets'
 import {
 	ALLOWED_PRODUCTION_LAMBDA_IDS,
@@ -68,9 +71,15 @@ export type DiffReport = {
 	permissionChanges: string
 }
 
+export type ProductionTemplates = {
+	deployed: Record<string, unknown>
+	synthesized: Record<string, unknown>
+}
+
 export type ProductionGuardContext = {
 	stackName: string
 	target: GitHubDeployTarget
+	templates?: ProductionTemplates
 }
 
 // テンプレート差分の検査結果。秘密値や差分本文は保持せず、許可対象 ID の判定結果だけを保持する。
@@ -86,6 +95,11 @@ export type PreparedChangeSet = {
 	changeSet: NonNullable<SuccessfulDeployStackResult['changeSet']>
 }
 
+export type ProductionCfnClient = {
+	getDeployedTemplate(): Promise<Record<string, unknown>>
+	deleteChangeSet(changeSetIdOrName: string): Promise<void>
+}
+
 const isRecord = (value: unknown): value is Record<string, unknown> =>
 	typeof value === 'object' && value !== null && !Array.isArray(value)
 
@@ -98,6 +112,9 @@ const withoutKey = (obj: Record<string, unknown>, omitted: string): Record<strin
 	}
 	return copy
 }
+
+const normalizeTemplateSection = (section: unknown): Record<string, unknown> =>
+	isRecord(section) ? section : {}
 
 const isEmptyDiffSection = (section: unknown): boolean => {
 	if (section === undefined || section === null) return true
@@ -182,6 +199,160 @@ const isBatchImageOnlyDiff = (
 	return isAllowedBootstrapImageUri(newContainer.Image, target)
 }
 
+const isPureLambdaImageUriOnlyChange = (
+	deployed: unknown,
+	synthesized: unknown,
+	target: GitHubDeployTarget,
+): boolean => {
+	if (!isRecord(deployed) || !isRecord(synthesized)) return false
+	if (deployed.Type !== 'AWS::Lambda::Function' || synthesized.Type !== 'AWS::Lambda::Function') return false
+	if (!isRecord(deployed.Properties) || !isRecord(synthesized.Properties)) return false
+	if (!isRecord(deployed.Properties.Code) || !isRecord(synthesized.Properties.Code)) return false
+	const newCodeKeys = Object.keys(synthesized.Properties.Code)
+	if (newCodeKeys.length !== 1 || newCodeKeys[0] !== 'ImageUri') return false
+	if (
+		!util.isDeepStrictEqual(
+			withoutKey(withoutKey(deployed, 'Metadata'), 'Properties'),
+			withoutKey(withoutKey(synthesized, 'Metadata'), 'Properties'),
+		)
+	) {
+		return false
+	}
+	if (
+		!util.isDeepStrictEqual(
+			withoutKey(deployed.Properties, 'Code'),
+			withoutKey(synthesized.Properties, 'Code'),
+		)
+	) {
+		return false
+	}
+	if (
+		!util.isDeepStrictEqual(
+			withoutKey(deployed.Properties.Code, 'ImageUri'),
+			withoutKey(synthesized.Properties.Code, 'ImageUri'),
+		)
+	) {
+		return false
+	}
+	const oldUri = deployed.Properties.Code.ImageUri
+	const newUri = synthesized.Properties.Code.ImageUri
+	return !util.isDeepStrictEqual(oldUri, newUri) && isAllowedBootstrapImageUri(newUri, target)
+}
+
+const isPureBatchImageOnlyChange = (
+	deployed: unknown,
+	synthesized: unknown,
+	target: GitHubDeployTarget,
+): boolean => {
+	if (!isRecord(deployed) || !isRecord(synthesized)) return false
+	if (deployed.Type !== 'AWS::ECS::TaskDefinition' || synthesized.Type !== 'AWS::ECS::TaskDefinition') return false
+	if (!isRecord(deployed.Properties) || !isRecord(synthesized.Properties)) return false
+	if (
+		!Array.isArray(deployed.Properties.ContainerDefinitions) ||
+		!Array.isArray(synthesized.Properties.ContainerDefinitions) ||
+		deployed.Properties.ContainerDefinitions.length !== 1 ||
+		synthesized.Properties.ContainerDefinitions.length !== 1
+	) {
+		return false
+	}
+	if (
+		!util.isDeepStrictEqual(
+			withoutKey(withoutKey(deployed, 'Metadata'), 'Properties'),
+			withoutKey(withoutKey(synthesized, 'Metadata'), 'Properties'),
+		)
+	) {
+		return false
+	}
+	if (
+		!util.isDeepStrictEqual(
+			withoutKey(deployed.Properties, 'ContainerDefinitions'),
+			withoutKey(synthesized.Properties, 'ContainerDefinitions'),
+		)
+	) {
+		return false
+	}
+	const oldContainer = deployed.Properties.ContainerDefinitions[0]
+	const newContainer = synthesized.Properties.ContainerDefinitions[0]
+	if (!isRecord(oldContainer) || !isRecord(newContainer)) return false
+	if (!util.isDeepStrictEqual(withoutKey(oldContainer, 'Image'), withoutKey(newContainer, 'Image'))) {
+		return false
+	}
+	return !util.isDeepStrictEqual(oldContainer.Image, newContainer.Image) && isAllowedBootstrapImageUri(newContainer.Image, target)
+}
+
+const isPureUnchangedSfnPolicy = (deployed: unknown, synthesized: unknown): boolean => {
+	if (!isRecord(deployed) || !isRecord(synthesized)) return false
+	if (deployed.Type !== 'AWS::IAM::Policy' || synthesized.Type !== 'AWS::IAM::Policy') return false
+	return util.isDeepStrictEqual(withoutKey(deployed, 'Metadata'), withoutKey(synthesized, 'Metadata'))
+}
+
+// ChangeSet の IncludePropertyValues（動的参照の BeforeValue のみ等）をマージする fullDiff に依存せず、
+// デプロイ済み Original テンプレートと合成済みテンプレートを直接比較して許可対象の変更と SFN ポリシー無改変を判定する。
+export const compareProductionTemplates = (
+	deployedTemplate: unknown,
+	synthesizedTemplate: unknown,
+	target: GitHubDeployTarget,
+): ProductionTemplateDiffSummary => {
+	const empty: ProductionTemplateDiffSummary = {
+		valid: false,
+		validLambdaImageIds: new Set(),
+		validBatchImageChange: false,
+		unchangedSfnPolicyIds: new Set(),
+	}
+	if (!isRecord(deployedTemplate) || !isRecord(synthesizedTemplate)) return empty
+	if (!isRecord(deployedTemplate.Resources) || !isRecord(synthesizedTemplate.Resources)) return empty
+	if (deployedTemplate.Transform !== undefined || synthesizedTemplate.Transform !== undefined) return empty
+	for (const section of ['Conditions', 'Mappings', 'Parameters', 'Outputs'] as const) {
+		if (
+			!util.isDeepStrictEqual(
+				normalizeTemplateSection(deployedTemplate[section]),
+				normalizeTemplateSection(synthesizedTemplate[section]),
+			)
+		) {
+			return empty
+		}
+	}
+	for (const resource of Object.values(synthesizedTemplate.Resources)) {
+		if (!isRecord(resource) || resource.Type === 'AWS::CloudFormation::Stack') {
+			return empty
+		}
+	}
+
+	const validLambdaImageIds = new Set<string>()
+	for (const logicalId of ALLOWED_PRODUCTION_LAMBDA_IDS) {
+		if (
+			isPureLambdaImageUriOnlyChange(
+				deployedTemplate.Resources[logicalId],
+				synthesizedTemplate.Resources[logicalId],
+				target,
+			)
+		) {
+			validLambdaImageIds.add(logicalId)
+		}
+	}
+
+	const batchId = PRODUCTION_BATCH_TASK_DEFINITION.logicalId
+	const validBatchImageChange = isPureBatchImageOnlyChange(
+		deployedTemplate.Resources[batchId],
+		synthesizedTemplate.Resources[batchId],
+		target,
+	)
+
+	const unchangedSfnPolicyIds = new Set<string>()
+	for (const policyId of ALLOWED_PRODUCTION_SFN_POLICY_IDS) {
+		if (isPureUnchangedSfnPolicy(deployedTemplate.Resources[policyId], synthesizedTemplate.Resources[policyId])) {
+			unchangedSfnPolicyIds.add(policyId)
+		}
+	}
+
+	return {
+		valid: true,
+		validLambdaImageIds,
+		validBatchImageChange,
+		unchangedSfnPolicyIds,
+	}
+}
+
 const isUnchangedResourceDiff = (resourceDiff: unknown): boolean => {
 	if (resourceDiff === undefined || resourceDiff === null) return true
 	if (!isRecord(resourceDiff)) return false
@@ -195,11 +366,13 @@ const isUnchangedResourceDiff = (resourceDiff: unknown): boolean => {
 
 // CDK_TOOLKIT_I5060 が渡す templateDiffs を検査し、本番で許可する変更（既存 Lambda 7 本の
 // Code.ImageUri・DailyBatchTaskDefinition の ContainerDefinitions[0].Image・変更なしの 4 SFN Policy）
-// だけが揃っているかを判定する。
+// だけが揃っているかを判定する。templates が与えられたときは ChangeSet の IncludePropertyValues
+// マージに影響されない純粋テンプレート比較を正として使用する。
 export const inspectProductionTemplateDiff = (
 	templateDiffs: unknown,
 	stackName: string,
 	target: GitHubDeployTarget,
+	templates?: ProductionTemplates,
 ): ProductionTemplateDiffSummary => {
 	const empty: ProductionTemplateDiffSummary = {
 		valid: false,
@@ -226,6 +399,11 @@ export const inspectProductionTemplateDiff = (
 	if (isRecord(stackDiff.securityGroupChanges) && stackDiff.securityGroupChanges.hasChanges === true) {
 		return empty
 	}
+
+	if (templates !== undefined) {
+		return compareProductionTemplates(templates.deployed, templates.synthesized, target)
+	}
+
 	const resources = isRecord(stackDiff.resources) && isRecord(stackDiff.resources.diffs)
 		? stackDiff.resources.diffs
 		: undefined
@@ -336,7 +514,7 @@ export const validateProductionChangeSet = (
 			for (const detail of details!) {
 				const attr = detail.Target?.Attribute
 				if (attr === 'Properties') {
-					if (detail.Target?.Name !== 'Code') {
+					if (detail.Target?.Name !== 'Code' || detail.ChangeSource !== 'DirectModification') {
 						reject('disallowed lambda property change')
 					}
 					hasCodeProperty = true
@@ -361,7 +539,10 @@ export const validateProductionChangeSet = (
 			for (const detail of details!) {
 				const attr = detail.Target?.Attribute
 				if (attr === 'Properties') {
-					if (detail.Target?.Name !== 'ContainerDefinitions') {
+					if (
+						detail.Target?.Name !== 'ContainerDefinitions' ||
+						detail.ChangeSource !== 'DirectModification'
+					) {
 						reject('disallowed task definition property change')
 					}
 					hasContainerDefinitions = true
@@ -407,6 +588,90 @@ export const validateProductionChangeSet = (
 		}
 
 		reject('resource outside production allowlist')
+	}
+}
+
+// 本番専用 stack ロールを引き受け、純粋なデプロイ済みテンプレートの取得と拒否済み変更セットの削除を行う。
+export const createAwsCliProductionCfnClient = (
+	config: GitHubDeployTargets,
+	target: GitHubDeployTarget,
+	runId: string,
+): ProductionCfnClient => {
+	const stackRoleArn = productionRoles(target).stack
+	const assumedEnv = (): NodeJS.ProcessEnv => {
+		const raw = execFileSync(
+			'aws',
+			[
+				'sts',
+				'assume-role',
+				'--role-arn',
+				stackRoleArn,
+				'--role-session-name',
+				`aws-cdk-guard-${runId}`,
+				'--duration-seconds',
+				'900',
+				'--region',
+				target.region,
+				'--output',
+				'json',
+			],
+			{ encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] },
+		)
+		const creds = (JSON.parse(raw) as { Credentials?: Record<string, string> }).Credentials
+		if (!creds?.AccessKeyId || !creds?.SecretAccessKey || !creds?.SessionToken) {
+			throw new ToolkitError('AssumeRoleFailed', 'failed to assume production stack role')
+		}
+		return {
+			PATH: process.env.PATH,
+			AWS_ACCESS_KEY_ID: creds.AccessKeyId,
+			AWS_SECRET_ACCESS_KEY: creds.SecretAccessKey,
+			AWS_SESSION_TOKEN: creds.SessionToken,
+			AWS_REGION: target.region,
+			AWS_DEFAULT_REGION: target.region,
+		}
+	}
+
+	return {
+		async getDeployedTemplate(): Promise<Record<string, unknown>> {
+			const raw = execFileSync(
+				'aws',
+				[
+					'cloudformation',
+					'get-template',
+					'--stack-name',
+					config.stackName,
+					'--template-stage',
+					'Original',
+					'--region',
+					target.region,
+					'--output',
+					'json',
+				],
+				{ encoding: 'utf8', env: assumedEnv(), stdio: ['ignore', 'pipe', 'ignore'] },
+			)
+			const body = (JSON.parse(raw) as { TemplateBody?: unknown }).TemplateBody
+			const parsed = typeof body === 'string' ? JSON.parse(body) : body
+			if (!isRecord(parsed)) {
+				throw new ToolkitError('DisallowedProductionChange', 'invalid deployed template')
+			}
+			return parsed
+		},
+		async deleteChangeSet(changeSetIdOrName: string): Promise<void> {
+			execFileSync(
+				'aws',
+				[
+					'cloudformation',
+					'delete-change-set',
+					'--stack-name',
+					config.stackName,
+					'--change-set-name',
+					changeSetIdOrName,
+					'--region',
+					target.region,
+				],
+				{ encoding: 'utf8', env: assumedEnv(), stdio: ['ignore', 'ignore', 'ignore'] },
+			)
+		},
 	}
 }
 
@@ -511,6 +776,7 @@ export class SilentDecisionIoHost implements IIoHost {
 					data?.templateDiffs,
 					this.productionGuard.stackName,
 					this.productionGuard.target,
+					this.productionGuard.templates,
 				)
 				this.productionTemplateDiff = summary
 				if (!summary.valid) {
@@ -713,6 +979,7 @@ export const execute = async (
 	mode: Mode,
 	changeSetName: string,
 	diffMethod: DiffMethod = changeSetDiffMethod(target),
+	productionCfnClient?: ProductionCfnClient,
 ): Promise<string[]> => {
 	const stacks = stackSelector(config.stackName)
 	// deploy で確認が求められたら、変更セットに変更があった。確認なしで成功しても、何も変えなかったとは
@@ -735,7 +1002,7 @@ export const execute = async (
 				'RESULT ok',
 			]
 		}
-		const production = target !== config.targets.development
+		const production = !isDevelopmentTarget(config, target)
 		await toolkit.deploy(cx, {
 			stacks,
 			deploymentMethod: { method: 'change-set', changeSetName, ...(production && { execute: false }) },
@@ -745,7 +1012,18 @@ export const execute = async (
 		if (production) {
 			const prepared = host.preparedChangeSet(target, config.stackName, changeSetName)
 			if (prepared !== undefined) {
-				validateProductionChangeSet(prepared.changeSet, host.productionTemplateDiff)
+				try {
+					validateProductionChangeSet(prepared.changeSet, host.productionTemplateDiff)
+				} catch (validationError) {
+					if (productionCfnClient !== undefined) {
+						try {
+							await productionCfnClient.deleteChangeSet(prepared.id)
+						} catch {
+							// 拒否済み変更セットの削除失敗で元の DisallowedProductionChange を握りつぶさない。
+						}
+					}
+					throw validationError
+				}
 				await toolkit.deploy(cx, {
 					stacks,
 					deploymentMethod: { method: 'execute-change-set', changeSetName: prepared.id },
@@ -822,7 +1100,7 @@ export const runFromEnvironment = async (
 ): Promise<number> => {
 	const target = args.config.targets[args.targetName]
 	let lines: string[]
-	const production = args.targetName === 'production'
+	const production = target !== undefined && !isDevelopmentTarget(args.config, target)
 	const productionDeploy = production && args.mode === 'deploy'
 	if (
 		target === undefined ||
@@ -831,48 +1109,62 @@ export const runFromEnvironment = async (
 	) {
 		lines = ['FAILURE unclassified', 'RESULT failed']
 	} else {
-		const host = new SilentDecisionIoHost(
-			production ? false : securityApproval(env),
-			productionDeploy ? { stackName: args.config.stackName, target } : undefined,
-		)
+		let host = new SilentDecisionIoHost(production ? false : securityApproval(env))
 		try {
 			// 合成や認証より前に、実行ごとの変更セット名を確定する。
 			const changeSetName = deployChangeSetName(env)
-			const toolkit = new Toolkit({
-				ioHost: host,
-				emojis: false,
-				color: false,
-				// `--region` と同じく、正本のリージョンを既定にする。
-				sdkConfig: {
-					baseCredentials: BaseCredentials.awsCliCompatible({
-						defaultRegion: target.region,
-					}),
-				},
-			})
+			const productionCfnClient = productionDeploy
+				? createAwsCliProductionCfnClient(args.config, target, env.GITHUB_RUN_ID ?? '0')
+				: undefined
 			const cdkJson = JSON.parse(
 				fs.readFileSync(path.join(args.appDirectory, 'cdk.json'), 'utf8'),
 			) as { app: string }
-			const cx = await toolkit.fromCdkApp(cdkJson.app, {
+			const createToolkit = (ioHost: SilentDecisionIoHost) =>
+				new Toolkit({
+					ioHost,
+					emojis: false,
+					color: false,
+					// `--region` と同じく、正本のリージョンを既定にする。
+					sdkConfig: {
+						baseCredentials: BaseCredentials.awsCliCompatible({
+							defaultRegion: target.region,
+						}),
+					},
+				})
+			const synthToolkit = createToolkit(host)
+			const cx = await synthToolkit.fromCdkApp(cdkJson.app, {
 				workingDirectory: args.appDirectory,
 				outdir: args.outdir,
 				lookups: false,
 				env: { CDK_GITHUB_PRODUCTION: String(production) },
 			})
 			// 本番の作成・実行で同じ合成結果を使い、Transform やネストスタックがないことも確かめる。
-			await using assembly = productionDeploy ? await toolkit.synth(cx) : undefined
-			if (assembly !== undefined) {
-				assertProductionTemplateStructure(
-					assembly.cloudAssembly.getStackByName(args.config.stackName).template,
-				)
+			await using assembly = productionDeploy ? await synthToolkit.synth(cx) : undefined
+			let activeToolkit = synthToolkit
+			if (assembly !== undefined && productionCfnClient !== undefined) {
+				const synthesizedTemplate = assembly.cloudAssembly.getStackByName(args.config.stackName).template
+				assertProductionTemplateStructure(synthesizedTemplate)
+				const deployedTemplate = await productionCfnClient.getDeployedTemplate()
+				host = new SilentDecisionIoHost(false, {
+					stackName: args.config.stackName,
+					target,
+					templates: {
+						deployed: deployedTemplate,
+						synthesized: synthesizedTemplate as Record<string, unknown>,
+					},
+				})
+				activeToolkit = createToolkit(host)
 			}
 			lines = await execute(
-				toolkit,
+				activeToolkit,
 				host,
 				assembly ?? cx,
 				args.config,
 				target,
 				args.mode,
 				changeSetName,
+				changeSetDiffMethod(target),
+				productionCfnClient,
 			)
 		} catch (error) {
 			lines = [`FAILURE ${classifyFailure(error, host)}`, 'RESULT failed']

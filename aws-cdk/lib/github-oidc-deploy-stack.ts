@@ -4,6 +4,7 @@ import { Construct } from 'constructs'
 
 import {
 	githubSubject,
+	isProductionTarget,
 	productionRoles,
 	type GitHubDeployTarget,
 	type GitHubDeployTargets,
@@ -94,7 +95,7 @@ export class GitHubOidcDeployStack extends cdk.Stack {
 			`arn:${cdk.Aws.PARTITION}:iam::${target.account}:oidc-provider/${GITHUB_OIDC_ISSUER}`,
 		)
 
-		const production = target === config.targets.production
+		const production = isProductionTarget(config, target)
 		const kinds = production ? ['file-publishing', 'image-publishing'] : CDK_BOOTSTRAP_ROLE_KINDS
 		const bootstrapRoleArns = kinds.map(
 			(kind) =>

@@ -13,11 +13,13 @@ import {
 import * as cdk from 'aws-cdk-lib'
 import * as iam from 'aws-cdk-lib/aws-iam'
 import * as sns from 'aws-cdk-lib/aws-sns'
+import { AwsCdkStack } from '../lib/aws-cdk-stack'
 import {
 	assertProductionTemplateStructure,
 	changeSetDiffMethod,
 	classifyDiff,
 	classifyFailure,
+	compareProductionTemplates,
 	deployChangeSetName,
 	execute,
 	inspectProductionTemplateDiff,
@@ -29,6 +31,7 @@ import {
 	securityApproval,
 	stackSelector,
 	validateProductionChangeSet,
+	type ProductionCfnClient,
 	type ToolkitLike,
 } from '../lib/github-deploy-runner'
 import { loadGitHubDeployTargets } from '../lib/github-deploy-targets'
@@ -646,8 +649,8 @@ describe('production two-phase deploy and change-set inspection gate', () => {
 			Replacement: 'False',
 			Scope: ['Properties', 'Metadata'],
 			Details: [
-				{ Target: { Attribute: 'Properties', Name: 'Code' } },
-				{ Target: { Attribute: 'Metadata' } },
+				{ Target: { Attribute: 'Properties', Name: 'Code' }, ChangeSource: 'DirectModification' },
+				{ Target: { Attribute: 'Metadata' }, ChangeSource: 'DirectModification' },
 			],
 		},
 	})
@@ -660,7 +663,9 @@ describe('production two-phase deploy and change-set inspection gate', () => {
 			ResourceType: 'AWS::ECS::TaskDefinition',
 			Replacement: 'True',
 			Scope: ['Properties'],
-			Details: [{ Target: { Attribute: 'Properties', Name: 'ContainerDefinitions' } }],
+			Details: [
+				{ Target: { Attribute: 'Properties', Name: 'ContainerDefinitions' }, ChangeSource: 'DirectModification' },
+			],
 		},
 	})
 
@@ -793,10 +798,12 @@ describe('production two-phase deploy and change-set inspection gate', () => {
 		['API Gateway / Secrets / Scheduler change', [{ Type: 'Resource', ResourceChange: { Action: 'Modify', LogicalResourceId: 'YoutubeStudySpaceSecret0B4DBBEF', ResourceType: 'AWS::SecretsManager::Secret', Replacement: 'False', Scope: ['Properties'], Details: [{ Target: { Attribute: 'Properties', Name: 'Description' } }] } }]],
 		['SFN IAM::Policy without DailyBatchTaskDefinition change', [sfnPolicyDynamicChange()]],
 		['SFN IAM::Policy with Static/DirectModification change', [batchChange(), { Type: 'Resource', ResourceChange: { Action: 'Modify', LogicalResourceId: PRODUCTION_SFN_POLICIES[0].policyLogicalId, ResourceType: 'AWS::IAM::Policy', Replacement: 'False', Scope: ['Properties'], Details: [{ Target: { Attribute: 'Properties', Name: 'PolicyDocument' }, Evaluation: 'Static', ChangeSource: 'DirectModification' }] } }]],
-		['Lambda property other than Code (Environment)', [{ Type: 'Resource', ResourceChange: { Action: 'Modify', LogicalResourceId: PRODUCTION_LAMBDA_TARGETS[0].logicalId, ResourceType: 'AWS::Lambda::Function', Replacement: 'False', Scope: ['Properties'], Details: [{ Target: { Attribute: 'Properties', Name: 'Environment' } }] } }]],
-		['Lambda Replacement: True', [{ Type: 'Resource', ResourceChange: { Action: 'Modify', LogicalResourceId: PRODUCTION_LAMBDA_TARGETS[0].logicalId, ResourceType: 'AWS::Lambda::Function', Replacement: 'True', Scope: ['Properties'], Details: [{ Target: { Attribute: 'Properties', Name: 'Code' } }] } }]],
-		['TaskDefinition property other than ContainerDefinitions (ExecutionRoleArn)', [{ Type: 'Resource', ResourceChange: { Action: 'Modify', LogicalResourceId: PRODUCTION_BATCH_TASK_DEFINITION.logicalId, ResourceType: 'AWS::ECS::TaskDefinition', Replacement: 'True', Scope: ['Properties'], Details: [{ Target: { Attribute: 'Properties', Name: 'ExecutionRoleArn' } }] } }]],
-		['Nested stack ChangeSetId on resource', [{ Type: 'Resource', ResourceChange: { Action: 'Modify', LogicalResourceId: PRODUCTION_LAMBDA_TARGETS[0].logicalId, ResourceType: 'AWS::Lambda::Function', Replacement: 'False', Scope: ['Properties'], ChangeSetId: 'arn:nested', Details: [{ Target: { Attribute: 'Properties', Name: 'Code' } }] } }]],
+		['Lambda property other than Code (Environment)', [{ Type: 'Resource', ResourceChange: { Action: 'Modify', LogicalResourceId: PRODUCTION_LAMBDA_TARGETS[0].logicalId, ResourceType: 'AWS::Lambda::Function', Replacement: 'False', Scope: ['Properties'], Details: [{ Target: { Attribute: 'Properties', Name: 'Environment' }, ChangeSource: 'DirectModification' }] } }]],
+		['Lambda Code without DirectModification ChangeSource', [{ Type: 'Resource', ResourceChange: { Action: 'Modify', LogicalResourceId: PRODUCTION_LAMBDA_TARGETS[0].logicalId, ResourceType: 'AWS::Lambda::Function', Replacement: 'False', Scope: ['Properties'], Details: [{ Target: { Attribute: 'Properties', Name: 'Code' }, ChangeSource: 'ParameterReference' }] } }]],
+		['Lambda Replacement: True', [{ Type: 'Resource', ResourceChange: { Action: 'Modify', LogicalResourceId: PRODUCTION_LAMBDA_TARGETS[0].logicalId, ResourceType: 'AWS::Lambda::Function', Replacement: 'True', Scope: ['Properties'], Details: [{ Target: { Attribute: 'Properties', Name: 'Code' }, ChangeSource: 'DirectModification' }] } }]],
+		['TaskDefinition property other than ContainerDefinitions (ExecutionRoleArn)', [{ Type: 'Resource', ResourceChange: { Action: 'Modify', LogicalResourceId: PRODUCTION_BATCH_TASK_DEFINITION.logicalId, ResourceType: 'AWS::ECS::TaskDefinition', Replacement: 'True', Scope: ['Properties'], Details: [{ Target: { Attribute: 'Properties', Name: 'ExecutionRoleArn' }, ChangeSource: 'DirectModification' }] } }]],
+		['TaskDefinition ContainerDefinitions without DirectModification ChangeSource', [{ Type: 'Resource', ResourceChange: { Action: 'Modify', LogicalResourceId: PRODUCTION_BATCH_TASK_DEFINITION.logicalId, ResourceType: 'AWS::ECS::TaskDefinition', Replacement: 'True', Scope: ['Properties'], Details: [{ Target: { Attribute: 'Properties', Name: 'ContainerDefinitions' }, ChangeSource: 'Automatic' }] } }]],
+		['Nested stack ChangeSetId on resource', [{ Type: 'Resource', ResourceChange: { Action: 'Modify', LogicalResourceId: PRODUCTION_LAMBDA_TARGETS[0].logicalId, ResourceType: 'AWS::Lambda::Function', Replacement: 'False', Scope: ['Properties'], ChangeSetId: 'arn:nested', Details: [{ Target: { Attribute: 'Properties', Name: 'Code' }, ChangeSource: 'DirectModification' }] } }]],
 		['Non-Resource change type (macro/transform)', [{ Type: 'Transform' }]],
 	])('rejects disallowed change set before execution: %s', (_label, changes) => {
 		const summary = inspectProductionTemplateDiff(
@@ -852,51 +859,212 @@ describe('production two-phase deploy and change-set inspection gate', () => {
 		).not.toThrow()
 	})
 
-	test('disallowed production change aborts before execute-change-set with fixed code', async () => {
-		const host = new SilentDecisionIoHost(false, { stackName: 'AwsCdkStack', target: prodTarget })
-		const templateDiffs = makeTemplateDiffs({
-			[PRODUCTION_BATCH_TASK_DEFINITION.logicalId]: makeBatchDiff(),
-		})
-		const badChangeSet = makeChangeSet([
-			batchChange(),
-			{
-				Type: 'Resource',
-				ResourceChange: {
-					Action: 'Add',
-					LogicalResourceId: 'RogueRole',
-					ResourceType: 'AWS::IAM::Role',
-					Replacement: 'False',
-					Scope: ['Properties'],
-					Details: [{ Target: { Attribute: 'Properties', Name: 'AssumeRolePolicyDocument' } }],
+	test('disallowed production change deletes the prepared ChangeSet and never calls execute-change-set', async () => {
+		for (const deleteThrows of [false, true]) {
+			const host = new SilentDecisionIoHost(false, { stackName: 'AwsCdkStack', target: prodTarget })
+			const templateDiffs = makeTemplateDiffs({
+				[PRODUCTION_BATCH_TASK_DEFINITION.logicalId]: makeBatchDiff(),
+			})
+			const badChangeSet = makeChangeSet([
+				batchChange(),
+				{
+					Type: 'Resource',
+					ResourceChange: {
+						Action: 'Add',
+						LogicalResourceId: 'RogueRole',
+						ResourceType: 'AWS::IAM::Role',
+						Replacement: 'False',
+						Scope: ['Properties'],
+						Details: [{ Target: { Attribute: 'Properties', Name: 'AssumeRolePolicyDocument' }, ChangeSource: 'DirectModification' }],
+					},
+				},
+			])
+			const deleteChangeSet = jest.fn(async () => {
+				if (deleteThrows) throw new Error('delete-failed')
+			})
+			const cfnClient: ProductionCfnClient = {
+				getDeployedTemplate: jest.fn(),
+				deleteChangeSet,
+			}
+			const deploy = jest.fn(async () => {
+				await host.requestResponse(
+					request('CDK_TOOLKIT_I5060', { permissionChangeType: PermissionChangeType.NONE, templateDiffs }, true),
+				)
+				await host.notify({
+					time: new Date(),
+					level: 'info',
+					action: 'deploy',
+					code: 'CDK_TOOLKIT_I5900',
+					message: 'prepared',
+					data: { type: 'did-deploy-stack', noOp: false, outputs: {}, stackArn: PROD_STACK_ARN, changeSet: badChangeSet },
+				})
+				return { stacks: [] }
+			})
+			// cloned production target (value equality, not reference identity)
+			const lines = await execute(
+				{ diff: jest.fn(), deploy } as unknown as ToolkitLike,
+				host,
+				{} as never,
+				config,
+				{ ...prodTarget },
+				'deploy',
+				CHANGE_SET_NAME,
+				changeSetDiffMethod(prodTarget),
+				cfnClient,
+			)
+			expect(deploy).toHaveBeenCalledTimes(1)
+			expect(deleteChangeSet).toHaveBeenCalledWith(PROD_CHANGESET_ARN)
+			expect(lines).toEqual(['CHANGES_PRESENT', 'FAILURE disallowed-production-change', 'RESULT failed'])
+			expectPublishable(lines)
+		}
+	})
+
+	test('real DiffFormatter with IncludePropertyValues (BeforeValue-only and Before/AfterContext) passes unchanged SFN policies and rejects modified PolicyDocument', async () => {
+		const toolkitDir = path.dirname(require.resolve('@aws-cdk/toolkit-lib/package.json'))
+		// eslint-disable-next-line @typescript-eslint/no-require-imports
+		const { DiffFormatter } = require(path.join(toolkitDir, 'lib/api/diff/index.js')) as {
+			DiffFormatter: new (args: unknown) => {
+				diffs: Record<string, any>
+				formatSecurityDiff(): { permissionChangeType: PermissionChangeType }
+				formatStackDiff(): unknown
+			}
+		}
+
+		const app = new cdk.App()
+		new AwsCdkStack(app, 'AwsCdkStack')
+		const synthesized = structuredClone(app.synth().getStackByName('AwsCdkStack').template) as Record<string, any>
+
+		const deployed = structuredClone(synthesized)
+		deployed.Resources[PRODUCTION_BATCH_TASK_DEFINITION.logicalId].Properties.ContainerDefinitions[0].Image =
+			subImageUri(OLD_TAG)
+		// 既知の SFN 完了メッセージ日本語→?化をデプロイ済みテンプレートに再現。
+		deployed.Resources.dailybatchsfn40EFB89E.Properties.DefinitionString['Fn::Join'][1] =
+			deployed.Resources.dailybatchsfn40EFB89E.Properties.DefinitionString['Fn::Join'][1].map((part: unknown) =>
+				typeof part === 'string' ? part.replace(/[^\x00-\x7F]/g, '?') : part,
+			)
+
+		const beforeCtx = JSON.stringify({
+			Properties: {
+				PolicyDocument: {
+					Statement: [
+						{
+							Action: 'ecs:RunTask',
+							Effect: 'Allow',
+							Resource: `arn:aws:ecs:${prodTarget.region}:${prodTarget.account}:task-definition/${PRODUCTION_BATCH_TASK_DEFINITION.family}:*`,
+						},
+					],
 				},
 			},
-		])
-		const deploy = jest.fn(async () => {
-			await host.requestResponse(
-				request('CDK_TOOLKIT_I5060', { permissionChangeType: PermissionChangeType.NONE, templateDiffs }, true),
-			)
-			await host.notify({
-				time: new Date(),
-				level: 'info',
-				action: 'deploy',
-				code: 'CDK_TOOLKIT_I5900',
-				message: 'prepared',
-				data: { type: 'did-deploy-stack', noOp: false, outputs: {}, stackArn: PROD_STACK_ARN, changeSet: badChangeSet },
-			})
-			return { stacks: [] }
 		})
-		const lines = await execute(
-			{ diff: jest.fn(), deploy } as unknown as ToolkitLike,
-			host,
-			{} as never,
-			config,
-			prodTarget,
-			'deploy',
-			CHANGE_SET_NAME,
-		)
-		// execute-change-set (2nd deploy call) must NEVER happen!
-		expect(deploy).toHaveBeenCalledTimes(1)
-		expect(lines).toEqual(['CHANGES_PRESENT', 'FAILURE disallowed-production-change', 'RESULT failed'])
-		expectPublishable(lines)
+
+		// 1) BeforeValue のみ（動的参照で AfterValue が欠落する実 CloudFormation 挙動）+ Before/AfterContext の両方で通過する。
+		for (const variant of ['beforeValueOnly', 'beforeAndAfterContext'] as const) {
+			const cs = makeChangeSet([
+				batchChange(),
+				...PRODUCTION_SFN_POLICIES.map((p) => ({
+					Type: 'Resource',
+					ResourceChange: {
+						Action: 'Modify',
+						LogicalResourceId: p.policyLogicalId,
+						ResourceType: 'AWS::IAM::Policy',
+						Replacement: 'False',
+						Scope: ['Properties'],
+						BeforeContext: beforeCtx,
+						...(variant === 'beforeAndAfterContext' ? { AfterContext: beforeCtx } : {}),
+						Details: [
+							{
+								Target: {
+									Attribute: 'Properties',
+									Name: 'PolicyDocument',
+									BeforeValue: beforeCtx,
+									...(variant === 'beforeAndAfterContext' ? { AfterValue: beforeCtx } : {}),
+								},
+								Evaluation: 'Dynamic',
+								ChangeSource: 'ResourceReference',
+								CausingEntity: PRODUCTION_BATCH_TASK_DEFINITION.logicalId,
+							},
+						],
+					},
+				})),
+			])
+
+			const formatter = new DiffFormatter({
+				templateInfo: {
+					oldTemplate: deployed,
+					newTemplate: {
+						template: synthesized,
+						displayName: 'AwsCdkStack',
+						stackName: 'AwsCdkStack',
+						hierarchicalId: 'AwsCdkStack',
+						assumeRoleArn: '',
+						findMetadataByType: () => [],
+					},
+					changeSet: cs,
+				},
+			})
+			const sec = formatter.formatSecurityDiff()
+			formatter.formatStackDiff()
+			if (variant === 'beforeValueOnly') {
+				// fullDiff 単体では BeforeValue のみマージにより isDifferent=true になる実挙動を前提として確認。
+				expect(formatter.diffs.AwsCdkStack.resources.diffs[PRODUCTION_SFN_POLICIES[0].policyLogicalId]?.isDifferent).toBe(true)
+			}
+
+			const host = new SilentDecisionIoHost(false, {
+				stackName: 'AwsCdkStack',
+				target: prodTarget,
+				templates: { deployed, synthesized },
+			})
+			const deploy = jest.fn(async (_cx: unknown, options: any) => {
+				if (options.deploymentMethod.method === 'change-set') {
+					const ok = await host.requestResponse(
+						request('CDK_TOOLKIT_I5060', { permissionChangeType: sec.permissionChangeType, templateDiffs: formatter.diffs }, true),
+					)
+					expect(ok).toBe(true)
+					await host.notify({
+						time: new Date(),
+						level: 'info',
+						action: 'deploy',
+						code: 'CDK_TOOLKIT_I5900',
+						message: 'prepared',
+						data: { type: 'did-deploy-stack', noOp: false, outputs: {}, stackArn: PROD_STACK_ARN, changeSet: cs },
+					})
+				}
+				return { stacks: [] }
+			})
+			const lines = await execute(
+				{ diff: jest.fn(), deploy } as unknown as ToolkitLike,
+				host,
+				{} as never,
+				config,
+				prodTarget,
+				'deploy',
+				CHANGE_SET_NAME,
+			)
+			expect(lines).toEqual(['CHANGES_PRESENT', 'RESULT ok'])
+			expect(deploy).toHaveBeenCalledTimes(2)
+			expect(deploy.mock.calls[1][1].deploymentMethod).toEqual({
+				method: 'execute-change-set',
+				changeSetName: PROD_CHANGESET_ARN,
+			})
+		}
+
+		// 2) テンプレート側の SFN PolicyDocument を改変（権限追加・権限置換）した場合は確実に拒否する。
+		for (const tamperMode of ['broadening', 'replaceStatement'] as const) {
+			const tampered = structuredClone(synthesized)
+			const stmts = tampered.Resources[PRODUCTION_SFN_POLICIES[0].policyLogicalId].Properties.PolicyDocument.Statement
+			if (tamperMode === 'broadening') {
+				stmts.push({ Effect: 'Allow', Action: 's3:GetObject', Resource: '*' })
+			} else {
+				stmts[stmts.length - 1] = { Effect: 'Allow', Action: 'sqs:SendMessage', Resource: '*' }
+			}
+			const pureSummary = compareProductionTemplates(deployed, tampered, prodTarget)
+			expect(pureSummary.unchangedSfnPolicyIds.has(PRODUCTION_SFN_POLICIES[0].policyLogicalId)).toBe(false)
+
+			const cs = makeChangeSet([
+				batchChange(),
+				sfnPolicyDynamicChange(PRODUCTION_SFN_POLICIES[0].policyLogicalId),
+			])
+			expect(() => validateProductionChangeSet(cs as any, pureSummary)).toThrow(ToolkitError)
+		}
 	})
 })

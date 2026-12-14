@@ -72,6 +72,27 @@ export const githubSubject = (
 		.join(':')
 }
 
+const sameTargetIdentity = (
+	a: GitHubDeployTarget | undefined,
+	b: GitHubDeployTarget | undefined,
+): boolean =>
+	a !== undefined &&
+	b !== undefined &&
+	a.githubEnvironment === b.githubEnvironment &&
+	a.account === b.account &&
+	a.region === b.region &&
+	a.roleName === b.roleName
+
+export const isDevelopmentTarget = (
+	config: GitHubDeployTargets,
+	target: GitHubDeployTarget,
+): boolean => sameTargetIdentity(target, config.targets.development)
+
+export const isProductionTarget = (
+	config: GitHubDeployTargets,
+	target: GitHubDeployTarget,
+): boolean => sameTargetIdentity(target, config.targets.production)
+
 export const productionRoles = (target: GitHubDeployTarget) => {
 	if (!target.stackRoleName || !target.executionRoleName || !target.sfnBoundaryPolicyName) {
 		throw new Error('Missing production role')

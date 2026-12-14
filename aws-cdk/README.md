@@ -22,7 +22,7 @@ aws sts get-caller-identity --profile プロファイル名
 - `pnpm cdk:bootstrap` 当該 AWS アカウント環境で初めての場合
 - `pnpm cdk:deploy` deploy this stack to your default AWS account/region
 - `pnpm cdk:diff` compare deployed stack with current state
-- `pnpm cdk:synth` emits the synthesized CloudFormation template（`AwsCdkStack` だけ。GitHub OIDC 信頼スタックは `-c githubOidcTrust=true`、本番専用実行ロールスタックは `-c githubExecution=production` を付けたときだけ合成する）
+- `pnpm cdk:synth` emits the synthesized CloudFormation template（`AwsCdkStack` だけ。GitHub OIDC 信頼スタックは `-c githubOidcTrust=true`、本番専用実行ロールスタックは `-c githubExecution=production`、手元の管理者資格情報から `AwsCdkStack` の `RoleARN` を本番専用実行ロールへ切り替えるときは `-c productionAdminExecRole=true` を付ける）
 
 ## Google Cloud WIF / CDK deploy
 
@@ -154,15 +154,18 @@ CDK の `deploy` ロールは CloudFormation に `cfn-exec-role` を渡す。既
 1. **SFN ロールへの `iam:PutRolePolicy` による権限昇格の余地と多層防御**:
    - `DailyBatchTaskDefinition`（`AWS::ECS::TaskDefinition`）のイメージ更新は CloudFormation の置換（新リビジョン登録・旧リビジョン登録解除）を伴い、`Ref: DailyBatchTaskDefinitionAEB1F48E` を参照する 4 つの Step Functions インラインポリシー（`AWS::IAM::Policy`）も動的参照として更新対象になる。
    - AWS IAM の仕様上、`iam:PutRolePolicy` のアイデンティティポリシーだけでは書き込むポリシー JSON の中身を制限できない。そのため次の 2 層で権限昇格を塞ぐ。
-     1. **変更セット実行前の内容検査（アプリ層）**: [`github-deploy-runner.ts`](lib/github-deploy-runner.ts) は `DailyBatchTaskDefinition` が同時更新されていること、`DescribeChangeSet` の詳細が `Evaluation=Dynamic` / `ChangeSource=ResourceReference` / `CausingEntity=DailyBatchTaskDefinitionAEB1F48E` であること、かつテンプレート差分で 4 つの `AWS::IAM::Policy` 本文に静的変更が一切ないことを検証し、改変があれば `ExecuteChangeSet` の前に `FAILURE disallowed-production-change` で停止する。
+     1. **変更セット実行前の内容検査（アプリ層）**: [`github-deploy-runner.ts`](lib/github-deploy-runner.ts) は `DailyBatchTaskDefinition` が同時更新されていること、`DescribeChangeSet` の詳細が `Evaluation=Dynamic` / `ChangeSource=ResourceReference` / `CausingEntity=DailyBatchTaskDefinitionAEB1F48E` であること、かつデプロイ済み Original テンプレートと合成済みテンプレートの直接比較（`ChangeSet` の `IncludePropertyValues` マージに依存しない純粋テンプレート比較）で 4 つの `AWS::IAM::Policy` 本文に静的変更が一切ないことを検証し、改変があれば作成した `gha-*` 変更セットを削除したうえで `ExecuteChangeSet` の前に `FAILURE disallowed-production-change` で停止する。
      2. **Permissions Boundary（AWS IAM 層）**: `AwsCdkGitHubExecutionProd` が管理ポリシー `youtube-study-space-aws-cdk-sfn-boundary-prod`（4 つの SFN ロールが実際に必要とする `ecs:RunTask` / `ecs:DescribeTasks` / `ecs:StopTask` / CloudWatch Logs delivery / 2 つの ECS ロールへの `iam:PassRole` / `StepFunctionsGetEventsForECSTaskRule` / `AlarmsTopic`・`BatchCompletionTopic` への `sns:Publish` のみ許可）を作成し、`ExecutionRole` の `iam:PutRolePolicy` には `Condition: ArnEquals { iam:PermissionsBoundary: youtube-study-space-aws-cdk-sfn-boundary-prod }` を必須化する。`ExecutionRole` 自身は `PutRolePermissionsBoundary` / `DeleteRolePermissionsBoundary` / `CreatePolicyVersion` を持たないため、万一認証済みランナーが侵害されて変更セット検査を迂回されても、4 つの SFN ロールの実効権限は Permissions Boundary を超えられない。
    - **残るリスク**: 認証済みランナーが完全に侵害された場合、Permissions Boundary の範囲内で 4 つの SFN ロールのインラインポリシーを書き換えること、または許可済みの 7 Lambda 関数 / `DailyBatchTaskDefinition` に任意コードのイメージを配備すること自体は可能（実効権限は各 Lambda・ECS タスクロールおよび GCP WIF 権限に限定される）。
 2. **`ecs:RegisterTaskDefinition` / `ecs:DescribeTaskDefinition` / `ecs:DeregisterTaskDefinition` の `Resource: "*"`**:
-   - AWS IAM の仕様上、これら 3 アクションはタスク定義 ARN でのリソースレベル絞り込みに非対応のため、`Resource: "*"` に `aws:RequestedRegion = ap-northeast-1` 条件を付けて付与している。
-   - `iam:PassRole` は既存の 2 つの ECS ロール（`DailyBatchTaskDefinitionExecutionRole` / `DailyBatchTaskDefinitionTaskRole`、`iam:PassedToService = ecs-tasks.amazonaws.com`）のみに限定し、`ecs:RunTask` は付与せず、変更セット検査で `DailyBatchTaskDefinitionAEB1F48E` の `ContainerDefinitions[0].Image` 変更のみを許可する。
+   - AWS IAM の仕様上、これら 3 アクションはタスク定義 ARN でのリソースレベル絞り込みに非対応のため、`Resource: "*"` に `aws:RequestedRegion = ap-northeast-1` 条件を付けて付与している（`ecs:ListTagsForResource` は `DailyBatchTaskDefinition` ファミリーの ARN のみに限定）。
+   - `iam:PassRole` は既存の 2 つの ECS ロール（`DailyBatchTaskDefinitionExecutionRole` / `DailyBatchTaskDefinitionTaskRole`、`iam:PassedToService = ecs-tasks.amazonaws.com`）のみに限定し、`ecs:RunTask` は付与せず、変更セット検査で `DailyBatchTaskDefinitionAEB1F48E` の `ContainerDefinitions[0].Image` 変更（`ChangeSource=DirectModification`）のみを許可する。
    - **残るリスク**: 認証済みランナーが侵害された場合、`ap-northeast-1` 内で任意のタスク定義リビジョンを登録・登録解除できる余地は残る（ただし許可外の IAM ロールは渡せず、タスク起動権限も持たない）。
-3. **対象外の変更は手元から適用する**:
-   - 本番自動デプロイで許可するのは上記イメージ更新のみ。リソース追加・削除・環境変数・権限・ネットワーク・API・シークレット・Scheduler などの変更はワークフローで `FAILURE disallowed-production-change` となり、オーナーが手元の管理者プロファイルで適用する。手元の管理者デプロイで `AwsCdkStack` の `RoleARN` を一時的に戻した場合は、完了後に必ず `youtube-study-space-aws-cdk-cfn-exec-prod` へ戻す。
+3. **対象外の変更と運用上の留意点**:
+   - 本番自動デプロイで許可するのは上記イメージ更新のみ。リソース追加・削除・環境変数・権限・ネットワーク・API・シークレット・Scheduler・スタックタグ変更などはワークフローで `FAILURE disallowed-production-change` となり、オーナーが手元の管理者プロファイルで適用する。手元の管理者デプロイで `AwsCdkStack` の `RoleARN` を一時的に戻した場合は、完了後に必ず `youtube-study-space-aws-cdk-cfn-exec-prod` へ戻す（手順 6 参照）。
+   - **スタックタグ**: `youtube-study-space-aws-cdk-cfn-exec-prod` には `TagResource` / `UntagResource` 権限を意図的に付与していない（`ecs:ListTagsForResource` の読み取りのみ）。スタックレベルのタグを追加・変更すると配下リソースへ伝播して権限不足になるため、スタックタグは自動デプロイや `RoleARN` 切り替えのダミー更新に使わない。
+   - **SFN Permissions Boundary のスタック外管理**: 4 つの SFN ロールへの Permissions Boundary（`youtube-study-space-aws-cdk-sfn-boundary-prod`）は `AwsCdkStack` 外から AWS CLI で付与している。将来の手元管理者デプロイで SFN の `AWS::IAM::Role` リソース定義自体を変更・再作成した場合は、完了後に 4 ロールの Permissions Boundary が維持されているか確認し、外れていれば再付与する（外れたままではバッチ更新時の `iam:PutRolePolicy` が AWS IAM 側で fail-closed 拒否される）。
+   - **Termination Protection**: `AwsCdkStack` は既定（`terminationProtection: false`）で合成する。本番スタックで Termination Protection を手動有効化すると、デプロイ時に `toolkit-lib` が設定同期のため `cloudformation:UpdateTerminationProtection` を呼ぶが、`ProductionStackRole` はこの権限を意図的に持たないため失敗する。無効のまま運用するか、有効化する場合は CDK 側にも `terminationProtection: true` を明記して手元管理者デプロイで同期する。
 4. **本番承認の運用**:
    - `aws-cdk-prod-deploy` は `main` ブランチ限定・オーナー承認可・管理者バイパス禁止で構成している。オーナー単体運用では self-review を許可しているため、実行前に `mode=diff` と AWS 側変更セットの内容確認、および 40 桁の `approved_sha` の一致確認を必ず行う。
 
@@ -312,15 +315,18 @@ AWS の IAM と `AwsCdkStack` の `RoleARN` を変更するため、本番アカ
 
    出力 `GitHubCdkDeployRoleArn`（`arn:aws:iam::652333062396:role/youtube-study-space-aws-cdk-deploy-prod`）と `ProductionStackRoleArn`（`arn:aws:iam::652333062396:role/youtube-study-space-aws-cdk-stack-prod`）を確認する。
 
-6. 既存の `AwsCdkStack` の CloudFormation `RoleARN` を既定の管理者ロールから専用実行ロールへ切り替える。あわせて初回はビルド対象分離により Lambda・Fargate 両イメージのタグが更新される（次節参照）。`main` ブランチを最新化したうえで、手元の管理者プロファイルから `--role-arn` 付きで 1 回適用するか、CloudFormation 側で `RoleARN` を切り替える。
+6. 既存の `AwsCdkStack` の CloudFormation `RoleARN` を既定の管理者ロールから専用実行ロールへ切り替える。通常の `DefaultStackSynthesizer` に `--role-arn` を付けただけでは、共有 bootstrap の `cdk-hnb659fds-deploy-role` が既定の `cfn-exec-role` 以外への `iam:PassRole` を許可しないため `AccessDenied` になる。そのため、テンプレート（`BootstrapVersion` / `CheckBootstrapVersion` を含む）とアセット公開先を既定と完全に一致させたまま、呼び出し元の管理者資格情報で直接 CloudFormation を呼んで専用実行ロールを渡す `-c productionAdminExecRole=true` を使って 1 回適用する。あわせて初回はビルド対象分離により Lambda・Fargate 両イメージのタグが更新される（次節参照）。
 
    ```text
    cd aws-cdk
-   pnpm cdk:diff AwsCdkStack --profile soraride-prod --parameters "AwsCdkStack:GoogleCloudProject=youtube-study-space" --parameters "AwsCdkStack:GcpWifAudience=//iam.googleapis.com/projects/906336399194/locations/global/workloadIdentityPools/aws-runtime/providers/aws-provider" --parameters "AwsCdkStack:GcpWifServiceAccountEmail=youtube-study-space@appspot.gserviceaccount.com"
-   pnpm cdk:deploy AwsCdkStack --profile soraride-prod --role-arn arn:aws:iam::652333062396:role/youtube-study-space-aws-cdk-cfn-exec-prod --parameters "AwsCdkStack:GoogleCloudProject=youtube-study-space" --parameters "AwsCdkStack:GcpWifAudience=//iam.googleapis.com/projects/906336399194/locations/global/workloadIdentityPools/aws-runtime/providers/aws-provider" --parameters "AwsCdkStack:GcpWifServiceAccountEmail=youtube-study-space@appspot.gserviceaccount.com"
+   pnpm cdk:diff AwsCdkStack -c productionAdminExecRole=true --profile soraride-prod --parameters "AwsCdkStack:GoogleCloudProject=youtube-study-space" --parameters "AwsCdkStack:GcpWifAudience=//iam.googleapis.com/projects/906336399194/locations/global/workloadIdentityPools/aws-runtime/providers/aws-provider" --parameters "AwsCdkStack:GcpWifServiceAccountEmail=youtube-study-space@appspot.gserviceaccount.com"
+   pnpm cdk:deploy AwsCdkStack -c productionAdminExecRole=true --profile soraride-prod --parameters "AwsCdkStack:GoogleCloudProject=youtube-study-space" --parameters "AwsCdkStack:GcpWifAudience=//iam.googleapis.com/projects/906336399194/locations/global/workloadIdentityPools/aws-runtime/providers/aws-provider" --parameters "AwsCdkStack:GcpWifServiceAccountEmail=youtube-study-space@appspot.gserviceaccount.com"
    ```
 
-   適用後、`aws cloudformation describe-stacks --stack-name AwsCdkStack --region ap-northeast-1 --profile soraride-prod --query "Stacks[0].RoleARN"` が `arn:aws:iam::652333062396:role/youtube-study-space-aws-cdk-cfn-exec-prod` であることを確認する。なお、`AwsCdkStack` にイメージ更新以外の差分がある場合は、先に従来の管理者ロールで通常デプロイして差分を解消してから `--role-arn` で切り替える。
+   適用後、`aws cloudformation describe-stacks --stack-name AwsCdkStack --region ap-northeast-1 --profile soraride-prod --query "Stacks[0].RoleARN"` が `arn:aws:iam::652333062396:role/youtube-study-space-aws-cdk-cfn-exec-prod` であることを確認する。
+
+   - **イメージ更新以外の差分が先にある場合**: 先に従来の管理者ロール（`-c productionAdminExecRole=true` なし）で通常デプロイして差分を解消してから切り替える。
+   - **テンプレート・パラメータに差分がない状態で `RoleARN` だけを戻す場合**: CloudFormation はテンプレート・パラメータ・タグが同一のままだと `--role-arn` を変えても `No updates are to be performed` を返す。将来の手元管理者デプロイ後に差分ゼロのまま `RoleARN` だけを `youtube-study-space-aws-cdk-cfn-exec-prod` へ戻す必要があるときは、**スタックタグ（`--tags`）は使わず**（タグ変更が配下リソースへ伝播し、`cfn-exec-prod` の非権限 `TagResource` で失敗するため）、(a) 次のイメージ更新を `-c productionAdminExecRole=true` 付きで 1 回手元適用するか、(b) リソースに一切触れないテンプレート最上位 `Metadata` の一時追加 → 元の合成テンプレートへの復元をどちらも `soraride-prod` 管理者プロファイルから `aws cloudformation update-stack --role-arn arn:aws:iam::652333062396:role/youtube-study-space-aws-cdk-cfn-exec-prod ...` で連続実行してドリフトを残さずに切り替え、`Stacks[0].RoleARN` を確認する。
 
 7. GitHub Environment `aws-cdk-prod-deploy` の設定（`main` ブランチ限定・必須承認者・管理者バイパス禁止、および変数 `AWS_CDK_ACCOUNT_ID=652333062396`・`AWS_CDK_REGION=ap-northeast-1`・`AWS_CDK_DEPLOY_ROLE_ARN=arn:aws:iam::652333062396:role/youtube-study-space-aws-cdk-deploy-prod`）が正本と一致していることを確認する。
 

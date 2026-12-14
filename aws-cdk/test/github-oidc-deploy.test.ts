@@ -248,6 +248,14 @@ describe('GitHubOidcDeployStack (production)', () => {
 	const stackRole = resources.ProductionStackRole.Properties
 	const roles = productionRoles(prod)
 
+	test('treats a cloned production target value identically (no reference-identity reliance)', () => {
+		const clonedProdTemplate = synthTrust({ ...prod })
+		expect(clonedProdTemplate.Resources.ProductionStackRole).toBeDefined()
+		expect(clonedProdTemplate.Resources.GitHubCdkDeployRole.Properties.Policies[0].PolicyName).toBe(
+			'AssumeProductionRolesOnly',
+		)
+	})
+
 	test('defines only the OIDC deploy role, scoped stack role and optional OIDC provider', () => {
 		expect(Object.values(resources).map((r) => r.Type).sort()).toEqual([
 			'AWS::IAM::OIDCProvider',
@@ -471,6 +479,7 @@ describe('AwsCdkGitHubExecutionProd (least-privilege execution role and SFN perm
 
 		const statements = role.Policies[0].PolicyDocument.Statement as any[]
 		const lambdaUpdate = statements.find((s) => Array.isArray(s.Action) && s.Action.includes('lambda:UpdateFunctionCode'))
+		expect(lambdaUpdate.Action).toContain('lambda:GetFunctionConfiguration')
 		expect(lambdaUpdate.Resource).toHaveLength(7)
 		expect(lambdaUpdate.Resource).toEqual(
 			PRODUCTION_LAMBDA_TARGETS.map((t) => `arn:aws:lambda:${REGION}:${PROD_ACCOUNT}:function:${t.functionName}`),
@@ -489,6 +498,13 @@ describe('AwsCdkGitHubExecutionProd (least-privilege execution role and SFN perm
 			Action: ['ecs:RegisterTaskDefinition', 'ecs:DescribeTaskDefinition', 'ecs:DeregisterTaskDefinition'],
 			Resource: '*',
 			Condition: { StringEquals: { 'aws:RequestedRegion': REGION } },
+		})
+
+		const ecsListTags = statements.find((s) => s.Action === 'ecs:ListTagsForResource')
+		expect(ecsListTags).toEqual({
+			Effect: 'Allow',
+			Action: 'ecs:ListTagsForResource',
+			Resource: `arn:aws:ecs:${REGION}:${PROD_ACCOUNT}:task-definition/${PRODUCTION_BATCH_TASK_DEFINITION.family}:*`,
 		})
 
 		const ecsPass = statements.find(
@@ -631,6 +647,21 @@ describe('CDK app stack selection', () => {
 			['AwsCdkGitHubDeployDev', `aws://${DEV_ACCOUNT}/${REGION}`],
 			['AwsCdkGitHubDeployProd', `aws://${PROD_ACCOUNT}/${REGION}`],
 		])
+	})
+
+	test('productionAdminExecRole emits a byte-identical template with direct caller credentials and production execution role', () => {
+		const defaultApp = new cdk.App()
+		configureApp(defaultApp, false)
+		const defaultArtifact = defaultApp.synth().getStackByName('AwsCdkStack')
+
+		const adminApp = new cdk.App({ context: { productionAdminExecRole: 'true' } })
+		configureApp(adminApp, false)
+		const adminArtifact = adminApp.synth().getStackByName('AwsCdkStack')
+
+		expect(adminArtifact.template).toEqual(defaultArtifact.template)
+		expect(adminArtifact.assumeRoleArn).toBeUndefined()
+		expect(adminArtifact.lookupRole).toBeUndefined()
+		expect(adminArtifact.cloudFormationExecutionRoleArn).toBe(productionRoles(prod).execution)
 	})
 
 	test('execution stack name is pinned', () => {
