@@ -31,6 +31,18 @@ const DOCKERFILE_LAMBDA = 'Dockerfile.lambda'
 const DOCKERFILE_FARGATE = 'Dockerfile.fargate'
 // ローカルQAの記録や導入済みツールを、イメージ作成用のコンテキストに含めない。
 const LOCAL_CONTEXT_EXCLUDES = ['**/node_modules']
+// Lambda と Fargate のビルド入力を分離し、片方の cmd 変更で他方の asset hash が変わらないようにする。
+// 共通パッケージ（core/, internal/, go.mod, go.sum）は両方に含める。
+const LAMBDA_CONTEXT_EXCLUDES = [
+	...LOCAL_CONTEXT_EXCLUDES,
+	'/cmd/batch',
+	`/${DOCKERFILE_FARGATE}`,
+]
+const FARGATE_CONTEXT_EXCLUDES = [
+	...LOCAL_CONTEXT_EXCLUDES,
+	'/cmd/lambda',
+	`/${DOCKERFILE_LAMBDA}`,
+]
 
 // 全 Lambda で同じ build context / Dockerfile / platform を共有しているため、CDK は
 // 既に asset を de-dup している。ヘルパーは宣言の明確化とビルド時間の予測性向上を
@@ -39,7 +51,7 @@ const LOCAL_CONTEXT_EXCLUDES = ['**/node_modules']
 const createLambdaImageCode = (systemDir: string, binaryName: string) =>
 	lambda.DockerImageCode.fromImageAsset(systemDir, {
 		file: DOCKERFILE_LAMBDA,
-		exclude: LOCAL_CONTEXT_EXCLUDES,
+		exclude: LAMBDA_CONTEXT_EXCLUDES,
 		platform: Platform.LINUX_AMD64,
 		entrypoint: [`/app/${binaryName}`],
 	})
@@ -168,7 +180,7 @@ export class AwsCdkStack extends cdk.Stack {
 			{
 				directory: systemDir,
 				file: DOCKERFILE_FARGATE,
-				exclude: LOCAL_CONTEXT_EXCLUDES,
+				exclude: FARGATE_CONTEXT_EXCLUDES,
 				platform: Platform.LINUX_ARM64,
 			},
 		)

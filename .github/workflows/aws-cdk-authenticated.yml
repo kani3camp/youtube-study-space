@@ -72,7 +72,7 @@ jobs:
       AWS_CDK_APPROVE_SECURITY_CHANGES: ${{ inputs.approve_security_changes }}
       AWS_CDK_APPROVED_SHA: ${{ inputs.approved_sha }}
       AWS_CDK_EXPECTED_SHA: ${{ inputs.expected_sha }}
-      # Environment variables, not secrets: they must equal the DEV account,
+      # Environment variables, not secrets: they must equal the target account,
       # region and role fixed in aws-cdk/deploy/github-deploy-targets.json
       # (checked before and after authentication). The account ID is masked
       # only after configure-aws-credentials registers it; earlier steps print

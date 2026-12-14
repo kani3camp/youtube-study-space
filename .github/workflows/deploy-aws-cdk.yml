@@ -4,17 +4,18 @@ run-name: Deploy AWS CDK ${{ inputs.environment }} / ${{ inputs.mode }}
 # Deploys only AwsCdkStack through the GitHub OIDC role of the selected
 # environment (aws-cdk/deploy/github-deploy-targets.json). Manual dispatch only:
 # no pull_request / pull_request_target / push trigger may reach AWS
-# credentials. DEV runs only from the dev branch; Production is not enabled.
+# credentials. DEV runs only from dev and production only from main.
 on:
   workflow_dispatch:
     inputs:
       environment:
-        description: Target environment (development runs from the dev branch)
+        description: Target environment (development from dev, production from main)
         required: true
         default: development
         type: choice
         options:
           - development
+          - production
       mode:
         description: diff shows the change set only; deploy applies it
         required: true
@@ -24,12 +25,12 @@ on:
           - diff
           - deploy
       approve_security_changes:
-        description: deploy only. Allow IAM / security group broadening after reviewing the diff
+        description: development deploy only. Allow IAM / security group broadening after reviewing the diff
         required: true
         default: false
         type: boolean
       approved_sha:
-        description: Required with approve_security_changes. The 40-character commit whose diff you reviewed; must equal this run's commit
+        description: Required for production deploy or approve_security_changes. The 40-character commit whose diff you reviewed; must equal this run's commit
         required: false
         default: ""
         type: string
@@ -108,27 +109,27 @@ jobs:
         run: |
           set -euo pipefail
           case "${TARGET}:${GITHUB_REF}" in
-            development:refs/heads/dev) ;;
+            development:refs/heads/dev|production:refs/heads/main) ;;
             *)
               echo "::error::Each environment deploys only from its own branch."
               exit 1
               ;;
           esac
-          case "${MODE}:${APPROVE_SECURITY_CHANGES}" in
-            diff:false|deploy:false|deploy:true) ;;
+          case "${TARGET}:${MODE}:${APPROVE_SECURITY_CHANGES}" in
+            development:diff:false|development:deploy:false|development:deploy:true|production:diff:false|production:deploy:false) ;;
             *)
-              echo "::error::approve_security_changes applies to deploy only."
+              echo "::error::approve_security_changes applies only to development deploy."
               exit 1
               ;;
           esac
           # The approval covers only the commit whose diff was reviewed.
-          if [[ "${APPROVE_SECURITY_CHANGES}" == "true" ]]; then
+          if [[ "${APPROVE_SECURITY_CHANGES}" == "true" || "${TARGET}:${MODE}" == "production:deploy" ]]; then
             [[ "${APPROVED_SHA}" =~ ^[0-9a-f]{40}$ && "${APPROVED_SHA}" == "${GITHUB_SHA}" ]] || {
               echo "::error::approved_sha must equal the commit of this run."
               exit 1
             }
           elif [[ -n "${APPROVED_SHA}" ]]; then
-            echo "::error::approved_sha is used only with approve_security_changes."
+            echo "::error::approved_sha is only used for production deploy or security approval."
             exit 1
           fi
 

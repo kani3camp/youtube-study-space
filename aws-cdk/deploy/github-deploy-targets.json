@@ -30,6 +30,26 @@
         "GcpWifAudience": "//iam.googleapis.com/projects/48101442817/locations/global/workloadIdentityPools/aws-runtime/providers/aws-provider",
         "GcpWifServiceAccountEmail": "test-youtube-study-space@appspot.gserviceaccount.com"
       }
+    },
+    "production": {
+      "githubEnvironment": "aws-cdk-prod-deploy",
+      "diffGithubEnvironment": "aws-cdk-prod-diff",
+      "ref": "refs/heads/main",
+      "account": "652333062396",
+      "region": "ap-northeast-1",
+      "trustStackName": "AwsCdkGitHubDeployProd",
+      "roleName": "youtube-study-space-aws-cdk-deploy-prod",
+      "diffRoleName": "youtube-study-space-aws-cdk-diff-prod",
+      "diffFilePublishingRoleName": "youtube-study-space-aws-cdk-file-diff-prod",
+      "stackRoleName": "youtube-study-space-aws-cdk-stack-prod",
+      "diffStackRoleName": "youtube-study-space-aws-cdk-stack-diff-prod",
+      "executionRoleName": "youtube-study-space-aws-cdk-cfn-exec-prod",
+      "sfnBoundaryPolicyName": "youtube-study-space-aws-cdk-sfn-boundary-prod",
+      "parameters": {
+        "GoogleCloudProject": "youtube-study-space",
+        "GcpWifAudience": "//iam.googleapis.com/projects/906336399194/locations/global/workloadIdentityPools/aws-runtime/providers/aws-provider",
+        "GcpWifServiceAccountEmail": "youtube-study-space@appspot.gserviceaccount.com"
+      }
     }
   }
 }

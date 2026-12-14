@@ -466,9 +466,9 @@ describe('AwsCdkStack', () => {
 // `system/.dockerignore` が正しく build context から除外している限り、これらの
 // 変更は asset fingerprint に寄与しないはず。
 describe('Docker asset determinism (issue #692)', () => {
-	// `cdk.App` を毎回新しい一時 outdir で synth し、TestStack.assets.json の
-	// `dockerImages` キー集合をソート済み配列で返す。
-	const synthDockerImageKeys = (systemDir = REPO_SYSTEM_DIR): string[] => {
+	const synthDockerImageKeysByDockerfile = (
+		systemDir = REPO_SYSTEM_DIR,
+	): { lambda: string; fargate: string } => {
 		const outdir = fs.mkdtempSync(path.join(os.tmpdir(), 'cdk-692-'))
 		try {
 			const app = new cdk.App({ outdir })
@@ -479,12 +479,30 @@ describe('Docker asset determinism (issue #692)', () => {
 				'TestStack.assets.json',
 			)
 			const assets = JSON.parse(fs.readFileSync(assetsPath, 'utf-8')) as {
-				dockerImages?: Record<string, unknown>
+				dockerImages?: Record<string, { source: { dockerFile?: string } }>
 			}
-			return Object.keys(assets.dockerImages ?? {}).sort()
+			const entries = Object.entries(assets.dockerImages ?? {})
+			const lambdaEntry = entries.find(
+				([, image]) => image.source.dockerFile === 'Dockerfile.lambda',
+			)
+			const fargateEntry = entries.find(
+				([, image]) => image.source.dockerFile === 'Dockerfile.fargate',
+			)
+			expect(entries).toHaveLength(2)
+			expect(lambdaEntry).toBeDefined()
+			expect(fargateEntry).toBeDefined()
+			return {
+				lambda: lambdaEntry![0],
+				fargate: fargateEntry![0],
+			}
 		} finally {
 			fs.rmSync(outdir, { recursive: true, force: true })
 		}
+	}
+
+	const synthDockerImageKeys = (systemDir = REPO_SYSTEM_DIR): string[] => {
+		const { lambda, fargate } = synthDockerImageKeysByDockerfile(systemDir)
+		return [lambda, fargate].sort()
 	}
 
 	const withTemporarySystemDir = <T>(fn: (systemDir: string) => T): T => {
@@ -515,7 +533,7 @@ describe('Docker asset determinism (issue #692)', () => {
 		fs.writeFileSync(target, payload)
 	}
 
-	test('staged Lambda and Fargate contexts omit local QA receipts while retaining application sources', () => {
+	test('staged Lambda and Fargate contexts omit local QA receipts and isolate cmd/Dockerfile inputs', () => {
 		withTemporarySystemDir((systemDir) => {
 			const receipts = [path.join('node_modules', '.qa-private', 'receipt.json'), path.join('tools', 'node_modules', 'local-only', 'receipt.json')]
 			for (const receipt of receipts) writeTemporaryFile(systemDir, receipt, 'synthetic private receipt')
@@ -524,17 +542,77 @@ describe('Docker asset determinism (issue #692)', () => {
 				const app = new cdk.App({ outdir })
 				new AwsCdkStack(app, 'TestStack', { systemDir })
 				const assembly = app.synth()
-				const assets = JSON.parse(fs.readFileSync(path.join(assembly.directory, 'TestStack.assets.json'), 'utf-8')) as { dockerImages: Record<string, {source: {directory: string}}> }
-				expect(Object.values(assets.dockerImages)).toHaveLength(2)
-				for (const image of Object.values(assets.dockerImages)) {
+				const assets = JSON.parse(fs.readFileSync(path.join(assembly.directory, 'TestStack.assets.json'), 'utf-8')) as {
+					dockerImages: Record<string, { source: { directory: string; dockerFile: string } }>
+				}
+				const images = Object.values(assets.dockerImages)
+				expect(images).toHaveLength(2)
+				for (const image of images) {
 					const staged = path.resolve(assembly.directory, image.source.directory)
 					for (const receipt of receipts) expect(fs.existsSync(path.join(staged, receipt))).toBe(false)
 					expect(fs.existsSync(path.join(staged, 'go.mod'))).toBe(true)
+					expect(fs.existsSync(path.join(staged, 'go.sum'))).toBe(true)
 					expect(fs.existsSync(path.join(staged, 'core', 'repository', 'monthly_work.go'))).toBe(true)
+					expect(fs.existsSync(path.join(staged, 'core', 'i18n', 'locales'))).toBe(true)
+					expect(fs.existsSync(path.join(staged, 'cmd', 'youtube-bot'))).toBe(false)
+					if (image.source.dockerFile === 'Dockerfile.lambda') {
+						expect(fs.existsSync(path.join(staged, 'cmd', 'lambda'))).toBe(true)
+						expect(fs.existsSync(path.join(staged, 'Dockerfile.lambda'))).toBe(true)
+						expect(fs.existsSync(path.join(staged, 'cmd', 'batch'))).toBe(false)
+						expect(fs.existsSync(path.join(staged, 'Dockerfile.fargate'))).toBe(false)
+					} else {
+						expect(image.source.dockerFile).toBe('Dockerfile.fargate')
+						expect(fs.existsSync(path.join(staged, 'cmd', 'batch'))).toBe(true)
+						expect(fs.existsSync(path.join(staged, 'Dockerfile.fargate'))).toBe(true)
+						expect(fs.existsSync(path.join(staged, 'cmd', 'lambda'))).toBe(false)
+						expect(fs.existsSync(path.join(staged, 'Dockerfile.lambda'))).toBe(false)
+					}
 				}
 			} finally {
 				fs.rmSync(outdir, { recursive: true, force: true })
 			}
+		})
+	})
+
+	test('Lambda-only edits leave the Fargate asset tag unchanged, and batch-only edits leave the Lambda asset tag unchanged', () => {
+		withTemporarySystemDir((systemDir) => {
+			const baseline = synthDockerImageKeysByDockerfile(systemDir)
+			writeTemporaryFile(
+				systemDir,
+				path.join('cmd', 'lambda', 'sns_notify_discord', 'main.go'),
+				'// synthetic lambda-only change\n',
+			)
+			const afterLambdaEdit = synthDockerImageKeysByDockerfile(systemDir)
+			expect(afterLambdaEdit.lambda).not.toBe(baseline.lambda)
+			expect(afterLambdaEdit.fargate).toBe(baseline.fargate)
+		})
+
+		withTemporarySystemDir((systemDir) => {
+			const baseline = synthDockerImageKeysByDockerfile(systemDir)
+			writeTemporaryFile(
+				systemDir,
+				path.join('cmd', 'batch', 'main.go'),
+				'// synthetic batch-only change\n',
+			)
+			const afterBatchEdit = synthDockerImageKeysByDockerfile(systemDir)
+			expect(afterBatchEdit.fargate).not.toBe(baseline.fargate)
+			expect(afterBatchEdit.lambda).toBe(baseline.lambda)
+		})
+
+		withTemporarySystemDir((systemDir) => {
+			const baseline = synthDockerImageKeysByDockerfile(systemDir)
+			writeTemporaryFile(systemDir, 'Dockerfile.lambda', '# synthetic lambda dockerfile change\n')
+			const afterLambdaDocker = synthDockerImageKeysByDockerfile(systemDir)
+			expect(afterLambdaDocker.lambda).not.toBe(baseline.lambda)
+			expect(afterLambdaDocker.fargate).toBe(baseline.fargate)
+		})
+
+		withTemporarySystemDir((systemDir) => {
+			const baseline = synthDockerImageKeysByDockerfile(systemDir)
+			writeTemporaryFile(systemDir, 'Dockerfile.fargate', '# synthetic fargate dockerfile change\n')
+			const afterFargateDocker = synthDockerImageKeysByDockerfile(systemDir)
+			expect(afterFargateDocker.fargate).not.toBe(baseline.fargate)
+			expect(afterFargateDocker.lambda).toBe(baseline.lambda)
 		})
 	})
 

@@ -4,4 +4,10 @@ import * as cdk from 'aws-cdk-lib';
 import { configureApp } from '../lib/app';
 
 // スタックの構成は lib/app.ts（GitHub OIDC 信頼スタックは `-c githubOidcTrust=true` のときだけ）。
-configureApp(new cdk.App());
+const productionMode =
+	process.env.CDK_GITHUB_PRODUCTION_MODE === 'diff'
+		? 'diff'
+		: process.env.CDK_GITHUB_PRODUCTION_MODE === 'deploy'
+			? 'deploy'
+			: false
+configureApp(new cdk.App(), productionMode)

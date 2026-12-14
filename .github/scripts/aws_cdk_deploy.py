@@ -6,7 +6,7 @@
 
 - context: 資格情報を得る前に、対象・モード・起動元（owner の初回 workflow_dispatch・ref・workflow・SHA）と、
   セキュリティ変更の承認が確認済みの SHA に結び付いていることを検査する。`--require-vars` では Environment の変数
-  （アカウント ID・ロール ARN・リージョン）が正本で固定した DEV のアカウント・リージョン・ロールと一致することも検査する。
+  （アカウント ID・ロール ARN・リージョン）が正本で固定した対象環境のアカウント・リージョン・ロールと一致することも検査する。
 - identity: OIDC で得た資格情報が、正本のアカウントの対象ロールであり、使うリージョンが正本と一致することを確かめる。
 - run: toolkit-lib のランナー（aws-cdk/bin/github-deploy.ts）で AwsCdkStack だけを diff / deploy する。
 
@@ -52,9 +52,10 @@ def selection(env: dict, config: dict) -> tuple[dict, str, bool]:
     approve = env.get('AWS_CDK_APPROVE_SECURITY_CHANGES', '')
     need(approve in ('true', 'false'), 'invalid-approval-flag')
     need(mode == 'deploy' or approve == 'false', 'approval-flag-requires-deploy')
-    # セキュリティ変更の承認は、diff で確認したコミットにだけ有効にする（別のコミットへ流用させない）。
+    need(name != 'production' or approve == 'false', 'production-security-approval-unsupported')
+    # 本番 deploy とセキュリティ変更の承認は、diff で確認したコミットにだけ有効にする（別のコミットへ流用させない）。
     approved_sha = env.get('AWS_CDK_APPROVED_SHA', '')
-    if approve == 'true':
+    if approve == 'true' or (name == 'production' and mode == 'deploy'):
         need(re.fullmatch(r'[0-9a-f]{40}', approved_sha) is not None
              and approved_sha == env.get('GITHUB_SHA'), 'approved-sha-mismatch')
     else:
@@ -84,31 +85,128 @@ def check_context(env: dict, config: dict) -> dict:
     return target
 
 
-def check_vars(env: dict, target: dict) -> None:
-    """Environment の変数は秘密ではないが、正本で固定した DEV のアカウント・リージョン・ロール以外を認証前に拒否する。
+def mode_environment(target: dict, mode: str) -> str:
+    """本番では diff / deploy で別の GitHub Environment（と OIDC sub・ロール）を使う。"""
+    if mode == 'diff' and 'diffGithubEnvironment' in target:
+        return target['diffGithubEnvironment']
+    return target['githubEnvironment']
+
+
+def mode_role_name(target: dict, mode: str) -> str:
+    if mode == 'diff' and 'diffRoleName' in target:
+        return target['diffRoleName']
+    return target['roleName']
+
+
+def mode_stack_role_name(target: dict, mode: str) -> str | None:
+    if mode == 'diff' and 'diffStackRoleName' in target:
+        return target['diffStackRoleName']
+    return target.get('stackRoleName')
+
+
+def check_vars(env: dict, target: dict, mode: str | None = None) -> None:
+    """Environment の変数は秘密ではないが、正本で固定した対象環境のアカウント・リージョン・ロール以外を認証前に拒否する。
 
     別アカウント（PROD など）に同名のロールを作り、その値を DEV の Environment に設定しても先へ進ませない。
     """
+    resolved_mode = env.get('AWS_CDK_MODE', 'deploy') if mode is None else mode
     account = target['account']
+    role_name = mode_role_name(target, resolved_mode)
     need(env.get('AWS_CDK_ACCOUNT_ID') == account, 'account-var')
     need(env.get('AWS_CDK_REGION') == target['region'], 'region-var')
-    need(env.get('AWS_CDK_DEPLOY_ROLE_ARN') == f"arn:aws:iam::{account}:role/{target['roleName']}", 'role-var')
+    need(env.get('AWS_CDK_DEPLOY_ROLE_ARN') == f'arn:aws:iam::{account}:role/{role_name}', 'role-var')
 
 
-def check_identity(identity: dict, env: dict, target: dict) -> None:
+def check_identity(identity: dict, env: dict, target: dict, mode: str | None = None) -> None:
     # configure-aws-credentials が設定したリージョンも正本と一致させる（CDK と AWS CLI が使う既定値）。
+    resolved_mode = env.get('AWS_CDK_MODE', 'deploy') if mode is None else mode
     need(env.get('AWS_REGION') == target['region'] and env.get('AWS_DEFAULT_REGION') == target['region'],
          'identity-region')
     account = target['account']
     need(identity.get('Account') == account, 'identity-account')
     arn = identity.get('Arn', '')
-    prefix = f"arn:aws:sts::{account}:assumed-role/{target['roleName']}/"
+    role_name = mode_role_name(target, resolved_mode)
+    prefix = f'arn:aws:sts::{account}:assumed-role/{role_name}/'
     need(arn.startswith(prefix) and '/' not in arn[len(prefix):] and len(arn) > len(prefix), 'identity-role')
+
+
+def check_stack_execution_role(stacks_response: dict, config: dict, target: dict) -> None:
+    """本番 AwsCdkStack の既存 RoleARN が専用の制限実行ロールに切り替わっていることを確かめる。
+
+    既定の CDK bootstrap 実行ロール（AdministratorAccess）のままでは、変更セットの作成・実行へ進ませない。
+    """
+    execution_role_name = target.get('executionRoleName')
+    if not execution_role_name:
+        return
+    stacks = stacks_response.get('Stacks')
+    need(isinstance(stacks, list) and len(stacks) == 1 and isinstance(stacks[0], dict), 'stack-execution-role')
+    stack = stacks[0]
+    account = target['account']
+    region = target['region']
+    stack_id = stack.get('StackId', '')
+    stack_prefix = f"arn:aws:cloudformation:{region}:{account}:stack/{config['stackName']}/"
+    need(isinstance(stack_id, str) and stack_id.startswith(stack_prefix)
+         and re.fullmatch(r'[a-z0-9-]+', stack_id[len(stack_prefix):]) is not None, 'stack-execution-role')
+    expected_role = f"arn:aws:iam::{account}:role/{execution_role_name}"
+    need(stack.get('RoleARN') == expected_role, 'stack-execution-role')
+
+
+def _run_aws_json(command: list[str], *, stop_code: str, env: dict | None = None) -> subprocess.CompletedProcess[str]:
+    """AWS CLI 呼び出しのタイムアウト・起動失敗を固定コードへ変換し、公開ログへトレースバックを出さない。"""
+    try:
+        return subprocess.run(command, env=env, capture_output=True, text=True, timeout=60, check=False)
+    except (subprocess.TimeoutExpired, OSError):
+        raise Stop(stop_code) from None
+
+
+def verify_production_stack_role(env: dict, config: dict, target: dict, mode: str) -> None:
+    """本番ではモード別の専用 stack ロールを引き受けて AwsCdkStack の現行 RoleARN を確認する。"""
+    stack_role_name = mode_stack_role_name(target, mode)
+    execution_role_name = target.get('executionRoleName')
+    if not stack_role_name and not execution_role_name:
+        return
+    need(bool(stack_role_name and execution_role_name), 'stack-execution-role')
+    account = target['account']
+    region = target['region']
+    stack_role_arn = f"arn:aws:iam::{account}:role/{stack_role_name}"
+    run_id = env.get('GITHUB_RUN_ID', '0')
+    assume = _run_aws_json(
+        ['aws', 'sts', 'assume-role', '--role-arn', stack_role_arn,
+         '--role-session-name', f'aws-cdk-check-{run_id}', '--duration-seconds', '900',
+         '--region', region, '--output', 'json'],
+        stop_code='stack-role-assume')
+    need(assume.returncode == 0, 'stack-role-assume')
+    try:
+        creds = json.loads(assume.stdout).get('Credentials', {})
+    except ValueError:
+        raise Stop('stack-role-assume') from None
+    access_key = creds.get('AccessKeyId')
+    secret_key = creds.get('SecretAccessKey')
+    session_token = creds.get('SessionToken')
+    need(all(isinstance(v, str) and v for v in (access_key, secret_key, session_token)), 'stack-role-assume')
+    stack_env = {
+        'PATH': env.get('PATH', os.defpath),
+        'AWS_ACCESS_KEY_ID': access_key,
+        'AWS_SECRET_ACCESS_KEY': secret_key,
+        'AWS_SESSION_TOKEN': session_token,
+        'AWS_REGION': region,
+        'AWS_DEFAULT_REGION': region,
+    }
+    described = _run_aws_json(
+        ['aws', 'cloudformation', 'describe-stacks', '--stack-name', config['stackName'],
+         '--region', region, '--output', 'json'],
+        stop_code='stack-execution-role', env=stack_env)
+    need(described.returncode == 0, 'stack-execution-role')
+    try:
+        payload = json.loads(described.stdout)
+    except ValueError:
+        raise Stop('stack-execution-role') from None
+    check_stack_execution_role(payload, config, target)
 
 
 # 公開してよい行の完全な集合。aws-cdk/lib/github-deploy-runner.ts の PUBLISHED_LINES と同じ。
 FAILURE_CODES = (
-    'security-approval-required', 'unexpected-prompt', 'prompt-declined', 'synth-failed',
+    'security-approval-required', 'disallowed-production-change', 'unexpected-prompt', 'prompt-declined', 'synth-failed',
     'authentication-failed', 'bootstrap-required', 'change-set-creation-failed', 'asset-build-failed',
     'asset-publish-failed', 'stack-deployment-failed', 'access-denied', 'cloudformation-validation-error',
     'throttled', 'unclassified',
@@ -214,28 +312,31 @@ def main(argv: list[str]) -> int:
         if command == 'context' and len(argv) in (2, 3):
             need(len(argv) == 2 or argv[2] == '--require-vars', 'usage')
             target = check_context(env, config)
+            _, mode, _ = selection(env, config)
             if len(argv) == 3:
-                check_vars(env, target)
-            write_output('github_environment', target['githubEnvironment'])
+                check_vars(env, target, mode)
+            write_output('github_environment', mode_environment(target, mode))
             print('AWS_CDK_CONTEXT: PASS')
             return 0
         if command == 'identity' and len(argv) == 2:
             target = check_context(env, config)
-            check_vars(env, target)
-            result = subprocess.run(['aws', 'sts', 'get-caller-identity', '--output', 'json'],
-                                    capture_output=True, text=True, timeout=60, check=False)
+            _, mode, _ = selection(env, config)
+            check_vars(env, target, mode)
+            result = _run_aws_json(['aws', 'sts', 'get-caller-identity', '--output', 'json'],
+                                   stop_code='identity-call')
             need(result.returncode == 0, 'identity-call')
             try:
                 identity = json.loads(result.stdout)
             except ValueError:
                 raise Stop('identity-response') from None
-            check_identity(identity, env, target)
+            check_identity(identity, env, target, mode)
+            verify_production_stack_role(env, config, target, mode)
             print('AWS_CDK_IDENTITY: PASS')
             return 0
         if command == 'run' and len(argv) == 2:
             target = check_context(env, config)
-            check_vars(env, target)
             _, mode, _ = selection(env, config)
+            check_vars(env, target, mode)
             return run(env['AWS_CDK_TARGET'], target, mode)
         raise Stop('usage')
     except Stop as stop:
