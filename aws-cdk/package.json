@@ -14,7 +14,8 @@
     "cdk:deploy": "cdk deploy",
     "cdk:diff": "cdk diff",
     "cdk:synth": "cdk synth",
-    "batch:prepare-candidate": "ts-node --prefer-ts-exts bin/prepare-batch-image-candidate.ts"
+    "batch:prepare-candidate": "ts-node --prefer-ts-exts bin/prepare-batch-image-candidate.ts",
+    "prod:check-template-match": "ts-node --prefer-ts-exts bin/check-production-template-match.ts"
   },
   "engines": {
     "node": ">=24.22.1 <25"

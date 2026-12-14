@@ -23,6 +23,7 @@ aws sts get-caller-identity --profile プロファイル名
 - `pnpm cdk:deploy` deploy this stack to your default AWS account/region
 - `pnpm cdk:diff` compare deployed stack with current state
 - `pnpm cdk:synth` emits the synthesized CloudFormation template（`AwsCdkStack` だけ。GitHub OIDC 信頼スタックは `-c githubOidcTrust=true`、本番専用実行ロールスタックは `-c githubExecution=production`、手元の管理者資格情報から `AwsCdkStack` の `RoleARN` を本番専用実行ロールへ切り替えるときは `-c productionAdminExecRole=true` を付ける）
+- `pnpm --silent prod:check-template-match <get-template の出力> cdk.out/AwsCdkStack.template.json` 本番 `AwsCdkStack` のデプロイ済みテンプレートと合成済みテンプレートの全体が、日次バッチ SFN の既知の `?` 化を除いて一致するかを確かめる（結果の固定行だけを出力し、不一致なら非ゼロで終了する）
 
 ## Google Cloud WIF / CDK deploy
 
@@ -333,8 +334,10 @@ AWS の IAM と `AwsCdkStack` の `RoleARN` を変更するため、本番アカ
    - **イメージ更新以外の差分が先にある場合（一時的に管理者ロールへ戻した場合の復旧）**: 先に従来の管理者ロール（`-c productionAdminExecRole=true` なし）で通常デプロイして差分を解消する。その直後はテンプレート・パラメータに差分がなくなるため、そのまま下の「差分ゼロ時の `RoleARN` 切り替え手順」へ進んで専用実行ロールへ戻す。
    - **差分ゼロ時の `RoleARN` 切り替え手順（テンプレート・パラメータに差分がない場合）**: **この手順の開始から末尾チェックリストの完了確認まで、本番の GitHub Actions（`diff` / `deploy`）は実行しない（停止しておく）。** CloudFormation はテンプレート・パラメータ・タグが同一のままでは `--role-arn` を変えても `No updates are to be performed` を返し、テンプレート最上位の `Metadata` だけの変更も更新対象として受け付けない。**スタックタグ（`--tags`）は使わず**（タグ変更が配下リソースへ伝播し、`cfn-exec-prod` で権限不足になるため）、次のいずれかで切り替える。
      - **(a) 次のイメージ更新とまとめて戻す**: 次のイメージ更新を `-c productionAdminExecRole=true` 付きで 1 回手元適用する。
-     - **(b) 単一リソース（`BatchLogGroupFA0EEAC1`）の `Metadata` 属性を一時変更して戻す（即時切替）**: `soraride-prod` 管理者プロファイルから、物理リソースや稼働に影響しない `BatchLogGroupFA0EEAC1` の **リソース属性 `Metadata`** を一時変更 → 復元する。**`aws cloudformation get-template` の出力は `dailybatchsfn40EFB89E` の日本語が `?` に化けておりそのまま再提出すると SFN の `DefinitionString` 更新が混入するため使わない。** また `AwsCdkStack.template.json` は約 114 KiB あり CloudFormation `--template-body` の上限（51,200 バイト）を超えるため、bootstrap バケットに実行ごとの一意なキーで配置して `--template-url` で渡す（バージョニング有効バケットに実体が残らないよう `s3api put-object` の `VersionId` を控えて `delete-object --version-id` で削除する）。
-       - 以下のコマンド列は **`set -euo pipefail` 前提の単一シェルセッション** で実行する。`cdk:diff --method=template --fail`（パラメータ引数不要のため `AlarmEmail` を取得・出力しない）、各変更セットの `jq -e` 機械検証、各 `wait`、および復元後の `UPDATE_COMPLETE` + `RoleARN` 確認のどれか 1 つでも失敗すれば即座に非ゼロで停止し、復元完了前には復旧用テンプレート（`${WORK_DIR}/original.json` および S3 の `${KEY_ORIG}`）を削除しない。
+     - **(b) 単一リソース（`BatchLogGroupFA0EEAC1`）の `Metadata` 属性を一時変更して戻す（即時切替）**: `soraride-prod` 管理者プロファイルから、物理リソースや稼働に影響しない `BatchLogGroupFA0EEAC1` の **リソース属性 `Metadata`** を一時変更 → 復元する。**`aws cloudformation get-template` の出力は `dailybatchsfn40EFB89E` の日本語が `?` に化けておりそのまま再提出すると SFN の `DefinitionString` 更新が混入するため、提出には使わない（差分確認の比較入力にだけ使う）。** また `AwsCdkStack.template.json` は約 114 KiB あり CloudFormation `--template-body` の上限（51,200 バイト）を超えるため、bootstrap バケットに実行ごとの一意なキーで配置して `--template-url` で渡す（バージョニング有効バケットに実体が残らないよう、後始末では対象キーの全バージョンと削除マーカーを `--version-id` 付きで削除する）。
+       - **差分ゼロの確認の正本**は `pnpm --silent prod:check-template-match <get-template の出力> cdk.out/AwsCdkStack.template.json`（[`bin/check-production-template-match.ts`](bin/check-production-template-match.ts)）とする。`aws cloudformation get-template --template-stage Original` の `TemplateBody` と合成済みテンプレートの **全体**（`Rules` / `Parameters` / `Outputs` などの最上位セクションを含む）を比べ、`dailybatchsfn40EFB89E` の既知の日本語（Message / Subject）が `?` になっている位置だけを許容する。一致すれば `TEMPLATE_MATCH`（終了コード 0）、不一致なら `TEMPLATE_MISMATCH`（1）、入力が読めなければ `TEMPLATE_INPUT_INVALID`（2）だけを出力し、テンプレートの本文は出力しない。
+         - `cdk diff --method=template --fail` はリソース単位の差分表示の補助として残すが、`Rules` などの最上位セクションの変更では失敗しないため、差分ゼロの判定には使わない。`--strict` は既知の `?` 化を差分と判定するため使わない。後段の `describe-change-set` もリソースの変更しか示さない。
+       - 以下の本体と後始末は、それぞれファイルに保存して `bash <ファイル>` で実行する（`set -euo pipefail` のため、対話シェルに貼り付けると失敗時にそのシェルごと終了する）。差分ゼロの確認、各変更セットの `jq -e` 機械検証、各 `wait`、復元後の `UPDATE_COMPLETE` + `RoleARN` 確認、復元後のテンプレート一致確認のどれか 1 つでも失敗すれば即座に非ゼロで停止し、復元完了前には復旧用テンプレート（`${WORK_DIR}/original.json` および S3 の `${KEY_ORIG}`）を削除しない。本体は最初に `RUN_TAG=...` を表示するので、後始末のために控えておく。
 
        ```bash
        set -euo pipefail
@@ -345,19 +348,51 @@ AWS の IAM と `AwsCdkStack` の `RoleARN` を変更するため、本番アカ
        STACK="AwsCdkStack"
        BUCKET="cdk-hnb659fds-assets-652333062396-ap-northeast-1"
        EXEC_ROLE_ARN="arn:aws:iam::652333062396:role/youtube-study-space-aws-cdk-cfn-exec-prod"
-       RUN_TAG="manual-role-switch-$(date -u +%Y%m%dT%H%M%SZ)"
+       # 秒単位の時刻だけでは同時刻の実行と衝突しうるため、ランダムな接尾辞を付ける。
+       RUN_TAG="manual-role-switch-$(date -u +%Y%m%dT%H%M%SZ)-$(openssl rand -hex 4)"
        KEY_ADD="manual-role-switch/${RUN_TAG}-add-meta.json"
        KEY_ORIG="manual-role-switch/${RUN_TAG}-original.json"
+       WORK_DIR=$(mktemp -d "${TMPDIR:-/tmp}/${RUN_TAG}.XXXXXX")
+       echo "RUN_TAG=${RUN_TAG}"
 
-       # (a) デプロイ済みコミットで差分ゼロを確認し、UTF-8 原文テンプレートを合成する。
-       # --method=template はパラメータ引数を要さず（AlarmEmail を取得・表示しない）、
-       # 既知の SFN 非 ASCII→? 化を除いたテンプレート差分があれば --fail で非ゼロ停止する。
+       # デプロイ済みテンプレート（Original）と合成済みテンプレートの全体を、既知の SFN の ? 化だけを許容して比べる。
+       # 出力は TEMPLATE_MATCH などの固定行だけで、不一致なら非ゼロで止まる。
+       check_template_match() {
+         aws cloudformation get-template \
+           --stack-name "${STACK}" --template-stage Original \
+           --region "${REGION}" --profile "${PROFILE}" --output json \
+           > "${WORK_DIR}/deployed.json"
+         pnpm --silent prod:check-template-match "${WORK_DIR}/deployed.json" cdk.out/AwsCdkStack.template.json
+       }
+
+       # 対象キーの全バージョンと削除マーカーを --version-id 付きで削除し、何も残っていないことを確認する。
+       # PutObject の応答が失われて VersionId がわからない場合も、一覧から削除できる。
+       purge_s3_key() {
+         local key="$1" listing versions ver
+         listing=$(aws s3api list-object-versions --bucket "${BUCKET}" --prefix "${key}" \
+           --region "${REGION}" --profile "${PROFILE}" --output json)
+         versions=$(jq -r --arg key "${key}" \
+           '[(.Versions // [])[], (.DeleteMarkers // [])[]] | map(select(.Key == $key)) | .[].VersionId' \
+           <<< "${listing}")
+         for ver in ${versions}; do
+           aws s3api delete-object --bucket "${BUCKET}" --key "${key}" --version-id "${ver}" \
+             --region "${REGION}" --profile "${PROFILE}" > /dev/null
+         done
+         aws s3api list-object-versions --bucket "${BUCKET}" --prefix "${key}" \
+           --region "${REGION}" --profile "${PROFILE}" --output json \
+         | jq -e --arg key "${key}" \
+             '[(.Versions // [])[], (.DeleteMarkers // [])[]] | map(select(.Key == $key)) | length == 0' > /dev/null
+       }
+
+       # (a) デプロイ済みコミットで UTF-8 原文テンプレートを合成し、差分ゼロを確認する。
+       # cdk diff はリソース差分の表示用の補助（パラメータ引数を要さず AlarmEmail を取得・表示しない）で、
+       # 最上位セクションを含む差分ゼロの判定は check_template_match が行う。
        pnpm cdk:diff "${STACK}" --method=template --fail --profile "${PROFILE}"
        pnpm cdk:synth "${STACK}" --quiet
+       check_template_match
 
        # (b) BatchLogGroupFA0EEAC1 の Metadata に一時キーを加えたテンプレートを作成し、
        #     変更が一時キー 1 か所だけであることを jq -e で確認する。
-       WORK_DIR=$(mktemp -d)
        cp cdk.out/AwsCdkStack.template.json "${WORK_DIR}/original.json"
        jq '.Resources.BatchLogGroupFA0EEAC1.Metadata["role-switch"] = "1"' \
          "${WORK_DIR}/original.json" > "${WORK_DIR}/add-meta.json"
@@ -366,17 +401,15 @@ AWS の IAM と `AwsCdkStack` の `RoleARN` を変更するため、本番アカ
          and .Resources.BatchLogGroupFA0EEAC1.Metadata["role-switch"] == "1"
        ' "${WORK_DIR}/add-meta.json" > /dev/null
 
-       # (c) 実行ごとの一意なキーで S3（bootstrap バケット）へ配置し、VersionId を控える。
-       VER_ADD=$(aws s3api put-object \
+       # (c) 実行ごとの一意なキーで S3（bootstrap バケット）へ配置する。
+       aws s3api put-object \
          --bucket "${BUCKET}" --key "${KEY_ADD}" \
          --body "${WORK_DIR}/add-meta.json" --content-type application/json \
-         --region "${REGION}" --profile "${PROFILE}" \
-         --query VersionId --output text)
-       VER_ORIG=$(aws s3api put-object \
+         --region "${REGION}" --profile "${PROFILE}" > /dev/null
+       aws s3api put-object \
          --bucket "${BUCKET}" --key "${KEY_ORIG}" \
          --body "${WORK_DIR}/original.json" --content-type application/json \
-         --region "${REGION}" --profile "${PROFILE}" \
-         --query VersionId --output text)
+         --region "${REGION}" --profile "${PROFILE}" > /dev/null
 
        # 変更セットの機械検証ヘルパー: Status=CREATE_COMPLETE, ExecutionStatus=AVAILABLE, NextToken=null,
        # かつ変更が BatchLogGroupFA0EEAC1 の Metadata 1 件のみ（Replacement=False または未設定）でなければ非ゼロ停止する。
@@ -454,8 +487,8 @@ AWS の IAM と `AwsCdkStack` の `RoleARN` を変更するため、本番アカ
          --stack-name "${STACK}" \
          --region "${REGION}" --profile "${PROFILE}"
 
-       # 復元後のスタックが UPDATE_COMPLETE かつ RoleARN が専用実行ロールであることを確認できたときだけ
-       # 一時テンプレート（S3 の該当 VersionId とローカル作業ディレクトリ）を削除する。
+       # 復元後のスタックが UPDATE_COMPLETE かつ RoleARN が専用実行ロールで、テンプレートに一時キーが残らず
+       # 合成済みテンプレートと一致することを確認できたときだけ、一時テンプレート（S3 とローカル作業ディレクトリ）を削除する。
        aws cloudformation describe-stacks \
          --stack-name "${STACK}" --region "${REGION}" --profile "${PROFILE}" --output json \
        | jq -e --arg role "${EXEC_ROLE_ARN}" '
@@ -463,42 +496,74 @@ AWS の IAM と `AwsCdkStack` の `RoleARN` を変更するため、本番アカ
            and .Stacks[0].StackStatus == "UPDATE_COMPLETE"
            and .Stacks[0].RoleARN == $role
          ' > /dev/null
+       check_template_match
 
-       delete_s3_object() {
-         local key="$1" ver="$2"
-         if [ -n "${ver}" ] && [ "${ver}" != "None" ]; then
-           aws s3api delete-object --bucket "${BUCKET}" --key "${key}" --version-id "${ver}" \
-             --region "${REGION}" --profile "${PROFILE}" > /dev/null
-         else
-           aws s3api delete-object --bucket "${BUCKET}" --key "${key}" \
-             --region "${REGION}" --profile "${PROFILE}" > /dev/null
-         fi
-       }
-       delete_s3_object "${KEY_ADD}" "${VER_ADD}"
-       delete_s3_object "${KEY_ORIG}" "${VER_ORIG}"
+       purge_s3_key "${KEY_ADD}"
+       purge_s3_key "${KEY_ORIG}"
        rm -rf "${WORK_DIR}" cdk.out
        ```
 
        - **途中で停止した場合の後始末**:
-         - まず `aws cloudformation describe-stacks --stack-name "${STACK}" --region "${REGION}" --profile "${PROFILE}" --query "Stacks[0].[StackStatus,RoleARN]"` と `describe-stack-events` でスタック状態を確認する。1 回目（`CS1_ARN`）実行後に 2 回目（`CS2_ARN`）が失敗・停止した場合は、**復元が完了するまで `${WORK_DIR}/original.json` と S3 の `${KEY_ORIG}` を削除しない**。
-         - 実行しなかった変更セットを削除し、復元不要（または復元完了）を確認してから S3 オブジェクトとローカル作業ディレクトリを片付ける:
+         - まず `aws cloudformation describe-stacks --stack-name AwsCdkStack --region ap-northeast-1 --profile soraride-prod --query "Stacks[0].[StackStatus,RoleARN]"` と `describe-stack-events` でスタック状態を確認する。1 回目（`${RUN_TAG}-add`）実行後に 2 回目（`${RUN_TAG}-revert`）が失敗・停止した場合は、**復元が完了するまで `${WORK_DIR}/original.json` と S3 の `${KEY_ORIG}` を削除しない**。
+         - 復元が完了してから、本体が表示した `RUN_TAG` を設定して次を実行する（本体と同じく、ファイルに保存して `bash <ファイル>` で実行する）。未実行の変更セットを削除し、デプロイ済みテンプレートが合成済みテンプレートと一致する（一時キーが残っていない）ことを確認できたときだけ、S3 の対象キーの全バージョン・削除マーカーとローカル作業ディレクトリを削除する。`put-object` の応答が失われて VersionId がわからない場合も、`list-object-versions` の一覧から削除する。`RUN_TAG` がわからない場合は、`aws s3api list-object-versions --bucket <バケット> --prefix manual-role-switch/ --query "[Versions,DeleteMarkers][].Key"` でキー名から確認する。
 
          ```bash
-         # 未実行の変更セットが残っている場合（該当する ARN のみ実行）
-         [ -n "${CS1_ARN:-}" ] && aws cloudformation delete-change-set --stack-name "${STACK}" --change-set-name "${CS1_ARN}" --region "${REGION}" --profile "${PROFILE}" || true
-         [ -n "${CS2_ARN:-}" ] && aws cloudformation delete-change-set --stack-name "${STACK}" --change-set-name "${CS2_ARN}" --region "${REGION}" --profile "${PROFILE}" || true
-         # 復元が完了し、もう不要になってから S3 バージョンとローカル作業ディレクトリを削除する
-         for pair in "${KEY_ADD:-}|${VER_ADD:-}" "${KEY_ORIG:-}|${VER_ORIG:-}"; do
-           key="${pair%%|*}"; ver="${pair#*|}"
-           [ -z "${key}" ] && continue
-           if [ -n "${ver}" ] && [ "${ver}" != "None" ]; then
-             aws s3api delete-object --bucket "${BUCKET}" --key "${key}" --version-id "${ver}" --region "${REGION}" --profile "${PROFILE}" > /dev/null || true
-           else
-             aws s3api delete-object --bucket "${BUCKET}" --key "${key}" --region "${REGION}" --profile "${PROFILE}" > /dev/null || true
+         set -euo pipefail
+
+         cd aws-cdk
+         PROFILE="soraride-prod"
+         REGION="ap-northeast-1"
+         STACK="AwsCdkStack"
+         BUCKET="cdk-hnb659fds-assets-652333062396-ap-northeast-1"
+         RUN_TAG="<本体が表示した RUN_TAG>"
+         if [[ ! "${RUN_TAG}" =~ ^manual-role-switch-[0-9]{8}T[0-9]{6}Z-[0-9a-f]{8}$ ]]; then
+           echo "RUN_TAG の形式が不正です" >&2
+           exit 1
+         fi
+         KEY_ADD="manual-role-switch/${RUN_TAG}-add-meta.json"
+         KEY_ORIG="manual-role-switch/${RUN_TAG}-original.json"
+
+         # 未実行の変更セットが残っていれば削除する（実行済み・未作成のものはエラーを無視する）。
+         for cs in "${RUN_TAG}-add" "${RUN_TAG}-revert"; do
+           aws cloudformation delete-change-set --stack-name "${STACK}" --change-set-name "${cs}" \
+             --region "${REGION}" --profile "${PROFILE}" > /dev/null 2>&1 || true
+         done
+
+         # 復元が完了していること（スタックが更新中でなく、デプロイ済みテンプレートが合成済みテンプレートと一致すること）を確認する。
+         aws cloudformation describe-stacks \
+           --stack-name "${STACK}" --region "${REGION}" --profile "${PROFILE}" --output json \
+         | jq -e '(.Stacks | length == 1) and (.Stacks[0].StackStatus | test("_COMPLETE$")) and (.Stacks[0].StackStatus | test("IN_PROGRESS") | not)' > /dev/null
+         CHECK_DIR=$(mktemp -d)
+         pnpm cdk:synth "${STACK}" --quiet
+         aws cloudformation get-template \
+           --stack-name "${STACK}" --template-stage Original \
+           --region "${REGION}" --profile "${PROFILE}" --output json \
+           > "${CHECK_DIR}/deployed.json"
+         pnpm --silent prod:check-template-match "${CHECK_DIR}/deployed.json" cdk.out/AwsCdkStack.template.json
+
+         # 対象キーの全バージョンと削除マーカーを --version-id 付きで削除し、何も残っていないことを確認する。
+         for key in "${KEY_ADD}" "${KEY_ORIG}"; do
+           listing=$(aws s3api list-object-versions --bucket "${BUCKET}" --prefix "${key}" \
+             --region "${REGION}" --profile "${PROFILE}" --output json)
+           versions=$(jq -r --arg key "${key}" \
+             '[(.Versions // [])[], (.DeleteMarkers // [])[]] | map(select(.Key == $key)) | .[].VersionId' \
+             <<< "${listing}")
+           for ver in ${versions}; do
+             aws s3api delete-object --bucket "${BUCKET}" --key "${key}" --version-id "${ver}" \
+               --region "${REGION}" --profile "${PROFILE}" > /dev/null
+           done
+           aws s3api list-object-versions --bucket "${BUCKET}" --prefix "${key}" \
+             --region "${REGION}" --profile "${PROFILE}" --output json \
+           | jq -e --arg key "${key}" \
+               '[(.Versions // [])[], (.DeleteMarkers // [])[]] | map(select(.Key == $key)) | length == 0' > /dev/null
+         done
+
+         for dir in "${TMPDIR:-/tmp}/${RUN_TAG}".*; do
+           if [ -d "${dir}" ]; then
+             rm -rf -- "${dir}"
            fi
          done
-         [ -n "${WORK_DIR:-}" ] && rm -rf "${WORK_DIR}"
-         rm -rf cdk.out
+         rm -rf "${CHECK_DIR}" cdk.out
          ```
 
        - **(i) 完了確認**: 下の「Actions 再開前の確認」チェックリスト 4 点をすべて確認してから、本番の GitHub Actions（`diff` / `deploy`）を再開する。
@@ -506,7 +571,7 @@ AWS の IAM と `AwsCdkStack` の `RoleARN` を変更するため、本番アカ
      1. `AwsCdkStack` が正常状態（`UPDATE_COMPLETE` または `CREATE_COMPLETE`）かつ `RoleARN` が専用実行ロールであること:
         `aws cloudformation describe-stacks --stack-name AwsCdkStack --region ap-northeast-1 --profile soraride-prod --query "Stacks[0].[StackStatus,RoleARN]"`
         → `["UPDATE_COMPLETE", "arn:aws:iam::652333062396:role/youtube-study-space-aws-cdk-cfn-exec-prod"]`
-     2. 現行テンプレート（`get-template --template-stage Original`）に一時変更が残っておらず、合成済みテンプレートと整合していること。
+     2. 現行テンプレート（`get-template --template-stage Original`）に一時変更が残っておらず、合成済みテンプレートと整合していること。`pnpm cdk:synth AwsCdkStack --quiet` のあと、`aws cloudformation get-template --stack-name AwsCdkStack --template-stage Original --region ap-northeast-1 --profile soraride-prod --output json > <作業ディレクトリ>/deployed.json` を保存し、`pnpm --silent prod:check-template-match <作業ディレクトリ>/deployed.json cdk.out/AwsCdkStack.template.json` が `TEMPLATE_MATCH` を出力して終了コード 0 になることを確認する（テンプレート本文は画面に出さない）。
      3. 4 つの SFN ロールすべてに Permissions Boundary が付いていること（各ロール名に対して確認）:
         `aws iam get-role --role-name <ロール名> --profile soraride-prod --query "Role.PermissionsBoundary.PermissionsBoundaryArn"`
         → `"arn:aws:iam::652333062396:policy/youtube-study-space-aws-cdk-sfn-boundary-prod"`
