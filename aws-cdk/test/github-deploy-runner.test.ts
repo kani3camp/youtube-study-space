@@ -17,7 +17,9 @@ import {
 	changeSetDiffMethod,
 	classifyDiff,
 	classifyFailure,
+	deployChangeSetName,
 	execute,
+	isPublishableSummary,
 	PUBLISHED_LINES,
 	runFromEnvironment,
 	SilentDecisionIoHost,
@@ -60,8 +62,11 @@ const expectPublishable = (lines: string[]) => {
 	for (const line of lines) {
 		expect(ALLOWED_LINES).toContain(line)
 	}
+	expect(isPublishableSummary(lines)).toBe(true)
 	expect(lines.join('\n')).not.toContain(SECRET)
 }
+
+const CHANGE_SET_NAME = 'gha-123-1'
 
 const request = <T>(
 	code: string,
@@ -84,6 +89,57 @@ const confirmDeploy = (permissionChangeType: unknown) =>
 describe('published lines', () => {
 	test('the runner can publish exactly the allowlisted fixed codes', () => {
 		expect([...PUBLISHED_LINES].sort()).toEqual([...ALLOWED_LINES].sort())
+	})
+
+	// .github/scripts/test_ci_aws_cdk_deploy.py の組み合わせの規則と同じ。
+	test.each([
+		[['NO_CHANGES', 'RESULT ok'], true],
+		[['CHANGES_PRESENT', 'SECURITY_CHANGES', 'RESULT ok'], true],
+		[['CHANGES UNKNOWN', 'SECURITY_CHANGES', 'RESULT ok'], true],
+		[['FAILURE unclassified', 'RESULT failed'], true],
+		[['CHANGES_PRESENT', 'SECURITY_CHANGES', 'FAILURE security-approval-required', 'RESULT failed'], true],
+		// 成功には変更の状態がちょうど 1 つ必要。
+		[['RESULT ok'], false],
+		[['NO_CHANGES', 'CHANGES_PRESENT', 'RESULT ok'], false],
+		[['NO_CHANGES', 'CHANGES_PRESENT', 'FAILURE unclassified', 'RESULT failed'], false],
+		// FAILURE は 1 つまでで、RESULT failed と対になる。
+		[['FAILURE throttled', 'FAILURE unclassified', 'RESULT failed'], false],
+		[['NO_CHANGES', 'FAILURE throttled', 'RESULT ok'], false],
+		[['NO_CHANGES', 'RESULT failed'], false],
+		[['RESULT failed'], false],
+		// SECURITY_CHANGES は変更あり・不明と一緒のときだけ。
+		[['NO_CHANGES', 'SECURITY_CHANGES', 'RESULT ok'], false],
+		[['SECURITY_CHANGES', 'FAILURE security-approval-required', 'RESULT failed'], false],
+		// 重複・RESULT の位置・許可しない行。
+		[['NO_CHANGES', 'NO_CHANGES', 'RESULT ok'], false],
+		[['RESULT ok', 'NO_CHANGES'], false],
+		[['NO_CHANGES', 'RESULT ok', 'RESULT ok'], false],
+		[['NO_CHANGES', `FAILURE ${SECRET}`, 'RESULT failed'], false],
+		[[], false],
+	])('%j -> %s', (lines, expected) => {
+		expect(isPublishableSummary(lines)).toBe(expected)
+	})
+})
+
+describe('deploy change set name', () => {
+	test('is unique per run attempt and satisfies the CloudFormation name rule', () => {
+		const name = deployChangeSetName({ GITHUB_RUN_ID: '9876543210', GITHUB_RUN_ATTEMPT: '2' })
+		expect(name).toBe('gha-9876543210-2')
+		expect(name).toMatch(/^[a-zA-Z][-a-zA-Z0-9]{0,127}$/)
+		expect(name).not.toBe('cdk-deploy-change-set')
+	})
+
+	test.each([
+		[{}],
+		[{ GITHUB_RUN_ID: '123' }],
+		[{ GITHUB_RUN_ATTEMPT: '1' }],
+		[{ GITHUB_RUN_ID: '0', GITHUB_RUN_ATTEMPT: '1' }],
+		[{ GITHUB_RUN_ID: '123', GITHUB_RUN_ATTEMPT: '0' }],
+		[{ GITHUB_RUN_ID: '12_3', GITHUB_RUN_ATTEMPT: '1' }],
+		[{ GITHUB_RUN_ID: '123', GITHUB_RUN_ATTEMPT: '1\n' }],
+		[{ GITHUB_RUN_ID: '1'.repeat(21), GITHUB_RUN_ATTEMPT: '1' }],
+	])('rejects %j', (env) => {
+		expect(() => deployChangeSetName(env)).toThrow(ToolkitError)
 	})
 })
 
@@ -174,6 +230,8 @@ describe('diff decisions', () => {
 		// 以下は整合しないので確定しない。
 		[report(1, 'none'), diffs(true), ['CHANGES UNKNOWN']],
 		[report(0, 'broadening'), diffs(false), ['CHANGES UNKNOWN', 'SECURITY_CHANGES']],
+		[report(0, 'non-broadening'), diffs(false), ['CHANGES UNKNOWN']],
+		[report(0, 'non-broadening'), diffs(true), ['CHANGES UNKNOWN']],
 		[report(2, 'none'), diffs(false), ['CHANGES UNKNOWN']],
 		[report(-1, 'none'), diffs(false), ['CHANGES UNKNOWN']],
 		[report(1, 'unknown'), diffs(false), ['CHANGES UNKNOWN', 'SECURITY_CHANGES']],
@@ -183,55 +241,81 @@ describe('diff decisions', () => {
 		[report(0, 'none'), { ...diffs(true), Other: { isEmpty: true } }, ['CHANGES UNKNOWN']],
 		[report(0, 'none'), { Other: { isEmpty: true } }, ['CHANGES UNKNOWN']],
 	])('%j %j', (reports, templateDiffs, expected) => {
-		expect(classifyDiff(reports, templateDiffs, 'AwsCdkStack')).toEqual(expected)
+		const lines = classifyDiff(reports, templateDiffs, 'AwsCdkStack')
+		expect(lines).toEqual(expected)
+		expectPublishable([...lines, 'RESULT ok'])
 	})
 })
 
 describe('failure classification reads only error types and names', () => {
 	const awsError = (name: string) => Object.assign(new Error(SECRET), { name })
 	test.each([
+		// 外側の例外から順にたどり、最初に分類できたもの 1 つだけを公開する。
 		[
 			ToolkitError.withCause('ChangeSetCreationFailed', SECRET, awsError('AccessDenied')),
-			['change-set-creation-failed', 'access-denied'],
+			'change-set-creation-failed',
 		],
-		[new ToolkitError('AssetPublishFailed', SECRET), ['asset-publish-failed']],
-		[new ToolkitError('AssetBuildFailed', SECRET), ['asset-build-failed']],
+		[ToolkitError.withCause('X', SECRET, awsError('AccessDenied')), 'access-denied'],
+		[new ToolkitError('AssetPublishFailed', SECRET), 'asset-publish-failed'],
+		[new ToolkitError('AssetBuildFailed', SECRET), 'asset-build-failed'],
 		[
 			ToolkitError.withCause('X', SECRET, awsError('ValidationError')),
-			['cloudformation-validation-error'],
+			'cloudformation-validation-error',
 		],
-		[ToolkitError.withCause('X', SECRET, awsError('ThrottlingException')), ['throttled']],
-		[new AbortError('RollbackAborted', SECRET), ['prompt-declined']],
-		[awsError('ExpiredToken'), ['authentication-failed']],
-		[new Error(SECRET), ['unclassified']],
-		[SECRET, ['unclassified']],
-		[undefined, ['unclassified']],
+		[ToolkitError.withCause('X', SECRET, awsError('ThrottlingException')), 'throttled'],
+		[new AbortError('RollbackAborted', SECRET), 'prompt-declined'],
+		[awsError('ExpiredToken'), 'authentication-failed'],
+		[new ToolkitError('InvalidRunIdentity', SECRET), 'unclassified'],
+		[new Error(SECRET), 'unclassified'],
+		[SECRET, 'unclassified'],
+		[undefined, 'unclassified'],
 	])('%#', (error, expected) => {
-		const codes = classifyFailure(error, new SilentDecisionIoHost(false))
-		expect(codes).toEqual(expected)
-		expectPublishable(codes.map((code) => `FAILURE ${code}`))
+		const code = classifyFailure(error, new SilentDecisionIoHost(false))
+		expect(code).toBe(expected)
+		expectPublishable([`FAILURE ${code}`, 'RESULT failed'])
 	})
 
 	test('a declined security confirmation is reported as such', async () => {
 		const host = new SilentDecisionIoHost(false)
 		await host.requestResponse(confirmDeploy(PermissionChangeType.BROADENING))
-		expect(classifyFailure(new AbortError('DeployAborted', SECRET), host)).toEqual([
+		expect(classifyFailure(new AbortError('DeployAborted', SECRET), host)).toBe(
 			'security-approval-required',
-		])
+		)
+	})
+
+	test('an unexpected prompt outranks the error it caused', async () => {
+		const host = new SilentDecisionIoHost(false)
+		await host.requestResponse(request('CDK_TOOLKIT_I5050', {}, true))
+		expect(
+			classifyFailure(ToolkitError.withCause('X', SECRET, awsError('ThrottlingException')), host),
+		).toBe('unexpected-prompt')
 	})
 })
 
 describe('execute with a toolkit double', () => {
 	const cx = {} as never
 
-	test('deploy runs as a change set with existing parameters kept', async () => {
+	test('deploy runs the change set of this run attempt with existing parameters kept', async () => {
 		const deploy = jest.fn().mockResolvedValue({ stacks: [] })
 		const toolkit = { diff: jest.fn(), deploy } as unknown as ToolkitLike
-		const lines = await execute(toolkit, new SilentDecisionIoHost(false), cx, config, target, 'deploy')
-		expect(lines).toEqual(['RESULT ok'])
+		const lines = await execute(
+			toolkit,
+			new SilentDecisionIoHost(false),
+			cx,
+			config,
+			target,
+			'deploy',
+			deployChangeSetName({ GITHUB_RUN_ID: '9876543210', GITHUB_RUN_ATTEMPT: '3' }),
+		)
+		// 確認が求められずに終わった（変更セットに変更がなかった）。
+		expect(lines).toEqual(['NO_CHANGES', 'RESULT ok'])
 		const options = deploy.mock.calls[0][1]
 		expect(options.stacks).toEqual(stackSelector('AwsCdkStack'))
-		expect(options.deploymentMethod).toEqual({ method: 'change-set' })
+		// 既定名（cdk-deploy-change-set）ではなく、実行ごとの名前を使う。
+		expect(options.deploymentMethod).toEqual({
+			method: 'change-set',
+			changeSetName: 'gha-9876543210-3',
+		})
 		expect(options.parameters.keepExistingParameters).toBe(true)
 		expect(Object.fromEntries(options.parameters.parameters)).toEqual(target.parameters)
 	})
@@ -251,15 +335,26 @@ describe('execute with a toolkit double', () => {
 		}) as unknown as ToolkitLike
 	let host: SilentDecisionIoHost
 	test.each([
-		['broadening', false, ['SECURITY_CHANGES', 'FAILURE security-approval-required', 'RESULT failed']],
-		['broadening', true, ['SECURITY_CHANGES', 'RESULT ok']],
-		['non-broadening', false, ['RESULT ok']],
-		['none', false, ['RESULT ok']],
+		// 確認が求められた（変更セットに変更があった）ので、どれも CHANGES_PRESENT になる。
+		[
+			'broadening',
+			false,
+			['CHANGES_PRESENT', 'SECURITY_CHANGES', 'FAILURE security-approval-required', 'RESULT failed'],
+		],
+		['broadening', true, ['CHANGES_PRESENT', 'SECURITY_CHANGES', 'RESULT ok']],
+		[
+			'something-new',
+			false,
+			['CHANGES_PRESENT', 'SECURITY_CHANGES', 'FAILURE security-approval-required', 'RESULT failed'],
+		],
+		['something-new', true, ['CHANGES_PRESENT', 'SECURITY_CHANGES', 'RESULT ok']],
+		['non-broadening', false, ['CHANGES_PRESENT', 'RESULT ok']],
+		['none', false, ['CHANGES_PRESENT', 'RESULT ok']],
 	])('deploy %s approved=%s', async (type, approved, expected) => {
 		host = new SilentDecisionIoHost(approved as boolean)
 		const write = jest.spyOn(process.stdout, 'write').mockImplementation(() => true)
 		try {
-			const lines = await execute(deployAsking(type as string), host, cx, config, target, 'deploy')
+			const lines = await execute(deployAsking(type as string), host, cx, config, target, 'deploy', CHANGE_SET_NAME)
 			expect(lines).toEqual(expected)
 			expectPublishable(lines)
 		} finally {
@@ -267,12 +362,22 @@ describe('execute with a toolkit double', () => {
 		}
 	})
 
+	test('a deploy that fails before the confirmation reports no change state', async () => {
+		const deploy = jest.fn(async () => {
+			throw ToolkitError.withCause('X', SECRET, Object.assign(new Error(SECRET), { name: 'ExpiredToken' }))
+		})
+		const toolkit = { diff: jest.fn(), deploy } as unknown as ToolkitLike
+		const lines = await execute(toolkit, new SilentDecisionIoHost(false), cx, config, target, 'deploy', CHANGE_SET_NAME)
+		expect(lines).toEqual(['FAILURE authentication-failed', 'RESULT failed'])
+		expectPublishable(lines)
+	})
+
 	test('diff passes the change-set method and the single-stack selector', async () => {
 		const diff = jest.fn(async () => {
 			throw ToolkitError.withCause('ChangeSetCreationFailed', SECRET, new Error(SECRET))
 		})
 		const toolkit = { diff, deploy: jest.fn() } as unknown as ToolkitLike
-		const lines = await execute(toolkit, new SilentDecisionIoHost(false), cx, config, target, 'diff')
+		const lines = await execute(toolkit, new SilentDecisionIoHost(false), cx, config, target, 'diff', CHANGE_SET_NAME)
 		expect(lines).toEqual(['FAILURE change-set-creation-failed', 'RESULT failed'])
 		expect(diff).toHaveBeenCalledWith(cx, {
 			stacks: stackSelector('AwsCdkStack'),
@@ -310,7 +415,7 @@ describe('the real toolkit distinguishes the four diff states without reading te
 			fs.writeFileSync(file, JSON.stringify(old))
 		}
 		const cx = await toolkit.fromAssemblyBuilder(app, { outdir: path.join(workdir, `out-${counter}`) })
-		const lines = await execute(toolkit, host, cx, config, target, 'diff', DiffMethod.LocalFile(file))
+		const lines = await execute(toolkit, host, cx, config, target, 'diff', CHANGE_SET_NAME, DiffMethod.LocalFile(file))
 		expectPublishable(lines)
 		return lines
 	}
@@ -373,6 +478,21 @@ describe('runner entry', () => {
 			const code = await runFromEnvironment(
 				{ config, targetName: 'production', mode: 'diff', resultFile, outdir: path.join(dir, 'out'), appDirectory: dir },
 				{},
+			)
+			expect(code).toBe(1)
+			expect(fs.readFileSync(resultFile, 'utf8')).toBe('FAILURE unclassified\nRESULT failed\n')
+		} finally {
+			fs.rmSync(dir, { recursive: true, force: true })
+		}
+	})
+
+	test('a run without a valid run identity writes only a fixed failure', async () => {
+		const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'github-deploy-entry-'))
+		try {
+			const resultFile = path.join(dir, 'result')
+			const code = await runFromEnvironment(
+				{ config, targetName: 'development', mode: 'deploy', resultFile, outdir: path.join(dir, 'out'), appDirectory: dir },
+				{ GITHUB_RUN_ID: '123' },
 			)
 			expect(code).toBe(1)
 			expect(fs.readFileSync(resultFile, 'utf8')).toBe('FAILURE unclassified\nRESULT failed\n')

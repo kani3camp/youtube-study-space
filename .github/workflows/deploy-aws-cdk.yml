@@ -135,8 +135,11 @@ jobs:
   validate:
     name: Credentialless CDK Validation
     needs: select
-    # Re-run the CDK tests and synth for this exact commit before any credential.
+    # Re-run the CDK tests and synth for this exact commit before any credential. The synthesized
+    # template and synth errors are discarded (public logs); only a fixed failure code is printed.
     uses: ./.github/workflows/ci-infra.yml
+    with:
+      quiet_synth: true
 
   cdk:
     name: AWS CDK ${{ inputs.mode }}

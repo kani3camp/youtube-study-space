@@ -65,6 +65,8 @@ export type DiffReport = {
 export class SilentDecisionIoHost implements IIoHost {
 	public readonly diffReports: DiffReport[] = []
 	public securityChangesSeen = false
+	// deploy の確認は、変更セットに変更があるときだけ求められる（変更なしなら toolkit-lib が確認を省く）。
+	public deployConfirmationRequested = false
 	public securityApprovalRequired = false
 	public unexpectedPrompt = false
 
@@ -92,6 +94,7 @@ export class SilentDecisionIoHost implements IIoHost {
 
 	public async requestResponse<T>(msg: IoRequest<unknown, T>): Promise<T> {
 		if (msg.code === 'CDK_TOOLKIT_I5060') {
+			this.deployConfirmationRequested = true
 			const type = (msg.data as { permissionChangeType?: unknown })
 				?.permissionChangeType
 			if (type === PermissionChangeType.BROADENING) {
@@ -108,7 +111,8 @@ export class SilentDecisionIoHost implements IIoHost {
 			) {
 				return true as T
 			}
-			// 権限変更の種類が分からないときは承認しない。
+			// 権限変更の種類が分からないときは、権限を広げる変更として扱う。
+			this.securityChangesSeen = true
 			this.securityApprovalRequired = !this.approveSecurityChanges
 			return this.approveSecurityChanges as T
 		}
@@ -148,7 +152,11 @@ export const classifyDiff = (
 		knownPermission &&
 		(report.numStacksWithChanges === 0 || report.numStacksWithChanges === 1) &&
 		!(diff.isEmpty && report.numStacksWithChanges !== 0) &&
-		!(broadening && report.numStacksWithChanges === 0)
+		// 権限の変更があるのに変更なしとは扱わない（広げる変更も広げない変更も）。
+		!(
+			report.numStacksWithChanges === 0 &&
+			report.permissionChanges !== PermissionChangeType.NONE
+		)
 	if (!consistent) {
 		lines.push('CHANGES UNKNOWN')
 	} else {
@@ -191,8 +199,14 @@ const FAILURE_BY_ERROR_NAME: Readonly<Record<string, FailureCode>> = {
 }
 
 // 例外の種類（toolkit-lib のエラー型と名前、cause をたどった先の AWS SDK 例外の名前）だけを固定コードに対応付ける。
-// message と stack は読まない。
+// message と stack は読まない。公開するのは、ランナー自身の判定（承認の拒否・想定外の確認）を優先し、
+// 次に外側の例外から順にたどって最初に分類できたもの 1 つだけ。
 export const classifyFailure = (
+	error: unknown,
+	host: SilentDecisionIoHost,
+): FailureCode => failureCandidates(error, host)[0]
+
+const failureCandidates = (
 	error: unknown,
 	host: SilentDecisionIoHost,
 ): FailureCode[] => {
@@ -253,6 +267,20 @@ export const changeSetDiffMethod = (target: GitHubDeployTarget): DiffMethod =>
 
 export type ToolkitLike = Pick<Toolkit, 'diff' | 'deploy'>
 
+// deploy の変更セット名。toolkit-lib は確認（CDK_TOOLKIT_I5060）の判定に使った変更セットを、実行時に名前で
+// 引き直す。既定名（cdk-deploy-change-set）は手元の `cdk deploy` と共有され、判定のあとに置き換えられうるため、
+// 実行ごとに一意な名前にする。toolkit-lib 1.46.2 は判定した変更セットの ID / ARN を公開しないため、ID では
+// 結び付けられない（残るリスクは README の「残るリスク」）。
+export const deployChangeSetName = (env: NodeJS.ProcessEnv): string => {
+	const runId = env.GITHUB_RUN_ID ?? ''
+	const attempt = env.GITHUB_RUN_ATTEMPT ?? ''
+	if (!/^[1-9][0-9]{0,19}$/.test(runId) || !/^[1-9][0-9]{0,4}$/.test(attempt)) {
+		throw new ToolkitError('InvalidRunIdentity', 'invalid run identity')
+	}
+	// CloudFormation の変更セット名: 英字で始まり、英数字とハイフンだけ、128 文字以内。
+	return `gha-${runId}-${attempt}`
+}
+
 export const execute = async (
 	toolkit: ToolkitLike,
 	host: SilentDecisionIoHost,
@@ -260,9 +288,19 @@ export const execute = async (
 	config: GitHubDeployTargets,
 	target: GitHubDeployTarget,
 	mode: Mode,
+	changeSetName: string,
 	diffMethod: DiffMethod = changeSetDiffMethod(target),
 ): Promise<string[]> => {
 	const stacks = stackSelector(config.stackName)
+	// deploy で確認が求められたら、変更セットに変更があった（変更がなければ toolkit-lib は確認を省く）。
+	const deployChanges = (succeeded: boolean): string[] => [
+		...(host.deployConfirmationRequested
+			? ['CHANGES_PRESENT']
+			: succeeded
+				? ['NO_CHANGES']
+				: []),
+		...(host.securityChangesSeen ? ['SECURITY_CHANGES'] : []),
+	]
 	try {
 		if (mode === 'diff') {
 			const diffs = await toolkit.diff(cx, { stacks, method: diffMethod })
@@ -273,18 +311,15 @@ export const execute = async (
 		}
 		await toolkit.deploy(cx, {
 			stacks,
-			deploymentMethod: { method: 'change-set' },
+			deploymentMethod: { method: 'change-set', changeSetName },
 			// 渡さないパラメータ（AlarmEmail）は CloudFormation の前回値を使う。
 			parameters: StackParameters.withExisting(target.parameters),
 		})
-		return [
-			...(host.securityChangesSeen ? ['SECURITY_CHANGES'] : []),
-			'RESULT ok',
-		]
+		return [...deployChanges(true), 'RESULT ok']
 	} catch (error) {
 		return [
-			...(host.securityChangesSeen ? ['SECURITY_CHANGES'] : []),
-			...classifyFailure(error, host).map((code) => `FAILURE ${code}`),
+			...(mode === 'deploy' ? deployChanges(false) : []),
+			`FAILURE ${classifyFailure(error, host)}`,
 			'RESULT failed',
 		]
 	}
@@ -302,11 +337,34 @@ export const securityApproval = (env: NodeJS.ProcessEnv): boolean => {
 	)
 }
 
+const CHANGE_STATES = ['NO_CHANGES', 'CHANGES_PRESENT', 'CHANGES UNKNOWN']
+
+// 公開する行の組み合わせの規則（.github/scripts/aws_cdk_deploy.py の publishable と同じ）。
+// - すべて許可した行で、重複しない。最後の行だけが RESULT。
+// - FAILURE は最大 1 つ。FAILURE があれば RESULT failed、なければ RESULT ok。
+// - 変更の状態（NO_CHANGES / CHANGES_PRESENT / CHANGES UNKNOWN）は、成功したときはちょうど 1 つ、失敗したときは 1 つまで。
+// - SECURITY_CHANGES は CHANGES_PRESENT か CHANGES UNKNOWN と一緒のときだけ。
+export const isPublishableSummary = (lines: readonly string[]): boolean => {
+	const last = lines[lines.length - 1]
+	const failures = lines.filter((line) => line.startsWith('FAILURE '))
+	const states = lines.filter((line) => CHANGE_STATES.includes(line))
+	return (
+		lines.length > 0 &&
+		lines.every((line) => PUBLISHED_LINES.includes(line)) &&
+		new Set(lines).size === lines.length &&
+		lines.slice(0, -1).every((line) => !line.startsWith('RESULT ')) &&
+		failures.length <= 1 &&
+		last === (failures.length === 0 ? 'RESULT ok' : 'RESULT failed') &&
+		(failures.length === 0 ? states.length === 1 : states.length <= 1) &&
+		(!lines.includes('SECURITY_CHANGES') ||
+			lines.includes('CHANGES_PRESENT') ||
+			lines.includes('CHANGES UNKNOWN'))
+	)
+}
+
 export const assertPublishable = (lines: readonly string[]): void => {
-	for (const line of lines) {
-		if (!PUBLISHED_LINES.includes(line)) {
-			throw new Error('summary-not-allowlisted')
-		}
+	if (!isPublishableSummary(lines)) {
+		throw new Error('summary-not-allowlisted')
 	}
 }
 
@@ -330,6 +388,8 @@ export const runFromEnvironment = async (
 	} else {
 		const host = new SilentDecisionIoHost(securityApproval(env))
 		try {
+			// 合成や認証より前に、実行ごとの変更セット名を確定する。
+			const changeSetName = deployChangeSetName(env)
 			const toolkit = new Toolkit({
 				ioHost: host,
 				emojis: false,
@@ -349,12 +409,17 @@ export const runFromEnvironment = async (
 				outdir: args.outdir,
 				lookups: false,
 			})
-			lines = await execute(toolkit, host, cx, args.config, target, args.mode)
+			lines = await execute(
+				toolkit,
+				host,
+				cx,
+				args.config,
+				target,
+				args.mode,
+				changeSetName,
+			)
 		} catch (error) {
-			lines = [
-				...classifyFailure(error, host).map((code) => `FAILURE ${code}`),
-				'RESULT failed',
-			]
+			lines = [`FAILURE ${classifyFailure(error, host)}`, 'RESULT failed']
 		}
 	}
 	assertPublishable(lines)

@@ -101,19 +101,24 @@ CDK の出力には、デプロイ済みテンプレートとの差分本文（�
 
 - [`lib/github-deploy-runner.ts`](lib/github-deploy-runner.ts) の IoHost は何も出力しない。差分の判定には `CDK_TOOLKIT_I4002`（スタックごとの差分）の `numStacksWithChanges` と `permissionChanges` だけを使う。失敗は例外の型と名前（`ToolkitError` の名前、`cause` の先の AWS SDK 例外の名前）だけで分類し、`message` と `stack` は読まない。
 - `docker build` のように IoHost を通らない出力もあるため、[`aws_cdk_deploy.py`](../.github/scripts/aws_cdk_deploy.py) はランナーの stdout / stderr を捨てて起動する。ランナーは固定コードだけを一時ディレクトリの結果ファイルに書き、`aws_cdk_deploy.py` が許可リストと照合してから出力する。結果ファイルと `cdk.out` は一時ディレクトリごと消す。
-- 公開する行の集合は、TypeScript と Python の両方のテストで完全に列挙して固定している。
+- 公開する行の集合と組み合わせの規則は、TypeScript と Python の両方のテストで完全に列挙して固定している。規則に合わない結果は、中身を出さずに `FAILURE unclassified` / `RESULT failed` にする。
+  - 最後の行だけが `RESULT` で、終了コードと一致する。`FAILURE` は 1 つまでで、`FAILURE` があれば `RESULT failed`、なければ `RESULT ok`。
+  - 変更の状態（`NO_CHANGES` / `CHANGES_PRESENT` / `CHANGES UNKNOWN`）は、成功したときはちょうど 1 つ、失敗したときは 1 つまで。
+  - `SECURITY_CHANGES` は `CHANGES_PRESENT` か `CHANGES UNKNOWN` と一緒のときだけ。
+- ランナーには GitHub Actions のファイルコマンド（`GITHUB_STEP_SUMMARY`・`GITHUB_OUTPUT`・`GITHUB_ENV`・`GITHUB_PATH`・`GITHUB_STATE`）を渡さない。CDK やアプリのコードが、捨てた stdout / stderr を経ずに Job Summary などへ書けないようにするため。
+- 資格情報の取得前に同じ Run で行う `cdk synth`（`ci-infra.yml` を `quiet_synth: true` で呼ぶ）も、合成したテンプレートと synth のエラー本文を捨て、失敗したときは `FAILURE synth-failed` だけを出す。通常の PR の CI は従来どおり出力する。この synth には Environment の変数も secrets も入らない（`validate` ジョブは Environment を使わず、`ci-infra.yml` は `vars` / `secrets` を参照しない）。
 - `@aws-cdk/toolkit-lib` は、使っている CDK CLI と同じリリースの版に固定する（CLI 2.1149.0 は toolkit-lib 1.46.2 と同時に公開され、これに依存する）。CLI を上げるときは toolkit-lib も合わせて上げる。
 
 | 行 | 内容 |
 | --- | --- |
-| `NO_CHANGES` | `mode=diff` で変更なし（`numStacksWithChanges` が 0。`cdk diff --fail` が 0 を返す条件と同じ） |
-| `CHANGES_PRESENT` | `mode=diff` で変更あり（`numStacksWithChanges` が 1） |
-| `CHANGES UNKNOWN` | `mode=diff` で変更の有無を確定できない（差分の通知が 1 件でない、戻り値の差分が空なのに変更ありと通知された、権限が広がるのに変更なしと通知された、など） |
-| `SECURITY_CHANGES` | IAM・セキュリティグループの権限を広げる変更を含む（`permissionChanges` が `broadening`。deploy では確認プロンプトで検出） |
-| `FAILURE <code>` | 失敗の分類（`security-approval-required`・`unexpected-prompt`・`prompt-declined`・`synth-failed`・`authentication-failed`・`bootstrap-required`・`change-set-creation-failed`・`asset-build-failed`・`asset-publish-failed`・`stack-deployment-failed`・`access-denied`・`cloudformation-validation-error`・`throttled`・`unclassified`） |
+| `NO_CHANGES` | 変更なし。`mode=diff` は `numStacksWithChanges` が 0（`cdk diff --fail` が 0 を返す条件と同じ）。`mode=deploy` は確認プロンプトなしで成功した（toolkit-lib は変更セットに変更がないときだけ確認を省く） |
+| `CHANGES_PRESENT` | 変更あり。`mode=diff` は `numStacksWithChanges` が 1。`mode=deploy` は確認プロンプト（`CDK_TOOLKIT_I5060`）が出た |
+| `CHANGES UNKNOWN` | `mode=diff` で変更の有無を確定できない（差分の通知が 1 件でない、戻り値の差分が空なのに変更ありと通知された、権限の変更があるのに変更なしと通知された、など） |
+| `SECURITY_CHANGES` | IAM・セキュリティグループの権限を広げる変更を含む（`permissionChanges` が `broadening`、または種類が分からない。deploy では確認プロンプトで検出） |
+| `FAILURE <code>` | 失敗の分類。1 つだけ出す（ランナー自身の判定を優先し、次に外側の例外から順にたどって最初に分類できたもの）（`security-approval-required`・`unexpected-prompt`・`prompt-declined`・`synth-failed`・`authentication-failed`・`bootstrap-required`・`change-set-creation-failed`・`asset-build-failed`・`asset-publish-failed`・`stack-deployment-failed`・`access-denied`・`cloudformation-validation-error`・`throttled`・`unclassified`） |
 | `RESULT ok` / `RESULT failed` | 終了状態 |
 
-変更の有無は、`toolkit.diff()` の戻り値（`TemplateDiff`）ではなく `CDK_TOOLKIT_I4002` の通知を正とする。戻り値には、表示から除かれる CDK のメタデータや、CloudFormation で化ける非 ASCII 文字の変更が残ることがあるため。整合として「戻り値が空なら変更なし」の向きだけを確かめ、崩れていれば `CHANGES UNKNOWN` にする。`mode=deploy` は変更の有無を出さない。
+変更の有無は、`toolkit.diff()` の戻り値（`TemplateDiff`）ではなく `CDK_TOOLKIT_I4002` の通知を正とする。戻り値には、表示から除かれる CDK のメタデータや、CloudFormation で化ける非 ASCII 文字の変更が残ることがあるため。整合として「戻り値が空なら変更なし」の向きだけを確かめ、崩れていれば `CHANGES UNKNOWN` にする。`mode=deploy` が確認プロンプトより前に失敗したときは、変更の状態を出さない。
 
 リソースの件数、どのリソースがどう変わるか、IAM の変更内容、失敗理由は、DEV アカウントの管理者が AWS 側で確認する。
 
@@ -137,6 +142,8 @@ CDK の `deploy` ロールは CloudFormation に `cfn-exec-role` を渡す。既
 - 専用の qualifier で bootstrap し、`--cloudformation-execution-policies` で `cfn-exec-role` の権限を `AwsCdkStack` に必要なものへ絞る。
 - 専用の bootstrap テンプレートで、`deploy` ロールの CloudFormation 操作を `AwsCdkStack` に限定する。
 - GitHub 側で独立したレビューを必須にする（現在の `dev` のルールセットは必須承認数が 0）。
+
+`mode=deploy` が確認プロンプトで判定した変更セットと、実行する変更セットは、ID ではなく名前で結び付いている。toolkit-lib（1.46.2）は変更セットを作って判定したあと、実行時に同じ名前で変更セットを引き直して実行し、判定した変更セットの ID / ARN を公開しない。そのため変更セット名を Run ごとに一意な `gha-<run id>-<run attempt>` にし、手元の `cdk deploy` の既定名（`cdk-deploy-change-set`）や別の Run と共有しないようにしている。それでも、判定から実行までの間に同じスタックへ同じ名前の変更セットを作り直せる主体（DEV アカウントで `deploy` ロールか同等の CloudFormation 権限を持つもの）は、判定と異なる変更セットを実行させられる。ID で結び付けるには、変更セットを実行せずに作り（`execute: false`）、その ID を指定して実行する二段の方式が必要になる。
 
 ### 前提（CDK bootstrap）
 

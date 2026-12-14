@@ -17,6 +17,7 @@ import re
 import shlex
 import subprocess
 import sys
+import tempfile
 import unittest
 
 from test_ci_workflows import ROOT, load
@@ -42,6 +43,7 @@ def good_env(**changes):
         'GITHUB_EVENT_NAME': 'workflow_dispatch', 'GITHUB_REPOSITORY': 'kani3camp/youtube-study-space',
         'GITHUB_REPOSITORY_ID': '340900071', 'GITHUB_REPOSITORY_OWNER_ID': '54093651',
         'GITHUB_ACTOR_ID': '54093651', 'GITHUB_TRIGGERING_ACTOR': 'kani3camp', 'GITHUB_RUN_ATTEMPT': '1',
+        'GITHUB_RUN_ID': '9876543210',
         'GITHUB_REF': 'refs/heads/dev', 'GITHUB_SHA': 'a' * 40,
         'GITHUB_WORKFLOW_REF': 'kani3camp/youtube-study-space/.github/workflows/' + CALLER + '@refs/heads/dev',
         'AWS_CDK_ACCOUNT_ID': DEV_ACCOUNT, 'AWS_CDK_REGION': 'ap-northeast-1',
@@ -97,6 +99,37 @@ class AwsCdkDeployWorkflowTest(unittest.TestCase):
             self.assertIn('needs.' + need + ".result == 'success'", cdk['if'])
         self.assertEqual(cdk['with']['expected_sha'], '${{ github.sha }}')
         self.assertEqual(self.caller['jobs']['validate']['uses'], './.github/workflows/ci-infra.yml')
+
+    def test_pre_auth_synth_in_the_deploy_path_publishes_only_a_fixed_failure(self):
+        # deploy の認証前検証（ci-infra.yml）では、合成したテンプレートと synth のエラー本文を公開ログに出さない。
+        # 通常の PR の CI は従来どおり出力する。Environment の vars / secrets は synth の入力に入らない。
+        infra = load(WORKFLOWS / 'ci-infra.yml')
+        quiet = infra['on']['workflow_call']['inputs']['quiet_synth']
+        self.assertEqual((quiet['type'], quiet['required'], quiet['default']), ('boolean', False, False))
+        validate = self.caller['jobs']['validate']
+        self.assertEqual(validate['with'], {'quiet_synth': True})
+        self.assertNotIn('environment', validate)
+        self.assertNotIn('secrets', validate)
+        text = (WORKFLOWS / 'ci-infra.yml').read_text(encoding='utf-8')
+        self.assertNotIn('vars.', text)
+        self.assertNotIn('secrets.', text)
+        callers = {}
+        for path in sorted(WORKFLOWS.glob('*.yml')):
+            for name, job in load(path)['jobs'].items():
+                if job.get('uses') == './.github/workflows/ci-infra.yml':
+                    callers[(path.name, name)] = job.get('with')
+        self.assertEqual(callers, {(CALLER, 'validate'): {'quiet_synth': True}, ('ci.yml', 'infra'): None})
+        steps = steps_of(infra['jobs']['aws-cdk-test'])
+        synth = [s for s in steps if 'cdk:synth' in s.get('run', '')]
+        self.assertEqual([s.get('if') for s in synth],
+                         ['${{ !inputs.quiet_synth }}', '${{ inputs.quiet_synth }}'])
+        self.assertEqual(synth[0]['run'].strip(), 'pnpm cdk:synth')
+        self.assertEqual(synth[1]['run'].strip().splitlines(), [
+            'if ! pnpm cdk:synth --quiet >/dev/null 2>&1; then',
+            '  echo "FAILURE synth-failed"',
+            '  exit 1',
+            'fi',
+        ])
 
     def test_credentialed_job_checks_context_before_auth_and_identity_before_cdk(self):
         jobs = self.reusable['jobs']
@@ -169,6 +202,9 @@ class AwsCdkDeployGuardTest(unittest.TestCase):
             {'GITHUB_EVENT_NAME': 'push'}, {'GITHUB_REPOSITORY': 'someone/youtube-study-space'},
             {'GITHUB_REPOSITORY_ID': '1'}, {'GITHUB_REPOSITORY_OWNER_ID': '1'}, {'GITHUB_ACTOR_ID': '1'},
             {'GITHUB_TRIGGERING_ACTOR': 'other'}, {'GITHUB_RUN_ATTEMPT': '2'},
+            # deploy の変更セット名（gha-<run id>-<attempt>）に使えない run id。
+            {'GITHUB_RUN_ID': ''}, {'GITHUB_RUN_ID': '0'}, {'GITHUB_RUN_ID': '12a'},
+            {'GITHUB_RUN_ID': '1' * 21}, {'GITHUB_RUN_ID': '123\n'},
             {'GITHUB_REF': 'refs/heads/main', 'GITHUB_WORKFLOW_REF': workflows + CALLER + '@refs/heads/main'},
             {'GITHUB_REF': 'refs/pull/1/merge', 'GITHUB_WORKFLOW_REF': workflows + CALLER + '@refs/pull/1/merge'},
             {'GITHUB_WORKFLOW_REF': workflows + 'ci.yml@refs/heads/dev'},
@@ -272,45 +308,95 @@ class AwsCdkDeployGuardTest(unittest.TestCase):
         # CDK CLI を呼ばない（出力の文字列を解析する経路を作らない）。
         self.assertNotIn('cdk', command[:3])
 
-    def fake_runner(self, result: str | None, returncode: int):
-        """CDK の代わりに、秘密値を stdout / stderr / 子プロセスへ出し、指定した結果を書くランナー。"""
-        def command(target_name, mode, result_file, outdir):
-            script = (
-                'import os, sys, subprocess\n'
-                f'print({self.SECRET!r}); print({self.SECRET!r}, file=sys.stderr)\n'
-                f'subprocess.run(["sh", "-c", "echo docker build {self.SECRET}; echo {self.SECRET} >&2"])\n'
-                'os.makedirs(sys.argv[2], exist_ok=True)\n'
-                f'result = {result!r}\n'
-                'if result is not None:\n'
-                '    open(sys.argv[1], "w").write(result)\n'
-                f'sys.exit({returncode})\n'
-            )
-            return [sys.executable, '-I', '-c', script, str(result_file), str(outdir)]
-        return command
+    # 別プロセスで deploy.run() を動かし、そのプロセスの fd 1 / 2 に実際に書かれたバイト列を捕まえる。
+    # sys.stdout の差し替えでは、子プロセスや os.write が fd に直接書いたものを見落とすため。
+    RUN_IN_PROCESS = (
+        'import importlib.util, json, sys\n'
+        'spec = importlib.util.spec_from_file_location("aws_cdk_deploy", sys.argv[1])\n'
+        'deploy = importlib.util.module_from_spec(spec)\n'
+        'spec.loader.exec_module(deploy)\n'
+        'target = deploy.load_config()["targets"]["development"]\n'
+        'def command(target_name, mode, result_file, outdir):\n'
+        '    return [sys.executable, "-I", "-c", sys.argv[2], str(result_file), str(outdir)]\n'
+        'sys.exit(deploy.run("development", target, "diff", command))\n'
+    )
+
+    def fake_runner_script(self, result: str | None, returncode: int) -> str:
+        """CDK の代わりに、秘密値を stdout / stderr / fd / 孫プロセス / GitHub のファイルコマンドへ出し、指定した結果を書く。"""
+        return (
+            'import os, sys, subprocess\n'
+            f'print({self.SECRET!r}); print({self.SECRET!r}, file=sys.stderr)\n'
+            f'os.write(1, b"{self.SECRET}\\n"); os.write(2, b"{self.SECRET}\\n")\n'
+            f'subprocess.run(["sh", "-c", "echo docker build {self.SECRET}; echo {self.SECRET} >&2"])\n'
+            'for name in ("GITHUB_STEP_SUMMARY", "GITHUB_OUTPUT", "GITHUB_ENV", "GITHUB_PATH", "GITHUB_STATE"):\n'
+            '    if os.environ.get(name):\n'
+            f'        open(os.environ[name], "a").write({self.SECRET!r} + "\\n")\n'
+            'os.makedirs(sys.argv[2], exist_ok=True)\n'
+            f'result = {result!r}\n'
+            'if result is not None:\n'
+            '    open(sys.argv[1], "w").write(result)\n'
+            f'sys.exit({returncode})\n'
+        )
 
     def run_fake(self, result, returncode):
-        target = CONFIG['targets']['development']
-        stdout, stderr = io.StringIO(), io.StringIO()
-        with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
-            code = deploy.run('development', target, 'diff', self.fake_runner(result, returncode))
-        published = stdout.getvalue()
-        self.assertNotIn(self.SECRET, published + stderr.getvalue())
-        lines = published.splitlines()
+        with tempfile.TemporaryDirectory() as work:
+            files = {name: Path(work) / name for name in deploy.RUNNER_DROPPED_ENV}
+            for path in files.values():
+                path.write_bytes(b'')
+            process = subprocess.run(
+                [sys.executable, '-I', '-c', self.RUN_IN_PROCESS,
+                 str(ROOT / '.github/scripts/aws_cdk_deploy.py'), self.fake_runner_script(result, returncode)],
+                env={**os.environ, **{name: str(path) for name, path in files.items()}},
+                stdin=subprocess.DEVNULL, capture_output=True, timeout=60, check=False)
+            # ランナーには GitHub のファイルコマンドを渡さないので、Job Summary などにも何も書かれない。
+            for name, path in files.items():
+                self.assertEqual(path.read_bytes(), b'', name)
+        self.assertNotIn(self.SECRET.encode(), process.stdout + process.stderr)
+        self.assertEqual(process.stderr, b'')
+        lines = process.stdout.decode('ascii').splitlines()
         self.assertLessEqual(set(lines), self.ALLOWED_LINES)
-        return code, lines
+        return process.returncode, lines
 
     def test_four_runner_outcomes_are_published_as_fixed_codes_only(self):
         for result, returncode, expected_code in (
             ('NO_CHANGES\nRESULT ok\n', 0, 0),
             ('CHANGES_PRESENT\nRESULT ok\n', 0, 0),
             ('CHANGES_PRESENT\nSECURITY_CHANGES\nRESULT ok\n', 0, 0),
-            ('SECURITY_CHANGES\nFAILURE security-approval-required\nRESULT failed\n', 1, 1),
-            ('FAILURE change-set-creation-failed\nFAILURE access-denied\nRESULT failed\n', 1, 1),
+            ('CHANGES UNKNOWN\nSECURITY_CHANGES\nRESULT ok\n', 0, 0),
+            ('CHANGES_PRESENT\nSECURITY_CHANGES\nFAILURE security-approval-required\nRESULT failed\n', 1, 1),
+            ('FAILURE change-set-creation-failed\nRESULT failed\n', 1, 1),
         ):
             with self.subTest(result=result):
                 code, lines = self.run_fake(result, returncode)
                 self.assertEqual(code, expected_code)
                 self.assertEqual(lines, result.splitlines())
+
+    def test_contradictory_line_combinations_are_unclassified(self):
+        for result, returncode in (
+            ('RESULT ok\n', 0),  # 成功したのに変更の状態がない
+            ('NO_CHANGES\nCHANGES_PRESENT\nRESULT ok\n', 0),  # 変更の状態が 2 つ
+            ('NO_CHANGES\nCHANGES UNKNOWN\nFAILURE throttled\nRESULT failed\n', 1),
+            ('FAILURE change-set-creation-failed\nFAILURE access-denied\nRESULT failed\n', 1),  # FAILURE が 2 つ
+            ('NO_CHANGES\nFAILURE throttled\nRESULT ok\n', 0),  # FAILURE があるのに RESULT ok
+            ('NO_CHANGES\nRESULT failed\n', 1),  # FAILURE がないのに RESULT failed
+            ('RESULT failed\n', 1),
+            ('NO_CHANGES\nSECURITY_CHANGES\nRESULT ok\n', 0),  # 変更なしなのに権限の拡大
+            ('SECURITY_CHANGES\nFAILURE security-approval-required\nRESULT failed\n', 1),
+        ):
+            with self.subTest(result=result, returncode=returncode):
+                self.assertFalse(deploy.publishable(result.splitlines(), returncode))
+                code, lines = self.run_fake(result, returncode)
+                self.assertEqual((code, lines), (1, ['FAILURE unclassified', 'RESULT failed']))
+
+    def test_runner_gets_no_github_file_commands_and_the_pinned_region(self):
+        target = CONFIG['targets']['development']
+        environ = {'PATH': '/usr/bin', 'GITHUB_SHA': 'a' * 40, 'AWS_REGION': 'us-east-1',
+                   **{name: '/tmp/x' for name in deploy.RUNNER_DROPPED_ENV}}
+        env = deploy.runner_env(target, environ)
+        self.assertEqual(set(deploy.RUNNER_DROPPED_ENV),
+                         {'GITHUB_STEP_SUMMARY', 'GITHUB_OUTPUT', 'GITHUB_ENV', 'GITHUB_PATH', 'GITHUB_STATE'})
+        self.assertEqual(env, {'PATH': '/usr/bin', 'GITHUB_SHA': 'a' * 40,
+                               'AWS_REGION': 'ap-northeast-1', 'AWS_DEFAULT_REGION': 'ap-northeast-1'})
 
     def test_unexpected_runner_results_are_never_published(self):
         for result, returncode in (
@@ -337,7 +423,7 @@ class AwsCdkDeployGuardTest(unittest.TestCase):
         def command(target_name, mode, result_file, outdir):
             seen.append((result_file, outdir))
             script = ('import os, sys; os.makedirs(sys.argv[2]); open(os.path.join(sys.argv[2], "t"), "w").write("x");'
-                      ' open(sys.argv[1], "w").write("RESULT ok\\n")')
+                      ' open(sys.argv[1], "w").write("NO_CHANGES\\nRESULT ok\\n")')
             return [sys.executable, '-I', '-c', script, str(result_file), str(outdir)]
 
         target = CONFIG['targets']['development']

@@ -74,6 +74,8 @@ def check_context(env: dict, config: dict) -> dict:
     need(env.get('GITHUB_ACTOR_ID') == config['ownerActorId'], 'actor')
     need(env.get('GITHUB_TRIGGERING_ACTOR') == config['ownerLogin'], 'triggering-actor')
     need(env.get('GITHUB_RUN_ATTEMPT') == '1', 'run-attempt')
+    # deploy の変更セット名（gha-<run id>-<attempt>）に使う。ランナーも同じ形を確かめる。
+    need(re.fullmatch(r'[1-9][0-9]{0,19}', env.get('GITHUB_RUN_ID', '')) is not None, 'run-id')
     need(env.get('GITHUB_REF') == ref, 'ref')
     # reusable workflow の中でも GITHUB_WORKFLOW_REF は呼び出し元（最上位）の workflow を指す。
     need(env.get('GITHUB_WORKFLOW_REF') == workflows + config['callerWorkflow'] + '@' + ref, 'workflow')
@@ -114,8 +116,12 @@ FAILURE_CODES = (
 PUBLISHED_LINES = frozenset(
     ['NO_CHANGES', 'CHANGES_PRESENT', 'CHANGES UNKNOWN', 'SECURITY_CHANGES', 'RESULT ok', 'RESULT failed']
     + [f'FAILURE {code}' for code in FAILURE_CODES])
+CHANGE_STATES = frozenset(['NO_CHANGES', 'CHANGES_PRESENT', 'CHANGES UNKNOWN'])
 FAILED = ['FAILURE unclassified', 'RESULT failed']
 RESULT_LIMIT = 4096
+# ランナーに渡さない GitHub Actions のファイルコマンド。CDK やアプリのコードが Job Summary・出力・環境変数・PATH・
+# 状態に書き込めないようにする（書き込むと、捨てた stdout / stderr を経ずに公開されうる）。
+RUNNER_DROPPED_ENV = ('GITHUB_STEP_SUMMARY', 'GITHUB_OUTPUT', 'GITHUB_ENV', 'GITHUB_PATH', 'GITHUB_STATE')
 
 
 def runner_command(target_name: str, mode: str, result_file: Path, outdir: Path) -> list[str]:
@@ -123,6 +129,30 @@ def runner_command(target_name: str, mode: str, result_file: Path, outdir: Path)
     # 構造化された値と例外で判定し、CDK の出力の文字列は解析しない。
     return ['pnpm', 'exec', 'ts-node', '--prefer-ts-exts', 'bin/github-deploy.ts',
             target_name, mode, str(result_file), str(outdir)]
+
+
+def publishable(lines: list[str], returncode: int) -> bool:
+    """公開する行の組み合わせの規則。aws-cdk/lib/github-deploy-runner.ts の isPublishableSummary と同じ。
+
+    - すべて許可した行で、重複しない。最後の行だけが RESULT で、終了コードと一致する。
+    - FAILURE は最大 1 つ。FAILURE があれば RESULT failed、なければ RESULT ok。
+    - 変更の状態（NO_CHANGES / CHANGES_PRESENT / CHANGES UNKNOWN）は、成功したときはちょうど 1 つ、失敗したときは 1 つまで。
+    - SECURITY_CHANGES は CHANGES_PRESENT か CHANGES UNKNOWN と一緒のときだけ。
+    """
+    failures = [line for line in lines if line.startswith('FAILURE ')]
+    states = [line for line in lines if line in CHANGE_STATES]
+    return (
+        len(lines) > 0
+        and set(lines) <= PUBLISHED_LINES
+        and len(lines) == len(set(lines))
+        and not any(line.startswith('RESULT') for line in lines[:-1])
+        and lines[-1] == ('RESULT ok' if returncode == 0 else 'RESULT failed')
+        and len(failures) <= 1
+        and lines[-1] == ('RESULT failed' if failures else 'RESULT ok')
+        and (len(states) <= 1 if failures else len(states) == 1)
+        and ('SECURITY_CHANGES' not in lines
+             or 'CHANGES_PRESENT' in lines or 'CHANGES UNKNOWN' in lines)
+    )
 
 
 def read_result(result_file: Path, returncode: int) -> list[str]:
@@ -139,17 +169,21 @@ def read_result(result_file: Path, returncode: int) -> list[str]:
     if len(data) > RESULT_LIMIT or not text.endswith('\n'):
         return FAILED
     lines = text[:-1].split('\n')
-    if (not set(lines) <= PUBLISHED_LINES or len(lines) != len(set(lines))
-            or lines[-1] != ('RESULT ok' if returncode == 0 else 'RESULT failed')
-            or any(line.startswith('RESULT') for line in lines[:-1])):
+    if not publishable(lines, returncode):
         return FAILED
     return lines
 
 
+def runner_env(target: dict, environ: dict | None = None) -> dict:
+    env = {name: value for name, value in (os.environ if environ is None else environ).items()
+           if name not in RUNNER_DROPPED_ENV}
+    # 認証後に設定された値に関わらず、正本のリージョンを使う（ランナーも既定リージョンに指定する）。
+    env.update(AWS_REGION=target['region'], AWS_DEFAULT_REGION=target['region'])
+    return env
+
+
 def run(target_name: str, target: dict, mode: str, command=runner_command) -> int:
-    env = dict(os.environ,
-               # 認証後に設定された値に関わらず、正本のリージョンを使う（ランナーも既定リージョンに指定する）。
-               AWS_REGION=target['region'], AWS_DEFAULT_REGION=target['region'])
+    env = runner_env(target)
     # 結果ファイルと cdk.out（合成したテンプレートとアセット）は一時ディレクトリに置き、終了時に必ず消す。
     with tempfile.TemporaryDirectory(prefix='aws-cdk-run-') as work:
         result_file = Path(work) / 'result'
