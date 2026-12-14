@@ -333,116 +333,175 @@ AWS の IAM と `AwsCdkStack` の `RoleARN` を変更するため、本番アカ
    - **イメージ更新以外の差分が先にある場合（一時的に管理者ロールへ戻した場合の復旧）**: 先に従来の管理者ロール（`-c productionAdminExecRole=true` なし）で通常デプロイして差分を解消する。その直後はテンプレート・パラメータに差分がなくなるため、そのまま下の「差分ゼロ時の `RoleARN` 切り替え手順」へ進んで専用実行ロールへ戻す。
    - **差分ゼロ時の `RoleARN` 切り替え手順（テンプレート・パラメータに差分がない場合）**: **この手順の開始から末尾チェックリストの完了確認まで、本番の GitHub Actions（`diff` / `deploy`）は実行しない（停止しておく）。** CloudFormation はテンプレート・パラメータ・タグが同一のままでは `--role-arn` を変えても `No updates are to be performed` を返し、テンプレート最上位の `Metadata` だけの変更も更新対象として受け付けない。**スタックタグ（`--tags`）は使わず**（タグ変更が配下リソースへ伝播し、`cfn-exec-prod` で権限不足になるため）、次のいずれかで切り替える。
      - **(a) 次のイメージ更新とまとめて戻す**: 次のイメージ更新を `-c productionAdminExecRole=true` 付きで 1 回手元適用する。
-     - **(b) 単一リソース（`BatchLogGroupFA0EEAC1`）の `Metadata` 属性を一時変更して戻す（即時切替）**: `soraride-prod` 管理者プロファイルから、物理リソースや稼働に影響しない `BatchLogGroupFA0EEAC1` の **リソース属性 `Metadata`** を一時変更 → 復元する。**`aws cloudformation get-template` の出力は `dailybatchsfn40EFB89E` の日本語が `?` に化けておりそのまま再提出すると SFN の `DefinitionString` 更新が混入するため使わない。** また `AwsCdkStack.template.json` は約 114 KiB あり CloudFormation `--template-body` の上限（51,200 バイト）を超えるため、bootstrap バケットの一時プレフィックス（`manual-role-switch/`）へ配置して `--template-url` で渡す。
-       1. **(a) デプロイ済みコミットで差分ゼロを確認し、UTF-8 原文テンプレートを合成する**: 本番にデプロイ済みのコミットを checkout し、現行スタックの `AlarmEmail` を含む実効パラメータで差分がないことを確認する（メールアドレスの実値は環境変数経由でのみ扱い、ログや公開場所へ出力しない）。
+     - **(b) 単一リソース（`BatchLogGroupFA0EEAC1`）の `Metadata` 属性を一時変更して戻す（即時切替）**: `soraride-prod` 管理者プロファイルから、物理リソースや稼働に影響しない `BatchLogGroupFA0EEAC1` の **リソース属性 `Metadata`** を一時変更 → 復元する。**`aws cloudformation get-template` の出力は `dailybatchsfn40EFB89E` の日本語が `?` に化けておりそのまま再提出すると SFN の `DefinitionString` 更新が混入するため使わない。** また `AwsCdkStack.template.json` は約 114 KiB あり CloudFormation `--template-body` の上限（51,200 バイト）を超えるため、bootstrap バケットに実行ごとの一意なキーで配置して `--template-url` で渡す（バージョニング有効バケットに実体が残らないよう `s3api put-object` の `VersionId` を控えて `delete-object --version-id` で削除する）。
+       - 以下のコマンド列は **`set -euo pipefail` 前提の単一シェルセッション** で実行する。`cdk:diff --method=template --fail`（パラメータ引数不要のため `AlarmEmail` を取得・出力しない）、各変更セットの `jq -e` 機械検証、各 `wait`、および復元後の `UPDATE_COMPLETE` + `RoleARN` 確認のどれか 1 つでも失敗すれば即座に非ゼロで停止し、復元完了前には復旧用テンプレート（`${WORK_DIR}/original.json` および S3 の `${KEY_ORIG}`）を削除しない。
 
-          ```text
-          cd aws-cdk
-          ALARM_EMAIL=$(aws cloudformation describe-stacks \
-            --stack-name AwsCdkStack --region ap-northeast-1 --profile soraride-prod \
-            --query "Stacks[0].Parameters[?ParameterKey=='AlarmEmail'].ParameterValue | [0]" \
-            --output text)
-          [ "$ALARM_EMAIL" = "None" ] && ALARM_EMAIL=""
-          pnpm cdk:diff AwsCdkStack --profile soraride-prod \
-            --parameters "AwsCdkStack:GoogleCloudProject=youtube-study-space" \
-            --parameters "AwsCdkStack:GcpWifAudience=//iam.googleapis.com/projects/906336399194/locations/global/workloadIdentityPools/aws-runtime/providers/aws-provider" \
-            --parameters "AwsCdkStack:GcpWifServiceAccountEmail=youtube-study-space@appspot.gserviceaccount.com" \
-            --parameters "AwsCdkStack:AlarmEmail=${ALARM_EMAIL}"
-          pnpm cdk:synth AwsCdkStack --quiet
-          ```
+       ```bash
+       set -euo pipefail
 
-       2. **(b) `BatchLogGroupFA0EEAC1` の `Metadata` に一時キーを加えたテンプレートを作成する**: `jq` で一時キー `"role-switch": "1"` だけを追加し、差分がその 1 行のみであることを確認する。
+       cd aws-cdk
+       PROFILE="soraride-prod"
+       REGION="ap-northeast-1"
+       STACK="AwsCdkStack"
+       BUCKET="cdk-hnb659fds-assets-652333062396-ap-northeast-1"
+       EXEC_ROLE_ARN="arn:aws:iam::652333062396:role/youtube-study-space-aws-cdk-cfn-exec-prod"
+       RUN_TAG="manual-role-switch-$(date -u +%Y%m%dT%H%M%SZ)"
+       KEY_ADD="manual-role-switch/${RUN_TAG}-add-meta.json"
+       KEY_ORIG="manual-role-switch/${RUN_TAG}-original.json"
 
-          ```text
-          WORK_DIR=$(mktemp -d)
-          cp cdk.out/AwsCdkStack.template.json "${WORK_DIR}/original.json"
-          jq '.Resources.BatchLogGroupFA0EEAC1.Metadata["role-switch"] = "1"' \
-            "${WORK_DIR}/original.json" > "${WORK_DIR}/add-meta.json"
-          diff -u <(jq -S . "${WORK_DIR}/original.json") <(jq -S . "${WORK_DIR}/add-meta.json")
-          ```
+       # (a) デプロイ済みコミットで差分ゼロを確認し、UTF-8 原文テンプレートを合成する。
+       # --method=template はパラメータ引数を要さず（AlarmEmail を取得・表示しない）、
+       # 既知の SFN 非 ASCII→? 化を除いたテンプレート差分があれば --fail で非ゼロ停止する。
+       pnpm cdk:diff "${STACK}" --method=template --fail --profile "${PROFILE}"
+       pnpm cdk:synth "${STACK}" --quiet
 
-       3. **(c) テンプレートを S3（bootstrap バケットの一時プレフィックス）へ配置する**:
+       # (b) BatchLogGroupFA0EEAC1 の Metadata に一時キーを加えたテンプレートを作成し、
+       #     変更が一時キー 1 か所だけであることを jq -e で確認する。
+       WORK_DIR=$(mktemp -d)
+       cp cdk.out/AwsCdkStack.template.json "${WORK_DIR}/original.json"
+       jq '.Resources.BatchLogGroupFA0EEAC1.Metadata["role-switch"] = "1"' \
+         "${WORK_DIR}/original.json" > "${WORK_DIR}/add-meta.json"
+       jq -e --slurpfile orig "${WORK_DIR}/original.json" '
+         del(.Resources.BatchLogGroupFA0EEAC1.Metadata["role-switch"]) == $orig[0]
+         and .Resources.BatchLogGroupFA0EEAC1.Metadata["role-switch"] == "1"
+       ' "${WORK_DIR}/add-meta.json" > /dev/null
 
-          ```text
-          BUCKET="cdk-hnb659fds-assets-652333062396-ap-northeast-1"
-          aws s3 cp "${WORK_DIR}/add-meta.json" "s3://${BUCKET}/manual-role-switch/add-meta.json" \
-            --region ap-northeast-1 --profile soraride-prod
-          aws s3 cp "${WORK_DIR}/original.json" "s3://${BUCKET}/manual-role-switch/original.json" \
-            --region ap-northeast-1 --profile soraride-prod
-          ```
+       # (c) 実行ごとの一意なキーで S3（bootstrap バケット）へ配置し、VersionId を控える。
+       VER_ADD=$(aws s3api put-object \
+         --bucket "${BUCKET}" --key "${KEY_ADD}" \
+         --body "${WORK_DIR}/add-meta.json" --content-type application/json \
+         --region "${REGION}" --profile "${PROFILE}" \
+         --query VersionId --output text)
+       VER_ORIG=$(aws s3api put-object \
+         --bucket "${BUCKET}" --key "${KEY_ORIG}" \
+         --body "${WORK_DIR}/original.json" --content-type application/json \
+         --region "${REGION}" --profile "${PROFILE}" \
+         --query VersionId --output text)
 
-       4. **(d)〜(g) 1 回目の変更セット作成・検証・実行（`RoleARN` を専用実行ロールへ切替）**: `--role-arn`、`--capabilities CAPABILITY_IAM`、全 5 パラメータの `UsePreviousValue=true` を指定して作成し、`Status == CREATE_COMPLETE` / `ExecutionStatus == AVAILABLE` かつ変更が `BatchLogGroupFA0EEAC1` の `Metadata` 1 件のみ（`Replacement: False`）であることを確認してから、取得した変更セット ARN で実行して完了を待つ（想定外の差分があれば `delete-change-set` で破棄して中止する）。
+       # 変更セットの機械検証ヘルパー: Status=CREATE_COMPLETE, ExecutionStatus=AVAILABLE, NextToken=null,
+       # かつ変更が BatchLogGroupFA0EEAC1 の Metadata 1 件のみ（Replacement=False または未設定）でなければ非ゼロ停止する。
+       verify_metadata_only_changeset() {
+         local cs_arn="$1"
+         aws cloudformation describe-change-set \
+           --stack-name "${STACK}" --change-set-name "${cs_arn}" \
+           --region "${REGION}" --profile "${PROFILE}" --output json \
+         | jq -e '
+             .Status == "CREATE_COMPLETE"
+             and .ExecutionStatus == "AVAILABLE"
+             and (.NextToken == null)
+             and ((.Changes // []) | length == 1)
+             and .Changes[0].Type == "Resource"
+             and .Changes[0].ResourceChange.Action == "Modify"
+             and .Changes[0].ResourceChange.LogicalResourceId == "BatchLogGroupFA0EEAC1"
+             and .Changes[0].ResourceChange.ResourceType == "AWS::Logs::LogGroup"
+             and .Changes[0].ResourceChange.Scope == ["Metadata"]
+             and ((.Changes[0].ResourceChange.Replacement // "False") == "False")
+             and (.Changes[0].ResourceChange.ChangeSetId == null)
+           ' > /dev/null
+       }
 
-          ```text
-          CS1_ARN=$(aws cloudformation create-change-set \
-            --stack-name AwsCdkStack \
-            --change-set-name manual-role-switch-add \
-            --change-set-type UPDATE \
-            --template-url "https://s3.ap-northeast-1.amazonaws.com/${BUCKET}/manual-role-switch/add-meta.json" \
-            --role-arn arn:aws:iam::652333062396:role/youtube-study-space-aws-cdk-cfn-exec-prod \
-            --capabilities CAPABILITY_IAM \
-            --parameters \
-              ParameterKey=GoogleCloudProject,UsePreviousValue=true \
-              ParameterKey=GcpWifAudience,UsePreviousValue=true \
-              ParameterKey=GcpWifServiceAccountEmail,UsePreviousValue=true \
-              ParameterKey=AlarmEmail,UsePreviousValue=true \
-              ParameterKey=BootstrapVersion,UsePreviousValue=true \
-            --region ap-northeast-1 --profile soraride-prod \
-            --query Id --output text)
-          aws cloudformation wait change-set-create-complete \
-            --stack-name AwsCdkStack --change-set-name "${CS1_ARN}" \
-            --region ap-northeast-1 --profile soraride-prod
-          aws cloudformation describe-change-set \
-            --stack-name AwsCdkStack --change-set-name "${CS1_ARN}" \
-            --region ap-northeast-1 --profile soraride-prod \
-            --query "{Status:Status,ExecutionStatus:ExecutionStatus,NextToken:NextToken,Changes:Changes[].ResourceChange.{Action:Action,LogicalResourceId:LogicalResourceId,Replacement:Replacement,Scope:Scope}}"
-          # Status=CREATE_COMPLETE, ExecutionStatus=AVAILABLE, NextToken=null かつ BatchLogGroupFA0EEAC1 の Metadata（Replacement=False）1 件のみであることを確認後に実行
-          aws cloudformation execute-change-set \
-            --stack-name AwsCdkStack --change-set-name "${CS1_ARN}" \
-            --region ap-northeast-1 --profile soraride-prod
-          aws cloudformation wait stack-update-complete \
-            --stack-name AwsCdkStack \
-            --region ap-northeast-1 --profile soraride-prod
-          ```
+       # (d)〜(g) 1 回目（一時キー追加で RoleARN を専用実行ロールへ切替）
+       CS1_ARN=$(aws cloudformation create-change-set \
+         --stack-name "${STACK}" \
+         --change-set-name "${RUN_TAG}-add" \
+         --change-set-type UPDATE \
+         --template-url "https://s3.${REGION}.amazonaws.com/${BUCKET}/${KEY_ADD}" \
+         --role-arn "${EXEC_ROLE_ARN}" \
+         --capabilities CAPABILITY_IAM \
+         --parameters \
+           ParameterKey=GoogleCloudProject,UsePreviousValue=true \
+           ParameterKey=GcpWifAudience,UsePreviousValue=true \
+           ParameterKey=GcpWifServiceAccountEmail,UsePreviousValue=true \
+           ParameterKey=AlarmEmail,UsePreviousValue=true \
+           ParameterKey=BootstrapVersion,UsePreviousValue=true \
+         --region "${REGION}" --profile "${PROFILE}" \
+         --query Id --output text)
+       aws cloudformation wait change-set-create-complete \
+         --stack-name "${STACK}" --change-set-name "${CS1_ARN}" \
+         --region "${REGION}" --profile "${PROFILE}"
+       verify_metadata_only_changeset "${CS1_ARN}"
+       aws cloudformation execute-change-set \
+         --stack-name "${STACK}" --change-set-name "${CS1_ARN}" \
+         --region "${REGION}" --profile "${PROFILE}"
+       aws cloudformation wait stack-update-complete \
+         --stack-name "${STACK}" \
+         --region "${REGION}" --profile "${PROFILE}"
 
-       5. **(h) 2 回目の変更セットで一時キーを除去して元の UTF-8 テンプレートへ戻し、一時ファイルを削除する**:
+       # (h) 2 回目（一時キーを除去して元の UTF-8 テンプレートへ復元）
+       CS2_ARN=$(aws cloudformation create-change-set \
+         --stack-name "${STACK}" \
+         --change-set-name "${RUN_TAG}-revert" \
+         --change-set-type UPDATE \
+         --template-url "https://s3.${REGION}.amazonaws.com/${BUCKET}/${KEY_ORIG}" \
+         --role-arn "${EXEC_ROLE_ARN}" \
+         --capabilities CAPABILITY_IAM \
+         --parameters \
+           ParameterKey=GoogleCloudProject,UsePreviousValue=true \
+           ParameterKey=GcpWifAudience,UsePreviousValue=true \
+           ParameterKey=GcpWifServiceAccountEmail,UsePreviousValue=true \
+           ParameterKey=AlarmEmail,UsePreviousValue=true \
+           ParameterKey=BootstrapVersion,UsePreviousValue=true \
+         --region "${REGION}" --profile "${PROFILE}" \
+         --query Id --output text)
+       aws cloudformation wait change-set-create-complete \
+         --stack-name "${STACK}" --change-set-name "${CS2_ARN}" \
+         --region "${REGION}" --profile "${PROFILE}"
+       verify_metadata_only_changeset "${CS2_ARN}"
+       aws cloudformation execute-change-set \
+         --stack-name "${STACK}" --change-set-name "${CS2_ARN}" \
+         --region "${REGION}" --profile "${PROFILE}"
+       aws cloudformation wait stack-update-complete \
+         --stack-name "${STACK}" \
+         --region "${REGION}" --profile "${PROFILE}"
 
-          ```text
-          CS2_ARN=$(aws cloudformation create-change-set \
-            --stack-name AwsCdkStack \
-            --change-set-name manual-role-switch-revert \
-            --change-set-type UPDATE \
-            --template-url "https://s3.ap-northeast-1.amazonaws.com/${BUCKET}/manual-role-switch/original.json" \
-            --role-arn arn:aws:iam::652333062396:role/youtube-study-space-aws-cdk-cfn-exec-prod \
-            --capabilities CAPABILITY_IAM \
-            --parameters \
-              ParameterKey=GoogleCloudProject,UsePreviousValue=true \
-              ParameterKey=GcpWifAudience,UsePreviousValue=true \
-              ParameterKey=GcpWifServiceAccountEmail,UsePreviousValue=true \
-              ParameterKey=AlarmEmail,UsePreviousValue=true \
-              ParameterKey=BootstrapVersion,UsePreviousValue=true \
-            --region ap-northeast-1 --profile soraride-prod \
-            --query Id --output text)
-          aws cloudformation wait change-set-create-complete \
-            --stack-name AwsCdkStack --change-set-name "${CS2_ARN}" \
-            --region ap-northeast-1 --profile soraride-prod
-          aws cloudformation describe-change-set \
-            --stack-name AwsCdkStack --change-set-name "${CS2_ARN}" \
-            --region ap-northeast-1 --profile soraride-prod \
-            --query "{Status:Status,ExecutionStatus:ExecutionStatus,NextToken:NextToken,Changes:Changes[].ResourceChange.{Action:Action,LogicalResourceId:LogicalResourceId,Replacement:Replacement,Scope:Scope}}"
-          # 同様に Status=CREATE_COMPLETE, ExecutionStatus=AVAILABLE, NextToken=null かつ BatchLogGroupFA0EEAC1 の Metadata（Replacement=False）1 件のみであることを確認後に実行
-          aws cloudformation execute-change-set \
-            --stack-name AwsCdkStack --change-set-name "${CS2_ARN}" \
-            --region ap-northeast-1 --profile soraride-prod
-          aws cloudformation wait stack-update-complete \
-            --stack-name AwsCdkStack \
-            --region ap-northeast-1 --profile soraride-prod
-          aws s3 rm "s3://${BUCKET}/manual-role-switch/add-meta.json" --region ap-northeast-1 --profile soraride-prod
-          aws s3 rm "s3://${BUCKET}/manual-role-switch/original.json" --region ap-northeast-1 --profile soraride-prod
-          rm -rf "${WORK_DIR}" cdk.out
-          ```
+       # 復元後のスタックが UPDATE_COMPLETE かつ RoleARN が専用実行ロールであることを確認できたときだけ
+       # 一時テンプレート（S3 の該当 VersionId とローカル作業ディレクトリ）を削除する。
+       aws cloudformation describe-stacks \
+         --stack-name "${STACK}" --region "${REGION}" --profile "${PROFILE}" --output json \
+       | jq -e --arg role "${EXEC_ROLE_ARN}" '
+           (.Stacks | length == 1)
+           and .Stacks[0].StackStatus == "UPDATE_COMPLETE"
+           and .Stacks[0].RoleARN == $role
+         ' > /dev/null
 
-       6. **(i) 完了確認**: 下の「Actions 再開前の確認」チェックリスト 4 点をすべて確認してから、本番の GitHub Actions（`diff` / `deploy`）を再開する。
+       delete_s3_object() {
+         local key="$1" ver="$2"
+         if [ -n "${ver}" ] && [ "${ver}" != "None" ]; then
+           aws s3api delete-object --bucket "${BUCKET}" --key "${key}" --version-id "${ver}" \
+             --region "${REGION}" --profile "${PROFILE}" > /dev/null
+         else
+           aws s3api delete-object --bucket "${BUCKET}" --key "${key}" \
+             --region "${REGION}" --profile "${PROFILE}" > /dev/null
+         fi
+       }
+       delete_s3_object "${KEY_ADD}" "${VER_ADD}"
+       delete_s3_object "${KEY_ORIG}" "${VER_ORIG}"
+       rm -rf "${WORK_DIR}" cdk.out
+       ```
+
+       - **途中で停止した場合の後始末**:
+         - まず `aws cloudformation describe-stacks --stack-name "${STACK}" --region "${REGION}" --profile "${PROFILE}" --query "Stacks[0].[StackStatus,RoleARN]"` と `describe-stack-events` でスタック状態を確認する。1 回目（`CS1_ARN`）実行後に 2 回目（`CS2_ARN`）が失敗・停止した場合は、**復元が完了するまで `${WORK_DIR}/original.json` と S3 の `${KEY_ORIG}` を削除しない**。
+         - 実行しなかった変更セットを削除し、復元不要（または復元完了）を確認してから S3 オブジェクトとローカル作業ディレクトリを片付ける:
+
+         ```bash
+         # 未実行の変更セットが残っている場合（該当する ARN のみ実行）
+         [ -n "${CS1_ARN:-}" ] && aws cloudformation delete-change-set --stack-name "${STACK}" --change-set-name "${CS1_ARN}" --region "${REGION}" --profile "${PROFILE}" || true
+         [ -n "${CS2_ARN:-}" ] && aws cloudformation delete-change-set --stack-name "${STACK}" --change-set-name "${CS2_ARN}" --region "${REGION}" --profile "${PROFILE}" || true
+         # 復元が完了し、もう不要になってから S3 バージョンとローカル作業ディレクトリを削除する
+         for pair in "${KEY_ADD:-}|${VER_ADD:-}" "${KEY_ORIG:-}|${VER_ORIG:-}"; do
+           key="${pair%%|*}"; ver="${pair#*|}"
+           [ -z "${key}" ] && continue
+           if [ -n "${ver}" ] && [ "${ver}" != "None" ]; then
+             aws s3api delete-object --bucket "${BUCKET}" --key "${key}" --version-id "${ver}" --region "${REGION}" --profile "${PROFILE}" > /dev/null || true
+           else
+             aws s3api delete-object --bucket "${BUCKET}" --key "${key}" --region "${REGION}" --profile "${PROFILE}" > /dev/null || true
+           fi
+         done
+         [ -n "${WORK_DIR:-}" ] && rm -rf "${WORK_DIR}"
+         rm -rf cdk.out
+         ```
+
+       - **(i) 完了確認**: 下の「Actions 再開前の確認」チェックリスト 4 点をすべて確認してから、本番の GitHub Actions（`diff` / `deploy`）を再開する。
    - **Actions 再開前の確認（初回移行・管理者ロール復旧の共通チェックリスト）**: 次の 4 点をすべて確認してから GitHub Actions の本番 `diff` / `deploy` を再開する。
      1. `AwsCdkStack` が正常状態（`UPDATE_COMPLETE` または `CREATE_COMPLETE`）かつ `RoleARN` が専用実行ロールであること:
         `aws cloudformation describe-stacks --stack-name AwsCdkStack --region ap-northeast-1 --profile soraride-prod --query "Stacks[0].[StackStatus,RoleARN]"`
