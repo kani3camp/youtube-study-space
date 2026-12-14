@@ -217,10 +217,11 @@ GitHub Settings → Actions → Policies（2026-10-31 オーナー設定）で�
 
 - **仕組み**: `ci.yml` の `Deploy Path Guard` ジョブが PR の差分（`base...head`、改名は元のパスも対象）を [`deploy-paths.json`](../../.github/scripts/deploy-paths.json) と照らし合わせ、該当すれば次を出します。判定は [`deploy_path_guard.py`](../../.github/scripts/deploy_path_guard.py) が行い、[`test_ci_deploy_path_guard.py`](../../.github/scripts/test_ci_deploy_path_guard.py) で検証しています。
   - warning アノテーション（全体で 1 件と、ファイルごとに最大 9 件。ファイルごとのものは PR の「Files changed」にも表示されます）
-  - ジョブサマリー（区分ごとの変更ファイルの一覧と、マージ前の確認事項）
+  - ジョブサマリー（区分ごとの件数とマージ前の確認事項を先に出し、続けて変更ファイルの一覧を出します。GitHub のサマリーは 1 MiB を超えると表示されないため、一覧は UTF-8 で 512 KiB に収まる分だけ出し、省略した件数を書きます）
   - `deploy-path` ラベル（同じリポジトリの PR だけ。差分が対象から外れたら外します）
-- **権限**: 判定ジョブは `contents: read` だけで動きます。ラベルの付け外しは別ジョブ `Deploy Path Label` で行い、そのジョブだけが `pull-requests: write` を持ち、コードを checkout しません。ラベルの操作に失敗してもジョブは失敗にしません（警告とサマリーが確実に出る目印で、ラベルは補助です）。フォークの PR ではトークンが読み取り専用のため、ラベルのジョブを実行しません。
-- **CI Gate との関係**: 判定ジョブ自体が失敗したとき（一覧の JSON が壊れている、差分を取れないなど）は `CI Gate` を失敗させます。仕組みが壊れたまま警告が出なくなるのを防ぐためです。
+- **権限**: 判定ジョブは `contents: read` だけで動きます。ラベルの付け外しは別ジョブ `Deploy Path Label` で行い、そのジョブだけが `pull-requests: write` を持ち、コードを checkout しません。フォークの PR ではトークンが読み取り専用のため、ラベルのジョブを実行しません。
+- **ラベルの更新条件**: 書き込む直前に API で PR の現在の head SHA・base の ref と SHA を取得し、判定したときの値と一致するときだけ書き込みます。古い Run を再実行しても、古い判定でラベルが付き直したり外れたりしません。付けるか外すかは、イベント時点ではなく現在のラベル一覧で決めます。
+- **CI Gate との関係**: 判定ジョブ自体が失敗したとき（一覧の JSON が壊れている、差分を取れないなど）は `CI Gate` を失敗させます。仕組みが壊れたまま警告が出なくなるのを防ぐためです。ラベルのジョブは補助なので `CI Gate` の依存に入れず（[`check-ci-results.py`](../../.github/scripts/check-ci-results.py) の `ADVISORY`）、失敗・キャンセル・タイムアウトしてもマージを妨げません。確実に出る目印は警告とジョブサマリーです。
 - **一覧を絞る変更**: PR 側と基準ブランチ側の一覧を合わせて判定するため、一覧から対象を外す変更を同じ PR に含めても、基準ブランチの一覧に載っているファイルは警告されます。
 
 #### 対象のパス
@@ -233,11 +234,13 @@ GitHub Settings → Actions → Policies（2026-10-31 オーナー設定）で�
 | デプロイ経路の目印の仕組み | `.github/scripts/deploy-paths.json`、`.github/scripts/deploy_path_guard.py`、`.github/scripts/test_ci_deploy_path_guard.py`、`.github/scripts/check-ci-results.py`、`.github/workflows/ci.yml` | 仕組みを弱める・無効にする変更を検知するためです。 |
 | そのほかの資格情報・書き込み権限を使うワークフロー | `.github/workflows/deploy-*.yml`、`.github/workflows/*-authenticated.yml`、`.github/workflows/terraform.yml`、`.github/workflows/mypage-maintenance.yml` | MyPage・GCP Terraform・ドキュメント公開のワークフロー定義だけを対象にします。これらが呼ぶスクリプト（`infra/**` など）は数が多く、網羅を機械的に保証できないため対象外です。 |
 
-一覧に入れる条件はテストで固定しています。`id-token: write` または Environment を使うワークフローはすべて対象であること、`deploy-aws-cdk.yml` から呼ばれるローカルの reusable workflow・composite action・`.github/scripts/` のスクリプトが CDK の区分に入っていることを検査します。資格情報を使うワークフローやスクリプトを追加したら、同じ PR で `deploy-paths.json` を更新してください。
+ワークフローのパスは、表の `.yml` に加えて同じ名前の `.yaml` も対象です。一覧に入れる条件はテストで固定しています。`id-token: write` または Environment を使うワークフローはすべて対象であること、`deploy-aws-cdk.yml` から呼ばれるローカルの reusable workflow・composite action・`.github/scripts/` のスクリプトが CDK の区分に入っていることを検査します。資格情報を使うワークフローやスクリプトを追加したら、同じ PR で `deploy-paths.json` を更新してください。
 
 #### 警告が出たときにオーナーが確認すること
 
 ジョブサマリーにも同じ内容が出ます。
+
+なお、警告が出ていても出ていなくても、`ci.yml`・判定スクリプト（`deploy_path_guard.py`）・対象パスの一覧（`deploy-paths.json`）の差分は必ず確認してください。判定の処理そのものが PR の変更対象になりうるためです。
 
 1. 変更が PR の目的に必要な範囲に収まっていて、説明のないデプロイ経路の変更がないこと。
 2. 資格情報・権限・デプロイ先が広がっていないこと（OIDC trust、`permissions`、Environment、`aws-cdk/deploy/github-deploy-targets.json`、IAM）。
