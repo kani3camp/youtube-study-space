@@ -94,7 +94,7 @@ DEV および本番の `AwsCdkStack` は、GitHub Actions の `Deploy AWS CDK`�
 | IAM 権限（DEV） | GitHub が引き受けるロール（`youtube-study-space-aws-cdk-deploy-dev`）は、DEV アカウント・リージョンの CDK bootstrap ロール（`deploy` / `file-publishing` / `image-publishing` / `lookup`）への `sts:AssumeRole` だけを持つ |
 | IAM 権限（本番） | 共有 CDK bootstrap は変更しない。本番 Terraform（[認証・実行境界](../infra/gcp/docs/terraform-authentication-boundary.md)）と同様に、スタック変更を実行しない `diff` と適用の `deploy` で Environment・OIDC ロール・stack ロール・S3 テンプレート配置経路を分離する。`diff` 用ロール（`youtube-study-space-aws-cdk-diff-prod`）は共有 bootstrap ロールを一切引き受けず、diff 専用テンプレート公開ロール（`youtube-study-space-aws-cdk-file-diff-prod`、bootstrap バケットの `cdk-diff/*.json` への `PutObject` と同プレフィックスの `ListBucket` のみ、削除権限・`*.zip`・ルート `*.json` への権限は一切なし）と diff 専用 stack ロール（`youtube-study-space-aws-cdk-stack-diff-prod`、`cdk-diff-change-set-*` の `CreateChangeSet`（`RoleArn`・`TemplateUrl=cdk-diff/*.json` 限定、`ChangeSetType=IMPORT` 拒否）・`DescribeChangeSet`・`DeleteChangeSet` と `AwsCdkStack` の参照のみで `ExecuteChangeSet`・`gha-*` は一切なし）だけを引き受ける。`deploy` 用ロール（`youtube-study-space-aws-cdk-deploy-prod`）は `file-publishing` / `image-publishing` と `deploy` 専用 stack ロール（`youtube-study-space-aws-cdk-stack-prod`、`AwsCdkStack` の `gha-*` 変更セットの作成・参照・一覧・削除・実行、`CreateChangeSet` 時の `RoleArn`・`TemplateUrl`（bootstrap バケット `*.json` 限定・`cdk-diff/*` 明示拒否）・`ChangeSetType=IMPORT` 拒否、`iam:PassRole` は専用実行ロールのみ）を引き受ける。専用実行ロールは別スタック（`AwsCdkGitHubExecutionProd`）で管理し、実リソース ARN を公開リポジトリに列挙せず手元の `list-stack-resources` から論理 ID と型の許可リストで読み込む |
 | GitHub Environment | DEV は `aws-cdk-dev-deploy`（`dev` ブランチのみ）。本番は `diff` 用の `aws-cdk-prod-diff`（`main` ブランチのみ・実行権限なし、`cdk-diff/*.json` 配置と `cdk-diff-change-set-*` 作成/削除のみ）と `deploy` 用の `aws-cdk-prod-deploy`（`main` ブランチのみ・承認必須・管理者バイパス禁止）に分離する。Secret は置かず、識別子だけを各 Environment の変数に置く |
-| デプロイ対象と変更セット検査 | [`bin/github-deploy.ts`](bin/github-deploy.ts)（`@aws-cdk/toolkit-lib`）で `AwsCdkStack` だけを選び（`--exclusively` 相当）、変更セットで diff / deploy する。diff は `fallbackToTemplate: false` とし、`AlarmEmail` 等の既存パラメータ値をデプロイ済みスタックから引き継いで deploy と同じ実効パラメータで評価する。本番 `deploy` はまず既存の残留 `gha-*` 変更セットをすべて削除したうえで `execute: false` で `gha-<run id>-<attempt>` を作成し、(1) 変更セット自身の Original テンプレート（`GetTemplate --change-set-name`）が合成済みテンプレートと完全一致すること、(2) 変更セットの実パラメータが正本とデプロイ済みスタックに一致すること、(3) `DescribeChangeSet`・許可フィールド以外すべてを完全一致比較するテンプレート全体比較（最上位の `Rules`/`Description`/`Metadata`、リソースキー集合、各リソースの `DeletionPolicy`/`UpdateReplacePolicy`/`DependsOn` 等を含む）・マクロ検査（`Transform` および任意の箇所の `Fn::Transform` を拒否）のすべてを満たすことを確認したときだけ検証済み変更セット ID（ARN）を `execute-change-set` に渡す。拒否時は作成した変更セットを削除する。OIDC 信頼スタックと本番実行ロールスタックはワークフローから変更しない |
+| デプロイ対象と変更セット検査 | [`bin/github-deploy.ts`](bin/github-deploy.ts)（`@aws-cdk/toolkit-lib`）で `AwsCdkStack` だけを選び（`--exclusively` 相当）、変更セットで diff / deploy する。diff は `fallbackToTemplate: false` とし、`AlarmEmail` 等の既存パラメータ値をデプロイ済みスタックから引き継いで deploy と同じ実効パラメータで評価する。本番 `deploy` はまず既存の残留 `gha-*` 変更セットをすべて削除したうえで `execute: false` で `gha-<run id>-<attempt>` を作成し、(1) 変更セット自身の Original テンプレート（`GetTemplate --change-set-name`）が合成済みテンプレートと一致すること（`dailybatchsfn40EFB89E` の既知完了通知 `Message` / `Subject` における非 ASCII → `?` の読み戻し変換を除く完全一致）、(2) 変更セットの実パラメータが正本とデプロイ済みスタックに一致すること、(3) `DescribeChangeSet`・許可フィールド以外すべてを完全一致比較するテンプレート全体比較（最上位の `Rules`/`Description`/`Metadata`、リソースキー集合、各リソースの `DeletionPolicy`/`UpdateReplacePolicy`/`DependsOn` 等を含む）・マクロ検査（`Transform` および任意の箇所の `Fn::Transform` を拒否）のすべてを満たすことを確認したときだけ検証済み変更セット ID（ARN）を `execute-change-set` に渡す。拒否時は作成した変更セットを削除する。OIDC 信頼スタックと本番実行ロールスタックはワークフローから変更しない |
 | ログ | 秘密値はテンプレートに置かない（OpenAI キーは Secrets Manager、API キーの値は AWS が生成）。Lambda/ECS の環境変数とパラメータは [`deploy-log-exposure.test.ts`](test/deploy-log-exposure.test.ts) の許可リストで固定する。CDK の出力は stdout / stderr ごと捨て、固定コードだけを出す（次節） |
 
 正本は [`deploy/github-deploy-targets.json`](deploy/github-deploy-targets.json)。信頼ポリシー（[`lib/github-oidc-deploy-stack.ts`](lib/github-oidc-deploy-stack.ts)）、本番実行ロール（[`lib/github-production-execution.ts`](lib/github-production-execution.ts)）、認証前の検査が同じファイルを読む。合成結果は [`github-oidc-deploy.test.ts`](test/github-oidc-deploy.test.ts)、ランナーと変更セット検査は [`github-deploy-runner.test.ts`](test/github-deploy-runner.test.ts)、ワークフローと検査は [`test_ci_aws_cdk_deploy.py`](../.github/scripts/test_ci_aws_cdk_deploy.py) で固定する。workflow のファイル名・Environment 名・ブランチを変えると `sub` が変わるため、信頼スタックの再適用が必要になる。
@@ -169,7 +169,7 @@ CDK の `deploy` ロールは CloudFormation に `cfn-exec-role` を渡す。既
    - CDK の `DockerImageAsset` は合成時のソースハッシュ（64 桁 hex タグ）で ECR イメージを参照するため、不変のダイジェスト（`@sha256:...`）で固定する方式ではない。共有 bootstrap ECR リポジトリへ push できる主体（`image-publishing` ロール等）が同一タグの中身を差し替えた場合、テンプレート上の 64 桁タグの一致だけでは承認済みビルド成果物との同一性まで保証できない。
 5. **対象外の変更と運用上の留意点**:
    - 本番自動デプロイで許可するのは上記イメージ更新のみ。リソース追加・削除・環境変数・権限・ネットワーク・API・シークレット・Scheduler・スタックタグ変更・パラメータ値のみの変更・最上位または許可外の `Metadata` 変更・`Rules`/`Description`/`DeletionPolicy`/`DependsOn` 変更・`Transform`/`Fn::Transform` マクロ・`ChangeSetType=IMPORT` 変更セットはワークフローまたは IAM 条件で拒否され、オーナーが手元の管理者プロファイルで適用する。手元の管理者デプロイで `AwsCdkStack` の `RoleARN` を一時的に戻した場合は、完了後に必ず `youtube-study-space-aws-cdk-cfn-exec-prod` へ戻す（手順 6 参照）。
-   - **IMPORT 拒否条件の範囲**: `ProductionStackRole` / `ProductionDiffStackRole` の `cloudformation:ImportResourceTypes` 条件（`Null: true` + `Null: false` の明示 `Deny`）が防ぐのは `ChangeSetType=IMPORT`（`ResourcesToImport` を指定する明示的リソースインポート）のみであり、`CREATE`/`UPDATE` 変更セットに `ImportExistingResources=true` を付けて既存リソースを自動取り込みする操作は IAM 条件キーの仕様上この条件の対象外である（通常のワークフロー実行では `toolkit-lib` は `ImportExistingResources` を指定せず、`DescribeChangeSet` に `Action: Import` が現れた場合もランナーの変更セット検査が拒否する）。
+   - **IMPORT 拒否条件の範囲**: `ProductionStackRole` / `ProductionDiffStackRole` の `cloudformation:ImportResourceTypes` 条件（`Null: true` + `Null: false` の明示 `Deny`）が防ぐのは `ChangeSetType=IMPORT`（`ResourcesToImport` を指定する明示的リソースインポート）のみであり、`CREATE`/`UPDATE` 変更セットに `ImportExistingResources=true` を付けて既存リソースを自動取り込みする操作は IAM 条件キーの仕様上この条件の対象外である（通常のワークフロー実行では同梱の `toolkit-lib` の deploy が `ImportExistingResources: false` を明示送信し、`DescribeChangeSet` に `Action: Import` が現れた場合もランナーの変更セット検査が拒否する）。
    - **スタックタグ**: `youtube-study-space-aws-cdk-cfn-exec-prod` には `AWS::ECS::TaskDefinition` 登録時の `ecs:TagResource`（`ecs:CreateAction = RegisterTaskDefinition` 限定）以外のタグ変更権限（Lambda 等の `TagResource` / `UntagResource`）を付与していない。スタックレベルのタグを追加・変更すると配下リソースへ伝播して権限不足になるため、スタックタグは自動デプロイや `RoleARN` 切り替えのダミー更新に使わない。
    - **SFN Permissions Boundary のスタック外管理**: 4 つの SFN ロールへの Permissions Boundary（`youtube-study-space-aws-cdk-sfn-boundary-prod`）は `AwsCdkStack` 外から AWS CLI で付与している。将来の手元管理者デプロイで SFN の `AWS::IAM::Role` リソース定義自体を変更・再作成した場合は、完了後に 4 ロールの Permissions Boundary が維持されているか確認し、外れていれば再付与する（外れたままではバッチ更新時の `iam:PutRolePolicy` が AWS IAM 側で fail-closed 拒否される）。
    - **Termination Protection**: `AwsCdkStack` は既定（`terminationProtection: false`）で合成する。本番スタックで Termination Protection を手動有効化すると、デプロイ時に `toolkit-lib` が設定同期のため `cloudformation:UpdateTerminationProtection` を呼ぶが、`ProductionStackRole` はこの権限を意図的に持たないため失敗する。無効のまま運用するか、有効化する場合は CDK 側にも `terminationProtection: true` を明記して手元管理者デプロイで同期する。
@@ -333,12 +333,116 @@ AWS の IAM と `AwsCdkStack` の `RoleARN` を変更するため、本番アカ
    - **イメージ更新以外の差分が先にある場合（一時的に管理者ロールへ戻した場合の復旧）**: 先に従来の管理者ロール（`-c productionAdminExecRole=true` なし）で通常デプロイして差分を解消する。その直後はテンプレート・パラメータに差分がなくなるため、そのまま下の「差分ゼロ時の `RoleARN` 切り替え手順」へ進んで専用実行ロールへ戻す。
    - **差分ゼロ時の `RoleARN` 切り替え手順（テンプレート・パラメータに差分がない場合）**: **この手順の開始から末尾チェックリストの完了確認まで、本番の GitHub Actions（`diff` / `deploy`）は実行しない（停止しておく）。** CloudFormation はテンプレート・パラメータ・タグが同一のままでは `--role-arn` を変えても `No updates are to be performed` を返し、テンプレート最上位の `Metadata` だけの変更も更新対象として受け付けない。**スタックタグ（`--tags`）は使わず**（タグ変更が配下リソースへ伝播し、`cfn-exec-prod` で権限不足になるため）、次のいずれかで切り替える。
      - **(a) 次のイメージ更新とまとめて戻す**: 次のイメージ更新を `-c productionAdminExecRole=true` 付きで 1 回手元適用する。
-     - **(b) 単一リソースの `Metadata` 属性を一時変更して戻す（即時切替）**: `soraride-prod` 管理者プロファイルから、物理リソースや稼働に影響しない 1 リソース（例: `BatchLogGroup`）の **リソース属性 `Metadata`** を一時変更 → 復元する。**`aws cloudformation get-template` の出力は `dailybatchsfn40EFB89E` の日本語が `?` に化けておりそのまま再提出すると SFN の `DefinitionString` 更新が混入するため使わない。**
-       1. 本番へデプロイ済みのコミットを checkout し、`pnpm cdk:diff AwsCdkStack --profile soraride-prod --parameters ...` で差分ゼロであることを確認したうえで `pnpm cdk:synth` を実行し、`cdk.out/AwsCdkStack.template.json`（UTF-8 原文）を元テンプレートとして取得する。
-       2. 元テンプレートの複製で対象 1 リソース（例: `BatchLogGroup`）の `Metadata` に一時キー（例: `"role-switch": "1"`）だけを追加し、bootstrap の S3 バケットへ配置する。
-       3. `soraride-prod` 管理者プロファイルから `--role-arn arn:aws:iam::652333062396:role/youtube-study-space-aws-cdk-cfn-exec-prod`、`--capabilities CAPABILITY_IAM`、および全 5 パラメータ（`GoogleCloudProject` / `GcpWifAudience` / `GcpWifServiceAccountEmail` / `AlarmEmail` / `BootstrapVersion`）に `UsePreviousValue=true` を指定して変更セットを作成する。`describe-change-set` で対象 1 リソースの `Metadata` 更新のみ（`Replacement: False`・SFN `DefinitionString` を含む他リソース無変更）であることを確認してから実行し、`aws cloudformation wait stack-update-complete` で完了を待つ。
-       4. 一時キーのない元の UTF-8 合成テンプレートを S3 へ配置し、同じく `--role-arn arn:aws:iam::652333062396:role/youtube-study-space-aws-cdk-cfn-exec-prod`、`--capabilities CAPABILITY_IAM`、全 5 パラメータの `UsePreviousValue=true` で変更セットを作成する。`describe-change-set` で一時キーの除去のみであることを確認してから実行し、`aws cloudformation wait stack-update-complete` まで待つ。
-       5. 完了後に下の確認チェックリスト（`RoleARN`・テンプレートに一時キーが残っていないこと・4 SFN ロールの Permissions Boundary・残留変更セットの整理）をすべて確認してから、本番の GitHub Actions（`diff` / `deploy`）を再開する。
+     - **(b) 単一リソース（`BatchLogGroupFA0EEAC1`）の `Metadata` 属性を一時変更して戻す（即時切替）**: `soraride-prod` 管理者プロファイルから、物理リソースや稼働に影響しない `BatchLogGroupFA0EEAC1` の **リソース属性 `Metadata`** を一時変更 → 復元する。**`aws cloudformation get-template` の出力は `dailybatchsfn40EFB89E` の日本語が `?` に化けておりそのまま再提出すると SFN の `DefinitionString` 更新が混入するため使わない。** また `AwsCdkStack.template.json` は約 114 KiB あり CloudFormation `--template-body` の上限（51,200 バイト）を超えるため、bootstrap バケットの一時プレフィックス（`manual-role-switch/`）へ配置して `--template-url` で渡す。
+       1. **(a) デプロイ済みコミットで差分ゼロを確認し、UTF-8 原文テンプレートを合成する**: 本番にデプロイ済みのコミットを checkout し、現行スタックの `AlarmEmail` を含む実効パラメータで差分がないことを確認する（メールアドレスの実値は環境変数経由でのみ扱い、ログや公開場所へ出力しない）。
+
+          ```text
+          cd aws-cdk
+          ALARM_EMAIL=$(aws cloudformation describe-stacks \
+            --stack-name AwsCdkStack --region ap-northeast-1 --profile soraride-prod \
+            --query "Stacks[0].Parameters[?ParameterKey=='AlarmEmail'].ParameterValue | [0]" \
+            --output text)
+          [ "$ALARM_EMAIL" = "None" ] && ALARM_EMAIL=""
+          pnpm cdk:diff AwsCdkStack --profile soraride-prod \
+            --parameters "AwsCdkStack:GoogleCloudProject=youtube-study-space" \
+            --parameters "AwsCdkStack:GcpWifAudience=//iam.googleapis.com/projects/906336399194/locations/global/workloadIdentityPools/aws-runtime/providers/aws-provider" \
+            --parameters "AwsCdkStack:GcpWifServiceAccountEmail=youtube-study-space@appspot.gserviceaccount.com" \
+            --parameters "AwsCdkStack:AlarmEmail=${ALARM_EMAIL}"
+          pnpm cdk:synth AwsCdkStack --quiet
+          ```
+
+       2. **(b) `BatchLogGroupFA0EEAC1` の `Metadata` に一時キーを加えたテンプレートを作成する**: `jq` で一時キー `"role-switch": "1"` だけを追加し、差分がその 1 行のみであることを確認する。
+
+          ```text
+          WORK_DIR=$(mktemp -d)
+          cp cdk.out/AwsCdkStack.template.json "${WORK_DIR}/original.json"
+          jq '.Resources.BatchLogGroupFA0EEAC1.Metadata["role-switch"] = "1"' \
+            "${WORK_DIR}/original.json" > "${WORK_DIR}/add-meta.json"
+          diff -u <(jq -S . "${WORK_DIR}/original.json") <(jq -S . "${WORK_DIR}/add-meta.json")
+          ```
+
+       3. **(c) テンプレートを S3（bootstrap バケットの一時プレフィックス）へ配置する**:
+
+          ```text
+          BUCKET="cdk-hnb659fds-assets-652333062396-ap-northeast-1"
+          aws s3 cp "${WORK_DIR}/add-meta.json" "s3://${BUCKET}/manual-role-switch/add-meta.json" \
+            --region ap-northeast-1 --profile soraride-prod
+          aws s3 cp "${WORK_DIR}/original.json" "s3://${BUCKET}/manual-role-switch/original.json" \
+            --region ap-northeast-1 --profile soraride-prod
+          ```
+
+       4. **(d)〜(g) 1 回目の変更セット作成・検証・実行（`RoleARN` を専用実行ロールへ切替）**: `--role-arn`、`--capabilities CAPABILITY_IAM`、全 5 パラメータの `UsePreviousValue=true` を指定して作成し、`Status == CREATE_COMPLETE` / `ExecutionStatus == AVAILABLE` かつ変更が `BatchLogGroupFA0EEAC1` の `Metadata` 1 件のみ（`Replacement: False`）であることを確認してから、取得した変更セット ARN で実行して完了を待つ（想定外の差分があれば `delete-change-set` で破棄して中止する）。
+
+          ```text
+          CS1_ARN=$(aws cloudformation create-change-set \
+            --stack-name AwsCdkStack \
+            --change-set-name manual-role-switch-add \
+            --change-set-type UPDATE \
+            --template-url "https://s3.ap-northeast-1.amazonaws.com/${BUCKET}/manual-role-switch/add-meta.json" \
+            --role-arn arn:aws:iam::652333062396:role/youtube-study-space-aws-cdk-cfn-exec-prod \
+            --capabilities CAPABILITY_IAM \
+            --parameters \
+              ParameterKey=GoogleCloudProject,UsePreviousValue=true \
+              ParameterKey=GcpWifAudience,UsePreviousValue=true \
+              ParameterKey=GcpWifServiceAccountEmail,UsePreviousValue=true \
+              ParameterKey=AlarmEmail,UsePreviousValue=true \
+              ParameterKey=BootstrapVersion,UsePreviousValue=true \
+            --region ap-northeast-1 --profile soraride-prod \
+            --query Id --output text)
+          aws cloudformation wait change-set-create-complete \
+            --stack-name AwsCdkStack --change-set-name "${CS1_ARN}" \
+            --region ap-northeast-1 --profile soraride-prod
+          aws cloudformation describe-change-set \
+            --stack-name AwsCdkStack --change-set-name "${CS1_ARN}" \
+            --region ap-northeast-1 --profile soraride-prod \
+            --query "{Status:Status,ExecutionStatus:ExecutionStatus,NextToken:NextToken,Changes:Changes[].ResourceChange.{Action:Action,LogicalResourceId:LogicalResourceId,Replacement:Replacement,Scope:Scope}}"
+          # Status=CREATE_COMPLETE, ExecutionStatus=AVAILABLE, NextToken=null かつ BatchLogGroupFA0EEAC1 の Metadata（Replacement=False）1 件のみであることを確認後に実行
+          aws cloudformation execute-change-set \
+            --stack-name AwsCdkStack --change-set-name "${CS1_ARN}" \
+            --region ap-northeast-1 --profile soraride-prod
+          aws cloudformation wait stack-update-complete \
+            --stack-name AwsCdkStack \
+            --region ap-northeast-1 --profile soraride-prod
+          ```
+
+       5. **(h) 2 回目の変更セットで一時キーを除去して元の UTF-8 テンプレートへ戻し、一時ファイルを削除する**:
+
+          ```text
+          CS2_ARN=$(aws cloudformation create-change-set \
+            --stack-name AwsCdkStack \
+            --change-set-name manual-role-switch-revert \
+            --change-set-type UPDATE \
+            --template-url "https://s3.ap-northeast-1.amazonaws.com/${BUCKET}/manual-role-switch/original.json" \
+            --role-arn arn:aws:iam::652333062396:role/youtube-study-space-aws-cdk-cfn-exec-prod \
+            --capabilities CAPABILITY_IAM \
+            --parameters \
+              ParameterKey=GoogleCloudProject,UsePreviousValue=true \
+              ParameterKey=GcpWifAudience,UsePreviousValue=true \
+              ParameterKey=GcpWifServiceAccountEmail,UsePreviousValue=true \
+              ParameterKey=AlarmEmail,UsePreviousValue=true \
+              ParameterKey=BootstrapVersion,UsePreviousValue=true \
+            --region ap-northeast-1 --profile soraride-prod \
+            --query Id --output text)
+          aws cloudformation wait change-set-create-complete \
+            --stack-name AwsCdkStack --change-set-name "${CS2_ARN}" \
+            --region ap-northeast-1 --profile soraride-prod
+          aws cloudformation describe-change-set \
+            --stack-name AwsCdkStack --change-set-name "${CS2_ARN}" \
+            --region ap-northeast-1 --profile soraride-prod \
+            --query "{Status:Status,ExecutionStatus:ExecutionStatus,NextToken:NextToken,Changes:Changes[].ResourceChange.{Action:Action,LogicalResourceId:LogicalResourceId,Replacement:Replacement,Scope:Scope}}"
+          # 同様に Status=CREATE_COMPLETE, ExecutionStatus=AVAILABLE, NextToken=null かつ BatchLogGroupFA0EEAC1 の Metadata（Replacement=False）1 件のみであることを確認後に実行
+          aws cloudformation execute-change-set \
+            --stack-name AwsCdkStack --change-set-name "${CS2_ARN}" \
+            --region ap-northeast-1 --profile soraride-prod
+          aws cloudformation wait stack-update-complete \
+            --stack-name AwsCdkStack \
+            --region ap-northeast-1 --profile soraride-prod
+          aws s3 rm "s3://${BUCKET}/manual-role-switch/add-meta.json" --region ap-northeast-1 --profile soraride-prod
+          aws s3 rm "s3://${BUCKET}/manual-role-switch/original.json" --region ap-northeast-1 --profile soraride-prod
+          rm -rf "${WORK_DIR}" cdk.out
+          ```
+
+       6. **(i) 完了確認**: 下の「Actions 再開前の確認」チェックリスト 4 点をすべて確認してから、本番の GitHub Actions（`diff` / `deploy`）を再開する。
    - **Actions 再開前の確認（初回移行・管理者ロール復旧の共通チェックリスト）**: 次の 4 点をすべて確認してから GitHub Actions の本番 `diff` / `deploy` を再開する。
      1. `AwsCdkStack` が正常状態（`UPDATE_COMPLETE` または `CREATE_COMPLETE`）かつ `RoleARN` が専用実行ロールであること:
         `aws cloudformation describe-stacks --stack-name AwsCdkStack --region ap-northeast-1 --profile soraride-prod --query "Stacks[0].[StackStatus,RoleARN]"`

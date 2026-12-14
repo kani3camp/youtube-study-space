@@ -14,6 +14,7 @@ import {
 import * as cdk from 'aws-cdk-lib'
 import * as iam from 'aws-cdk-lib/aws-iam'
 import * as sns from 'aws-cdk-lib/aws-sns'
+import { configureApp } from '../lib/app'
 import { AwsCdkStack } from '../lib/aws-cdk-stack'
 import {
 	assertProductionTemplateStructure,
@@ -30,6 +31,7 @@ import {
 	isPublishableSummary,
 	matchesSynthesizedProductionTemplate,
 	PUBLISHED_LINES,
+	resolveBootstrapQualifier,
 	runFromEnvironment,
 	SilentDecisionIoHost,
 	securityApproval,
@@ -1597,5 +1599,112 @@ describe('production two-phase deploy and change-set inspection gate', () => {
 			])
 			expect(() => validateProductionChangeSet(cs as any, pureSummary)).toThrow(ToolkitError)
 		}
+	})
+
+	test('propagates custom bootstrapQualifier from synthesis through ProductionGuardContext to Lambda and ECS image validation', async () => {
+		const customQualifier = 'customq1'
+		expect(resolveBootstrapQualifier(undefined)).toBe('hnb659fds')
+		expect(resolveBootstrapQualifier({ '@aws-cdk/core:bootstrapQualifier': customQualifier })).toBe(customQualifier)
+		for (const invalid of ['', 'too-long-11', 'bad/char', 'hnb659fds*', 123]) {
+			expect(() => resolveBootstrapQualifier({ '@aws-cdk/core:bootstrapQualifier': invalid })).toThrow(ToolkitError)
+		}
+
+		// カスタム qualifier で AwsCdkStack を本番 deploy モード合成する。
+		const app = new cdk.App({
+			context: {
+				'@aws-cdk/core:bootstrapQualifier': customQualifier,
+				'aws:cdk:enable-path-metadata': true,
+				'aws:cdk:enable-asset-metadata': true,
+			},
+		})
+		configureApp(app, 'deploy')
+		const synthesized = structuredClone(app.synth().getStackByName('AwsCdkStack').template) as Record<string, any>
+
+		const lambdaId = PRODUCTION_LAMBDA_TARGETS[0].logicalId
+		const batchId = PRODUCTION_BATCH_TASK_DEFINITION.logicalId
+		expect(synthesized.Resources[lambdaId].Properties.Code.ImageUri['Fn::Sub']).toContain(
+			`/cdk-${customQualifier}-container-assets-`,
+		)
+		expect(synthesized.Resources[batchId].Properties.ContainerDefinitions[0].Image['Fn::Sub']).toContain(
+			`/cdk-${customQualifier}-container-assets-`,
+		)
+
+		const customSubImageUri = (tag: string) => ({
+			'Fn::Sub': `\${AWS::AccountId}.dkr.ecr.\${AWS::Region}.\${AWS::URLSuffix}/cdk-${customQualifier}-container-assets-\${AWS::AccountId}-\${AWS::Region}:${tag}`,
+		})
+		const deployed = structuredClone(synthesized)
+		deployed.Resources[lambdaId].Properties.Code.ImageUri = customSubImageUri(OLD_TAG)
+		deployed.Resources[lambdaId].Metadata['aws:asset:path'] = `asset.${OLD_TAG}`
+		deployed.Resources[batchId].Properties.ContainerDefinitions[0].Image = customSubImageUri(OLD_TAG)
+
+		// 既定 qualifier（不一致）では Lambda / ECS とも拒否される。
+		const mismatched = compareProductionTemplates(deployed, synthesized, prodTarget)
+		expect(mismatched.valid).toBe(false)
+
+		// カスタム qualifier を ProductionGuardContext 経由で渡すと、合成〜execute() まで通しで通過する。
+		const deployedParameters: Record<string, string> = {
+			...prodTarget.parameters,
+			AlarmEmail: '',
+			BootstrapVersion: `/cdk-bootstrap/${customQualifier}/version`,
+		}
+		const changeSetParams = Object.entries(deployedParameters).map(([ParameterKey, ParameterValue]) => ({
+			ParameterKey,
+			ParameterValue,
+		}))
+		const changeSet = makeChangeSet(
+			[
+				lambdaChange(),
+				batchChange(),
+				...PRODUCTION_SFN_POLICIES.map((p) => sfnPolicyDynamicChange(p.policyLogicalId)),
+			],
+			{ Parameters: changeSetParams },
+		)
+		const host = new SilentDecisionIoHost(false, {
+			stackName: 'AwsCdkStack',
+			target: prodTarget,
+			templates: { deployed, synthesized, deployedParameters },
+			bootstrapQualifier: customQualifier,
+		})
+		const cfnClient: ProductionCfnClient = {
+			getDeployedTemplate: jest.fn(async () => deployed),
+			getDeployedParameters: jest.fn(async () => deployedParameters),
+			getChangeSetTemplate: jest.fn(async () => structuredClone(synthesized)),
+			purgeExistingGhaChangeSets: jest.fn(async () => {}),
+			deleteChangeSet: jest.fn(async () => {}),
+		}
+		const deploy = jest.fn(async (_cx: unknown, options: any) => {
+			if (options.deploymentMethod.method === 'change-set') {
+				const ok = await host.requestResponse(
+					request(
+						'CDK_TOOLKIT_I5060',
+						{ permissionChangeType: PermissionChangeType.NONE, templateDiffs: makeTemplateDiffs({}) },
+						true,
+					),
+				)
+				expect(ok).toBe(true)
+				await host.notify({
+					time: new Date(),
+					level: 'info',
+					action: 'deploy',
+					code: 'CDK_TOOLKIT_I5900',
+					message: 'prepared',
+					data: { type: 'did-deploy-stack', noOp: false, outputs: {}, stackArn: PROD_STACK_ARN, changeSet },
+				})
+			}
+			return { stacks: [] }
+		})
+		const lines = await execute(
+			{ diff: jest.fn(), deploy } as unknown as ToolkitLike,
+			host,
+			{} as never,
+			config,
+			prodTarget,
+			'deploy',
+			CHANGE_SET_NAME,
+			changeSetDiffMethod(prodTarget),
+			cfnClient,
+		)
+		expect(lines).toEqual(['CHANGES_PRESENT', 'RESULT ok'])
+		expect(deploy).toHaveBeenCalledTimes(2)
 	})
 })

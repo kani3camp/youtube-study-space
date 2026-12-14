@@ -82,6 +82,18 @@ export type ProductionGuardContext = {
 	stackName: string
 	target: GitHubDeployTarget
 	templates?: ProductionTemplates
+	bootstrapQualifier?: string
+}
+
+const BOOTSTRAP_QUALIFIER_PATTERN = /^[A-Za-z0-9_-]{1,10}$/
+
+export const resolveBootstrapQualifier = (context?: Record<string, unknown>): string => {
+	const raw = context?.['@aws-cdk/core:bootstrapQualifier']
+	const qualifier = raw === undefined ? DefaultStackSynthesizer.DEFAULT_QUALIFIER : raw
+	if (typeof qualifier !== 'string' || !BOOTSTRAP_QUALIFIER_PATTERN.test(qualifier)) {
+		throw new ToolkitError('DisallowedProductionChange', 'invalid bootstrap qualifier')
+	}
+	return qualifier
 }
 
 // テンプレート差分の検査結果。秘密値や差分本文は保持せず、許可対象 ID の判定結果だけを保持する。
@@ -155,6 +167,9 @@ export const extractBootstrapImageTag = (
 	target: GitHubDeployTarget,
 	bootstrapQualifier = DefaultStackSynthesizer.DEFAULT_QUALIFIER,
 ): string | undefined => {
+	if (!BOOTSTRAP_QUALIFIER_PATTERN.test(bootstrapQualifier)) {
+		return undefined
+	}
 	const subPrefix = `\${AWS::AccountId}.dkr.ecr.\${AWS::Region}.\${AWS::URLSuffix}/cdk-${bootstrapQualifier}-container-assets-\${AWS::AccountId}-\${AWS::Region}:`
 	if (isRecord(value)) {
 		const keys = Object.keys(value)
@@ -209,6 +224,7 @@ const isAllowedLambdaMetadata = (
 const isLambdaImageUriOnlyDiff = (
 	resourceDiff: Record<string, unknown>,
 	target: GitHubDeployTarget,
+	bootstrapQualifier = DefaultStackSynthesizer.DEFAULT_QUALIFIER,
 ): boolean => {
 	if (resourceDiff.isAddition === true || resourceDiff.isRemoval === true) return false
 	const otherChanges = isRecord(resourceDiff.otherChanges) ? resourceDiff.otherChanges : {}
@@ -226,7 +242,7 @@ const isLambdaImageUriOnlyDiff = (
 	if (!util.isDeepStrictEqual(withoutKey(codeDiff.oldValue, 'ImageUri'), withoutKey(codeDiff.newValue, 'ImageUri'))) {
 		return false
 	}
-	const newTag = extractBootstrapImageTag(codeDiff.newValue.ImageUri, target)
+	const newTag = extractBootstrapImageTag(codeDiff.newValue.ImageUri, target, bootstrapQualifier)
 	if (newTag === undefined) return false
 	if (otherKeys.includes('Metadata')) {
 		const mdDiff = otherChanges.Metadata
@@ -240,6 +256,7 @@ const isLambdaImageUriOnlyDiff = (
 const isBatchImageOnlyDiff = (
 	resourceDiff: Record<string, unknown>,
 	target: GitHubDeployTarget,
+	bootstrapQualifier = DefaultStackSynthesizer.DEFAULT_QUALIFIER,
 ): boolean => {
 	if (resourceDiff.isAddition === true || resourceDiff.isRemoval === true) return false
 	const otherChanges = isRecord(resourceDiff.otherChanges) ? resourceDiff.otherChanges : {}
@@ -259,13 +276,14 @@ const isBatchImageOnlyDiff = (
 	if (!util.isDeepStrictEqual(withoutKey(oldContainer, 'Image'), withoutKey(newContainer, 'Image'))) {
 		return false
 	}
-	return isAllowedBootstrapImageUri(newContainer.Image, target)
+	return isAllowedBootstrapImageUri(newContainer.Image, target, bootstrapQualifier)
 }
 
 const isPureLambdaImageUriOnlyChange = (
 	deployed: unknown,
 	synthesized: unknown,
 	target: GitHubDeployTarget,
+	bootstrapQualifier = DefaultStackSynthesizer.DEFAULT_QUALIFIER,
 ): boolean => {
 	if (!isRecord(deployed) || !isRecord(synthesized)) return false
 	if (deployed.Type !== 'AWS::Lambda::Function' || synthesized.Type !== 'AWS::Lambda::Function') return false
@@ -299,7 +317,7 @@ const isPureLambdaImageUriOnlyChange = (
 	}
 	const oldUri = deployed.Properties.Code.ImageUri
 	const newUri = synthesized.Properties.Code.ImageUri
-	const newTag = extractBootstrapImageTag(newUri, target)
+	const newTag = extractBootstrapImageTag(newUri, target, bootstrapQualifier)
 	if (newTag === undefined || util.isDeepStrictEqual(oldUri, newUri)) {
 		return false
 	}
@@ -310,6 +328,7 @@ const isPureBatchImageOnlyChange = (
 	deployed: unknown,
 	synthesized: unknown,
 	target: GitHubDeployTarget,
+	bootstrapQualifier = DefaultStackSynthesizer.DEFAULT_QUALIFIER,
 ): boolean => {
 	if (!isRecord(deployed) || !isRecord(synthesized)) return false
 	if (deployed.Type !== 'AWS::ECS::TaskDefinition' || synthesized.Type !== 'AWS::ECS::TaskDefinition') return false
@@ -340,7 +359,10 @@ const isPureBatchImageOnlyChange = (
 	if (!util.isDeepStrictEqual(withoutKey(oldContainer, 'Image'), withoutKey(newContainer, 'Image'))) {
 		return false
 	}
-	return !util.isDeepStrictEqual(oldContainer.Image, newContainer.Image) && isAllowedBootstrapImageUri(newContainer.Image, target)
+	return (
+		!util.isDeepStrictEqual(oldContainer.Image, newContainer.Image) &&
+		isAllowedBootstrapImageUri(newContainer.Image, target, bootstrapQualifier)
+	)
 }
 
 const isPureUnchangedSfnPolicy = (deployed: unknown, synthesized: unknown): boolean => {
@@ -494,6 +516,7 @@ export const compareProductionTemplates = (
 	deployedTemplate: unknown,
 	synthesizedTemplate: unknown,
 	target: GitHubDeployTarget,
+	bootstrapQualifier = DefaultStackSynthesizer.DEFAULT_QUALIFIER,
 ): ProductionTemplateDiffSummary => {
 	const empty: ProductionTemplateDiffSummary = {
 		valid: false,
@@ -550,7 +573,7 @@ export const compareProductionTemplates = (
 			if (util.isDeepStrictEqual(deployedRes, synthesizedRes)) {
 				continue
 			}
-			if (isPureLambdaImageUriOnlyChange(deployedRes, synthesizedRes, target)) {
+			if (isPureLambdaImageUriOnlyChange(deployedRes, synthesizedRes, target, bootstrapQualifier)) {
 				validLambdaImageIds.add(logicalId)
 				continue
 			}
@@ -560,7 +583,7 @@ export const compareProductionTemplates = (
 			if (util.isDeepStrictEqual(deployedRes, synthesizedRes)) {
 				continue
 			}
-			if (isPureBatchImageOnlyChange(deployedRes, synthesizedRes, target)) {
+			if (isPureBatchImageOnlyChange(deployedRes, synthesizedRes, target, bootstrapQualifier)) {
 				validBatchImageChange = true
 				continue
 			}
@@ -617,6 +640,7 @@ export const inspectProductionTemplateDiff = (
 	stackName: string,
 	target: GitHubDeployTarget,
 	templates?: ProductionTemplates,
+	bootstrapQualifier = DefaultStackSynthesizer.DEFAULT_QUALIFIER,
 ): ProductionTemplateDiffSummary => {
 	const empty: ProductionTemplateDiffSummary = {
 		valid: false,
@@ -646,7 +670,7 @@ export const inspectProductionTemplateDiff = (
 	}
 
 	if (templates !== undefined) {
-		return compareProductionTemplates(templates.deployed, templates.synthesized, target)
+		return compareProductionTemplates(templates.deployed, templates.synthesized, target, bootstrapQualifier)
 	}
 
 	const resources = isRecord(stackDiff.resources) && isRecord(stackDiff.resources.diffs)
@@ -657,14 +681,14 @@ export const inspectProductionTemplateDiff = (
 	const validLambdaImageIds = new Set<string>()
 	for (const logicalId of ALLOWED_PRODUCTION_LAMBDA_IDS) {
 		const rd = resources[logicalId]
-		if (isRecord(rd) && rd.isDifferent === true && isLambdaImageUriOnlyDiff(rd, target)) {
+		if (isRecord(rd) && rd.isDifferent === true && isLambdaImageUriOnlyDiff(rd, target, bootstrapQualifier)) {
 			validLambdaImageIds.add(logicalId)
 		}
 	}
 
 	const batchRd = resources[PRODUCTION_BATCH_TASK_DEFINITION.logicalId]
 	const validBatchImageChange =
-		isRecord(batchRd) && batchRd.isDifferent === true && isBatchImageOnlyDiff(batchRd, target)
+		isRecord(batchRd) && batchRd.isDifferent === true && isBatchImageOnlyDiff(batchRd, target, bootstrapQualifier)
 
 	const unchangedSfnPolicyIds = new Set<string>()
 	for (const policyId of ALLOWED_PRODUCTION_SFN_POLICY_IDS) {
@@ -1165,6 +1189,7 @@ export class SilentDecisionIoHost implements IIoHost {
 					this.productionGuard.stackName,
 					this.productionGuard.target,
 					this.productionGuard.templates,
+					this.productionGuard.bootstrapQualifier,
 				)
 				this.productionTemplateDiff = summary
 				if (!summary.valid) {
@@ -1554,10 +1579,7 @@ export const runFromEnvironment = async (
 			const cdkJson = JSON.parse(
 				fs.readFileSync(path.join(args.appDirectory, 'cdk.json'), 'utf8'),
 			) as { app: string; context?: Record<string, unknown> }
-			const bootstrapQualifier =
-				typeof cdkJson.context?.['@aws-cdk/core:bootstrapQualifier'] === 'string'
-					? cdkJson.context['@aws-cdk/core:bootstrapQualifier']
-					: DefaultStackSynthesizer.DEFAULT_QUALIFIER
+			const bootstrapQualifier = resolveBootstrapQualifier(cdkJson.context)
 			const createToolkit = (ioHost: SilentDecisionIoHost) =>
 				new Toolkit({
 					ioHost,
@@ -1595,6 +1617,7 @@ export const runFromEnvironment = async (
 						synthesized: synthesizedTemplate as Record<string, unknown>,
 						deployedParameters,
 					},
+					bootstrapQualifier,
 				})
 				activeToolkit = createToolkit(host)
 			}
