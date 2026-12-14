@@ -6,7 +6,7 @@ GitHub Actions のワークフローを「人間が実行したいユースケ�
 > [!NOTE]
 > - 本書は **設計と移行の現在地** を記録します。実クラウドでの成否は対象 Run の実行結果で確認してください。
 > - 本書の記述と実際のコードが異なる場合は、`dev`（本番は `main`）上の現行コード・ワークフロー・GitHub / GCP / AWS の実設定を優先します。
-> - AWS CDK の手動デプロイは対象外とし、挙動を変更しません。
+> - AWS CDK（`aws-cdk/`）の DEV デプロイは `deploy-aws-cdk.yml`（UC8）でも実行できます。境界と初回設定は [aws-cdk/README.md](../../aws-cdk/README.md#github-actions-からのデプロイoidc) を正本とし、手元からの `pnpm cdk:deploy` も引き続き使えます。
 
 ---
 
@@ -27,6 +27,7 @@ GitHub Actions のワークフローを「人間が実行したいユースケ�
 | MyPage Operator deployer WIF | `deploy-mypage-maintenance.yml` + `mypage-operator-authenticated.yml`、`workflow_dispatch`、Environment `mypage-dev-operator`（本番は `main` と `mypage-prod-operator`） | 同上。DEV は [`operator_identity.py`](../../infra/mypage-platform/scripts/operator_identity.py)、本番は `modules/runtime/main.tf` |
 | MyPage Hosting deployer WIF | `deploy-mypage-frontend.yml` + `mypage-hosting-authenticated.yml`、`workflow_dispatch`、Environment `mypage-dev-hosting`（本番は `main` と `mypage-prod-hosting`） | DEV は [MyPage 配備手順](../mypage/release/README.md)、本番は `modules/runtime/main.tf`（条件式は `release_condition`） |
 | Maintenance invoker WIF | `workflow_ref == mypage-maintenance.yml@<env ref>`（最上位ワークフロー直接）、Environment `mypage-maintenance-<env>` | [`modules/runtime/main.tf`](../../infra/mypage-platform/modules/runtime/main.tf) |
+| AWS CDK deploy role | 上記 `sub`（`deploy-aws-cdk.yml` + `aws-cdk-authenticated.yml`、`refs/heads/dev`、Environment `aws-cdk-dev-deploy`、`workflow_dispatch`）と `aud`・`actor_id` の完全一致。権限は CDK bootstrap ロールへの `sts:AssumeRole` だけ（本番は未対応） | [`deploy/github-deploy-targets.json`](../../aws-cdk/deploy/github-deploy-targets.json) / [`github-oidc-deploy-stack.ts`](../../aws-cdk/lib/github-oidc-deploy-stack.ts) |
 
 ### 新ワークフローへ移行する際の必須手順
 
@@ -113,6 +114,7 @@ GitHub Actions のワークフローを「人間が実行したいユースケ�
 | **UC5** | `deploy-mypage-api.yml`（`Deploy MyPage API`） | `workflow_dispatch` | `environment`、`mode=build-and-deploy\|deploy-existing\|build-only`、`image_digest`、`image_source_sha` | dev / prod |
 | **UC6** | `deploy-mypage-maintenance.yml`（`Deploy Maintenance Operator`） | `workflow_dispatch` | `environment`、`mode=build-and-deploy\|deploy-existing`、`image_digest`、`image_source_sha` | dev / prod |
 | **UC7** | `mypage-maintenance.yml`（`Set Maintenance Mode`） | `workflow_dispatch` | `environment`、`enabled` | dev / prod |
+| **UC8** | `deploy-aws-cdk.yml`（`Deploy AWS CDK`） | `workflow_dispatch` | `environment=development`、`mode=diff\|deploy`、`approve_security_changes` | dev |
 
 - 内部用 reusable workflow（`gcp-terraform-authenticated.yml` 等）には `workflow_dispatch` を持たせません。
 - 選択入力のある手動 workflow では、`run-name` に選択肢が固定された主要入力（`environment`・`operation`・`mode` など）を表示し、各 Run の Job Summary（**手動実行の入力値**）に全入力の値と既定値を表で残します。空文字・`false`・既定値と同じ値も区別して表示し、`ref`・`sha`・`actor` は選択入力とは別の表に出します。
@@ -182,6 +184,7 @@ GitHub Actions の concurrency group は 1 ジョブ 1 つのため、「Terrafo
 | `gcp-terraform-authenticated-<target>` | Core Terraform plan / apply（reusable 内） | 同一 State・同一資源の保護 |
 | `mypage-<env>-cloud-run` | 手動 `Terraform` Run 全体（Core / MyPage）、API deploy、Operator deploy | Terraform の refresh + PATCH が途中のイメージ更新を巻き戻すのを防ぐため（workflow ごとに 1 つの制限により Core のみの Run も含めて環境単位のロックとし、全操作の global lock にはしない） |
 | `mypage-<env>-hosting` | Frontend deploy（`mypage-hosting-authenticated.yml`） | Hosting サイトのみ変更 |
+| `aws-cdk-<env>` | AWS CDK diff / deploy（`aws-cdk-authenticated.yml`） | 同じ CloudFormation スタックへの変更を直列にする |
 | `mypage-maintenance-<env>` | Maintenance mode 切替 | Firestore 制御文書のみ変更（Job 実行は開始時点定義を使うため Operator deploy と排他しない） |
 | `terraform-pr-plan-<pr>`<br>（reusable 内 `gcp-terraform-pr-plan-<pr>` / `mypage-pr-plan-<pr>`） | PR Plan（`cancel-in-progress: true`） | `-lock=false` の助言用であり、手動 Plan/Apply の group に入れず待たせない |
 

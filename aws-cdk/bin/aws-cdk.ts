@@ -3,6 +3,11 @@ import 'source-map-support/register';
 import * as cdk from 'aws-cdk-lib';
 import { AwsCdkStack } from '../lib/aws-cdk-stack';
 import { requireNonEmptyStringParameters } from '../lib/required-parameter-guard';
+import { loadGitHubDeployTargets } from '../lib/github-deploy-targets';
+import {
+  GitHubOidcDeployStack,
+  bootstrapQualifierOf,
+} from '../lib/github-oidc-deploy-stack';
 
 const app = new cdk.App();
 const stack = new AwsCdkStack(app, 'AwsCdkStack', {
@@ -26,3 +31,14 @@ requireNonEmptyStringParameters(stack, [
   'GcpWifAudience',
   'GcpWifServiceAccountEmail',
 ]);
+
+// GitHub Actions から AwsCdkStack をデプロイするための OIDC 信頼（管理者が一度だけ適用する）。
+// ワークフローは `--exclusively` で AwsCdkStack だけをデプロイし、これらのスタックには触れない。
+const deployTargets = loadGitHubDeployTargets();
+for (const target of Object.values(deployTargets.targets)) {
+  new GitHubOidcDeployStack(app, target.trustStackName, {
+    config: deployTargets,
+    target,
+    bootstrapQualifier: bootstrapQualifierOf(app),
+  });
+}

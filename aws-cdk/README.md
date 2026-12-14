@@ -22,7 +22,7 @@ aws sts get-caller-identity --profile プロファイル名
 - `pnpm cdk:bootstrap` 当該 AWS アカウント環境で初めての場合
 - `pnpm cdk:deploy` deploy this stack to your default AWS account/region
 - `pnpm cdk:diff` compare deployed stack with current state
-- `pnpm cdk:synth` emits the synthesized CloudFormation template
+- `pnpm cdk:synth` emits the synthesized CloudFormation templates（`AwsCdkStack` と GitHub OIDC 信頼スタック。テンプレートを表示するときはスタック名を指定する）
 
 ## Google Cloud WIF / CDK deploy
 
@@ -73,6 +73,112 @@ pnpm cdk:deploy AwsCdkStack --profile soraride-prod --require-approval never --p
 ```
 
 `cdk:diff` の内容を確認してから `cdk:deploy` を実行する。
+
+## GitHub Actions からのデプロイ（OIDC）
+
+DEV の `AwsCdkStack` は、GitHub Actions の `Deploy AWS CDK`（[`deploy-aws-cdk.yml`](../.github/workflows/deploy-aws-cdk.yml)）から長期の AWS 認証情報なしでデプロイできる。手元からの `pnpm cdk:deploy`（上記）も引き続き使える。本番は未対応（後述の手順で追加する）。
+
+### 境界
+
+このリポジトリは公開リポジトリで、Actions のログは誰でも読める。次の境界を守る。
+
+| 境界 | 実装 |
+| --- | --- |
+| 起動 | `workflow_dispatch` だけ。`pull_request` / `pull_request_target` / `push` からは AWS 認証へ到達しない。資格情報は reusable の [`aws-cdk-authenticated.yml`](../.github/workflows/aws-cdk-authenticated.yml) の中だけで取得する |
+| 認証前の検査 | [`aws_cdk_deploy.py`](../.github/scripts/aws_cdk_deploy.py) が、owner の初回 `workflow_dispatch`・repository/owner の数値 ID・ref・呼び出し元 workflow・SHA と、Environment の変数（アカウント ID・ロール ARN・リージョン）を検査する。認証後は `sts get-caller-identity` で期待アカウントの対象ロールであることを確かめる |
+| OIDC 信頼 | `aud = sts.amazonaws.com`、リポジトリのカスタム `sub`（`repository_id`・`repository_owner_id`・`environment`・`ref`・`workflow_ref`・`job_workflow_ref`・`event_name`）、owner の `actor_id` を `StringEquals` で完全一致させる。ワイルドカードは使わない。`sub` に `workflow_ref` と `job_workflow_ref` が入るため、呼び出し元と reusable の両 workflow・`dev` ブランチ・Environment に固定される |
+| IAM 権限 | GitHub が引き受けるロールは、同じアカウント・リージョンの CDK bootstrap ロール（`deploy` / `file-publishing` / `image-publishing` / `lookup`）への `sts:AssumeRole` だけを持つ |
+| GitHub Environment | `aws-cdk-dev-deploy`。デプロイできるブランチは `dev` だけ。Secret は置かず、識別子だけを Environment の変数に置く |
+| デプロイ対象 | `cdk diff` / `cdk deploy AwsCdkStack --exclusively` だけ。OIDC 信頼スタックはワークフローから変更しない |
+| ログ | 秘密値はテンプレートに置かない（OpenAI キーは Secrets Manager、API キーの値は AWS が生成）。Lambda/ECS の環境変数とパラメータは [`deploy-log-exposure.test.ts`](test/deploy-log-exposure.test.ts) の許可リストで固定する。デプロイ後のスタック出力（エンドポイント URL など）の値は公開ログから省く。アカウント ID は `configure-aws-credentials` がマスクする |
+
+正本は [`deploy/github-deploy-targets.json`](deploy/github-deploy-targets.json)。信頼ポリシー（[`lib/github-oidc-deploy-stack.ts`](lib/github-oidc-deploy-stack.ts)）と認証前の検査が同じファイルを読む。合成結果は [`github-oidc-deploy.test.ts`](test/github-oidc-deploy.test.ts)、ワークフローと検査は [`test_ci_aws_cdk_deploy.py`](../.github/scripts/test_ci_aws_cdk_deploy.py) で固定する。workflow のファイル名・Environment 名・ブランチを変えると `sub` が変わるため、信頼スタックの再適用が必要になる。
+
+#### 残るリスク
+
+CDK の `deploy` ロールは CloudFormation に `cfn-exec-role` を渡す。既定の bootstrap ではこのロールが AdministratorAccess を持つため、ワークフローからのデプロイはアカウント内の任意のリソースを変更できる。ワークフローとテンプレートを `dev` ブランチのレビューで管理し、`deploy` ロールの引き受けを上記の `sub` に限定することで抑える。`cfn-exec-role` の権限を絞るには `cdk bootstrap --cloudformation-execution-policies` の見直しが必要で、この経路の範囲外とする。
+
+### 前提（CDK bootstrap）
+
+- `cdk.json` に qualifier の指定はなく、既定の `hnb659fds` を使う。bootstrap ロール名は `cdk-hnb659fds-<種類>-role-<アカウント ID>-<リージョン>`（リージョンは `ap-northeast-1`）。
+- bootstrap ロールの信頼ポリシーは既定で同じアカウントの IAM プリンシパルを信頼する。`cdk bootstrap --trust` などで変えている場合は、GitHub 用ロールから引き受けられることを確認する。
+- 信頼スタックは bootstrap と同じリージョンへ適用する（ロール ARN のリージョンにスタックのリージョンを使う）。
+
+### 初回設定（オーナーが一度だけ行う）
+
+AWS の IAM と GitHub の設定を変更するため、DEV アカウントの管理者権限を持つオーナーが手元で行う。ワークフローからは行わない。
+
+1. リポジトリの OIDC `sub` テンプレートが信頼ポリシーと同じ claim の並びであることを確認する。
+
+   ```text
+   gh api repos/kani3camp/youtube-study-space/actions/oidc/customization/sub
+   ```
+
+   `use_default` が `false`、`include_claim_keys` が `repository_id`, `repository_owner_id`, `environment`, `ref`, `workflow_ref`, `job_workflow_ref`, `event_name` の順であること。
+
+2. DEV アカウントに GitHub の OIDC プロバイダーがあるかを確認する。Terraform State 用ロールなどですでに作られていれば `false`、なければ `true` を次の手順で指定する。
+
+   ```text
+   aws iam list-open-id-connect-providers --profile soraride-dev
+   ```
+
+3. 信頼スタックを適用する（`CliCredentialsStackSynthesizer` のため、手元の管理者資格情報で直接デプロイされる）。
+
+   ```text
+   cd aws-cdk
+   aws sso login --profile soraride-dev
+   pnpm cdk:diff AwsCdkGitHubDeployDev --profile soraride-dev --region ap-northeast-1 --parameters "AwsCdkGitHubDeployDev:CreateGitHubOidcProvider=false"
+   pnpm cdk:deploy AwsCdkGitHubDeployDev --profile soraride-dev --region ap-northeast-1 --parameters "AwsCdkGitHubDeployDev:CreateGitHubOidcProvider=false"
+   ```
+
+   出力 `GitHubCdkDeployRoleArn` が `arn:aws:iam::<アカウント ID>:role/youtube-study-space-aws-cdk-deploy-dev` であることを確認する。作成した OIDC プロバイダーは他のロールと共有するため、スタックを削除しても残す（`Retain`）。
+
+4. GitHub Environment `aws-cdk-dev-deploy` を作り、デプロイできるブランチを `dev` だけにする。
+
+   ```text
+   gh api -X PUT repos/kani3camp/youtube-study-space/environments/aws-cdk-dev-deploy --input - <<'JSON'
+   {"deployment_branch_policy": {"protected_branches": false, "custom_branch_policies": true}}
+   JSON
+   gh api -X POST repos/kani3camp/youtube-study-space/environments/aws-cdk-dev-deploy/deployment-branch-policies -f name=dev -f type=branch
+   ```
+
+5. Environment の変数（Secret ではない）を設定する。
+
+   | 変数 | 値 |
+   | --- | --- |
+   | `AWS_CDK_ACCOUNT_ID` | DEV の AWS アカウント ID（12 桁） |
+   | `AWS_CDK_DEPLOY_ROLE_ARN` | 手順 3 の `GitHubCdkDeployRoleArn` |
+   | `AWS_CDK_REGION` | `ap-northeast-1` |
+
+   ```text
+   gh variable set AWS_CDK_ACCOUNT_ID --env aws-cdk-dev-deploy --body "<アカウント ID>"
+   gh variable set AWS_CDK_DEPLOY_ROLE_ARN --env aws-cdk-dev-deploy --body "<ロール ARN>"
+   gh variable set AWS_CDK_REGION --env aws-cdk-dev-deploy --body "ap-northeast-1"
+   ```
+
+6. Actions の実行保護（[workflow 設計 3.6](../docs/development/ci-cd-workflows.md#36-actions-の実行保護オーナー設定)）に、`deploy-aws-cdk.yml`（owner / `workflow_dispatch`）と `aws-cdk-authenticated.yml`（owner / `workflow_call`）を登録し、「Block unregistered workflows」の除外リストにも加える。登録しないと `startup_failure` で起動しない。
+
+7. `dev` ブランチから `mode=diff` で実行し、認証と差分の表示を確認してから `mode=deploy` を実行する。
+
+### 実行
+
+```text
+gh workflow run deploy-aws-cdk.yml --ref dev -f environment=development -f mode=diff
+gh workflow run deploy-aws-cdk.yml --ref dev -f environment=development -f mode=deploy
+```
+
+- 同じ Run の中で、資格情報の取得前に `aws-cdk` のテストと `cdk synth`（`ci-infra.yml`）を実行する。
+- `deploy` は `--require-approval broadening` で実行する。IAM やセキュリティグループを広げる変更があると、CI では確認できないため差分を表示して失敗する。差分をログで確認し、意図した変更であれば `approve_security_changes=true` を付けて実行し直す（`--require-approval never`）。
+- パラメータは `deploy/github-deploy-targets.json` の DEV の値を渡す。`AlarmEmail` は渡さず、CloudFormation の前回値を使う（手元で `--parameters AlarmEmail=...` を指定して変更する）。
+- Re-run は使わない。owner の初回実行だけを許可しているため、やり直すときは新しく起動する。
+
+### 本番を追加するとき
+
+本番は未対応。追加するときは次をそろえる。
+
+- `deploy/github-deploy-targets.json` に `production` を追加する（`ref` は `refs/heads/main`、Environment は `aws-cdk-prod-deploy`、ロール名は `youtube-study-space-aws-cdk-deploy-prod`、パラメータは本番の GCP 値）。`bin/aws-cdk.ts` は全対象の信頼スタックを作る。
+- `deploy-aws-cdk.yml` の `environment` の選択肢と、`select` ジョブのブランチ固定（`production:refs/heads/main`）を追加し、DEV 限定を固定しているテストを更新する。
+- 本番アカウントで同じ初回設定を行う。Environment `aws-cdk-prod-deploy` は `main` だけに制限し、承認者（Required reviewers）を必須にして、管理者のバイパスを無効にする。
 
 ## 日次バッチと通知の運用メモ
 
