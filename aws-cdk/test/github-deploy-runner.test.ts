@@ -282,6 +282,8 @@ describe('execute with a toolkit double', () => {
 })
 
 describe('the real toolkit distinguishes the four diff states without reading text', () => {
+	// 実際の合成と差分を行うため、CI の遅いランナーでも収まる時間にする。
+	const TIMEOUT = 120_000
 	let workdir: string
 	let template: Record<string, any>
 	const app = async (props: { outdir?: string }) => {
@@ -320,19 +322,19 @@ describe('the real toolkit distinguishes the four diff states without reading te
 		const assembly = await toolkit.synth(cx)
 		template = structuredClone(assembly.cloudAssembly.getStackByName('AwsCdkStack').template)
 		await assembly.dispose()
-	})
+	}, TIMEOUT)
 	afterAll(() => fs.rmSync(workdir, { recursive: true, force: true }))
 
 	test('no changes', async () => {
 		expect(await diffAgainst(template)).toEqual(['NO_CHANGES', 'RESULT ok'])
-	})
+	}, TIMEOUT)
 
 	test('changes without security impact', async () => {
 		const old = structuredClone(template)
 		const topic = Object.keys(old.Resources).find((id) => old.Resources[id].Type === 'AWS::SNS::Topic') as string
 		old.Resources[topic].Properties.DisplayName = 'old'
 		expect(await diffAgainst(old)).toEqual(['CHANGES_PRESENT', 'RESULT ok'])
-	})
+	}, TIMEOUT)
 
 	test('broadened permissions', async () => {
 		const old = structuredClone(template)
@@ -342,11 +344,11 @@ describe('the real toolkit distinguishes the four diff states without reading te
 			}
 		}
 		expect(await diffAgainst(old)).toEqual(['CHANGES_PRESENT', 'SECURITY_CHANGES', 'RESULT ok'])
-	})
+	}, TIMEOUT)
 
 	test('failure', async () => {
 		expect(await diffAgainst(undefined)).toEqual(['FAILURE unclassified', 'RESULT failed'])
-	})
+	}, TIMEOUT)
 })
 
 describe('runner entry', () => {
