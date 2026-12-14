@@ -18,6 +18,7 @@ import {
 	Toolkit,
 	ToolkitError,
 } from '@aws-cdk/toolkit-lib'
+import { DefaultStackSynthesizer } from 'aws-cdk-lib'
 import {
 	isDevelopmentTarget,
 	productionRoles,
@@ -152,7 +153,7 @@ export const containsFnTransform = (node: unknown): boolean => {
 export const extractBootstrapImageTag = (
 	value: unknown,
 	target: GitHubDeployTarget,
-	bootstrapQualifier = 'hnb659fds',
+	bootstrapQualifier = DefaultStackSynthesizer.DEFAULT_QUALIFIER,
 ): string | undefined => {
 	const subPrefix = `\${AWS::AccountId}.dkr.ecr.\${AWS::Region}.\${AWS::URLSuffix}/cdk-${bootstrapQualifier}-container-assets-\${AWS::AccountId}-\${AWS::Region}:`
 	if (isRecord(value)) {
@@ -179,7 +180,7 @@ export const extractBootstrapImageTag = (
 export const isAllowedBootstrapImageUri = (
 	value: unknown,
 	target: GitHubDeployTarget,
-	bootstrapQualifier = 'hnb659fds',
+	bootstrapQualifier = DefaultStackSynthesizer.DEFAULT_QUALIFIER,
 ): boolean => extractBootstrapImageTag(value, target, bootstrapQualifier) !== undefined
 
 // Lambda リソースの Metadata で変更を許可するのは aws:asset:path（かつ新イメージタグと一致する asset.<tag>）のみ。
@@ -349,59 +350,138 @@ const isPureUnchangedSfnPolicy = (deployed: unknown, synthesized: unknown): bool
 }
 
 const DAILY_BATCH_SFN_LOGICAL_ID = 'dailybatchsfn40EFB89E'
+// dailybatchsfn40EFB89E の完了通知（notify-on-success-sns）に含まれる既知の日本語 Message / Subject のみ。
+// CloudFormation の GetTemplate はこれら非 ASCII 文字を '?' に置き換えて返すため、この 2 か所の値位置についてのみ
+// 「合成側が非 ASCII かつ読み戻し側が '?'」を同一とみなす（それ以外の箇所や ASCII 改変、'?' 以外への置換は拒否）。
+const KNOWN_SFN_COMPLETION_FRAGMENTS = [
+	{ prefix: '"Message":"', text: 'すべて正常に終了しました。', suffix: '"' },
+	{ prefix: '"Subject":"', text: '日次バッチ完了', suffix: '"' },
+] as const
 
-// CloudFormation の GetTemplate は日次バッチ SFN 完了メッセージの日本語（非 ASCII 文字）を '?' 化して返す。
-// テンプレート全体比較で許容するのは、この既知の非 ASCII→'?' 変換のみ（ASCII 文字や構造の差異はすべて拒否）。
-const matchesKnownNonAsciiMangling = (deployedValue: unknown, synthesizedValue: unknown): boolean => {
-	if (typeof deployedValue === 'string' && typeof synthesizedValue === 'string') {
+const allowedSfnNonAsciiCharIndices = (synthesizedStr: string): Set<number> => {
+	const allowed = new Set<number>()
+	for (const { prefix, text, suffix } of KNOWN_SFN_COMPLETION_FRAGMENTS) {
+		const full = `${prefix}${text}${suffix}`
+		const pos = synthesizedStr.indexOf(full)
+		if (pos === -1) continue
+		// 同じ断片が複数箇所に現れる場合は許容しない。
+		if (synthesizedStr.indexOf(full, pos + 1) !== -1) {
+			return new Set()
+		}
+		const valueStart = Array.from(synthesizedStr.slice(0, pos + prefix.length)).length
+		const valueLen = Array.from(text).length
+		for (let i = valueStart; i < valueStart + valueLen; i++) {
+			allowed.add(i)
+		}
+	}
+	return allowed
+}
+
+const matchesKnownSfnCompletionString = (readbackStr: string, synthesizedStr: string): boolean => {
+	if (readbackStr === synthesizedStr) return true
+	const readChars = Array.from(readbackStr)
+	const synChars = Array.from(synthesizedStr)
+	if (readChars.length !== synChars.length) return false
+	const allowed = allowedSfnNonAsciiCharIndices(synthesizedStr)
+	if (allowed.size === 0) return false
+	for (let i = 0; i < synChars.length; i++) {
+		if (readChars[i] === synChars[i]) continue
+		if (allowed.has(i) && /[^\x00-\x7F]/.test(synChars[i]) && readChars[i] === '?') continue
+		return false
+	}
+	return true
+}
+
+const matchesKnownNonAsciiMangling = (readbackValue: unknown, synthesizedValue: unknown): boolean => {
+	if (typeof readbackValue === 'string' && typeof synthesizedValue === 'string') {
+		return matchesKnownSfnCompletionString(readbackValue, synthesizedValue)
+	}
+	if (Array.isArray(readbackValue) && Array.isArray(synthesizedValue)) {
 		return (
-			deployedValue === synthesizedValue ||
-			deployedValue === synthesizedValue.replace(/[^\x00-\x7F]/g, '?')
+			readbackValue.length === synthesizedValue.length &&
+			readbackValue.every((item, index) => matchesKnownNonAsciiMangling(item, synthesizedValue[index]))
 		)
 	}
-	if (Array.isArray(deployedValue) && Array.isArray(synthesizedValue)) {
-		return (
-			deployedValue.length === synthesizedValue.length &&
-			deployedValue.every((item, index) => matchesKnownNonAsciiMangling(item, synthesizedValue[index]))
-		)
-	}
-	if (isRecord(deployedValue) && isRecord(synthesizedValue)) {
-		const deployedKeys = Object.keys(deployedValue)
+	if (isRecord(readbackValue) && isRecord(synthesizedValue)) {
+		const readbackKeys = Object.keys(readbackValue)
 		const synthesizedKeys = Object.keys(synthesizedValue)
 		return (
-			deployedKeys.length === synthesizedKeys.length &&
-			deployedKeys.every(
+			readbackKeys.length === synthesizedKeys.length &&
+			readbackKeys.every(
 				(key) =>
 					Object.prototype.hasOwnProperty.call(synthesizedValue, key) &&
-					matchesKnownNonAsciiMangling(deployedValue[key], synthesizedValue[key]),
+					matchesKnownNonAsciiMangling(readbackValue[key], synthesizedValue[key]),
 			)
 		)
 	}
-	return util.isDeepStrictEqual(deployedValue, synthesizedValue)
+	return util.isDeepStrictEqual(readbackValue, synthesizedValue)
 }
 
-const isDailyBatchSfnOnlyNonAsciiDiff = (deployed: unknown, synthesized: unknown): boolean => {
-	if (!isRecord(deployed) || !isRecord(synthesized)) return false
+const isDailyBatchSfnOnlyNonAsciiDiff = (readback: unknown, synthesized: unknown): boolean => {
+	if (!isRecord(readback) || !isRecord(synthesized)) return false
 	if (
-		deployed.Type !== 'AWS::StepFunctions::StateMachine' ||
+		readback.Type !== 'AWS::StepFunctions::StateMachine' ||
 		synthesized.Type !== 'AWS::StepFunctions::StateMachine'
 	) {
 		return false
 	}
-	if (!isRecord(deployed.Properties) || !isRecord(synthesized.Properties)) return false
+	if (!isRecord(readback.Properties) || !isRecord(synthesized.Properties)) return false
 	// DeletionPolicy / UpdateReplacePolicy / DependsOn / Metadata / Condition 等のリソース属性は完全一致を要求する。
-	if (!util.isDeepStrictEqual(withoutKey(deployed, 'Properties'), withoutKey(synthesized, 'Properties'))) {
+	if (!util.isDeepStrictEqual(withoutKey(readback, 'Properties'), withoutKey(synthesized, 'Properties'))) {
 		return false
 	}
 	if (
 		!util.isDeepStrictEqual(
-			withoutKey(deployed.Properties, 'DefinitionString'),
+			withoutKey(readback.Properties, 'DefinitionString'),
 			withoutKey(synthesized.Properties, 'DefinitionString'),
 		)
 	) {
 		return false
 	}
-	return matchesKnownNonAsciiMangling(deployed.Properties.DefinitionString, synthesized.Properties.DefinitionString)
+	return matchesKnownNonAsciiMangling(readback.Properties.DefinitionString, synthesized.Properties.DefinitionString)
+}
+
+// CloudFormation の GetTemplate（--change-set-name ... --template-stage Original）で読み戻した
+// 変更セット自身のテンプレートを合成済みテンプレートと照合する。
+// Resources 以外の全セクション、dailybatchsfn40EFB89E 以外の全リソース、および dailybatchsfn40EFB89E の
+// DefinitionString 以外の属性は完全一致を要求し、DefinitionString の既知 Message / Subject の非 ASCII→'?'
+// のみ同一とみなす。
+export const matchesSynthesizedProductionTemplate = (
+	readbackTemplate: unknown,
+	synthesizedTemplate: unknown,
+): boolean => {
+	if (!isRecord(readbackTemplate) || !isRecord(synthesizedTemplate)) return false
+	if (!isRecord(readbackTemplate.Resources) || !isRecord(synthesizedTemplate.Resources)) return false
+	if (
+		!util.isDeepStrictEqual(
+			withoutKey(readbackTemplate, 'Resources'),
+			withoutKey(synthesizedTemplate, 'Resources'),
+		)
+	) {
+		return false
+	}
+	const readbackIds = Object.keys(readbackTemplate.Resources)
+	const synthesizedIds = Object.keys(synthesizedTemplate.Resources)
+	if (
+		readbackIds.length !== synthesizedIds.length ||
+		!readbackIds.every((id) => Object.prototype.hasOwnProperty.call(synthesizedTemplate.Resources, id))
+	) {
+		return false
+	}
+	for (const logicalId of synthesizedIds) {
+		const readRes = readbackTemplate.Resources[logicalId]
+		const synRes = synthesizedTemplate.Resources[logicalId]
+		if (logicalId === DAILY_BATCH_SFN_LOGICAL_ID) {
+			if (util.isDeepStrictEqual(readRes, synRes) || isDailyBatchSfnOnlyNonAsciiDiff(readRes, synRes)) {
+				continue
+			}
+			return false
+		}
+		if (!util.isDeepStrictEqual(readRes, synRes)) {
+			return false
+		}
+	}
+	return true
 }
 
 // ChangeSet の IncludePropertyValues（動的参照の BeforeValue のみ等）をマージする fullDiff に依存せず、
@@ -1326,7 +1406,18 @@ export const execute = async (
 			]
 		}
 		const production = !isDevelopmentTarget(config, target)
-		if (production && productionCfnClient !== undefined) {
+		if (production) {
+			const templates = host.productionTemplates
+			if (
+				productionCfnClient === undefined ||
+				templates === undefined ||
+				templates.deployedParameters === undefined
+			) {
+				throw new ToolkitError(
+					'DisallowedProductionChange',
+					'missing production verification context',
+				)
+			}
 			// 管理者ロール等で過去に作成された gha-* 変更セットが残っていないように、作成前に一掃する。
 			await productionCfnClient.purgeExistingGhaChangeSets()
 		}
@@ -1339,37 +1430,32 @@ export const execute = async (
 		if (production) {
 			const prepared = host.preparedChangeSet(target, config.stackName, changeSetName)
 			if (prepared !== undefined) {
+				const templates = host.productionTemplates!
+				const client = productionCfnClient!
 				try {
-					const templates = host.productionTemplates
-					if (productionCfnClient !== undefined && templates !== undefined) {
-						// S3 経由で CloudFormation が実際に受け取った変更セット自身の Original テンプレートを
-						// 合成結果と照合し、さらに変更セットの実パラメータもデプロイ済みスタック・正本と照合する。
-						const changeSetTemplate = await productionCfnClient.getChangeSetTemplate(prepared.id)
-						assertProductionTemplateStructure(changeSetTemplate)
-						if (!util.isDeepStrictEqual(changeSetTemplate, templates.synthesized)) {
-							throw new ToolkitError(
-								'DisallowedProductionChange',
-								'change set template does not match synthesized template',
-							)
-						}
-						if (templates.deployedParameters === undefined) {
-							throw new ToolkitError('DisallowedProductionChange', 'missing deployed parameters')
-						}
-						validateProductionChangeSetParameters(
-							prepared.changeSet,
-							target,
-							templates.deployedParameters,
-							templates.synthesized,
+					// S3 経由で CloudFormation が実際に受け取った変更セット自身の Original テンプレートを
+					// 合成結果と照合し（dailybatchsfn40EFB89E の既知日本語→'?' のみ許容）、
+					// さらに変更セットの実パラメータもデプロイ済みスタック・正本と照合する。
+					const changeSetTemplate = await client.getChangeSetTemplate(prepared.id)
+					assertProductionTemplateStructure(changeSetTemplate)
+					if (!matchesSynthesizedProductionTemplate(changeSetTemplate, templates.synthesized)) {
+						throw new ToolkitError(
+							'DisallowedProductionChange',
+							'change set template does not match synthesized template',
 						)
 					}
+					validateProductionChangeSetParameters(
+						prepared.changeSet,
+						target,
+						templates.deployedParameters!,
+						templates.synthesized,
+					)
 					validateProductionChangeSet(prepared.changeSet, host.productionTemplateDiff)
 				} catch (validationError) {
-					if (productionCfnClient !== undefined) {
-						try {
-							await productionCfnClient.deleteChangeSet(prepared.id)
-						} catch {
-							// 拒否済み変更セットの削除失敗で元の DisallowedProductionChange を握りつぶさない。
-						}
+					try {
+						await client.deleteChangeSet(prepared.id)
+					} catch {
+						// 拒否済み変更セットの削除失敗で元の DisallowedProductionChange を握りつぶさない。
 					}
 					throw validationError
 				}
@@ -1467,7 +1553,11 @@ export const runFromEnvironment = async (
 				: undefined
 			const cdkJson = JSON.parse(
 				fs.readFileSync(path.join(args.appDirectory, 'cdk.json'), 'utf8'),
-			) as { app: string }
+			) as { app: string; context?: Record<string, unknown> }
+			const bootstrapQualifier =
+				typeof cdkJson.context?.['@aws-cdk/core:bootstrapQualifier'] === 'string'
+					? cdkJson.context['@aws-cdk/core:bootstrapQualifier']
+					: DefaultStackSynthesizer.DEFAULT_QUALIFIER
 			const createToolkit = (ioHost: SilentDecisionIoHost) =>
 				new Toolkit({
 					ioHost,
@@ -1512,7 +1602,7 @@ export const runFromEnvironment = async (
 			if (args.mode === 'diff') {
 				const diffReadRoleArn = production
 					? productionRoles(target).diffStack
-					: `arn:aws:iam::${target.account}:role/cdk-hnb659fds-deploy-role-${target.account}-${target.region}`
+					: `arn:aws:iam::${target.account}:role/cdk-${bootstrapQualifier}-deploy-role-${target.account}-${target.region}`
 				try {
 					deployedDiffParameters = readDeployedStackParameters(
 						args.config,

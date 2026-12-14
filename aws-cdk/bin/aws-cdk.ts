@@ -7,7 +7,7 @@ import { configureApp } from '../lib/app';
 const productionMode =
 	process.env.CDK_GITHUB_PRODUCTION_MODE === 'diff'
 		? 'diff'
-		: process.env.CDK_GITHUB_PRODUCTION_MODE === 'deploy' || process.env.CDK_GITHUB_PRODUCTION === 'true'
+		: process.env.CDK_GITHUB_PRODUCTION_MODE === 'deploy'
 			? 'deploy'
 			: false
 configureApp(new cdk.App(), productionMode)

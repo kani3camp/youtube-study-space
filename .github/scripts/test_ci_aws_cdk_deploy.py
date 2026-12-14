@@ -19,6 +19,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 from test_ci_workflows import ROOT, load
 
@@ -309,6 +310,7 @@ class AwsCdkDeployGuardTest(unittest.TestCase):
         self.assertEqual(prod['diffGithubEnvironment'], 'aws-cdk-prod-diff')
         self.assertEqual(prod['roleName'], 'youtube-study-space-aws-cdk-deploy-prod')
         self.assertEqual(prod['diffRoleName'], 'youtube-study-space-aws-cdk-diff-prod')
+        self.assertEqual(prod['diffFilePublishingRoleName'], 'youtube-study-space-aws-cdk-file-diff-prod')
         self.assertEqual(prod['stackRoleName'], 'youtube-study-space-aws-cdk-stack-prod')
         self.assertEqual(prod['diffStackRoleName'], 'youtube-study-space-aws-cdk-stack-diff-prod')
         self.assertEqual(prod['executionRoleName'], 'youtube-study-space-aws-cdk-cfn-exec-prod')
@@ -337,6 +339,36 @@ class AwsCdkDeployGuardTest(unittest.TestCase):
         ):
             with self.subTest(response=response), self.assertRaises(deploy.Stop):
                 deploy.check_stack_execution_role(response, CONFIG, prod)
+
+    def test_aws_cli_timeout_and_oserror_stop_with_fixed_codes_without_traceback(self):
+        prod_env = good_env(AWS_CDK_TARGET='production', AWS_CDK_MODE='deploy', AWS_CDK_APPROVED_SHA='a' * 40)
+        prod_target = CONFIG['targets']['production']
+        caller_ok = subprocess.CompletedProcess(
+            args=['aws'], returncode=0,
+            stdout=f'{{"Account":"{PROD_ACCOUNT}","Arn":"arn:aws:sts::{PROD_ACCOUNT}:assumed-role/{prod_target["roleName"]}/s"}}',
+            stderr='')
+        assume_ok = subprocess.CompletedProcess(
+            args=['aws'], returncode=0,
+            stdout='{"Credentials":{"AccessKeyId":"AKIA","SecretAccessKey":"S","SessionToken":"T"}}',
+            stderr='')
+
+        for exc in (subprocess.TimeoutExpired(cmd=['aws'], timeout=60), OSError('aws not found')):
+            cases = [
+                ('identity-call', [exc]),
+                ('stack-role-assume', [caller_ok, exc]),
+                ('stack-execution-role', [caller_ok, assume_ok, exc]),
+            ]
+            for expected_code, side_effect in cases:
+                with self.subTest(exc=type(exc).__name__, expected_code=expected_code):
+                    stderr = io.StringIO()
+                    stdout = io.StringIO()
+                    with mock.patch.dict(os.environ, prod_env, clear=True), \
+                            mock.patch.object(deploy.subprocess, 'run', side_effect=side_effect), \
+                            contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+                        rc = deploy.main(['aws_cdk_deploy.py', 'identity'])
+                    self.assertEqual(rc, 1)
+                    self.assertEqual(stdout.getvalue(), '')
+                    self.assertEqual(stderr.getvalue(), f'::error::AWS CDK deploy stopped: {expected_code}\n')
 
     def test_environment_variables_must_name_the_pinned_dev_account_region_and_role(self):
         target = CONFIG['targets']['development']

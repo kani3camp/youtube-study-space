@@ -28,6 +28,7 @@ import {
 	inspectProductionTemplateDiff,
 	isAllowedBootstrapImageUri,
 	isPublishableSummary,
+	matchesSynthesizedProductionTemplate,
 	PUBLISHED_LINES,
 	runFromEnvironment,
 	SilentDecisionIoHost,
@@ -716,18 +717,65 @@ describe('production two-phase deploy and change-set inspection gate', () => {
 	})
 
 	test('allows production Lambda + Batch image update with dynamic SFN policies and executes the verified ChangeSet ARN', async () => {
-		const host = new SilentDecisionIoHost(false, { stackName: 'AwsCdkStack', target: prodTarget })
+		const app = new cdk.App({
+			context: {
+				'aws:cdk:enable-path-metadata': true,
+				'aws:cdk:enable-asset-metadata': true,
+			},
+		})
+		new AwsCdkStack(app, 'AwsCdkStack')
+		const synthesized = structuredClone(app.synth().getStackByName('AwsCdkStack').template) as Record<string, any>
+		const deployed = structuredClone(synthesized)
+		deployed.Resources[PRODUCTION_LAMBDA_TARGETS[0].logicalId].Properties.Code.ImageUri = subImageUri(OLD_TAG)
+		deployed.Resources[PRODUCTION_LAMBDA_TARGETS[0].logicalId].Metadata['aws:asset:path'] = `asset.${OLD_TAG}`
+		deployed.Resources[PRODUCTION_BATCH_TASK_DEFINITION.logicalId].Properties.ContainerDefinitions[0].Image =
+			subImageUri(OLD_TAG)
+		// 既知の日本語→?化をデプロイ済み・変更セット読み戻しの両方に再現。
+		const mangleSfn = (tpl: Record<string, any>) => {
+			tpl.Resources.dailybatchsfn40EFB89E.Properties.DefinitionString['Fn::Join'][1] =
+				tpl.Resources.dailybatchsfn40EFB89E.Properties.DefinitionString['Fn::Join'][1].map((part: unknown) =>
+					typeof part === 'string' ? part.replace(/[^\x00-\x7F]/g, '?') : part,
+				)
+		}
+		mangleSfn(deployed)
+		const readbackMangled = structuredClone(synthesized)
+		mangleSfn(readbackMangled)
+
+		const deployedParameters: Record<string, string> = {
+			...prodTarget.parameters,
+			AlarmEmail: '',
+			BootstrapVersion: '/cdk-bootstrap/hnb659fds/version',
+		}
+		const changeSetParams = Object.entries(deployedParameters).map(([ParameterKey, ParameterValue]) => ({
+			ParameterKey,
+			ParameterValue,
+		}))
+
+		const host = new SilentDecisionIoHost(false, {
+			stackName: 'AwsCdkStack',
+			target: prodTarget,
+			templates: { deployed, synthesized, deployedParameters },
+		})
 		const templateDiffs = makeTemplateDiffs({
 			[PRODUCTION_LAMBDA_TARGETS[0].logicalId]: makeLambdaDiff(),
 			[PRODUCTION_BATCH_TASK_DEFINITION.logicalId]: makeBatchDiff(),
-			// 既知の日本語→?化のような非変更リソースがテンプレート差分に混入していても ChangeSet 外なら誤拒否しない。
 			dailybatchsfn40EFB89E: { isDifferent: true, propertyUpdates: { DefinitionString: {} } },
 		})
-		const changeSet = makeChangeSet([
-			lambdaChange(),
-			batchChange(),
-			...PRODUCTION_SFN_POLICIES.map((p) => sfnPolicyDynamicChange(p.policyLogicalId)),
-		])
+		const changeSet = makeChangeSet(
+			[
+				lambdaChange(),
+				batchChange(),
+				...PRODUCTION_SFN_POLICIES.map((p) => sfnPolicyDynamicChange(p.policyLogicalId)),
+			],
+			{ Parameters: changeSetParams },
+		)
+		const cfnClient: ProductionCfnClient = {
+			getDeployedTemplate: jest.fn(async () => deployed),
+			getDeployedParameters: jest.fn(async () => deployedParameters),
+			getChangeSetTemplate: jest.fn(async () => readbackMangled),
+			purgeExistingGhaChangeSets: jest.fn(async () => {}),
+			deleteChangeSet: jest.fn(async () => {}),
+		}
 
 		const deploy = jest.fn(async (_cx: unknown, options: any) => {
 			if (options.deploymentMethod.method === 'change-set') {
@@ -765,14 +813,34 @@ describe('production two-phase deploy and change-set inspection gate', () => {
 			prodTarget,
 			'deploy',
 			CHANGE_SET_NAME,
+			changeSetDiffMethod(prodTarget),
+			cfnClient,
 		)
 		expect(lines).toEqual(['CHANGES_PRESENT', 'RESULT ok'])
+		expect(cfnClient.getChangeSetTemplate).toHaveBeenCalledWith(PROD_CHANGESET_ARN)
 		expect(deploy).toHaveBeenCalledTimes(2)
 		expectPublishable(lines)
 	})
 
 	test('skips execute-change-set when production prepared change set is a noOp', async () => {
-		const host = new SilentDecisionIoHost(false, { stackName: 'AwsCdkStack', target: prodTarget })
+		const deployedParameters: Record<string, string> = {
+			...prodTarget.parameters,
+			AlarmEmail: '',
+			BootstrapVersion: '/cdk-bootstrap/hnb659fds/version',
+		}
+		const minimalTemplate = { Resources: {} }
+		const host = new SilentDecisionIoHost(false, {
+			stackName: 'AwsCdkStack',
+			target: prodTarget,
+			templates: { deployed: minimalTemplate, synthesized: minimalTemplate, deployedParameters },
+		})
+		const cfnClient: ProductionCfnClient = {
+			getDeployedTemplate: jest.fn(async () => minimalTemplate),
+			getDeployedParameters: jest.fn(async () => deployedParameters),
+			getChangeSetTemplate: jest.fn(async () => minimalTemplate),
+			purgeExistingGhaChangeSets: jest.fn(async () => {}),
+			deleteChangeSet: jest.fn(async () => {}),
+		}
 		const deploy = jest.fn(async () => {
 			await host.notify({
 				time: new Date(),
@@ -792,10 +860,66 @@ describe('production two-phase deploy and change-set inspection gate', () => {
 			prodTarget,
 			'deploy',
 			CHANGE_SET_NAME,
+			changeSetDiffMethod(prodTarget),
+			cfnClient,
 		)
 		expect(lines).toEqual(['CHANGES UNKNOWN', 'RESULT ok'])
 		expect(deploy).toHaveBeenCalledTimes(1)
 		expectPublishable(lines)
+	})
+
+	test('execute() fails closed when production deploy is missing cfnClient, templates, or deployedParameters', async () => {
+		const minimalTemplate = { Resources: {} }
+		const deployedParameters = { ...prodTarget.parameters }
+		const cfnClient: ProductionCfnClient = {
+			getDeployedTemplate: jest.fn(),
+			getDeployedParameters: jest.fn(),
+			getChangeSetTemplate: jest.fn(),
+			purgeExistingGhaChangeSets: jest.fn(),
+			deleteChangeSet: jest.fn(),
+		}
+		const cases: Array<{ label: string; host: SilentDecisionIoHost; client?: ProductionCfnClient }> = [
+			{
+				label: 'missing productionCfnClient',
+				host: new SilentDecisionIoHost(false, {
+					stackName: 'AwsCdkStack',
+					target: prodTarget,
+					templates: { deployed: minimalTemplate, synthesized: minimalTemplate, deployedParameters },
+				}),
+				client: undefined,
+			},
+			{
+				label: 'missing templates',
+				host: new SilentDecisionIoHost(false, { stackName: 'AwsCdkStack', target: prodTarget }),
+				client: cfnClient,
+			},
+			{
+				label: 'missing deployedParameters',
+				host: new SilentDecisionIoHost(false, {
+					stackName: 'AwsCdkStack',
+					target: prodTarget,
+					templates: { deployed: minimalTemplate, synthesized: minimalTemplate },
+				}),
+				client: cfnClient,
+			},
+		]
+		for (const { host, client } of cases) {
+			const deploy = jest.fn()
+			const lines = await execute(
+				{ diff: jest.fn(), deploy } as unknown as ToolkitLike,
+				host,
+				{} as never,
+				config,
+				prodTarget,
+				'deploy',
+				CHANGE_SET_NAME,
+				changeSetDiffMethod(prodTarget),
+				client,
+			)
+			expect(deploy).not.toHaveBeenCalled()
+			expect(lines).toEqual(['FAILURE disallowed-production-change', 'RESULT failed'])
+			expectPublishable(lines)
+		}
 	})
 
 	test.each([
@@ -869,33 +993,56 @@ describe('production two-phase deploy and change-set inspection gate', () => {
 	})
 
 	test('disallowed production change deletes the prepared ChangeSet and never calls execute-change-set', async () => {
+		const app = new cdk.App()
+		new AwsCdkStack(app, 'AwsCdkStack')
+		const synthesized = structuredClone(app.synth().getStackByName('AwsCdkStack').template) as Record<string, any>
+		const deployed = structuredClone(synthesized)
+		deployed.Resources[PRODUCTION_BATCH_TASK_DEFINITION.logicalId].Properties.ContainerDefinitions[0].Image =
+			subImageUri(OLD_TAG)
+		const deployedParameters: Record<string, string> = {
+			...prodTarget.parameters,
+			AlarmEmail: '',
+			BootstrapVersion: '/cdk-bootstrap/hnb659fds/version',
+		}
+		const goodParams = Object.entries(deployedParameters).map(([ParameterKey, ParameterValue]) => ({
+			ParameterKey,
+			ParameterValue,
+		}))
+
 		for (const deleteThrows of [false, true]) {
-			const host = new SilentDecisionIoHost(false, { stackName: 'AwsCdkStack', target: prodTarget })
+			const host = new SilentDecisionIoHost(false, {
+				stackName: 'AwsCdkStack',
+				target: prodTarget,
+				templates: { deployed, synthesized, deployedParameters },
+			})
 			const templateDiffs = makeTemplateDiffs({
 				[PRODUCTION_BATCH_TASK_DEFINITION.logicalId]: makeBatchDiff(),
 			})
-			const badChangeSet = makeChangeSet([
-				batchChange(),
-				{
-					Type: 'Resource',
-					ResourceChange: {
-						Action: 'Add',
-						LogicalResourceId: 'RogueRole',
-						ResourceType: 'AWS::IAM::Role',
-						Replacement: 'False',
-						Scope: ['Properties'],
-						Details: [{ Target: { Attribute: 'Properties', Name: 'AssumeRolePolicyDocument' }, ChangeSource: 'DirectModification' }],
+			const badChangeSet = makeChangeSet(
+				[
+					batchChange(),
+					{
+						Type: 'Resource',
+						ResourceChange: {
+							Action: 'Add',
+							LogicalResourceId: 'RogueRole',
+							ResourceType: 'AWS::IAM::Role',
+							Replacement: 'False',
+							Scope: ['Properties'],
+							Details: [{ Target: { Attribute: 'Properties', Name: 'AssumeRolePolicyDocument' }, ChangeSource: 'DirectModification' }],
+						},
 					},
-				},
-			])
+				],
+				{ Parameters: goodParams },
+			)
 			const deleteChangeSet = jest.fn(async () => {
 				if (deleteThrows) throw new Error('delete-failed')
 			})
 			const purgeExistingGhaChangeSets = jest.fn(async () => {})
 			const cfnClient: ProductionCfnClient = {
-				getDeployedTemplate: jest.fn(),
-				getDeployedParameters: jest.fn(),
-				getChangeSetTemplate: jest.fn(),
+				getDeployedTemplate: jest.fn(async () => deployed),
+				getDeployedParameters: jest.fn(async () => deployedParameters),
+				getChangeSetTemplate: jest.fn(async () => structuredClone(synthesized)),
 				purgeExistingGhaChangeSets,
 				deleteChangeSet,
 			}
@@ -1149,10 +1296,72 @@ describe('production two-phase deploy and change-set inspection gate', () => {
 				(part: unknown) => (typeof part === 'string' ? part.replace('notify-on-failure-sns', 'tampered-state') : part),
 			)
 		expect(compareProductionTemplates(deployed, withSfnAsciiEdit, prodTarget).valid).toBe(false)
+
+		// dailybatchsfn40EFB89E でも既知の Message / Subject 以外の非 ASCII→? 化は拒否する。
+		const synWithExtraNonAscii = structuredClone(synthesized)
+		synWithExtraNonAscii.Resources.dailybatchsfn40EFB89E.Properties.DefinitionString['Fn::Join'][1][0] =
+			synWithExtraNonAscii.Resources.dailybatchsfn40EFB89E.Properties.DefinitionString['Fn::Join'][1][0] + 'テスト'
+		const depWithExtraMangled = structuredClone(synWithExtraNonAscii)
+		depWithExtraMangled.Resources[PRODUCTION_BATCH_TASK_DEFINITION.logicalId].Properties.ContainerDefinitions[0].Image =
+			subImageUri(OLD_TAG)
+		depWithExtraMangled.Resources.dailybatchsfn40EFB89E.Properties.DefinitionString['Fn::Join'][1][0] =
+			depWithExtraMangled.Resources.dailybatchsfn40EFB89E.Properties.DefinitionString['Fn::Join'][1][0].replace(
+				/[^\x00-\x7F]/g,
+				'?',
+			)
+		expect(compareProductionTemplates(depWithExtraMangled, synWithExtraNonAscii, prodTarget).valid).toBe(false)
+	})
+
+	test('matchesSynthesizedProductionTemplate accepts only known SFN Message/Subject non-ASCII -> ? readback and rejects all other diffs', () => {
+		const app = new cdk.App()
+		new AwsCdkStack(app, 'AwsCdkStack')
+		const synthesized = structuredClone(app.synth().getStackByName('AwsCdkStack').template) as Record<string, any>
+
+		// 正常系: 完全一致、および dailybatchsfn40EFB89E の既知 Message / Subject が '?' 化された読み戻しは通る。
+		expect(matchesSynthesizedProductionTemplate(structuredClone(synthesized), synthesized)).toBe(true)
+		const mangled = structuredClone(synthesized)
+		mangled.Resources.dailybatchsfn40EFB89E.Properties.DefinitionString['Fn::Join'][1] =
+			mangled.Resources.dailybatchsfn40EFB89E.Properties.DefinitionString['Fn::Join'][1].map((part: unknown) =>
+				typeof part === 'string' ? part.replace(/[^\x00-\x7F]/g, '?') : part,
+			)
+		expect(matchesSynthesizedProductionTemplate(mangled, synthesized)).toBe(true)
+
+		// 異常系 1: '?' 以外への置き換え（例: 'X'）は拒否する。
+		const replacedWithX = structuredClone(synthesized)
+		replacedWithX.Resources.dailybatchsfn40EFB89E.Properties.DefinitionString['Fn::Join'][1] =
+			replacedWithX.Resources.dailybatchsfn40EFB89E.Properties.DefinitionString['Fn::Join'][1].map((part: unknown) =>
+				typeof part === 'string' ? part.replace('日次バッチ完了', 'XXXXXXX') : part,
+			)
+		expect(matchesSynthesizedProductionTemplate(replacedWithX, synthesized)).toBe(false)
+
+		// 異常系 2: DefinitionString 内の ASCII 改変は拒否する。
+		const asciiMutated = structuredClone(mangled)
+		asciiMutated.Resources.dailybatchsfn40EFB89E.Properties.DefinitionString['Fn::Join'][1] =
+			asciiMutated.Resources.dailybatchsfn40EFB89E.Properties.DefinitionString['Fn::Join'][1].map((part: unknown) =>
+				typeof part === 'string' ? part.replace('notify-on-failure-sns', 'notify-on-tamper-sns') : part,
+			)
+		expect(matchesSynthesizedProductionTemplate(asciiMutated, synthesized)).toBe(false)
+
+		// 異常系 3: 他リソース・SFN の他属性・非 Resources セクションの改変は拒否する。
+		const otherResMutated = structuredClone(mangled)
+		otherResMutated.Resources[PRODUCTION_LAMBDA_TARGETS[0].logicalId].Properties.Timeout = 900
+		expect(matchesSynthesizedProductionTemplate(otherResMutated, synthesized)).toBe(false)
+
+		const sfnAttrMutated = structuredClone(mangled)
+		sfnAttrMutated.Resources.dailybatchsfn40EFB89E.DeletionPolicy = 'Retain'
+		expect(matchesSynthesizedProductionTemplate(sfnAttrMutated, synthesized)).toBe(false)
+
+		const outputsMutated = structuredClone(mangled)
+		outputsMutated.Outputs = { ...(outputsMutated.Outputs ?? {}), Tampered: { Value: 'x' } }
+		expect(matchesSynthesizedProductionTemplate(outputsMutated, synthesized)).toBe(false)
+
+		// 異常系 4: 逆向き（合成側が '?' で読み戻し側が日本語）は拒否する。
+		expect(matchesSynthesizedProductionTemplate(synthesized, mangled)).toBe(false)
 	})
 
 	test('diff and deploy resolve identical effective parameter values when deployed stack has non-empty AlarmEmail', () => {
 		const toolkitDir = path.dirname(require.resolve('@aws-cdk/toolkit-lib/package.json'))
+		// toolkit-lib の内部パスを参照しているため、@aws-cdk/toolkit-lib の更新時に追随が必要。
 		// eslint-disable-next-line @typescript-eslint/no-require-imports
 		const { TemplateParameters } = require(path.join(toolkitDir, 'lib/api/deployments/cfn-api.js')) as {
 			TemplateParameters: {
@@ -1213,6 +1422,7 @@ describe('production two-phase deploy and change-set inspection gate', () => {
 
 	test('real DiffFormatter with IncludePropertyValues (BeforeValue-only and Before/AfterContext) passes unchanged SFN policies and rejects modified PolicyDocument', async () => {
 		const toolkitDir = path.dirname(require.resolve('@aws-cdk/toolkit-lib/package.json'))
+		// toolkit-lib の内部パスを参照しているため、@aws-cdk/toolkit-lib の更新時に追随が必要。
 		// eslint-disable-next-line @typescript-eslint/no-require-imports
 		const { DiffFormatter } = require(path.join(toolkitDir, 'lib/api/diff/index.js')) as {
 			DiffFormatter: new (args: unknown) => {
@@ -1245,19 +1455,19 @@ describe('production two-phase deploy and change-set inspection gate', () => {
 			ParameterValue,
 		}))
 
-		const beforeCtx = JSON.stringify({
-			Properties: {
-				PolicyDocument: {
-					Statement: [
-						{
-							Action: 'ecs:RunTask',
-							Effect: 'Allow',
-							Resource: `arn:aws:ecs:${prodTarget.region}:${prodTarget.account}:task-definition/${PRODUCTION_BATCH_TASK_DEFINITION.family}:*`,
-						},
-					],
+		const policyDocObj = {
+			Statement: [
+				{
+					Action: 'ecs:RunTask',
+					Effect: 'Allow',
+					Resource: `arn:aws:ecs:${prodTarget.region}:${prodTarget.account}:task-definition/${PRODUCTION_BATCH_TASK_DEFINITION.family}:*`,
 				},
-			},
-		})
+			],
+		}
+		// 実 CloudFormation の IncludePropertyValues 形式に合わせ、Before/AfterContext は Properties ラップ、
+		// Target.BeforeValue / AfterValue はラップしない PolicyDocument JSON 文字列を使う。
+		const beforePolicyDoc = JSON.stringify(policyDocObj)
+		const beforeCtx = JSON.stringify({ Properties: { PolicyDocument: policyDocObj } })
 
 		// 1) BeforeValue のみ（動的参照で AfterValue が欠落する実 CloudFormation 挙動）+ Before/AfterContext の両方で通過する。
 		for (const variant of ['beforeValueOnly', 'beforeAndAfterContext'] as const) {
@@ -1279,8 +1489,8 @@ describe('production two-phase deploy and change-set inspection gate', () => {
 									Target: {
 										Attribute: 'Properties',
 										Name: 'PolicyDocument',
-										BeforeValue: beforeCtx,
-										...(variant === 'beforeAndAfterContext' ? { AfterValue: beforeCtx } : {}),
+										BeforeValue: beforePolicyDoc,
+										...(variant === 'beforeAndAfterContext' ? { AfterValue: beforePolicyDoc } : {}),
 									},
 									Evaluation: 'Dynamic',
 									ChangeSource: 'ResourceReference',
@@ -1319,10 +1529,15 @@ describe('production two-phase deploy and change-set inspection gate', () => {
 				target: prodTarget,
 				templates: { deployed, synthesized, deployedParameters },
 			})
+			const readbackMangled = structuredClone(synthesized)
+			readbackMangled.Resources.dailybatchsfn40EFB89E.Properties.DefinitionString['Fn::Join'][1] =
+				readbackMangled.Resources.dailybatchsfn40EFB89E.Properties.DefinitionString['Fn::Join'][1].map(
+					(part: unknown) => (typeof part === 'string' ? part.replace(/[^\x00-\x7F]/g, '?') : part),
+				)
 			const cfnClient: ProductionCfnClient = {
 				getDeployedTemplate: jest.fn(async () => deployed),
 				getDeployedParameters: jest.fn(async () => deployedParameters),
-				getChangeSetTemplate: jest.fn(async () => structuredClone(synthesized)),
+				getChangeSetTemplate: jest.fn(async () => readbackMangled),
 				purgeExistingGhaChangeSets: jest.fn(async () => {}),
 				deleteChangeSet: jest.fn(async () => {}),
 			}

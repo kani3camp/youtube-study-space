@@ -151,6 +151,14 @@ def check_stack_execution_role(stacks_response: dict, config: dict, target: dict
     need(stack.get('RoleARN') == expected_role, 'stack-execution-role')
 
 
+def _run_aws_json(command: list[str], *, stop_code: str, env: dict | None = None) -> subprocess.CompletedProcess[str]:
+    """AWS CLI 呼び出しのタイムアウト・起動失敗を固定コードへ変換し、公開ログへトレースバックを出さない。"""
+    try:
+        return subprocess.run(command, env=env, capture_output=True, text=True, timeout=60, check=False)
+    except (subprocess.TimeoutExpired, OSError):
+        raise Stop(stop_code) from None
+
+
 def verify_production_stack_role(env: dict, config: dict, target: dict, mode: str) -> None:
     """本番ではモード別の専用 stack ロールを引き受けて AwsCdkStack の現行 RoleARN を確認する。"""
     stack_role_name = mode_stack_role_name(target, mode)
@@ -162,11 +170,11 @@ def verify_production_stack_role(env: dict, config: dict, target: dict, mode: st
     region = target['region']
     stack_role_arn = f"arn:aws:iam::{account}:role/{stack_role_name}"
     run_id = env.get('GITHUB_RUN_ID', '0')
-    assume = subprocess.run(
+    assume = _run_aws_json(
         ['aws', 'sts', 'assume-role', '--role-arn', stack_role_arn,
          '--role-session-name', f'aws-cdk-check-{run_id}', '--duration-seconds', '900',
          '--region', region, '--output', 'json'],
-        capture_output=True, text=True, timeout=60, check=False)
+        stop_code='stack-role-assume')
     need(assume.returncode == 0, 'stack-role-assume')
     try:
         creds = json.loads(assume.stdout).get('Credentials', {})
@@ -184,10 +192,10 @@ def verify_production_stack_role(env: dict, config: dict, target: dict, mode: st
         'AWS_REGION': region,
         'AWS_DEFAULT_REGION': region,
     }
-    described = subprocess.run(
+    described = _run_aws_json(
         ['aws', 'cloudformation', 'describe-stacks', '--stack-name', config['stackName'],
          '--region', region, '--output', 'json'],
-        env=stack_env, capture_output=True, text=True, timeout=60, check=False)
+        stop_code='stack-execution-role', env=stack_env)
     need(described.returncode == 0, 'stack-execution-role')
     try:
         payload = json.loads(described.stdout)
@@ -314,8 +322,8 @@ def main(argv: list[str]) -> int:
             target = check_context(env, config)
             _, mode, _ = selection(env, config)
             check_vars(env, target, mode)
-            result = subprocess.run(['aws', 'sts', 'get-caller-identity', '--output', 'json'],
-                                    capture_output=True, text=True, timeout=60, check=False)
+            result = _run_aws_json(['aws', 'sts', 'get-caller-identity', '--output', 'json'],
+                                   stop_code='identity-call')
             need(result.returncode == 0, 'identity-call')
             try:
                 identity = json.loads(result.stdout)
