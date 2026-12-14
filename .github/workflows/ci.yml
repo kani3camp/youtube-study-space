@@ -64,7 +64,7 @@ jobs:
       matched: ${{ steps.guard.outputs.matched }}
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
@@ -76,13 +76,15 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: python3 -I .github/scripts/deploy_path_guard.py report
 
-  # Best effort: the warning and summary above are the guaranteed signal. Runs
-  # only for same-repository PRs (fork tokens are read-only), never checks out
-  # code, and keeps the label in step with the latest diff.
+  # Best effort: the warning and summary above are the guaranteed signal, so
+  # this job is outside CI Gate. It runs only for same-repository PRs (fork
+  # tokens are read-only) and never checks out code. It writes only when the
+  # PR still has the head/base that the guard judged, and decides from the
+  # current labels, so re-running an old run cannot restore a stale label.
   deploy-path-label:
     name: Deploy Path Label
     needs: deploy-path-guard
-    if: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (needs.deploy-path-guard.outputs.matched == 'true' || contains(github.event.pull_request.labels.*.name, 'deploy-path')) }}
+    if: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository }}
     runs-on: ubuntu-latest
     timeout-minutes: 3
     permissions:
@@ -92,16 +94,36 @@ jobs:
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
+          LABEL: deploy-path
           MATCHED: ${{ needs.deploy-path-guard.outputs.matched }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
           REPOSITORY: ${{ github.repository }}
+          JUDGED_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          JUDGED_BASE_REF: ${{ github.event.pull_request.base.ref }}
+          JUDGED_BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
-          if [[ "$MATCHED" == "true" ]]; then
-            gh api --method POST "repos/${REPOSITORY}/issues/${PR_NUMBER}/labels" -f 'labels[]=deploy-path' >/dev/null \
-              || echo "::notice title=Deploy Path Label::deploy-path ラベルを付けられませんでした。警告とジョブサマリーを確認してください。"
-          else
-            gh api --method DELETE "repos/${REPOSITORY}/issues/${PR_NUMBER}/labels/deploy-path" >/dev/null \
-              || echo "::notice title=Deploy Path Label::deploy-path ラベルを外せませんでした。"
+          set -uo pipefail
+          notice() { echo "::notice title=Deploy Path Label::$1"; }
+          if [[ "$MATCHED" != "true" && "$MATCHED" != "false" ]]; then
+            notice "判定結果がないため、ラベルを更新しませんでした。"
+            exit 0
+          fi
+          if ! current="$(gh api "repos/${REPOSITORY}/pulls/${PR_NUMBER}" \
+            --jq '[.head.sha, .base.ref, .base.sha, any(.labels[]; .name == env.LABEL)] | @tsv')"; then
+            notice "PR の現在の状態を取得できないため、ラベルを更新しませんでした。警告とジョブサマリーを確認してください。"
+            exit 0
+          fi
+          IFS=$'\t' read -r head_sha base_ref base_sha labeled <<<"$current"
+          if [[ "$head_sha" != "$JUDGED_HEAD_SHA" || "$base_ref" != "$JUDGED_BASE_REF" || "$base_sha" != "$JUDGED_BASE_SHA" ]]; then
+            notice "判定したあとで PR の head または base が変わったため、ラベルを更新しませんでした。次の Run で更新されます。"
+            exit 0
+          fi
+          if [[ "$MATCHED" == "true" && "$labeled" == "false" ]]; then
+            gh api --method POST "repos/${REPOSITORY}/issues/${PR_NUMBER}/labels" -f "labels[]=${LABEL}" >/dev/null \
+              || notice "${LABEL} ラベルを付けられませんでした。警告とジョブサマリーを確認してください。"
+          elif [[ "$MATCHED" == "false" && "$labeled" == "true" ]]; then
+            gh api --method DELETE "repos/${REPOSITORY}/issues/${PR_NUMBER}/labels/${LABEL}" >/dev/null \
+              || notice "${LABEL} ラベルを外せませんでした。"
           fi
 
   system:
@@ -162,7 +184,6 @@ jobs:
     needs:
       - changes
       - deploy-path-guard
-      - deploy-path-label
       - system
       - frontend
       - tools

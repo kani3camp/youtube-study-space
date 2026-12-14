@@ -28,6 +28,18 @@ def category_of(path, config=CONFIG):
     return results[0][0]['id'] if results else None
 
 
+def credentialed_workflows(directory):
+    """OIDC トークン（id-token: write）か Environment を使うワークフローのファイル名を返す。"""
+    names = []
+    for path in sorted([*directory.glob('*.yml'), *directory.glob('*.yaml')]):
+        workflow = yaml_source.load_yaml(path)
+        scopes = [workflow, *workflow.get('jobs', {}).values()]
+        if any(isinstance(scope.get('permissions'), dict) and scope['permissions'].get('id-token') == 'write'
+               or 'environment' in scope for scope in scopes):
+            names.append(path.name)
+    return names
+
+
 class DeployPathScopeTest(unittest.TestCase):
     def test_aws_cdk_deploy_path_is_flagged_including_files_added_by_the_oidc_deploy(self):
         expected = {
@@ -81,15 +93,32 @@ class DeployPathScopeTest(unittest.TestCase):
                 self.assertIsNone(category_of(path))
 
     def test_every_workflow_that_can_obtain_credentials_or_an_environment_is_flagged(self):
-        for path in sorted(WORKFLOWS.glob('*.yml')):
-            workflow = yaml_source.load_yaml(path)
-            scopes = [workflow, *workflow.get('jobs', {}).values()]
-            credentialed = any(
-                isinstance(scope.get('permissions'), dict) and scope['permissions'].get('id-token') == 'write'
-                or 'environment' in scope for scope in scopes)
-            if credentialed:
-                with self.subTest(workflow=path.name):
-                    self.assertIsNotNone(category_of(f'.github/workflows/{path.name}'))
+        names = credentialed_workflows(WORKFLOWS)
+        self.assertIn('terraform.yml', names)
+        for name in names:
+            with self.subTest(workflow=name):
+                self.assertIsNotNone(category_of(f'.github/workflows/{name}'))
+
+    def test_yaml_extension_workflows_are_enumerated_and_flagged(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            credentialed = 'jobs:\n  deploy:\n    runs-on: ubuntu-latest\n    permissions:\n      id-token: write\n'
+            (directory / 'release.yaml').write_text(credentialed, encoding='utf-8')
+            (directory / 'x-authenticated.yaml').write_text(credentialed, encoding='utf-8')
+            (directory / 'lint.yaml').write_text('jobs:\n  lint:\n    runs-on: ubuntu-latest\n', encoding='utf-8')
+            # The enumeration sees .yaml files, so an uncovered credentialed one would fail the test above.
+            self.assertEqual(credentialed_workflows(directory), ['release.yaml', 'x-authenticated.yaml'])
+        self.assertIsNone(category_of('.github/workflows/release.yaml'))
+        for path, category in {'.github/workflows/x-authenticated.yaml': 'other-credentialed-workflows',
+                               '.github/workflows/deploy-x.yaml': 'other-credentialed-workflows',
+                               '.github/workflows/terraform.yaml': 'other-credentialed-workflows',
+                               '.github/workflows/mypage-maintenance.yaml': 'other-credentialed-workflows',
+                               '.github/workflows/deploy-aws-cdk.yaml': 'aws-cdk-workflows',
+                               '.github/workflows/aws-cdk-authenticated.yaml': 'aws-cdk-workflows',
+                               '.github/workflows/ci-infra.yaml': 'aws-cdk-workflows',
+                               '.github/workflows/ci.yaml': 'guard'}.items():
+            with self.subTest(path=path):
+                self.assertEqual(category_of(path), category)
 
     def test_local_workflows_actions_and_scripts_used_by_the_cdk_deploy_are_flagged(self):
         """#1739 で追加される前は対象ファイルが無いため、存在する分だけ検査する。"""
@@ -151,22 +180,117 @@ class CiWiringTest(unittest.TestCase):
         self.assertNotIn('continue-on-error', step)
         self.assertEqual(step['env'], {'BASE_SHA': '${{ github.event.pull_request.base.sha }}',
                                        'HEAD_SHA': '${{ github.event.pull_request.head.sha }}'})
-        # A failing guard fails the required CI Gate; the label job never does.
-        self.assertIn('deploy-path-guard', test_ci_results.gate.REQUIRED)
-        self.assertIn('deploy-path-guard', self.jobs['ci-gate']['needs'])
+        self.assertEqual(checkout['uses'], 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1')
+
+    def gate_accepts(self, results):
+        """Actions が CI Gate に渡すのは、ci.yml で CI Gate の needs に挙げたジョブの結果だけ。"""
+        gate = test_ci_results.gate
+        needs = {name: {'result': results.get(name, 'skipped')} for name in self.jobs['ci-gate']['needs']}
+        needs['changes']['outputs'] = dict.fromkeys(gate.GROUPS, 'false')
+        try:
+            gate.validate(needs)
+        except ValueError:
+            return False
+        return True
+
+    def test_guard_failure_fails_ci_gate_but_label_failure_or_cancellation_never_does(self):
+        healthy = {'changes': 'success', 'repository': 'success', 'deploy-path-guard': 'success'}
+        self.assertTrue(self.gate_accepts(healthy))
+        for result in ('failure', 'cancelled', 'skipped'):
+            with self.subTest(guard=result):
+                self.assertFalse(self.gate_accepts(healthy | {'deploy-path-guard': result}))
+            with self.subTest(label=result):
+                self.assertTrue(self.gate_accepts(healthy | {'deploy-path-label': result}))
+        self.assertIn('deploy-path-label', test_ci_results.gate.ADVISORY)
+        self.assertNotIn('deploy-path-label', self.jobs['ci-gate']['needs'])
+        self.assertNotIn('deploy-path-label', test_ci_results.gate.DEPENDENCIES)
+        # No other job may wait on the label job, or its failure would skip that job.
+        for name, job in self.jobs.items():
+            needs = job.get('needs', [])
+            with self.subTest(job=name):
+                self.assertNotIn('deploy-path-label', [needs] if isinstance(needs, str) else needs)
 
     def test_label_job_has_only_label_permission_runs_no_code_and_never_fails(self):
         job = self.jobs['deploy-path-label']
         self.assertEqual(job['permissions'], {'pull-requests': 'write'})
         self.assertEqual(job['needs'], 'deploy-path-guard')
-        self.assertIn("github.event.pull_request.head.repo.full_name == github.repository", job['if'])
-        self.assertIn(f"contains(github.event.pull_request.labels.*.name, '{CONFIG['label']}')", job['if'])
-        self.assertNotIn('deploy-path-label', test_ci_results.gate.REQUIRED)
-        self.assertIn('deploy-path-label', test_ci_results.gate.DEPENDENCIES)
-        for step in job['steps']:
-            self.assertNotIn('uses', step)
-            self.assertIs(step['continue-on-error'], True)
-            self.assertIn(CONFIG['label'], step['run'])
+        self.assertEqual(job['if'], "${{ github.event_name == 'pull_request' && "
+                                    "github.event.pull_request.head.repo.full_name == github.repository }}")
+        [step] = job['steps']
+        self.assertNotIn('uses', step)
+        self.assertIs(step['continue-on-error'], True)
+        self.assertEqual(step['env']['LABEL'], CONFIG['label'])
+
+
+class LabelStepTest(unittest.TestCase):
+    """ラベルのステップを、gh を偽物に差し替えて実行する。"""
+    JUDGED = {'JUDGED_HEAD_SHA': 'a' * 40, 'JUDGED_BASE_REF': 'dev', 'JUDGED_BASE_SHA': 'b' * 40}
+
+    def setUp(self):
+        step = yaml_source.load_yaml(WORKFLOWS / 'ci.yml')['jobs']['deploy-path-label']['steps'][0]
+        self.script = step['run']
+        self.label = step['env']['LABEL']
+        self.temporary = tempfile.TemporaryDirectory()
+        self.bin = Path(self.temporary.name) / 'bin'
+        self.bin.mkdir()
+        fake = self.bin / 'gh'
+        # GET は FAKE_PR（なければ失敗）を返し、書き込みは記録して FAKE_WRITE_STATUS で終わる。
+        fake.write_text('#!/usr/bin/env bash\n'
+                        'if [[ "$*" == *"--method"* ]]; then echo "$*" >>"$FAKE_LOG"; exit "${FAKE_WRITE_STATUS:-0}"; fi\n'
+                        'echo "$*" >>"$FAKE_LOG"\n'
+                        '[[ -n "${FAKE_PR:-}" ]] || exit 1\n'
+                        'printf \'%s\\n\' "$FAKE_PR"\n', encoding='utf-8')
+        fake.chmod(0o755)
+        self.log = Path(self.temporary.name) / 'log'
+
+    def tearDown(self):
+        self.temporary.cleanup()
+
+    def run_step(self, matched, current=None, write_status=0):
+        if current is not None:
+            current = '\t'.join(current)
+        self.log.write_text('', encoding='utf-8')
+        environment = {'PATH': f'{self.bin}:{os.environ["PATH"]}', 'FAKE_LOG': str(self.log),
+                       'FAKE_PR': current or '', 'FAKE_WRITE_STATUS': str(write_status), 'LABEL': self.label,
+                       'MATCHED': matched, 'PR_NUMBER': '7', 'REPOSITORY': 'owner/repo', 'GH_TOKEN': 'unused'}
+        result = subprocess.run(['bash', '--noprofile', '--norc', '-eo', 'pipefail', '-c', self.script], env=os.environ | self.JUDGED | environment,
+                                capture_output=True, text=True, timeout=30)
+        writes = [line for line in self.log.read_text(encoding='utf-8').splitlines() if '--method' in line]
+        return result, writes
+
+    def current(self, labeled, **changes):
+        values = {'head': 'a' * 40, 'ref': 'dev', 'base': 'b' * 40} | changes
+        return [values['head'], values['ref'], values['base'], 'true' if labeled else 'false']
+
+    def test_adds_or_removes_only_when_the_current_labels_differ(self):
+        cases = [('true', False, 'POST'), ('true', True, None), ('false', True, 'DELETE'), ('false', False, None)]
+        for matched, labeled, expected in cases:
+            with self.subTest(matched=matched, labeled=labeled):
+                result, writes = self.run_step(matched, self.current(labeled))
+                self.assertEqual(result.returncode, 0, result.stderr)
+                if expected is None:
+                    self.assertEqual(writes, [])
+                else:
+                    [write] = writes
+                    self.assertTrue(write.startswith(f'api --method {expected} repos/owner/repo/issues/7/labels'))
+                    self.assertIn(self.label, write)
+
+    def test_stale_run_never_writes_after_head_or_base_changed(self):
+        for change in ({'head': 'c' * 40}, {'ref': 'main'}, {'base': 'c' * 40}):
+            for matched, labeled in (('true', False), ('false', True)):
+                with self.subTest(change=change, matched=matched):
+                    result, writes = self.run_step(matched, self.current(labeled, **change))
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(writes, [])
+                    self.assertIn('::notice', result.stdout)
+
+    def test_api_errors_and_missing_judgement_only_notice(self):
+        for matched, current, status in (('true', None, 0), ('', self.current(False), 0),
+                                         ('true', self.current(False), 1)):
+            with self.subTest(matched=matched, current=current, status=status):
+                result, _ = self.run_step(matched, current, write_status=status)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn('::notice title=Deploy Path Label::', result.stdout)
 
 
 class ReportTest(unittest.TestCase):
@@ -279,6 +403,26 @@ class ReportTest(unittest.TestCase):
         self.assertFalse(any(line.startswith('::error') for line in result.stdout.splitlines()))
         self.assertIn('file=aws-cdk/a%2Cb%3Ac%25d<e>*_%0A%3A%3Aerror%3A%3Ax.ts,', result.stdout)
         self.assertIn('<code>aws-cdk/a,b:c%d&#60;e&#62;&#42;&#95;&#92;u{000a}::error::x.ts</code>', summary)
+
+    def test_summary_keeps_counts_and_checklist_and_lists_files_within_the_byte_limit(self):
+        paths = [f'aws-cdk/lib/{"長い名前" * 40}{number:05}.ts' for number in range(5000)]
+        results = guard.classify(paths + ['.github/workflows/ci.yml'], CONFIG)
+        summary = guard.render_summary(results, CONFIG['label'])
+        self.assertLessEqual(len(summary.encode('utf-8')), guard.SUMMARY_BYTE_LIMIT)
+        head = summary.split('#### ', 1)[0]
+        self.assertIn('（5001 件）', head)
+        self.assertIn('- AWS CDK のアプリ・デプロイ先・依存: 5000 件', head)
+        self.assertIn('- デプロイ経路の目印の仕組み: 1 件', head)
+        for item in guard.CHECKLIST:
+            self.assertIn(item, head)
+        listed = summary.count('- <code>')
+        self.assertGreater(listed, 0)
+        self.assertLess(listed, 5000)
+        self.assertIn(f'ファイル {5001 - listed} 件の一覧を省略しました', summary)
+        # A small PR is listed in full without the omission note.
+        small = guard.render_summary(guard.classify(paths[:3], CONFIG), CONFIG['label'])
+        self.assertEqual(small.count('- <code>'), 3)
+        self.assertNotIn('省略', small)
 
     def test_file_annotations_are_capped_and_the_summary_lists_every_file(self):
         for number in range(20):

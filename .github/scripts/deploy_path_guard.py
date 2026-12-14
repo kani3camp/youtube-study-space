@@ -20,6 +20,9 @@ CONFIG = '.github/scripts/deploy-paths.json'
 TITLE = 'デプロイ経路の変更'
 # 1 ステップの warning アノテーションは 10 件まで表示される。1 件は全体の警告に使う。
 FILE_ANNOTATION_LIMIT = 9
+# GitHub のジョブサマリーは 1 ステップ 1 MiB まで。超えると丸ごと表示されないため、余裕を持たせる。
+SUMMARY_BYTE_LIMIT = 512 * 1024
+SUMMARY_OMISSION_RESERVE = 512
 CHECKLIST = (
     '変更が PR の目的に必要な範囲に収まっていて、説明のないデプロイ経路の変更がないこと。',
     '資格情報・権限・デプロイ先が広がっていないこと（OIDC trust、`permissions`、Environment、'
@@ -157,15 +160,42 @@ def summary_code(path):
     return '<code>' + ''.join(visible) + '</code>'
 
 
-def render_summary(results, label):
+def render_summary(results, label, limit=SUMMARY_BYTE_LIMIT):
+    """件数と確認事項を先に出し、ファイルの一覧は UTF-8 のバイト数が limit に収まる分だけ出す。"""
     total = sum(len(paths) for _, paths in results)
     lines = [f'### {TITLE}（{total} 件）', '',
              'この PR はデプロイ経路に関わるファイルを変更しています。CI はマージを止めません。'
              f'マージ前にオーナーが次を確認してください（同じリポジトリの PR には `{label}` ラベルを付けます）。', '']
+    lines += [f'- {category["title"]}: {len(paths)} 件' for category, paths in results]
+    lines += ['', '**確認事項**', '']
     lines += [f'{number}. {item}' for number, item in enumerate(CHECKLIST, 1)]
+    used = sum(len(line.encode('utf-8')) + 1 for line in lines)
+    budget = limit - SUMMARY_OMISSION_RESERVE
+    if used > budget:
+        raise ConfigError('The summary limit cannot hold the counts and the checklist')
+    shown = 0
+    full = False
     for category, paths in results:
-        lines += ['', f'#### {category["title"]}（{len(paths)} 件）', '', category['review'], '']
-        lines += [f'- {summary_code(path)}' for path in paths]
+        block = ['', f'#### {category["title"]}（{len(paths)} 件）', '', category['review'], '']
+        size = sum(len(line.encode('utf-8')) + 1 for line in block)
+        if used + size > budget:
+            break
+        lines += block
+        used += size
+        for path in paths:
+            line = f'- {summary_code(path)}'
+            size = len(line.encode('utf-8')) + 1
+            if used + size > budget:
+                full = True
+                break
+            lines.append(line)
+            used += size
+            shown += 1
+        if full:
+            break
+    if shown < total:
+        lines += ['', f'ジョブサマリーの上限のため、ファイル {total - shown} 件の一覧を省略しました。'
+                  'すべてのファイルは PR の「Files changed」で確認してください。']
     return '\n'.join(lines) + '\n'
 
 

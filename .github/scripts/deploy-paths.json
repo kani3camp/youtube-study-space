@@ -7,8 +7,11 @@
       "review": "AWS 資格情報を取得する経路と、その前に動く検査です。トリガー・permissions・Environment・ref と実行者の検査・if 条件が緩んでいないか、認証前の検査（ci-infra.yml のテストと synth）が省かれていないかを確認してください。",
       "patterns": [
         ".github/workflows/deploy-aws-cdk.yml",
+        ".github/workflows/deploy-aws-cdk.yaml",
         ".github/workflows/aws-cdk-authenticated.yml",
+        ".github/workflows/aws-cdk-authenticated.yaml",
         ".github/workflows/ci-infra.yml",
+        ".github/workflows/ci-infra.yaml",
         ".github/scripts/aws_cdk_deploy.py",
         ".github/scripts/test_ci_aws_cdk_deploy.py"
       ]
@@ -41,7 +44,8 @@
         ".github/scripts/deploy_path_guard.py",
         ".github/scripts/test_ci_deploy_path_guard.py",
         ".github/scripts/check-ci-results.py",
-        ".github/workflows/ci.yml"
+        ".github/workflows/ci.yml",
+        ".github/workflows/ci.yaml"
       ]
     },
     {
@@ -50,9 +54,13 @@
       "review": "MyPage・GCP Terraform・ドキュメント公開の、クラウド資格情報またはリポジトリへの書き込み権限を使うワークフローです（呼び出すスクリプトは対象外）。トリガー・permissions・Environment・ref と実行者の検査が緩んでいないかを確認してください。",
       "patterns": [
         ".github/workflows/deploy-*.yml",
+        ".github/workflows/deploy-*.yaml",
         ".github/workflows/*-authenticated.yml",
+        ".github/workflows/*-authenticated.yaml",
         ".github/workflows/terraform.yml",
-        ".github/workflows/mypage-maintenance.yml"
+        ".github/workflows/terraform.yaml",
+        ".github/workflows/mypage-maintenance.yml",
+        ".github/workflows/mypage-maintenance.yaml"
       ]
     }
   ]

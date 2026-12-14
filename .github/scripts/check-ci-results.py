@@ -19,8 +19,10 @@ DOMAIN_GROUPS = {
 }
 # The deploy path guard only warns, but a broken guard must not go unnoticed.
 REQUIRED = ('changes', 'repository', 'deploy-path-guard')
-# The label is best effort: skipped (no match, fork PR) or success.
-DEPENDENCIES = {*REQUIRED, 'deploy-path-label', *DOMAIN_GROUPS}
+DEPENDENCIES = {*REQUIRED, *DOMAIN_GROUPS}
+# CI jobs deliberately outside CI Gate: their failure, cancellation or timeout
+# must never block a merge. The deploy path label is a best-effort extra.
+ADVISORY = frozenset({'deploy-path-label'})
 
 
 def validate(needs):

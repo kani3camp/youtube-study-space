@@ -77,13 +77,6 @@ class GateResultsTest(unittest.TestCase):
                 with self.subTest(group=group, bad=bad), self.assertRaises(ValueError):
                     gate.validate(needs)
 
-    def test_deploy_path_label_is_best_effort(self):
-        for result in ('success', 'skipped'):
-            needs = self.fixture()
-            needs['deploy-path-label']['result'] = result
-            with self.subTest(result=result):
-                gate.validate(needs)
-
     def test_terraform_only_selection_requires_terraform_and_repository(self):
         needs = self.fixture(gcp_terraform='true')
         needs['gcp-terraform-validate']['result'] = 'success'
