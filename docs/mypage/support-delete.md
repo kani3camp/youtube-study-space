@@ -30,16 +30,17 @@
 2. 対象環境・認証プロジェクト・チャンネル・`request` / `proof` / `execution` 参照を非公開に照合します（DEV は `test-youtube-study-space`、Production は `youtube-study-space`。認証情報ファイル・エミュレーター・矛盾するプロジェクト指定は CLI が拒否します）。
 3. [削除対象一覧](support-delete-inventory.md) をもとに、稼働中リビジョン/インスタンス、配信 PC の Bot、AWS Batch / SFN、手動 runner、export / restore、ベンダー側のコピーを調査します（旧合成 checkpoint が実環境に存在しないことも配備前に確認します）。
 4. パーミッション `0600` の通常ファイルにマニフェストを保存します（`schemaVersion: 1`、`operation: delete`、`target`、`requestRef`、`executionRef`、`proofRef`、同値の `confirmation` を設定。UID や参照を CLI 引数・公開ログ・PR に貼らないでください）。
-5. `--execute` の前に、実行と同じ所有者の ADC で BigQuery を事前確認します。`firestore_export` データセットのメタデータが `200`、廃止済みの `live-chat-history` テーブルのメタデータが `404` であることを確かめます。所有者 ADC には、データセットのメタデータ取得権限に加え、データセットまたはプロジェクトのレベルで `bigquery.tables.get` が必要です（ないとテーブル確認が `403` になり、BigQuery ステップは完了せずに停止します）。テーブルが `200` の場合は実行せず、[生ライブチャット履歴アーカイブの廃止](../privacy/raw-live-chat-archive-retirement-runbook.md#再出現した場合) の手順に従います。
+5. `--execute` の前に、実行と同じ所有者の ADC で BigQuery を事前確認します。`firestore_export` データセットのメタデータが `200`、廃止済みの `live-chat-history` テーブルのメタデータが `404` であることを確かめます。所有者 ADC には、データセットのメタデータ取得権限に加え、データセットまたはプロジェクトのレベルで `bigquery.tables.get` が必要です（ないとテーブル確認が `403` になり、BigQuery ステップは完了せずに停止します）。`curl` には `-q` を最初の引数として付け、既定の設定ファイル（`~/.curlrc` など）を読ませません。設定に `verbose` などがあると、アクセストークンが標準エラーに出るためです。テーブルが `200` の場合は実行せず、[生ライブチャット履歴アーカイブの廃止](../privacy/raw-live-chat-archive-retirement-runbook.md#再出現した場合) の手順に従います。
 
 ```sh
 # 対象環境のプロジェクト ID を指定。トークンはコマンド引数に出さず、標準入力からヘッダーとして渡す
+# -q（必ず最初の引数）で ~/.curlrc などの既定の設定を読まない。設定に verbose などがあると、-sS でもトークン入りのヘッダーが標準エラーに出るため
 project=test-youtube-study-space
 base="https://bigquery.googleapis.com/bigquery/v2/projects/${project}/datasets/firestore_export"
 gcloud auth application-default print-access-token | sed 's/^/Authorization: Bearer /' |
-  curl -sS -o /dev/null -w 'dataset: %{http_code}\n' -H @- "${base}"                          # 200 であること
+  curl -q -sS -o /dev/null -w 'dataset: %{http_code}\n' -H @- "${base}"                          # 200 であること
 gcloud auth application-default print-access-token | sed 's/^/Authorization: Bearer /' |
-  curl -sS -o /dev/null -w 'live-chat-history: %{http_code}\n' -H @- "${base}/tables/live-chat-history"  # 404 であること
+  curl -q -sS -o /dev/null -w 'live-chat-history: %{http_code}\n' -H @- "${base}/tables/live-chat-history"  # 404 であること
 ```
 
 
