@@ -88,13 +88,14 @@ class Outcome:
     def cleanup(self):
         self.cleaned += 1
 
-    def run(self, cleanup=None):
+    def run(self, cleanup=None, task=guard.VERIFY_TASK):
         out, err = io.StringIO(), io.StringIO()
         with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stderr(err):
-            summary = Path(tmp) / 'summary.md'
+            summary, output = Path(tmp) / 'summary.md', Path(tmp) / 'output'
             code = guard.run(self.upstream, self.install, self.verify, str(summary), out,
-                             cleanup or self.cleanup)
+                             cleanup or self.cleanup, task=task, output_path=str(output))
             text = summary.read_text() if summary.exists() else ''
+            self.output = output.read_text() if output.exists() else ''
         return code, out.getvalue(), err.getvalue(), text
 
 
@@ -221,6 +222,54 @@ class RunTest(unittest.TestCase):
             self.assertNotIn(guard.TOKEN_ENV, guard.child_env())
 
 
+class ReportTest(unittest.TestCase):
+    def test_blocked_upstream_skips_reports_and_tells_the_upload_step(self):
+        with FakeDisabledDownload() as fake:
+            outcome = Outcome(responding(BLOCKED_RESPONSE), guard.install_pinned_fslc)
+            code, out, _, summary = outcome.run(cleanup=guard.remove_failed_install, task=guard.REPORT_TASK)
+            self.assertFalse(fake.tool_root.exists())
+        self.assertEqual(code, 0)
+        self.assertEqual(outcome.calls, ['install'])
+        self.assertRegex(out, r'^::warning::FSL の HTML レポートは上流ブロックのため生成していません')
+        self.assertIn('FSL の HTML レポートは上流ブロックのため生成していません', summary)
+        self.assertIn('アップロードしていません', summary)
+        self.assertEqual(outcome.output, 'skipped=true\n')
+
+    def test_reports_never_skip_unless_the_block_is_confirmed(self):
+        for upstream, install in ((AVAILABLE_RESPONSE, lambda: True), (AVAILABLE_RESPONSE, lambda: False)):
+            outcome = Outcome(responding(upstream), install)
+            code, out, _, summary = outcome.run(task=guard.REPORT_TASK)
+            self.assertEqual(code, 1)
+            self.assertNotIn('::warning::', out)
+            self.assertEqual((summary, outcome.output), ('', ''))
+        outcome = Outcome(responding(*[(500, b'oops')] * 3), lambda: False)
+        self.assertEqual(outcome.run(task=guard.REPORT_TASK)[0], 1)
+        self.assertEqual(outcome.calls, [])
+        # ブロック中でも検証済みの fslc があれば通常どおり生成し、アップロード側には省略を伝えない。
+        for report_code in (0, 1):
+            outcome = Outcome(responding(BLOCKED_RESPONSE), lambda: True, lambda: report_code)
+            self.assertEqual(outcome.run(task=guard.REPORT_TASK)[0], report_code)
+            self.assertEqual(outcome.calls, ['install', 'verify'])
+            self.assertEqual(outcome.output, '')
+
+    def test_generate_reports_covers_every_spec_and_stops_on_failure(self):
+        specs = sorted(path.stem for path in (guard.FSL_ROOT / 'specs').glob('*.fsl'))
+        self.assertGreaterEqual(len(specs), 2)
+        with tempfile.TemporaryDirectory() as tmp:
+            log = Path(tmp) / 'calls'
+            script = Path(tmp) / 'report.sh'
+            script.write_text('printf "%s %s\\n" "$1" "${GITHUB_TOKEN:-none}" >> "$REPORT_LOG"\n'
+                              '[ "$1" != "$FAIL_SPEC" ] || exit 7\n')
+            env = {'REPORT_LOG': str(log), guard.TOKEN_ENV: 'secret', 'FAIL_SPEC': ''}
+            with mock.patch.object(guard, 'REPORT_SCRIPT', script), mock.patch.dict(os.environ, env):
+                self.assertEqual(guard.generate_reports(), 0)
+                self.assertEqual(log.read_text().split('\n')[:-1], [f'{spec} none' for spec in specs])
+                log.unlink()
+                os.environ['FAIL_SPEC'] = specs[0]
+                self.assertEqual(guard.generate_reports(), 7)
+                self.assertEqual(log.read_text(), f'{specs[0]} none\n')
+
+
 class WatchTest(unittest.TestCase):
     def watch(self, *responses):
         out = io.StringIO()
@@ -250,6 +299,28 @@ class WorkflowWiringTest(unittest.TestCase):
         checkout = next(step for step in job['steps'] if step.get('uses', '').startswith('actions/checkout@'))
         # 検証対象の子プロセスへ git の認証情報としてトークンを残さない。
         self.assertIs(checkout['with']['persist-credentials'], False)
+
+    def test_report_workflow_runs_through_the_guard_and_uploads_only_generated_reports(self):
+        workflow = load(ROOT / '.github/workflows/formal-spec-report.yml')
+        self.assertIn('.github/scripts/fsl_upstream_guard.py', workflow['on']['pull_request']['paths'])
+        job = workflow['jobs']['report']
+        self.assertNotIn('continue-on-error', job)
+        steps = job['steps']
+        checkout = next(step for step in steps if step.get('uses', '').startswith('actions/checkout@'))
+        self.assertIs(checkout['with']['persist-credentials'], False)
+        runs = [step for step in steps if 'run' in step]
+        self.assertEqual(len(runs), 1)
+        generate = runs[0]
+        self.assertEqual(generate['run'], 'python3 .github/scripts/fsl_upstream_guard.py report')
+        self.assertEqual(generate['env'], {guard.TOKEN_ENV: '${{ github.token }}'})
+        self.assertNotIn('continue-on-error', generate)
+        self.assertNotIn('if', generate)
+        upload = next(step for step in steps if step.get('uses', '').startswith('actions/upload-artifact@'))
+        self.assertGreater(steps.index(upload), steps.index(generate))
+        # 省略を明示されたときだけ飛ばし、出力がなければ成果物の欠落で失敗させる。
+        self.assertEqual(upload['if'], "${{ steps.%s.outputs.skipped != 'true' }}" % generate['id'])
+        self.assertEqual(upload['with']['if-no-files-found'], 'error')
+        self.assertNotIn('continue-on-error', upload)
 
     def test_recovery_is_also_watched_outside_path_routing(self):
         workflow = load(ROOT / '.github/workflows/formal-spec-upstream-watch.yml')

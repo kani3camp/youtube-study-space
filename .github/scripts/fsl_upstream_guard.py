@@ -9,6 +9,9 @@ FSL ジョブは固定版 fslc を GitHub の ymm-oss/fsl Release から取得�
   ときだけ、検証を省略した旨を warning と job summary に出して成功する。上流が復活していれば
   一時回避の削除を求めて失敗する。それ以外（ブロックされていないのに取得・チェックサム検証に
   失敗、上流の状態を判定できない、仕様の検証が失敗）は失敗する。
+- ``report``: Formal Spec Report workflow 用。``run`` と同じ判定で、検証の代わりに全仕様の
+  HTML レポートを生成する。省略したときは GITHUB_OUTPUT に ``skipped=true`` を書き、後続の
+  artifact アップロードを飛ばせるようにする（古いレポートを新しいものとして出さない）。
 - ``watch``: path routing に左右されない定期確認用。上流が復活していれば失敗する。
 
 固定チェックサムと取得元は変えない。省略するときは取得に失敗した tool ディレクトリを消し、
@@ -16,7 +19,7 @@ FSL ジョブは固定版 fslc を GitHub の ymm-oss/fsl Release から取得�
 
 削除条件: 上流 ymm-oss/fsl が復活するか、信頼できる取得元に切り替えたら、このファイルと
 test_ci_fsl_upstream_guard.py、formal-spec-upstream-watch.yml を削除し、FSL ジョブを
-run-formal-spec-tests.sh の直接実行に戻す。あわせて Actions ポリシー
+run-formal-spec-tests.sh の直接実行に、formal-spec-report.yml を report.sh の直接実行に戻す。あわせて Actions ポリシー
 「Block unregistered workflows」の除外リストから formal-spec-upstream-watch.yml を外す
 （詳細は上記 issue）。
 """
@@ -45,16 +48,27 @@ ROOT = Path(__file__).resolve().parents[2]
 FSL_ROOT = ROOT / 'formal-spec/fsl'
 INSTALL_SCRIPT = FSL_ROOT / 'scripts/install.sh'
 VERIFY_SCRIPT = ROOT / '.github/scripts/run-formal-spec-tests.sh'
+REPORT_SCRIPT = FSL_ROOT / 'scripts/report.sh'
 # 上流の確認にだけ使う。検証対象のコードを実行する子プロセスへは渡さない。
 TOKEN_ENV = 'GITHUB_TOKEN'
 
-SKIPPED_SUMMARY = f"""### Formal Spec (FSL): 検証を実行していません
 
-上流 `{UPSTREAM}` が GitHub によりブロックされており、固定版 `fslc` を取得できないため、
-**FSL の検証は上流ブロックのため実行していません**。このジョブの成功は形式仕様の検証結果ではありません。
 
-一時回避の追跡: {TRACKING_ISSUE}
-"""
+class Task:
+    """固定版 fslc を使う作業と、上流ブロックで省略したときの表示。"""
+
+    def __init__(self, skipped, title, result):
+        self.skipped = skipped
+        self.summary = (f'### {title}\n\n上流 `{UPSTREAM}` が GitHub によりブロックされており、'
+                        f'固定版 `fslc` を取得できないため、**{skipped}**。{result}\n\n'
+                        f'一時回避の追跡: {TRACKING_ISSUE}\n')
+
+
+VERIFY_TASK = Task('FSL の検証は上流ブロックのため実行していません', 'Formal Spec (FSL): 検証を実行していません',
+                   'このジョブの成功は形式仕様の検証結果ではありません。')
+REPORT_TASK = Task('FSL の HTML レポートは上流ブロックのため生成していません',
+                   'Formal Spec Report: レポートを生成していません',
+                   'artifact `fsl-spec-reports` はアップロードしていません。')
 
 RECOVERED = (f'上流 {UPSTREAM} のブロックが解除されています。一時回避を外して通常の検証に戻すこと'
              f'（fsl_upstream_guard.py の削除条件と {TRACKING_ISSUE} を参照）。')
@@ -146,6 +160,15 @@ def verify_formal_specs():
     return subprocess.run(['bash', str(VERIFY_SCRIPT)], env=child_env()).returncode
 
 
+def generate_reports():
+    """全仕様の自己完結 HTML レポートを生成する。1つでも失敗したらその終了コードを返す。"""
+    for spec in sorted((FSL_ROOT / 'specs').glob('*.fsl')):
+        code = subprocess.run(['bash', str(REPORT_SCRIPT), spec.stem], env=child_env()).returncode
+        if code:
+            return code
+    return 0
+
+
 def escape_command_data(message):
     """ワークフローコマンドのデータ部の規則どおりにエスケープし、改行で別コマンドを注入させない。"""
     return message.replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A')
@@ -162,11 +185,12 @@ def append_summary(text, summary_path):
             summary.write(text)
 
 
-def run(query, install, verify, summary_path=None, out=sys.stdout, cleanup=remove_failed_install):
+def run(query, install, verify, summary_path=None, out=sys.stdout, cleanup=remove_failed_install,
+        task=VERIFY_TASK, output_path=None):
     state, detail = query()
     if state == UNKNOWN:
         annotate('error', f'上流 {UPSTREAM} の状態を判定できません（{detail}）。'
-                 'ブロックを確認できないため FSL の検証は省略しません。', out)
+                 'ブロックを確認できないため FSL の検証・レポート生成は省略しません。', out)
         return 1
     installed = install()
     if state == AVAILABLE:
@@ -179,10 +203,11 @@ def run(query, install, verify, summary_path=None, out=sys.stdout, cleanup=remov
     if installed:
         # 検証済みの固定版 fslc があれば、ブロック中でも通常どおり検証する。
         return verify()
-    annotate('warning', f'FSL の検証は上流ブロックのため実行していません（{UPSTREAM}: {detail}）。'
-             f'追跡: {TRACKING_ISSUE}', out)
+    annotate('warning', f'{task.skipped}（{UPSTREAM}: {detail}）。追跡: {TRACKING_ISSUE}', out)
     cleanup()
-    append_summary(SKIPPED_SUMMARY, summary_path)
+    append_summary(task.summary, summary_path)
+    # 後続ステップが省略を判別できるようにする。出力がなければ後続は通常どおり成果物を要求する。
+    append_summary('skipped=true\n', output_path)
     return 0
 
 
@@ -202,7 +227,7 @@ def watch(query, summary_path=None, out=sys.stdout):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument('command', choices=('run', 'watch'))
+    parser.add_argument('command', choices=('run', 'report', 'watch'))
     args = parser.parse_args(argv)
     token = os.environ.get(TOKEN_ENV)
 
@@ -210,8 +235,12 @@ def main(argv=None):
         return query_upstream(lambda: fetch(token=token))
 
     summary_path = os.environ.get('GITHUB_STEP_SUMMARY')
+    output_path = os.environ.get('GITHUB_OUTPUT')
     if args.command == 'run':
-        return run(query, install_pinned_fslc, verify_formal_specs, summary_path)
+        return run(query, install_pinned_fslc, verify_formal_specs, summary_path, output_path=output_path)
+    if args.command == 'report':
+        return run(query, install_pinned_fslc, generate_reports, summary_path, task=REPORT_TASK,
+                   output_path=output_path)
     return watch(query, summary_path)
 
 
