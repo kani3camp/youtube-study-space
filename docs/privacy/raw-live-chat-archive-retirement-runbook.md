@@ -20,6 +20,7 @@ YouTube の生ライブチャット（`live-chat-history`）は永続保存し�
 - **BigQuery へ送らない**: 日次転送の対象は `user-activities` と `order-history` だけです。`shouldArchiveCollectionToBigQuery` は `live-chat-history` を常に拒否し、テストで固定しています。`firestore_export.live-chat-history` テーブルは撤去済みで、再作成しません。
 - **GCS エクスポートに含めない**: 日次 Firestore エクスポートの対象は `users` / `user-activities` / `order-history` だけです。エクスポート先のバケット・`firestore_export` データセット・エクスポート用の Scheduler / Function / topic は業務データと共用なので、削除しません。
 - **専用インデックスを置かない**: `firebase/firestore.indexes.json` に `live-chat-history` の複合インデックスを定義しません。MyPage の削除・dry-run が行う `author-channel-id` の一致検索は、単一フィールドのインデックスで足ります。
+- **MyPage の削除は生テーブルの不存在を確認してから完了する**: BigQuery の削除ステップは `live-chat-history` を削除対象にしません。代わりに、inspect と削除のどちらでも、先に `firestore_export` データセットのメタデータが読めることと、`live-chat-history` テーブルのメタデータが 404 になることを確認します。テーブルが存在する場合（`ErrRawLiveChatTableReappeared`）、または確認がエラーになった場合（403 などは `ErrRawLiveChatTableUnverified`）は、ステップを完了させずに停止します。データセットが 404 のときもテーブルの不存在とはみなさず、停止します。
 - **秘密・生情報を公開しない**: 認証情報 JSON とそのパス、生のオブジェクト名一覧、チャット本文はコミットや公開ログに出しません。
 
 ---
@@ -40,7 +41,25 @@ go run ./cmd/privacy-retention-audit
 | `privacy-gcs-admin preview` | `raw_chat_absent=true`（Firestore raw 0 件、raw を含むスナップショット 0 件、versioning 無効、最新エクスポートが 72 時間以内） |
 | `privacy-retention-audit` | `config.project_id` が対象環境と一致し、`bigquery.table_exists=false` |
 
-`privacy-gcs-admin preview` が見るのは live の名前空間だけで、soft delete 中のオブジェクトは見ません。soft delete 側を確認するときは、閲覧権限で認証して `gcloud storage ls --soft-deleted 'gs://<bucket>/**'` を実行し、`/kind_live-chat-history/` を含むオブジェクトを数えます。
+`privacy-retention-audit` は BigQuery の `live-chat-history` テーブルのメタデータが読めた時点で、テーブルが存在すると判定します。その後の行集計が失敗した場合（再作成されたテーブルに `published_at` がない場合など）も、エラーメッセージに `reappeared` を含めて終了コード 1 で止まります。このときも再出現として扱います。
+
+### GCS の soft delete 中オブジェクト
+
+`privacy-gcs-admin preview` が見るのは live の名前空間だけで、soft delete 中のオブジェクトは見ません。soft delete 側は、閲覧権限で認証して次の手順で数えます。オブジェクト名の一覧は公開しないため、一時ファイルに書き出して件数だけを読み、確認後に削除します。
+
+```sh
+listing="$(mktemp)"
+if gcloud storage ls --soft-deleted --exhaustive 'gs://<bucket>/**' >"$listing"; then
+  echo "listing complete: $(grep -c '/kind_live-chat-history/' "$listing") raw objects"
+else
+  echo "listing incomplete: raw soft-deleted objects are NOT confirmed absent" >&2
+fi
+rm -f "$listing"
+```
+
+- soft delete 中のオブジェクトを列挙する API は、途中で空のページを返すことがあります。`--exhaustive` を付けないと、空ページ以降のページを読み飛ばすおそれがあります。
+- **終了コード 0 で全ページの列挙を終えたときだけ**、出力した件数を結果として採用します。`0 raw objects` なら、soft delete 中の raw オブジェクトは 0 件です。
+- 終了コードが 0 以外のとき、または中断・タイムアウトしたときは、件数を判定しません。権限エラーや一時的な失敗のほか、一致するオブジェクトが 1 件もなくて終了する場合も、このコマンドだけでは 0 件と確認できないものとして扱います。この場合は再実行するか、`privacy-retention-audit` の `gcs.objects.soft_deleted_list_error` が空で、かつ `gcs.objects.soft_deleted_object_count=0`（kind を問わず soft delete 中のオブジェクトが 0 件）であることを確認します。どちらも成立しない場合は、確認できていない状態として記録します。
 
 GCP 上の関連リソースの棚卸しには、`scripts/gcp/raw-chat-resource-inventory.sh <environment> <project-id>` を使います（read-only）。結果は公開せず、`dedicated` / `shared` / `uncertain` に分類します。共有リソースと、帰属が分からないリソースや IAM は削除しません。
 
