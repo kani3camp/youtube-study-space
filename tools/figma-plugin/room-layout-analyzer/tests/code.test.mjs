@@ -21,29 +21,31 @@ async function extract(frames) {
   const notified = [];
   const figma = {
     showUI() {},
-    notify: (message) => notified.push(message),
+    notify: (message, options) => notified.push({ message, options }),
     ui: { onmessage: null, postMessage: (message) => posted.push(message) },
     currentPage: { findAll: (predicate) => frames.filter(predicate) },
   };
   vm.runInNewContext(compiledCode, { figma, __html__: '', console: { log() {} } });
   await figma.ui.onmessage({ type: 'getFrames' });
   // vm の別レルムで作られたオブジェクトを、このレルムの値として比較できるようにする。
-  return { posted: JSON.parse(JSON.stringify(posted)), notified };
+  return { posted: JSON.parse(JSON.stringify(posted)), notified: JSON.parse(JSON.stringify(notified)) };
 }
 
 async function extractError(frames) {
   const { posted, notified } = await extract(frames);
   assert.equal(posted.length, 1);
   assert.equal(posted[0].type, 'error');
-  assert.deepEqual(notified, [posted[0].message]);
+  assert.deepEqual(notified, [{ message: posted[0].message, options: { error: true } }]);
   return posted[0].message;
 }
 
 test('座席番号を数値として正規化し、座席番号の昇順でレイアウトを出力する', async () => {
-  const { posted } = await extract([
+  const { posted, notified } = await extract([
     frame('Room A', [seat('10', 30, 40.123456789012), seat(' 2 ', 10, 20), seat('01', 1, 2)]),
     frame('Room B', [seat('3', 5, 6)]),
   ]);
+
+  assert.deepEqual(notified, []);
 
   assert.deepEqual(posted, [{
     type: 'frameList',
@@ -58,6 +60,16 @@ test('座席番号を数値として正規化し、座席番号の昇順でレ�
       },
       { frameName: 'Room B', layoutStr: '{id: 3, x: 5, y: 6, rotate: 0,},' },
     ],
+  }]);
+});
+
+test('安全な整数の上限（Number.MAX_SAFE_INTEGER）までは座席番号として受け付ける', async () => {
+  const { posted, notified } = await extract([frame('Room A', [seat('9007199254740991', 0, 0)])]);
+
+  assert.deepEqual(notified, []);
+  assert.deepEqual(posted, [{
+    type: 'frameList',
+    frames: [{ frameName: 'Room A', layoutStr: '{id: 9007199254740991, x: 0, y: 0, rotate: 0,},' }],
   }]);
 });
 
