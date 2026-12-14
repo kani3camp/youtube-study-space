@@ -20,6 +20,7 @@
     "node": ">=24.22.1 <25"
   },
   "devDependencies": {
+    "@aws-cdk/toolkit-lib": "1.46.2",
     "@types/jest": "^30.0.0",
     "@types/node": "^24.19.4",
     "aws-cdk": "^2.1149.0",
