@@ -6,6 +6,7 @@
 削除条件: fsl_upstream_guard.py と同じ（上流 ymm-oss/fsl の復活、または信頼できる取得元への切り替え）。
 """
 import contextlib
+import http.client
 import importlib.util
 import io
 import json
@@ -56,9 +57,10 @@ class FakeDisabledDownload:
         executable(bin_dir / 'uname', '#!/bin/sh\ncase "$1" in -s) echo Linux;; -m) echo x86_64;; esac\n')
         executable(bin_dir / 'curl', '#!/bin/sh\nwhile [ "$#" -gt 0 ]; do\n'
                    '  if [ "$1" = -o ]; then cp "' + str(html) + '" "$2"; exit 0; fi\n  shift\ndone\nexit 2\n')
+        self.tool_root = base / 'tools'
         self.patch = mock.patch.dict(os.environ, {
             'PATH': f'{bin_dir}{os.pathsep}{os.environ["PATH"]}',
-            'FSL_TOOL_DIR': str(base / 'tools'),
+            'FSL_TOOL_DIR': str(self.tool_root),
             guard.TOKEN_ENV: 'must-not-reach-child-processes',
         })
         self.patch.start()
@@ -72,6 +74,7 @@ class FakeDisabledDownload:
 class Outcome:
     def __init__(self, upstream, install, verify=lambda: 0):
         self.calls = []
+        self.cleaned = 0
         self.upstream, self._install, self._verify = upstream, install, verify
 
     def install(self):
@@ -82,11 +85,15 @@ class Outcome:
         self.calls.append('verify')
         return self._verify()
 
-    def run(self):
+    def cleanup(self):
+        self.cleaned += 1
+
+    def run(self, cleanup=None):
         out, err = io.StringIO(), io.StringIO()
         with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stderr(err):
             summary = Path(tmp) / 'summary.md'
-            code = guard.run(self.upstream, self.install, self.verify, str(summary), out)
+            code = guard.run(self.upstream, self.install, self.verify, str(summary), out,
+                             cleanup or self.cleanup)
             text = summary.read_text() if summary.exists() else ''
         return code, out.getvalue(), err.getvalue(), text
 
@@ -114,9 +121,16 @@ class ClassifyTest(unittest.TestCase):
     def test_transient_failures_are_retried_and_unresolved_state_stays_unknown(self):
         def failing():
             raise OSError('connection reset')
-        calls = iter([failing, lambda: (502, b'bad gateway'), lambda: BLOCKED_RESPONSE])
+        def truncated():
+            raise http.client.IncompleteRead(b'{"mess')
+        calls = iter([failing, truncated, lambda: BLOCKED_RESPONSE])
         state, _ = guard.query_upstream(lambda: next(calls)(), sleep=lambda _: None)
         self.assertEqual(state, guard.BLOCKED)
+        calls = iter([lambda: (502, b'bad gateway'), lambda: AVAILABLE_RESPONSE])
+        state, _ = guard.query_upstream(lambda: next(calls)(), sleep=lambda _: None)
+        self.assertEqual(state, guard.AVAILABLE)
+        state, _ = guard.query_upstream(truncated, sleep=lambda _: None)
+        self.assertEqual(state, guard.UNKNOWN)
         state, detail = guard.query_upstream(failing, sleep=lambda _: None)
         self.assertEqual(state, guard.UNKNOWN)
         self.assertIn('connection reset', detail)
@@ -124,9 +138,11 @@ class ClassifyTest(unittest.TestCase):
 
 class RunTest(unittest.TestCase):
     def test_blocked_upstream_skips_with_a_visible_warning_and_summary(self):
-        with FakeDisabledDownload():
+        with FakeDisabledDownload() as fake:
             outcome = Outcome(responding(BLOCKED_RESPONSE), guard.install_pinned_fslc)
-            code, out, err, summary = outcome.run()
+            code, out, err, summary = outcome.run(cleanup=guard.remove_failed_install)
+            # 空の tool ディレクトリを残すと actions/cache が保存し、上流の復活後も本物の fslc が入らない。
+            self.assertFalse(fake.tool_root.exists())
         self.assertEqual(code, 0)
         self.assertEqual(outcome.calls, ['install'])
         self.assertIn('fslc checksum mismatch', err)
@@ -171,6 +187,35 @@ class RunTest(unittest.TestCase):
                 self.assertNotIn('::warning::', out)
                 self.assertEqual(summary, '')
 
+    def test_failed_install_cleanup_keeps_unrelated_files_in_the_tool_root(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / 'tools'
+            version = (guard.FSL_ROOT / 'VERSION').read_text().strip()
+            (root / version).mkdir(parents=True)
+            (root / version / '.fslc-linux-x64.partial').write_text('html')
+            guard.remove_failed_install({'FSL_TOOL_DIR': str(root)})
+            self.assertFalse(root.exists())
+            (root / version).mkdir(parents=True)
+            (root / 'keep').write_text('unrelated')
+            guard.remove_failed_install({'FSL_TOOL_DIR': str(root)})
+            self.assertEqual([path.name for path in root.iterdir()], ['keep'])
+
+    def test_only_the_skip_path_cleans_the_tool_directory(self):
+        for upstream, install in ((AVAILABLE_RESPONSE, lambda: True), (AVAILABLE_RESPONSE, lambda: False),
+                                  (BLOCKED_RESPONSE, lambda: True)):
+            outcome = Outcome(responding(upstream), install)
+            outcome.run()
+            self.assertEqual(outcome.cleaned, 0)
+        outcome = Outcome(responding(BLOCKED_RESPONSE), lambda: False)
+        outcome.run()
+        self.assertEqual(outcome.cleaned, 1)
+
+    def test_annotations_cannot_inject_extra_workflow_commands(self):
+        out = io.StringIO()
+        guard.annotate('error', '100% broken\r\n::warning::injected', out)
+        self.assertEqual(out.getvalue(), '::error::100%25 broken%0D%0A::warning::injected\n')
+        self.assertEqual(out.getvalue().count('\n'), 1)
+
     def test_child_processes_do_not_receive_the_api_token(self):
         with mock.patch.dict(os.environ, {guard.TOKEN_ENV: 'secret-token'}):
             self.assertNotIn(guard.TOKEN_ENV, guard.child_env())
@@ -202,6 +247,9 @@ class WorkflowWiringTest(unittest.TestCase):
         self.assertEqual(runs[0]['run'], 'python3 .github/scripts/fsl_upstream_guard.py run')
         self.assertNotIn('continue-on-error', runs[0])
         self.assertEqual(runs[0]['env'], {guard.TOKEN_ENV: '${{ github.token }}'})
+        checkout = next(step for step in job['steps'] if step.get('uses', '').startswith('actions/checkout@'))
+        # 検証対象の子プロセスへ git の認証情報としてトークンを残さない。
+        self.assertIs(checkout['with']['persist-credentials'], False)
 
     def test_recovery_is_also_watched_outside_path_routing(self):
         workflow = load(ROOT / '.github/workflows/formal-spec-upstream-watch.yml')
@@ -212,6 +260,10 @@ class WorkflowWiringTest(unittest.TestCase):
         runs = [step for step in steps if 'run' in step]
         self.assertEqual([step['run'] for step in runs], ['python3 .github/scripts/fsl_upstream_guard.py watch'])
         self.assertNotIn('continue-on-error', runs[0])
+        uses = [step['uses'] for step in steps if 'uses' in step]
+        self.assertTrue(uses)
+        for action in uses:
+            self.assertRegex(action, r'@[0-9a-f]{40}$')
         for job in workflow['jobs'].values():
             self.assertNotIn('continue-on-error', job)
             self.assertNotIn('if', job)

@@ -11,16 +11,21 @@ FSL ジョブは固定版 fslc を GitHub の ymm-oss/fsl Release から取得�
   失敗、上流の状態を判定できない、仕様の検証が失敗）は失敗する。
 - ``watch``: path routing に左右されない定期確認用。上流が復活していれば失敗する。
 
-固定チェックサムと取得元は変えない。
+固定チェックサムと取得元は変えない。省略するときは取得に失敗した tool ディレクトリを消し、
+空の fslc キャッシュが保存されて上流の復活後も本物の fslc がキャッシュされない状態を防ぐ。
 
 削除条件: 上流 ymm-oss/fsl が復活するか、信頼できる取得元に切り替えたら、このファイルと
 test_ci_fsl_upstream_guard.py、formal-spec-upstream-watch.yml を削除し、FSL ジョブを
-run-formal-spec-tests.sh の直接実行に戻す（詳細は上記 issue）。
+run-formal-spec-tests.sh の直接実行に戻す。あわせて Actions ポリシー
+「Block unregistered workflows」の除外リストから formal-spec-upstream-watch.yml を外す
+（詳細は上記 issue）。
 """
 import argparse
+import http.client
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import time
@@ -37,7 +42,8 @@ AVAILABLE = 'available'
 UNKNOWN = 'unknown'
 
 ROOT = Path(__file__).resolve().parents[2]
-INSTALL_SCRIPT = ROOT / 'formal-spec/fsl/scripts/install.sh'
+FSL_ROOT = ROOT / 'formal-spec/fsl'
+INSTALL_SCRIPT = FSL_ROOT / 'scripts/install.sh'
 VERIFY_SCRIPT = ROOT / '.github/scripts/run-formal-spec-tests.sh'
 # 上流の確認にだけ使う。検証対象のコードを実行する子プロセスへは渡さない。
 TOKEN_ENV = 'GITHUB_TOKEN'
@@ -96,7 +102,7 @@ def query_upstream(fetcher, attempts=3, sleep=time.sleep):
             sleep(2 ** attempt)
         try:
             status, body = fetcher()
-        except (OSError, urllib.error.URLError) as error:
+        except (OSError, http.client.HTTPException) as error:
             detail = f'request failed: {error}'
             continue
         state = classify(status, body)
@@ -120,12 +126,33 @@ def install_pinned_fslc():
     return result.returncode == 0
 
 
+def remove_failed_install(env=None):
+    """install.sh と同じ規則で決まる install 先を消し、空になった tool ルートも消す。
+
+    actions/cache は同じキーを上書きしないため、空の tool ディレクトリが保存されると上流の復活後も
+    本物の fslc がキャッシュされない。tool ルートに他のファイルがあれば残す。
+    """
+    env = os.environ if env is None else env
+    tool_root = Path(env.get('FSL_TOOL_DIR') or FSL_ROOT / '.tools')
+    version = (FSL_ROOT / 'VERSION').read_text().strip()
+    shutil.rmtree(tool_root / version, ignore_errors=True)
+    try:
+        tool_root.rmdir()
+    except OSError:
+        pass
+
+
 def verify_formal_specs():
     return subprocess.run(['bash', str(VERIFY_SCRIPT)], env=child_env()).returncode
 
 
+def escape_command_data(message):
+    """ワークフローコマンドのデータ部の規則どおりにエスケープし、改行で別コマンドを注入させない。"""
+    return message.replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A')
+
+
 def annotate(level, message, out):
-    out.write(f'::{level}::{message}\n')
+    out.write(f'::{level}::{escape_command_data(message)}\n')
     out.flush()
 
 
@@ -135,7 +162,7 @@ def append_summary(text, summary_path):
             summary.write(text)
 
 
-def run(query, install, verify, summary_path=None, out=sys.stdout):
+def run(query, install, verify, summary_path=None, out=sys.stdout, cleanup=remove_failed_install):
     state, detail = query()
     if state == UNKNOWN:
         annotate('error', f'上流 {UPSTREAM} の状態を判定できません（{detail}）。'
@@ -154,6 +181,7 @@ def run(query, install, verify, summary_path=None, out=sys.stdout):
         return verify()
     annotate('warning', f'FSL の検証は上流ブロックのため実行していません（{UPSTREAM}: {detail}）。'
              f'追跡: {TRACKING_ISSUE}', out)
+    cleanup()
     append_summary(SKIPPED_SUMMARY, summary_path)
     return 0
 

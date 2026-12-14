@@ -66,12 +66,12 @@ Go adapter は FSL の `conformance.v1` JSON を読み、各 reachable state / a
 
 固定版 `fslc` の取得元である `ymm-oss/fsl` は GitHub によりブロックされており、Release asset の代わりに HTML が返るためチェックサム検証が失敗します（[#1737](https://github.com/kani3camp/youtube-study-space/issues/1737)）。その間、CI の `Formal Spec (FSL)` job は [`fsl_upstream_guard.py`](../../.github/scripts/fsl_upstream_guard.py) を経由して実行します。
 
-- `GET /repos/ymm-oss/fsl` が `Repository access blocked` を返し、かつ固定版 `fslc` を取得できないときだけ、検証を省略して warning と job summary に「FSL の検証は上流ブロックのため実行していない」と表示します。この job の成功は形式仕様の検証結果ではありません。
+- `GET /repos/ymm-oss/fsl` が `Repository access blocked` を返し、かつ固定版 `fslc` を取得できないときだけ、検証を省略して warning と job summary に「FSL の検証は上流ブロックのため実行していない」と表示します。この job の成功は形式仕様の検証結果ではありません。省略するときは取得に失敗した `.tools` を消し、空のキャッシュを保存しません（`actions/cache` は同じキーを上書きしないため、保存すると上流の復活後も本物の `fslc` がキャッシュされません）。
 - 上流が復活した場合、ブロックされていないのに取得・チェックサム検証に失敗した場合、上流の状態を判定できない場合、仕様の検証が失敗した場合は job が失敗します。
 - path routing に左右されないよう、`Formal Spec Upstream Watch` workflow が毎日上流の状態を確認し、復活していれば失敗します。
 - 固定チェックサムと取得元は変えていません。ローカルの `run-formal-spec-tests.sh` も従来どおりです。
 
-削除条件: 上流 `ymm-oss/fsl` が復活するか、信頼できる取得元に切り替えたら、ガードとそのテスト、`formal-spec-upstream-watch.yml`、この節を削除し、job を `run-formal-spec-tests.sh` の直接実行に戻します。
+削除条件: 上流 `ymm-oss/fsl` が復活するか、信頼できる取得元に切り替えたら、ガードとそのテスト、`formal-spec-upstream-watch.yml`、この節を削除し、job を `run-formal-spec-tests.sh` の直接実行に戻します。`formal-spec-upstream-watch.yml` は Actions ポリシー「Block unregistered workflows」の除外リストに登録して起動しているため、削除するときは除外リストからも外します（[CI / Deploy workflow 設計](../../docs/development/ci-cd-workflows.md) の「3.6 Actions の実行保護」）。
 
 ## Review report
 
