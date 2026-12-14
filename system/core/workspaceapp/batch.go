@@ -341,7 +341,8 @@ func (app *WorkspaceApp) UpdateUserRPBatch(ctx context.Context, userIDs []string
 		now := app.currentTime()
 		duration := now.Sub(startTime)
 		if int(duration.Seconds()) > timeLimitSeconds {
-			return userIDs
+			// 時間切れでも戻り値は「未処理のユーザーID」のみ。処理済み分は下で除外する。
+			break
 		}
 
 		// 処理
