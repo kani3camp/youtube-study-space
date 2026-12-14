@@ -1,0 +1,61 @@
+"""Actions ポリシーの除外リストと、ツリーのワークフロー一覧との突き合わせの契約。"""
+import importlib.util
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+
+SCRIPT = Path(__file__).with_name('check_workflow_policy_registration.py')
+spec = importlib.util.spec_from_file_location('workflow_policy', SCRIPT)
+check = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(check)
+
+
+def policy(exclude, **overrides):
+    document = {'name': check.POLICY_NAME, 'enforcement': 'active',
+                'conditions': {'workflow_path': {'exclude': exclude, 'include': []}}}
+    document.update(overrides)
+    return document
+
+
+class WorkflowPolicyRegistrationTest(unittest.TestCase):
+    def test_tree_workflows_are_listed_by_repository_relative_path(self):
+        workflows = check.repository_workflows()
+        self.assertIn('.github/workflows/ci.yml', workflows)
+        self.assertTrue(all(path.startswith('.github/workflows/') for path in workflows))
+
+    def test_unregistered_workflows_are_reported_and_extra_entries_are_informational(self):
+        tree = ['.github/workflows/ci.yml', '.github/workflows/new.yml']
+        unregistered, extra = check.compare(policy(['.github/workflows/ci.yml', '.github/workflows/main-only.yml']), tree)
+        self.assertEqual(unregistered, ['.github/workflows/new.yml'])
+        self.assertEqual(extra, ['.github/workflows/main-only.yml'])
+        self.assertEqual(check.compare(policy(tree), tree), ([], []))
+
+    def test_unexpected_policy_shapes_are_rejected_instead_of_passing(self):
+        for document in (
+            policy([], name='Restrict Terraform execution'),
+            policy([], enforcement='disabled'),
+            policy([], conditions={'workflow_path': {'exclude': [], 'include': ['.github/workflows/ci.yml']}}),
+            policy([], conditions={}),
+            [],
+        ):
+            with self.subTest(document=document), self.assertRaises(ValueError):
+                check.compare(document, ['.github/workflows/ci.yml'])
+
+    def test_cli_fails_when_a_tree_workflow_is_missing(self):
+        workflows = check.repository_workflows()
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'policy.json'
+            path.write_text(json.dumps(policy(workflows)))
+            result = subprocess.run([sys.executable, str(SCRIPT), str(path)], capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            path.write_text(json.dumps(policy(workflows[1:])))
+            result = subprocess.run([sys.executable, str(SCRIPT), str(path)], capture_output=True, text=True)
+            self.assertEqual(result.returncode, 1)
+            self.assertIn(workflows[0], result.stderr)
+
+
+if __name__ == '__main__':
+    unittest.main()
