@@ -123,7 +123,7 @@ case "$1" in
     # Test CI selection, required checks and authentication boundary
     python -m unittest discover -s .github/scripts -p 'test_ci_*.py' -v
     # Lint CI and operational workflow calls
-    /opt/ci-tools/actionlint -shellcheck= -pyflakes= .github/workflows/ci.yml .github/workflows/ci-*.yml .github/workflows/gcp-*.yml .github/workflows/terraform*.yml .github/workflows/mypage-*.yml .github/workflows/deploy-mypage-*.yml
+    /opt/ci-tools/actionlint -shellcheck= -pyflakes= .github/workflows/ci.yml .github/workflows/ci-*.yml .github/workflows/gcp-*.yml .github/workflows/terraform*.yml .github/workflows/mypage-*.yml .github/workflows/deploy-mypage-*.yml .github/workflows/formal-spec-upstream-watch.yml
     ;;
   *) echo "Unknown validation kind" >&2; exit 2 ;;
 esac

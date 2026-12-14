@@ -62,6 +62,17 @@ SeatSession: Go conformance adapter (build tag: formalspec)
 
 Go adapter は FSL の `conformance.v1` JSON を読み、各 reachable state / action instance について `SeatDoc` の実装結果を照合します。`requires_failed` の vector では Go 側も error を返し、`SeatDoc` が変更されないことまで確認します。仕様で新しい outcome が現れた場合は自動で skip せず、分類を要求して失敗します。
 
+### 上流ブロック中の一時回避
+
+固定版 `fslc` の取得元である `ymm-oss/fsl` は GitHub によりブロックされており、Release asset の代わりに HTML が返るためチェックサム検証が失敗します（[#1737](https://github.com/kani3camp/youtube-study-space/issues/1737)）。その間、CI の `Formal Spec (FSL)` job は [`fsl_upstream_guard.py`](../../.github/scripts/fsl_upstream_guard.py) を経由して実行します。
+
+- `GET /repos/ymm-oss/fsl` が `Repository access blocked` を返し、かつ固定版 `fslc` を取得できないときだけ、検証を省略して warning と job summary に「FSL の検証は上流ブロックのため実行していない」と表示します。この job の成功は形式仕様の検証結果ではありません。
+- 上流が復活した場合、ブロックされていないのに取得・チェックサム検証に失敗した場合、上流の状態を判定できない場合、仕様の検証が失敗した場合は job が失敗します。
+- path routing に左右されないよう、`Formal Spec Upstream Watch` workflow が毎日上流の状態を確認し、復活していれば失敗します。
+- 固定チェックサムと取得元は変えていません。ローカルの `run-formal-spec-tests.sh` も従来どおりです。
+
+削除条件: 上流 `ymm-oss/fsl` が復活するか、信頼できる取得元に切り替えたら、ガードとそのテスト、`formal-spec-upstream-watch.yml`、この節を削除し、job を `run-formal-spec-tests.sh` の直接実行に戻します。
+
 ## Review report
 
 `Formal Spec Report` workflow は形式仕様が変わったPRで全`specs/*.fsl`に対して、検証と同じ既定深度で`fslc html`を実行し、自己完結HTML群をGitHub Actions artifact `fsl-spec-reports`として14日間保持します。main formal gateと分離することで、検証・conformanceのgateにレポート生成コストを重複させません。
