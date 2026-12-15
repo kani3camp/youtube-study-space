@@ -77,8 +77,9 @@ function exactRotationCosSin(rotate: number): {
 	if (!Number.isFinite(rotate)) {
 		throw new Error(`A rotation angle must be finite: ${rotate}`)
 	}
-	const normalized = ((rotate % 360) + 360) % 360
+	const signedMod = rotate % 360
 	if (Number.isInteger(rotate)) {
+		const normalized = signedMod < 0 ? signedMod + 360 : signedMod
 		switch (normalized) {
 			case 0:
 				return { cosine: ONE, sine: ZERO }
@@ -106,7 +107,7 @@ function exactRotationCosSin(rotate: number): {
 				return { cosine: HALF_SQRT_3, sine: NEGATIVE_HALF }
 		}
 	}
-	const radians = (normalized * Math.PI) / 180
+	const radians = (signedMod * Math.PI) / 180
 	return {
 		cosine: rationalFromNumber(Math.cos(radians)),
 		sine: rationalFromNumber(Math.sin(radians)),

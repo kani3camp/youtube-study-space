@@ -735,6 +735,72 @@ test('60-degree and other 30-degree-multiple rotations use exact half components
 	}
 })
 
+test('tiny non-zero rotation angles are not rounded to zero and still detect overflow', () => {
+	const positiveTilt = overlayMapWithSeats([
+		{ id: 1, x: 0, y: 200, rotate: 1e-14 },
+	])
+	positiveTilt.runtime_preview.seat_zones = [
+		{
+			id: 'SZ-edge',
+			label: 'SZ-edge',
+			shape: { type: 'rect', x: 0, y: 200, width: 140, height: 100 },
+		},
+	]
+	positiveTilt.runtime_preview.seat_zone_by_seat_id = { 1: 'SZ-edge' }
+
+	const positiveResult = validateRuntimeRoom(positiveTilt, 'general')
+	expect(positiveResult.overflows).toEqual([1])
+	expect(positiveResult.seatZoneMisses).toEqual([
+		{ seatId: 1, zoneId: 'SZ-edge' },
+	])
+	expect(positiveResult.isValid).toBe(false)
+
+	const negativeTiltTopRoomEdge = overlayMapWithSeats([
+		{ id: 1, x: 0, y: 0, rotate: -1e-14 },
+	])
+	negativeTiltTopRoomEdge.runtime_preview.seat_zones = [
+		{
+			id: 'SZ-top',
+			label: 'SZ-top',
+			shape: { type: 'rect', x: 0, y: 0, width: 140, height: 100 },
+		},
+	]
+	negativeTiltTopRoomEdge.runtime_preview.seat_zone_by_seat_id = { 1: 'SZ-top' }
+
+	const negativeTopResult = validateRuntimeRoom(
+		negativeTiltTopRoomEdge,
+		'general',
+	)
+	expect(negativeTopResult.overflows).toEqual([1])
+	expect(negativeTopResult.seatZoneMisses).toEqual([
+		{ seatId: 1, zoneId: 'SZ-top' },
+	])
+	expect(negativeTopResult.isValid).toBe(false)
+
+	const negativeTiltSeatZoneEdge = overlayMapWithSeats([
+		{ id: 1, x: 0, y: 200, rotate: -1e-14 },
+	])
+	negativeTiltSeatZoneEdge.runtime_preview.seat_zones = [
+		{
+			id: 'SZ-edge',
+			label: 'SZ-edge',
+			shape: { type: 'rect', x: 0, y: 200, width: 140, height: 100 },
+		},
+	]
+	negativeTiltSeatZoneEdge.runtime_preview.seat_zone_by_seat_id = {
+		1: 'SZ-edge',
+	}
+
+	const negativeZoneResult = validateRuntimeRoom(
+		negativeTiltSeatZoneEdge,
+		'general',
+	)
+	expect(negativeZoneResult.seatZoneMisses).toEqual([
+		{ seatId: 1, zoneId: 'SZ-edge' },
+	])
+	expect(negativeZoneResult.isValid).toBe(false)
+})
+
 test('very large finite rotation angles normalize safely without overflowing radians', () => {
 	for (const rotate of [1e308, -1e308]) {
 		const bounds = rotatedRectBounds({
