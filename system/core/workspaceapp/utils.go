@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"log/slog"
 	"math/rand"
-	"strconv"
 	"time"
 
 	"cloud.google.com/go/firestore"
@@ -17,18 +16,16 @@ import (
 	"google.golang.org/grpc/status"
 
 	"app.modules/core/guardians"
-	i18nmsg "app.modules/core/i18n/typed"
 	"app.modules/core/repository"
 	"app.modules/core/studyspaceerror"
 	"app.modules/core/timeutil"
 	"app.modules/core/utils"
-	"app.modules/core/workspaceapp/presenter"
-	"app.modules/core/youtubebot"
+	"app.modules/internal/logging"
 )
 
-// IsSeatExist 席番号1～max-seatsの席かどうかを判定。
-func (app *WorkspaceApp) IsSeatExist(ctx context.Context, seatID int, isMemberSeat bool) (bool, error) {
-	realtimeConstants, err := app.Repository.ReadSystemConstantsConfig(ctx, nil)
+// IsSeatExist 席番号1～max-seatsの席かどうかを判定。tx が nil でなければトランザクション内で設定を読む。
+func (app *WorkspaceApp) IsSeatExist(ctx context.Context, tx *firestore.Transaction, seatID int, isMemberSeat bool) (bool, error) {
+	realtimeConstants, err := app.Repository.ReadSystemConstantsConfig(ctx, tx)
 	if err != nil {
 		return false, fmt.Errorf("in ReadSystemConstantsConfig: %w", err)
 	}
@@ -45,7 +42,7 @@ func (app *WorkspaceApp) IfSeatVacant(ctx context.Context, tx *firestore.Transac
 	if err != nil {
 		if status.Code(err) == codes.NotFound { // その座席のドキュメントは存在しない
 			// maxSeats以内かどうか
-			isExist, err := app.IsSeatExist(ctx, seatID, isMemberSeat)
+			isExist, err := app.IsSeatExist(ctx, tx, seatID, isMemberSeat)
 			if err != nil {
 				return false, fmt.Errorf("in IsSeatExist: %w", err)
 			}
@@ -69,7 +66,7 @@ func (app *WorkspaceApp) IfUserRegistered(ctx context.Context, tx *firestore.Tra
 	return true, nil
 }
 
-// IsUserInRoom そのユーザーがルーム内にいるか？登録済みかに関わらず。
+// IsUserInRoom 登録済みかに関わらず、そのユーザーがルーム内にいるかを返す。
 func (app *WorkspaceApp) IsUserInRoom(ctx context.Context, userID string) (isInMemberRoom bool, isInGeneralRoom bool, returnErr error) {
 	isInMemberRoom = true
 	isInGeneralRoom = true
@@ -140,7 +137,7 @@ func (app *WorkspaceApp) UpdateTotalWorkTime(tx *firestore.Transaction, userID s
 	newTotalSec := previousTotalSec + newWorkedTimeSec
 	newDailyTotalSec := previousDailyTotalSec + newDailyWorkedTimeSec
 
-	// 累計作業時間が減るなんてことがないか確認
+	// 累計作業時間が減少していないか確認
 	if newTotalSec < previousTotalSec {
 		return fmt.Errorf("newTotalSec < previousTotalSec ??!! 処理を中断します。userID: %s,newTotalSec: %d, previousTotalSec: %d", userID, newTotalSec, previousTotalSec)
 	}
@@ -212,7 +209,6 @@ func (app *WorkspaceApp) ExitAllUsersInRoom(ctx context.Context, isMemberRoom bo
 			break
 		}
 		for _, seatCandidate := range seats {
-			var message string
 			txErr := app.RunTransaction(ctx, func(ctx context.Context, tx *firestore.Transaction) error {
 				seat, err := app.Repository.ReadSeat(ctx, tx, seatCandidate.SeatID, isMemberRoom)
 				if err != nil {
@@ -230,26 +226,24 @@ func (app *WorkspaceApp) ExitAllUsersInRoom(ctx context.Context, isMemberRoom bo
 				}
 
 				// 退室処理
-				workedTimeSec, addedRP, err := app.exitRoom(ctx, tx, isMemberRoom, seat, &userDoc, workSegments)
+				_, _, err = app.exitRoom(ctx, tx, isMemberRoom, seat, &userDoc, workSegments)
 				if err != nil {
 					return fmt.Errorf("failed to exitRoom for %s: %w", app.ProcessedUserID, err)
 				}
-				var rpEarned string
-				var seatIDStr string
-				if userDoc.RankVisible {
-					rpEarned = i18nmsg.CommandRpEarned(addedRP)
-				}
-				seatIDStr = presenter.SeatIDStr(seat.SeatID, isMemberRoom)
-				message = i18nmsg.CommandExit(app.ProcessedUserDisplayName, workedTimeSec/60, seatIDStr, rpEarned)
 				return nil
 			})
-			if txErr != nil { // log txErr but continues
-				slog.Error("error in transaction", "txErr", txErr)
-			}
-			slog.Info(message)
+			logSeatExitResult(ctx, txErr) // continue with the next seat after a failed transaction
 		}
 	}
 	return nil
+}
+
+func logSeatExitResult(ctx context.Context, err error) {
+	if err != nil {
+		slog.ErrorContext(ctx, "seat exit failed", logging.ErrorClassAttrs("transaction_failed", err)...)
+		return
+	}
+	slog.InfoContext(ctx, "seat exit completed")
 }
 
 func (app *WorkspaceApp) ListLiveChatMessages(ctx context.Context, pageToken string) ([]*youtube.LiveChatMessage, string, int, error) {
@@ -266,9 +260,18 @@ func (app *WorkspaceApp) MessageToLiveChat(ctx context.Context, message string) 
 	}
 }
 
+// LogOwnerMessages は定時バッチの開始前に設定し、MessageToOwner の出力先を実行ログに切り替える。
+func (app *WorkspaceApp) LogOwnerMessages() {
+	app.logOwnerMessages = true
+}
+
 func (app *WorkspaceApp) MessageToOwner(ctx context.Context, message string) {
+	if app.logOwnerMessages {
+		slog.InfoContext(ctx, message)
+		return
+	}
 	if err := app.alertOwnerBot.SendMessage(ctx, message); err != nil {
-		slog.ErrorContext(ctx, "failed to send message to owner", "error", err)
+		slog.ErrorContext(ctx, "failed to send message to owner", logging.ErrorClassAttrs("delivery_failed", err)...)
 	}
 	// これが最終連絡手段のため、エラーは返さずログのみ。
 }
@@ -284,7 +287,7 @@ func (app *WorkspaceApp) MessageToOwnerOrError(ctx context.Context, message stri
 
 func (app *WorkspaceApp) MessageToOwnerWithError(ctx context.Context, message string, argErr error) {
 	if err := app.alertOwnerBot.SendMessageWithError(ctx, message, argErr); err != nil {
-		slog.ErrorContext(ctx, "failed to send message to owner", "error", err)
+		slog.ErrorContext(ctx, "failed to send message to owner", logging.ErrorClassAttrs("delivery_failed", err)...)
 	}
 	// これが最終連絡手段のため、エラーは返さずログのみ。
 }
@@ -334,6 +337,7 @@ func (app *WorkspaceApp) GetUserIDsToProcessRP(ctx context.Context) ([]string, e
 	// 過去31日以内に入室したことのあるユーザーをクエリ（本当は退室したことのある人も取得したいが、クエリはORに対応してないため無視）
 	_31daysAgo := jstNow.AddDate(0, 0, -31)
 	iter := app.Repository.GetUsersActiveAfterDate(ctx, _31daysAgo)
+	defer iter.Stop()
 
 	var userIDs []string
 	for {
@@ -370,7 +374,7 @@ func (app *WorkspaceApp) GetAllUsersTotalStudySecList(ctx context.Context) ([]ut
 	return set, nil
 }
 
-// MinAvailableSeatIDForUser 空いている最小の番号の席番号を求める。該当ユーザーの入室上限にかからない範囲に限定。
+// MinAvailableSeatIDForUser 空いている最小の席番号を求める。該当ユーザーの入室上限にかからない範囲に限定する。
 func (app *WorkspaceApp) MinAvailableSeatIDForUser(ctx context.Context, tx *firestore.Transaction, userID string, isMemberSeat bool) (int, error) {
 	var seats []repository.SeatDoc
 	var err error
@@ -397,9 +401,14 @@ func (app *WorkspaceApp) MinAvailableSeatIDForUser(ctx context.Context, tx *fire
 		usedSeatIDs = append(usedSeatIDs, seat.SeatID)
 	}
 
+	maxSeats := constants.MaxSeats
+	if isMemberSeat {
+		maxSeats = constants.MemberMaxSeats
+	}
+
 	// 使用されていない最小の席番号を求める。1から順に探索
 	searchingSeatID := 1
-	for searchingSeatID <= constants.MaxSeats {
+	for searchingSeatID <= maxSeats {
 		// searchingSeatIDがusedSeatIDsに含まれているか
 		isUsed := false
 		for _, usedSeatID := range usedSeatIDs {
@@ -407,8 +416,8 @@ func (app *WorkspaceApp) MinAvailableSeatIDForUser(ctx context.Context, tx *fire
 				isUsed = true
 			}
 		}
-		if !isUsed { // 使われていない
-			// 且つ、該当ユーザーが入室制限にかからなければその席番号を返す
+		if !isUsed {
+			// 未使用かつ該当ユーザーが入室制限にかからなければ、その席番号を返す
 			ifSittingTooMuch, err := app.CheckIfUserSittingTooMuchForSeat(ctx, userID, searchingSeatID, isMemberSeat)
 			if err != nil {
 				return -1, fmt.Errorf("in CheckIfUserSittingTooMuchForSeat(): %w", err)
@@ -420,31 +429,6 @@ func (app *WorkspaceApp) MinAvailableSeatIDForUser(ctx context.Context, tx *fire
 		searchingSeatID += 1
 	}
 	return -1, studyspaceerror.ErrNoSeatAvailable
-}
-
-func (app *WorkspaceApp) AddLiveChatHistoryDoc(ctx context.Context, chatMessage *youtube.LiveChatMessage) error {
-	// example of publishedAt: "2021-11-13T07:21:30.486982+00:00"
-	publishedAt, err := time.Parse(time.RFC3339Nano, chatMessage.Snippet.PublishedAt)
-	if err != nil {
-		return fmt.Errorf("failed to Parse publishedAt: %w", err)
-	}
-	publishedAt = publishedAt.In(timeutil.JapanLocation())
-
-	liveChatHistoryDoc := repository.LiveChatHistoryDoc{
-		AuthorChannelID:       chatMessage.AuthorDetails.ChannelId,
-		AuthorDisplayName:     chatMessage.AuthorDetails.DisplayName,
-		AuthorProfileImageURL: chatMessage.AuthorDetails.ProfileImageUrl,
-		AuthorIsChatModerator: chatMessage.AuthorDetails.IsChatModerator,
-		ID:                    chatMessage.Id,
-		LiveChatID:            chatMessage.Snippet.LiveChatId,
-		MessageText:           youtubebot.ExtractTextMessageByAuthor(chatMessage),
-		PublishedAt:           publishedAt,
-		Type:                  chatMessage.Snippet.Type,
-	}
-	if err := app.Repository.CreateLiveChatHistoryDoc(ctx, nil, liveChatHistoryDoc); err != nil {
-		return fmt.Errorf("create live chat history: %w", err)
-	}
-	return nil
 }
 
 func (app *WorkspaceApp) DeleteCollectionHistoryBeforeDate(ctx context.Context, date time.Time) (int, int, int, error) {
@@ -493,31 +477,48 @@ func (app *WorkspaceApp) DeleteCollectionHistoryBeforeDate(ctx context.Context, 
 	return numRowsLiveChat, numRowsUserActivity, numRowsOrderHistory, nil
 }
 
-// DeleteIteratorDocs iterは最大500件とすること。
+// DeleteIteratorDocs iterの全ドキュメントを1トランザクションで削除し、削除件数を返す。iterは最大500件とすること。
+// iterは一度しか走査できないため、トランザクションの外で参照を読み切ってから削除する（リトライ時も同じ参照を削除する）。
 func (app *WorkspaceApp) DeleteIteratorDocs(ctx context.Context, iter *firestore.DocumentIterator) (int, error) {
-	count := 0 // iterのアイテムの件数
+	defer iter.Stop()
+	var refs []*firestore.DocumentRef
+	for {
+		doc, err := iter.Next()
+		if errors.Is(err, iterator.Done) {
+			break
+		}
+		if err != nil {
+			return 0, fmt.Errorf("in iter.Next(): %w", err)
+		}
+		refs = append(refs, doc.Ref)
+	}
+	if len(refs) == 0 {
+		return 0, nil
+	}
 	txErr := app.RunTransaction(ctx, func(ctx context.Context, tx *firestore.Transaction) error {
-		// forで各docをdeleteしていく
-		for {
-			doc, err := iter.Next()
-			if errors.Is(err, iterator.Done) {
-				break
-			}
-			if err != nil {
-				return fmt.Errorf("in iter.Next(): %w", err)
-			}
-			count++
-			{
-				if err := app.Repository.DeleteDocRef(ctx, tx, doc.Ref); err != nil {
-					return fmt.Errorf("in DeleteDocRef(): %w", err)
-				}
+		for _, ref := range refs {
+			if err := app.Repository.DeleteDocRef(ctx, tx, ref); err != nil {
+				return fmt.Errorf("in DeleteDocRef(): %w", err)
 			}
 		}
 		return nil
 	})
-	return count, txErr
+	if txErr != nil {
+		return 0, txErr
+	}
+	return len(refs), nil
 }
 
+// CheckIfUserSittingTooMuchForSeat は、ユーザーがその座席に対して入室制限（長時間入室）を受けているかを返す。
+//
+// ホワイトリスト・ブラックリストは入退室履歴から導出した判定結果のキャッシュであり、
+// 呼び出し元のトランザクションの成否には依存しない。また判定は読み取りの途中で呼ばれるため、
+// Firestoreの「読み取りは書き込みより前」という制約上トランザクション内の書き込みにはできない。
+// そのためリストへの登録はトランザクション外で即座に行う。
+//   - 呼び出し元がロールバック・エラー（例: 全候補が制限対象で ErrNoSeatAvailable）になっても、確定した制限は残す。
+//   - トランザクションのリトライ時は、再試行の判定が直前に登録したレコードを読んで早期に返るため、重複登録しない。
+//   - 同じ座席・ユーザーについて有効（Until が現在より後）なレコードは、ホワイト・ブラック合わせて高々1件である。
+//     期限切れのレコードは削除バッチが消すまで残り得るため判定から除外し、新しいレコードと共存しても矛盾とみなさない。
 func (app *WorkspaceApp) CheckIfUserSittingTooMuchForSeat(ctx context.Context, userID string, seatID int, isMemberSeat bool) (bool, error) {
 	jstNow := app.currentTime()
 
@@ -531,29 +532,25 @@ func (app *WorkspaceApp) CheckIfUserSittingTooMuchForSeat(ctx context.Context, u
 		return false, fmt.Errorf("in ReadSeatLimitsBLACKListWithSeatIDAndUserID(): %w", err)
 	}
 
-	// もし両方あったら矛盾なのでエラー
-	if len(whiteListForUserAndSeat) > 0 && len(blackListForUserAndSeat) > 0 {
-		return false, errors.New("len(whiteListForUserAndSeat) > 0 && len(blackListForUserAndSeat) > 0")
-	}
+	// 期限切れのレコードは OrganizeDBDeleteExpiredSeatLimits が消すまで残るため、有効なレコードだけで判定する。
+	activeWhiteList := activeSeatLimits(whiteListForUserAndSeat, jstNow)
+	activeBlackList := activeSeatLimits(blackListForUserAndSeat, jstNow)
 
-	// 片方しかなければチェックは不要
-	if len(whiteListForUserAndSeat) > 1 {
-		return false, fmt.Errorf("len(whiteListForUserAndSeat) > 1, seatID=%d, userID=%s", seatID, userID)
-	} else if len(whiteListForUserAndSeat) == 1 {
-		if whiteListForUserAndSeat[0].Until.After(jstNow) {
-			slog.Info("[seat " + strconv.Itoa(seatID) + ": " + userID + "] found in white list. skipping.")
-			return false, nil
-		}
-		// ホワイトリストに入っているが、期限切れのためチェックを続行
+	// 有効なレコードが両方にあったら矛盾なのでエラー
+	if len(activeWhiteList) > 0 && len(activeBlackList) > 0 {
+		return false, errors.New("len(activeWhiteList) > 0 && len(activeBlackList) > 0")
 	}
-	if len(blackListForUserAndSeat) > 1 {
-		return false, fmt.Errorf("len(blackListForUserAndSeat) > 1, seatID=%d, userID=%s", seatID, userID)
-	} else if len(blackListForUserAndSeat) == 1 {
-		if blackListForUserAndSeat[0].Until.After(jstNow) {
-			slog.Info("[seat " + strconv.Itoa(seatID) + ": " + userID + "] found in black list. skipping.")
-			return true, nil
-		}
-		// ブラックリストに入っているが、期限切れのためチェックを続行
+	if len(activeWhiteList) > 1 {
+		return false, fmt.Errorf("len(activeWhiteList) > 1, seatID=%d, userID=%s", seatID, userID)
+	} else if len(activeWhiteList) == 1 {
+		slog.InfoContext(ctx, "seat limit check skipped", "reason", "white_list_active")
+		return false, nil
+	}
+	if len(activeBlackList) > 1 {
+		return false, fmt.Errorf("len(activeBlackList) > 1, seatID=%d, userID=%s", seatID, userID)
+	} else if len(activeBlackList) == 1 {
+		slog.InfoContext(ctx, "seat limit check skipped", "reason", "black_list_active")
+		return true, nil
 	}
 
 	totalEntryDuration, err := app.GetRecentUserSittingTimeForSeat(ctx, userID, seatID, isMemberSeat)
@@ -561,11 +558,7 @@ func (app *WorkspaceApp) CheckIfUserSittingTooMuchForSeat(ctx context.Context, u
 		return false, fmt.Errorf("in GetRecentUserSittingTimeForSeat(): %w", err)
 	}
 
-	slog.Info("",
-		"userID", userID,
-		"seatID", seatID,
-		"過去何分", app.Configs.Constants.RecentRangeMin,
-		"合計何分", int(totalEntryDuration.Minutes()))
+	slog.InfoContext(ctx, "seat limit evaluated")
 
 	// 制限値と比較
 	ifSittingTooMuch := int(totalEntryDuration.Minutes()) > app.Configs.Constants.RecentThresholdMin
@@ -577,7 +570,7 @@ func (app *WorkspaceApp) CheckIfUserSittingTooMuchForSeat(ctx context.Context, u
 			if err := app.Repository.CreateSeatLimitInWHITEList(ctx, seatID, userID, jstNow, until, isMemberSeat); err != nil {
 				return false, fmt.Errorf("in CreateSeatLimitInWHITEList(): %w", err)
 			}
-			slog.Info("[seat " + strconv.Itoa(seatID) + ": " + userID + "] saved to white list.")
+			slog.InfoContext(ctx, "seat limit saved", "list", "white")
 		}
 	} else {
 		// ブラックリストに登録
@@ -585,10 +578,21 @@ func (app *WorkspaceApp) CheckIfUserSittingTooMuchForSeat(ctx context.Context, u
 		if err := app.Repository.CreateSeatLimitInBLACKList(ctx, seatID, userID, jstNow, until, isMemberSeat); err != nil {
 			return false, fmt.Errorf("in CreateSeatLimitInBLACKList(): %w", err)
 		}
-		slog.Info("[seat " + strconv.Itoa(seatID) + ": " + userID + "] saved to black list.")
+		slog.InfoContext(ctx, "seat limit saved", "list", "black")
 	}
 
 	return ifSittingTooMuch, nil
+}
+
+// activeSeatLimits は、期限（Until）が now より後の有効な入室制限レコードだけを返す。
+func activeSeatLimits(docs []repository.SeatLimitDoc, now time.Time) []repository.SeatLimitDoc {
+	active := make([]repository.SeatLimitDoc, 0, len(docs))
+	for _, doc := range docs {
+		if doc.Until.After(now) {
+			active = append(active, doc)
+		}
+	}
+	return active
 }
 
 func (app *WorkspaceApp) GetRecentUserSittingTimeForSeat(ctx context.Context, userID string, seatID int, isMemberSeat bool) (time.Duration, error) {
@@ -616,7 +620,7 @@ func (app *WorkspaceApp) GetRecentUserSittingTimeForSeat(ctx context.Context, us
 		return 0, errors.New("入室activityと退室activityが交互に並んでいない\n" + fmt.Sprintf("%v", pretty.Formatter(activityOnlyEnterExitList)))
 	}
 
-	slog.Info("入退室ドキュメント数：" + strconv.Itoa(len(activityOnlyEnterExitList)))
+	slog.InfoContext(ctx, "seat activity documents read", "activity_count", len(activityOnlyEnterExitList))
 
 	// 入退室をセットで考え、合計入室時間を求める
 	totalEntryDuration := time.Duration(0)
@@ -651,15 +655,6 @@ func (app *WorkspaceApp) GetMenuItemByNumber(number int) (repository.MenuDoc, er
 		return repository.MenuDoc{}, fmt.Errorf("invalid menu number: %d, menuItems length = %d", number, len(app.SortedMenuItems))
 	}
 	return app.SortedMenuItems[number-1], nil
-}
-
-func (app *WorkspaceApp) GetMenuNumByCode(code string) (int, error) {
-	for i, item := range app.SortedMenuItems {
-		if item.Code == code {
-			return i + 1, nil
-		}
-	}
-	return -1, fmt.Errorf("menu code not found: %s", code)
 }
 
 // GetUserRealtimeSeatAppearance リアルタイムの現在のランクを求める
@@ -751,7 +746,6 @@ func (app *WorkspaceApp) enterRoom(
 	seatID int,
 	isMemberSeat bool,
 	workName string,
-	breakWorkName string,
 	workMin int,
 	seatAppearance repository.SeatAppearance,
 	menuCode string,
@@ -781,7 +775,6 @@ func (app *WorkspaceApp) enterRoom(
 		UserDisplayName:         userDisplayName,
 		UserProfileImageURL:     userProfileImageURL,
 		WorkName:                workName,
-		BreakWorkName:           breakWorkName,
 		EnteredAt:               enterDate,
 		Until:                   exitDate,
 		Appearance:              seatAppearance,
@@ -837,8 +830,28 @@ func (app *WorkspaceApp) exitRoom(
 	previousUserDoc *repository.UserDoc,
 	previousWorkSegments []repository.WorkSegmentDoc,
 ) (int, int, error) {
+	return app.exitRoomAt(ctx, tx, isMemberSeat, previousSeat, previousUserDoc, previousWorkSegments, app.currentTime())
+}
+
+// exitRoomAtは座席移動で、旧区間終了と新座席入室に同じ半開区間の遷移境界を使う。
+// JSTの午前0時も対象にする。
+func (app *WorkspaceApp) exitRoomAt(
+	ctx context.Context,
+	tx *firestore.Transaction,
+	isMemberSeat bool,
+	previousSeat repository.SeatDoc,
+	previousUserDoc *repository.UserDoc,
+	previousWorkSegments []repository.WorkSegmentDoc,
+	exitDate time.Time,
+) (int, int, error) {
+	// DeleteSeatや活動記録の書き込み前に準備する。
+	// 同じ境界を準備済みの呼び出し元（注文と移動を伴うIn）は、トランザクションに固定した計画を再利用する。
+	workSegment, err := previousSeat.GenerateWorkSegment(exitDate, isMemberSeat)
+	if err != nil {
+		return 0, 0, fmt.Errorf("generate exit interval: %w", err)
+	}
+
 	// 作業時間を計算
-	exitDate := app.currentTime()
 	var addedWorkedTimeSec int
 	var addedDailyWorkedTimeSec int
 	switch previousSeat.State {
@@ -879,10 +892,6 @@ func (app *WorkspaceApp) exitRoom(
 		return 0, 0, fmt.Errorf("in CreateUserActivityDoc: %w", err)
 	}
 	// work segmentログ記録
-	workSegment, err := previousSeat.GenerateWorkSegment(exitDate, isMemberSeat)
-	if err != nil {
-		return 0, 0, fmt.Errorf("in GenerateWorkSegment: %w", err)
-	}
 	if err := app.Repository.CreateWorkSegmentDoc(ctx, tx, workSegment); err != nil {
 		return 0, 0, fmt.Errorf("in CreateWorkSegmentDoc: %w", err)
 	}
@@ -908,19 +917,14 @@ func (app *WorkspaceApp) exitRoom(
 		}
 		const allowedDiffSec = 10
 		if diffSec > allowedDiffSec {
-			app.MessageToOwner(ctx, fmt.Sprintf(
+			message := fmt.Sprintf(
 				"検算エラー: onlyWorkSegmentSec = %d, addedWorkedTimeSec = %d, diffSec = %d, allowedDiffSec = %d (userID=%s, seatID=%d)",
 				onlyWorkSegmentSec, addedWorkedTimeSec, diffSec, allowedDiffSec, previousSeat.UserID, previousSeat.SeatID,
-			))
+			)
+			runAfterCommit(ctx, func(ctx context.Context) { app.MessageToOwner(ctx, message) })
 		} else {
 			slog.DebugContext(ctx,
-				"検算成功: abs(onlyWorkSegmentSec-addedWorkedTimeSec) <= allowedDiffSec",
-				"allowedDiffSec", allowedDiffSec,
-				"userID", previousSeat.UserID,
-				"seatID", previousSeat.SeatID,
-				"onlyWorkSegmentSec", onlyWorkSegmentSec,
-				"addedWorkedTimeSec", addedWorkedTimeSec,
-				"diffSec", diffSec,
+				"work duration validation passed", "kind", "session",
 			)
 		}
 	}
@@ -942,19 +946,14 @@ func (app *WorkspaceApp) exitRoom(
 		}
 		const allowedDailyDiffSec = 10
 		if diffDailySec > allowedDailyDiffSec {
-			app.MessageToOwner(ctx, fmt.Sprintf(
+			message := fmt.Sprintf(
 				"検算エラー: onlyDailyWorkSec = %d, addedDailyWorkedTimeSec = %d, diffDailySec = %d, allowedDailyDiffSec = %d (userID=%s, seatID=%d)",
 				onlyDailyWorkSec, addedDailyWorkedTimeSec, diffDailySec, allowedDailyDiffSec, previousSeat.UserID, previousSeat.SeatID,
-			))
+			)
+			runAfterCommit(ctx, func(ctx context.Context) { app.MessageToOwner(ctx, message) })
 		} else {
 			slog.DebugContext(ctx,
-				"検算成功: abs(onlyDailyWorkSec-addedDailyWorkedTimeSec) <= allowedDailyDiffSec",
-				"allowedDailyDiffSec", allowedDailyDiffSec,
-				"userID", previousSeat.UserID,
-				"seatID", previousSeat.SeatID,
-				"onlyDailyWorkSec", onlyDailyWorkSec,
-				"addedDailyWorkedTimeSec", addedDailyWorkedTimeSec,
-				"diffDailySec", diffDailySec,
+				"work duration validation passed", "kind", "daily",
 			)
 		}
 	}
@@ -974,14 +973,28 @@ func (app *WorkspaceApp) exitRoom(
 	}
 	addedRP := newRP - previousUserDoc.RankPoint
 
-	slog.Info("user exited the room.",
-		"userID", previousSeat.UserID,
-		"seatID", previousSeat.SeatID,
-		"addedWorkedTimeSec", addedWorkedTimeSec,
-		"addedRP", addedRP,
-		"newRP", newRP,
-		"previous RP", previousUserDoc.RankPoint)
+	slog.InfoContext(ctx, "room exit completed")
 	return addedWorkedTimeSec, addedRP, nil
+}
+
+// systemSeatMoveInOption は、長時間入室制限や座席数の削減などシステム都合で
+// 入室中のユーザーを最小番号の空席へ移動させるためのInオプションを返す。
+// 作業名と残り作業時間は移動元の座席を引き継ぐ。
+// メニューは moveSeat が移動元の座席のメニューコードをそのまま新しい座席へ引き継ぐ。
+// ユーザーによる注文ではないため IsOrderSet は false とし、注文履歴を作らない（当日の注文回数を増やさない）。
+func systemSeatMoveInOption(seat repository.SeatDoc, isMemberSeat bool, now time.Time) utils.InOption {
+	return utils.InOption{
+		IsSeatIDSet: true,
+		SeatID:      0,
+		MinWorkOrderOption: &utils.MinWorkOrderOption{
+			IsWorkNameSet:    true,
+			IsDurationMinSet: true,
+			IsOrderSet:       false,
+			WorkName:         seat.WorkName,
+			DurationMin:      seat.RemainingWorkMin(now),
+		},
+		IsMemberSeat: isMemberSeat,
+	}
 }
 
 func (app *WorkspaceApp) moveSeat(
@@ -995,8 +1008,12 @@ func (app *WorkspaceApp) moveSeat(
 	previousSeat repository.SeatDoc,
 	previousUserDoc *repository.UserDoc,
 	previousWorkSegments []repository.WorkSegmentDoc,
+	boundary ...time.Time,
 ) (int, int, int, error) {
 	jstNow := app.currentTime()
+	if len(boundary) == 1 {
+		jstNow = boundary[0]
+	}
 
 	// 値チェック
 	if targetSeatID == previousSeat.SeatID && beforeIsMemberSeat == afterIsMemberSeat {
@@ -1004,7 +1021,7 @@ func (app *WorkspaceApp) moveSeat(
 	}
 
 	// 退室
-	workedTimeSec, addedRP, err := app.exitRoom(ctx, tx, beforeIsMemberSeat, previousSeat, previousUserDoc, previousWorkSegments)
+	workedTimeSec, addedRP, err := app.exitRoomAt(ctx, tx, beforeIsMemberSeat, previousSeat, previousUserDoc, previousWorkSegments, jstNow)
 	if err != nil {
 		return 0, 0, 0, fmt.Errorf("in exitRoom for %s: %w", app.ProcessedUserID, err)
 	}
@@ -1039,7 +1056,6 @@ func (app *WorkspaceApp) moveSeat(
 		targetSeatID,
 		afterIsMemberSeat,
 		workName,
-		previousSeat.BreakWorkName,
 		workMin,
 		newSeatAppearance,
 		previousSeat.MenuCode,

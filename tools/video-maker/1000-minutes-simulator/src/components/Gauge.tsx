@@ -1,10 +1,10 @@
 import { css } from '@emotion/react'
-import { useTranslation } from 'next-i18next'
+import { useTranslation } from 'next-i18next/pages'
 import type { FC, ReactElement } from 'react'
 import { AiFillTrophy } from 'react-icons/ai'
 import { type Rank, ranks } from '../lib/ranks'
-import * as styles from '../styles/Gauge.styles'
 import * as common from '../styles/common.styles'
+import * as styles from '../styles/Gauge.styles'
 
 const BarHeight = 860
 const BarWidth = 70
@@ -20,14 +20,18 @@ const Gauge: FC<Props> = (props) => {
 	// ゲージ生成
 	const oneRankHeight = BarHeight / ranks.length
 
-	// 現在到達点の矢印
+	// 現在の到達点を示す矢印
 	let arrow: ReactElement = <></>
 	ranks.forEach((r, i) => {
-		if (r.FromHours <= props.elapsedMinutes && props.elapsedMinutes < r.ToHours) {
-			// 矢印の位置が決定
+		if (
+			r.FromHours <= props.elapsedMinutes &&
+			props.elapsedMinutes < r.ToHours
+		) {
+			// 矢印の位置を計算
 			const thatRankRange = r.ToHours - r.FromHours
 			const heightRatio = (props.elapsedMinutes - r.FromHours) / thatRankRange
-			const arrowPositionBottom: number = i * oneRankHeight + oneRankHeight * heightRatio
+			const arrowPositionBottom: number =
+				i * oneRankHeight + oneRankHeight * heightRatio
 			arrow = (
 				<div
 					css={css`

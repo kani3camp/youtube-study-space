@@ -1,6 +1,7 @@
 import { type FC, useMemo, useState } from 'react'
 import SeatsPage from '../../components/SeatsPage'
 import { Constants } from '../../lib/constants'
+import { MonitorPaletteFrame } from '../monitor-palette-frame'
 import type { RuntimeRoomPreviewFixture } from './fixtures'
 import { runtimeRoomPreviewFixtures } from './fixtures'
 import type { OverlayZone, RuntimeProfile } from './overlay-map'
@@ -28,7 +29,6 @@ const initialVisibility: OverlayVisibility = {
 
 const roomWidth = Constants.screenWidth - Constants.sideBarWidth
 const roomHeight = Constants.screenHeight - Constants.messageBarHeight
-const messageWidth = roomWidth - Constants.tickerWidth
 
 type Props = {
 	fixtures?: RuntimeRoomPreviewFixture[]
@@ -198,14 +198,16 @@ const RuntimeRoomPreview: FC<Props> = ({
 						{!roomLayout.floor_image && (
 							<div css={styles.cleanImagePlaceholder} />
 						)}
-						<SeatsPage
-							roomLayout={roomLayout}
-							usedSeats={usedSeats}
-							firstSeatId={1}
-							display={true}
-							memberOnly={runtimeProfiles[profile].memberOnly}
-							menuImageMap={new Map<string, string>()}
-						/>
+						<MonitorPaletteFrame>
+							<SeatsPage
+								roomLayout={roomLayout}
+								usedSeats={usedSeats}
+								firstSeatId={1}
+								display={true}
+								memberOnly={runtimeProfiles[profile].memberOnly}
+								menuImageMap={new Map<string, string>()}
+							/>
+						</MonitorPaletteFrame>
 						<svg
 							css={styles.overlay}
 							viewBox={`0 0 ${roomLayout.room_shape.width} ${roomLayout.room_shape.height}`}
@@ -289,21 +291,12 @@ const RuntimeRoomPreview: FC<Props> = ({
 						css={[styles.frameRegion, styles.bottomRegion]}
 						style={{
 							left: 0,
-							width: messageWidth,
+							width: roomWidth,
 							height: Constants.messageBarHeight,
 						}}
 					>
-						Message {messageWidth} × {Constants.messageBarHeight}
-					</div>
-					<div
-						css={[styles.frameRegion, styles.bottomRegion]}
-						style={{
-							left: messageWidth,
-							width: Constants.tickerWidth,
-							height: Constants.messageBarHeight,
-						}}
-					>
-						Ticker {Constants.tickerWidth} × {Constants.messageBarHeight}
+						BottomBar (RoomStatus + TrendBoard) {roomWidth} ×{' '}
+						{Constants.messageBarHeight}
 					</div>
 				</div>
 			</div>

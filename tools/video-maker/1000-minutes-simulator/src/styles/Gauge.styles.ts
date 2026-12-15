@@ -1,12 +1,12 @@
 import { css } from '@emotion/react'
 import {
+	basicCell,
+	basicInnerCell,
 	GaugeHeight,
 	GaugeWidth,
 	InnerMargin,
-	OuterMargin,
-	basicCell,
-	basicInnerCell,
 	iconBase,
+	OuterMargin,
 } from './common.styles'
 
 export const gauge = css`

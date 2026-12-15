@@ -1,0 +1,192 @@
+import type { Meta, StoryObj } from '@storybook/nextjs-vite'
+import { type FC, useMemo } from 'react'
+import BgmLabel from '../components/BgmLabel'
+import MonitorScreen from '../components/MonitorScreen'
+import RoomPages from '../components/RoomPages'
+import {
+	createCrowdedPages,
+	createRoomPages,
+	emptyTrend,
+	type FixtureRoomName,
+	fixtureMenuImageMap,
+	fixtureMenuItems,
+	fixtureRoomNames,
+	fixtureTrend,
+	longNameMenuItems,
+	longNameTrend,
+} from '../dev/monitor-fixtures'
+import { startStoryClock } from '../dev/story-clock'
+import type { TextTone, TimeTheme } from '../lib/time-theme'
+
+type MonitorStoryProps = {
+	timeTheme: TimeTheme
+	textTone: TextTone
+	/** 見本を表示する時刻（時差なし）。タイマーの作業・休憩もこの時刻で決まる。 */
+	startsAt: string
+	room: FixtureRoomName
+	/**
+	 * 臨時ルームも1つずつ全部開いたときに表示する部屋（0始まり、28部屋まで）。
+	 * 指定すると room は使わない。
+	 */
+	crowdedPageIndex?: number
+	trend?: 'normal' | 'long' | 'empty'
+	longText?: boolean
+}
+
+const trends = {
+	normal: fixtureTrend,
+	long: longNameTrend,
+	empty: emptyTrend,
+}
+
+const MonitorStory: FC<MonitorStoryProps> = ({
+	timeTheme,
+	textTone,
+	startsAt,
+	room,
+	crowdedPageIndex,
+	trend = 'normal',
+	longText = false,
+}) => {
+	// 席の入室・退室時刻は見本の時計から作るため、時刻を変えたときも作り直す。
+	// biome-ignore lint/correctness/useExhaustiveDependencies: startsAt は現在時刻を通して結果を変える
+	const roomPages = useMemo(
+		() =>
+			crowdedPageIndex === undefined
+				? createRoomPages(room ?? meta.args.room)
+				: createCrowdedPages(crowdedPageIndex),
+		[room, crowdedPageIndex, startsAt],
+	)
+	return (
+		<MonitorScreen
+			// 時間帯や時刻を選び直したら、30秒の変化を待たずに変わり終えた画面を見せる。
+			key={`${timeTheme}-${textTone}-${startsAt}`}
+			presentation={{ timeTheme, textTone, contrastBridge: false }}
+			menuItems={longText ? longNameMenuItems : fixtureMenuItems}
+			bgm={
+				longText ? (
+					<BgmLabel
+						title="Rainy Afternoon at the Old Library"
+						artist="The Long Name Lo-fi Orchestra"
+					/>
+				) : (
+					<BgmLabel title="BGM TITLE" artist="BGM ARTIST" />
+				)
+			}
+			rooms={
+				<RoomPages
+					{...roomPages}
+					workNameTrend={trends[trend]}
+					menuImageMap={fixtureMenuImageMap}
+				/>
+			}
+		/>
+	)
+}
+
+const meta = {
+	title: '配信画面',
+	component: MonitorStory,
+	parameters: { layout: 'fullscreen' },
+	args: {
+		timeTheme: 'day',
+		textTone: 'dark',
+		startsAt: '2026-12-12T10:27:20',
+		room: 'cafeRainy',
+	},
+	argTypes: {
+		room: { control: 'select', options: fixtureRoomNames },
+		trend: { control: 'select', options: Object.keys(trends) },
+		crowdedPageIndex: {
+			control: { type: 'number', min: 0, max: 27, step: 1 },
+		},
+	},
+	beforeEach: ({ args }) => startStoryClock(args.startsAt),
+} satisfies Meta<typeof MonitorStory>
+
+export default meta
+type Story = StoryObj<typeof meta>
+
+export const Day: Story = { name: '昼' }
+
+export const Break: Story = {
+	name: '休憩時間',
+	args: { startsAt: '2026-12-12T10:42:20' },
+}
+
+export const Dawn: Story = {
+	name: '朝',
+	args: { timeTheme: 'dawn', startsAt: '2026-12-12T06:07:20' },
+}
+
+export const Sunset: Story = {
+	name: '夕',
+	args: { timeTheme: 'sunset', startsAt: '2026-12-12T16:27:20' },
+}
+
+export const TwilightEarly: Story = {
+	name: '薄暮・前半',
+	args: { timeTheme: 'twilight', startsAt: '2026-12-12T18:22:20' },
+}
+
+export const TwilightLate: Story = {
+	name: '薄暮・後半',
+	args: {
+		timeTheme: 'twilight',
+		textTone: 'light',
+		startsAt: '2026-12-12T18:52:20',
+		room: 'moonNight1',
+	},
+}
+
+export const Night: Story = {
+	name: '夜',
+	args: {
+		timeTheme: 'night',
+		textTone: 'light',
+		startsAt: '2026-12-12T20:37:20',
+		room: 'moonNight1',
+	},
+}
+
+export const Midnight: Story = {
+	name: '深夜',
+	args: {
+		timeTheme: 'midnight',
+		textTone: 'light',
+		startsAt: '2026-12-13T01:37:20',
+		room: 'moonNight1',
+	},
+}
+
+export const MemberRoom: Story = {
+	name: 'メンバー限定ルーム',
+	args: { room: 'bookOffice' },
+}
+
+export const LargeRoom: Story = {
+	name: '大部屋',
+	args: { room: 'chabio2' },
+}
+
+export const CrowdedGeneral: Story = {
+	name: '混雑時・一般ルーム（28部屋、長い文字）',
+	args: { crowdedPageIndex: 7, trend: 'long', longText: true },
+}
+
+export const CrowdedMember: Story = {
+	name: '混雑時・メンバー限定ルーム（28部屋、長い文字、夜）',
+	args: {
+		timeTheme: 'night',
+		textTone: 'light',
+		startsAt: '2026-12-12T20:37:20',
+		crowdedPageIndex: 21,
+		trend: 'long',
+		longText: true,
+	},
+}
+
+export const EmptyTrend: Story = {
+	name: '作業トレンドの集計前',
+	args: { trend: 'empty' },
+}

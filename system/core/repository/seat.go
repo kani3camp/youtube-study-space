@@ -7,20 +7,34 @@ import (
 	"app.modules/core/timeutil"
 )
 
+// Equal は2つの座席ドキュメントが同じ状態を表すかを返す。楽観ロックの「スナップショット以降に変更が無いか」の判定に使う。
+// 時刻は time.Time.Equal で比較するため、タイムゾーン表現や単調時計の読み値の違いは差分とみなさない。
+// SeatDoc にフィールドを追加したときは、この比較にも必ず追加すること（seat_test.go で全フィールドの網羅を検査している）。
+func (s SeatDoc) Equal(other SeatDoc) bool {
+	return s.SeatID == other.SeatID &&
+		s.UserID == other.UserID &&
+		s.SessionID == other.SessionID &&
+		s.UserDisplayName == other.UserDisplayName &&
+		s.WorkName == other.WorkName &&
+		s.EnteredAt.Equal(other.EnteredAt) &&
+		s.Until.Equal(other.Until) &&
+		s.Appearance == other.Appearance &&
+		s.MenuCode == other.MenuCode &&
+		s.State == other.State &&
+		s.CurrentStateStartedAt.Equal(other.CurrentStateStartedAt) &&
+		s.CurrentStateUntil.Equal(other.CurrentStateUntil) &&
+		s.CurrentSegmentStartedAt.Equal(other.CurrentSegmentStartedAt) &&
+		s.CumulativeWorkSec == other.CumulativeWorkSec &&
+		s.DailyCumulativeWorkSec == other.DailyCumulativeWorkSec &&
+		s.UserProfileImageURL == other.UserProfileImageURL
+}
+
 func (s *SeatDoc) SetWorkName(name string) {
 	s.WorkName = name
 }
 
 func (s *SeatDoc) ClearWorkName() {
 	s.WorkName = ""
-}
-
-func (s *SeatDoc) SetBreakWorkName(name string) {
-	s.BreakWorkName = name
-}
-
-func (s *SeatDoc) ClearBreakWorkName() {
-	s.BreakWorkName = ""
 }
 
 func (s *SeatDoc) SetMenuCode(code string) {
@@ -64,7 +78,6 @@ func (s *SeatDoc) RemainingBreakMin(now time.Time) int {
 //
 // 引数:
 //   - now: 休憩開始時刻（JSTを想定）
-//   - breakWorkName: 休憩中の作業名
 //   - breakDurationMin: 休憩時間（分）
 //
 // 前提条件:
@@ -72,7 +85,7 @@ func (s *SeatDoc) RemainingBreakMin(now time.Time) int {
 //
 // 戻り値:
 //   - error: 前提条件を満たさない場合は非 nil。正常に遷移した場合は nil。
-func (s *SeatDoc) StartBreak(now time.Time, breakWorkName string, breakDurationMin int) error {
+func (s *SeatDoc) StartBreak(now time.Time, breakDurationMin int) error {
 	if s.State != WorkState {
 		return fmt.Errorf("requires work state: seatID=%d userID=%s state=%s", s.SeatID, s.UserID, s.State)
 	}
@@ -95,7 +108,6 @@ func (s *SeatDoc) StartBreak(now time.Time, breakWorkName string, breakDurationM
 	s.CurrentSegmentStartedAt = now
 	s.CumulativeWorkSec = cumulativeWorkSec
 	s.DailyCumulativeWorkSec = dailyCumulativeWorkSec
-	s.BreakWorkName = breakWorkName
 
 	// 休憩終了時刻がUntilを超えるときはUntilも延長する
 	if breakUntil.After(s.Until) {
@@ -245,18 +257,12 @@ func (s *SeatDoc) GenerateWorkSegment(now time.Time, isMemberSeat bool) (WorkSeg
 		return WorkSegmentDoc{}, fmt.Errorf("currentSegmentStartedAt is zero for seatID: %d, userID: %s, isMemberSeat: %v", s.SeatID, s.UserID, isMemberSeat)
 	}
 
-	var workName string
-	if s.State == WorkState {
-		workName = s.WorkName
-	} else {
-		workName = s.BreakWorkName
-	}
 	return WorkSegmentDoc{
 		UserID:       s.UserID,
 		SeatID:       s.SeatID,
 		IsMemberSeat: isMemberSeat,
 		SessionID:    s.SessionID,
-		WorkName:     workName,
+		WorkName:     s.WorkName,
 		SegmentType:  s.State,
 		StartedAt:    s.CurrentSegmentStartedAt,
 		EndedAt:      now,

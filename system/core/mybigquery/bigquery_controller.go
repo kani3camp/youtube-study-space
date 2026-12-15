@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 	"time"
 
 	"cloud.google.com/go/bigquery"
@@ -44,10 +45,69 @@ func (c *BigqueryController) CloseClient() {
 }
 
 func shouldArchiveCollectionToBigQuery(collectionName string) bool {
-	// Raw YouTube live chat is intentionally not a long-term analytics/archive
-	// dataset. Firestore keeps it only for its short operational retention, and
-	// historical BigQuery rows are cleaned up by the privacy retention operation.
+	// Raw YouTube live chat is never archived to BigQuery. The raw archive table
+	// was retired, so this guard keeps any caller from recreating it.
 	return collectionName != repository.LiveChatHistory
+}
+
+var retainedCollectionFields = map[string][]string{
+	repository.UserActivities: {
+		"seat_id",
+		"taken_at",
+		"user_id",
+		"activity_type",
+		"is_member_seat",
+		"__key__",
+		"__error__",
+		"__has_error__",
+	},
+	repository.OrderHistory: {
+		"seat_id",
+		"ordered_at",
+		"user_id",
+		"menu_code",
+		"is_member_seat",
+		"__key__",
+		"__error__",
+		"__has_error__",
+	},
+}
+
+func retainedCollectionProjection(collectionName string, schema bigquery.Schema) (string, error) {
+	expected, ok := retainedCollectionFields[collectionName]
+	if !ok {
+		return "", fmt.Errorf("collection %q has no retained BigQuery schema contract", collectionName)
+	}
+
+	expectedSet := make(map[string]struct{}, len(expected))
+	for _, name := range expected {
+		expectedSet[name] = struct{}{}
+	}
+
+	seen := make(map[string]struct{}, len(schema))
+	projection := make([]string, 0, len(schema))
+	for _, field := range schema {
+		if _, ok := expectedSet[field.Name]; !ok {
+			return "", fmt.Errorf("collection %q temporary table has unexpected field %q", collectionName, field.Name)
+		}
+		if _, ok := seen[field.Name]; ok {
+			return "", fmt.Errorf("collection %q temporary table has duplicate field %q", collectionName, field.Name)
+		}
+		seen[field.Name] = struct{}{}
+		projection = append(projection, "`"+field.Name+"`")
+	}
+
+	missing := make([]string, 0)
+	for _, name := range expected {
+		if _, ok := seen[name]; !ok {
+			missing = append(missing, name)
+		}
+	}
+	if len(missing) > 0 {
+		return "", fmt.Errorf("collection %q temporary table is missing required fields: %s", collectionName, strings.Join(missing, ", "))
+	}
+
+	return strings.Join(projection, ", "), nil
 }
 
 func (c *BigqueryController) ReadCollectionsFromGcs(ctx context.Context,
@@ -112,19 +172,23 @@ func (c *BigqueryController) ReadCollectionsFromGcs(ctx context.Context,
 			continue
 		}
 
+		tmpMetadata, err := dataset.Table(TemporaryTableName).Metadata(ctx)
+		if err != nil {
+			return fmt.Errorf("read temporary BigQuery table metadata for collection %q: %w", collectionName, err)
+		}
+		projection, err := retainedCollectionProjection(collectionName, tmpMetadata.Schema)
+		if err != nil {
+			return err
+		}
+
 		switch collectionName {
-		case repository.LiveChatHistory:
-			query = c.Client.Query("SELECT * FROM `" + c.Client.Project() + "." + DatasetName + "." +
-				TemporaryTableName + "` WHERE FORMAT_TIMESTAMP('%F %T', published_at, '+09:00') " +
-				"BETWEEN '" + yesterdayStart.Format("2006-01-02 15:04:05") + "' AND '" +
-				yesterdayEnd.Format("2006-01-02 15:04:05") + "'")
 		case repository.UserActivities:
-			query = c.Client.Query("SELECT * FROM `" + c.Client.Project() + "." + DatasetName + "." +
+			query = c.Client.Query("SELECT " + projection + " FROM `" + c.Client.Project() + "." + DatasetName + "." +
 				TemporaryTableName + "` WHERE FORMAT_TIMESTAMP('%F %T', taken_at, '+09:00') " +
 				"BETWEEN '" + yesterdayStart.Format("2006-01-02 15:04:05") + "' AND '" +
 				yesterdayEnd.Format("2006-01-02 15:04:05") + "'")
 		case repository.OrderHistory:
-			query = c.Client.Query("SELECT * FROM `" + c.Client.Project() + "." + DatasetName + "." +
+			query = c.Client.Query("SELECT " + projection + " FROM `" + c.Client.Project() + "." + DatasetName + "." +
 				TemporaryTableName + "` WHERE FORMAT_TIMESTAMP('%F %T', ordered_at, '+09:00') " +
 				"BETWEEN '" + yesterdayStart.Format("2006-01-02 15:04:05") + "' AND '" +
 				yesterdayEnd.Format("2006-01-02 15:04:05") + "'")
@@ -132,8 +196,6 @@ func (c *BigqueryController) ReadCollectionsFromGcs(ctx context.Context,
 		query.Location = c.WorkingRegion
 		query.WriteDisposition = bigquery.WriteAppend // 追加
 		switch collectionName {
-		case repository.LiveChatHistory:
-			query.Dst = dataset.Table(LiveChatHistoryMainTableName)
 		case repository.UserActivities:
 			query.Dst = dataset.Table(UserActivityHistoryMainTableName)
 		case repository.OrderHistory:

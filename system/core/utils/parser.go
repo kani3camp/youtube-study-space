@@ -231,7 +231,7 @@ func FormatStringToParse(fullString string) string {
 	fullString = strings.ReplaceAll(fullString, " rank=", " rank ")
 	fullString = strings.ReplaceAll(fullString, " color=", " color ")
 
-	// オプションの短縮系は非短縮に変換
+	// オプションの短縮形を正式な名前に変換する
 	fullString = strings.ReplaceAll(fullString, " w ", " work ")
 	fullString = strings.ReplaceAll(fullString, " m ", " min ")
 	fullString = strings.ReplaceAll(fullString, " o ", " order ")
@@ -560,15 +560,33 @@ func ParseMore(argStr string) (*CommandDetails, string) {
 }
 
 func ParseBreak(argStr string) (*CommandDetails, string) {
-	// 追加オプションチェック
-	options, message := ParseMinWorkOrderOptions(argStr)
-	if message != "" {
-		return nil, message
+	fields := strings.Fields(argStr)
+	option := BreakOption{}
+
+	if len(fields) == 0 {
+		return &CommandDetails{
+			CommandType: Break,
+			BreakOption: option,
+		}, ""
 	}
+
+	if fields[0] != TimeOptionKey {
+		return nil, i18nmsg.ParseInvalidOption()
+	}
+	if len(fields) != 2 {
+		return nil, i18nmsg.ParseCheckOption(TimeOptionPrefix)
+	}
+
+	durationMin, err := strconv.Atoi(fields[1])
+	if err != nil {
+		return nil, i18nmsg.ParseCheckOption(TimeOptionPrefix)
+	}
+	option.IsDurationMinSet = true
+	option.DurationMin = durationMin
 
 	return &CommandDetails{
 		CommandType: Break,
-		BreakOption: *options,
+		BreakOption: option,
 	}, ""
 }
 

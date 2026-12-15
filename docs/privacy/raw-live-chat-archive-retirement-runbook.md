@@ -1,346 +1,99 @@
-# Raw live-chat archive retirement runbook
+# 生ライブチャット履歴アーカイブの廃止（現行仕様と再出現時の確認手順）
 
-## Goal
+YouTube の生ライブチャット（`live-chat-history`）は永続保存しません。チャットコマンドの処理とモデレーションはメモリ上で行い、Study Space の業務データ（`users`・座席・work segment・作業時間・RP・注文・activity・membership）は従来どおり保持します。生チャットから新しい作業履歴を生成することもしません。
 
-Retire persistent raw YouTube live-chat archival while preserving Study Space domain data and the normal in-memory command/moderation path.
+---
 
-Target end state:
+## 対象環境
 
-```text
-YouTube Live Chat API
-  -> process in memory
-  -> command / moderation
-  -> Study Space domain data
+| 環境 | GCP プロジェクト | Firestore エクスポートバケット |
+| --- | --- | --- |
+| `development` | `test-youtube-study-space` | `firestore-backup-test-youtube-study-space` |
+| `production` | `youtube-study-space` | `firestore-backup-youtube-study-space` |
 
-raw live-chat-history
-  -> no persistent archive
+---
+
+## 維持する不変条件
+
+- **書き込み元がない**: Bot は生チャットを Firestore に書き込みません。リポジトリには `live-chat-history` へ書き込む API 自体を置きません。
+- **Firestore は短期保持だけ**: 日次バッチは `collection-history-retention-days` より古い `live-chat-history` を削除し続けます。古い Bot などが再び書き込んだ場合の保険です。
+- **BigQuery へ送らない**: 日次転送の対象は `user-activities` と `order-history` だけです。`shouldArchiveCollectionToBigQuery` は `live-chat-history` を常に拒否し、テストで固定しています。`firestore_export.live-chat-history` テーブルは撤去済みで、再作成しません。
+- **GCS エクスポートに含めない**: 日次 Firestore エクスポートの対象は `users` / `user-activities` / `order-history` だけです。エクスポート先のバケット・`firestore_export` データセット・エクスポート用の Scheduler / Function / topic は業務データと共用なので、削除しません。
+- **専用インデックスを置かない**: `firebase/firestore.indexes.json` に `live-chat-history` の複合インデックスを定義しません。MyPage の削除・dry-run が行う `author-channel-id` の一致検索は、単一フィールドのインデックスで足ります。
+- **MyPage の削除は生テーブルの不存在を確認してから完了する**: BigQuery の削除ステップは `live-chat-history` を削除対象にしません。代わりに、inspect と削除のどちらでも、先に `firestore_export` データセットのメタデータが読めることと、`live-chat-history` テーブルのメタデータが 404 になることを確認します。テーブルが存在する場合（`ErrRawLiveChatTableReappeared`）、または確認がエラーになった場合（403 などは `ErrRawLiveChatTableUnverified`）は、ステップを完了させずに停止します。データセットが 404 のときもテーブルの不存在とはみなさず、停止します。`--execute` の前の事前確認は [MyPage の削除手順](../mypage/support-delete.md#初回実行前の準備) にあります。
+- **秘密・生情報を公開しない**: 認証情報 JSON とそのパス、生のオブジェクト名一覧、チャット本文はコミットや公開ログに出しません。
+
+---
+
+## 再出現の確認（read-only）
+
+`system/` ディレクトリで、`.env` の `CREDENTIAL_FILE_LOCATION` に対象環境の認証情報を指定して実行します。`raw-chat-drain-audit` と `privacy-gcs-admin preview` は、認証情報のプロジェクトと引数で渡したプロジェクトが一致するかを照合します。`privacy-retention-audit` は引数を取らないので、出力の `config.project_id` が対象環境と一致することを確認してから結果を読みます。
+
+```sh
+go run ./cmd/raw-chat-drain-audit <environment> <project-id>
+go run ./cmd/privacy-gcs-admin preview <environment> <project-id> <bucket>
+go run ./cmd/privacy-retention-audit
 ```
 
-This runbook applies only to the raw `live-chat-history` archive. It does not delete or migrate `users`, seats, work segments, study time, RP, orders, user activities, membership data, or other Study Space domain data. Existing raw chat is not converted into new work history before deletion.
+| 確認項目 | 期待値 |
+| --- | --- |
+| `raw-chat-drain-audit` | `total_rows=0`, `drained=true` |
+| `privacy-gcs-admin preview` | `raw_chat_absent=true`（Firestore raw 0 件、raw を含むスナップショット 0 件、versioning 無効、最新エクスポートが 72 時間以内） |
+| `privacy-retention-audit` | `config.project_id` が対象環境と一致し、`bigquery.table_exists=false` |
 
-## Non-negotiable safety rules
+`privacy-retention-audit` は BigQuery の `live-chat-history` テーブルのメタデータが読めた時点で、テーブルが存在すると判定します。その後の行集計が失敗した場合（再作成されたテーブルに `published_at` がない場合など）も、エラーメッセージに `reappeared` を含めて終了コード 1 で止まります。このときも再出現として扱います。
 
-1. Validate the full sequence in `development` before producer cutover or destructive cleanup in `production`.
-2. Never partially delete `kind_live-chat-history/**` from a mixed Firestore export snapshot. GCS deletion uses the complete top-level snapshot prefix.
-3. Never delete the mixed Firestore backup bucket or the `firestore_export` BigQuery dataset.
-4. Preserve `firestore_export.user-activity-history` and `firestore_export.order-history`.
-5. Every destructive preview/apply must identify the target environment, GCP project ID, and exact BigQuery table or GCS bucket.
-6. Production BigQuery/GCS apply commands are manual operator actions. Do not automate them as part of deploy/CI.
-7. Do not classify a GCP resource as removable from its name alone. Confirm that no retained data flow uses it.
-8. After both environments are complete, remove one-shot DELETE capabilities from the repository. Useful read-only audits may remain.
+### GCS の soft delete 中オブジェクト
 
-## Migration components
+`privacy-gcs-admin preview` が見るのは live の名前空間だけで、soft delete 中のオブジェクトは見ません。soft delete 側は、閲覧権限で認証して次の手順で数えます。オブジェクト名の一覧は公開しないため、一時ファイルに書き出して件数だけを読み、確認後に削除します。
 
-The migration is intentionally split into small changes:
-
-- #1002 prevents future GCS-to-BigQuery import of `live-chat-history`.
-- #1028 stops the youtube-bot runtime from writing raw messages to Firestore `live-chat-history`.
-- #997 provides the one-shot BigQuery raw-row purge capability.
-- #1029 strengthens the BigQuery purge with environment/project/table-bound guards.
-- #1001 provides guarded whole-prefix cleanup for mixed GCS Firestore export snapshots.
-- #1030 strengthens the GCS purge with environment/project/bucket-bound guards.
-- #1032 gates GCS cleanup on Firestore drain plus multiple newer clean snapshots.
-- #1031 provides a permanent read-only Firestore drain audit.
-
-Do not use a destructive command until the guard changes it depends on are present in the deployed/operator checkout.
-
-## Record the environment targets
-
-Before any deploy or deletion, record the actual values from read-only inventory. Do not copy project IDs or bucket names from memory.
-
-| Environment | GCP project ID | BigQuery dataset | Raw table | GCS Firestore export bucket |
-| --- | --- | --- | --- | --- |
-| development | `<fill from inventory>` | `firestore_export` | `live-chat-history` | `<fill from config/inventory>` |
-| production | `<fill from inventory>` | `firestore_export` | `live-chat-history` | `<fill from config/inventory>` |
-
-Run the repository inventory helper for both environments before cleanup planning:
-
-```bash
-scripts/gcp/raw-chat-resource-inventory.sh development <development-project-id> \
-  > /tmp/raw-chat-development-inventory.txt
-
-scripts/gcp/raw-chat-resource-inventory.sh production <production-project-id> \
-  > /tmp/raw-chat-production-inventory.txt
+```sh
+(
+  incomplete() { echo "listing incomplete: $1; raw soft-deleted objects are NOT confirmed absent" >&2; exit "$2"; }
+  listing="$(mktemp)" || incomplete "mktemp failed" 1
+  trap 'rm -f "$listing"' EXIT
+  trap 'incomplete "interrupted" 130' INT
+  trap 'incomplete "terminated" 143' TERM
+  gcloud storage ls --soft-deleted --exhaustive 'gs://<bucket>/**' >"$listing" ||
+    incomplete "gcloud storage ls failed" 1
+  count="$(awk '/\/kind_live-chat-history\// { n++ } END { print n + 0 }' "$listing")" ||
+    incomplete "counting failed" 1
+  case "$count" in
+    '' | *[!0-9]*) incomplete "count is not a number" 1 ;;
+  esac
+  echo "listing complete: ${count} raw objects"
+)
 ```
 
-This is read-only. Review Cloud Asset Inventory, Scheduler, Functions, Cloud Run services/jobs, Pub/Sub, Eventarc, service accounts/IAM, Firestore indexes, GCS buckets, and BigQuery resources. Save the output with the migration record rather than committing environment-specific credentials or sensitive configuration.
-
-## Phase 1: development producer cutover
-
-### 1. Preflight
-
-Confirm the development deployment contains:
-
-- the `live-chat-history` BigQuery archive exclusion from #1002;
-- the Firestore raw-write removal from #1028;
-- the read-only drain audit from #1031.
-
-Do not treat a merge to `dev` as proof that the development runtime has been deployed.
-
-### 2. Deploy to development only
-
-Deploy the producer/archive changes to the development environment. Record the exact deployment timestamp as **Day 0**.
-
-Do not deploy the producer cutover to production yet.
-
-### 3. Verify the service path still works
-
-Confirm representative live-chat commands/moderation behavior still operates. The message-processing path must continue to use the fetched in-memory YouTube message; it must not depend on a successful raw history write.
-
-### 4. Verify Firestore raw rows stop growing
-
-Run:
-
-```bash
-cd system
-go run ./cmd/raw-chat-drain-audit development <development-project-id>
-```
-
-Immediately after Day 0, `total_rows` may still be non-zero because pre-cutover rows remain. Re-run the audit after normal chat activity. The total must not increase from newly persisted raw messages and should decrease as the existing retention cleanup runs.
-
-If raw rows increase after the producer cutover, stop the migration and find the remaining writer before proceeding.
-
-## Phase 2: development wait window
-
-The current Firestore history retention is five days. Existing rows therefore do not disappear immediately after the producer stops.
-
-Expected sequence:
-
-```text
-Day 0
-  raw Firestore producer stops
-
-approximately Day 5-7
-  Firestore live-chat-history reaches 0
-
-then subsequent daily Firestore exports
-  begin producing raw-free GCS snapshots
-
-then preserve multiple clean generations
-  at least 7 clean snapshots newer than the newest raw snapshot
-```
-
-With daily exports this can commonly require roughly **12-14 days from Day 0**, but calendar age is not the authority. The read-only Firestore count and GCS preview safety gates are authoritative.
-
-### Firestore drain gate
-
-Do not proceed to GCS apply until:
-
-```json
-{
-  "total_rows": 0,
-  "drained": true
-}
-```
-
-is reported for development.
-
-### GCS clean-snapshot gate
-
-Use the final guarded GCS command only in preview mode:
-
-```bash
-cd system
-go run ./cmd/privacy-gcs-admin preview \
-  development <development-project-id> <development-bucket-name>
-```
-
-Do not apply until `ready_to_apply` is true. The command must verify at least:
-
-- Firestore raw row count is zero;
-- the expected project and configured bucket match the operator target;
-- object versioning is disabled;
-- raw-containing snapshot prefixes exist;
-- at least seven clean snapshot prefixes are newer than the newest raw snapshot;
-- the latest overall snapshot is recent.
-
-## Phase 3: development purge rehearsal and manual apply
-
-### BigQuery preview
-
-Use only the target-bound command from #1029:
-
-```bash
-cd system
-go run ./cmd/privacy-retention-admin preview-bigquery \
-  development <development-project-id> <cutoff-rfc3339>
-```
-
-Check the preview target contains exactly:
-
-- `environment = development`;
-- the expected development project ID;
-- dataset `firestore_export`;
-- table `live-chat-history`.
-
-### BigQuery apply
-
-The operator manually copies the candidate count and exact token from the immediately preceding preview:
-
-```bash
-go run ./cmd/privacy-retention-admin apply-bigquery \
-  development <development-project-id> <cutoff-rfc3339> \
-  --expected-rows <preview-count> \
-  --confirm '<exact-preview-token>'
-```
-
-Do not reuse a token from another environment or an earlier preview.
-
-### GCS preview and apply
-
-Run a fresh GCS preview immediately before apply. If any gate changed, stop and re-evaluate.
-
-```bash
-go run ./cmd/privacy-gcs-admin preview \
-  development <development-project-id> <development-bucket-name>
-```
-
-The operator then manually uses only the values from that preview:
-
-```bash
-go run ./cmd/privacy-gcs-admin apply \
-  development <development-project-id> <development-bucket-name> \
-  --expected-prefixes <preview-value> \
-  --expected-objects <preview-value> \
-  --confirm '<exact-preview-token>'
-```
-
-GCS soft delete means removal from the live namespace is not immediate hard deletion. Record the configured soft-delete retention and the expected hard-delete window.
-
-### Development verification
-
-Before production cutover, verify:
-
-- `raw-chat-drain-audit` still reports zero Firestore rows;
-- BigQuery raw purge post-check reports no candidate rows for the selected cutoff;
-- GCS post-check reports zero live raw-containing snapshot prefixes;
-- retained BigQuery tables and the mixed GCS bucket still exist;
-- representative Study Space functionality still works.
-
-## Phase 4: production producer cutover
-
-Only after the development sequence has been validated:
-
-1. confirm #1002 and #1028 are included in the production deployment artifact;
-2. deploy the producer/archive changes to production;
-3. record a separate production **Day 0** timestamp;
-4. do not run BigQuery/GCS apply immediately after deployment;
-5. monitor the raw Firestore count with the production target explicitly supplied.
-
-```bash
-cd system
-go run ./cmd/raw-chat-drain-audit production <production-project-id>
-```
-
-## Phase 5: production wait window
-
-Repeat the same gates used in development:
-
-1. wait for Firestore `live-chat-history` to reach zero, normally after the existing short retention window;
-2. wait for subsequent raw-free daily Firestore exports;
-3. retain at least seven clean snapshots newer than the final raw-containing snapshot;
-4. require the GCS preview to report `ready_to_apply = true`.
-
-Do not shorten this sequence merely because development succeeded.
-
-## Phase 6: production manual purge
-
-Production destructive operations are manual only.
-
-### BigQuery
-
-```bash
-cd system
-go run ./cmd/privacy-retention-admin preview-bigquery \
-  production <production-project-id> <cutoff-rfc3339>
-```
-
-After checking the exact target and candidate count, the operator may run:
-
-```bash
-go run ./cmd/privacy-retention-admin apply-bigquery \
-  production <production-project-id> <cutoff-rfc3339> \
-  --expected-rows <preview-count> \
-  --confirm '<exact-preview-token>' \
-  --allow-production
-```
-
-### GCS
-
-```bash
-go run ./cmd/privacy-gcs-admin preview \
-  production <production-project-id> <production-bucket-name>
-```
-
-Only when the fresh preview is ready may the operator run:
-
-```bash
-go run ./cmd/privacy-gcs-admin apply \
-  production <production-project-id> <production-bucket-name> \
-  --expected-prefixes <preview-value> \
-  --expected-objects <preview-value> \
-  --confirm '<exact-preview-token>' \
-  --allow-production
-```
-
-Record the before/after JSON from both tools.
-
-## Phase 7: GCP resource cleanup
-
-After raw data cleanup has completed in **both** environments, rerun the read-only resource inventory for development and production.
-
-Classify each candidate as `dedicated`, `shared`, or `uncertain`.
-
-Potential dedicated cleanup candidates:
-
-- BigQuery `firestore_export.live-chat-history` table;
-- Scheduler jobs used only for raw chat archival;
-- raw-chat-only Cloud Functions or Cloud Run jobs/services;
-- raw-chat-only Pub/Sub topics/subscriptions or Eventarc triggers;
-- service accounts used only by the retired raw archive;
-- IAM grants needed only by those dedicated resources;
-- Firestore indexes used only by retired raw history operations.
-
-Resources that remain:
-
-- BigQuery `firestore_export` dataset;
-- `user-activity-history`;
-- `order-history`;
-- the mixed Firestore backup GCS bucket;
-- any export/scheduler/function/service account/IAM resource also used by retained Study Space data.
-
-Do not delete an `uncertain` or shared resource. First inspect its target, trigger, code, IAM bindings, and consumers.
-
-Delete the obsolete BigQuery raw table itself only during this resource-cleanup phase, after confirming there is no retained consumer and both environment migrations are complete.
-
-## Phase 8: repository deletion-tool cleanup
-
-Once both environment migrations and cloud resource cleanup are complete, create a final cleanup PR. It should remove temporary destructive capabilities rather than leave dormant DELETE paths in the repository.
-
-Remove or reduce at least:
-
-- `privacy-retention-admin` BigQuery DELETE/apply capability;
-- `privacy-gcs-admin` GCS DELETE/apply capability;
-- one-shot purge helpers used only by this migration;
-- one-shot purge tests that no longer protect retained behavior;
-- migration-only code and documentation that is no longer operationally needed.
-
-Keep useful read-only checks, including Firestore raw-row drain/reappearance auditing and broader retention/resource inventory where they remain useful.
-
-## Final verification checklist
-
-The migration is complete only when all of the following are true for development and production:
-
-- [ ] youtube-bot no longer persists fetched raw messages to Firestore `live-chat-history`.
-- [ ] Firestore `live-chat-history` total row count is zero.
-- [ ] GCS-to-BigQuery transfer does not import `live-chat-history`.
-- [ ] no live GCS Firestore export snapshot contains `kind_live-chat-history`.
-- [ ] GCS soft-delete timing has been recorded and allowed to expire as required for hard deletion verification.
-- [ ] BigQuery `firestore_export.live-chat-history` has been removed in the final resource-cleanup phase.
-- [ ] `firestore_export.user-activity-history` remains.
-- [ ] `firestore_export.order-history` remains.
-- [ ] the `firestore_export` dataset remains.
-- [ ] the mixed GCS backup bucket remains.
-- [ ] raw-chat-only cloud resources/IAM/indexes identified by inventory have been removed, with shared resources preserved.
-- [ ] one-shot DELETE capabilities have been removed from the repository.
-- [ ] retained read-only audits still pass and do not expose a new raw persistence path.
+- サブシェルの `EXIT` trap で、どの終わり方でも一時ファイルを削除します。
+- 列挙・集計の失敗、件数が数値でない場合、`INT` / `TERM` を受けた場合は、`listing incomplete: ...` を標準エラーに出し、非ゼロで終了します。
+- `listing complete: N raw objects` は、列挙と集計がどちらも成功し、件数が数値として取れたときだけ出力します（終了コード 0）。
+- 0 件の場合も、`awk` で数えているので終了コードは 0 です。
+- soft delete 中のオブジェクトを列挙する API は、途中で空のページを返すことがあります。`--exhaustive` を付けないと、空ページ以降のページを読み飛ばすおそれがあります。
+- **終了コード 0 で `listing complete:` が出たときだけ**、出力した件数を結果として採用します。`0 raw objects` なら、soft delete 中の raw オブジェクトは 0 件です。
+- 終了コードが 0 以外のとき、または中断・タイムアウトしたときは、件数を判定しません。権限エラーや一時的な失敗のほか、一致するオブジェクトが 1 件もなくて終了する場合も、このコマンドだけでは 0 件と確認できないものとして扱います。この場合は再実行するか、`privacy-retention-audit` の出力で次の条件が**すべて**成り立つことを確認します。
+
+  | 項目 | 条件 |
+  | --- | --- |
+  | `config.project_id` / `gcs.bucket_name` | 対象環境のプロジェクトと、確認したいバケットに一致する |
+  | `gcs.attributes_inspection_error` | 空である（バケット属性を読めなかった場合、一覧の取得は行われていない） |
+  | `gcs.objects.soft_deleted_listing_complete` | `true`（soft delete 中のオブジェクトの一覧を最後まで取得できた） |
+  | `gcs.objects.soft_deleted_list_error` | 空である |
+  | `gcs.objects.soft_deleted_object_count` | `0`（kind を問わず soft delete 中のオブジェクトが 0 件） |
+
+  どちらも成立しない場合は、確認できていない状態として記録します。
+
+GCP 上の関連リソースの棚卸しには、`scripts/gcp/raw-chat-resource-inventory.sh <environment> <project-id>` を使います（read-only）。結果は公開せず、`dedicated` / `shared` / `uncertain` に分類します。共有リソースと、帰属が分からないリソースや IAM は削除しません。
+
+---
+
+## 再出現した場合
+
+1. 書き込み元（古い Bot、手動ランナー、エクスポート設定の変更など）を特定して止めます。
+2. 対応方針を Issue に記録し、削除などの処置はオーナーの個別承認を得てから行います。このリポジトリには、GCS / BigQuery の生チャットを削除するコマンドを置いていません。
+3. GCS のエクスポートは業務データと混在している場合があります。その場合は、次の条件で処置を決めます。
+   - raw kind だけの部分削除やバケット全体への短期ライフサイクルは使わず、削除する場合は最上位スナップショットプレフィックス全体を単位にする
+   - バケットの retention・hold を外さない
+   - 失う業務バックアップの範囲、新しいクリーンなスナップショットの有無、費用（早期削除料金・soft delete 保持）を確認してから承認を得る
+
+   `privacy-gcs-admin preview` の `candidate_*` / `retained_*` / `held_*` / `next_raw_chat_deletable_at` は、その判断材料に使えます。

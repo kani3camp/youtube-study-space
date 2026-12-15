@@ -201,7 +201,7 @@ func TestSystem_In(t *testing.T) {
 				UserID: "test_user_id",
 				State:  repository.WorkState,
 			},
-			expectedReplyMessage: "@テストユーザー さんは1番の席に座っています🪑",
+			expectedReplyMessage: "@テストユーザー さんは1番席に座っています🪑",
 		},
 		{
 			name: "メンバー席入室：すでに入室中",
@@ -223,7 +223,7 @@ func TestSystem_In(t *testing.T) {
 				UserID: "test_user_id",
 				State:  repository.WorkState,
 			},
-			expectedReplyMessage: "@テストユーザー さんはVIP1番の席に座っています🪑",
+			expectedReplyMessage: "@テストユーザー さんはVIP1番席に座っています🪑",
 		},
 		{
 			name: "一般席入室：すでにメンバー席に入室中なので席移動",
@@ -321,7 +321,17 @@ func TestSystem_In(t *testing.T) {
 				mockDB.EXPECT().ReadSeatWithUserID(gomock.Any(), "test_user_id", gomock.Any()).
 					Return(repository.SeatDoc{}, status.Errorf(codes.NotFound, "")).AnyTimes()
 			}
-			mockDB.EXPECT().CreateSeat(gomock.Any(), gomock.Any(), gomock.Any()).Return(nil).AnyTimes()
+			mockDB.EXPECT().CreateSeat(gomock.Any(), gomock.Any(), gomock.Any()).
+				DoAndReturn(func(_ *firestore.Transaction, seat repository.SeatDoc, _ bool) error {
+					assert.Equal(t, utils.SeatAppearanceSchemaVersion, seat.Appearance.SchemaVersion)
+					assert.NotEmpty(t, seat.Appearance.TopBarColor)
+					assert.Equal(t, utils.RankByRP(0), seat.Appearance.Rank)
+					if tt.seatMoved {
+						assert.Zero(t, tt.currentSeatOfUser.Appearance.SchemaVersion, "move fixture must start as V1")
+						assert.Equal(t, utils.ColorHours0To5, seat.Appearance.TopBarColor)
+					}
+					return nil
+				}).AnyTimes()
 			mockDB.EXPECT().UpdateUserLastEnteredDate(gomock.Any(), "test_user_id", gomock.Any()).Return(nil).AnyTimes()
 			mockDB.EXPECT().CreateUserActivityDoc(gomock.Any(), gomock.Any(), gomock.Any()).Return(nil).AnyTimes()
 			mockDB.EXPECT().UpdateUserIsContinuousActiveAndCurrentActivityStateStarted(gomock.Any(), gomock.Any(), "test_user_id", true, gomock.Any()).Return(nil).AnyTimes()
@@ -515,7 +525,7 @@ func TestSystem_ShowSeatInfo(t *testing.T) {
 				},
 			},
 			memberSeats:          []repository.SeatDoc{},
-			expectedReplyMessage: "@テストユーザー さんは3番の席で作業中です💪現在10分入室中、作業時間は10分、自動退室まで残り90分です📊",
+			expectedReplyMessage: "@テストユーザー さんは3番席で作業中です💪現在10分入室中、作業時間は10分、自動退室まで残り90分です📊",
 		},
 		{
 			name: "座席表示（メンバー席）",
@@ -543,7 +553,7 @@ func TestSystem_ShowSeatInfo(t *testing.T) {
 					State:  repository.WorkState,
 				},
 			},
-			expectedReplyMessage: "@テストユーザー さんはVIP3番の席で作業中です💪現在10分入室中、作業時間は10分、自動退室まで残り90分です📊",
+			expectedReplyMessage: "@テストユーザー さんはVIP3番席で作業中です💪現在10分入室中、作業時間は10分、自動退室まで残り90分です📊",
 		},
 		{
 			name: "座席表示（一般席：詳細あり）",
@@ -574,7 +584,7 @@ func TestSystem_ShowSeatInfo(t *testing.T) {
 				},
 			},
 			memberSeats:          []repository.SeatDoc{},
-			expectedReplyMessage: "@テストユーザー さんは3番の席で作業中です💪現在10分入室中、作業時間は10分、自動退室まで残り90分です📊過去1440分以内に3番席に合計0分着席しています🪑",
+			expectedReplyMessage: "@テストユーザー さんは3番席で作業中です💪現在10分入室中、作業時間は10分、自動退室まで残り90分です📊過去1440分間で3番席に合計0分着席しています🪑",
 		},
 	}
 
@@ -672,7 +682,7 @@ func TestSystem_Change(t *testing.T) {
 				EnteredAt:               fixedNow.Add(-10 * time.Minute),
 				Until:                   fixedNow.Add(90 * time.Minute),
 			},
-			expectedReplyMessage: "@テストユーザー さん、作業内容を\"テスト作業\"に更新しました✍️（5番席）入室時間を360分に変更しました。現在10分入室中。自動退室まで残り350分です⏱️",
+			expectedReplyMessage: "@テストユーザー さん、作業内容を\"テスト作業\"に更新しました✍️（5番席）入室時間を360分に変更しました。現在10分入室中、自動退室まで残り350分です⏱️",
 		},
 		{
 			name: "作業内容・入室時間変更（メンバー席）",
@@ -701,7 +711,7 @@ func TestSystem_Change(t *testing.T) {
 				EnteredAt:               fixedNow.Add(-10 * time.Minute),
 				Until:                   fixedNow.Add(90 * time.Minute),
 			},
-			expectedReplyMessage: "@テストユーザー さん、作業内容を\"テスト作業\"に更新しました✍️（VIP7番席）入室時間を360分に変更しました。現在10分入室中。自動退室まで残り350分です⏱️",
+			expectedReplyMessage: "@テストユーザー さん、作業内容を\"テスト作業\"に更新しました✍️（VIP7番席）入室時間を360分に変更しました。現在10分入室中、自動退室まで残り350分です⏱️",
 		},
 		{
 			name: "作業名を空にクリア（WorkState）",
@@ -732,7 +742,7 @@ func TestSystem_Change(t *testing.T) {
 			expectedReplyMessage: "@テストユーザー さん、作業内容を\"\"に更新しました✍️（5番席）",
 		},
 		{
-			name: "休憩作業名を空にクリア（BreakState）",
+			name: "休憩中に通常の作業名を空にクリア（BreakState）",
 			constantsConfig: repository.ConstantsConfigDoc{
 				MaxSeats:       10,
 				MinWorkTimeMin: 5,
@@ -750,7 +760,7 @@ func TestSystem_Change(t *testing.T) {
 			currentSeatDoc: &repository.SeatDoc{
 				SeatID:                  5,
 				UserID:                  "test_user_id",
-				BreakWorkName:           "既存の休憩作業",
+				WorkName:                "既存の作業",
 				State:                   repository.BreakState,
 				CurrentStateStartedAt:   fixedNow.Add(-10 * time.Minute),
 				CurrentSegmentStartedAt: fixedNow.Add(-10 * time.Minute),
@@ -758,7 +768,7 @@ func TestSystem_Change(t *testing.T) {
 				Until:                   fixedNow.Add(90 * time.Minute),
 				CurrentStateUntil:       fixedNow.Add(20 * time.Minute),
 			},
-			expectedReplyMessage: "@テストユーザー さん、休憩内容を\"\"に更新しました✍️（5番席）",
+			expectedReplyMessage: "@テストユーザー さん、作業内容を\"\"に更新しました✍️（5番席）",
 		},
 	}
 
@@ -780,6 +790,7 @@ func TestSystem_Change(t *testing.T) {
 			mockDB.EXPECT().UpdateSeat(gomock.Any(), gomock.Any(), gomock.Any(), tt.userIsMember).DoAndReturn(func(ctx context.Context, tx *firestore.Transaction, seat repository.SeatDoc, isMemberSeat bool) error {
 				assert.Equal(t, tt.currentSeatDoc.SeatID, seat.SeatID)
 				assert.Equal(t, tt.currentSeatDoc.UserID, seat.UserID)
+				assert.Equal(t, tt.currentSeatDoc.Appearance.SchemaVersion, seat.Appearance.SchemaVersion)
 
 				// 時間が指定されている場合のみ検証
 				if tt.commandDetails.ChangeOption.IsDurationMinSet {
@@ -788,11 +799,7 @@ func TestSystem_Change(t *testing.T) {
 
 				// 作業名が指定されている場合のみ検証
 				if tt.commandDetails.ChangeOption.IsWorkNameSet {
-					if seat.State == repository.WorkState {
-						assert.Equal(t, tt.commandDetails.ChangeOption.WorkName, seat.WorkName)
-					} else {
-						assert.Equal(t, tt.commandDetails.ChangeOption.WorkName, seat.BreakWorkName)
-					}
+					assert.Equal(t, tt.commandDetails.ChangeOption.WorkName, seat.WorkName)
 				}
 				return nil
 			}).Times(1)
@@ -868,7 +875,7 @@ func TestSystem_More(t *testing.T) {
 				Until:                   fixedNow.Add(90 * time.Minute),
 			},
 			expectedExtraTimeMin: 30,
-			expectedReplyMessage: "@テストユーザー さん、自動退室までの時間を30分延長しました⏱️現在10分入室中。自動退室まで残り120分です⏳",
+			expectedReplyMessage: "@テストユーザー さん、自動退室までの時間を30分延長しました⏱️現在10分入室中、自動退室まで残り120分です⏳",
 		},
 		{
 			name: "作業時間延長（メンバー席）",
@@ -895,7 +902,7 @@ func TestSystem_More(t *testing.T) {
 				Until:                 fixedNow.Add(90 * time.Minute),
 			},
 			expectedExtraTimeMin: 30,
-			expectedReplyMessage: "@テストユーザー さん、自動退室までの時間を30分延長しました⏱️現在10分入室中。自動退室まで残り120分です⏳",
+			expectedReplyMessage: "@テストユーザー さん、自動退室までの時間を30分延長しました⏱️現在10分入室中、自動退室まで残り120分です⏳",
 		},
 		{
 			name: "作業時間延長（延長時間指定なし）",
@@ -920,7 +927,7 @@ func TestSystem_More(t *testing.T) {
 				Until:                 fixedNow.Add(90 * time.Minute),
 			},
 			expectedExtraTimeMin: 270,
-			expectedReplyMessage: "@テストユーザー さん、延長できる最大の時間で設定します⏱️自動退室までの時間を270分延長しました⏱️現在10分入室中。自動退室まで残り360分です⏳",
+			expectedReplyMessage: "@テストユーザー さん、延長できる最大の時間に設定します⏱️自動退室までの時間を270分延長しました⏱️現在10分入室中、自動退室まで残り360分です⏳",
 		},
 		{
 			name: "作業時間延長（最大値ちょうどでキャップなし）",
@@ -946,7 +953,7 @@ func TestSystem_More(t *testing.T) {
 				Until:                 fixedNow.Add(90 * time.Minute), // 90分残り
 			},
 			expectedExtraTimeMin: 270,
-			expectedReplyMessage: "@テストユーザー さん、自動退室までの時間を270分延長しました⏱️現在10分入室中。自動退室まで残り360分です⏳",
+			expectedReplyMessage: "@テストユーザー さん、自動退室までの時間を270分延長しました⏱️現在10分入室中、自動退室まで残り360分です⏳",
 		},
 	}
 
@@ -1037,7 +1044,7 @@ func TestSystem_Break(t *testing.T) {
 				EnteredAt:               fixedNow.Add(-10 * time.Minute),
 				Until:                   fixedNow.Add(90 * time.Minute),
 			},
-			expectedReplyMessage: "@テストユーザー さんが休憩します☕（休憩内容：\"\"、最大30分、5番席）",
+			expectedReplyMessage: "@テストユーザー さんが休憩します☕（最大30分、5番席）",
 		},
 		{
 			name: "休憩開始（メンバー席）",
@@ -1059,7 +1066,7 @@ func TestSystem_Break(t *testing.T) {
 				EnteredAt:               fixedNow.Add(-10 * time.Minute),
 				Until:                   fixedNow.Add(90 * time.Minute),
 			},
-			expectedReplyMessage: "@テストユーザー さんが休憩します☕（休憩内容：\"\"、最大30分、VIP7番席）",
+			expectedReplyMessage: "@テストユーザー さんが休憩します☕（最大30分、VIP7番席）",
 		},
 		{
 			name: "休憩開始（一般席：休憩中）",
@@ -1083,16 +1090,14 @@ func TestSystem_Break(t *testing.T) {
 			expectedReplyMessage: "@テストユーザー さん、作業中のみ使えるコマンドです🙏",
 		},
 		{
-			name: "休憩開始（一般席）（休憩内容・休憩時間指定）",
+			name: "休憩開始（一般席：休憩時間指定）",
 			constantsConfig: repository.ConstantsConfigDoc{
 				MaxSeats:                10,
 				DefaultBreakDurationMin: 30,
 			},
 			commandDetails: utils.CommandDetails{
 				CommandType: utils.Break,
-				BreakOption: utils.MinWorkOrderOption{
-					IsWorkNameSet:    true,
-					WorkName:         "お茶を飲む",
+				BreakOption: utils.BreakOption{
 					IsDurationMinSet: true,
 					DurationMin:      20,
 				},
@@ -1107,35 +1112,7 @@ func TestSystem_Break(t *testing.T) {
 				EnteredAt:               fixedNow.Add(-10 * time.Minute),
 				Until:                   fixedNow.Add(90 * time.Minute),
 			},
-			expectedReplyMessage: "@テストユーザー さんが休憩します☕（休憩内容：\"お茶を飲む\"、最大20分、5番席）",
-		},
-		{
-			name: "休憩開始（休憩作業名を空に設定）",
-			constantsConfig: repository.ConstantsConfigDoc{
-				MaxSeats:                10,
-				DefaultBreakDurationMin: 30,
-				MinBreakIntervalMin:     10,
-			},
-			commandDetails: utils.CommandDetails{
-				CommandType: utils.Break,
-				BreakOption: utils.MinWorkOrderOption{
-					IsWorkNameSet:    true,
-					WorkName:         "", // 空文字列で明示的に設定
-					IsDurationMinSet: false,
-				},
-			},
-			userIsMember: false,
-			currentSeatDoc: &repository.SeatDoc{
-				SeatID:                  5,
-				UserID:                  "test_user_id",
-				BreakWorkName:           "既存の休憩作業",
-				State:                   repository.WorkState,
-				CurrentStateStartedAt:   fixedNow.Add(-15 * time.Minute),
-				CurrentSegmentStartedAt: fixedNow.Add(-15 * time.Minute),
-				EnteredAt:               fixedNow.Add(-15 * time.Minute),
-				Until:                   fixedNow.Add(90 * time.Minute),
-			},
-			expectedReplyMessage: "@テストユーザー さんが休憩します☕（休憩内容：\"\"、最大30分、5番席）",
+			expectedReplyMessage: "@テストユーザー さんが休憩します☕（最大20分、5番席）",
 		},
 	}
 
@@ -1276,7 +1253,7 @@ func TestSystem_Resume(t *testing.T) {
 				EnteredAt:               fixedNow.Add(-10 * time.Minute),
 				Until:                   fixedNow.Add(90 * time.Minute),
 			},
-			expectedReplyMessage: "@テストユーザー さん、座席で休憩中のみ使えるコマンドです🙏",
+			expectedReplyMessage: "@テストユーザー さん、休憩中のみ使えるコマンドです🙏",
 		},
 		{
 			name: "作業再開（作業名引継ぎ）",
@@ -1528,7 +1505,7 @@ func TestSystem_Order(t *testing.T) {
 				MenuCode: "",
 			},
 			alreadyOrderedCountToday: 5,
-			expectedReplyMessage:     "@テストユーザー さん、本日の注文回数が上限(5回)に達しています😔",
+			expectedReplyMessage:     "@テストユーザー さん、本日の注文回数が上限（5回）に達しています😔",
 		},
 		{
 			name: "メンバーは注文回数に上限なし",

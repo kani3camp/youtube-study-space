@@ -1,0 +1,45 @@
+import type { FC, ReactNode } from 'react'
+import { useBridgeExit } from '../hooks/use-bridge-exit'
+import type { ActiveThemePresentation } from '../hooks/use-time-theme'
+import { monitorPaletteRoot } from '../styles/MonitorPalette.styles'
+import { monitorScreen } from '../styles/MonitorScreen.styles'
+import type { Menu } from '../types/api'
+import BackgroundImage from './BackgroundImage'
+import Sidebar from './Sidebar'
+
+type MonitorScreenProps = {
+	presentation: ActiveThemePresentation
+	menuItems: Menu[]
+	/** BGM の再生と表示 */
+	bgm: ReactNode
+	/** 部屋と下部バー */
+	rooms: ReactNode
+}
+
+/**
+ * 配信画面の全体の組み立て。データの取得と音声の再生は呼び出し側が渡すため、
+ * 実環境につながない見本も同じ画面を描画できる。
+ */
+const MonitorScreen: FC<MonitorScreenProps> = ({
+	presentation: { timeTheme, textTone, contrastBridge },
+	menuItems,
+	bgm,
+	rooms,
+}) => {
+	const bridgeExit = useBridgeExit(contrastBridge)
+	return (
+		<div
+			css={[monitorPaletteRoot, monitorScreen]}
+			data-time-theme={timeTheme}
+			data-text-tone={textTone}
+			data-contrast-bridge={contrastBridge ? 'true' : undefined}
+			data-bridge-exit={bridgeExit ? 'true' : undefined}
+		>
+			<BackgroundImage />
+			<Sidebar menuItems={menuItems} bgm={bgm} />
+			{rooms}
+		</div>
+	)
+}
+
+export default MonitorScreen

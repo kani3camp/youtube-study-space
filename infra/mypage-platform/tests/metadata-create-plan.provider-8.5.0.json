@@ -1,0 +1,688 @@
+{
+  "provider": "registry.terraform.io/hashicorp/google 8.5.0",
+  "resource_changes": [
+    {
+      "address": "module.platform.google_cloud_run_v2_job.metadata_cleanup[0]",
+      "change": {
+        "actions": [
+          "create"
+        ],
+        "after": {
+          "annotations": null,
+          "binary_authorization": [],
+          "client": null,
+          "client_version": null,
+          "deletion_policy": "PREVENT",
+          "deletion_protection": true,
+          "effective_labels": {
+            "goog-terraform-provisioned": "true"
+          },
+          "labels": null,
+          "launch_stage": "GA",
+          "location": "asia-southeast2",
+          "name": "mypage-metadata-cleanup",
+          "project": "test-youtube-study-space",
+          "run_execution_token": null,
+          "start_execution_token": null,
+          "tags": null,
+          "template": [
+            {
+              "annotations": null,
+              "delay_execution": null,
+              "labels": null,
+              "parallelism": 1,
+              "task_count": 1,
+              "template": [
+                {
+                  "containers": [
+                    {
+                      "args": [
+                        "-mode=run"
+                      ],
+                      "command": [
+                        "/app/mypage-metadata-cleanup"
+                      ],
+                      "depends_on": null,
+                      "env": [
+                        {
+                          "name": "GOOGLE_CLOUD_PROJECT",
+                          "value": "test-youtube-study-space",
+                          "value_source": []
+                        },
+                        {
+                          "name": "MYPAGE_ENVIRONMENT",
+                          "value": "development",
+                          "value_source": []
+                        }
+                      ],
+                      "image": "asia-southeast2-docker.pkg.dev/test-youtube-study-space/mypage/mypage-api@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                      "name": null,
+                      "ports": [],
+                      "resources": [
+                        {
+                          "limits": {
+                            "cpu": "1",
+                            "memory": "512Mi"
+                          }
+                        }
+                      ],
+                      "sandbox_launcher": null,
+                      "volume_mounts": [],
+                      "working_dir": null
+                    }
+                  ],
+                  "encryption_key": null,
+                  "execution_environment": "EXECUTION_ENVIRONMENT_GEN2",
+                  "gpu_zonal_redundancy_disabled": null,
+                  "max_retries": 0,
+                  "node_selector": [],
+                  "service_account": "mypage-metadata-cleanup@test-youtube-study-space.iam.gserviceaccount.com",
+                  "timeout": "720s",
+                  "volumes": [],
+                  "vpc_access": []
+                }
+              ]
+            }
+          ],
+          "terraform_labels": {
+            "goog-terraform-provisioned": "true"
+          },
+          "timeouts": null
+        },
+        "after_unknown": {
+          "binary_authorization": [],
+          "conditions": true,
+          "create_time": true,
+          "creator": true,
+          "delete_time": true,
+          "effective_annotations": true,
+          "effective_labels": {},
+          "etag": true,
+          "execution_count": true,
+          "expire_time": true,
+          "generation": true,
+          "id": true,
+          "last_modifier": true,
+          "latest_created_execution": true,
+          "observed_generation": true,
+          "reconciling": true,
+          "template": [
+            {
+              "template": [
+                {
+                  "containers": [
+                    {
+                      "args": [
+                        false
+                      ],
+                      "command": [
+                        false
+                      ],
+                      "env": [
+                        {
+                          "value_source": []
+                        },
+                        {
+                          "value_source": []
+                        }
+                      ],
+                      "ports": [],
+                      "resources": [
+                        {
+                          "limits": {}
+                        }
+                      ],
+                      "startup_probe": true,
+                      "volume_mounts": []
+                    }
+                  ],
+                  "node_selector": [],
+                  "volumes": [],
+                  "vpc_access": []
+                }
+              ]
+            }
+          ],
+          "terminal_condition": true,
+          "terraform_labels": {},
+          "uid": true,
+          "update_time": true
+        }
+      },
+      "type": "google_cloud_run_v2_job"
+    },
+    {
+      "address": "module.platform.google_cloud_run_v2_job.metadata_health[0]",
+      "change": {
+        "actions": [
+          "create"
+        ],
+        "after": {
+          "annotations": null,
+          "binary_authorization": [],
+          "client": null,
+          "client_version": null,
+          "deletion_policy": "PREVENT",
+          "deletion_protection": true,
+          "effective_labels": {
+            "goog-terraform-provisioned": "true"
+          },
+          "labels": null,
+          "launch_stage": "GA",
+          "location": "asia-southeast2",
+          "name": "mypage-metadata-health",
+          "project": "test-youtube-study-space",
+          "run_execution_token": null,
+          "start_execution_token": null,
+          "tags": null,
+          "template": [
+            {
+              "annotations": null,
+              "delay_execution": null,
+              "labels": null,
+              "parallelism": 1,
+              "task_count": 1,
+              "template": [
+                {
+                  "containers": [
+                    {
+                      "args": [
+                        "-mode=health"
+                      ],
+                      "command": [
+                        "/app/mypage-metadata-cleanup"
+                      ],
+                      "depends_on": null,
+                      "env": [
+                        {
+                          "name": "GOOGLE_CLOUD_PROJECT",
+                          "value": "test-youtube-study-space",
+                          "value_source": []
+                        },
+                        {
+                          "name": "MYPAGE_ENVIRONMENT",
+                          "value": "development",
+                          "value_source": []
+                        }
+                      ],
+                      "image": "asia-southeast2-docker.pkg.dev/test-youtube-study-space/mypage/mypage-api@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                      "name": null,
+                      "ports": [],
+                      "resources": [
+                        {
+                          "limits": {
+                            "cpu": "1",
+                            "memory": "512Mi"
+                          }
+                        }
+                      ],
+                      "sandbox_launcher": null,
+                      "volume_mounts": [],
+                      "working_dir": null
+                    }
+                  ],
+                  "encryption_key": null,
+                  "execution_environment": "EXECUTION_ENVIRONMENT_GEN2",
+                  "gpu_zonal_redundancy_disabled": null,
+                  "max_retries": 0,
+                  "node_selector": [],
+                  "service_account": "mypage-metadata-cleanup@test-youtube-study-space.iam.gserviceaccount.com",
+                  "timeout": "60s",
+                  "volumes": [],
+                  "vpc_access": []
+                }
+              ]
+            }
+          ],
+          "terraform_labels": {
+            "goog-terraform-provisioned": "true"
+          },
+          "timeouts": null
+        },
+        "after_unknown": {
+          "binary_authorization": [],
+          "conditions": true,
+          "create_time": true,
+          "creator": true,
+          "delete_time": true,
+          "effective_annotations": true,
+          "effective_labels": {},
+          "etag": true,
+          "execution_count": true,
+          "expire_time": true,
+          "generation": true,
+          "id": true,
+          "last_modifier": true,
+          "latest_created_execution": true,
+          "observed_generation": true,
+          "reconciling": true,
+          "template": [
+            {
+              "template": [
+                {
+                  "containers": [
+                    {
+                      "args": [
+                        false
+                      ],
+                      "command": [
+                        false
+                      ],
+                      "env": [
+                        {
+                          "value_source": []
+                        },
+                        {
+                          "value_source": []
+                        }
+                      ],
+                      "ports": [],
+                      "resources": [
+                        {
+                          "limits": {}
+                        }
+                      ],
+                      "startup_probe": true,
+                      "volume_mounts": []
+                    }
+                  ],
+                  "node_selector": [],
+                  "volumes": [],
+                  "vpc_access": []
+                }
+              ]
+            }
+          ],
+          "terminal_condition": true,
+          "terraform_labels": {},
+          "uid": true,
+          "update_time": true
+        }
+      },
+      "type": "google_cloud_run_v2_job"
+    },
+    {
+      "address": "module.platform.google_cloud_run_v2_job_iam_member.metadata_cleanup_scheduler[0]",
+      "change": {
+        "actions": [
+          "create"
+        ],
+        "after": {
+          "condition": [],
+          "location": "asia-southeast2",
+          "member": "serviceAccount:mypage-metadata-scheduler@test-youtube-study-space.iam.gserviceaccount.com",
+          "name": "mypage-metadata-cleanup",
+          "project": "test-youtube-study-space",
+          "role": "projects/test-youtube-study-space/roles/mypageMetadataCleanupInvoker"
+        },
+        "after_unknown": {
+          "condition": [],
+          "etag": true,
+          "id": true
+        }
+      },
+      "type": "google_cloud_run_v2_job_iam_member"
+    },
+    {
+      "address": "module.platform.google_cloud_run_v2_job_iam_member.metadata_health_scheduler[0]",
+      "change": {
+        "actions": [
+          "create"
+        ],
+        "after": {
+          "condition": [],
+          "location": "asia-southeast2",
+          "member": "serviceAccount:mypage-metadata-scheduler@test-youtube-study-space.iam.gserviceaccount.com",
+          "name": "mypage-metadata-health",
+          "project": "test-youtube-study-space",
+          "role": "projects/test-youtube-study-space/roles/mypageMetadataCleanupInvoker"
+        },
+        "after_unknown": {
+          "condition": [],
+          "etag": true,
+          "id": true
+        }
+      },
+      "type": "google_cloud_run_v2_job_iam_member"
+    },
+    {
+      "address": "module.platform.google_cloud_run_v2_job_iam_member.operator_metadata_cleanup_release[0]",
+      "change": {
+        "actions": [
+          "create"
+        ],
+        "after": {
+          "condition": [],
+          "location": "asia-southeast2",
+          "member": "serviceAccount:mypage-operator-deploy@test-youtube-study-space.iam.gserviceaccount.com",
+          "name": "mypage-metadata-cleanup",
+          "project": "test-youtube-study-space",
+          "role": "projects/test-youtube-study-space/roles/mypageMaintenanceImageRelease"
+        },
+        "after_unknown": {
+          "condition": [],
+          "etag": true,
+          "id": true
+        }
+      },
+      "type": "google_cloud_run_v2_job_iam_member"
+    },
+    {
+      "address": "module.platform.google_cloud_run_v2_job_iam_member.operator_metadata_health_release[0]",
+      "change": {
+        "actions": [
+          "create"
+        ],
+        "after": {
+          "condition": [],
+          "location": "asia-southeast2",
+          "member": "serviceAccount:mypage-operator-deploy@test-youtube-study-space.iam.gserviceaccount.com",
+          "name": "mypage-metadata-health",
+          "project": "test-youtube-study-space",
+          "role": "projects/test-youtube-study-space/roles/mypageMaintenanceImageRelease"
+        },
+        "after_unknown": {
+          "condition": [],
+          "etag": true,
+          "id": true
+        }
+      },
+      "type": "google_cloud_run_v2_job_iam_member"
+    },
+    {
+      "address": "module.platform.google_cloud_scheduler_job.metadata_cleanup[0]",
+      "change": {
+        "actions": [
+          "create"
+        ],
+        "after": {
+          "app_engine_http_target": [],
+          "attempt_deadline": "30s",
+          "deletion_policy": "PREVENT",
+          "description": "Runs MyPage public metadata cleanup every 12 hours.",
+          "http_target": [
+            {
+              "body": "e30=",
+              "headers": {
+                "Content-Type": "application/json"
+              },
+              "http_method": "POST",
+              "oauth_token": [
+                {
+                  "scope": "https://www.googleapis.com/auth/cloud-platform",
+                  "service_account_email": "mypage-metadata-scheduler@test-youtube-study-space.iam.gserviceaccount.com"
+                }
+              ],
+              "oidc_token": [],
+              "uri": "https://run.googleapis.com/v2/projects/test-youtube-study-space/locations/asia-southeast2/jobs/mypage-metadata-cleanup:run"
+            }
+          ],
+          "name": "mypage-metadata-cleanup",
+          "paused": false,
+          "project": "test-youtube-study-space",
+          "pubsub_target": [],
+          "region": "asia-southeast2",
+          "retry_config": [
+            {
+              "max_retry_duration": "0s",
+              "retry_count": 0
+            }
+          ],
+          "schedule": "17 3,15 * * *",
+          "time_zone": "Etc/UTC",
+          "timeouts": null
+        },
+        "after_unknown": {
+          "app_engine_http_target": [],
+          "http_target": [
+            {
+              "headers": {},
+              "oauth_token": [
+                {}
+              ],
+              "oidc_token": []
+            }
+          ],
+          "id": true,
+          "pubsub_target": [],
+          "retry_config": [
+            {
+              "max_backoff_duration": true,
+              "max_doublings": true,
+              "min_backoff_duration": true
+            }
+          ],
+          "state": true
+        }
+      },
+      "type": "google_cloud_scheduler_job"
+    },
+    {
+      "address": "module.platform.google_cloud_scheduler_job.metadata_health[0]",
+      "change": {
+        "actions": [
+          "create"
+        ],
+        "after": {
+          "app_engine_http_target": [],
+          "attempt_deadline": "30s",
+          "deletion_policy": "PREVENT",
+          "description": "Checks MyPage public metadata cleanup health every 6 hours.",
+          "http_target": [
+            {
+              "body": "e30=",
+              "headers": {
+                "Content-Type": "application/json"
+              },
+              "http_method": "POST",
+              "oauth_token": [
+                {
+                  "scope": "https://www.googleapis.com/auth/cloud-platform",
+                  "service_account_email": "mypage-metadata-scheduler@test-youtube-study-space.iam.gserviceaccount.com"
+                }
+              ],
+              "oidc_token": [],
+              "uri": "https://run.googleapis.com/v2/projects/test-youtube-study-space/locations/asia-southeast2/jobs/mypage-metadata-health:run"
+            }
+          ],
+          "name": "mypage-metadata-health",
+          "paused": false,
+          "project": "test-youtube-study-space",
+          "pubsub_target": [],
+          "region": "asia-southeast2",
+          "retry_config": [
+            {
+              "max_retry_duration": "0s",
+              "retry_count": 0
+            }
+          ],
+          "schedule": "47 2,8,14,20 * * *",
+          "time_zone": "Etc/UTC",
+          "timeouts": null
+        },
+        "after_unknown": {
+          "app_engine_http_target": [],
+          "http_target": [
+            {
+              "headers": {},
+              "oauth_token": [
+                {}
+              ],
+              "oidc_token": []
+            }
+          ],
+          "id": true,
+          "pubsub_target": [],
+          "retry_config": [
+            {
+              "max_backoff_duration": true,
+              "max_doublings": true,
+              "min_backoff_duration": true
+            }
+          ],
+          "state": true
+        }
+      },
+      "type": "google_cloud_scheduler_job"
+    },
+    {
+      "address": "module.platform.google_project_iam_custom_role.metadata_cleanup[0]",
+      "change": {
+        "actions": [
+          "create"
+        ],
+        "after": {
+          "deletion_policy": "PREVENT",
+          "description": "Firestore entity read/write without delete and health log writes for MyPage metadata cleanup.",
+          "permissions": [
+            "datastore.databases.get",
+            "datastore.entities.create",
+            "datastore.entities.get",
+            "datastore.entities.list",
+            "datastore.entities.update",
+            "logging.logEntries.create"
+          ],
+          "project": "test-youtube-study-space",
+          "role_id": "mypageMetadataCleanup",
+          "stage": "GA",
+          "title": "MyPage metadata cleanup runner"
+        },
+        "after_unknown": {
+          "deleted": true,
+          "id": true,
+          "name": true,
+          "permissions": [
+            false,
+            false,
+            false,
+            false,
+            false,
+            false
+          ]
+        }
+      },
+      "type": "google_project_iam_custom_role"
+    },
+    {
+      "address": "module.platform.google_project_iam_custom_role.metadata_cleanup_invoker[0]",
+      "change": {
+        "actions": [
+          "create"
+        ],
+        "after": {
+          "deletion_policy": "PREVENT",
+          "description": "Allows Cloud Scheduler to run the metadata cleanup Jobs without overrides.",
+          "permissions": [
+            "run.jobs.run"
+          ],
+          "project": "test-youtube-study-space",
+          "role_id": "mypageMetadataCleanupInvoker",
+          "stage": "GA",
+          "title": "MyPage metadata cleanup invoker"
+        },
+        "after_unknown": {
+          "deleted": true,
+          "id": true,
+          "name": true,
+          "permissions": [
+            false
+          ]
+        }
+      },
+      "type": "google_project_iam_custom_role"
+    },
+    {
+      "address": "module.platform.google_project_iam_member.metadata_cleanup[0]",
+      "change": {
+        "actions": [
+          "create"
+        ],
+        "after": {
+          "condition": [],
+          "member": "serviceAccount:mypage-metadata-cleanup@test-youtube-study-space.iam.gserviceaccount.com",
+          "project": "test-youtube-study-space",
+          "role": "projects/test-youtube-study-space/roles/mypageMetadataCleanup"
+        },
+        "after_unknown": {
+          "condition": [],
+          "etag": true,
+          "id": true
+        }
+      },
+      "type": "google_project_iam_member"
+    },
+    {
+      "address": "module.platform.google_service_account.metadata_cleanup[0]",
+      "change": {
+        "actions": [
+          "create"
+        ],
+        "after": {
+          "account_id": "mypage-metadata-cleanup",
+          "create_ignore_already_exists": null,
+          "deletion_policy": "PREVENT",
+          "description": "Keyless Cloud Run Job identity for MyPage public metadata cleanup and health.",
+          "disabled": false,
+          "display_name": "MyPage metadata cleanup runner",
+          "email": "mypage-metadata-cleanup@test-youtube-study-space.iam.gserviceaccount.com",
+          "member": "serviceAccount:mypage-metadata-cleanup@test-youtube-study-space.iam.gserviceaccount.com",
+          "project": "test-youtube-study-space",
+          "timeouts": null
+        },
+        "after_unknown": {
+          "id": true,
+          "name": true,
+          "unique_id": true
+        }
+      },
+      "type": "google_service_account"
+    },
+    {
+      "address": "module.platform.google_service_account.metadata_scheduler[0]",
+      "change": {
+        "actions": [
+          "create"
+        ],
+        "after": {
+          "account_id": "mypage-metadata-scheduler",
+          "create_ignore_already_exists": null,
+          "deletion_policy": "PREVENT",
+          "description": "Cloud Scheduler identity limited to running the metadata cleanup and health Jobs.",
+          "disabled": false,
+          "display_name": "MyPage metadata cleanup scheduler",
+          "email": "mypage-metadata-scheduler@test-youtube-study-space.iam.gserviceaccount.com",
+          "member": "serviceAccount:mypage-metadata-scheduler@test-youtube-study-space.iam.gserviceaccount.com",
+          "project": "test-youtube-study-space",
+          "timeouts": null
+        },
+        "after_unknown": {
+          "id": true,
+          "name": true,
+          "unique_id": true
+        }
+      },
+      "type": "google_service_account"
+    },
+    {
+      "address": "module.platform.google_service_account_iam_member.operator_metadata_cleanup_act_as[0]",
+      "change": {
+        "actions": [
+          "create"
+        ],
+        "after": {
+          "condition": [],
+          "member": "serviceAccount:mypage-operator-deploy@test-youtube-study-space.iam.gserviceaccount.com",
+          "role": "roles/iam.serviceAccountUser",
+          "service_account_id": "projects/test-youtube-study-space/serviceAccounts/mypage-metadata-cleanup@test-youtube-study-space.iam.gserviceaccount.com"
+        },
+        "after_unknown": {
+          "condition": [],
+          "etag": true,
+          "id": true
+        }
+      },
+      "type": "google_service_account_iam_member"
+    }
+  ],
+  "terraform_version": "1.16.4"
+}

@@ -1,0 +1,221 @@
+name: CI System
+
+on:
+  workflow_call:
+    inputs:
+      system:
+        required: true
+        type: boolean
+      firestore_integration:
+        required: true
+        type: boolean
+
+permissions:
+  contents: read
+
+jobs:
+  mypage-container:
+    name: MyPage Container Build
+    if: ${{ inputs.system }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Build the Cloud Run API image without credentials
+        run: docker build --platform linux/amd64 --file system/Dockerfile.mypage-api --tag mypage-api:ci system
+      - name: Execute the image offline as nonroot
+        run: bash system/scripts/check-mypage-image.sh mypage-api:ci
+      - name: Prove the absence check rejects a non-executable bundled binary
+        run: bash system/scripts/test-check-image-path-absent.sh mypage-api:ci app/mypage-maintenance-operator
+      - name: Reject High and Critical image vulnerabilities
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          version: v0.76.1
+          image-ref: mypage-api:ci
+          scanners: vuln
+          vuln-type: os,library
+          severity: HIGH,CRITICAL
+          ignore-unfixed: false
+          exit-code: '1'
+
+  mypage-operator-container:
+    name: MyPage Maintenance Operator Container Build
+    if: ${{ inputs.system }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Build the Cloud Run Job image without credentials
+        run: docker build --platform linux/amd64 --file system/Dockerfile.mypage-maintenance-operator --tag mypage-maintenance-operator:ci system
+      - name: Execute the image offline as nonroot
+        run: bash system/scripts/check-mypage-operator-image.sh mypage-maintenance-operator:ci
+      - name: Prove the absence check rejects a non-executable bundled binary
+        run: bash system/scripts/test-check-image-path-absent.sh mypage-maintenance-operator:ci app/mypage-server
+      - name: Reject High and Critical image vulnerabilities
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          version: v0.76.1
+          image-ref: mypage-maintenance-operator:ci
+          scanners: vuln
+          vuln-type: os,library
+          severity: HIGH,CRITICAL
+          ignore-unfixed: false
+          exit-code: '1'
+
+  go-vulnerability-check:
+    name: Go Vulnerability Check
+    if: ${{ inputs.system }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: system
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+      - name: Setup Go
+        uses: actions/setup-go@v7.1.0
+        with:
+          go-version-file: system/go.mod
+          cache: true
+          cache-dependency-path: system/go.sum
+      - name: Install pinned govulncheck
+        run: go install golang.org/x/vuln/cmd/govulncheck@v1.9.0
+      - name: Reject reachable Go vulnerabilities
+        run: govulncheck -test ./...
+
+  check-i18n-generate:
+    name: Generated Files Up-to-Date
+    if: ${{ inputs.system }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: system
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup Go
+        uses: actions/setup-go@v7.1.0
+        with:
+          go-version-file: system/go.mod
+          cache: true
+          cache-dependency-path: |
+            system/go.sum
+            system/go.mod
+
+      - name: Download deps
+        run: go mod download
+
+      - name: Run go generate
+        run: go generate ./...
+        env:
+          I18N_BASELINE: ja
+
+      - name: Verify no diff
+        working-directory: ${{ github.workspace }}
+        run: |
+          git update-index -q --refresh
+          if ! git diff --quiet --exit-code; then
+            echo "::error::Generated files are outdated. Please run 'go generate ./...' and commit the changes."
+            git diff --name-only
+            exit 1
+          fi
+
+  go-lint:
+    name: Go Lint
+    if: ${{ inputs.system }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+      - name: Setup Go
+        uses: actions/setup-go@v7.1.0
+        with:
+          go-version-file: system/go.mod
+          cache: true
+          cache-dependency-path: |
+            system/go.sum
+            system/go.mod
+      - name: golangci-lint
+        uses: golangci/golangci-lint-action@v9
+        with:
+          version: v2.15.0
+          working-directory: system
+          args: --timeout=5m --config=.golangci.yml
+
+  system-go-test:
+    name: System Go Test
+    if: ${{ inputs.system }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: system
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup Go
+        uses: actions/setup-go@v7.1.0
+        with:
+          go-version-file: system/go.mod
+          cache: true
+          cache-dependency-path: |
+            system/go.sum
+            system/go.mod
+
+      - name: Download dependencies
+        run: go mod download
+
+      - name: Run tests
+        run: go test -shuffle=on -v ./...
+
+  system-firestore-emulator-test:
+    name: System Firestore Emulator Test
+    if: ${{ inputs.firestore_integration }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup Go
+        uses: actions/setup-go@v7.1.0
+        with:
+          go-version-file: system/go.mod
+          cache: true
+          cache-dependency-path: |
+            system/go.sum
+            system/go.mod
+
+      - name: Download Go dependencies
+        working-directory: system
+        run: go mod download
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+
+      - name: Setup Java
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Install Firebase CLI
+        run: npm install --global firebase-tools@15.25.1
+
+      - name: Cache Firestore Emulator
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/firebase/emulators
+          key: ${{ runner.os }}-firestore-emulator-firebase-tools-15.25.1
+
+      - name: Run Firestore Emulator integration tests
+        run: bash .github/scripts/run-firestore-integration-tests.sh

@@ -3,14 +3,16 @@
 #
 # NOTE: このファイルは authoritative な設定です。ここに記載されていない
 #       ecosystem / directory の version update は走りません。新しい
-#       package.json や Dockerfile を追加したときは必ずここにも追記。
+#       package.json や Dockerfile を追加したときは必ずここにも追記してください。
 version: 2
 updates:
   # =========================
   # Docker ベースイメージ（#693: 再現可能ビルドのため digest 固定を自動更新）
   # =========================
   - package-ecosystem: docker
-    directory: /system
+    directories:
+      - /system
+      - /.github/ci-validation
     schedule:
       interval: monthly
       time: "09:00"
@@ -25,7 +27,9 @@ updates:
   # major は個別PR
   # =========================
   - package-ecosystem: gomod
-    directory: /system
+    directories:
+      - /system
+      - /tools/room-image-prompt
     schedule:
       interval: monthly
       time: "09:00"
@@ -52,6 +56,7 @@ updates:
       - /youtube-monitor
       - /aws-cdk
       - /docs-site
+      - /firebase
       - /tools/menu-image-generator
       - /tools/video-maker/1000-minutes-simulator
       - /tools/figma-plugin/room-layout-analyzer
@@ -62,9 +67,8 @@ updates:
     commit-message:
       prefix: build(deps)
     open-pull-requests-limit: 10
-    # Keep @types/node on Node 24 LTS for now.
-    # Node 26 is expected to become LTS on 2026-10-28.
-    # CI has an expiry check and will fail after that date to force revisiting this rule.
+    # Keep @types/node aligned with the runtime major in .node-version.
+    # CI requires the first ignored major to be runtime major + 1.
     ignore:
       - dependency-name: "@types/node"
         versions:
@@ -77,6 +81,25 @@ updates:
         update-types:
           - minor
           - patch
+
+  # MyPageフロントエンド（脆弱性対応を早めるため日次更新。既定ブランチへ統合後に有効化）
+  - package-ecosystem: npm
+    directory: /mypage
+    schedule:
+      interval: daily
+      time: "09:00"
+      timezone: Asia/Tokyo
+    commit-message:
+      prefix: build(deps)
+    open-pull-requests-limit: 10
+    ignore:
+      - dependency-name: "@types/node"
+        versions:
+          - ">=25.0.0"
+    groups:
+      mypage-minor-and-patch:
+        patterns: ["*"]
+        update-types: [minor, patch]
 
   # =========================
   # GitHub Actions
@@ -100,3 +123,13 @@ updates:
         update-types:
           - minor
           - patch
+
+  # =========================
+  # Terraform（意図的に Dependabot 対象外・手動管理）
+  # =========================
+  # infra/{gcp,mypage-platform,mypage-oauth-ttl}/environments/{dev,prod}/.terraform.lock.hcl
+  # は、マルチプラットフォーム checksum（linux_amd64 / darwin_arm64）および dev/prod・ルート間の
+  # lockfile 一致を CI（.github/ci-validation/validate.sh / infra/mypage-platform/scripts/check-local.sh）
+  # で強制しており、保護された環境別 Plan/Apply レビューとネイティブテスト更新を伴うため、
+  # Dependabot の自動 PR ではなく手動 PR で一括更新する。
+  # CLI の更新時は .github/scripts/terraform_install.py の SHA-256 も独立した信頼できる情報源で確認する。

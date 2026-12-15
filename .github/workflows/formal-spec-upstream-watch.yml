@@ -1,0 +1,37 @@
+name: Formal Spec Upstream Watch
+
+# 一時的な回避: FSL の上流 ymm-oss/fsl が GitHub によりブロックされている間、CI の FSL ジョブは
+# 検証を省略して成功する。FSL ジョブは path routing で動くときが限られるため、上流の復活を
+# 毎日ここで確認し、復活していれば失敗させて一時回避の削除を促す。
+# 削除条件: 上流 ymm-oss/fsl が復活するか信頼できる取得元に切り替えたら、
+# fsl_upstream_guard.py とともにこの workflow を削除し、Actions ポリシー
+# 「Block unregistered workflows」の除外リストからも外す
+# (https://github.com/kani3camp/youtube-study-space/issues/1737)。
+# この workflow は同ポリシーの除外リストに登録されていないと startup_failure で起動しない。
+on:
+  schedule:
+    - cron: "41 0 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: true
+
+jobs:
+  watch:
+    name: FSL Upstream Status
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Fail when ymm-oss/fsl is no longer blocked
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 .github/scripts/fsl_upstream_guard.py watch

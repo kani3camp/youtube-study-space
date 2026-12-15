@@ -1,18 +1,21 @@
 import type { Timestamp } from 'firebase/firestore'
 
 export type SeatAppearance = {
-	color_code1: string
-	color_code2: string
+	schema_version: number
+	top_bar_color: string
+	rank: number
+	rank_visible: boolean
 	num_stars: number
-	color_gradient_enabled: boolean
 }
+
+/** バックエンド（system/core/repository の SeatState）と同じ値。 */
+export type SeatState = 'work' | 'break'
 
 export type Seat = {
 	seat_id: number
 	user_id: string
 	user_display_name: string
 	work_name: string
-	break_work_name: string
 	entered_at: Timestamp
 	until: Timestamp
 	appearance: SeatAppearance

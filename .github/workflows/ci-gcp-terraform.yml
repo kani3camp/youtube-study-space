@@ -1,0 +1,84 @@
+name: CI GCP Terraform
+
+# Credentialless validation of the GCP Terraform roots. ci.yml validates its own
+# commit; terraform.yml validates the exact commit it will then plan or apply.
+# Target code runs only inside the isolated validation container: runner
+# environment, Actions tokens, command files and the Docker socket are withheld.
+on:
+  workflow_call:
+    inputs:
+      source_sha:
+        description: Exact commit to validate, pinned by the caller
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    name: GCP Terraform Validate
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Checkout trusted validation controller
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Prepare isolated validation tools
+        uses: ./.github/actions/prepare-ci-validation
+      - name: Checkout exact validation source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.source_sha }}
+          path: .ci-source
+          persist-credentials: false
+      - name: Run isolated validation
+        env:
+          VALIDATION_SHA: ${{ inputs.source_sha }}
+        run: |
+          # Do not expose runner tokens, command files or the Docker socket to target code.
+          marker="$(openssl rand -hex 32)"
+          echo "::stop-commands::${marker}"
+          result=0
+          # Each validation runs in its own container with a fresh writable copy of
+          # the read-only source, so target tests can never change what
+          # terraform-static sees. The fixed checks run alone first; the two test
+          # shards then run concurrently within the runner's CPU and memory.
+          run_validation() {
+            docker run --rm --init --read-only \
+              --cap-drop=ALL --security-opt=no-new-privileges \
+              --pids-limit=256 --memory=6g --cpus=2 \
+              --tmpfs /tmp:rw,exec,mode=1777 \
+              --tmpfs /work:rw,exec,uid=10001,gid=10001,mode=0700 \
+              --mount "type=bind,src=${GITHUB_WORKSPACE}/.ci-source,dst=/source,readonly" \
+              --env "CI_SOURCE_SHA=${VALIDATION_SHA}" \
+              yss-ci-validation:local "$@"
+          }
+          report() {
+            if [[ "$2" -eq 0 ]]; then
+              printf '%s: PASS\n' "$1"
+            else
+              printf '%s: FAIL (exit %s)\n' "$1" "$2"
+              result=1
+            fi
+          }
+          if run_validation terraform-static; then status=0; else status=$?; fi
+          report terraform-static "$status"
+          logs="$(mktemp -d)"
+          shards=(contracts native)
+          pids=()
+          for shard in "${shards[@]}"; do
+            run_validation terraform-tests "$shard" > "${logs}/${shard}.log" 2>&1 &
+            pids+=("$!")
+          done
+          # Shard output is buffered so that each shard's log stays contiguous.
+          for i in "${!shards[@]}"; do
+            if wait "${pids[$i]}"; then status=0; else status=$?; fi
+            printf '=== terraform-tests %s output ===\n' "${shards[$i]}"
+            cat "${logs}/${shards[$i]}.log"
+            report "terraform-tests ${shards[$i]}" "$status"
+          done
+          echo "::${marker}::"
+          exit "$result"

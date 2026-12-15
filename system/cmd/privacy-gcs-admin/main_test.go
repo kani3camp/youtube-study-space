@@ -1,144 +1,91 @@
 package main
 
 import (
-	"strings"
 	"testing"
 	"time"
 )
 
-func testGCSTarget(bucketName string) gcsPurgeTarget {
-	return gcsPurgeTarget{
+func testGCSTarget(bucketName string) gcsAuditTarget {
+	return gcsAuditTarget{
 		Environment: developmentEnvironment,
 		ProjectID:   "youtube-study-space-dev",
 		BucketName:  bucketName,
 	}
 }
 
-func readyPrefixInventory() (time.Time, []prefixInventory) {
-	now := time.Date(2026, time.August, 14, 14, 15, 0, 0, time.UTC)
-	oldRaw := time.Date(2026, time.August, 5, 15, 0, 0, 0, time.UTC)
-	prefixes := []prefixInventory{
-		{
-			Prefix:          "raw-2026-08-05/",
-			ObjectCount:     12,
-			Bytes:           120,
-			LatestCreatedAt: oldRaw,
-			ContainsRawChat: true,
-		},
+// rawPrefixWithObjects builds a raw-chat prefix with count objects of 10 bytes
+// each, all created at created.
+func rawPrefixWithObjects(name string, created time.Time, count int) prefixInventory {
+	prefix := prefixInventory{Prefix: name, LatestCreatedAt: created, ContainsRawChat: true}
+	for range count {
+		prefix.Objects = append(prefix.Objects, objectRef{Created: created})
+		prefix.ObjectCount++
+		prefix.Bytes += 10
 	}
-	for day := 1; day <= minimumCleanSnapshotsAfterRaw; day++ {
-		prefixes = append(prefixes, prefixInventory{
-			Prefix:          "clean-" + time.Date(2026, time.August, day+6, 15, 0, 0, 0, time.UTC).Format("2006-01-02") + "/",
-			ObjectCount:     9,
-			Bytes:           90,
-			LatestCreatedAt: time.Date(2026, time.August, day+6, 15, 0, 0, 0, time.UTC),
-		})
-	}
-	return now, prefixes
+	return prefix
 }
 
-func TestBuildPreviewReadyWhenFirestoreDrainedAndCleanSnapshotsFollow(t *testing.T) {
-	t.Parallel()
-
-	now, prefixes := readyPrefixInventory()
-	got := buildPreview(now, testGCSTarget("backup-bucket"), bucketInventory{Prefixes: prefixes}, 0)
-
-	if !got.ReadyToApply {
-		t.Fatalf("ReadyToApply = false, safety checks = %#v", got.SafetyChecks)
-	}
-	if got.RawChatSnapshotPrefixes != 1 || got.CandidateRawChatSnapshotPrefixes != 1 {
-		t.Fatalf("raw/candidate prefix counts = %d/%d, want 1/1", got.RawChatSnapshotPrefixes, got.CandidateRawChatSnapshotPrefixes)
-	}
-	if got.CandidateObjectCount != 12 || got.CandidateBytes != 120 {
-		t.Fatalf("candidate objects/bytes = %d/%d, want 12/120", got.CandidateObjectCount, got.CandidateBytes)
-	}
-	if got.CleanSnapshotsAfterNewestRaw != minimumCleanSnapshotsAfterRaw {
-		t.Fatalf("CleanSnapshotsAfterNewestRaw = %d, want %d", got.CleanSnapshotsAfterNewestRaw, minimumCleanSnapshotsAfterRaw)
-	}
-	if got.RequiredConfirmation == "" {
-		t.Fatal("RequiredConfirmation is empty")
-	}
-	if !strings.Contains(got.RequiredConfirmation, "DEVELOPMENT PROJECT youtube-study-space-dev BUCKET backup-bucket") {
-		t.Fatalf("RequiredConfirmation does not bind target: %q", got.RequiredConfirmation)
+func cleanPrefix(name string, created time.Time) prefixInventory {
+	return prefixInventory{
+		Prefix:          name,
+		Objects:         []objectRef{{Created: created}},
+		ObjectCount:     1,
+		Bytes:           10,
+		LatestCreatedAt: created,
 	}
 }
 
-func TestBuildPreviewRefusesUntilFirestoreRawChatDrains(t *testing.T) {
+func TestBuildPreviewReportsRawChatAbsentForCleanRecentBucket(t *testing.T) {
 	t.Parallel()
 
-	now, prefixes := readyPrefixInventory()
-	got := buildPreview(now, testGCSTarget("backup-bucket"), bucketInventory{Prefixes: prefixes}, 1)
-	if got.ReadyToApply {
-		t.Fatal("ReadyToApply = true while Firestore raw chat rows remain")
-	}
-	if got.RequiredConfirmation != "" {
-		t.Fatalf("RequiredConfirmation = %q, want empty", got.RequiredConfirmation)
-	}
-}
-
-func TestBuildPreviewRefusesWhenNotEnoughCleanSnapshotsFollowRaw(t *testing.T) {
-	t.Parallel()
-
-	now := time.Date(2026, time.August, 14, 14, 15, 0, 0, time.UTC)
+	now := time.Date(2026, time.December, 13, 3, 0, 0, 0, time.UTC)
 	inventory := bucketInventory{Prefixes: []prefixInventory{
-		{
-			Prefix:          "raw/",
-			ObjectCount:     9,
-			LatestCreatedAt: now.Add(-48 * time.Hour),
-			ContainsRawChat: true,
-		},
-		{
-			Prefix:          "clean/",
-			LatestCreatedAt: now.Add(-24 * time.Hour),
-		},
+		cleanPrefix("clean-1/", now.Add(-48*time.Hour)),
+		cleanPrefix("clean-2/", now.Add(-24*time.Hour)),
 	}}
-
 	got := buildPreview(now, testGCSTarget("backup-bucket"), inventory, 0)
-	if got.ReadyToApply {
-		t.Fatalf("ReadyToApply = true, want false")
+	if !got.RawChatAbsent {
+		t.Fatalf("RawChatAbsent = false, checks = %#v", got.SafetyChecks)
 	}
-	if got.CandidateRawChatSnapshotPrefixes != 1 {
-		t.Fatalf("CandidateRawChatSnapshotPrefixes = %d, want 1", got.CandidateRawChatSnapshotPrefixes)
-	}
-	if got.RequiredConfirmation != "" {
-		t.Fatalf("RequiredConfirmation = %q, want empty", got.RequiredConfirmation)
+	if got.RawChatSnapshotPrefixes != 0 || got.CandidateRawChatSnapshotPrefixes != 0 {
+		t.Fatalf("raw/deletable = %d/%d, want 0/0", got.RawChatSnapshotPrefixes, got.CandidateRawChatSnapshotPrefixes)
 	}
 }
 
-func TestBuildPreviewRefusesWhenVersioningEnabled(t *testing.T) {
+func TestBuildPreviewReportsRawChatPresence(t *testing.T) {
 	t.Parallel()
 
-	now, prefixes := readyPrefixInventory()
-	got := buildPreview(now, testGCSTarget("backup-bucket"), bucketInventory{
-		Prefixes:          prefixes,
-		VersioningEnabled: true,
-	}, 0)
-	if got.ReadyToApply {
-		t.Fatal("ReadyToApply = true with versioning enabled")
+	now := time.Date(2026, time.December, 13, 3, 0, 0, 0, time.UTC)
+	recentClean := cleanPrefix("clean/", now.Add(-24*time.Hour))
+	tests := map[string]struct {
+		inventory    bucketInventory
+		firestoreRaw int64
+	}{
+		"raw snapshot reappeared": {
+			inventory: bucketInventory{Prefixes: []prefixInventory{
+				rawPrefixWithObjects("raw/", now.Add(-48*time.Hour), 3),
+				recentClean,
+			}},
+		},
+		"firestore raw rows reappeared": {
+			inventory:    bucketInventory{Prefixes: []prefixInventory{recentClean}},
+			firestoreRaw: 1,
+		},
+		"versioning enabled": {
+			inventory: bucketInventory{Prefixes: []prefixInventory{recentClean}, VersioningEnabled: true},
+		},
+		"export stopped": {
+			inventory: bucketInventory{Prefixes: []prefixInventory{cleanPrefix("old/", now.Add(-96*time.Hour))}},
+		},
 	}
-}
-
-func TestDeletionOrderKeepsRawObjectsUntilLast(t *testing.T) {
-	t.Parallel()
-
-	objects := []objectRef{
-		{Name: "snapshot/all_namespaces/kind_live-chat-history/output-0"},
-		{Name: "snapshot/all_namespaces/kind_users/output-0"},
-		{Name: "snapshot/snapshot.overall_export_metadata"},
-		{Name: "snapshot/all_namespaces/kind_live-chat-history/all_namespaces_kind_live-chat-history.export_metadata"},
-	}
-
-	ordered := deletionOrder(objects)
-	seenRaw := false
-	for _, object := range ordered {
-		isRaw := strings.Contains(object.Name, rawLiveChatPathMarker)
-		if isRaw {
-			seenRaw = true
-			continue
-		}
-		if seenRaw {
-			t.Fatalf("non-raw object %q appears after raw object", object.Name)
-		}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			got := buildPreview(now, testGCSTarget("backup-bucket"), tc.inventory, tc.firestoreRaw)
+			if got.RawChatAbsent {
+				t.Fatalf("RawChatAbsent = true, checks = %#v", got.SafetyChecks)
+			}
+		})
 	}
 }
 

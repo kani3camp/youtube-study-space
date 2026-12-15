@@ -5,17 +5,18 @@
   "description": "Your Figma Plugin",
   "main": "code.js",
   "engines": {
-    "node": ">=24.0.0 <25"
+    "node": ">=24.22.1 <25"
   },
   "scripts": {
     "dev": "tsc -w",
     "build": "tsc -p tsconfig.json",
-    "watch": "tsc -p tsconfig.json --watch"
+    "watch": "tsc -p tsconfig.json --watch",
+    "test": "tsc -p tsconfig.json && node --test tests/*.test.mjs"
   },
   "author": "",
   "license": "SEE LICENSE IN LICENSE",
   "devDependencies": {
-    "@figma/plugin-typings": "^1.131.0",
+    "@figma/plugin-typings": "^1.143.0",
     "typescript": "^6.0.3"
   }
 }

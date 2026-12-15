@@ -1,11 +1,11 @@
-import { useTranslation } from 'next-i18next'
+import { useTranslation } from 'next-i18next/pages'
 import type { FC } from 'react'
 import { MdTipsAndUpdates } from 'react-icons/md'
 import tipsENJson from '../assets/tips.en.json'
 import tipsJPJson from '../assets/tips.jp.json'
 import tipsKOJson from '../assets/tips.ko.json'
-import * as styles from '../styles/Tips.styles'
 import * as common from '../styles/common.styles'
+import * as styles from '../styles/Tips.styles'
 
 type Props = {
 	elapsedSeconds: number

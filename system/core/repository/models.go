@@ -45,8 +45,8 @@ type ConstantsConfigDoc struct {
 	CollectionHistoryRetentionDays int    `firestore:"collection-history-retention-days"` // 何日間live chat historyおよびuser activityを保持するか
 
 	// 同座席入室制限関連
-	RecentRangeMin     int `firestore:"recent-range-min"`     // 過去何分以内に。
-	RecentThresholdMin int `firestore:"recent-threshold-min"` // 何分間以上該当座席に座っていたらアウト
+	RecentRangeMin     int `firestore:"recent-range-min"`     // 過去何分間を対象とするか
+	RecentThresholdMin int `firestore:"recent-threshold-min"` // 該当座席に何分間以上着席していたら入室を制限するか
 
 	// 長時間入室制限関連
 	MinimumCheckLongTimeSittingIntervalMinutes int `firestore:"minimum-check-long-time-sitting-interval-minutes" json:"minimum_check_long_time_sitting_interval_minutes"` // 最低何分おきにチェックを行うか
@@ -93,10 +93,11 @@ const (
 )
 
 type SeatAppearance struct {
-	ColorCode1           string `json:"color_code1" firestore:"color-code1"`
-	ColorCode2           string `json:"color_code2" firestore:"color-code2"`
-	NumStars             int    `json:"num_stars" firestore:"num-stars"`
-	ColorGradientEnabled bool   `json:"color_gradient_enabled" firestore:"color-gradient-enabled"`
+	SchemaVersion int    `json:"schema_version" firestore:"schema-version"`
+	TopBarColor   string `json:"top_bar_color" firestore:"top-bar-color"`
+	Rank          int    `json:"rank" firestore:"rank"`
+	RankVisible   bool   `json:"rank_visible" firestore:"rank-visible"`
+	NumStars      int    `json:"num_stars" firestore:"num-stars"`
 }
 
 type SeatDoc struct {
@@ -104,12 +105,11 @@ type SeatDoc struct {
 	UserID                  string         `json:"user_id" firestore:"user-id"`
 	SessionID               string         `json:"session_id" firestore:"session-id"`
 	UserDisplayName         string         `json:"user_display_name" firestore:"user-display-name"`
-	WorkName                string         `json:"work_name" firestore:"work-name"`             // 作業名
-	BreakWorkName           string         `json:"break_work_name" firestore:"break-work-name"` // 休憩中の作業名
-	EnteredAt               time.Time      `json:"entered_at" firestore:"entered-at"`           // 入室日時
-	Until                   time.Time      `json:"until" firestore:"until"`                     // 自動退室予定時刻
-	Appearance              SeatAppearance `json:"appearance" firestore:"appearance"`           // 席の見え方
-	MenuCode                string         `json:"menu_code" firestore:"menu-code"`             // メニューコード
+	WorkName                string         `json:"work_name" firestore:"work-name"`   // 作業名
+	EnteredAt               time.Time      `json:"entered_at" firestore:"entered-at"` // 入室日時
+	Until                   time.Time      `json:"until" firestore:"until"`           // 自動退室予定時刻
+	Appearance              SeatAppearance `json:"appearance" firestore:"appearance"` // 席の見え方
+	MenuCode                string         `json:"menu_code" firestore:"menu-code"`   // メニューコード
 	State                   SeatState      `json:"state" firestore:"state"`
 	CurrentStateStartedAt   time.Time      `json:"current_state_started_at" firestore:"current-state-started-at"`
 	CurrentStateUntil       time.Time      `json:"current_state_until" firestore:"current-state-until"`
@@ -128,6 +128,10 @@ type SeatLimitDoc struct { // used for both collections seat-limits-black-list a
 }
 
 type UserDoc struct {
+	// サーバー管理の導入マーカー。上限付き月次移行の後だけ設定する。
+	WorkHistoryEpoch         string    `firestore:"work-history-epoch,omitempty" json:"-"`
+	WorkHistoryActivatedAt   time.Time `firestore:"work-history-activated-at,omitempty" json:"-"`
+	WorkHistoryClosedThrough time.Time `firestore:"work-history-closed-through,omitempty" json:"-"`
 	// 当日の累計作業時間
 	DailyTotalStudySec int `json:"daily_total_study_sec" firestore:"daily-total-study-sec"`
 
@@ -161,7 +165,7 @@ type UserDoc struct {
 	// 前回の連続非アクティブ日数によるRPペナルティ処理が行われたときの、該当非アクティブ連続日数
 	LastPenaltyImposedDays int `json:"last_penalty_imposed_days" firestore:"last-penalty-imposed-days"`
 
-	// 昨日までで、連続日数でアクティブか
+	// 昨日時点で連続してアクティブか
 	IsContinuousActive bool `json:"is_continuous_active" firestore:"is-continuous-active"`
 
 	// 昨日までの状態（アクティブor非アクティブ）が始まった日付
@@ -169,18 +173,6 @@ type UserDoc struct {
 
 	// お気に入りの色のカラーコード
 	FavoriteColor string `json:"favorite_color" firestore:"favorite-color"`
-}
-
-type LiveChatHistoryDoc struct {
-	AuthorChannelID       string    `json:"author_channel_id" firestore:"author-channel-id"`
-	AuthorDisplayName     string    `json:"author_display_name" firestore:"author-display-name"`
-	AuthorProfileImageURL string    `json:"author_profile_image_url" firestore:"author-profile-image-url"`
-	AuthorIsChatModerator bool      `json:"author_is_chat_moderator" firestore:"author-is-chat-moderator"`
-	ID                    string    `json:"id" firestore:"id"`                     // メッセージのID。APIで取得するliveChatMessages resourceで定義されているid
-	LiveChatID            string    `json:"live_chat_id" firestore:"live-chat-id"` // ライブ配信ごとのid。ずっと続く配信だと不変。
-	MessageText           string    `json:"message_text" firestore:"message-text"`
-	PublishedAt           time.Time `json:"published_at" firestore:"published-at"`
-	Type                  string    `json:"type" firestore:"type"`
 }
 
 type UserActivityType string

@@ -1,6 +1,6 @@
 import { css } from '@emotion/react'
 import type { GetServerSideProps, NextPage } from 'next'
-import { serverSideTranslations } from 'next-i18next/serverSideTranslations'
+import { serverSideTranslations } from 'next-i18next/pages/serverSideTranslations'
 import { useEffect, useRef, useState } from 'react'
 import BGMPlayer from '../components/BGMPlayer'
 import CurrentColor from '../components/CurrentColor'
@@ -14,6 +14,23 @@ import * as styles from '../styles/index.styles'
 const TimeUpdateIntervalMilliSec = (1 / 30) * 1000
 export const OffsetSec = 7 // 画面のロード時間を考慮して、開始時間をずらす
 
+const useInterval = (callback: () => void) => {
+	const callbackRef = useRef<() => void>(callback)
+	useEffect(() => {
+		callbackRef.current = callback
+	}, [callback])
+
+	useEffect(() => {
+		const tick = () => {
+			callbackRef.current()
+		}
+		const id = setInterval(tick, TimeUpdateIntervalMilliSec)
+		return () => {
+			clearInterval(id)
+		}
+	}, [])
+}
+
 const Home: NextPage = () => {
 	const [startTime, setStartTime] = useState(0)
 	const [elapsedSeconds, setElapsedSeconds] = useState<number>(0)
@@ -24,29 +41,12 @@ const Home: NextPage = () => {
 		setStartTime(Date.now())
 	}, [])
 
-	const useInterval = (callback: () => void) => {
-		const callbackRef = useRef<() => void>(callback)
-		useEffect(() => {
-			callbackRef.current = callback
-		}, [callback])
-
-		useEffect(() => {
-			const tick = () => {
-				callbackRef.current()
-			}
-			const id = setInterval(tick, TimeUpdateIntervalMilliSec)
-			return () => {
-				clearInterval(id)
-			}
-		}, [])
-	}
-
 	useInterval(() => {
 		const nowMilliSecs = Date.now()
 		const seconds = (nowMilliSecs - startTime) / 1000 - OffsetSec
 		setElapsedSeconds(seconds)
 		setElapsedMinutes(Math.floor(seconds / 60))
-		setImagePath(hoursToRank(elapsedMinutes).Image) // 分を時間として扱うのに注意
+		setImagePath(hoursToRank(elapsedMinutes).Image) // 1分を1時間に見立ててシミュレートするため、分を時間として渡すことに注意
 	})
 
 	return (

@@ -1,8 +1,11 @@
-FROM golang:1.26@sha256:3aff6657219a4d9c14e27fb1d8976c49c29fddb70ba835014f477e1c70636647 AS build
+FROM golang:1.27.5@sha256:6db9523eb7ed8157357b9730693b4f860d7b087b22b3beda68c31f222a90f3c4 AS build
+ENV GOTOOLCHAIN=local
 WORKDIR /src
 
 # 依存関係キャッシュを効かせるために先に go.mod/go.sum だけコピー
 COPY go.mod go.sum ./
+# A digest update must keep the compiler identical to the canonical go.mod version.
+RUN test "$(go env GOVERSION)" = "go$(awk '$1 == "go" { print $2; exit }' go.mod)"
 RUN --mount=type=cache,target=/go/pkg/mod go mod download
 
 # アプリコードをコピー

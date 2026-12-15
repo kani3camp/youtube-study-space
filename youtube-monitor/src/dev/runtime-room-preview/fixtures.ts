@@ -15,14 +15,14 @@ function createSeat(seatId: number, overrides: Partial<Seat> = {}): Seat {
 		user_id: `preview-user-${seatId.toString()}`,
 		user_display_name: `プレビュー利用者${seatId.toString()}`,
 		work_name: '実装とレビュー',
-		break_work_name: '',
 		entered_at: Timestamp.fromMillis(now - 45 * 60 * 1000),
 		until: Timestamp.fromMillis(now + 45 * 60 * 1000),
 		appearance: {
-			color_code1: '#5BD27D',
-			color_code2: '#008CFF',
+			schema_version: 2,
+			top_bar_color: '#5BD27D',
+			rank: 1,
+			rank_visible: false,
 			num_stars: seatId === 5 ? 5 : 0,
-			color_gradient_enabled: seatId === 5,
 		},
 		menu_code: '',
 		state: 'work',
@@ -44,8 +44,7 @@ const previewSeatStates: Seat[] = [
 	}),
 	createSeat(4, {
 		user_display_name: '休憩中の利用者',
-		work_name: '実装作業',
-		break_work_name: 'コーヒー休憩',
+		work_name: 'コーヒー休憩',
 		state: 'break',
 	}),
 	createSeat(5, {

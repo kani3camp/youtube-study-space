@@ -1,19 +1,25 @@
 /** @jsxImportSource @emotion/react */
-import { css, keyframes } from '@emotion/react'
+
 import Image from 'next/image'
-import { type FC, type SyntheticEvent, useEffect, useState } from 'react'
-import { fontFamily, validateString } from '../lib/common'
-import { Constants } from '../lib/constants'
+import { useTranslation } from 'next-i18next/pages'
+import { type FC, type SyntheticEvent, useCallback, useMemo } from 'react'
+import { useMeasuredText } from '../hooks/use-measured-text'
+import { validateString } from '../lib/common'
+import {
+	fitSingleLineSize,
+	fitWorkNameSize,
+	type MeasureEm,
+	withBreakOpportunities,
+} from '../lib/seat-text-fit'
 import * as styles from '../styles/SeatBox.styles'
 import {
-	seatDisplayNameFontWeight,
-	seatWorkNameTextFontWeight,
+	seatRegularFontWeight,
+	seatStrongFontWeight,
 } from '../styles/seatBoxFontWeights'
-import {
-	seatBodyHorizontalPaddingEm,
-	seatBorderWidthPx,
-} from '../styles/seatBoxMetrics'
+import { generalSeatMetrics, memberSeatMetrics } from '../styles/seatBoxMetrics'
 import type { Seat } from '../types/api'
+import { LeafIcon } from './MonitorIcons'
+import RankBadge from './RankBadge'
 import { SeatState } from './SeatsPage'
 
 export type SeatProps = {
@@ -24,8 +30,9 @@ export type SeatProps = {
 	minutesRemaining: number
 	hoursElapsed: number
 	minutesElapsed: number
-	seatFontSizePx: number
-	processingSeat: Seat
+	/** 予定の時間のうち、過ぎた割合（0〜1） */
+	elapsedRatio: number
+	processingSeat: Seat | undefined
 	seatPosition: {
 		x: number
 		y: number
@@ -35,433 +42,307 @@ export type SeatProps = {
 		widthPx: number
 		heightPx: number
 	}
-	roomShape: {
-		widthPx: number
-		heightPx: number
-	}
 	menuImageMap: Map<string, string>
 }
 
-const colorGradientKeyframes = keyframes`
-    0% { background-position: 0% 50%; }
-    50% { background-position: 100% 50%; }
-    100% { background-position: 0% 50%; }
-`
+/** 同一画像の読み込み失敗時に再試行する最大回数 */
+export const MAX_IMAGE_RELOAD_ATTEMPTS = 3
 
-let measureTextContext: CanvasRenderingContext2D | null | undefined
-
-/** Test helper: reset the cached canvas context between isolated render checks. */
-export function resetMeasureTextContextForTest(): void {
-	measureTextContext = undefined
-}
-
-function getMeasureTextContext(): CanvasRenderingContext2D | null {
-	if (typeof document === 'undefined') {
-		return null
-	}
-	if (measureTextContext === undefined) {
-		const canvas = document.createElement('canvas')
-		measureTextContext = canvas.getContext('2d')
-	}
-	return measureTextContext
-}
-
-/** 座席の左右 border と seatBody の左右 padding を除いた、コンテンツの横幅 */
-function generalSeatInnerContentWidthPx(
-	seatWidthPx: number,
-	seatFontSizePx: number,
-): number {
-	const horizontalBorderPx = 2 * seatBorderWidthPx
-	const horizontalPaddingPx = 2 * seatBodyHorizontalPaddingEm * seatFontSizePx
-	return Math.max(1, seatWidthPx - horizontalBorderPx - horizontalPaddingPx)
-}
-
-/** 一般席の1行テキストを座席幅に収める（作業名・作業なし時のディスプレイ名で共通） */
-function fitGeneralSeatLineFontSizePx(
-	text: string,
-	seatFontSizePx: number,
-	lineWidthPx: number,
-	fontWeight: number,
-	baseEm = 0.8,
-	minEm = 0.5,
-): number {
-	let fontSizePx = seatFontSizePx * baseEm
-	if (text === '') {
-		return fontSizePx
-	}
-	const context = getMeasureTextContext()
-	if (context) {
-		context.font = `${fontWeight} ${fontSizePx.toString()}px ${fontFamily}`
-		const metrics = context.measureText(text)
-		if (metrics.width > lineWidthPx) {
-			fontSizePx *= lineWidthPx / metrics.width
-			fontSizePx *= 0.95 // ほんの少し縮めないと，入りきらない
-			if (fontSizePx < seatFontSizePx * minEm) {
-				fontSizePx = seatFontSizePx * minEm
-			}
-		}
-	}
-	return fontSizePx
-}
-
-type GeneralSeatFontMeasurementState = {
-	key: string
-	value: number | null
-}
-
-function useFittedGeneralSeatLineFontSizePx({
-	enabled,
-	text,
-	seatFontSizePx,
-	lineWidthPx,
-	fontWeight,
-	baseEm,
-	minEm,
-}: {
-	enabled: boolean
-	text: string
-	seatFontSizePx: number
-	lineWidthPx: number
-	fontWeight: number
-	baseEm: number
-	minEm: number
-}): number {
-	const initialFontSizePx = seatFontSizePx * baseEm
-	const measurementKey = [
-		enabled ? '1' : '0',
-		text,
-		seatFontSizePx.toString(),
-		lineWidthPx.toString(),
-		fontWeight.toString(),
-		baseEm.toString(),
-		minEm.toString(),
-	].join('|')
-	const [measurementState, setMeasurementState] =
-		useState<GeneralSeatFontMeasurementState>({
-			key: measurementKey,
-			value: null,
-		})
-	const measuredFontSizePx =
-		measurementState.key === measurementKey ? measurementState.value : null
-
-	useEffect(() => {
-		if (!enabled) {
-			return
-		}
-
-		const measureFontSizePx = () =>
-			fitGeneralSeatLineFontSizePx(
-				text,
-				seatFontSizePx,
-				lineWidthPx,
-				fontWeight,
-				baseEm,
-				minEm,
-			)
-		const updateMeasuredFontSize = () => {
-			setMeasurementState({
-				key: measurementKey,
-				value: measureFontSizePx(),
-			})
-		}
-
-		updateMeasuredFontSize()
-
-		if (typeof document === 'undefined' || document.fonts === undefined) {
-			return
-		}
-
-		let cancelled = false
-		void document.fonts.ready.then(() => {
-			if (cancelled) {
+/**
+ * 画像の読み込み失敗時に、キャッシュバスター付きで再試行するハンドラを作る。
+ * 画像ごとの再試行回数が上限に達したら、それ以上は再試行しない。
+ * 読み込みに成功した画像の回数は onLoad で戻し、長時間の稼働中に一時的な失敗が
+ * 積み重なっても再試行できるようにする。
+ */
+export function createImageReloader(
+	maxAttempts: number = MAX_IMAGE_RELOAD_ATTEMPTS,
+) {
+	const attempts = new Map<string, number>()
+	return {
+		onError: (
+			event: SyntheticEvent<HTMLImageElement, Event>,
+			imageSrc: string,
+		): void => {
+			const attempted = attempts.get(imageSrc) ?? 0
+			if (attempted >= maxAttempts) {
+				console.error(`giving up loading image: ${imageSrc}`)
 				return
 			}
-			updateMeasuredFontSize()
-		})
-
-		return () => {
-			cancelled = true
-		}
-	}, [
-		enabled,
-		measurementKey,
-		text,
-		seatFontSizePx,
-		lineWidthPx,
-		fontWeight,
-		baseEm,
-		minEm,
-	])
-
-	return enabled ? (measuredFontSizePx ?? initialFontSizePx) : initialFontSizePx
+			attempts.set(imageSrc, attempted + 1)
+			console.error(`retrying to load image... ${imageSrc}`)
+			// next/image が付ける srcset が残っていると、ブラウザは src を候補にしない。
+			event.currentTarget.removeAttribute('srcset')
+			event.currentTarget.src = `${imageSrc}?${Date.now().toString()}`
+		},
+		onLoad: (imageSrc: string): void => {
+			attempts.delete(imageSrc)
+		},
+	}
 }
 
-const SeatBox: FC<SeatProps> = (props) => {
-	const workName = props.isUsed ? props.processingSeat.work_name : ''
-	const breakWorkName = props.isUsed ? props.processingSeat.break_work_name : ''
-	const isBreak = props.isUsed && props.processingSeat.state === SeatState.Break
-	const displayName = props.isUsed ? props.processingSeat.user_display_name : ''
-	const menuCode = props.isUsed ? props.processingSeat.menu_code : ''
-	const numStars = props.isUsed ? props.processingSeat.appearance.num_stars : 0
-	const profileImageUrl = props.isUsed
-		? props.processingSeat.user_profile_image_url
-		: ''
-	const currentWorkName =
-		isBreak && validateString(breakWorkName) ? breakWorkName : workName
-	const hasWorkName = currentWorkName !== ''
-	const hasMemberWorkName = props.memberOnly && validateString(currentWorkName)
-	const menuImageSrc =
-		props.isUsed && !isBreak && validateString(menuCode)
-			? props.menuImageMap.get(menuCode)
-			: undefined
-	const hasProfileImage =
-		props.isUsed && props.memberOnly && validateString(profileImageUrl)
-	const profileImageSize = hasMemberWorkName
-		? Constants.memberSmallIconSize
-		: Constants.memberBigIconSize
+type ProfileImageProps = {
+	src: string
+}
 
-	const reloadImage = (
-		event: SyntheticEvent<HTMLImageElement, Event>,
-		imageSrc: string,
-	) => {
-		console.error(`retrying to load image... ${imageSrc}`)
-		event.currentTarget.src = `${imageSrc}?${Date.now().toString()}`
+/**
+ * プロフィール画像。再試行回数はこのコンポーネントが持つため、
+ * 呼び出し側は利用者と src を key に渡し、利用者の交代や退室で回数を破棄する。
+ */
+const ProfileImage: FC<ProfileImageProps> = ({ src }) => {
+	const reloadImage = useMemo(() => createImageReloader(), [])
+	return (
+		<Image
+			alt="profile image"
+			css={styles.profileImage}
+			src={src}
+			width={memberSeatMetrics.avatarSize}
+			height={memberSeatMetrics.avatarSize}
+			onError={(event) => reloadImage.onError(event, src)}
+			onLoad={() => reloadImage.onLoad(src)}
+			priority={true}
+		/>
+	)
+}
+
+type FittedTextProps = {
+	text: string
+	/** 基準の大きさの座席での、1行の幅（px） */
+	lineWidthPx: number
+	memberOnly: boolean
+}
+
+const WorkName: FC<FittedTextProps> = ({ text, lineWidthPx, memberOnly }) => {
+	const { workNameSizes } = memberOnly ? memberSeatMetrics : generalSeatMetrics
+	const computeSize = useCallback(
+		(measureEm: MeasureEm) =>
+			fitWorkNameSize(text, lineWidthPx, workNameSizes, measureEm),
+		[text, lineWidthPx, workNameSizes],
+	)
+	const sizePx = useMeasuredText(seatStrongFontWeight, computeSize)
+	const breakableText = useMemo(() => withBreakOpportunities(text), [text])
+	return (
+		<div
+			css={styles.workName}
+			data-testid="seat-work-name"
+			style={{ fontSize: styles.seatPx(sizePx) }}
+		>
+			{breakableText}
+		</div>
+	)
+}
+
+type DisplayNameProps = FittedTextProps & {
+	/** 作業名がないときは、空いた場所を使って名前を大きくする。 */
+	isAlone: boolean
+	menuImageSrc: string | undefined
+}
+
+const DisplayName: FC<DisplayNameProps> = ({
+	text,
+	lineWidthPx,
+	memberOnly,
+	isAlone,
+	menuImageSrc,
+}) => {
+	const { nameSize, nameOnlySize } = memberOnly
+		? memberSeatMetrics
+		: generalSeatMetrics
+	const computeSize = useCallback(
+		(measureEm: MeasureEm) =>
+			isAlone
+				? fitSingleLineSize(
+						text,
+						lineWidthPx,
+						nameOnlySize,
+						nameSize,
+						measureEm,
+					)
+				: nameSize,
+		[isAlone, text, lineWidthPx, nameOnlySize, nameSize],
+	)
+	const sizePx = useMeasuredText(seatRegularFontWeight, computeSize)
+
+	const menuImage = menuImageSrc && (
+		<Image
+			alt="menu item"
+			src={menuImageSrc}
+			css={memberOnly ? styles.memberMenuImage : styles.generalMenuImage}
+			width={30}
+			height={30}
+		/>
+	)
+	return (
+		<div css={styles.nameRow} style={{ fontSize: styles.seatPx(sizePx) }}>
+			{!memberOnly && menuImage}
+			<span css={styles.displayName}>{text}</span>
+			{memberOnly && menuImage}
+		</div>
+	)
+}
+
+/** メニュー画像と名前の間隔も含めて、名前の幅から差し引く。 */
+const MENU_IMAGE_SPACE_PX = 30
+
+const formatDuration = (hours: number, minutes: number): string =>
+	hours > 0 ? `${hours}h ${minutes % 60}m` : `${Math.max(minutes, 0)}m`
+
+const SeatBox: FC<SeatProps> = (props) => {
+	const { t } = useTranslation()
+	const { globalSeatId, isUsed, memberOnly, seatPosition, seatShape } = props
+	const seat = isUsed ? props.processingSeat : undefined
+	if (isUsed && seat === undefined) {
+		throw new Error(
+			`Seat ${globalSeatId.toString()} is marked used without processingSeat`,
+		)
 	}
 
-	const remainingLabel =
-		props.hoursRemaining > 0
-			? `あと${props.hoursRemaining}h ${props.minutesRemaining % 60}m`
-			: `あと${Math.max(props.minutesRemaining, 0)}m`
-	const elapsedLabel =
-		props.hoursElapsed > 0
-			? `${props.hoursElapsed}h ${props.minutesElapsed % 60}m`
-			: `${Math.max(props.minutesElapsed, 0)}m`
-	const accentBarStyle = props.isUsed
-		? props.processingSeat.appearance.color_gradient_enabled
-			? css`
-              background-image: linear-gradient(
-                  90deg,
-                  ${props.processingSeat.appearance.color_code1},
-                  ${props.processingSeat.appearance.color_code2}
-              );
-              background-size: 300% 300%;
-              animation: ${colorGradientKeyframes} 4s linear infinite;
-              mask-image: linear-gradient(
-                  rgba(0, 0, 0, 1) 0%,
-                  rgba(0, 0, 0, 0.75) 35%,
-                  rgba(0, 0, 0, 0) 100%
-              );
-          `
-			: css`
-              background-color: ${props.processingSeat.appearance.color_code1};
-              mask-image: linear-gradient(
-                  rgba(0, 0, 0, 1) 0%,
-                  rgba(0, 0, 0, 0.5) 30%,
-                  rgba(0, 0, 0, 0) 100%
-              );
-          `
-		: css`
-				background-color: rgba(0, 0, 0, 0);
-			`
-
-	const seatIdLabel = props.isUsed
-		? `${props.globalSeatId}`
-		: props.memberOnly
-			? `/${props.globalSeatId}`
-			: `!${props.globalSeatId}`
-
-	const generalInnerContentWidthPx = generalSeatInnerContentWidthPx(
-		props.seatShape.widthPx,
-		props.seatFontSizePx,
+	const metrics = memberOnly ? memberSeatMetrics : generalSeatMetrics
+	const seatScale = Math.min(
+		seatShape.widthPx / metrics.width,
+		seatShape.heightPx / metrics.height,
 	)
-	const generalSeatCanAutoFit = props.isUsed && !props.memberOnly
+	const frameStyle = {
+		'--seat-scale': seatScale,
+		left: `${seatPosition.x}%`,
+		top: `${seatPosition.y}%`,
+		transform: `rotate(${seatPosition.rotate}deg)`,
+		width: `${seatShape.widthPx}px`,
+		height: `${seatShape.heightPx}px`,
+	}
 
-	// 文字幅に応じて作業名または休憩中の作業名のフォントサイズを調整。
-	// 下限は同席のユーザー名と同じ 0.63 em に揃える（これ以上は縮めず ellipsis に任せる）。
-	const generalWorkNameFontSizePx = useFittedGeneralSeatLineFontSizePx({
-		enabled: generalSeatCanAutoFit && hasWorkName,
-		text: currentWorkName,
-		seatFontSizePx: props.seatFontSizePx,
-		lineWidthPx: generalInnerContentWidthPx,
-		fontWeight: seatWorkNameTextFontWeight,
-		baseEm: 0.95,
-		minEm: 0.63,
-	})
+	if (seat === undefined) {
+		return (
+			<div css={[styles.seat, styles.vacantSeat]} style={frameStyle}>
+				<span
+					css={
+						memberOnly
+							? styles.memberVacantCommand
+							: styles.generalVacantCommand
+					}
+				>
+					{`${memberOnly ? '/' : '!'}${globalSeatId}`}
+				</span>
+			</div>
+		)
+	}
 
-	// メンバー席・空席では使わない（一般席ブロック内でのみ参照）。0 は未使用プレースホルダ。
-	const generalDisplayNameAutoFontSizePx = useFittedGeneralSeatLineFontSizePx({
-		enabled: generalSeatCanAutoFit && !hasWorkName,
-		text: displayName,
-		seatFontSizePx: props.seatFontSizePx,
-		lineWidthPx: generalInnerContentWidthPx,
-		fontWeight: seatDisplayNameFontWeight,
-		baseEm: 0.8,
-		minEm: 0.5,
-	})
-	const generalDisplayNameFontSizePx = generalSeatCanAutoFit
-		? hasWorkName
-			? props.seatFontSizePx * 0.63
-			: generalDisplayNameAutoFontSizePx
-		: 0
+	const { appearance, work_name: workName } = seat
+	const isBreak = seat.state === SeatState.Break
+	const showRank = appearance.rank_visible
+	const showStars = !showRank && appearance.num_stars > 0
+	const hasWorkName = validateString(workName)
+	const menuImageSrc =
+		!isBreak && validateString(seat.menu_code)
+			? props.menuImageMap.get(seat.menu_code)
+			: undefined
+	const hasProfileImage =
+		memberOnly && validateString(seat.user_profile_image_url)
+
+	// 基準より横長の座席では、その分だけ1行を長くできる。
+	const cardWidthPx = seatShape.widthPx / seatScale
+	const textWidthPx = memberOnly
+		? cardWidthPx -
+			memberSeatMetrics.bodyLeft -
+			memberSeatMetrics.bodyRight -
+			(hasProfileImage
+				? memberSeatMetrics.avatarSize + memberSeatMetrics.avatarGap
+				: 0)
+		: cardWidthPx - 2 * generalSeatMetrics.bodyInlinePadding
+	const accentColor = { backgroundColor: appearance.top_bar_color }
+
+	const texts = (
+		<>
+			{hasWorkName && (
+				<WorkName
+					text={workName}
+					lineWidthPx={textWidthPx}
+					memberOnly={memberOnly}
+				/>
+			)}
+			<DisplayName
+				text={seat.user_display_name}
+				lineWidthPx={textWidthPx - (menuImageSrc ? MENU_IMAGE_SPACE_PX : 0)}
+				memberOnly={memberOnly}
+				isAlone={!hasWorkName}
+				menuImageSrc={menuImageSrc}
+			/>
+		</>
+	)
+
+	// 一般席は幅が足りないため、ランクや★と並ぶときは葉だけにする。
+	const showBreakLabel = memberOnly || !(showRank || showStars)
 
 	return (
 		<div
-			key={props.globalSeatId}
-			css={styles.seat}
-			style={{
-				left: `${props.seatPosition.x}%`,
-				top: `${props.seatPosition.y}%`,
-				transform: `rotate(${props.seatPosition.rotate}deg)`,
-				width: `${props.seatShape.widthPx}px`,
-				height: `${props.seatShape.heightPx}px`,
-				fontSize: `${props.seatFontSizePx}px`,
-				backgroundColor: props.isUsed
-					? Constants.seatBackgroundColor
-					: Constants.vacantSeatBackgroundColor,
-			}}
+			css={[styles.seat, isBreak && styles.breakSeat]}
+			style={frameStyle}
+			data-seat-state={seat.state}
 		>
-			{/* Accent Bar */}
-			{props.isUsed && (
-				<div
-					css={[styles.accentBar, accentBarStyle]}
-					style={{
-						height: `${Math.max(
-							18,
-							Math.round(props.seatShape.heightPx / 5),
-						)}px`,
-					}}
-				/>
-			)}
-
-			{/* ★Mark */}
-			{numStars > 0 && (
-				<div
-					css={styles.starsBadge}
-					style={{
-						fontSize: `${props.seatFontSizePx * 0.45}px`,
-					}}
-				>
-					{`★×${numStars}`}
-				</div>
-			)}
-
-			<div css={styles.seatBody}>
-				{props.isUsed && (
-					<div css={styles.headerRow}>
-						<div css={styles.headerLeft}>
-							<div
-								css={
-									props.memberOnly ? styles.memberSeatId : styles.generalSeatId
-								}
-							>
-								{seatIdLabel}
-							</div>
-
-							{isBreak && (
-								<div
-									css={styles.breakBadge}
-									style={{
-										fontSize: `${props.seatFontSizePx * 0.45}px`,
-										borderRadius: `${props.seatFontSizePx / 2}px`,
-										padding: `${props.seatFontSizePx * 0.08}px ${props.seatFontSizePx * 0.18}px`,
-									}}
-								>
-									休み
-								</div>
-							)}
-
-							{menuImageSrc && !isBreak && (
-								<Image
-									alt="menu item"
-									src={menuImageSrc}
-									css={styles.menuItem}
-									width={Math.ceil(props.seatFontSizePx * 1.0)}
-									height={Math.ceil(props.seatFontSizePx * 1.0)}
-								/>
-							)}
-						</div>
-					</div>
-				)}
-
-				{props.isUsed ? (
-					props.memberOnly ? (
-						<>
-							<div css={styles.memberContent}>
-								<div css={styles.memberMain}>
-									{/* work name */}
-									{hasWorkName && (
-										<div css={styles.memberWorkNameFrame}>
-											<div
-												css={styles.memberWorkName}
-												style={{ fontSize: `${props.seatFontSizePx * 0.93}px` }}
-											>
-												{currentWorkName}
-											</div>
-										</div>
-									)}
-
-									{/* identity */}
-									<div css={styles.memberIdentityRow}>
-										{hasProfileImage && (
-											<Image
-												alt="profile image"
-												css={styles.profileImage}
-												src={profileImageUrl}
-												width={profileImageSize}
-												height={profileImageSize}
-												onError={(event) => reloadImage(event, profileImageUrl)}
-												priority={true}
-											/>
-										)}
-										<div
-											css={styles.memberDisplayName}
-											style={{
-												fontSize: `${props.seatFontSizePx * (hasWorkName ? 0.63 : 0.78)}px`,
-											}}
-										>
-											{displayName}
-										</div>
-									</div>
-								</div>
-							</div>
-
-							{/* time elapsed */}
-							<div css={styles.timeElapsed}>{elapsedLabel}</div>
-
-							{/* time remaining */}
-							<div css={styles.timeRemaining}>{remainingLabel}</div>
-						</>
-					) : (
-						<div css={styles.generalContent}>
-							{hasWorkName && (
-								<div
-									css={styles.generalWorkName}
-									style={{ fontSize: `${generalWorkNameFontSizePx}px` }}
-								>
-									{currentWorkName}
-								</div>
-							)}
-							<div
-								css={styles.generalDisplayName}
-								style={{ fontSize: `${generalDisplayNameFontSizePx}px` }}
-							>
-								{displayName}
-							</div>
-						</div>
-					)
-				) : (
-					<div css={styles.emptyContent}>
-						<div
-							css={styles.emptySeatCommand}
-							style={{
-								fontSize: `${props.seatFontSizePx * (props.memberOnly ? 1.75 : 1.65)}px`,
-							}}
-						>
-							{seatIdLabel}
-						</div>
-					</div>
-				)}
+			<div
+				css={memberOnly ? styles.memberSeatNumber : styles.generalSeatNumber}
+				style={accentColor}
+			>
+				<span css={styles.seatNumberText}>{globalSeatId}</span>
 			</div>
+			<div
+				data-testid="seat-accent-bar"
+				data-schema-version={appearance.schema_version}
+				css={memberOnly ? styles.memberAccentBar : styles.generalAccentBar}
+				style={accentColor}
+			/>
+
+			<div css={memberOnly ? styles.memberBadges : styles.generalBadges}>
+				{isBreak && (
+					<div css={styles.breakBadge} role="img" aria-label={t('seat.break')}>
+						<LeafIcon />
+						{showBreakLabel && t('seat.break')}
+					</div>
+				)}
+				{showStars && (
+					<div css={styles.starsBadge}>{`★×${appearance.num_stars}`}</div>
+				)}
+				{showRank && <RankBadge rank={appearance.rank} />}
+			</div>
+
+			{memberOnly ? (
+				<>
+					<div css={styles.memberBody}>
+						{hasProfileImage && (
+							<ProfileImage
+								key={`${seat.user_id}|${seat.user_profile_image_url}`}
+								src={seat.user_profile_image_url}
+							/>
+						)}
+						<div css={styles.memberText}>{texts}</div>
+					</div>
+					<div css={styles.memberTime}>
+						<div css={styles.memberTimeTrack}>
+							<div
+								css={styles.memberTimeProgress}
+								data-testid="seat-time-progress"
+								style={{
+									width: `${100 * props.elapsedRatio}%`,
+								}}
+							/>
+						</div>
+						<div css={styles.memberTimeLabels}>
+							<div>
+								{formatDuration(props.hoursElapsed, props.minutesElapsed)}
+							</div>
+							<div>
+								{t('seat.remaining', {
+									time: formatDuration(
+										props.hoursRemaining,
+										props.minutesRemaining,
+									),
+								})}
+							</div>
+						</div>
+					</div>
+				</>
+			) : (
+				<div css={styles.generalBody}>{texts}</div>
+			)}
 		</div>
 	)
 }
