@@ -302,12 +302,21 @@ func TestInSwitchesRoomWithoutSeatID(t *testing.T) {
 		CurrentStateUntil:       now.Add(45 * time.Minute),
 		CurrentSegmentStartedAt: enteredAt,
 	}
-	require.NoError(t, repo.FirestoreClient().RunTransaction(ctx, func(_ context.Context, tx *firestore.Transaction) error {
-		if err := repo.CreateSeat(tx, memberGeneralSeat, false); err != nil {
-			return fmt.Errorf("create member general seat: %w", err)
-		}
-		if err := repo.CreateSeat(tx, nonMemberGeneralSeat, false); err != nil {
-			return fmt.Errorf("create non-member general seat: %w", err)
+	require.NoError(t, repo.FirestoreClient().RunTransaction(ctx, func(ctx context.Context, tx *firestore.Transaction) error {
+		for _, seat := range []repository.SeatDoc{memberGeneralSeat, nonMemberGeneralSeat} {
+			if err := repo.CreateSeat(tx, seat, false); err != nil {
+				return fmt.Errorf("create fixture seat %d: %w", seat.SeatID, err)
+			}
+			// 実運用の enterRoom と同様に EnterRoomActivity も同時に作成し、
+			// 退室後の着席時間計算が RecentRangeMin 全体に丸められないようにする。
+			if err := repo.CreateUserActivityDoc(ctx, tx, repository.UserActivityDoc{
+				UserID:       seat.UserID,
+				ActivityType: repository.EnterRoomActivity,
+				SeatID:       seat.SeatID,
+				TakenAt:      seat.EnteredAt,
+			}); err != nil {
+				return fmt.Errorf("create fixture enter activity for seat %d: %w", seat.SeatID, err)
+			}
 		}
 		return nil
 	}))
