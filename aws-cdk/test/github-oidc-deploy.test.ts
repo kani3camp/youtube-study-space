@@ -406,7 +406,7 @@ describe('GitHubOidcDeployStack (production)', () => {
 		expect(listStmt.Condition).toEqual({ StringLike: { 's3:prefix': ['cdk-diff/*.json'] } })
 	})
 
-	test('diff stack role scopes DescribeChangeSet/CreateChangeSet/TemplateUrl, denies IMPORT, and never executes change sets', () => {
+	test('diff stack role allows stack-scoped DescribeChangeSet and scopes CreateChangeSet/TemplateUrl, denies IMPORT, and never executes change sets', () => {
 		const [trust] = diffStackRole.AssumeRolePolicyDocument.Statement
 		expect(trust).toEqual({
 			Effect: 'Allow',
@@ -421,14 +421,14 @@ describe('GitHubOidcDeployStack (production)', () => {
 		expect(serialized).not.toContain('CreateStack')
 		expect(serialized).not.toContain('DeleteStack')
 
-		// DescribeChangeSet は cdk-diff-change-set-* に限定する（無条件読み取りステートメントには含めない）。
+		// 本番 CDK diff で名前条件付き DescribeChangeSet が AccessDenied となったため、AwsCdkStack ARN だけに限定する。
 		const generalRead = statements.find((s) => Array.isArray(s.Action) && s.Action.includes('cloudformation:DescribeStacks'))
-		expect(generalRead.Action).not.toContain('cloudformation:DescribeChangeSet')
-		const describeCs = statements.find((s) => s.Action === 'cloudformation:DescribeChangeSet')
-		expect(describeCs.Condition.StringLike['cloudformation:ChangeSetName']).toEqual([
-			'cdk-diff-change-set-*',
-			`arn:aws:cloudformation:${REGION}:${PROD_ACCOUNT}:changeSet/cdk-diff-change-set-*/*`,
-		])
+		expect(generalRead.Action).toContain('cloudformation:DescribeChangeSet')
+		expect(generalRead.Resource).toBe(
+			`arn:aws:cloudformation:${REGION}:${PROD_ACCOUNT}:stack/AwsCdkStack/*`,
+		)
+		expect(generalRead.Condition).toBeUndefined()
+		expect(statements.filter((s) => s.Action === 'cloudformation:DescribeChangeSet')).toEqual([])
 
 		const create = statements.find((s) => s.Effect === 'Allow' && s.Action === 'cloudformation:CreateChangeSet')
 		expect(create.Condition.ArnEquals).toEqual({ 'cloudformation:RoleArn': roles.execution })
