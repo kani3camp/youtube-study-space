@@ -45,6 +45,10 @@ export const PRODUCTION_LAMBDA_TARGETS = [
 	},
 ] as const
 
+export const PRODUCTION_BATCH_CLUSTER = {
+	logicalId: 'BatchClusterA79F2586',
+} as const
+
 export const PRODUCTION_BATCH_TASK_DEFINITION = {
 	logicalId: 'DailyBatchTaskDefinitionAEB1F48E',
 	family: 'AwsCdkStackDailyBatchTaskDefinition4E62A151',
@@ -94,6 +98,7 @@ export type StackResourceSummary = {
 
 const HEALTHY_RESOURCE_STATUSES = new Set(['CREATE_COMPLETE', 'UPDATE_COMPLETE'])
 const GENERATED_IAM_ROLE_NAME = /^AwsCdkStack-[A-Za-z0-9_+=,.@-]{1,52}$/
+const GENERATED_ECS_CLUSTER_NAME = /^AwsCdkStack-[A-Za-z0-9_-]{1,243}$/
 
 // 管理者が専用スタックを明示したときだけ、確認済み StackId で全ページを取得する。
 export function readInventory(
@@ -188,6 +193,13 @@ export function executionStack(
 		)
 		return `arn:aws:iam::${account}:role/${physicalName}`
 	})
+
+	const batchClusterName = findResource(
+		PRODUCTION_BATCH_CLUSTER.logicalId,
+		'AWS::ECS::Cluster',
+		(physicalId) => GENERATED_ECS_CLUSTER_NAME.test(physicalId),
+	)
+	const batchClusterArn = `arn:aws:ecs:${region}:${account}:cluster/${batchClusterName}`
 
 	const taskDefPrefix = `arn:aws:ecs:${region}:${account}:task-definition/${PRODUCTION_BATCH_TASK_DEFINITION.family}:`
 	findResource(
@@ -339,6 +351,19 @@ export function executionStack(
 							Resource: `arn:aws:ssm:${region}:${account}:parameter/cdk-bootstrap/${bootstrapQualifier}/version`,
 						},
 						{
+							// Output BatchSecurityGroupId の Fn::GetAtt(GroupId) 評価に必要な読み取り。
+							Effect: 'Allow',
+							Action: 'ec2:DescribeSecurityGroups',
+							Resource: '*',
+							Condition: { StringEquals: { 'aws:RequestedRegion': region } },
+						},
+						{
+							// Output BatchClusterArn の Fn::GetAtt(Arn) 評価は対象クラスタだけに限定する。
+							Effect: 'Allow',
+							Action: 'ecs:DescribeClusters',
+							Resource: [batchClusterArn],
+						},
+						{
 							// RegisterTaskDefinition と ListTagsForResource は対象バッチのファミリー ARN に限定する。
 							Effect: 'Allow',
 							Action: ['ecs:RegisterTaskDefinition', 'ecs:ListTagsForResource'],
@@ -367,8 +392,9 @@ export function executionStack(
 							Condition: { StringEquals: { 'iam:PassedToService': 'ecs-tasks.amazonaws.com' } },
 						},
 						{
+							// Lambda・TaskDefinition・SFN Policy の Role: Fn::GetAtt(Arn) 評価に必要な読み取り。
 							Effect: 'Allow',
-							Resource: [ecsExecutionRoleArn, ecsTaskRoleArn],
+							Resource: [ecsExecutionRoleArn, ecsTaskRoleArn, ...lambdaRoleArns],
 							Action: 'iam:GetRole',
 						},
 						{

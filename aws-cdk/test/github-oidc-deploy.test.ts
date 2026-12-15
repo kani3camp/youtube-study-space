@@ -18,6 +18,7 @@ import {
 } from '../lib/github-oidc-deploy-stack'
 import {
 	executionStack,
+	PRODUCTION_BATCH_CLUSTER,
 	PRODUCTION_BATCH_TASK_DEFINITION,
 	PRODUCTION_EXECUTION_STACK_NAME,
 	PRODUCTION_LAMBDA_TARGETS,
@@ -73,6 +74,12 @@ const sampleInventory = (): StackResourceSummary[] => [
 			ResourceStatus: 'CREATE_COMPLETE',
 		},
 	]),
+	{
+		LogicalResourceId: PRODUCTION_BATCH_CLUSTER.logicalId,
+		ResourceType: 'AWS::ECS::Cluster',
+		PhysicalResourceId: 'AwsCdkStack-BatchCluster-ABC123',
+		ResourceStatus: 'UPDATE_COMPLETE',
+	},
 	{
 		LogicalResourceId: PRODUCTION_BATCH_TASK_DEFINITION.logicalId,
 		ResourceType: 'AWS::ECS::TaskDefinition',
@@ -725,6 +732,36 @@ describe('AwsCdkGitHubExecutionProd (least-privilege execution role and SFN perm
 			Condition: { StringEquals: { 'aws:RequestedRegion': REGION } },
 		})
 
+		const describeSecurityGroups = statements.filter((s) => JSON.stringify(s.Action).includes('ec2:'))
+		expect(describeSecurityGroups).toEqual([
+			{
+				Effect: 'Allow',
+				Action: 'ec2:DescribeSecurityGroups',
+				Resource: '*',
+				Condition: { StringEquals: { 'aws:RequestedRegion': REGION } },
+			},
+		])
+		const describeClusters = statements.filter((s) => s.Action === 'ecs:DescribeClusters')
+		expect(describeClusters).toEqual([
+			{
+				Effect: 'Allow',
+				Action: 'ecs:DescribeClusters',
+				Resource: [`arn:aws:ecs:${REGION}:${PROD_ACCOUNT}:cluster/AwsCdkStack-BatchCluster-ABC123`],
+			},
+		])
+		expect(JSON.stringify(describeClusters)).not.toContain('*')
+		const getRole = statements.filter((s) => s.Action === 'iam:GetRole')
+		expect(getRole).toHaveLength(1)
+		expect(getRole[0].Resource).toEqual([
+			`arn:aws:iam::${PROD_ACCOUNT}:role/AwsCdkStack-DailyBatchExecRole-EX123`,
+			`arn:aws:iam::${PROD_ACCOUNT}:role/AwsCdkStack-DailyBatchTaskRole-TK123`,
+			...PRODUCTION_LAMBDA_TARGETS.map(
+				(_, idx) => `arn:aws:iam::${PROD_ACCOUNT}:role/AwsCdkStack-lambdaRole${idx}-ABC123`,
+			),
+		])
+		expect(getRole[0].Resource).toHaveLength(9)
+		expect(JSON.stringify(getRole)).not.toContain('*')
+
 		// UpdateFunctionConfiguration の多層防御: Layer / VPC / Subnet / SecurityGroup はキーごとに別 Deny で拒否する。
 		for (const key of ['lambda:Layer', 'lambda:VpcIds', 'lambda:SubnetIds', 'lambda:SecurityGroupIds']) {
 			const denyStmt = statements.find(
@@ -783,7 +820,6 @@ describe('AwsCdkGitHubExecutionProd (least-privilege execution role and SFN perm
 			'lambda:DeleteFunction',
 			'lambda:AddPermission',
 			'secretsmanager:',
-			'ec2:',
 			'apigateway:',
 			'scheduler:',
 			'states:',
@@ -854,6 +890,193 @@ describe('AwsCdkGitHubExecutionProd (least-privilege execution role and SFN perm
 		}
 	})
 
+	test('AwsCdkStack SSM parameter and dynamic-reference contract matches the execution role', () => {
+		const app = new cdk.App()
+		const appTemplate = Template.fromStack(new AwsCdkStack(app, config.stackName)).toJSON() as {
+			Parameters: Record<string, { Type: string; Default?: unknown }>
+		}
+		const ssmParameters = Object.entries(appTemplate.Parameters)
+			.filter(([, parameter]) => parameter.Type.startsWith('AWS::SSM::Parameter::Value'))
+			.map(([name, parameter]) => ({ name, type: parameter.Type, default: parameter.Default }))
+		expect(ssmParameters).toEqual([
+			{
+				name: 'BootstrapVersion',
+				type: 'AWS::SSM::Parameter::Value<String>',
+				default: '/cdk-bootstrap/hnb659fds/version',
+			},
+		])
+
+		const dynamicReferences: string[] = []
+		const findDynamicReferences = (value: unknown, location: string): void => {
+			if (typeof value === 'string') {
+				if (value.includes('{{resolve:')) dynamicReferences.push(location)
+				return
+			}
+			if (Array.isArray(value)) {
+				value.forEach((entry, index) => findDynamicReferences(entry, `${location}[${index}]`))
+				return
+			}
+			if (value && typeof value === 'object') {
+				for (const [key, entry] of Object.entries(value)) {
+					findDynamicReferences(entry, `${location}.${key}`)
+				}
+			}
+		}
+		findDynamicReferences(appTemplate, '$')
+		expect(dynamicReferences).toEqual([])
+
+		const statements = synthExecution().Resources.ExecutionRole.Properties.Policies[0].PolicyDocument
+			.Statement as any[]
+		const ssmStatements = statements.filter((s) => JSON.stringify(s.Action).includes('ssm:'))
+		expect(ssmStatements).toEqual([
+			{
+				Effect: 'Allow',
+				Action: 'ssm:GetParameters',
+				Resource: `arn:aws:ssm:${REGION}:${PROD_ACCOUNT}:parameter/cdk-bootstrap/hnb659fds/version`,
+			},
+		])
+	})
+
+	test('every Fn::GetAtt in all Outputs and the 12 deploy targets has a reviewed read contract', () => {
+		const app = new cdk.App()
+		const appTemplate = Template.fromStack(new AwsCdkStack(app, config.stackName)).toJSON() as {
+			Resources: Record<string, { Type: string }>
+			Outputs: Record<string, unknown>
+		}
+		expect(Object.keys(appTemplate.Outputs)).toHaveLength(11)
+		const targetIds = [
+			...PRODUCTION_LAMBDA_TARGETS.map((target) => target.logicalId),
+			PRODUCTION_BATCH_TASK_DEFINITION.logicalId,
+			...PRODUCTION_SFN_POLICIES.map((policy) => policy.policyLogicalId),
+		]
+		expect(targetIds).toHaveLength(12)
+
+		type GetAttContract = {
+			owner: string
+			targetLogicalId: string
+			targetType: string
+			attribute: string
+		}
+		const actual: GetAttContract[] = []
+		const collect = (value: unknown, owner: string): void => {
+			if (Array.isArray(value)) {
+				for (const entry of value) collect(entry, owner)
+				return
+			}
+			if (!value || typeof value !== 'object') return
+			for (const [key, entry] of Object.entries(value)) {
+				if (key === 'Fn::GetAtt') {
+					const [targetLogicalId, attribute] = entry as [string, string]
+					actual.push({
+						owner,
+						targetLogicalId,
+						targetType: appTemplate.Resources[targetLogicalId].Type,
+						attribute,
+					})
+				}
+				collect(entry, owner)
+			}
+		}
+		for (const [outputName, output] of Object.entries(appTemplate.Outputs)) {
+			collect(output, `Output:${outputName}`)
+		}
+		for (const targetId of targetIds) collect(appTemplate.Resources[targetId], `Resource:${targetId}`)
+
+		const roleGetAtt = (owner: string, targetLogicalId: string): GetAttContract => ({
+			owner,
+			targetLogicalId,
+			targetType: 'AWS::IAM::Role',
+			attribute: 'Arn',
+		})
+		const expected: GetAttContract[] = [
+			{
+				owner: 'Output:BatchClusterArn',
+				targetLogicalId: PRODUCTION_BATCH_CLUSTER.logicalId,
+				targetType: 'AWS::ECS::Cluster',
+				attribute: 'Arn',
+			},
+			{
+				owner: 'Output:BatchSecurityGroupId',
+				targetLogicalId: 'BatchSecurityGroup77EC865F',
+				targetType: 'AWS::EC2::SecurityGroup',
+				attribute: 'GroupId',
+			},
+			...PRODUCTION_LAMBDA_TARGETS.map((target) =>
+				roleGetAtt(`Resource:${target.logicalId}`, target.serviceRoleLogicalId),
+			),
+			roleGetAtt(
+				`Resource:${PRODUCTION_BATCH_TASK_DEFINITION.logicalId}`,
+				PRODUCTION_BATCH_TASK_DEFINITION.executionRoleLogicalId,
+			),
+			roleGetAtt(
+				`Resource:${PRODUCTION_BATCH_TASK_DEFINITION.logicalId}`,
+				PRODUCTION_BATCH_TASK_DEFINITION.taskRoleLogicalId,
+			),
+			...PRODUCTION_SFN_POLICIES.flatMap(({ policyLogicalId }) => [
+				roleGetAtt(
+					`Resource:${policyLogicalId}`,
+					PRODUCTION_BATCH_TASK_DEFINITION.executionRoleLogicalId,
+				),
+				roleGetAtt(
+					`Resource:${policyLogicalId}`,
+					PRODUCTION_BATCH_TASK_DEFINITION.taskRoleLogicalId,
+				),
+			]),
+		]
+		const byContract = (a: GetAttContract, b: GetAttContract): number =>
+			`${a.owner}:${a.targetLogicalId}:${a.attribute}`.localeCompare(
+				`${b.owner}:${b.targetLogicalId}:${b.attribute}`,
+			)
+		expect(actual.sort(byContract)).toEqual(expected.sort(byContract))
+	})
+
+	test('role-switch Metadata target is an unreferenced leaf and README uses the same target', () => {
+		const leafLogicalId = 'DailyBatchFailedAlarmF893E37D'
+		const app = new cdk.App()
+		const appTemplate = Template.fromStack(new AwsCdkStack(app, config.stackName)).toJSON() as {
+			Resources: Record<string, { Type: string }>
+			Outputs: Record<string, unknown>
+		}
+		expect(appTemplate.Resources[leafLogicalId]?.Type).toBe('AWS::CloudWatch::Alarm')
+
+		const references: string[] = []
+		const findReferences = (value: unknown, location: string): void => {
+			if (Array.isArray(value)) {
+				value.forEach((entry, index) => findReferences(entry, `${location}[${index}]`))
+				return
+			}
+			if (!value || typeof value !== 'object') return
+			for (const [key, entry] of Object.entries(value)) {
+				const nextLocation = `${location}.${key}`
+				if (key === 'Ref' && entry === leafLogicalId) references.push(nextLocation)
+				if (key === 'Fn::GetAtt') {
+					const referencedId = Array.isArray(entry) ? entry[0] : String(entry).split('.')[0]
+					if (referencedId === leafLogicalId) references.push(nextLocation)
+				}
+				if (key === 'Fn::Sub') {
+					const subString = Array.isArray(entry) ? entry[0] : entry
+					if (
+						typeof subString === 'string' &&
+						new RegExp(`\\$\\{${leafLogicalId}(?:[.}])`).test(subString)
+					) {
+						references.push(nextLocation)
+					}
+				}
+				findReferences(entry, nextLocation)
+			}
+		}
+		for (const [logicalId, resource] of Object.entries(appTemplate.Resources)) {
+			if (logicalId !== leafLogicalId) findReferences(resource, `$.Resources.${logicalId}`)
+		}
+		findReferences(appTemplate.Outputs, '$.Outputs')
+		expect(references).toEqual([])
+
+		const readme = fs.readFileSync(path.resolve(__dirname, '../README.md'), 'utf8')
+		expect(readme).toContain(`(b) 単一リソース（\`${leafLogicalId}\`）`)
+		expect(readme).toContain('.ResourceChange.ResourceType == "AWS::CloudWatch::Alarm"')
+		expect(readme).not.toContain('BatchLogGroupFA0EEAC1')
+	})
+
 	test('rejects unexpected, unhealthy or malformed production inventory entries', () => {
 		const mutate = (fn: (inv: StackResourceSummary[]) => void) => {
 			const inv = sampleInventory()
@@ -868,6 +1091,29 @@ describe('AwsCdkGitHubExecutionProd (least-privilege execution role and SFN perm
 			td.PhysicalResourceId = `arn:aws:ecs:${REGION}:${PROD_ACCOUNT}:task-definition/OtherFamily:1`
 		})).toThrow(/Unexpected inventory/)
 		expect(mutate((inv) => { inv.pop(); inv.splice(0, 1) })).toThrow(/Unexpected inventory/)
+	})
+
+	test('rejects a missing or malformed BatchCluster inventory entry', () => {
+		const withoutCluster = sampleInventory().filter(
+			(r) => r.LogicalResourceId !== PRODUCTION_BATCH_CLUSTER.logicalId,
+		)
+		expect(() => executionStack(new cdk.App(), config, withoutCluster)).toThrow(
+			`Unexpected inventory for ${PRODUCTION_BATCH_CLUSTER.logicalId}`,
+		)
+
+		for (const physicalId of [
+			'',
+			'OtherStack-BatchCluster-ABC123',
+			'AwsCdkStack-BatchCluster/ABC123',
+			`arn:aws:ecs:${REGION}:${PROD_ACCOUNT}:cluster/AwsCdkStack-BatchCluster-ABC123`,
+		]) {
+			const inventory = sampleInventory()
+			inventory.find((r) => r.LogicalResourceId === PRODUCTION_BATCH_CLUSTER.logicalId)!.PhysicalResourceId =
+				physicalId
+			expect(() => executionStack(new cdk.App(), config, inventory)).toThrow(
+				`Unexpected inventory for ${PRODUCTION_BATCH_CLUSTER.logicalId}`,
+			)
+		}
 	})
 
 	test('deploy target contract stays pinned for both development and production', () => {
