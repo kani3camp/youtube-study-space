@@ -186,8 +186,8 @@ def main() -> None:
     args = ap.parse_args()
 
     work_dir = Path(args.work)
-    out = work_dir / "gallery.html"
-    out_dir_resolved = out.parent.resolve(strict=True)
+    out_dir_resolved = work_dir.resolve(strict=True)
+    out = out_dir_resolved / "gallery.html"
     svg_dir = work_dir / "svg"
     svg_dir_resolved = svg_dir.resolve(strict=True) if svg_dir.is_dir() else None
 
@@ -227,7 +227,7 @@ def main() -> None:
     page = render_page(rows, old, args.title)
     with out.open("w", encoding="utf-8") as f:
         f.write(page)
-    print(f"{out}: {len(rows)} 品")
+    print(f"{out.resolve(strict=True)}: {len(rows)} 品")
 
 
 if __name__ == "__main__":

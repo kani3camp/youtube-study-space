@@ -353,10 +353,15 @@ class BuildGalleryTests(unittest.TestCase):
             )
             old_arg = old_root / "deep_link" / ".."
             argv = ["build_gallery.py", str(work_link), "--old", str(old_arg)]
-            with patch.object(sys, "argv", argv), redirect_stdout(io.StringIO()):
+            stdout = io.StringIO()
+            with patch.object(sys, "argv", argv), redirect_stdout(stdout):
                 build_gallery.main()
 
-            gallery = (work_link / "gallery.html").resolve(strict=True)
+            printed_path_str, summary = stdout.getvalue().strip().rsplit(": ", 1)
+            self.assertEqual(summary, "1 品")
+            # CLI が標準出力に表示したパスをそのまま基準 URL として使う（テスト側で resolve し直さない）
+            gallery = Path(printed_path_str)
+            self.assertTrue(gallery.is_absolute())
             data = self._data(gallery.read_text(encoding="utf-8"))
             self.assertEqual(len(data["rows"]), 1)
             candidate_src = data["rows"][0]["file"]
@@ -379,8 +384,73 @@ class BuildGalleryTests(unittest.TestCase):
                         if parsed.netloc
                         else parsed.path
                     )
+                    resolved_from_printed = Path(url2pathname(raw_path))
+                    self.assertTrue(resolved_from_printed.is_file())
                     self.assertEqual(
-                        Path(url2pathname(raw_path)).resolve(strict=True),
+                        resolved_from_printed,
+                        expected.resolve(strict=True),
+                    )
+
+    def test_cli_printed_gallery_path_resolves_relative_old_src_when_work_is_symlink(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            real_work = tmp_path / "real" / "work"
+            real_svg = real_work / "svg"
+            real_old = tmp_path / "real" / "old"
+            alias_dir = tmp_path / "alias"
+            alias_decoy_old = alias_dir / "old"
+            for d in (real_svg, real_old, alias_decoy_old):
+                d.mkdir(parents=True)
+
+            expected_candidate = real_svg / "item.svg"
+            expected_candidate.write_text("<svg id='candidate'/>", encoding="utf-8")
+            expected_old = real_old / "existing.svg"
+            expected_old.write_text("<svg id='real-old'/>", encoding="utf-8")
+            (alias_decoy_old / "existing.svg").write_text(
+                "<svg id='alias-decoy-old'/>", encoding="utf-8"
+            )
+            (real_work / "items.tsv").write_text(
+                "item\t候補\tcat\tdesc\t0.7\n", encoding="utf-8"
+            )
+
+            work_link = alias_dir / "work_link"
+            try:
+                os.symlink(real_work, work_link, target_is_directory=True)
+            except (OSError, NotImplementedError):
+                self.skipTest("シンボリックリンクを作成できない環境")
+
+            argv = ["build_gallery.py", str(work_link), "--old", str(real_old)]
+            stdout = io.StringIO()
+            with patch.object(sys, "argv", argv), redirect_stdout(stdout):
+                build_gallery.main()
+
+            printed_path_str, summary = stdout.getvalue().strip().rsplit(": ", 1)
+            self.assertEqual(summary, "1 品")
+            gallery = Path(printed_path_str)
+            self.assertEqual(gallery, (real_work / "gallery.html").resolve(strict=True))
+
+            data = self._data(gallery.read_text(encoding="utf-8"))
+            candidate_src = data["rows"][0]["file"]
+            old_src = [item for item in data["monitor"]["mixed"] if item["old"]][0]["file"]
+
+            for src, expected in (
+                (candidate_src, expected_candidate),
+                (old_src, expected_old),
+            ):
+                with self.subTest(src=src):
+                    resolved_url = urljoin(gallery.as_uri(), src)
+                    parsed = urlparse(resolved_url)
+                    self.assertEqual(parsed.scheme, "file")
+                    self.assertEqual(parsed.query, "")
+                    self.assertEqual(parsed.fragment, "")
+                    raw_path = (
+                        f"//{parsed.netloc}{parsed.path}"
+                        if parsed.netloc
+                        else parsed.path
+                    )
+                    resolved_from_printed = Path(url2pathname(raw_path))
+                    self.assertEqual(
+                        resolved_from_printed,
                         expected.resolve(strict=True),
                     )
 
