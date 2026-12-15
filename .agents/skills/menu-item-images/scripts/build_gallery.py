@@ -16,6 +16,7 @@ import json
 import os
 from pathlib import Path
 import re
+import tempfile
 from urllib.parse import quote
 
 TEMPLATE = """<!DOCTYPE html>
@@ -178,6 +179,32 @@ def resolve_svg_within(path: Path, base_dir_resolved: Path) -> Path | None:
     return resolved
 
 
+def write_gallery_file(out: Path, content: str) -> Path:
+    """gallery.html を一時ファイル経由で通常ファイルとして安全に置き換える。
+
+    既存の gallery.html がシンボリックリンクであってもリンク先を上書きせず、
+    out 自体を通常ファイルへ差し替える。
+    """
+    tmp_path: Path | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            encoding="utf-8",
+            dir=out.parent,
+            prefix=f".{out.name}.",
+            suffix=".tmp",
+            delete=False,
+        ) as f:
+            tmp_path = Path(f.name)
+            f.write(content)
+        os.replace(tmp_path, out)
+        tmp_path = None
+    finally:
+        if tmp_path is not None:
+            tmp_path.unlink(missing_ok=True)
+    return out.resolve(strict=True)
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("work")
@@ -225,9 +252,8 @@ def main() -> None:
                     name=f.stem,
                 ))
     page = render_page(rows, old, args.title)
-    with out.open("w", encoding="utf-8") as f:
-        f.write(page)
-    print(f"{out.resolve(strict=True)}: {len(rows)} 品")
+    out_resolved = write_gallery_file(out, page)
+    print(f"{out_resolved}: {len(rows)} 品")
 
 
 if __name__ == "__main__":

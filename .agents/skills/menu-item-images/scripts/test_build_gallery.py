@@ -454,6 +454,74 @@ class BuildGalleryTests(unittest.TestCase):
                         expected.resolve(strict=True),
                     )
 
+    def test_existing_gallery_html_symlink_is_replaced_without_overwriting_target(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            work = tmp_path / "work"
+            svg_dir = work / "svg"
+            old_dir = tmp_path / "old"
+            outside = tmp_path / "outside"
+            for d in (svg_dir, old_dir, outside):
+                d.mkdir(parents=True)
+
+            expected_candidate = svg_dir / "item.svg"
+            expected_candidate.write_text("<svg id='candidate'/>", encoding="utf-8")
+            expected_old = old_dir / "existing.svg"
+            expected_old.write_text("<svg id='old'/>", encoding="utf-8")
+            (work / "items.tsv").write_text(
+                "item\t候補\tcat\tdesc\t0.7\n", encoding="utf-8"
+            )
+
+            outside_target = outside / "keep.html"
+            outside_target.write_text("DO NOT OVERWRITE", encoding="utf-8")
+            gallery_path = work / "gallery.html"
+            try:
+                os.symlink(outside_target, gallery_path)
+            except (OSError, NotImplementedError):
+                self.skipTest("シンボリックリンクを作成できない環境")
+
+            argv = ["build_gallery.py", str(work), "--old", str(old_dir)]
+            stdout = io.StringIO()
+            with patch.object(sys, "argv", argv), redirect_stdout(stdout):
+                build_gallery.main()
+
+            # (a) リンク先ファイルが上書きされないこと
+            self.assertEqual(
+                outside_target.read_text(encoding="utf-8"), "DO NOT OVERWRITE"
+            )
+            # (b) work/gallery.html が通常ファイルとして生成され、CLI 表示パス基準の src が一致すること
+            self.assertFalse(gallery_path.is_symlink())
+            self.assertTrue(gallery_path.is_file())
+
+            printed_path_str, summary = stdout.getvalue().strip().rsplit(": ", 1)
+            self.assertEqual(summary, "1 品")
+            gallery = Path(printed_path_str)
+            self.assertEqual(gallery, gallery_path.resolve(strict=True))
+
+            data = self._data(gallery.read_text(encoding="utf-8"))
+            candidate_src = data["rows"][0]["file"]
+            old_src = [item for item in data["monitor"]["mixed"] if item["old"]][0]["file"]
+
+            for src, expected in (
+                (candidate_src, expected_candidate),
+                (old_src, expected_old),
+            ):
+                with self.subTest(src=src):
+                    resolved_url = urljoin(gallery.as_uri(), src)
+                    parsed = urlparse(resolved_url)
+                    self.assertEqual(parsed.scheme, "file")
+                    self.assertEqual(parsed.query, "")
+                    self.assertEqual(parsed.fragment, "")
+                    raw_path = (
+                        f"//{parsed.netloc}{parsed.path}"
+                        if parsed.netloc
+                        else parsed.path
+                    )
+                    self.assertEqual(
+                        Path(url2pathname(raw_path)),
+                        expected.resolve(strict=True),
+                    )
+
 
 if __name__ == "__main__":
     unittest.main()
