@@ -89,6 +89,10 @@ function readSeatAppearanceV2(
 	}
 }
 
+/** 表示する文字は幅を測るため、欠けた値や文字列以外の値も文字列にそろえる。 */
+const readText = (value: unknown): string =>
+	value === undefined || value === null ? '' : String(value)
+
 export const firestoreSeatConverter: FirestoreDataConverter<Seat> = {
 	toFirestore(seat: Seat): DocumentData {
 		const appearance = seat.appearance
@@ -122,8 +126,8 @@ export const firestoreSeatConverter: FirestoreDataConverter<Seat> = {
 		return {
 			seat_id: data['seat-id'],
 			user_id: data['user-id'],
-			user_display_name: data['user-display-name'],
-			work_name: data['work-name'],
+			user_display_name: readText(data['user-display-name']),
+			work_name: readText(data['work-name']),
 			entered_at: data['entered-at'],
 			until: data.until,
 			appearance: readSeatAppearanceV2(data.appearance, data['seat-id']),
@@ -153,7 +157,7 @@ export const firestoreMenuConverter: FirestoreDataConverter<Menu> = {
 		const data = snapshot.data(options)
 		return {
 			code: data.code,
-			name: data.name,
+			name: readText(data.name),
 			image: data.image ?? '',
 		}
 	},
@@ -172,8 +176,14 @@ export const firestoreWorkNameTrendConverter: FirestoreDataConverter<WorkNameTre
 			options: SnapshotOptions,
 		): WorkNameTrend {
 			const data = snapshot.data(options)
+			// バックエンドの空の配列は null として届く。
+			const ranking: WorkNameTrend['ranking'] = data.ranking ?? []
 			return {
-				ranking: data.ranking,
+				ranking: ranking.map((item) => ({
+					...item,
+					genre: readText(item.genre),
+					examples: (item.examples ?? []).map(readText),
+				})),
 				ranked_at: data['ranked-at'],
 			}
 		},

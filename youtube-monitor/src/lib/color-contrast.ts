@@ -94,6 +94,3 @@ export const rgba = (r: number, g: number, b: number, a = 1): RgbaColor => ({
 	b,
 	a,
 })
-
-export const toCssRgba = ({ r, g, b, a }: RgbaColor): string =>
-	`rgba(${r}, ${g}, ${b}, ${a})`

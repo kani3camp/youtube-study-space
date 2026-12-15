@@ -44,6 +44,76 @@ describe('AwsCdkStack', () => {
 		})
 	})
 
+	test('publishes one Discord completion only after all scheduled batch jobs succeed', () => {
+		const completionTopic = template.getResourceId('AWS::SNS::Topic', {
+			Properties: { DisplayName: 'youtube-study-space-batch-completion' },
+		})
+		const notifier = template.getResourceId('AWS::Lambda::Function', {
+			Properties: { FunctionName: 'sns_notify_discord' },
+		})
+		const completionSubscriptions = template.findResources('AWS::SNS::Subscription', {
+			Properties: { TopicArn: { Ref: completionTopic } },
+		})
+		expect(Object.values(completionSubscriptions)).toMatchObject([
+			{ Properties: { Protocol: 'lambda', Endpoint: { 'Fn::GetAtt': [notifier, 'Arn'] } } },
+		])
+
+		const stateMachines = Object.values(template.findResources('AWS::StepFunctions::StateMachine'))
+			.map(({ Properties }) => {
+				const [separator, parts] = Properties.DefinitionString['Fn::Join'] as [
+					string,
+					Array<string | { Ref?: string }>,
+				]
+				return JSON.parse(parts.map((part) => {
+					if (typeof part === 'string') return part
+					if (part.Ref === 'AWS::Partition') return 'aws'
+					return part.Ref ?? 'resource-arn'
+				}).join(separator))
+			})
+		const jobs = ['reset-daily-total', 'update-rp', 'transfer-bq']
+		const daily = stateMachines.find(({ StartAt }) => StartAt === 'wait-00:00:15')
+		expect(daily.States[daily.StartAt].Next).toBe(jobs[0])
+		const successState = 'notify-on-success-sns'
+		for (const [index, job] of jobs.entries()) {
+			expect(daily.States[job]).toMatchObject({
+				Type: 'Task',
+				Resource: 'arn:aws:states:::ecs:runTask.sync',
+				Next: jobs[index + 1] ?? successState,
+				Catch: [{
+					ErrorEquals: ['States.ALL'],
+					ResultPath: '$.jobFailure',
+					Next: 'notify-on-failure-sns',
+				}],
+				Parameters: {
+					Overrides: {
+						ContainerOverrides: [{
+							Name: 'daily-batch',
+							Environment: [
+								{ Name: 'JOB', Value: job },
+								{ Name: 'BATCH_PROGRESS_LOG_ONLY', Value: 'true' },
+							],
+						}],
+					},
+				},
+			})
+		}
+		expect(daily.States[successState]).toMatchObject({
+			Type: 'Task',
+			Resource: 'arn:aws:states:::sns:publish',
+			End: true,
+			Parameters: {
+				TopicArn: completionTopic,
+				Subject: '日次バッチ完了',
+				Message: 'すべて正常に終了しました。',
+			},
+		})
+		expect(daily.States[daily.States['notify-on-failure-sns'].Next]).toMatchObject({ Type: 'Fail' })
+		for (const { States } of stateMachines.filter((machine) => machine !== daily)) {
+			expect(JSON.stringify(States)).not.toContain(completionTopic)
+			expect(JSON.stringify(States)).not.toContain('BATCH_PROGRESS_LOG_ONLY')
+		}
+	})
+
 	test('disables retry for all 1 minute rule targets', () => {
 		const resources = template.toJSON().Resources as Record<
 			string,
@@ -242,7 +312,12 @@ describe('AwsCdkStack', () => {
 				}
 			>
 		}
-		const subs = t.findResources('AWS::SNS::Subscription')
+		const alarmsTopic = t.getResourceId('AWS::SNS::Topic', {
+			Properties: { DisplayName: 'youtube-study-space-alarms' },
+		})
+		const subs = t.findResources('AWS::SNS::Subscription', {
+			Properties: { TopicArn: { Ref: alarmsTopic } },
+		})
 		expect(Object.keys(subs).length).toBe(2)
 		expect(json.Conditions).toHaveProperty('HasAlarmEmail')
 		t.hasResourceProperties('AWS::SNS::Subscription', {
@@ -391,9 +466,9 @@ describe('AwsCdkStack', () => {
 // `system/.dockerignore` が正しく build context から除外している限り、これらの
 // 変更は asset fingerprint に寄与しないはず。
 describe('Docker asset determinism (issue #692)', () => {
-	// `cdk.App` を毎回新しい一時 outdir で synth し、TestStack.assets.json の
-	// `dockerImages` キー集合をソート済み配列で返す。
-	const synthDockerImageKeys = (systemDir = REPO_SYSTEM_DIR): string[] => {
+	const synthDockerImageKeysByDockerfile = (
+		systemDir = REPO_SYSTEM_DIR,
+	): { lambda: string; fargate: string } => {
 		const outdir = fs.mkdtempSync(path.join(os.tmpdir(), 'cdk-692-'))
 		try {
 			const app = new cdk.App({ outdir })
@@ -404,12 +479,30 @@ describe('Docker asset determinism (issue #692)', () => {
 				'TestStack.assets.json',
 			)
 			const assets = JSON.parse(fs.readFileSync(assetsPath, 'utf-8')) as {
-				dockerImages?: Record<string, unknown>
+				dockerImages?: Record<string, { source: { dockerFile?: string } }>
 			}
-			return Object.keys(assets.dockerImages ?? {}).sort()
+			const entries = Object.entries(assets.dockerImages ?? {})
+			const lambdaEntry = entries.find(
+				([, image]) => image.source.dockerFile === 'Dockerfile.lambda',
+			)
+			const fargateEntry = entries.find(
+				([, image]) => image.source.dockerFile === 'Dockerfile.fargate',
+			)
+			expect(entries).toHaveLength(2)
+			expect(lambdaEntry).toBeDefined()
+			expect(fargateEntry).toBeDefined()
+			return {
+				lambda: lambdaEntry![0],
+				fargate: fargateEntry![0],
+			}
 		} finally {
 			fs.rmSync(outdir, { recursive: true, force: true })
 		}
+	}
+
+	const synthDockerImageKeys = (systemDir = REPO_SYSTEM_DIR): string[] => {
+		const { lambda, fargate } = synthDockerImageKeysByDockerfile(systemDir)
+		return [lambda, fargate].sort()
 	}
 
 	const withTemporarySystemDir = <T>(fn: (systemDir: string) => T): T => {
@@ -440,7 +533,7 @@ describe('Docker asset determinism (issue #692)', () => {
 		fs.writeFileSync(target, payload)
 	}
 
-	test('staged Lambda and Fargate contexts omit local QA receipts while retaining application sources', () => {
+	test('staged Lambda and Fargate contexts omit local QA receipts and isolate cmd/Dockerfile inputs', () => {
 		withTemporarySystemDir((systemDir) => {
 			const receipts = [path.join('node_modules', '.qa-private', 'receipt.json'), path.join('tools', 'node_modules', 'local-only', 'receipt.json')]
 			for (const receipt of receipts) writeTemporaryFile(systemDir, receipt, 'synthetic private receipt')
@@ -449,17 +542,77 @@ describe('Docker asset determinism (issue #692)', () => {
 				const app = new cdk.App({ outdir })
 				new AwsCdkStack(app, 'TestStack', { systemDir })
 				const assembly = app.synth()
-				const assets = JSON.parse(fs.readFileSync(path.join(assembly.directory, 'TestStack.assets.json'), 'utf-8')) as { dockerImages: Record<string, {source: {directory: string}}> }
-				expect(Object.values(assets.dockerImages)).toHaveLength(2)
-				for (const image of Object.values(assets.dockerImages)) {
+				const assets = JSON.parse(fs.readFileSync(path.join(assembly.directory, 'TestStack.assets.json'), 'utf-8')) as {
+					dockerImages: Record<string, { source: { directory: string; dockerFile: string } }>
+				}
+				const images = Object.values(assets.dockerImages)
+				expect(images).toHaveLength(2)
+				for (const image of images) {
 					const staged = path.resolve(assembly.directory, image.source.directory)
 					for (const receipt of receipts) expect(fs.existsSync(path.join(staged, receipt))).toBe(false)
 					expect(fs.existsSync(path.join(staged, 'go.mod'))).toBe(true)
+					expect(fs.existsSync(path.join(staged, 'go.sum'))).toBe(true)
 					expect(fs.existsSync(path.join(staged, 'core', 'repository', 'monthly_work.go'))).toBe(true)
+					expect(fs.existsSync(path.join(staged, 'core', 'i18n', 'locales'))).toBe(true)
+					expect(fs.existsSync(path.join(staged, 'cmd', 'youtube-bot'))).toBe(false)
+					if (image.source.dockerFile === 'Dockerfile.lambda') {
+						expect(fs.existsSync(path.join(staged, 'cmd', 'lambda'))).toBe(true)
+						expect(fs.existsSync(path.join(staged, 'Dockerfile.lambda'))).toBe(true)
+						expect(fs.existsSync(path.join(staged, 'cmd', 'batch'))).toBe(false)
+						expect(fs.existsSync(path.join(staged, 'Dockerfile.fargate'))).toBe(false)
+					} else {
+						expect(image.source.dockerFile).toBe('Dockerfile.fargate')
+						expect(fs.existsSync(path.join(staged, 'cmd', 'batch'))).toBe(true)
+						expect(fs.existsSync(path.join(staged, 'Dockerfile.fargate'))).toBe(true)
+						expect(fs.existsSync(path.join(staged, 'cmd', 'lambda'))).toBe(false)
+						expect(fs.existsSync(path.join(staged, 'Dockerfile.lambda'))).toBe(false)
+					}
 				}
 			} finally {
 				fs.rmSync(outdir, { recursive: true, force: true })
 			}
+		})
+	})
+
+	test('Lambda-only edits leave the Fargate asset tag unchanged, and batch-only edits leave the Lambda asset tag unchanged', () => {
+		withTemporarySystemDir((systemDir) => {
+			const baseline = synthDockerImageKeysByDockerfile(systemDir)
+			writeTemporaryFile(
+				systemDir,
+				path.join('cmd', 'lambda', 'sns_notify_discord', 'main.go'),
+				'// synthetic lambda-only change\n',
+			)
+			const afterLambdaEdit = synthDockerImageKeysByDockerfile(systemDir)
+			expect(afterLambdaEdit.lambda).not.toBe(baseline.lambda)
+			expect(afterLambdaEdit.fargate).toBe(baseline.fargate)
+		})
+
+		withTemporarySystemDir((systemDir) => {
+			const baseline = synthDockerImageKeysByDockerfile(systemDir)
+			writeTemporaryFile(
+				systemDir,
+				path.join('cmd', 'batch', 'main.go'),
+				'// synthetic batch-only change\n',
+			)
+			const afterBatchEdit = synthDockerImageKeysByDockerfile(systemDir)
+			expect(afterBatchEdit.fargate).not.toBe(baseline.fargate)
+			expect(afterBatchEdit.lambda).toBe(baseline.lambda)
+		})
+
+		withTemporarySystemDir((systemDir) => {
+			const baseline = synthDockerImageKeysByDockerfile(systemDir)
+			writeTemporaryFile(systemDir, 'Dockerfile.lambda', '# synthetic lambda dockerfile change\n')
+			const afterLambdaDocker = synthDockerImageKeysByDockerfile(systemDir)
+			expect(afterLambdaDocker.lambda).not.toBe(baseline.lambda)
+			expect(afterLambdaDocker.fargate).toBe(baseline.fargate)
+		})
+
+		withTemporarySystemDir((systemDir) => {
+			const baseline = synthDockerImageKeysByDockerfile(systemDir)
+			writeTemporaryFile(systemDir, 'Dockerfile.fargate', '# synthetic fargate dockerfile change\n')
+			const afterFargateDocker = synthDockerImageKeysByDockerfile(systemDir)
+			expect(afterFargateDocker.fargate).not.toBe(baseline.fargate)
+			expect(afterFargateDocker.lambda).toBe(baseline.lambda)
 		})
 	})
 

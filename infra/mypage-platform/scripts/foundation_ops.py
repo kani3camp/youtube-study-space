@@ -66,7 +66,7 @@ def run(args, *, cwd=None, codes=(0,), check="native-command"):
         # ネイティブ診断、コマンド引数、拒否データから取り出した権限名は出力しない。
         diagnostics = result.stdout + result.stderr
         for permission in (
-            "artifactregistry.repositories.get", "artifactregistry.repositories.getIamPolicy", "iam.roles.get", "iam.serviceAccounts.get", "iam.serviceAccounts.getIamPolicy",
+            "artifactregistry.repositories.get", "artifactregistry.repositories.getIamPolicy", "cloudscheduler.jobs.get", "iam.roles.get", "iam.serviceAccounts.get", "iam.serviceAccounts.getIamPolicy",
             "iam.workloadIdentityPoolProviders.get", "iam.workloadIdentityPools.get",
             "iam.workloadIdentityPools.getAttestationRules",
             "resourcemanager.projects.get", "resourcemanager.projects.getIamPolicy",
@@ -250,6 +250,18 @@ def reject_unowned_resources(env, plan):
         runtime_contract.BACKEND_RELEASE_ROLE:
             "https://iam.googleapis.com/v1/projects/" + contract.PROJECT + "/roles/mypageBackendRelease",
     })
+    iam = "https://iam.googleapis.com/v1/projects/" + contract.PROJECT
+    urls.update({
+        runtime_contract.METADATA_SA: iam + "/serviceAccounts/" + runtime_contract.METADATA_RUNTIME_EMAIL,
+        runtime_contract.METADATA_SCHEDULER_SA: iam + "/serviceAccounts/" + runtime_contract.METADATA_SCHEDULER_EMAIL,
+        runtime_contract.METADATA_ROLE: iam + "/roles/mypageMetadataCleanup",
+        runtime_contract.METADATA_INVOKER_ROLE: iam + "/roles/mypageMetadataCleanupInvoker",
+    })
+    for mode, spec in runtime_contract.METADATA_JOBS.items():
+        urls[runtime_contract.METADATA_JOB[mode]] = "https://run.googleapis.com/v2/" + runtime_contract.METADATA_JOB_FULL_NAMES[mode]
+        urls[runtime_contract.METADATA_SCHEDULE[mode]] = (
+            "https://cloudscheduler.googleapis.com/v1/projects/" + contract.PROJECT + "/locations/" + contract.REGION +
+            "/jobs/" + spec["name"])
     for name in runtime_contract.RELEASE_COMPONENTS:
         pool = ("https://iam.googleapis.com/v1/projects/" + contract.PROJECT_NUMBER +
                 "/locations/global/workloadIdentityPools/" + contract.RELEASES[name]["pool"])

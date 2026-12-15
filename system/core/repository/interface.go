@@ -56,7 +56,6 @@ type Repository interface {
 
 	// Live Chat Operations
 	UpdateLiveChatID(ctx context.Context, tx *firestore.Transaction, liveChatID string) error
-	CreateLiveChatHistoryDoc(ctx context.Context, tx *firestore.Transaction, liveChatHistoryDoc LiveChatHistoryDoc) error
 	Get500LiveChatHistoryDocIDsBeforeDate(ctx context.Context, date time.Time) *firestore.DocumentIterator
 
 	// User Activity Operations

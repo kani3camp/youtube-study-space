@@ -35,8 +35,22 @@ type gcsObjectInventory struct {
 	TopLevelPrefixSamples       []gcsPrefixSummary `json:"top_level_prefix_samples,omitempty"`
 	KnownCollectionObjectCounts map[string]int64   `json:"known_collection_object_counts,omitempty"`
 	SampleLiveObjectNames       []string           `json:"sample_live_object_names,omitempty"`
-	LiveListError               string             `json:"live_list_error,omitempty"`
-	SoftDeletedListError        string             `json:"soft_deleted_list_error,omitempty"`
+	// LiveListingComplete and SoftDeletedListingComplete are true only when the
+	// corresponding listing ran to iterator.Done. The counts above are a proof of
+	// absence only while the matching flag is true; when it is false the
+	// matching *ListError says why the listing is partial or did not run.
+	LiveListingComplete        bool   `json:"live_listing_complete"`
+	SoftDeletedListingComplete bool   `json:"soft_deleted_listing_complete"`
+	LiveListError              string `json:"live_list_error,omitempty"`
+	SoftDeletedListError       string `json:"soft_deleted_list_error,omitempty"`
+}
+
+// skippedGCSObjectInventory is the inventory reported when the object listing
+// never ran. Both listings are marked incomplete with reason, so zero counts can
+// never be read as "no objects".
+func skippedGCSObjectInventory(reason string) gcsObjectInventory {
+	message := "object listing not run: " + reason
+	return gcsObjectInventory{LiveListError: message, SoftDeletedListError: message}
 }
 
 type gcsInventoryAccumulator struct {
@@ -69,6 +83,8 @@ func inspectGCSObjectInventory(
 		accumulator.recordLiveObject(attrs, cutoff)
 	}); err != nil {
 		accumulator.inventory.LiveListError = err.Error()
+	} else {
+		accumulator.inventory.LiveListingComplete = true
 	}
 
 	softDeletedQuery := &storage.Query{SoftDeleted: true}
@@ -76,6 +92,8 @@ func inspectGCSObjectInventory(
 		accumulator.recordSoftDeletedObject(attrs)
 	}); err != nil {
 		accumulator.inventory.SoftDeletedListError = err.Error()
+	} else {
+		accumulator.inventory.SoftDeletedListingComplete = true
 	}
 
 	accumulator.finalizePrefixes()

@@ -448,42 +448,42 @@ describe('private MyPage memory', () => {
 		expect(memory.getSnapshot().phase).toBe('authenticated')
 		memory.dispose()
 	})
-	it.each([
-		'SERVICE_ACCESS_RESTRICTED',
-		'DATA_DELETION_IN_PROGRESS',
-	])('clears all private values and stops retry, polling and restored same-uid access after %s', async (code) => {
-		const load = vi
-			.fn()
-			.mockResolvedValueOnce(sample())
-			.mockRejectedValue(new RequestError(403, code))
-		const signOut = vi.fn(async () => {})
-		const memory = new MyPageMemory(load, signOut)
-		memory.setIdentity('synthetic')
-		await settle()
-		expect(memory.getSnapshot().data?.current.data?.workName).toBe('合成作業')
-		await memory.refresh()
-		expect(memory.getSnapshot()).toEqual({
-			phase: 'restricted',
-			data: null,
-			busy: false,
-			error: code,
-			receivedAt: null,
-		})
-		expect(load.mock.calls[1]?.[1].aborted).toBe(true)
-		await memory.refresh(true)
-		memory.setVisible(false)
-		memory.setVisible(true)
-		memory.suspend()
-		memory.setIdentity('synthetic')
-		await vi.advanceTimersByTimeAsync(600_000)
-		expect(load).toHaveBeenCalledTimes(2)
-		expect(signOut).not.toHaveBeenCalled()
-		expect(memory.getSnapshot().phase).toBe('restricted')
-		await memory.logout()
-		expect(signOut).toHaveBeenCalledTimes(1)
-		expect(memory.getSnapshot().phase).toBe('anonymous')
-		memory.dispose()
-	})
+	it.each(['SERVICE_ACCESS_RESTRICTED', 'DATA_DELETION_IN_PROGRESS'])(
+		'clears all private values and stops retry, polling and restored same-uid access after %s',
+		async (code) => {
+			const load = vi
+				.fn()
+				.mockResolvedValueOnce(sample())
+				.mockRejectedValue(new RequestError(403, code))
+			const signOut = vi.fn(async () => {})
+			const memory = new MyPageMemory(load, signOut)
+			memory.setIdentity('synthetic')
+			await settle()
+			expect(memory.getSnapshot().data?.current.data?.workName).toBe('合成作業')
+			await memory.refresh()
+			expect(memory.getSnapshot()).toEqual({
+				phase: 'restricted',
+				data: null,
+				busy: false,
+				error: code,
+				receivedAt: null,
+			})
+			expect(load.mock.calls[1]?.[1].aborted).toBe(true)
+			await memory.refresh(true)
+			memory.setVisible(false)
+			memory.setVisible(true)
+			memory.suspend()
+			memory.setIdentity('synthetic')
+			await vi.advanceTimersByTimeAsync(600_000)
+			expect(load).toHaveBeenCalledTimes(2)
+			expect(signOut).not.toHaveBeenCalled()
+			expect(memory.getSnapshot().phase).toBe('restricted')
+			await memory.logout()
+			expect(signOut).toHaveBeenCalledTimes(1)
+			expect(memory.getSnapshot().phase).toBe('anonymous')
+			memory.dispose()
+		},
+	)
 	it('honors Retry-After across manual refresh and hide/show, then resumes at the deadline', async () => {
 		const load = vi
 			.fn()
@@ -607,43 +607,43 @@ describe('private MyPage memory', () => {
 		memory.dispose()
 	})
 
-	it.each([
-		'route',
-		'offline',
-	] as const)('fetches only while MyPage is visible and online: %s', async (boundary) => {
-		const load = vi.fn().mockResolvedValue(sample())
-		const memory = new MyPageMemory(load, async () => {})
-		const enable = (active: boolean) =>
-			boundary === 'route'
-				? memory.setRouteActive(active)
-				: memory.setOnline(active)
-		enable(false)
-		memory.setIdentity('sample')
-		await settle()
-		await vi.advanceTimersByTimeAsync(600_000)
-		await memory.refresh(true)
-		expect(load).not.toHaveBeenCalled()
-		enable(true)
-		await settle()
-		expect(load).toHaveBeenCalledTimes(1)
-		await vi.advanceTimersByTimeAsync(30_000)
-		enable(false)
-		enable(true)
-		await vi.advanceTimersByTimeAsync(269_999)
-		expect(load).toHaveBeenCalledTimes(1)
-		await vi.advanceTimersByTimeAsync(1)
-		expect(load).toHaveBeenCalledTimes(2)
-		enable(false)
-		memory.setVisible(false)
-		await vi.advanceTimersByTimeAsync(600_000)
-		enable(true)
-		await settle()
-		expect(load).toHaveBeenCalledTimes(2)
-		memory.setVisible(true)
-		await settle()
-		expect(load).toHaveBeenCalledTimes(3)
-		memory.dispose()
-	})
+	it.each(['route', 'offline'] as const)(
+		'fetches only while MyPage is visible and online: %s',
+		async (boundary) => {
+			const load = vi.fn().mockResolvedValue(sample())
+			const memory = new MyPageMemory(load, async () => {})
+			const enable = (active: boolean) =>
+				boundary === 'route'
+					? memory.setRouteActive(active)
+					: memory.setOnline(active)
+			enable(false)
+			memory.setIdentity('sample')
+			await settle()
+			await vi.advanceTimersByTimeAsync(600_000)
+			await memory.refresh(true)
+			expect(load).not.toHaveBeenCalled()
+			enable(true)
+			await settle()
+			expect(load).toHaveBeenCalledTimes(1)
+			await vi.advanceTimersByTimeAsync(30_000)
+			enable(false)
+			enable(true)
+			await vi.advanceTimersByTimeAsync(269_999)
+			expect(load).toHaveBeenCalledTimes(1)
+			await vi.advanceTimersByTimeAsync(1)
+			expect(load).toHaveBeenCalledTimes(2)
+			enable(false)
+			memory.setVisible(false)
+			await vi.advanceTimersByTimeAsync(600_000)
+			enable(true)
+			await settle()
+			expect(load).toHaveBeenCalledTimes(2)
+			memory.setVisible(true)
+			await settle()
+			expect(load).toHaveBeenCalledTimes(3)
+			memory.dispose()
+		},
+	)
 
 	it('keeps transient backoff bounded across a visibility change', async () => {
 		const load = vi

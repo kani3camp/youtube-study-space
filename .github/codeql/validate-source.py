@@ -144,7 +144,7 @@ def validate(caller, callee, static, active, config):
     require(len(steps) == 7, "All static checks must run")
     require([step.get("uses", "run") for step in steps][:2] == [
         "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
-        "actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97"], "Static CI uses only reviewed checkout/Python actions")
+        "actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0"], "Static CI uses only reviewed checkout/Python actions")
     require(steps[0].get("with") == {"persist-credentials": False}, "Static checkout retains no credentials")
     require(steps[1].get("with") == {"python-version": "3.13"}, "Reviewed Static CI Python")
     require([step.get("run", "").strip() for step in steps[2:]] == STATIC_RUNS,

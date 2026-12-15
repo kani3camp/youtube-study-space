@@ -80,6 +80,10 @@ case "$1" in
         python3 .github/scripts/test_user_activity_history_preparation.py
         # Test email/password Auth ownership and Terraform contract
         python3 -B infra/gcp/tests/test_monitor_auth.py
+        # Test the value-preserving primary Email channel adoption
+        python3 -B infra/gcp/tests/test_primary_email_adoption.py
+        # Test the MyPage metadata cleanup alert policies and their DEV wiring
+        python3 -B infra/gcp/tests/test_mypage_metadata_cleanup_alerts.py
         python3 -B infra/gcp/scripts/test_monitor_auth_terraform.py
         # Validate MyPage OAuth TTL Terraform
         bash infra/mypage-oauth-ttl/scripts/check-local.sh
@@ -119,7 +123,7 @@ case "$1" in
     # Test CI selection, required checks and authentication boundary
     python -m unittest discover -s .github/scripts -p 'test_ci_*.py' -v
     # Lint CI and operational workflow calls
-    /opt/ci-tools/actionlint -shellcheck= -pyflakes= .github/workflows/ci.yml .github/workflows/ci-*.yml .github/workflows/gcp-*.yml .github/workflows/terraform*.yml .github/workflows/mypage-*.yml .github/workflows/deploy-mypage-*.yml
+    /opt/ci-tools/actionlint -shellcheck= -pyflakes= .github/workflows/ci.yml .github/workflows/ci-*.yml .github/workflows/gcp-*.yml .github/workflows/terraform*.yml .github/workflows/mypage-*.yml .github/workflows/deploy-mypage-*.yml .github/workflows/formal-spec-upstream-watch.yml .github/workflows/formal-spec-report.yml .github/workflows/deploy-aws-cdk.yml .github/workflows/aws-cdk-*.yml
     ;;
   *) echo "Unknown validation kind" >&2; exit 2 ;;
 esac

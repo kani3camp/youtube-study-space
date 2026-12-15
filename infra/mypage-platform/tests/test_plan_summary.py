@@ -40,12 +40,16 @@ class PlanSummaryTest(unittest.TestCase):
             marker = 'PRIVATE|<script>untrusted</script>\n# markdown'
             plan['outputs'] = {'secret': {'value': marker}}
             plan['terraform_version'] = marker
+            # The metadata Jobs accept no setting outside their declared shape, so the
+            # marker rides in a provider-computed output there.
+            def field(item):
+                return 'etag' if item['address'] in ops.runtime_contract.METADATA_JOB.values() else 'private_metadata'
             for item in plan['resource_changes']:
                 item['type'] = marker  # Even the native type field is not trusted for publication.
-                item['change']['after']['private_metadata'] = marker
+                item['change']['after'][field(item)] = marker
             for item in plan.get('resource_drift', []):
-                item['change']['before']['private_metadata'] = marker
-                item['change']['after']['private_metadata'] = marker
+                item['change']['before'][field(item)] = marker
+                item['change']['after'][field(item)] = marker
             ops.runtime_contract.validate_plan(plan)
             with self.subTest(runtime=runtime), tempfile.TemporaryDirectory() as directory:
                 summary = Path(directory) / 'summary'

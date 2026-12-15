@@ -10,12 +10,13 @@
   "scripts": {
     "dev": "tsc -w",
     "build": "tsc -p tsconfig.json",
-    "watch": "tsc -p tsconfig.json --watch"
+    "watch": "tsc -p tsconfig.json --watch",
+    "test": "tsc -p tsconfig.json && node --test tests/*.test.mjs"
   },
   "author": "",
   "license": "SEE LICENSE IN LICENSE",
   "devDependencies": {
-    "@figma/plugin-typings": "^1.139.0",
+    "@figma/plugin-typings": "^1.143.0",
     "typescript": "^6.0.3"
   }
 }

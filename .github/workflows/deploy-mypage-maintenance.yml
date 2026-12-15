@@ -1,8 +1,10 @@
 name: Deploy Maintenance Operator
 run-name: Deploy Operator ${{ inputs.environment }} / ${{ inputs.mode }}
 
-# Updates only the selected environment's Cloud Run Job image. It never
-# executes the Job, never changes the API Service and never runs Terraform.
+# Updates only the image of the selected environment's Cloud Run Jobs that run
+# the Operator image (maintenance, metadata cleanup and metadata health). It
+# never executes a Job, never changes the API Service, Cloud Scheduler or IAM,
+# and never runs Terraform.
 # DEV runs only from the integration branch and Production only from main; the
 # release script and the per-environment WIF trust both enforce it.
 on:

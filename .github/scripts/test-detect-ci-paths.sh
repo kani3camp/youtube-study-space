@@ -44,6 +44,7 @@ assert_exact_groups "" .github/scripts/test_check_doc_references.py
 assert_exact_groups formal_spec formal-spec/README.md
 assert_exact_groups formal_spec formal-spec/fsl/specs/seat_session.fsl
 assert_exact_groups formal_spec .github/scripts/run-formal-spec-tests.sh
+assert_exact_groups formal_spec .github/scripts/fsl_upstream_guard.py
 assert_exact_groups firestore_integration firebase/firebase.json
 assert_exact_groups firestore_integration firebase/firestore.rules
 assert_exact_groups firestore_integration firebase/firestore.indexes.json
@@ -54,6 +55,9 @@ assert_exact_groups mypage docs/mypage/openapi.yaml
 assert_exact_groups "youtube_monitor mypage" biome.json
 assert_exact_groups "system firestore_integration" system/core/mypage/store.go
 assert_exact_groups "system firestore_integration" system/cmd/mypage-server/main.go
+assert_exact_groups "system firestore_integration" system/cmd/mypage-metadata-cleanup/main.go
+assert_exact_groups "system firestore_integration" system/scripts/check-mypage-operator-image.sh
+assert_exact_groups "system firestore_integration aws_cdk" system/Dockerfile.mypage-maintenance-operator
 assert_exact_groups "system firestore_integration mypage" system/core/mypage/policy.go
 assert_exact_groups "system firestore_integration" system/core/workspaceapp/app.go
 assert_exact_groups "system firestore_integration" system/core/repository/firestore_controller.go
@@ -74,6 +78,11 @@ assert_exact_groups gcp_terraform infra/gcp/README.md
 assert_exact_groups gcp_terraform infra/gcp/environments/dev/main.tf
 assert_exact_groups gcp_terraform infra/gcp/modules/monitor-auth/main.tf
 assert_exact_groups gcp_terraform infra/gcp/scripts/monitor_auth.py
+assert_exact_groups gcp_terraform infra/gcp/scripts/primary_email_adoption.py
+assert_exact_groups gcp_terraform infra/gcp/tests/test_primary_email_adoption.py
+assert_exact_groups gcp_terraform infra/gcp/tests/test_mypage_metadata_cleanup_alerts.py
+assert_exact_groups gcp_terraform infra/gcp/modules/mypage-metadata-cleanup-alerts/main.tf
+assert_exact_groups gcp_terraform infra/gcp/environments/prod/mypage-metadata-cleanup-alerts.tf
 assert_exact_groups gcp_terraform infra/gcp/environments/prod/main.tf
 assert_exact_groups "gcp_terraform mypage" infra/mypage-platform/environments/dev/main.tf
 assert_exact_groups "gcp_terraform mypage" infra/mypage-platform/environments/prod/terraform.tfvars.example
@@ -137,14 +146,29 @@ assert_exact_groups "system room_image_prompt menu_image_generator video_maker_s
 assert_exact_groups "system room_image_prompt menu_image_generator video_maker_simulator figma_plugin youtube_monitor mypage docs_site aws_cdk gcp_terraform node_projects firestore_integration formal_spec all" .github/scripts/base-image-update-report.mjs
 assert_exact_groups "system room_image_prompt menu_image_generator video_maker_simulator figma_plugin youtube_monitor mypage docs_site aws_cdk gcp_terraform node_projects firestore_integration formal_spec all" .github/scripts/base-image-update-report.test.mjs
 assert_exact_groups "system firestore_integration youtube_monitor" system/core/app.go youtube-monitor/src/app.ts
+# The AWS CDK deploy path: credentialed workflows and their guard run every check;
+# the shared deploy contract and trust stack run the CDK tests that pin the trust policy.
+for aws_cdk_deploy_path in .github/workflows/deploy-aws-cdk.yml .github/workflows/aws-cdk-authenticated.yml .github/scripts/aws_cdk_deploy.py .github/scripts/test_ci_aws_cdk_deploy.py; do
+	assert_exact_groups "system room_image_prompt menu_image_generator video_maker_simulator figma_plugin youtube_monitor mypage docs_site aws_cdk gcp_terraform node_projects firestore_integration formal_spec all" "$aws_cdk_deploy_path"
+done
+assert_exact_groups aws_cdk aws-cdk/deploy/github-deploy-targets.json
+assert_exact_groups aws_cdk aws-cdk/lib/github-oidc-deploy-stack.ts
+assert_exact_groups aws_cdk aws-cdk/lib/github-deploy-runner.ts
+assert_exact_groups aws_cdk aws-cdk/bin/github-deploy.ts
 
 all_groups="system room_image_prompt menu_image_generator video_maker_simulator figma_plugin youtube_monitor mypage docs_site aws_cdk gcp_terraform node_projects firestore_integration formal_spec all"
 assert_exact_groups "$all_groups" .github/scripts/terraform_source_pin.py
 assert_exact_groups "$all_groups" .github/scripts/test_ci_terraform_source.py
+assert_exact_groups "$all_groups" .github/scripts/test_ci_fsl_upstream_guard.py
+assert_exact_groups "$all_groups" .github/workflows/formal-spec-upstream-watch.yml
 assert_exact_groups "$all_groups" .github/ci-validation/Dockerfile
 assert_exact_groups "$all_groups" .github/scripts/base-image-pin-check.mjs
 assert_exact_groups "$all_groups" .github/ci-validation/validate.sh
 assert_exact_groups "$all_groups" .github/actions/prepare-ci-validation/action.yml
+# The deploy path guard and its path list are CI helpers: changing them runs every check.
+for deploy_path_guard_path in .github/scripts/deploy_path_guard.py .github/scripts/deploy-paths.json .github/scripts/test_ci_deploy_path_guard.py; do
+	assert_exact_groups "$all_groups" "$deploy_path_guard_path"
+done
 # Every repository script that the GCP Terraform CI executes must route to it,
 # so a change to that script alone still runs its own test.
 # Only the Terraform kinds of the isolated validation; the repository kinds run on every CI.

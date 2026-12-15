@@ -9,6 +9,7 @@ import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+import primary_email_adoption
 import terraform_normal_ops as ops
 
 REPO = "kani3camp/youtube-study-space"
@@ -196,6 +197,33 @@ class ProductionNormalOps(unittest.TestCase):
         with patch.object(ops.common, 'google', return_value={'name': 'fixture-bucket', 'projectNumber': '67890'}), self.assertRaises(ValueError):
             ops.verify_storage_ownership(env, plan)
 
+    def test_logging_metric_bucket_name_is_not_a_storage_bucket(self):
+        env = context() | {'NORMAL_PROJECT_NUMBER': '12345'}
+        logging_bucket = 'projects/' + PROD + '/locations/global/buckets/fixture-logs'
+        def metric(name, **extra):
+            values = {'project': PROD, 'bucket_name': name} | extra
+            return {'resource_changes': [{'type': 'google_logging_metric', 'change': {
+                'actions': ['no-op'], 'before': values, 'after': values}}]}
+        with patch.object(ops.common, 'google', side_effect=AssertionError('not a Storage bucket')):
+            for name in ('', logging_bucket):
+                ops.verify_storage_ownership(env, metric(name))
+        # Only that one field is exempt: GCS references stay checked everywhere.
+        foreign = {'name': 'fixture-bucket', 'projectNumber': '67890'}
+        with patch.object(ops.common, 'google', return_value=foreign), self.assertRaises(ValueError):
+            ops.verify_storage_ownership(env, metric('', filter='gs://fixture-bucket/x'))
+        for kind, key in (('google_cloudfunctions_function', 'source_archive_bucket'), ('google_storage_bucket_iam_member', 'bucket'),
+                          ('google_pubsub_topic', 'bucket_name')):
+            plan = {'resource_changes': [{'type': kind, 'change': {
+                'actions': ['no-op'], 'before': {key: ''}, 'after': {key: ''}}}]}
+            with self.subTest(kind=kind), self.assertRaises(ValueError):
+                ops.verify_storage_ownership(env, plan)
+
+    def test_logging_metric_bucket_must_belong_to_production(self):
+        ops.production_references({'bucket_name': 'projects/' + PROD + '/locations/global/buckets/x'}, PROD, '12345')
+        for project in (DEV, 'other-project'):
+            with self.subTest(project=project), self.assertRaises(ValueError):
+                ops.production_references({'bucket_name': 'projects/' + project + '/locations/global/buckets/x'}, PROD, '12345')
+
     def test_initial_noop_marker_cannot_come_from_mutation_partial_root_or_apply(self):
         item = native_plan()['resource_changes'][0]
         item['change']['actions'] = ['no-op']
@@ -314,7 +342,14 @@ class ProductionNormalOps(unittest.TestCase):
     def test_prod_normal_inputs_are_repository_only_not_migration(self):
         self.assertEqual(json.loads((ops.REPO / "infra/gcp/environments/prod/normal-operations.json").read_text()),
                          {"destructive_changes": {}})
-        self.assertEqual(json.loads((ops.REPO / "infra/gcp/environments/prod/normal.tfvars.json").read_text()), {})
+        # normal.tfvars.json overrides the private managed inputs, so a selection
+        # or observed metadata of the adopted resources must never appear in it.
+        managed_only = primary_email_adoption.PRIVATE_KEYS | {
+            "project_id", "existing_resources", "existing_resource_inputs", "own_runtime_wif_pool",
+            "own_runtime_wif_provider", "runtime_wif_grant_keys", "runtime_wif_inventory",
+            "owned_api_keys", "api_classification"}
+        additions = json.loads((ops.REPO / "infra/gcp/environments/prod/normal.tfvars.json").read_text())
+        self.assertEqual(set(additions) & managed_only, set())
 
 
 if __name__ == "__main__":

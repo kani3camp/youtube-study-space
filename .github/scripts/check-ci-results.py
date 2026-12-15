@@ -17,7 +17,12 @@ DOMAIN_GROUPS = {
     'infra': ('aws_cdk', 'node_projects'),
     'gcp-terraform-validate': ('gcp_terraform',),
 }
-DEPENDENCIES = {'changes', 'repository', *DOMAIN_GROUPS}
+# The deploy path guard only warns, but a broken guard must not go unnoticed.
+REQUIRED = ('changes', 'repository', 'deploy-path-guard')
+DEPENDENCIES = {*REQUIRED, *DOMAIN_GROUPS}
+# CI jobs deliberately outside CI Gate: their failure, cancellation or timeout
+# must never block a merge. The deploy path label is a best-effort extra.
+ADVISORY = frozenset({'deploy-path-label'})
 
 
 def validate(needs):
@@ -27,7 +32,7 @@ def validate(needs):
         result = job.get('result')
         if result not in ('success', 'skipped'):
             raise ValueError(f'{name}: rejected result {result!r}')
-    for name in ('changes', 'repository'):
+    for name in REQUIRED:
         if needs[name]['result'] != 'success':
             raise ValueError(f'{name}: must succeed')
     outputs = needs['changes'].get('outputs', {})

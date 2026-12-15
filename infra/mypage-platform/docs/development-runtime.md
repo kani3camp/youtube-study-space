@@ -10,7 +10,7 @@ Development 環境（`test-youtube-study-space` / `asia-southeast2`）におけ�
 
 ## コンテナイメージのビルドと検査
 
-`system/Dockerfile.mypage-api`（API サーバー）と `system/Dockerfile.mypage-maintenance-operator`（maintenance Job）は、digest 固定の Go / distroless ベースイメージから `linux/amd64` バイナリを 1 つずつビルドします（CGO 無効、タイムゾーン同梱、nonroot 実行、Secret やローカル環境ファイルは非同梱）。
+`system/Dockerfile.mypage-api`（API サーバー）と `system/Dockerfile.mypage-maintenance-operator`（maintenance Job）は、digest 固定の Go / distroless ベースイメージから `linux/amd64` バイナリをビルドします（CGO 無効、タイムゾーン同梱、nonroot 実行、Secret やローカル環境ファイルは非同梱）。API イメージは API サーバーだけを含みます。operator イメージは maintenance operator（ENTRYPOINT）とメタデータ削除コマンド `/app/mypage-metadata-cleanup` だけを含みます。
 
 ```sh
 docker build --platform linux/amd64 --file system/Dockerfile.mypage-api --tag mypage-api:ci system
@@ -20,7 +20,13 @@ docker build --platform linux/amd64 --file system/Dockerfile.mypage-maintenance-
 bash system/scripts/check-mypage-operator-image.sh mypage-maintenance-operator:ci
 ```
 
-通常 CI ではネットワーク無効・read-only filesystem で実行し、API イメージでは `--check-config` で設定なし拒否・合成設定受理・nonroot・operator バイナリ非同梱を、operator イメージでは nonroot・引数なし拒否・API サーバー非同梱を確認します（実環境 ADC・Secret 値・Google OAuth・Cloud Run 起動の証明は含まず、CI で image push や cloud 認証は行いません）。
+通常 CI ではネットワーク無効・read-only filesystem で実行し、API イメージでは `--check-config` で設定なし拒否・合成設定受理・nonroot・operator とメタデータ削除コマンドのバイナリ非同梱を、operator イメージでは nonroot・operator の引数なし拒否・メタデータ削除コマンドの不正な引数と未設定の実行環境の拒否・API サーバー非同梱を確認します（実環境 ADC・Secret 値・Google OAuth・Cloud Run 起動の証明は含まず、CI で image push や cloud 認証は行いません）。
+
+---
+
+## メタデータ削除の Job と Cloud Scheduler
+
+runtime module は、公開メタデータ削除（`mypage-metadata-cleanup`、`-mode=run`）と独立監視（`mypage-metadata-health`、`-mode=health`）の 2 つの Cloud Run Job、専用の実行 SA・起動用 SA・カスタムロール、Cloud Scheduler を宣言します。2 つの Job は operator イメージの `/app/mypage-metadata-cleanup` を使い、作成後のイメージは maintenance Job と同じく `Deploy Maintenance Operator` が更新します。宣言の内容、作成用の一時権限（provider が作成直後に Scheduler の `resume` を呼ぶため `cloudscheduler.jobs.enable` を含み、Plan SA には付与しない）、Apply から Operator 配備・自然な実行の確認までの順序は [メタデータ削除の監視実装と接続手順](../../../docs/mypage/release/metadata-monitoring.md#実行基盤の宣言inframypage-platform) にまとめています。
 
 ---
 

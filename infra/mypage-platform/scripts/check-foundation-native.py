@@ -47,6 +47,26 @@ for rendered, (value, public) in zip(plans, ((None, False), (settings, False), (
              reader["name"] == "mypage-maintenance-operator" and
              reader["role"] == "projects/" + reader_role["project"] + "/roles/" + reader_role["role_id"] and
              reader["member"] == resources[runtime_contract.MAINTENANCE_JOB_INVOKER]["member"])
+        # Each schedule must start exactly its own Job, as the identity that holds
+        # only run.jobs.run on that Job, without retries.
+        invoker_role = resources[runtime_contract.METADATA_INVOKER_ROLE]
+        need(invoker_role["permissions"] == ["run.jobs.run"])
+        for mode in runtime_contract.METADATA_JOBS:
+            job = resources[runtime_contract.METADATA_JOB[mode]]
+            schedule = resources[runtime_contract.METADATA_SCHEDULE[mode]]
+            binding = resources[runtime_contract.METADATA_JOB_INVOKER[mode]]
+            target = schedule["http_target"][0]
+            need(target["uri"] == "https://run.googleapis.com/v2/projects/" + job["project"] + "/locations/" +
+                 job["location"] + "/jobs/" + job["name"] + ":run" and target["http_method"] == "POST")
+            retry = schedule["retry_config"][0]
+            need(schedule["region"] == job["location"] and retry["retry_count"] == 0 and
+                 retry["max_retry_duration"] == "0s")
+            need(binding["name"] == job["name"] and
+                 binding["role"] == "projects/" + invoker_role["project"] + "/roles/" + invoker_role["role_id"] and
+                 binding["member"] == "serviceAccount:" + target["oauth_token"][0]["service_account_email"])
+            task = job["template"][0]["template"][0]
+            need(task["service_account"] == runtime_contract.METADATA_RUNTIME_EMAIL and
+                 task["containers"][0]["args"] == ["-mode=" + mode])
     if public:
         # public Invokerだけはowner管理であり、Stateなしのmock Planがそれをcreate
         # しようとする経路は引き続き拒否する。実workflowでは固定importを使う。

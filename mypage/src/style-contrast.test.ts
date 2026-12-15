@@ -140,9 +140,12 @@ describe('配色トークンのコントラスト', () => {
 	it.each([
 		['--color-working-ink', '--color-working-bg'],
 		['--color-break-ink', '--color-break-bg'],
-	])('状態バッジの文字 %s は半透明の下地を %s に合成しても 4.5:1 以上', (fg, cardBg) => {
-		expect(contrast(color(fg), badgeOn(cardBg))).toBeGreaterThanOrEqual(4.5)
-	})
+	])(
+		'状態バッジの文字 %s は半透明の下地を %s に合成しても 4.5:1 以上',
+		(fg, cardBg) => {
+			expect(contrast(color(fg), badgeOn(cardBg))).toBeGreaterThanOrEqual(4.5)
+		},
+	)
 
 	it.each([
 		'--color-page',

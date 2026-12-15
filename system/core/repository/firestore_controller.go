@@ -14,6 +14,8 @@ import (
 	"google.golang.org/api/option"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+
+	"app.modules/core/timeutil"
 )
 
 type FirestoreControllerImplements struct {
@@ -477,13 +479,6 @@ func (c *FirestoreControllerImplements) DeleteSeat(ctx context.Context, tx *fire
 	return c.delete(ctx, tx, ref)
 }
 
-func (c *FirestoreControllerImplements) CreateLiveChatHistoryDoc(ctx context.Context, tx *firestore.Transaction,
-	liveChatHistoryDoc LiveChatHistoryDoc,
-) error {
-	ref := c.liveChatHistoryCollection().NewDoc()
-	return c.create(ctx, tx, ref, liveChatHistoryDoc)
-}
-
 func (c *FirestoreControllerImplements) Get500LiveChatHistoryDocIDsBeforeDate(ctx context.Context,
 	date time.Time,
 ) *firestore.DocumentIterator {
@@ -643,8 +638,12 @@ func (c *FirestoreControllerImplements) ReadAllMenuDocsOrderByCode(ctx context.C
 	return getDocDataFromIterator[MenuDoc](iter)
 }
 
+// CountUserOrdersOfTheDay は date を含む JST の暦日（0時から翌0時までの半開区間）における注文回数を返す。
+// date のタイムゾーンや実行環境の time.Local には依存しない。
 func (c *FirestoreControllerImplements) CountUserOrdersOfTheDay(ctx context.Context, userID string, date time.Time) (int64, error) {
-	start := time.Date(date.Year(), date.Month(), date.Day(), 0, 0, 0, 0, time.Local)
+	jst := timeutil.JapanLocation()
+	jstDate := date.In(jst)
+	start := time.Date(jstDate.Year(), jstDate.Month(), jstDate.Day(), 0, 0, 0, 0, jst)
 	end := start.AddDate(0, 0, 1)
 	query := c.orderHistoryCollection().
 		Where(UserIDDocProperty, "==", userID).
@@ -675,6 +674,7 @@ func (c *FirestoreControllerImplements) CreateOrderHistoryDoc(ctx context.Contex
 }
 
 func getDocDataFromIterator[T any](iter *firestore.DocumentIterator) ([]T, error) {
+	defer iter.Stop()
 	docs := make([]T, 0) // jsonになったときにnullとならないように。
 	for {
 		doc, err := iter.Next()

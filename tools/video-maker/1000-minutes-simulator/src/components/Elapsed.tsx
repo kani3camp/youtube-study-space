@@ -1,8 +1,8 @@
 import { useTranslation } from 'next-i18next/pages'
 import type { FC } from 'react'
 import { HiClock } from 'react-icons/hi'
-import * as styles from '../styles/Elapsed.styles'
 import * as common from '../styles/common.styles'
+import * as styles from '../styles/Elapsed.styles'
 
 type Props = {
 	elapsedSeconds: number

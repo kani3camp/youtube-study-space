@@ -163,8 +163,11 @@ class ValidationSandboxTest(unittest.TestCase):
 
     def test_shards_start_after_static_checks_finish_and_overlap(self):
         # contracts outlives native, so native's failure is collected out of completion order.
+        # native also sleeps so it is still running when contracts starts; an instant native shard
+        # can finish before contracts is spawned and break the overlap assertion.
         result, calls = self.run_docker_step(next(self.jobs()), ('terraform-tests native',),
-                                             delays={'terraform-static': 0.5, 'terraform-tests contracts': 1.5})
+                                             delays={'terraform-static': 0.5, 'terraform-tests native': 0.5,
+                                                     'terraform-tests contracts': 1.5})
         self.assertEqual(result.returncode, 1)
         self.assertIn('terraform-tests native: FAIL (exit 17)', result.stdout)
         self.assertIn('terraform-tests contracts: PASS', result.stdout)

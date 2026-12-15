@@ -62,7 +62,8 @@ class WorkflowSafetyTest(unittest.TestCase):
         jobs = self.caller['jobs']
         check = jobs['ci-gate']
         self.assertEqual(check['if'], 'always()')
-        self.assertEqual(set(check['needs']), set(jobs) - {'ci-gate'})
+        # Advisory jobs stay outside the gate so that their failure never blocks a merge.
+        self.assertEqual(set(check['needs']), set(jobs) - {'ci-gate'} - gate.ADVISORY)
         self.assertEqual(set(check['needs']), gate.DEPENDENCIES)
         step = next(s for s in check['steps'] if 'check-ci-results.py' in s.get('run', ''))
         self.assertNotIn('if', step)

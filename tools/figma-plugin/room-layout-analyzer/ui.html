@@ -16,17 +16,43 @@
 </head>
 <body>
   <button id="getFramesButton">Get Frames</button>
-  <div id="errorMessage" role="alert" aria-live="polite" style="color: #e03e3e; margin: 8px 0; display: none;"></div>
+  <div id="errorMessage" role="alert" style="color: #e03e3e; margin: 8px 0; display: none;"></div>
   <ul id="frameList"></ul>
   
-  <select id="download-frame-select">
+  <select id="download-frame-select" disabled>
     
   </select>
-  <button id="downloadFile">Download File</button>
+  <button id="downloadFile" disabled>Download File</button>
   
 
   <script>
     let layoutFrames = [];
+
+    // ダウンロード対象は最後に成功した抽出結果だけにする。抽出エラー時は古い結果を残さず、ダウンロードできない状態に戻す。
+    function setLayoutFrames(frames) {
+        layoutFrames = frames;
+
+        const frameList = document.getElementById('frameList');
+        frameList.innerHTML = '';
+        frames.forEach(frame => {
+            const li = document.createElement('li');
+            li.textContent = `${frame.frameName}`;
+            frameList.appendChild(li);
+        });
+
+        const downloadFrameSelect = document.getElementById('download-frame-select');
+        downloadFrameSelect.innerHTML = '';
+        frames.forEach(frame => {
+            const option = document.createElement('option');
+            option.value = frame.frameName;
+            option.textContent = frame.frameName;
+            downloadFrameSelect.appendChild(option);
+        });
+
+        const hasFrames = frames.length > 0;
+        downloadFrameSelect.disabled = !hasFrames;
+        document.getElementById('downloadFile').disabled = !hasFrames;
+    }
     
     document.getElementById('getFramesButton').onclick = () => {
         parent.postMessage({ pluginMessage: { type: 'getFrames' } }, '*');
@@ -38,26 +64,9 @@
         if (msg.type === 'frameList') {
             errorEl.style.display = 'none';
             errorEl.textContent = '';
-            const frameList = document.getElementById('frameList');
-            frameList.innerHTML = '';
-
-            msg.frames.forEach(frame => {
-                const li = document.createElement('li');
-                li.textContent = `${frame.frameName}`;
-                frameList.appendChild(li);
-            });
-            
-            layoutFrames = msg.frames;
-            let downloadFrameSelect = document.getElementById('download-frame-select');
-            downloadFrameSelect.innerHTML = '';
-            msg.frames.forEach(frame => {
-                let option = document.createElement('option');
-                option.value = frame.frameName;
-                option.textContent = frame.frameName;
-                option.innerText = frame.frameName;
-                downloadFrameSelect.appendChild(option);
-            });
+            setLayoutFrames(msg.frames);
         } else if (msg.type === 'error') {
+            setLayoutFrames([]);
             errorEl.textContent = 'エラー: ' + msg.message;
             errorEl.style.display = 'block';
         }
