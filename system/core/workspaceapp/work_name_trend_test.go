@@ -23,6 +23,22 @@ import (
 	mock_myfirestore "app.modules/core/repository/mocks"
 )
 
+func completedMessagePayload(id string, outputText string) map[string]any {
+	return map[string]any{
+		"id":     id,
+		"status": "completed",
+		"output": []any{
+			map[string]any{
+				"type":   "message",
+				"status": "completed",
+				"content": []any{
+					map[string]any{"type": "output_text", "text": outputText},
+				},
+			},
+		},
+	}
+}
+
 func TestGenerateWorkNameTrendRankingsDoesNotLogWorkNamesOrResponse(t *testing.T) {
 	const workName = "PRIVATE_WORK_TITLE_481"
 	const responseExample = "PRIVATE_MODEL_EXAMPLE_731"
@@ -36,11 +52,7 @@ func TestGenerateWorkNameTrendRankingsDoesNotLogWorkNamesOrResponse(t *testing.T
 			t.Error("expected synthetic work name in provider request")
 		}
 		w.Header().Set("Content-Type", "application/json")
-		if err := json.NewEncoder(w).Encode(map[string]any{
-			"output": []any{map[string]any{
-				"type": "message", "content": []any{map[string]any{"type": "output_text", "text": responseText}},
-			}},
-		}); err != nil {
+		if err := json.NewEncoder(w).Encode(completedMessagePayload("resp_ok_1", responseText)); err != nil {
 			t.Errorf("write provider response: %v", err)
 		}
 	}))
@@ -61,6 +73,40 @@ func TestGenerateWorkNameTrendRankingsDoesNotLogWorkNamesOrResponse(t *testing.T
 	assert.NotContains(t, logs.String(), workName)
 	assert.NotContains(t, logs.String(), responseExample)
 	assert.NotContains(t, logs.String(), responseText)
+}
+
+func TestGenerateWorkNameTrendRankingsAcceptsReasoningWithMessage(t *testing.T) {
+	responseText := `{"rankings":[{"rank":1,"genre":"study","count":3,"examples":["math","english"]}]}`
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if err := json.NewEncoder(w).Encode(map[string]any{
+			"id":     "resp_reasoning_ok",
+			"status": "completed",
+			"output": []any{
+				map[string]any{
+					"type": "reasoning",
+					"id":   "rs_1",
+				},
+				map[string]any{
+					"type":   "message",
+					"status": "completed",
+					"content": []any{
+						map[string]any{"type": "output_text", "text": responseText},
+					},
+				},
+			},
+		}); err != nil {
+			t.Errorf("write provider response: %v", err)
+		}
+	}))
+	defer server.Close()
+
+	client := openai.NewClient(option.WithBaseURL(server.URL), option.WithAPIKey("synthetic-test-key"))
+	rankings, err := generateWorkNameTrendRankingsWithClient(context.Background(), client, []string{"math"})
+	require.NoError(t, err)
+	assert.Equal(t, []repository.WorkNameTrendRanking{
+		{Rank: 1, Genre: "study", Count: 3, Examples: []string{"math", "english"}},
+	}, rankings)
 }
 
 func TestGenerateWorkNameTrendRankingsProviderErrorDoesNotLeakResponse(t *testing.T) {
@@ -94,11 +140,7 @@ func TestGenerateWorkNameTrendRankingsInvalidResponseDoesNotLogOutput(t *testing
 	const privateOutput = "PRIVATE_INVALID_MODEL_OUTPUT_733"
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		if err := json.NewEncoder(w).Encode(map[string]any{
-			"output": []any{map[string]any{
-				"type": "message", "content": []any{map[string]any{"type": "output_text", "text": privateOutput}},
-			}},
-		}); err != nil {
+		if err := json.NewEncoder(w).Encode(completedMessagePayload("resp_invalid_json_1", privateOutput)); err != nil {
 			t.Errorf("write provider response: %v", err)
 		}
 	}))
@@ -112,9 +154,292 @@ func TestGenerateWorkNameTrendRankingsInvalidResponseDoesNotLogOutput(t *testing
 	client := openai.NewClient(option.WithBaseURL(server.URL), option.WithAPIKey("synthetic-test-key"))
 	_, err := generateWorkNameTrendRankingsWithClient(context.Background(), client, []string{"PRIVATE_WORK_TITLE_483"})
 	require.Error(t, err)
+	var respErr *WorkNameTrendResponseError
+	require.ErrorAs(t, err, &respErr)
+	assert.Equal(t, WorkNameTrendFailureInvalidJSON, respErr.FailureReason)
+	assert.Equal(t, "resp_invalid_json_1", respErr.ResponseID)
+	assert.Equal(t, "completed", respErr.ResponseStatus)
+	assert.NotContains(t, err.Error(), privateOutput)
 	assert.Contains(t, logs.String(), `"error_class":"invalid_response"`)
+	assert.Contains(t, logs.String(), `"failure_reason":"invalid_json"`)
+	assert.Contains(t, logs.String(), `"response_id":"resp_invalid_json_1"`)
+	assert.Contains(t, logs.String(), `"response_status":"completed"`)
 	assert.NotContains(t, logs.String(), privateOutput)
 	assert.NotContains(t, logs.String(), "PRIVATE_WORK_TITLE_483")
+}
+
+func TestGenerateWorkNameTrendRankingsRejectsAbnormalResponsesAPIStates(t *testing.T) {
+	const privateText = "PRIVATE_AI_CONTENT_999"
+
+	tests := []struct {
+		name              string
+		payload           map[string]any
+		wantReason        WorkNameTrendFailureReason
+		wantLogSubstrings []string
+	}{
+		{
+			name: "incomplete max_output_tokens",
+			payload: map[string]any{
+				"id":                 "resp_inc_tokens",
+				"status":             "incomplete",
+				"incomplete_details": map[string]any{"reason": "max_output_tokens"},
+				"output": []any{map[string]any{
+					"type":    "message",
+					"status":  "incomplete",
+					"content": []any{map[string]any{"type": "output_text", "text": privateText}},
+				}},
+			},
+			wantReason: WorkNameTrendFailureIncomplete,
+			wantLogSubstrings: []string{
+				`"error_class":"invalid_response"`,
+				`"failure_reason":"incomplete"`,
+				`"response_id":"resp_inc_tokens"`,
+				`"response_status":"incomplete"`,
+				`"incomplete_reason":"max_output_tokens"`,
+			},
+		},
+		{
+			name: "incomplete content_filter",
+			payload: map[string]any{
+				"id":                 "resp_inc_filter",
+				"status":             "incomplete",
+				"incomplete_details": map[string]any{"reason": "content_filter"},
+				"output":             []any{},
+			},
+			wantReason: WorkNameTrendFailureIncomplete,
+			wantLogSubstrings: []string{
+				`"failure_reason":"incomplete"`,
+				`"incomplete_reason":"content_filter"`,
+			},
+		},
+		{
+			name: "failed response status with error code",
+			payload: map[string]any{
+				"id":     "resp_failed_1",
+				"status": "failed",
+				"error":  map[string]any{"code": "server_error", "message": privateText},
+				"output": []any{},
+			},
+			wantReason: WorkNameTrendFailureUnexpectedStatus,
+			wantLogSubstrings: []string{
+				`"failure_reason":"unexpected_status"`,
+				`"response_id":"resp_failed_1"`,
+				`"response_status":"failed"`,
+				`"response_error_code":"server_error"`,
+			},
+		},
+		{
+			name: "in_progress status",
+			payload: map[string]any{
+				"id":     "resp_in_progress",
+				"status": "in_progress",
+				"output": []any{},
+			},
+			wantReason: WorkNameTrendFailureUnexpectedStatus,
+			wantLogSubstrings: []string{
+				`"failure_reason":"unexpected_status"`,
+				`"response_status":"in_progress"`,
+			},
+		},
+		{
+			name: "missing status",
+			payload: map[string]any{
+				"id": "resp_no_status",
+				"output": []any{map[string]any{
+					"type":    "message",
+					"content": []any{map[string]any{"type": "output_text", "text": `{"rankings":[]}`}},
+				}},
+			},
+			wantReason: WorkNameTrendFailureUnexpectedStatus,
+			wantLogSubstrings: []string{
+				`"failure_reason":"unexpected_status"`,
+				`"response_id":"resp_no_status"`,
+			},
+		},
+		{
+			name: "completed status but error object populated",
+			payload: map[string]any{
+				"id":     "resp_completed_err",
+				"status": "completed",
+				"error":  map[string]any{"code": "server_error", "message": privateText},
+				"output": []any{map[string]any{
+					"type":    "message",
+					"content": []any{map[string]any{"type": "output_text", "text": `{"rankings":[]}`}},
+				}},
+			},
+			wantReason: WorkNameTrendFailureResponseError,
+			wantLogSubstrings: []string{
+				`"failure_reason":"response_error"`,
+				`"response_error_code":"server_error"`,
+			},
+		},
+		{
+			name: "message item status incomplete",
+			payload: map[string]any{
+				"id":     "resp_msg_incomplete",
+				"status": "completed",
+				"output": []any{map[string]any{
+					"type":    "message",
+					"status":  "incomplete",
+					"content": []any{map[string]any{"type": "output_text", "text": `{"rankings":[]}`}},
+				}},
+			},
+			wantReason: WorkNameTrendFailureIncomplete,
+			wantLogSubstrings: []string{
+				`"failure_reason":"incomplete"`,
+				`"validation_code":"message_incomplete"`,
+			},
+		},
+		{
+			name: "refusal content only",
+			payload: map[string]any{
+				"id":     "resp_refusal_1",
+				"status": "completed",
+				"output": []any{map[string]any{
+					"type":    "message",
+					"status":  "completed",
+					"content": []any{map[string]any{"type": "refusal", "refusal": privateText}},
+				}},
+			},
+			wantReason: WorkNameTrendFailureRefusal,
+			wantLogSubstrings: []string{
+				`"failure_reason":"refusal"`,
+				`"response_id":"resp_refusal_1"`,
+			},
+		},
+		{
+			name: "refusal mixed with output_text",
+			payload: map[string]any{
+				"id":     "resp_refusal_mixed",
+				"status": "completed",
+				"output": []any{map[string]any{
+					"type":   "message",
+					"status": "completed",
+					"content": []any{
+						map[string]any{"type": "output_text", "text": `{"rankings":[]}`},
+						map[string]any{"type": "refusal", "refusal": privateText},
+					},
+				}},
+			},
+			wantReason: WorkNameTrendFailureRefusal,
+			wantLogSubstrings: []string{
+				`"failure_reason":"refusal"`,
+			},
+		},
+		{
+			name: "no output items",
+			payload: map[string]any{
+				"id":     "resp_no_output",
+				"status": "completed",
+				"output": []any{},
+			},
+			wantReason: WorkNameTrendFailureMissingOutputText,
+			wantLogSubstrings: []string{
+				`"failure_reason":"missing_output_text"`,
+			},
+		},
+		{
+			name: "reasoning item only without message",
+			payload: map[string]any{
+				"id":     "resp_reasoning_only",
+				"status": "completed",
+				"output": []any{map[string]any{"type": "reasoning", "id": "rs_1"}},
+			},
+			wantReason: WorkNameTrendFailureMissingOutputText,
+			wantLogSubstrings: []string{
+				`"failure_reason":"missing_output_text"`,
+			},
+		},
+		{
+			name: "unexpected output item type",
+			payload: map[string]any{
+				"id":     "resp_tool_call",
+				"status": "completed",
+				"output": []any{map[string]any{"type": "function_call", "name": privateText}},
+			},
+			wantReason: WorkNameTrendFailureUnexpectedOutputType,
+			wantLogSubstrings: []string{
+				`"failure_reason":"unexpected_output_type"`,
+			},
+		},
+		{
+			name: "unexpected message content type",
+			payload: map[string]any{
+				"id":     "resp_bad_content_type",
+				"status": "completed",
+				"output": []any{map[string]any{
+					"type":    "message",
+					"status":  "completed",
+					"content": []any{map[string]any{"type": "audio", "text": privateText}},
+				}},
+			},
+			wantReason: WorkNameTrendFailureUnexpectedContent,
+			wantLogSubstrings: []string{
+				`"failure_reason":"unexpected_content_type"`,
+			},
+		},
+		{
+			name: "empty output text",
+			payload: map[string]any{
+				"id":     "resp_empty_text",
+				"status": "completed",
+				"output": []any{map[string]any{
+					"type":    "message",
+					"status":  "completed",
+					"content": []any{map[string]any{"type": "output_text", "text": "   \n\t "}},
+				}},
+			},
+			wantReason: WorkNameTrendFailureEmptyOutputText,
+			wantLogSubstrings: []string{
+				`"failure_reason":"empty_output_text"`,
+			},
+		},
+		{
+			name: "unknown field does not leak field name",
+			payload: completedMessagePayload(
+				"resp_unknown_field",
+				`{"rankings":[],"`+privateText+`":1}`,
+			),
+			wantReason: WorkNameTrendFailureSchemaMismatch,
+			wantLogSubstrings: []string{
+				`"failure_reason":"schema_mismatch"`,
+				`"validation_code":"unknown_field"`,
+			},
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				if err := json.NewEncoder(w).Encode(tc.payload); err != nil {
+					t.Errorf("write provider response: %v", err)
+				}
+			}))
+			defer server.Close()
+
+			var logs bytes.Buffer
+			previousLogger := slog.Default()
+			slog.SetDefault(slog.New(slog.NewJSONHandler(&logs, nil)))
+			t.Cleanup(func() { slog.SetDefault(previousLogger) })
+
+			client := openai.NewClient(option.WithBaseURL(server.URL), option.WithAPIKey("synthetic-test-key"))
+			rankings, err := generateWorkNameTrendRankingsWithClient(context.Background(), client, []string{"PRIVATE_WORK_999"})
+			require.Error(t, err)
+			assert.Nil(t, rankings)
+
+			var respErr *WorkNameTrendResponseError
+			require.ErrorAs(t, err, &respErr)
+			assert.Equal(t, tc.wantReason, respErr.FailureReason)
+
+			for _, want := range tc.wantLogSubstrings {
+				assert.Contains(t, logs.String(), want)
+			}
+			assert.NotContains(t, logs.String(), privateText)
+			assert.NotContains(t, err.Error(), privateText)
+			assert.NotContains(t, logs.String(), "PRIVATE_WORK_999")
+		})
+	}
 }
 
 func TestUpdateWorkNameTrend_EmptyWorkNames(t *testing.T) {
@@ -158,24 +483,157 @@ func TestUpdateWorkNameTrend_EmptyWorkNames(t *testing.T) {
 	assert.Equal(t, fixedNow, savedWorkNameTrend.RankedAt)
 }
 
+func TestUpdateWorkNameTrend_SavesValidResponseToFirestore(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if err := json.NewEncoder(w).Encode(completedMessagePayload(
+			"resp_valid_save",
+			`{"rankings":[{"rank":1,"genre":"語学","count":2,"examples":["英単語","リスニング"]}]}`,
+		)); err != nil {
+			t.Errorf("write provider response: %v", err)
+		}
+	}))
+	defer server.Close()
+
+	ctx := context.Background()
+	fixedNow := time.Date(2026, time.May, 10, 12, 0, 0, 0, time.UTC)
+	mockDB := mock_myfirestore.NewMockRepository(ctrl)
+	mockFirestoreClient := mock_myfirestore.NewMockDBClient(ctrl)
+
+	mockDB.EXPECT().ReadActiveWorkNameSeats(gomock.Any(), true).Return([]repository.SeatDoc{{WorkName: "英単語"}}, nil).Times(1)
+	mockDB.EXPECT().ReadActiveWorkNameSeats(gomock.Any(), false).Return([]repository.SeatDoc{{WorkName: "リスニング"}}, nil).Times(1)
+	mockDB.EXPECT().FirestoreClient().Return(mockFirestoreClient).Times(1)
+
+	var saved *repository.WorkNameTrendDoc
+	mockDB.EXPECT().UpdateWorkNameTrend(gomock.Any(), gomock.Any(), gomock.Any()).
+		DoAndReturn(func(ctx context.Context, tx *firestore.Transaction, doc repository.WorkNameTrendDoc) error {
+			saved = &doc
+			return nil
+		}).
+		Times(1)
+	mockFirestoreClient.EXPECT().RunTransaction(gomock.Any(), gomock.Any()).
+		DoAndReturn(func(ctx context.Context, f func(context.Context, *firestore.Transaction) error, opts ...firestore.TransactionOption) error {
+			return f(ctx, &firestore.Transaction{})
+		}).
+		Times(1)
+
+	app := WorkspaceApp{
+		Repository:                 mockDB,
+		nowFunc:                    func() time.Time { return fixedNow },
+		workNameTrendOpenAIBaseURL: server.URL,
+	}
+
+	err := app.UpdateWorkNameTrend(ctx, "synthetic-test-key")
+	require.NoError(t, err)
+	require.NotNil(t, saved)
+	assert.Equal(t, repository.WorkNameTrendDoc{
+		Ranking: []repository.WorkNameTrendRanking{
+			{Rank: 1, Genre: "語学", Count: 2, Examples: []string{"英単語", "リスニング"}},
+		},
+		RankedAt: fixedNow,
+	}, *saved)
+}
+
+func TestUpdateWorkNameTrend_DoesNotUpdateOrOverwriteExistingDataOnAbnormalResponse(t *testing.T) {
+	existingDoc := repository.WorkNameTrendDoc{
+		Ranking: []repository.WorkNameTrendRanking{
+			{Rank: 1, Genre: "語学", Count: 5, Examples: []string{"英単語"}},
+		},
+		RankedAt: time.Date(2026, time.May, 10, 11, 0, 0, 0, time.UTC),
+	}
+
+	cases := []struct {
+		name       string
+		payload    map[string]any
+		wantReason WorkNameTrendFailureReason
+	}{
+		{
+			name: "incomplete response",
+			payload: map[string]any{
+				"id":                 "resp_inc",
+				"status":             "incomplete",
+				"incomplete_details": map[string]any{"reason": "max_output_tokens"},
+				"output":             []any{},
+			},
+			wantReason: WorkNameTrendFailureIncomplete,
+		},
+		{
+			name: "refusal response",
+			payload: map[string]any{
+				"id":     "resp_refusal",
+				"status": "completed",
+				"output": []any{map[string]any{
+					"type":    "message",
+					"status":  "completed",
+					"content": []any{map[string]any{"type": "refusal", "refusal": "cannot comply"}},
+				}},
+			},
+			wantReason: WorkNameTrendFailureRefusal,
+		},
+		{
+			name:       "rankings null",
+			payload:    completedMessagePayload("resp_null", `{"rankings":null}`),
+			wantReason: WorkNameTrendFailureSchemaMismatch,
+		},
+		{
+			name:       "rankings missing",
+			payload:    completedMessagePayload("resp_missing", `{}`),
+			wantReason: WorkNameTrendFailureSchemaMismatch,
+		},
+		{
+			name:       "examples null",
+			payload:    completedMessagePayload("resp_examples_null", `{"rankings":[{"rank":1,"genre":"語学","count":2,"examples":null}]}`),
+			wantReason: WorkNameTrendFailureSchemaMismatch,
+		},
+		{
+			name:       "invalid json",
+			payload:    completedMessagePayload("resp_bad_json", `{invalid`),
+			wantReason: WorkNameTrendFailureInvalidJSON,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			ctrl := gomock.NewController(t)
+			defer ctrl.Finish()
+
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				if err := json.NewEncoder(w).Encode(tc.payload); err != nil {
+					t.Errorf("write provider response: %v", err)
+				}
+			}))
+			defer server.Close()
+
+			storedDoc := existingDoc
+			mockDB := mock_myfirestore.NewMockRepository(ctrl)
+			mockDB.EXPECT().ReadActiveWorkNameSeats(gomock.Any(), true).Return([]repository.SeatDoc{{WorkName: "英語"}}, nil).Times(1)
+			mockDB.EXPECT().ReadActiveWorkNameSeats(gomock.Any(), false).Return([]repository.SeatDoc{}, nil).Times(1)
+			// Firestore 更新やトランザクション開始が一切呼ばれないことを保証する。
+			mockDB.EXPECT().FirestoreClient().Times(0)
+			mockDB.EXPECT().UpdateWorkNameTrend(gomock.Any(), gomock.Any(), gomock.Any()).Times(0)
+
+			app := WorkspaceApp{
+				Repository:                 mockDB,
+				workNameTrendOpenAIBaseURL: server.URL,
+			}
+
+			err := app.UpdateWorkNameTrend(context.Background(), "synthetic-test-key")
+			require.Error(t, err)
+			var respErr *WorkNameTrendResponseError
+			require.ErrorAs(t, err, &respErr)
+			assert.Equal(t, tc.wantReason, respErr.FailureReason)
+			// 既存の保存済みデータは変更も空配列上書きもされない。
+			assert.Equal(t, existingDoc, storedDoc)
+		})
+	}
+}
+
 func TestParseWorkNameTrendRankings(t *testing.T) {
-	t.Run("rankings欠落は空スライスに正規化する", func(t *testing.T) {
-		rankings, err := parseWorkNameTrendRankings(`{}`)
-
-		require.NoError(t, err)
-		assert.NotNil(t, rankings)
-		assert.Empty(t, rankings)
-	})
-
-	t.Run("rankings nullは空スライスに正規化する", func(t *testing.T) {
-		rankings, err := parseWorkNameTrendRankings(`{"rankings":null}`)
-
-		require.NoError(t, err)
-		assert.NotNil(t, rankings)
-		assert.Empty(t, rankings)
-	})
-
-	t.Run("rankings空配列は空スライスに正規化する", func(t *testing.T) {
+	t.Run("rankings空配列は空スライスとして受理する", func(t *testing.T) {
 		rankings, err := parseWorkNameTrendRankings(`{"rankings":[]}`)
 
 		require.NoError(t, err)
@@ -197,12 +655,259 @@ func TestParseWorkNameTrendRankings(t *testing.T) {
 		}, rankings)
 	})
 
-	t.Run("invalid JSONはエラーを返す", func(t *testing.T) {
-		rankings, err := parseWorkNameTrendRankings(`{`)
+	t.Run("最大5件・各5例のランキングは受理する", func(t *testing.T) {
+		input := `{"rankings":[` +
+			`{"rank":1,"genre":"g1","count":10,"examples":["a","b","c","d","e"]},` +
+			`{"rank":2,"genre":"g2","count":8,"examples":["a"]},` +
+			`{"rank":3,"genre":"g3","count":6,"examples":["a"]},` +
+			`{"rank":4,"genre":"g4","count":4,"examples":["a"]},` +
+			`{"rank":5,"genre":"g5","count":1,"examples":["a"]}` +
+			`]}`
+		rankings, err := parseWorkNameTrendRankings(input)
 
-		require.Error(t, err)
-		assert.Nil(t, rankings)
+		require.NoError(t, err)
+		require.Len(t, rankings, 5)
+		assert.Equal(t, 5, rankings[4].Rank)
+		assert.Equal(t, []string{"a", "b", "c", "d", "e"}, rankings[0].Examples)
 	})
+
+	invalidCases := []struct {
+		name           string
+		input          string
+		wantReason     WorkNameTrendFailureReason
+		wantValidation string
+	}{
+		{
+			name:       "空文字",
+			input:      ``,
+			wantReason: WorkNameTrendFailureEmptyOutputText,
+		},
+		{
+			name:       "空白のみ",
+			input:      " \n\t ",
+			wantReason: WorkNameTrendFailureEmptyOutputText,
+		},
+		{
+			name:           "不正JSON",
+			input:          `{`,
+			wantReason:     WorkNameTrendFailureInvalidJSON,
+			wantValidation: "syntax_error",
+		},
+		{
+			name:           "末尾余剰JSONオブジェクト",
+			input:          `{"rankings":[]}{"rankings":[]}`,
+			wantReason:     WorkNameTrendFailureInvalidJSON,
+			wantValidation: "trailing_tokens",
+		},
+		{
+			name:           "末尾余剰nullトークン",
+			input:          `{"rankings":[]} null`,
+			wantReason:     WorkNameTrendFailureInvalidJSON,
+			wantValidation: "trailing_tokens",
+		},
+		{
+			name:           "末尾余剰ゴミ文字",
+			input:          `{"rankings":[]} extra`,
+			wantReason:     WorkNameTrendFailureInvalidJSON,
+			wantValidation: "trailing_tokens",
+		},
+		{
+			name:           "ルートがnull",
+			input:          `null`,
+			wantReason:     WorkNameTrendFailureSchemaMismatch,
+			wantValidation: "root_null",
+		},
+		{
+			name:           "ルートが配列",
+			input:          `[]`,
+			wantReason:     WorkNameTrendFailureSchemaMismatch,
+			wantValidation: "type_mismatch",
+		},
+		{
+			name:           "rankings欠落",
+			input:          `{}`,
+			wantReason:     WorkNameTrendFailureSchemaMismatch,
+			wantValidation: "rankings_missing_or_null",
+		},
+		{
+			name:           "rankings null",
+			input:          `{"rankings":null}`,
+			wantReason:     WorkNameTrendFailureSchemaMismatch,
+			wantValidation: "rankings_missing_or_null",
+		},
+		{
+			name:           "rankingsが配列ではない",
+			input:          `{"rankings":"bad"}`,
+			wantReason:     WorkNameTrendFailureSchemaMismatch,
+			wantValidation: "type_mismatch",
+		},
+		{
+			name: "rankingsが6件以上",
+			input: `{"rankings":[` +
+				`{"rank":1,"genre":"g1","count":6,"examples":["a"]},` +
+				`{"rank":2,"genre":"g2","count":5,"examples":["a"]},` +
+				`{"rank":3,"genre":"g3","count":4,"examples":["a"]},` +
+				`{"rank":4,"genre":"g4","count":3,"examples":["a"]},` +
+				`{"rank":5,"genre":"g5","count":2,"examples":["a"]},` +
+				`{"rank":6,"genre":"g6","count":1,"examples":["a"]}` +
+				`]}`,
+			wantReason:     WorkNameTrendFailureSchemaMismatch,
+			wantValidation: "rankings_too_many",
+		},
+		{
+			name:           "ranking要素がnull",
+			input:          `{"rankings":[null]}`,
+			wantReason:     WorkNameTrendFailureSchemaMismatch,
+			wantValidation: "ranking_item_null",
+		},
+		{
+			name:           "必須フィールドrank欠落",
+			input:          `{"rankings":[{"genre":"study","count":1,"examples":["math"]}]}`,
+			wantReason:     WorkNameTrendFailureSchemaMismatch,
+			wantValidation: "rank_missing_or_null",
+		},
+		{
+			name:           "必須フィールドgenre欠落",
+			input:          `{"rankings":[{"rank":1,"count":1,"examples":["math"]}]}`,
+			wantReason:     WorkNameTrendFailureSchemaMismatch,
+			wantValidation: "genre_missing_or_null",
+		},
+		{
+			name:           "必須フィールドcount欠落",
+			input:          `{"rankings":[{"rank":1,"genre":"study","examples":["math"]}]}`,
+			wantReason:     WorkNameTrendFailureSchemaMismatch,
+			wantValidation: "count_missing_or_null",
+		},
+		{
+			name:           "必須フィールドexamples欠落",
+			input:          `{"rankings":[{"rank":1,"genre":"study","count":1}]}`,
+			wantReason:     WorkNameTrendFailureSchemaMismatch,
+			wantValidation: "examples_missing_or_null",
+		},
+		{
+			name:           "examples null",
+			input:          `{"rankings":[{"rank":1,"genre":"study","count":1,"examples":null}]}`,
+			wantReason:     WorkNameTrendFailureSchemaMismatch,
+			wantValidation: "examples_missing_or_null",
+		},
+		{
+			name:           "examples空配列",
+			input:          `{"rankings":[{"rank":1,"genre":"study","count":1,"examples":[]}]}`,
+			wantReason:     WorkNameTrendFailureSchemaMismatch,
+			wantValidation: "examples_length_out_of_range",
+		},
+		{
+			name:           "examplesが6件以上",
+			input:          `{"rankings":[{"rank":1,"genre":"study","count":1,"examples":["1","2","3","4","5","6"]}]}`,
+			wantReason:     WorkNameTrendFailureSchemaMismatch,
+			wantValidation: "examples_length_out_of_range",
+		},
+		{
+			name:           "examples要素がnull",
+			input:          `{"rankings":[{"rank":1,"genre":"study","count":1,"examples":[null]}]}`,
+			wantReason:     WorkNameTrendFailureSchemaMismatch,
+			wantValidation: "example_null",
+		},
+		{
+			name:           "examples要素が空文字",
+			input:          `{"rankings":[{"rank":1,"genre":"study","count":1,"examples":[""]}]}`,
+			wantReason:     WorkNameTrendFailureSchemaMismatch,
+			wantValidation: "example_empty",
+		},
+		{
+			name:           "examples要素が空白のみ",
+			input:          `{"rankings":[{"rank":1,"genre":"study","count":1,"examples":["  \t "]}]}`,
+			wantReason:     WorkNameTrendFailureSchemaMismatch,
+			wantValidation: "example_empty",
+		},
+		{
+			name:           "genreが空文字",
+			input:          `{"rankings":[{"rank":1,"genre":"","count":1,"examples":["math"]}]}`,
+			wantReason:     WorkNameTrendFailureSchemaMismatch,
+			wantValidation: "genre_empty",
+		},
+		{
+			name:           "genreが空白のみ",
+			input:          `{"rankings":[{"rank":1,"genre":"   ","count":1,"examples":["math"]}]}`,
+			wantReason:     WorkNameTrendFailureSchemaMismatch,
+			wantValidation: "genre_empty",
+		},
+		{
+			name:           "rankが0",
+			input:          `{"rankings":[{"rank":0,"genre":"study","count":1,"examples":["math"]}]}`,
+			wantReason:     WorkNameTrendFailureSchemaMismatch,
+			wantValidation: "rank_out_of_range",
+		},
+		{
+			name:           "rankが6",
+			input:          `{"rankings":[{"rank":6,"genre":"study","count":1,"examples":["math"]}]}`,
+			wantReason:     WorkNameTrendFailureSchemaMismatch,
+			wantValidation: "rank_out_of_range",
+		},
+		{
+			name:           "rankが小数",
+			input:          `{"rankings":[{"rank":1.5,"genre":"study","count":1,"examples":["math"]}]}`,
+			wantReason:     WorkNameTrendFailureSchemaMismatch,
+			wantValidation: "type_mismatch",
+		},
+		{
+			name:           "rankが重複",
+			input:          `{"rankings":[{"rank":1,"genre":"study","count":2,"examples":["math"]},{"rank":1,"genre":"work","count":1,"examples":["docs"]}]}`,
+			wantReason:     WorkNameTrendFailureSchemaMismatch,
+			wantValidation: "rank_invalid_sequence",
+		},
+		{
+			name:           "rankが逆順",
+			input:          `{"rankings":[{"rank":2,"genre":"study","count":2,"examples":["math"]},{"rank":1,"genre":"work","count":1,"examples":["docs"]}]}`,
+			wantReason:     WorkNameTrendFailureSchemaMismatch,
+			wantValidation: "rank_invalid_sequence",
+		},
+		{
+			name:           "rankに欠番がある",
+			input:          `{"rankings":[{"rank":1,"genre":"study","count":2,"examples":["math"]},{"rank":3,"genre":"work","count":1,"examples":["docs"]}]}`,
+			wantReason:     WorkNameTrendFailureSchemaMismatch,
+			wantValidation: "rank_invalid_sequence",
+		},
+		{
+			name:           "countが0",
+			input:          `{"rankings":[{"rank":1,"genre":"study","count":0,"examples":["math"]}]}`,
+			wantReason:     WorkNameTrendFailureSchemaMismatch,
+			wantValidation: "count_out_of_range",
+		},
+		{
+			name:           "countが負数",
+			input:          `{"rankings":[{"rank":1,"genre":"study","count":-3,"examples":["math"]}]}`,
+			wantReason:     WorkNameTrendFailureSchemaMismatch,
+			wantValidation: "count_out_of_range",
+		},
+		{
+			name:           "トップレベルに追加プロパティ",
+			input:          `{"rankings":[],"extra":true}`,
+			wantReason:     WorkNameTrendFailureSchemaMismatch,
+			wantValidation: "unknown_field",
+		},
+		{
+			name:           "ranking要素に追加プロパティ",
+			input:          `{"rankings":[{"rank":1,"genre":"study","count":1,"examples":["math"],"extra":"x"}]}`,
+			wantReason:     WorkNameTrendFailureSchemaMismatch,
+			wantValidation: "unknown_field",
+		},
+	}
+
+	for _, tc := range invalidCases {
+		t.Run(tc.name, func(t *testing.T) {
+			rankings, err := parseWorkNameTrendRankings(tc.input)
+
+			require.Error(t, err)
+			assert.Nil(t, rankings)
+			var respErr *WorkNameTrendResponseError
+			require.ErrorAs(t, err, &respErr)
+			assert.Equal(t, tc.wantReason, respErr.FailureReason)
+			if tc.wantValidation != "" {
+				assert.Equal(t, tc.wantValidation, respErr.ValidationCode)
+			}
+		})
+	}
 }
 
 func TestNormalizeWorkNameTrendRankings(t *testing.T) {

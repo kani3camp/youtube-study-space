@@ -8,6 +8,7 @@ import type {
 import type { Menu, Seat, SeatAppearance, WorkNameTrend } from '../types/api'
 import { getFirebaseConfig } from './firebase-config'
 import { seatAppearanceV2SchemaVersion } from './seat-appearance-schema'
+import { parseWorkNameTrendFromFirestore } from './work-name-trend'
 
 export { getFirebaseConfig } from './firebase-config'
 
@@ -175,16 +176,6 @@ export const firestoreWorkNameTrendConverter: FirestoreDataConverter<WorkNameTre
 			snapshot: QueryDocumentSnapshot,
 			options: SnapshotOptions,
 		): WorkNameTrend {
-			const data = snapshot.data(options)
-			// バックエンドの空の配列は null として届く。
-			const ranking: WorkNameTrend['ranking'] = data.ranking ?? []
-			return {
-				ranking: ranking.map((item) => ({
-					...item,
-					genre: readText(item.genre),
-					examples: (item.examples ?? []).map(readText),
-				})),
-				ranked_at: data['ranked-at'],
-			}
+			return parseWorkNameTrendFromFirestore(snapshot.data(options))
 		},
 	}

@@ -68,10 +68,10 @@ const Seats: FC<SeatsProps> = ({ menuItems, onReadError }) => {
 	const [latestFixedMaxSeatsEnabled, setLatestFixedMaxSeatsEnabled] =
 		useState<boolean>()
 	const [latestWorkNameTrend, setLatestWorkNameTrend] = useState<WorkNameTrend>(
-		{
+		() => ({
 			ranking: [],
 			ranked_at: Timestamp.now(),
-		},
+		}),
 	)
 
 	// menu_codeから画像URLへのマッピングを作成

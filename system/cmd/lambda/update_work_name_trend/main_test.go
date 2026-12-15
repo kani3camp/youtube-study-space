@@ -11,6 +11,8 @@ import (
 	"google.golang.org/api/option"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+
+	"app.modules/core/workspaceapp"
 )
 
 func TestUpdateWorkNameTrendDependencyErrorsDoNotLogPayloads(t *testing.T) {
@@ -189,5 +191,44 @@ func TestUpdateWorkNameTrendLogsSafeDiagnosticDetail(t *testing.T) {
 	}
 	if strings.Contains(logs.String(), privateValue) {
 		t.Fatalf("logs exposed private value: %s", logs.String())
+	}
+}
+
+func TestUpdateWorkNameTrendLogsStructuredResponseValidationFailure(t *testing.T) {
+	const privateCause = "PRIVATE_RAW_AI_OUTPUT_902"
+	t.Setenv("SECRET_NAME", "my-secret")
+	var logs bytes.Buffer
+	previousLogger := slog.Default()
+	slog.SetDefault(slog.New(slog.NewJSONHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(previousLogger) })
+
+	app := &mockUpdateTrendApp{
+		updateErr: &workspaceapp.WorkNameTrendResponseError{
+			FailureReason:    workspaceapp.WorkNameTrendFailureIncomplete,
+			ResponseID:       "resp_lambda_inc_1",
+			ResponseStatus:   "incomplete",
+			IncompleteReason: "max_output_tokens",
+			Cause:            errors.New(privateCause),
+		},
+	}
+	restore := stubUpdateTrendDeps(t, nil, nil, nil, app)
+	t.Cleanup(restore)
+
+	if err := UpdateWorkNameTrend(context.Background()); err != nil {
+		t.Fatalf("expected handled error, got %v", err)
+	}
+	for _, want := range []string{
+		`"error_class":"trend_update_failed"`,
+		`"failure_reason":"incomplete"`,
+		`"response_id":"resp_lambda_inc_1"`,
+		`"response_status":"incomplete"`,
+		`"incomplete_reason":"max_output_tokens"`,
+	} {
+		if !strings.Contains(logs.String(), want) {
+			t.Fatalf("missing %s: %s", want, logs.String())
+		}
+	}
+	if strings.Contains(logs.String(), privateCause) {
+		t.Fatalf("logs exposed private cause: %s", logs.String())
 	}
 }
