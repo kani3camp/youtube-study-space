@@ -328,6 +328,17 @@ export function executionStack(
 							Resource: `arn:aws:ecr:${region}:${account}:repository/cdk-${bootstrapQualifier}-container-assets-${account}-${region}`,
 						},
 						{
+							// AwsCdkStack は DefaultStackSynthesizer が付ける BootstrapVersion パラメータ
+							// （AWS::SSM::Parameter::Value<String>, /cdk-bootstrap/<qualifier>/version）を持ち、
+							// CloudFormation は変更セット作成時に指定実行ロール（このロール）で SSM パラメータ値を
+							// 解決する。UsePreviousValue を指定しても最新値を読み直すため、変更セット作成ごとに必要。
+							// テンプレートに {{resolve:ssm:...}} 動的参照はなく、実行時は変更セット作成時の値を
+							// 使うため、GetParameter（動的参照用）や広いリソースは許可しない。
+							Effect: 'Allow',
+							Action: 'ssm:GetParameters',
+							Resource: `arn:aws:ssm:${region}:${account}:parameter/cdk-bootstrap/${bootstrapQualifier}/version`,
+						},
+						{
 							// RegisterTaskDefinition と ListTagsForResource は対象バッチのファミリー ARN に限定する。
 							Effect: 'Allow',
 							Action: ['ecs:RegisterTaskDefinition', 'ecs:ListTagsForResource'],
