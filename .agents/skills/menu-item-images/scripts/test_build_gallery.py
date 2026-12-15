@@ -4,13 +4,14 @@ from contextlib import redirect_stdout
 import importlib.util
 import io
 import json
+import os
 from pathlib import Path
 import re
 import sys
 import tempfile
 import unittest
 from unittest.mock import patch
-from urllib.parse import unquote, urljoin, urlparse
+from urllib.parse import quote, unquote, urljoin, urlparse
 
 SCRIPT = Path(__file__).with_name("build_gallery.py")
 spec = importlib.util.spec_from_file_location("build_gallery", SCRIPT)
@@ -29,7 +30,7 @@ class BuildGalleryTests(unittest.TestCase):
             page, _ = self._build_in(Path(tmp), items, old_files, title)
             return page
 
-    def _build_in(self, tmp, items, old_files=(), title=None):
+    def _build_in(self, tmp, items, old_files=(), title=None, old_dir_name="old"):
         work = tmp / "work"
         svg_dir = work / "svg"
         svg_dir.mkdir(parents=True)
@@ -45,7 +46,7 @@ class BuildGalleryTests(unittest.TestCase):
         if title is not None:
             argv += ["--title", title]
         if old_files:
-            old_dir = tmp / "old"
+            old_dir = tmp / old_dir_name
             old_dir.mkdir()
             for name in old_files:
                 (old_dir / name).write_text("<svg/>", encoding="utf-8")
@@ -64,11 +65,11 @@ class BuildGalleryTests(unittest.TestCase):
         self.assertNotIn(">", payload)
         return json.loads(payload)
 
-    def test_malicious_names_and_labels_are_escaped_and_rendered_via_dom(self):
-        slug = "<img src=x onerror=alert(1)>"
+    def test_malicious_labels_and_title_are_escaped_and_rendered_via_dom(self):
+        slug = "カフェ & 紅茶 #1 %20"
         label = "</script><svg onload=alert(1)><img src=x onerror=alert(1)>"
         category = 'cat" onmouseover="alert(1)'
-        old_name = "<svg onload=alert(1)>.svg"
+        old_name = "old menu & tea #1.svg"
         page = self._build(
             [[slug, label, category, "description", "0.7"]],
             old_files=[old_name],
@@ -89,6 +90,28 @@ class BuildGalleryTests(unittest.TestCase):
         self.assertNotIn("</title><script>alert(1)", page)
         self.assertEqual(page.count("</script>"), 2)
 
+    def test_safe_json_for_html_escapes_script_and_html_characters(self):
+        values = {
+            "file": "svg/<img src=x onerror=alert(1)>.svg",
+            "label": "</script><svg onload=alert(1)>",
+            "amp": "a&b",
+            "separators": "\u2028\u2029",
+        }
+        embedded = build_gallery.safe_json_for_html(values)
+        for forbidden in ("<", ">", "&", "\u2028", "\u2029", "</script>"):
+            self.assertNotIn(forbidden, embedded)
+        self.assertEqual(json.loads(embedded), values)
+
+    def test_to_url_path_encodes_reserved_characters_and_preserves_parent(self):
+        self.assertEqual(
+            build_gallery.to_url_path("../old/coffee #1?.svg"),
+            "../old/coffee%20%231%3F.svg",
+        )
+        self.assertEqual(
+            build_gallery.to_url_path("svg/100% ?# literal%20.svg"),
+            "svg/100%25%20%3F%23%20literal%2520.svg",
+        )
+
     def test_single_candidate_with_old_includes_existing_item(self):
         page = self._build(
             [["only-item", "候補", "cat", "description", "0.7"]],
@@ -103,8 +126,8 @@ class BuildGalleryTests(unittest.TestCase):
         self.assertEqual([item["ja"] for item in data["monitor"]["only"]], ["候補"])
 
     def test_special_characters_in_svg_paths_are_url_encoded(self):
-        slug = "snack 100% ?#"
-        old_name = "coffee #1.svg"
+        slug = "スナック 100% #1 %20"
+        old_name = "coffee #1 %20.svg"
         with tempfile.TemporaryDirectory() as tmp:
             page, work = self._build_in(
                 Path(tmp),
@@ -114,8 +137,10 @@ class BuildGalleryTests(unittest.TestCase):
             data = self._data(page)
             candidate_file = data["rows"][0]["file"]
             old_file = data["monitor"]["mixed"][1]["file"]
-            self.assertEqual(candidate_file, "svg/snack%20100%25%20%3F%23.svg")
-            self.assertEqual(old_file, "../old/coffee%20%231.svg")
+            self.assertEqual(candidate_file, f"svg/{quote(slug, safe='')}.svg")
+            self.assertEqual(old_file, f"../old/{quote(old_name, safe='')}")
+            self.assertIn("%2520", candidate_file)
+            self.assertIn("%2520", old_file)
 
             cases = [
                 (candidate_file, work / "svg" / f"{slug}.svg"),
@@ -130,6 +155,45 @@ class BuildGalleryTests(unittest.TestCase):
                     self.assertEqual(
                         Path(unquote(parsed.path)).resolve(), expected.resolve()
                     )
+
+    def test_old_directory_with_brackets_is_treated_literally(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            sibling = tmp_path / "old1"
+            sibling.mkdir()
+            (sibling / "sibling.svg").write_text("<svg/>", encoding="utf-8")
+            page, _ = self._build_in(
+                tmp_path,
+                [["candidate", "候補", "cat", "description", "0.7"]],
+                old_files=["target.svg"],
+                old_dir_name="old[1]",
+            )
+            data = self._data(page)
+            self.assertEqual(
+                [item["ja"] for item in data["monitor"]["mixed"]],
+                ["候補", "target"],
+            )
+            self.assertNotIn("sibling", json.dumps(data, ensure_ascii=False))
+
+    @unittest.skipIf(os.name == "nt", "Windows のファイル名では ? を使えない")
+    def test_old_directory_with_question_mark_is_treated_literally(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            sibling = tmp_path / "old!"
+            sibling.mkdir()
+            (sibling / "sibling.svg").write_text("<svg/>", encoding="utf-8")
+            page, _ = self._build_in(
+                tmp_path,
+                [["candidate", "候補", "cat", "description", "0.7"]],
+                old_files=["target.svg"],
+                old_dir_name="old?",
+            )
+            data = self._data(page)
+            self.assertEqual(
+                [item["ja"] for item in data["monitor"]["mixed"]],
+                ["候補", "target"],
+            )
+            self.assertNotIn("sibling", json.dumps(data, ensure_ascii=False))
 
 
 if __name__ == "__main__":

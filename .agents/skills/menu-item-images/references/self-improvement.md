@@ -30,20 +30,28 @@
 
 [`benchmark.tsv`](benchmark.tsv) の 5 品を、いまの方法と各候補で作る。この 5 品は、単純な飲み物から、細かい要素がある飲み物、質感が大事なパン、同じ形が並ぶ和菓子、具材の多い皿の料理まで、失敗しやすい種類を一通り含むように選んである。比べやすさのため、品は入れ替えずに使い続ける（足すのはよい）。
 
-方法ごとに `<ベンチマークディレクトリ>/<方法名>/svg/<slug>.svg` に置く。いまの方法は次のように作れる。
+方法ごとに `<ベンチマークディレクトリ>/<方法名>/svg/<slug>.svg` に置く。次のコマンドはリポジトリのルートで実行する。いまの方法は次のように作れる。
 
 ```bash
-mkdir -p bench/current && cp references/benchmark.tsv bench/current/items.tsv
-scripts/generate.sh bench/current <参照画像ディレクトリ>
-scripts/trace_all.sh bench/current
+SKILL_DIR=.agents/skills/menu-item-images
+BENCH_DIR="$HOME/Downloads/menu-benchmark-YYYYMMDD"
+REF_DIR="$HOME/Downloads/menu-refs-YYYYMMDD"
+OLD_SVG_DIR="$HOME/Downloads/existing-menu-svgs"
+
+mkdir -p "$BENCH_DIR/current"
+cp "$SKILL_DIR/references/benchmark.tsv" "$BENCH_DIR/current/items.tsv"
+"$SKILL_DIR/scripts/generate.sh" "$BENCH_DIR/current" "$REF_DIR"
+"$SKILL_DIR/scripts/trace_all.sh" "$BENCH_DIR/current"
 ```
 
-候補の方法でも、大きさは `scripts/resize.py` で benchmark.tsv の倍率にそろえてから比べる。
+候補の方法でも、大きさは `$SKILL_DIR/scripts/resize.py` で benchmark.tsv の倍率にそろえてから比べる。
 
 ### 3. 比べる
 
 ```bash
-scripts/compare_methods.py bench compare.jpg --ref pudding.svg pancakes.svg hamburger.svg melon-float.svg
+"$SKILL_DIR/scripts/compare_methods.py" "$BENCH_DIR" "$BENCH_DIR/compare.jpg" \
+  --ref "$OLD_SVG_DIR/pudding.svg" "$OLD_SVG_DIR/pancakes.svg" \
+  "$OLD_SVG_DIR/hamburger.svg" "$OLD_SVG_DIR/melon-float.svg"
 ```
 
 方法ごとに 1 行、品ごとに 1 列で並び、先頭行に既存品が入る。次の観点で比べる。重要な順に並べてある。

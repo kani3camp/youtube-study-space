@@ -42,7 +42,7 @@ description: YouTube Study Space の「!order」メニューに載せるアイ�
 
 ### 3. 作業ディレクトリと items.tsv を用意する
 
-スキルディレクトリと作業ディレクトリを変数で決めておく。以降のコマンドはリポジトリのルートで、そのまま実行できる。
+スキルディレクトリと作業ディレクトリ、既存品の SVG を置くディレクトリを変数で決めておく。以降のコマンドはリポジトリのルートで、そのまま実行できる。
 
 ```bash
 SKILL_DIR=.agents/skills/menu-item-images
@@ -73,10 +73,12 @@ kashiwa-mochi	柏餅	spring	a white half-moon mochi folded in one smooth olive-g
 
 ### 4. 画像を生成する
 
-まず、画風の参照にする既存品の SVG を PNG にする。既存の SVG は S3 にある（Firestore の `image` の URL）。S3 移行前の版は private リポジトリの git 履歴にも残っている。
+まず、画風の参照にする既存品の SVG を PNG にする。既存の SVG は S3 にある（Firestore の `image` の URL）。S3 移行前の版は private リポジトリの git 履歴にも残っている。手元に置いた既存 SVG のディレクトリを `$OLD_SVG_DIR` とし、リポジトリ外の SVG もそのまま指定できる。
 
 ```bash
-"$SKILL_DIR/scripts/render_refs.py" "$REF_DIR" pudding.svg pancakes.svg hamburger.svg melon-float.svg
+"$SKILL_DIR/scripts/render_refs.py" "$REF_DIR" \
+  "$OLD_SVG_DIR/pudding.svg" "$OLD_SVG_DIR/pancakes.svg" \
+  "$OLD_SVG_DIR/hamburger.svg" "$OLD_SVG_DIR/melon-float.svg"
 "$SKILL_DIR/scripts/generate.sh" "$WORK" "$REF_DIR"
 ```
 
@@ -94,8 +96,9 @@ kashiwa-mochi	柏餅	spring	a white half-moon mochi folded in one smooth olive-g
 ### 6. レビューする
 
 ```bash
-"$SKILL_DIR/scripts/contact_sheet.py" "$WORK" "$WORK/sheet.jpg" --with onigiri.svg pancakes.svg  # エージェントが一覧で確認する
-"$SKILL_DIR/scripts/build_gallery.py" "$WORK" --old "$OLD_SVG_DIR"                                # 人がブラウザで確認する
+"$SKILL_DIR/scripts/contact_sheet.py" "$WORK" "$WORK/sheet.jpg" --with \
+  "$OLD_SVG_DIR/onigiri.svg" "$OLD_SVG_DIR/pancakes.svg"  # エージェントが一覧で確認する
+"$SKILL_DIR/scripts/build_gallery.py" "$WORK" --old "$OLD_SVG_DIR"  # 人がブラウザで確認する
 ```
 
 `contact_sheet.py` は既存品を先頭に同じ枠で並べた一覧画像を作る。`build_gallery.py` は分類ごとの一覧と、既存品を混ぜた 76px の並びを表示する HTML を作る（暗い背景、透過のチェック柄、表示サイズの切り替えつき）。

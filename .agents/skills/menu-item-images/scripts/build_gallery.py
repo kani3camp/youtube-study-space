@@ -11,10 +11,10 @@
 使い方: build_gallery.py <作業ディレクトリ> [--old 既存SVGのディレクトリ] [--title タイトル]
 """
 import argparse
-import glob
 import html
 import json
 import os
+from pathlib import Path
 import re
 from urllib.parse import quote
 
@@ -185,11 +185,16 @@ def main() -> None:
             ))
     old = []
     if args.old:
-        for f in sorted(glob.glob(os.path.join(args.old, "*.svg"))):
-            old.append(dict(
-                file=to_url_path(os.path.relpath(f, args.work)),
-                name=os.path.splitext(os.path.basename(f))[0],
-            ))
+        old_dir = Path(args.old)
+        if old_dir.is_dir():
+            for f in sorted(
+                (p for p in old_dir.iterdir() if p.is_file() and p.suffix == ".svg"),
+                key=lambda p: p.name,
+            ):
+                old.append(dict(
+                    file=to_url_path(os.path.relpath(f, args.work)),
+                    name=f.stem,
+                ))
     page = render_page(rows, old, args.title)
     with open(out, "w", encoding="utf-8") as f:
         f.write(page)
