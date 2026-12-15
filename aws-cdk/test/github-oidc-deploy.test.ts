@@ -421,7 +421,7 @@ describe('GitHubOidcDeployStack (production)', () => {
 		expect(serialized).not.toContain('CreateStack')
 		expect(serialized).not.toContain('DeleteStack')
 
-		// DescribeChangeSet は ChangeSetName 条件キーに非対応なため、AwsCdkStack ARN だけに限定する。
+		// 本番 CDK diff で名前条件付き DescribeChangeSet が AccessDenied となったため、AwsCdkStack ARN だけに限定する。
 		const generalRead = statements.find((s) => Array.isArray(s.Action) && s.Action.includes('cloudformation:DescribeStacks'))
 		expect(generalRead.Action).toContain('cloudformation:DescribeChangeSet')
 		expect(generalRead.Resource).toBe(

@@ -103,7 +103,8 @@ export type ProductionTemplateDiffSummary = {
 	validBatchImageChange: boolean
 	unchangedSfnPolicyIds: ReadonlySet<string>
 	unchangedResourceIds: ReadonlySet<string>
-	arnReferenceDependents: ReadonlyMap<string, ReadonlySet<string>>
+	unchangedResourceTypes: ReadonlyMap<string, string>
+	arnReferenceDependents: ReadonlyMap<string, ReadonlyMap<string, ReadonlySet<string>>>
 }
 
 export type PreparedChangeSet = {
@@ -141,39 +142,48 @@ const DIRECT_PRODUCTION_CHANGE_IDS: ReadonlySet<string> = new Set([
 	PRODUCTION_BATCH_TASK_DEFINITION.logicalId,
 ])
 
+const CONDITIONAL_ARN_PROPAGATION_TARGETS: ReadonlyMap<string, ReadonlySet<string>> = new Map([
+	['AWS::Lambda::Permission', new Set(['FunctionName', 'SourceArn'])],
+	['AWS::SNS::Subscription', new Set(['Endpoint'])],
+])
+
 // テンプレート本文が完全に一致する既存リソースについて、Properties 内の Fn::GetAtt(..., Arn) 参照だけを
 // 依存関係として保持する。変更セットの CausingEntity を信頼するだけでなく、この実グラフ上の直接辺と
 // 変更済み Lambda からの到達可能性を後で突き合わせる。
 const collectArnReferenceDependents = (
 	resources: Record<string, unknown>,
 	unchangedResourceIds: ReadonlySet<string>,
-): ReadonlyMap<string, ReadonlySet<string>> => {
-	const dependents = new Map<string, Set<string>>()
+): ReadonlyMap<string, ReadonlyMap<string, ReadonlySet<string>>> => {
+	const dependents = new Map<string, Map<string, Set<string>>>()
 	for (const logicalId of unchangedResourceIds) {
 		if (DIRECT_PRODUCTION_CHANGE_IDS.has(logicalId)) continue
 		const resource = resources[logicalId]
-		if (!isRecord(resource)) continue
-		const visit = (node: unknown): void => {
-			if (Array.isArray(node)) {
-				for (const value of node) visit(value)
-				return
+		if (!isRecord(resource) || !isRecord(resource.Properties)) continue
+		for (const [propertyName, propertyValue] of Object.entries(resource.Properties)) {
+			const visit = (node: unknown): void => {
+				if (Array.isArray(node)) {
+					for (const value of node) visit(value)
+					return
+				}
+				if (!isRecord(node)) return
+				const getAtt = node['Fn::GetAtt']
+				if (
+					Array.isArray(getAtt) &&
+					getAtt.length === 2 &&
+					typeof getAtt[0] === 'string' &&
+					getAtt[1] === 'Arn'
+				) {
+					const source = getAtt[0]
+					const targets = dependents.get(source) ?? new Map<string, Set<string>>()
+					const properties = targets.get(logicalId) ?? new Set<string>()
+					properties.add(propertyName)
+					targets.set(logicalId, properties)
+					dependents.set(source, targets)
+				}
+				for (const value of Object.values(node)) visit(value)
 			}
-			if (!isRecord(node)) return
-			const getAtt = node['Fn::GetAtt']
-			if (
-				Array.isArray(getAtt) &&
-				getAtt.length === 2 &&
-				typeof getAtt[0] === 'string' &&
-				getAtt[1] === 'Arn'
-			) {
-				const source = getAtt[0]
-				const targets = dependents.get(source) ?? new Set<string>()
-				targets.add(logicalId)
-				dependents.set(source, targets)
-			}
-			for (const value of Object.values(node)) visit(value)
+			visit(propertyValue)
 		}
-		visit(resource.Properties)
 	}
 	return dependents
 }
@@ -569,6 +579,7 @@ export const compareProductionTemplates = (
 		validBatchImageChange: false,
 		unchangedSfnPolicyIds: new Set(),
 		unchangedResourceIds: new Set(),
+		unchangedResourceTypes: new Map(),
 		arnReferenceDependents: new Map(),
 	}
 	if (!isRecord(deployedTemplate) || !isRecord(synthesizedTemplate)) return empty
@@ -605,6 +616,7 @@ export const compareProductionTemplates = (
 	let validBatchImageChange = false
 	const unchangedSfnPolicyIds = new Set<string>()
 	const unchangedResourceIds = new Set<string>()
+	const unchangedResourceTypes = new Map<string, string>()
 
 	for (const logicalId of synthesizedIds) {
 		const deployedRes = deployedTemplate.Resources[logicalId]
@@ -619,6 +631,9 @@ export const compareProductionTemplates = (
 		}
 		if (util.isDeepStrictEqual(deployedRes, synthesizedRes)) {
 			unchangedResourceIds.add(logicalId)
+			if (typeof synthesizedRes.Type === 'string') {
+				unchangedResourceTypes.set(logicalId, synthesizedRes.Type)
+			}
 		}
 		if (ALLOWED_PRODUCTION_LAMBDA_IDS.has(logicalId)) {
 			if (util.isDeepStrictEqual(deployedRes, synthesizedRes)) {
@@ -669,6 +684,7 @@ export const compareProductionTemplates = (
 		validBatchImageChange,
 		unchangedSfnPolicyIds,
 		unchangedResourceIds,
+		unchangedResourceTypes,
 		arnReferenceDependents: collectArnReferenceDependents(synthesizedTemplate.Resources, unchangedResourceIds),
 	}
 }
@@ -701,6 +717,7 @@ export const inspectProductionTemplateDiff = (
 		validBatchImageChange: false,
 		unchangedSfnPolicyIds: new Set(),
 		unchangedResourceIds: new Set(),
+		unchangedResourceTypes: new Map(),
 		arnReferenceDependents: new Map(),
 	}
 	if (!isRecord(templateDiffs)) return empty
@@ -758,6 +775,7 @@ export const inspectProductionTemplateDiff = (
 		validBatchImageChange,
 		unchangedSfnPolicyIds,
 		unchangedResourceIds: new Set(),
+		unchangedResourceTypes: new Map(),
 		arnReferenceDependents: new Map(),
 	}
 }
@@ -868,13 +886,19 @@ export const validateProductionChangeSet = (
 			changedLambdaIds.add(logicalId)
 		}
 	}
+	const replacementByLogicalId = new Map<string, string | undefined>()
+	for (const change of changes!) {
+		if (change.Type === 'Resource' && change.ResourceChange?.LogicalResourceId !== undefined) {
+			replacementByLogicalId.set(change.ResourceChange.LogicalResourceId, change.ResourceChange.Replacement)
+		}
+	}
 	// Lambda の Arn から始まる参照閉包だけを下流伝播の起点にする。変更セットに実際に存在しない
 	// Lambda や、到達可能でも直接の参照元ではないリソースを CausingEntity に指定できない。
 	const reachableArnSources = new Set(changedLambdaIds)
 	const queue = [...changedLambdaIds]
 	for (let index = 0; index < queue.length; index++) {
 		const source = queue[index]
-		for (const dependent of summary.arnReferenceDependents.get(source) ?? []) {
+		for (const dependent of summary.arnReferenceDependents.get(source)?.keys() ?? []) {
 			if (reachableArnSources.has(dependent)) continue
 			reachableArnSources.add(dependent)
 			queue.push(dependent)
@@ -978,21 +1002,38 @@ export const validateProductionChangeSet = (
 			continue
 		}
 
+		// Lambda Permission / SNS Subscription の観測済み Conditional は、ARN 参照プロパティと
+		// 実テンプレートの型・プロパティに限定する。参照元も非置換なので実行時 ARN は変わらない。
+		const expectedResourceType = summary.unchangedResourceTypes.get(logicalId)
+		const hasAllowedReplacement =
+			rc.Replacement === undefined ||
+			rc.Replacement === 'False' ||
+			(rc.Replacement === 'Conditional' && CONDITIONAL_ARN_PROPAGATION_TARGETS.has(rc.ResourceType ?? ''))
 		if (
 			changedLambdaIds.size > 0 &&
 			summary.unchangedResourceIds.has(logicalId) &&
-			(rc.Replacement === undefined || rc.Replacement === 'False')
+			expectedResourceType !== undefined &&
+			expectedResourceType === rc.ResourceType &&
+			hasAllowedReplacement
 		) {
 			let isPureArnPropagation = true
 			for (const detail of details!) {
 				const causingEntity = detail.CausingEntity
 				const source = causingEntity?.endsWith('.Arn') ? causingEntity.slice(0, -'.Arn'.length) : undefined
+				const targetName = detail.Target?.Name
+				const sourceReplacement = source === undefined ? undefined : replacementByLogicalId.get(source)
+				const hasAllowedConditionalTarget =
+					rc.Replacement !== 'Conditional' ||
+					CONDITIONAL_ARN_PROPAGATION_TARGETS.get(expectedResourceType)?.has(targetName ?? '') === true
 				if (
+					detail.Target?.Attribute !== 'Properties' ||
 					detail.Evaluation !== 'Dynamic' ||
 					detail.ChangeSource !== 'ResourceAttribute' ||
 					source === undefined ||
 					!reachableArnSources.has(source) ||
-					summary.arnReferenceDependents.get(source)?.has(logicalId) !== true
+					summary.arnReferenceDependents.get(source)?.get(logicalId)?.has(targetName ?? '') !== true ||
+					(sourceReplacement !== undefined && sourceReplacement !== 'False') ||
+					!hasAllowedConditionalTarget
 				) {
 					isPureArnPropagation = false
 					break
