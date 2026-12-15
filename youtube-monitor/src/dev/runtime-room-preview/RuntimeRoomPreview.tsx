@@ -111,11 +111,15 @@ const RuntimeRoomPreview: FC<Props> = ({
 		validation.seatZoneAssignmentErrors.length === 0
 			? 'なし'
 			: validation.seatZoneAssignmentErrors
-					.map((error) =>
-						error.reason === 'missing'
-							? `${error.seatId}→未割り当て`
-							: `${error.seatId}→${error.zoneId}（参照先不在）`,
-					)
+					.map((error) => {
+						if (error.reason === 'missing') {
+							return `${error.seatId}→未割り当て`
+						}
+						if (error.reason === 'empty-zone-id') {
+							return `${error.seatId}→空のZone ID`
+						}
+						return `${error.seatId}→${error.zoneId}（参照先不在）`
+					})
 					.join(', ')
 
 	return (

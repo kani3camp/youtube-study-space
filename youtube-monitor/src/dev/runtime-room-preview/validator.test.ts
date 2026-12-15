@@ -1,6 +1,7 @@
 import { caloRegressionOverlayMap, passingOverlayMap } from './fixtures'
 import {
 	type OverlayZone,
+	type Point,
 	type RuntimeRoomOverlayMap,
 	roomLayoutForProfile,
 } from './overlay-map'
@@ -20,6 +21,11 @@ const expectBoundsCloseTo = (
 	expect(actual.right).toBeCloseTo(expected.right)
 	expect(actual.bottom).toBeCloseTo(expected.bottom)
 }
+
+const bothWindings = (points: Point[]): Point[][] => [
+	points,
+	[...points].reverse(),
+]
 
 test('rotate 0 keeps the original rectangle bounds', () => {
 	expectBoundsCloseTo(
@@ -160,6 +166,69 @@ function validateProtectedZoneSeat(
 	return validateRuntimeRoom(overlayMap, 'general')
 }
 
+test('a tiny positive intrusion is detected in either winding', () => {
+	const points = [
+		{ x: 139, y: 100 },
+		{ x: 1039, y: 99 },
+		{ x: 140, y: 100 },
+	]
+	for (const winding of bothWindings(points)) {
+		const result = validateProtectedZoneSeat(
+			{ id: 1, x: 0, y: 0, rotate: 0 },
+			{
+				id: 'tiny-overlap',
+				label: 'tiny-overlap',
+				shape: { type: 'polygon', points: winding },
+			},
+		)
+		expect(result.protectedVisualZoneIntrusions).toEqual([
+			{ seatId: 1, zoneId: 'tiny-overlap' },
+		])
+		expect(result.isValid).toBe(false)
+	}
+})
+
+test('boundary-only contact is not an intrusion in either winding', () => {
+	const points = [
+		{ x: 139, y: 100 },
+		{ x: 1039, y: 101 },
+		{ x: 140, y: 100 },
+	]
+	for (const winding of bothWindings(points)) {
+		const result = validateProtectedZoneSeat(
+			{ id: 1, x: 0, y: 0, rotate: 0 },
+			{
+				id: 'touching-zone',
+				label: 'touching-zone',
+				shape: { type: 'polygon', points: winding },
+			},
+		)
+		expect(result.protectedVisualZoneIntrusions).toEqual([])
+		expect(result.isValid).toBe(true)
+	}
+})
+
+test('a fully outside polygon is disjoint in either winding', () => {
+	const points = [
+		{ x: 1000, y: 1000 },
+		{ x: 1100, y: 1000 },
+		{ x: 1100, y: 1100 },
+		{ x: 1000, y: 1100 },
+	]
+	for (const winding of bothWindings(points)) {
+		expect(
+			boundsOverlapZone(
+				{ left: 0, top: 0, right: 140, bottom: 100 },
+				{
+					id: 'outside',
+					label: 'outside',
+					shape: { type: 'polygon', points: winding },
+				},
+			),
+		).toBe(false)
+	}
+})
+
 test('a SeatBox inside a concave U-shaped opening does not intrude', () => {
 	const result = validateProtectedZoneSeat(
 		{ id: 1, x: 100, y: 100, rotate: 0 },
@@ -268,6 +337,29 @@ test('a diagonal concave notch through the SeatBox corners is a Seat Zone miss',
 	])
 })
 
+test('a tiny positive Seat Zone escape is detected in either winding', () => {
+	const points = [
+		{ x: 0, y: 0 },
+		{ x: 1100, y: 0 },
+		{ x: 1039, y: 99 },
+		{ x: 139, y: 100 },
+		{ x: 139, y: 1000 },
+		{ x: 0, y: 1000 },
+	]
+	for (const winding of bothWindings(points)) {
+		expect(
+			validateSeatZone(
+				{
+					id: 'seat-zone',
+					label: 'seat-zone',
+					shape: { type: 'polygon', points: winding },
+				},
+				{ id: 1, x: 0, y: 0, rotate: 0 },
+			),
+		).toEqual([{ seatId: 1, zoneId: 'seat-zone' }])
+	}
+})
+
 test('a seat may touch the room edge but one-pixel overflow is detected', () => {
 	const exactEdge = validateRuntimeRoom(
 		overlayMapWithSeats([{ id: 1, x: 1380, y: 900, rotate: 0 }]),
@@ -297,6 +389,19 @@ test('all colliding pairs are reported for multiple SeatBoxes', () => {
 	])
 })
 
+function validateZoneIds(definitionId: string, assignmentId: string) {
+	const overlayMap = overlayMapWithSeats([{ id: 7, x: 20, y: 20, rotate: 0 }])
+	overlayMap.runtime_preview.seat_zones = [
+		{
+			id: definitionId,
+			label: 'seat-zone',
+			shape: { type: 'rect', x: 0, y: 0, width: 200, height: 200 },
+		},
+	]
+	overlayMap.runtime_preview.seat_zone_by_seat_id = { 7: assignmentId }
+	return validateRuntimeRoom(overlayMap, 'general')
+}
+
 test('a seat without a Seat Zone assignment is invalid', () => {
 	const result = validateRuntimeRoom(
 		overlayMapWithSeats([{ id: 7, x: 20, y: 20, rotate: 0 }]),
@@ -308,10 +413,40 @@ test('a seat without a Seat Zone assignment is invalid', () => {
 	expect(result.isValid).toBe(false)
 })
 
+test('empty definition and assignment IDs do not match', () => {
+	const result = validateZoneIds('', '')
+	expect(result.seatZoneAssignmentErrors).toEqual([
+		{ seatId: 7, zoneId: '', reason: 'empty-zone-id' },
+	])
+	expect(result.isValid).toBe(false)
+})
+
+test('an empty assignment ID is invalid beside a valid definition', () => {
+	const result = validateZoneIds('seat-zone', '')
+	expect(result.seatZoneAssignmentErrors).toEqual([
+		{ seatId: 7, zoneId: '', reason: 'empty-zone-id' },
+	])
+	expect(result.isValid).toBe(false)
+})
+
+test('an empty definition ID cannot satisfy a nonempty assignment', () => {
+	const result = validateZoneIds('', 'seat-zone')
+	expect(result.seatZoneAssignmentErrors).toEqual([
+		{ seatId: 7, zoneId: 'seat-zone', reason: 'unknown-zone' },
+	])
+	expect(result.isValid).toBe(false)
+})
+
+test('a whitespace-only assignment ID is invalid', () => {
+	const result = validateZoneIds('   ', '   ')
+	expect(result.seatZoneAssignmentErrors).toEqual([
+		{ seatId: 7, zoneId: '   ', reason: 'empty-zone-id' },
+	])
+	expect(result.isValid).toBe(false)
+})
+
 test('a Seat Zone reference to an unknown ID is invalid', () => {
-	const overlayMap = overlayMapWithSeats([{ id: 7, x: 20, y: 20, rotate: 0 }])
-	overlayMap.runtime_preview.seat_zone_by_seat_id = { 7: 'sz' }
-	const result = validateRuntimeRoom(overlayMap, 'general')
+	const result = validateZoneIds('seat-zone', 'sz')
 	expect(result.seatZoneAssignmentErrors).toEqual([
 		{ seatId: 7, zoneId: 'sz', reason: 'unknown-zone' },
 	])
@@ -327,6 +462,27 @@ test('the source profile preserves fixture seat dimensions for collision checks'
 	const result = validateRuntimeRoom(overlayMap, 'general')
 	expect(result.seatCollisions).toEqual([{ seatIds: [1, 2] }])
 	expect(result.isValid).toBe(false)
+})
+
+test('both preserves general fixture dimensions and uses member comparison dimensions', () => {
+	const overlayMap = overlayMapWithSeats([
+		{ id: 1, x: 100, y: 100, rotate: 0 },
+		{ id: 2, x: 250, y: 100, rotate: 0 },
+	])
+	overlayMap.runtime_preview.runtime_profile = 'both'
+	overlayMap.seat_shape = { width: 180, height: 100 }
+
+	const generalLayout = roomLayoutForProfile(overlayMap, 'general')
+	expect(generalLayout.seat_shape).toEqual({ width: 180, height: 100 })
+	const general = validateRuntimeRoom(overlayMap, 'general')
+	expect(general.seatCollisions).toEqual([{ seatIds: [1, 2] }])
+	expect(general.isValid).toBe(false)
+
+	const memberLayout = roomLayoutForProfile(overlayMap, 'member')
+	expect(memberLayout.seat_shape).toEqual({ width: 230, height: 150 })
+	const member = validateRuntimeRoom(overlayMap, 'member')
+	expect(member.seatBounds[0].right - member.seatBounds[0].left).toBe(230)
+	expect(member.seatBounds[0].bottom - member.seatBounds[0].top).toBe(150)
 })
 
 test('only comparison profiles use representative seat dimensions', () => {

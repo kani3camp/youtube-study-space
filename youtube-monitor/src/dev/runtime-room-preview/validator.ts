@@ -5,9 +5,9 @@ import type {
 	RuntimeRoomOverlayMap,
 } from './overlay-map'
 import { roomLayoutForProfile } from './overlay-map'
+import { polygonContainsBounds, polygonOverlapsBounds } from './polygon-bounds'
 
 const EPSILON = 1e-9
-const AREA_EPSILON = 1e-3
 
 export type Bounds = {
 	left: number
@@ -32,7 +32,7 @@ export type ZoneIntrusion = {
 export type SeatZoneAssignmentError = {
 	seatId: number
 	zoneId: string | null
-	reason: 'missing' | 'unknown-zone'
+	reason: 'missing' | 'empty-zone-id' | 'unknown-zone'
 }
 
 export type RuntimeRoomValidation = {
@@ -104,105 +104,12 @@ function zonePoints(zone: OverlayZone): Point[] {
 	]
 }
 
-type BoundsEdge = keyof Bounds
-
-function pointInsideBoundsEdge(
-	point: Point,
-	bounds: Bounds,
-	edge: BoundsEdge,
-): boolean {
-	switch (edge) {
-		case 'left':
-			return point.x >= bounds.left
-		case 'right':
-			return point.x <= bounds.right
-		case 'top':
-			return point.y >= bounds.top
-		case 'bottom':
-			return point.y <= bounds.bottom
-	}
-}
-
-function boundsEdgeIntersection(
-	start: Point,
-	end: Point,
-	bounds: Bounds,
-	edge: BoundsEdge,
-): Point {
-	if (edge === 'left' || edge === 'right') {
-		const x = bounds[edge]
-		const ratio = (x - start.x) / (end.x - start.x)
-		return { x, y: start.y + ratio * (end.y - start.y) }
-	}
-	const y = bounds[edge]
-	const ratio = (y - start.y) / (end.y - start.y)
-	return { x: start.x + ratio * (end.x - start.x), y }
-}
-
-/** Clip one polygon by one half-plane of the axis-aligned SeatBox bounds. */
-function clipPolygonToBoundsEdge(
-	polygon: Point[],
-	bounds: Bounds,
-	edge: BoundsEdge,
-): Point[] {
-	if (polygon.length === 0) {
-		return []
-	}
-	const clipped: Point[] = []
-	let previous = polygon[polygon.length - 1]
-	let previousInside = pointInsideBoundsEdge(previous, bounds, edge)
-	for (const current of polygon) {
-		const currentInside = pointInsideBoundsEdge(current, bounds, edge)
-		if (currentInside) {
-			if (!previousInside) {
-				clipped.push(boundsEdgeIntersection(previous, current, bounds, edge))
-			}
-			clipped.push(current)
-		} else if (previousInside) {
-			clipped.push(boundsEdgeIntersection(previous, current, bounds, edge))
-		}
-		previous = current
-		previousInside = currentInside
-	}
-	return clipped
-}
-
-function clipPolygonToBounds(polygon: Point[], bounds: Bounds): Point[] {
-	let clipped = polygon
-	for (const edge of ['left', 'right', 'top', 'bottom'] as const) {
-		clipped = clipPolygonToBoundsEdge(clipped, bounds, edge)
-		if (clipped.length === 0) {
-			break
-		}
-	}
-	return clipped
-}
-
-function polygonArea(polygon: Point[]): number {
-	const doubledArea = polygon.reduce((area, point, index) => {
-		const next = polygon[(index + 1) % polygon.length]
-		return area + point.x * next.y - next.x * point.y
-	}, 0)
-	return Math.abs(doubledArea) / 2
-}
-
-function polygonBoundsIntersectionArea(
-	polygon: Point[],
-	bounds: Bounds,
-): number {
-	return polygonArea(clipPolygonToBounds(polygon, bounds))
-}
-
 export function boundsOverlapZone(bounds: Bounds, zone: OverlayZone): boolean {
-	return polygonBoundsIntersectionArea(zonePoints(zone), bounds) > AREA_EPSILON
+	return polygonOverlapsBounds(zonePoints(zone), bounds)
 }
 
 function boundsInsideZone(bounds: Bounds, zone: OverlayZone): boolean {
-	const boundsArea = (bounds.right - bounds.left) * (bounds.bottom - bounds.top)
-	return (
-		polygonBoundsIntersectionArea(zonePoints(zone), bounds) >=
-		boundsArea - AREA_EPSILON
-	)
+	return polygonContainsBounds(zonePoints(zone), bounds)
 }
 
 export function validateRuntimeRoom(
@@ -263,8 +170,16 @@ export function validateRuntimeRoom(
 			})
 			return []
 		}
+		if (zoneId.trim().length === 0) {
+			seatZoneAssignmentErrors.push({
+				seatId: seat.id,
+				zoneId,
+				reason: 'empty-zone-id',
+			})
+			return []
+		}
 		const zone = overlayMap.runtime_preview.seat_zones.find(
-			(candidate) => candidate.id === zoneId,
+			(candidate) => candidate.id.trim().length > 0 && candidate.id === zoneId,
 		)
 		if (!zone) {
 			seatZoneAssignmentErrors.push({
