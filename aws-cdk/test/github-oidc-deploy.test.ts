@@ -792,6 +792,38 @@ describe('AwsCdkGitHubExecutionProd (least-privilege execution role and SFN perm
 		}
 	})
 
+	test('execution role resolves BootstrapVersion via the single CDK bootstrap SSM parameter only', () => {
+		const template = synthExecution()
+		const statements = template.Resources.ExecutionRole.Properties.Policies[0].PolicyDocument.Statement as any[]
+		// BootstrapVersion（AWS::SSM::Parameter::Value<String>）の解決は、当該パラメータ 1 つへの
+		// ssm:GetParameters だけで足りる。{{resolve:ssm:...}} 動的参照用の ssm:GetParameter や
+		// ssm:* / parameter/* のような広い許可は持たせない。
+		const ssmStatements = statements.filter((s) => JSON.stringify(s.Action).includes('ssm:'))
+		expect(ssmStatements).toHaveLength(1)
+		expect(ssmStatements[0]).toEqual({
+			Effect: 'Allow',
+			Action: 'ssm:GetParameters',
+			Resource: `arn:aws:ssm:${REGION}:${PROD_ACCOUNT}:parameter/cdk-bootstrap/hnb659fds/version`,
+		})
+		expect(JSON.stringify(ssmStatements)).not.toContain('*')
+	})
+
+	test('a custom bootstrap qualifier redirects the BootstrapVersion SSM parameter ARN', () => {
+		const app = new cdk.App()
+		const stack = executionStack(app, config, sampleInventory(), 'qualifier')
+		const statements =
+			Template.fromStack(stack).toJSON().Resources.ExecutionRole.Properties.Policies[0].PolicyDocument
+				.Statement as any[]
+		const ssmStatements = statements.filter((s) => JSON.stringify(s.Action).includes('ssm:'))
+		expect(ssmStatements).toEqual([
+			{
+				Effect: 'Allow',
+				Action: 'ssm:GetParameters',
+				Resource: `arn:aws:ssm:${REGION}:${PROD_ACCOUNT}:parameter/cdk-bootstrap/qualifier/version`,
+			},
+		])
+	})
+
 	test('SFN permissions boundary covers every action required by all 4 SFN policies in AwsCdkStack', () => {
 		const app = new cdk.App()
 		const appStack = new AwsCdkStack(app, config.stackName)
