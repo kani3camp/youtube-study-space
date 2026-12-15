@@ -8,6 +8,8 @@ sidebar_position: 1
 
 Commands start with `!`.
 
+Command names are case-insensitive (`!in` and `!IN` are the same). Write option names such as `work` and `min` in lowercase.
+
 ## !in
 
 ### Enter the room
