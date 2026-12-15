@@ -92,6 +92,9 @@ const RuntimeRoomPreview: FC<Props> = ({
 		]) {
 			ids.add(intrusion.seatId)
 		}
+		for (const error of validation.seatZoneAssignmentErrors) {
+			ids.add(error.seatId)
+		}
 		return ids
 	}, [validation])
 
@@ -104,6 +107,16 @@ const RuntimeRoomPreview: FC<Props> = ({
 		items.length === 0
 			? 'なし'
 			: items.map((item) => `${item.seatId}→${item.zoneId}`).join(', ')
+	const assignmentErrorText =
+		validation.seatZoneAssignmentErrors.length === 0
+			? 'なし'
+			: validation.seatZoneAssignmentErrors
+					.map((error) =>
+						error.reason === 'missing'
+							? `${error.seatId}→未割り当て`
+							: `${error.seatId}→${error.zoneId}（参照先不在）`,
+					)
+					.join(', ')
 
 	return (
 		<div css={styles.preview}>
@@ -333,6 +346,7 @@ const RuntimeRoomPreview: FC<Props> = ({
 					<p css={styles.statusItem}>
 						Seat Zone外: {intrusionText(validation.seatZoneMisses)}
 					</p>
+					<p css={styles.statusItem}>Seat Zone割当: {assignmentErrorText}</p>
 				</div>
 			)}
 		</div>

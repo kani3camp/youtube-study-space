@@ -1,5 +1,9 @@
 import { caloRegressionOverlayMap, passingOverlayMap } from './fixtures'
-import type { OverlayZone, RuntimeRoomOverlayMap } from './overlay-map'
+import {
+	type OverlayZone,
+	type RuntimeRoomOverlayMap,
+	roomLayoutForProfile,
+} from './overlay-map'
 import {
 	boundsOverlap,
 	boundsOverlapZone,
@@ -121,6 +125,59 @@ function validateSeatZone(
 	return validateRuntimeRoom(overlayMap, 'general').seatZoneMisses
 }
 
+const uShapedZone: OverlayZone = {
+	id: 'u-shaped-zone',
+	label: 'u-shaped-zone',
+	shape: {
+		type: 'polygon',
+		points: [
+			{ x: 60, y: 60 },
+			{ x: 280, y: 60 },
+			{ x: 280, y: 220 },
+			{ x: 260, y: 220 },
+			{ x: 260, y: 80 },
+			{ x: 80, y: 80 },
+			{ x: 80, y: 220 },
+			{ x: 60, y: 220 },
+		],
+	},
+}
+
+function validateProtectedZoneSeat(
+	seat: RuntimeRoomOverlayMap['seats'][number],
+	zone: OverlayZone,
+) {
+	const overlayMap = overlayMapWithSeats([seat])
+	overlayMap.runtime_preview.protected_visual_zones = [zone]
+	overlayMap.runtime_preview.seat_zones = [
+		{
+			id: 'seat-zone',
+			label: 'seat-zone',
+			shape: { type: 'rect', x: 0, y: 0, width: 400, height: 300 },
+		},
+	]
+	overlayMap.runtime_preview.seat_zone_by_seat_id = { [seat.id]: 'seat-zone' }
+	return validateRuntimeRoom(overlayMap, 'general')
+}
+
+test('a SeatBox inside a concave U-shaped opening does not intrude', () => {
+	const result = validateProtectedZoneSeat(
+		{ id: 1, x: 100, y: 100, rotate: 0 },
+		uShapedZone,
+	)
+	expect(result.protectedVisualZoneIntrusions).toEqual([])
+	expect(result.isValid).toBe(true)
+})
+
+test('border contact with a concave polygon is not an intrusion', () => {
+	const result = validateProtectedZoneSeat(
+		{ id: 1, x: 80, y: 100, rotate: 0 },
+		uShapedZone,
+	)
+	expect(result.protectedVisualZoneIntrusions).toEqual([])
+	expect(result.isValid).toBe(true)
+})
+
 test('a SeatBox fully contained by a rectangular Seat Zone is allowed', () => {
 	const zone: OverlayZone = {
 		id: 'seat-zone',
@@ -188,6 +245,29 @@ test('a SeatBox crossing a concave polygon notch is a miss even when all corners
 	])
 })
 
+test('a diagonal concave notch through the SeatBox corners is a Seat Zone miss', () => {
+	const zone: OverlayZone = {
+		id: 'seat-zone',
+		label: 'seat-zone',
+		shape: {
+			type: 'polygon',
+			points: [
+				{ x: 80, y: 80 },
+				{ x: 260, y: 80 },
+				{ x: 260, y: 100 },
+				{ x: 100, y: 100 },
+				{ x: 240, y: 200 },
+				{ x: 260, y: 200 },
+				{ x: 260, y: 220 },
+				{ x: 80, y: 220 },
+			],
+		},
+	}
+	expect(validateSeatZone(zone, { id: 1, x: 100, y: 100, rotate: 0 })).toEqual([
+		{ seatId: 1, zoneId: 'seat-zone' },
+	])
+})
+
 test('a seat may touch the room edge but one-pixel overflow is detected', () => {
 	const exactEdge = validateRuntimeRoom(
 		overlayMapWithSeats([{ id: 1, x: 1380, y: 900, rotate: 0 }]),
@@ -215,6 +295,51 @@ test('all colliding pairs are reported for multiple SeatBoxes', () => {
 		{ seatIds: [1, 2] },
 		{ seatIds: [2, 3] },
 	])
+})
+
+test('a seat without a Seat Zone assignment is invalid', () => {
+	const result = validateRuntimeRoom(
+		overlayMapWithSeats([{ id: 7, x: 20, y: 20, rotate: 0 }]),
+		'general',
+	)
+	expect(result.seatZoneAssignmentErrors).toEqual([
+		{ seatId: 7, zoneId: null, reason: 'missing' },
+	])
+	expect(result.isValid).toBe(false)
+})
+
+test('a Seat Zone reference to an unknown ID is invalid', () => {
+	const overlayMap = overlayMapWithSeats([{ id: 7, x: 20, y: 20, rotate: 0 }])
+	overlayMap.runtime_preview.seat_zone_by_seat_id = { 7: 'sz' }
+	const result = validateRuntimeRoom(overlayMap, 'general')
+	expect(result.seatZoneAssignmentErrors).toEqual([
+		{ seatId: 7, zoneId: 'sz', reason: 'unknown-zone' },
+	])
+	expect(result.isValid).toBe(false)
+})
+
+test('the source profile preserves fixture seat dimensions for collision checks', () => {
+	const overlayMap = overlayMapWithSeats([
+		{ id: 1, x: 100, y: 100, rotate: 0 },
+		{ id: 2, x: 250, y: 100, rotate: 0 },
+	])
+	overlayMap.seat_shape = { width: 180, height: 100 }
+	const result = validateRuntimeRoom(overlayMap, 'general')
+	expect(result.seatCollisions).toEqual([{ seatIds: [1, 2] }])
+	expect(result.isValid).toBe(false)
+})
+
+test('only comparison profiles use representative seat dimensions', () => {
+	const overlayMap = overlayMapWithSeats([{ id: 1, x: 100, y: 100, rotate: 0 }])
+	overlayMap.seat_shape = { width: 180, height: 120 }
+	expect(roomLayoutForProfile(overlayMap, 'general').seat_shape).toEqual({
+		width: 180,
+		height: 120,
+	})
+	expect(roomLayoutForProfile(overlayMap, 'member').seat_shape).toEqual({
+		width: 230,
+		height: 150,
+	})
 })
 
 test('the passing fixture passes both representative runtime profiles', () => {

@@ -73,9 +73,12 @@ export function roomLayoutForProfile(
 	profile: RuntimeProfile,
 ): RoomLayout {
 	const runtimeProfile = runtimeProfiles[profile]
+	const isSourceProfile = overlayMap.runtime_preview.runtime_profile === profile
 	return {
 		...overlayMap,
-		seat_shape: runtimeProfile.seatShape,
+		seat_shape: isSourceProfile
+			? overlayMap.seat_shape
+			: runtimeProfile.seatShape,
 		font_size_ratio: runtimeProfile.fontSizeRatio,
 	}
 }

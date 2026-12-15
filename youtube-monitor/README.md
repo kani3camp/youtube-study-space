@@ -107,7 +107,7 @@ pnpm storybook
 
 プレビュー上部のボタンで `general`（140 × 100）と `member`（230 × 150）を切り替えます。同じ画像・同じSeat Anchorを維持したまま、メンバー席でのstress testができます。チェックボックスでSeat Zone、Protected Visual Zone、main circulation、Seat Anchor、回転後外接矩形、validation結果を個別に表示できます。赤い外接矩形と `FAIL` は、SeatBox同士の正の面積を持つ重なり、Room外へのはみ出し、保護領域・主動線への侵入、指定Seat Zone外のいずれかを表します。境界へ接しているだけの場合は衝突にしません。
 
-fixtureは [`src/dev/runtime-room-preview/fixtures.ts`](./src/dev/runtime-room-preview/fixtures.ts) に追加します。`RuntimeRoomOverlayMap` は `RoomLayout`そのものへ開発専用metadataを隣接させた型です。`room_shape`、`seat_shape`、`seats[].x/y/rotate` を一度だけ定義し、その同じオブジェクトをDOMプレビュー、validator、最終 `RoomLayout` として使ってください。Clean Imageを `public/` 以下へ置き、`floor_image`へ絶対パスを設定します。座標は0〜1へ正規化せず、Room左上を原点とする1520 × 1000論理座標で記述します。
+fixtureは [`src/dev/runtime-room-preview/fixtures.ts`](./src/dev/runtime-room-preview/fixtures.ts) に追加します。`RuntimeRoomOverlayMap` は `RoomLayout`そのものへ開発専用metadataを隣接させた型です。`room_shape`、`seat_shape`、`seats[].x/y/rotate` を一度だけ定義し、その同じオブジェクトをDOMプレビュー、validator、最終 `RoomLayout` として使ってください。Clean Imageを `public/images/` 以下へ置き、`floor_image`へ絶対パスを設定します。座標は0〜1へ正規化せず、Room左上を原点とする1520 × 1000論理座標で記述します。
 
 Runtime Room追加時は、次を両profileで確認します。
 

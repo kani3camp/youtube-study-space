@@ -7,6 +7,7 @@ import type {
 import { roomLayoutForProfile } from './overlay-map'
 
 const EPSILON = 1e-9
+const AREA_EPSILON = 1e-3
 
 export type Bounds = {
 	left: number
@@ -28,6 +29,12 @@ export type ZoneIntrusion = {
 	zoneId: string
 }
 
+export type SeatZoneAssignmentError = {
+	seatId: number
+	zoneId: string | null
+	reason: 'missing' | 'unknown-zone'
+}
+
 export type RuntimeRoomValidation = {
 	profile: RuntimeProfile
 	seatBounds: SeatBounds[]
@@ -36,6 +43,7 @@ export type RuntimeRoomValidation = {
 	protectedVisualZoneIntrusions: ZoneIntrusion[]
 	mainCirculationIntrusions: ZoneIntrusion[]
 	seatZoneMisses: ZoneIntrusion[]
+	seatZoneAssignmentErrors: SeatZoneAssignmentError[]
 	isValid: boolean
 }
 
@@ -96,174 +104,104 @@ function zonePoints(zone: OverlayZone): Point[] {
 	]
 }
 
-function boundsPoints(bounds: Bounds): Point[] {
-	return [
-		{ x: bounds.left, y: bounds.top },
-		{ x: bounds.right, y: bounds.top },
-		{ x: bounds.right, y: bounds.bottom },
-		{ x: bounds.left, y: bounds.bottom },
-	]
-}
+type BoundsEdge = keyof Bounds
 
-function polygonSamples(polygon: Point[]): Point[] {
-	const edgeMidpoints = polygon.map((point, index) => {
-		const nextPoint = polygon[(index + 1) % polygon.length]
-		return {
-			x: (point.x + nextPoint.x) / 2,
-			y: (point.y + nextPoint.y) / 2,
-		}
-	})
-	const center = polygon.reduce(
-		(accumulator, point) => ({
-			x: accumulator.x + point.x / polygon.length,
-			y: accumulator.y + point.y / polygon.length,
-		}),
-		{ x: 0, y: 0 },
-	)
-	return [...polygon, ...edgeMidpoints, center]
-}
-
-function crossProduct(first: Point, second: Point, third: Point): number {
-	return (
-		(second.x - first.x) * (third.y - first.y) -
-		(second.y - first.y) * (third.x - first.x)
-	)
-}
-
-function segmentsProperlyIntersect(
-	firstStart: Point,
-	firstEnd: Point,
-	secondStart: Point,
-	secondEnd: Point,
+function pointInsideBoundsEdge(
+	point: Point,
+	bounds: Bounds,
+	edge: BoundsEdge,
 ): boolean {
-	const firstSideStart = crossProduct(firstStart, firstEnd, secondStart)
-	const firstSideEnd = crossProduct(firstStart, firstEnd, secondEnd)
-	const secondSideStart = crossProduct(secondStart, secondEnd, firstStart)
-	const secondSideEnd = crossProduct(secondStart, secondEnd, firstEnd)
-	return (
-		firstSideStart * firstSideEnd < -EPSILON &&
-		secondSideStart * secondSideEnd < -EPSILON
-	)
+	switch (edge) {
+		case 'left':
+			return point.x >= bounds.left
+		case 'right':
+			return point.x <= bounds.right
+		case 'top':
+			return point.y >= bounds.top
+		case 'bottom':
+			return point.y <= bounds.bottom
+	}
 }
 
-function polygonsProperlyIntersect(first: Point[], second: Point[]): boolean {
-	for (let firstIndex = 0; firstIndex < first.length; firstIndex++) {
-		const firstStart = first[firstIndex]
-		const firstEnd = first[(firstIndex + 1) % first.length]
-		for (let secondIndex = 0; secondIndex < second.length; secondIndex++) {
-			const secondStart = second[secondIndex]
-			const secondEnd = second[(secondIndex + 1) % second.length]
-			if (
-				segmentsProperlyIntersect(firstStart, firstEnd, secondStart, secondEnd)
-			) {
-				return true
-			}
-		}
+function boundsEdgeIntersection(
+	start: Point,
+	end: Point,
+	bounds: Bounds,
+	edge: BoundsEdge,
+): Point {
+	if (edge === 'left' || edge === 'right') {
+		const x = bounds[edge]
+		const ratio = (x - start.x) / (end.x - start.x)
+		return { x, y: start.y + ratio * (end.y - start.y) }
 	}
-	return false
+	const y = bounds[edge]
+	const ratio = (y - start.y) / (end.y - start.y)
+	return { x: start.x + ratio * (end.x - start.x), y }
 }
 
-function pointInsidePolygonStrict(point: Point, polygon: Point[]): boolean {
-	let inside = false
-	for (
-		let current = 0, previous = polygon.length - 1;
-		current < polygon.length;
-		previous = current++
-	) {
-		const currentPoint = polygon[current]
-		const previousPoint = polygon[previous]
-		if (Math.abs(crossProduct(previousPoint, currentPoint, point)) <= EPSILON) {
-			const withinX =
-				point.x >= Math.min(previousPoint.x, currentPoint.x) - EPSILON &&
-				point.x <= Math.max(previousPoint.x, currentPoint.x) + EPSILON
-			const withinY =
-				point.y >= Math.min(previousPoint.y, currentPoint.y) - EPSILON &&
-				point.y <= Math.max(previousPoint.y, currentPoint.y) + EPSILON
-			if (withinX && withinY) {
-				return false
+/** Clip one polygon by one half-plane of the axis-aligned SeatBox bounds. */
+function clipPolygonToBoundsEdge(
+	polygon: Point[],
+	bounds: Bounds,
+	edge: BoundsEdge,
+): Point[] {
+	if (polygon.length === 0) {
+		return []
+	}
+	const clipped: Point[] = []
+	let previous = polygon[polygon.length - 1]
+	let previousInside = pointInsideBoundsEdge(previous, bounds, edge)
+	for (const current of polygon) {
+		const currentInside = pointInsideBoundsEdge(current, bounds, edge)
+		if (currentInside) {
+			if (!previousInside) {
+				clipped.push(boundsEdgeIntersection(previous, current, bounds, edge))
 			}
+			clipped.push(current)
+		} else if (previousInside) {
+			clipped.push(boundsEdgeIntersection(previous, current, bounds, edge))
 		}
-		const crossesRay =
-			currentPoint.y > point.y !== previousPoint.y > point.y &&
-			point.x <
-				((previousPoint.x - currentPoint.x) * (point.y - currentPoint.y)) /
-					(previousPoint.y - currentPoint.y) +
-					currentPoint.x
-		if (crossesRay) {
-			inside = !inside
+		previous = current
+		previousInside = currentInside
+	}
+	return clipped
+}
+
+function clipPolygonToBounds(polygon: Point[], bounds: Bounds): Point[] {
+	let clipped = polygon
+	for (const edge of ['left', 'right', 'top', 'bottom'] as const) {
+		clipped = clipPolygonToBoundsEdge(clipped, bounds, edge)
+		if (clipped.length === 0) {
+			break
 		}
 	}
-	return inside
+	return clipped
+}
+
+function polygonArea(polygon: Point[]): number {
+	const doubledArea = polygon.reduce((area, point, index) => {
+		const next = polygon[(index + 1) % polygon.length]
+		return area + point.x * next.y - next.x * point.y
+	}, 0)
+	return Math.abs(doubledArea) / 2
+}
+
+function polygonBoundsIntersectionArea(
+	polygon: Point[],
+	bounds: Bounds,
+): number {
+	return polygonArea(clipPolygonToBounds(polygon, bounds))
 }
 
 export function boundsOverlapZone(bounds: Bounds, zone: OverlayZone): boolean {
-	if (zone.shape.type === 'rect') {
-		return boundsOverlap(bounds, {
-			left: zone.shape.x,
-			top: zone.shape.y,
-			right: zone.shape.x + zone.shape.width,
-			bottom: zone.shape.y + zone.shape.height,
-		})
-	}
-	const polygon = zonePoints(zone)
-	const rectangle = boundsPoints(bounds)
-	if (
-		polygonSamples(rectangle).some((point) =>
-			pointInsidePolygonStrict(point, polygon),
-		)
-	) {
-		return true
-	}
-	if (
-		polygonSamples(polygon).some((point) =>
-			pointInsidePolygonStrict(point, rectangle),
-		)
-	) {
-		return true
-	}
-	return polygonsProperlyIntersect(rectangle, polygon)
-}
-
-function pointInsidePolygonInclusive(point: Point, polygon: Point[]): boolean {
-	if (pointInsidePolygonStrict(point, polygon)) {
-		return true
-	}
-	return polygon.some((currentPoint, index) => {
-		const nextPoint = polygon[(index + 1) % polygon.length]
-		if (Math.abs(crossProduct(currentPoint, nextPoint, point)) > EPSILON) {
-			return false
-		}
-		return (
-			point.x >= Math.min(currentPoint.x, nextPoint.x) - EPSILON &&
-			point.x <= Math.max(currentPoint.x, nextPoint.x) + EPSILON &&
-			point.y >= Math.min(currentPoint.y, nextPoint.y) - EPSILON &&
-			point.y <= Math.max(currentPoint.y, nextPoint.y) + EPSILON
-		)
-	})
+	return polygonBoundsIntersectionArea(zonePoints(zone), bounds) > AREA_EPSILON
 }
 
 function boundsInsideZone(bounds: Bounds, zone: OverlayZone): boolean {
-	if (zone.shape.type === 'rect') {
-		return (
-			bounds.left >= zone.shape.x - EPSILON &&
-			bounds.top >= zone.shape.y - EPSILON &&
-			bounds.right <= zone.shape.x + zone.shape.width + EPSILON &&
-			bounds.bottom <= zone.shape.y + zone.shape.height + EPSILON
-		)
-	}
-	const polygon = zonePoints(zone)
-	const rectangle = boundsPoints(bounds)
-	if (
-		!rectangle.every((point) => pointInsidePolygonInclusive(point, polygon))
-	) {
-		return false
-	}
-
-	// Four contained corners are insufficient for a concave polygon: an inward
-	// notch can cross a rectangle edge or place polygon boundary inside it.
+	const boundsArea = (bounds.right - bounds.left) * (bounds.bottom - bounds.top)
 	return (
-		!polygon.some((point) => pointInsidePolygonStrict(point, rectangle)) &&
-		!polygonsProperlyIntersect(rectangle, polygon)
+		polygonBoundsIntersectionArea(zonePoints(zone), bounds) >=
+		boundsArea - AREA_EPSILON
 	)
 }
 
@@ -314,16 +252,31 @@ export function validateRuntimeRoom(
 	const mainCirculationIntrusions = intrusions(
 		overlayMap.runtime_preview.main_circulation,
 	)
-	const seatZoneMisses = Object.entries(
-		overlayMap.runtime_preview.seat_zone_by_seat_id ?? {},
-	).flatMap(([seatIdText, zoneId]) => {
-		const seatId = Number(seatIdText)
-		const bounds = seatBounds.find((candidate) => candidate.seatId === seatId)
+	const seatZoneAssignmentErrors: SeatZoneAssignmentError[] = []
+	const seatZoneMisses = layout.seats.flatMap((seat) => {
+		const zoneId = overlayMap.runtime_preview.seat_zone_by_seat_id?.[seat.id]
+		if (zoneId === undefined) {
+			seatZoneAssignmentErrors.push({
+				seatId: seat.id,
+				zoneId: null,
+				reason: 'missing',
+			})
+			return []
+		}
 		const zone = overlayMap.runtime_preview.seat_zones.find(
 			(candidate) => candidate.id === zoneId,
 		)
-		return bounds && zone && !boundsInsideZone(bounds, zone)
-			? [{ seatId, zoneId }]
+		if (!zone) {
+			seatZoneAssignmentErrors.push({
+				seatId: seat.id,
+				zoneId,
+				reason: 'unknown-zone',
+			})
+			return []
+		}
+		const bounds = seatBounds.find((candidate) => candidate.seatId === seat.id)
+		return bounds && !boundsInsideZone(bounds, zone)
+			? [{ seatId: seat.id, zoneId }]
 			: []
 	})
 	const isValid =
@@ -331,7 +284,8 @@ export function validateRuntimeRoom(
 		overflows.length === 0 &&
 		protectedVisualZoneIntrusions.length === 0 &&
 		mainCirculationIntrusions.length === 0 &&
-		seatZoneMisses.length === 0
+		seatZoneMisses.length === 0 &&
+		seatZoneAssignmentErrors.length === 0
 
 	return {
 		profile,
@@ -341,6 +295,7 @@ export function validateRuntimeRoom(
 		protectedVisualZoneIntrusions,
 		mainCirculationIntrusions,
 		seatZoneMisses,
+		seatZoneAssignmentErrors,
 		isValid,
 	}
 }
