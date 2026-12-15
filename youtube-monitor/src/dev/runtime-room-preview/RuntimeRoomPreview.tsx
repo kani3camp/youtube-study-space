@@ -49,17 +49,13 @@ function zonePoints(zone: OverlayZone): string {
 }
 
 function keyedZones(
+	category: 'seat-zone' | 'protected-visual-zone' | 'main-circulation',
 	zones: OverlayZone[],
 ): { key: string; zone: OverlayZone }[] {
-	const seenById = new Map<string, number>()
-	return zones.map((zone) => {
-		const occurrence = (seenById.get(zone.id) ?? 0) + 1
-		seenById.set(zone.id, occurrence)
-		return {
-			key: occurrence === 1 ? zone.id : `${zone.id}#${occurrence}`,
-			zone,
-		}
-	})
+	return zones.map((zone, index) => ({
+		key: `${category}-idx-${index}`,
+		zone,
+	}))
 }
 
 function formatSeatZoneAssignmentError(error: SeatZoneAssignmentError): string {
@@ -250,20 +246,22 @@ const RuntimeRoomPreview: FC<Props> = ({
 							aria-label="Runtime Room development overlay"
 						>
 							{visibility.seatZones &&
-								keyedZones(overlayMap.runtime_preview.seat_zones).map(
-									({ key, zone }) => (
-										<polygon
-											key={key}
-											points={zonePoints(zone)}
-											fill="rgba(43, 135, 255, 0.13)"
-											stroke="#1870d5"
-											strokeWidth="3"
-											strokeDasharray="12 8"
-										/>
-									),
-								)}
+								keyedZones(
+									'seat-zone',
+									overlayMap.runtime_preview.seat_zones,
+								).map(({ key, zone }) => (
+									<polygon
+										key={key}
+										points={zonePoints(zone)}
+										fill="rgba(43, 135, 255, 0.13)"
+										stroke="#1870d5"
+										strokeWidth="3"
+										strokeDasharray="12 8"
+									/>
+								))}
 							{visibility.protectedVisualZones &&
 								keyedZones(
+									'protected-visual-zone',
 									overlayMap.runtime_preview.protected_visual_zones,
 								).map(({ key, zone }) => (
 									<polygon
@@ -275,18 +273,19 @@ const RuntimeRoomPreview: FC<Props> = ({
 									/>
 								))}
 							{visibility.mainCirculation &&
-								keyedZones(overlayMap.runtime_preview.main_circulation).map(
-									({ key, zone }) => (
-										<polygon
-											key={key}
-											points={zonePoints(zone)}
-											fill="rgba(255, 182, 33, 0.18)"
-											stroke="#c27400"
-											strokeWidth="4"
-											strokeDasharray="18 10"
-										/>
-									),
-								)}
+								keyedZones(
+									'main-circulation',
+									overlayMap.runtime_preview.main_circulation,
+								).map(({ key, zone }) => (
+									<polygon
+										key={key}
+										points={zonePoints(zone)}
+										fill="rgba(255, 182, 33, 0.18)"
+										stroke="#c27400"
+										strokeWidth="4"
+										strokeDasharray="18 10"
+									/>
+								))}
 							{visibility.boundingBoxes &&
 								validation.seatBounds.map((bounds) => (
 									<rect

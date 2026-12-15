@@ -22,8 +22,15 @@ import {
 } from './polygon-bounds'
 
 const ZERO = rational(0n)
+const HALF = rational(1n, 2n)
+const NEGATIVE_HALF = rational(-1n, 2n)
 const ONE = rational(1n)
 const NEGATIVE_ONE = rational(-1n)
+const HALF_SQRT_3 = rationalFromNumber(Math.sin(Math.PI / 3))
+const NEGATIVE_HALF_SQRT_3 = rational(
+	-HALF_SQRT_3.numerator,
+	HALF_SQRT_3.denominator,
+)
 
 export type Bounds = {
 	left: number
@@ -70,20 +77,36 @@ function exactRotationCosSin(rotate: number): {
 	if (!Number.isFinite(rotate)) {
 		throw new Error(`A rotation angle must be finite: ${rotate}`)
 	}
+	const normalized = ((rotate % 360) + 360) % 360
 	if (Number.isInteger(rotate)) {
-		const normalized = ((rotate % 360) + 360) % 360
 		switch (normalized) {
 			case 0:
 				return { cosine: ONE, sine: ZERO }
+			case 30:
+				return { cosine: HALF_SQRT_3, sine: HALF }
+			case 60:
+				return { cosine: HALF, sine: HALF_SQRT_3 }
 			case 90:
 				return { cosine: ZERO, sine: ONE }
+			case 120:
+				return { cosine: NEGATIVE_HALF, sine: HALF_SQRT_3 }
+			case 150:
+				return { cosine: NEGATIVE_HALF_SQRT_3, sine: HALF }
 			case 180:
 				return { cosine: NEGATIVE_ONE, sine: ZERO }
+			case 210:
+				return { cosine: NEGATIVE_HALF_SQRT_3, sine: NEGATIVE_HALF }
+			case 240:
+				return { cosine: NEGATIVE_HALF, sine: NEGATIVE_HALF_SQRT_3 }
 			case 270:
 				return { cosine: ZERO, sine: NEGATIVE_ONE }
+			case 300:
+				return { cosine: HALF, sine: NEGATIVE_HALF_SQRT_3 }
+			case 330:
+				return { cosine: HALF_SQRT_3, sine: NEGATIVE_HALF }
 		}
 	}
-	const radians = (rotate * Math.PI) / 180
+	const radians = (normalized * Math.PI) / 180
 	return {
 		cosine: rationalFromNumber(Math.cos(radians)),
 		sine: rationalFromNumber(Math.sin(radians)),

@@ -89,3 +89,41 @@ test('shows duplicate Seat Zone IDs as FAIL and highlights the seat regardless o
 		unmount()
 	}
 })
+
+test('does not collide React keys or emit console errors when zone IDs contain suffix patterns like SZ#2', () => {
+	const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
+	try {
+		const zones: OverlayZone[] = [
+			{
+				id: 'SZ',
+				label: 'first SZ',
+				shape: { type: 'rect', x: 0, y: 0, width: 200, height: 200 },
+			},
+			{
+				id: 'SZ',
+				label: 'second SZ',
+				shape: { type: 'rect', x: 250, y: 0, width: 200, height: 200 },
+			},
+			{
+				id: 'SZ#2',
+				label: 'literal SZ#2',
+				shape: { type: 'rect', x: 500, y: 0, width: 200, height: 200 },
+			},
+		]
+
+		const { container, rerender } = render(
+			<RuntimeRoomPreview fixtures={[duplicateZoneFixture(zones)]} />,
+		)
+		expect(container.querySelectorAll('svg polygon')).toHaveLength(3)
+
+		rerender(
+			<RuntimeRoomPreview
+				fixtures={[duplicateZoneFixture([...zones].reverse())]}
+			/>,
+		)
+		expect(container.querySelectorAll('svg polygon')).toHaveLength(3)
+		expect(consoleError).not.toHaveBeenCalled()
+	} finally {
+		consoleError.mockRestore()
+	}
+})

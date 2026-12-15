@@ -594,6 +594,165 @@ test('a 90-degree rotated seat crossing x=100 by a tiny margin still fails', () 
 	expect(result.isValid).toBe(false)
 })
 
+test('60-degree and other 30-degree-multiple rotations use exact half components at boundaries', () => {
+	const bounds60 = rotatedRectBounds({
+		x: 100,
+		y: 200,
+		width: 140,
+		height: 100,
+		rotate: 60,
+	})
+	expect(bounds60.right).toBe(170)
+	expect(bounds60.top).toBe(200)
+
+	const makeBoundaryMap = (boundaryX: number) => {
+		const overlayMap = overlayMapWithSeats([
+			{ id: 1, x: 100, y: 200, rotate: 60 },
+		])
+		overlayMap.room_shape = { width: boundaryX, height: 1000 }
+		overlayMap.runtime_preview.seat_zones = [
+			{
+				id: 'SZ-60',
+				label: 'SZ-60',
+				shape: { type: 'rect', x: 0, y: 200, width: boundaryX, height: 300 },
+			},
+		]
+		overlayMap.runtime_preview.protected_visual_zones = [
+			{
+				id: 'PVZ-60',
+				label: 'PVZ-60',
+				shape: {
+					type: 'rect',
+					x: boundaryX,
+					y: 200,
+					width: 100,
+					height: 300,
+				},
+			},
+		]
+		overlayMap.runtime_preview.main_circulation = [
+			{
+				id: 'MC-60',
+				label: 'MC-60',
+				shape: {
+					type: 'rect',
+					x: boundaryX,
+					y: 200,
+					width: 100,
+					height: 300,
+				},
+			},
+		]
+		overlayMap.runtime_preview.seat_zone_by_seat_id = { 1: 'SZ-60' }
+		return overlayMap
+	}
+
+	const touching = validateRuntimeRoom(makeBoundaryMap(170), 'general')
+	expect(touching.overflows).toEqual([])
+	expect(touching.seatZoneMisses).toEqual([])
+	expect(touching.protectedVisualZoneIntrusions).toEqual([])
+	expect(touching.mainCirculationIntrusions).toEqual([])
+	expect(touching.isValid).toBe(true)
+
+	const crossing = validateRuntimeRoom(makeBoundaryMap(169.9999), 'general')
+	expect(crossing.overflows).toEqual([1])
+	expect(crossing.seatZoneMisses).toEqual([{ seatId: 1, zoneId: 'SZ-60' }])
+	expect(crossing.protectedVisualZoneIntrusions).toEqual([
+		{ seatId: 1, zoneId: 'PVZ-60' },
+	])
+	expect(crossing.mainCirculationIntrusions).toEqual([
+		{ seatId: 1, zoneId: 'MC-60' },
+	])
+	expect(crossing.isValid).toBe(false)
+
+	// Representative 30-degree multiples with exact ±1/2 components (30°, 120°, 300° / -60° / 420°).
+	const cases = [
+		{
+			seat: { id: 1, x: 100, y: 200, rotate: 30 },
+			exactEdge: { key: 'left' as const, value: 50 },
+			seatZone: { x: 50, y: 200, width: 300, height: 300 },
+			touchingZone: { x: 0, y: 200, width: 50, height: 300 },
+		},
+		{
+			seat: { id: 1, x: 200, y: 200, rotate: 120 },
+			exactEdge: { key: 'top' as const, value: 150 },
+			seatZone: { x: 0, y: 150, width: 200, height: 300 },
+			touchingZone: { x: 0, y: 0, width: 200, height: 150 },
+		},
+		{
+			seat: { id: 1, x: 100, y: 300, rotate: 300 },
+			exactEdge: { key: 'bottom' as const, value: 350 },
+			seatZone: { x: 100, y: 100, width: 300, height: 250 },
+			touchingZone: { x: 100, y: 350, width: 300, height: 100 },
+		},
+		{
+			seat: { id: 1, x: 100, y: 200, rotate: 420 },
+			exactEdge: { key: 'right' as const, value: 170 },
+			seatZone: { x: 0, y: 200, width: 170, height: 300 },
+			touchingZone: { x: 170, y: 200, width: 100, height: 300 },
+		},
+	]
+
+	for (const testCase of cases) {
+		const bounds = rotatedRectBounds({
+			x: testCase.seat.x,
+			y: testCase.seat.y,
+			width: 140,
+			height: 100,
+			rotate: testCase.seat.rotate,
+		})
+		expect(bounds[testCase.exactEdge.key]).toBe(testCase.exactEdge.value)
+
+		const overlayMap = overlayMapWithSeats([testCase.seat])
+		overlayMap.runtime_preview.seat_zones = [
+			{
+				id: 'SZ-angle',
+				label: 'SZ-angle',
+				shape: { type: 'rect', ...testCase.seatZone },
+			},
+		]
+		overlayMap.runtime_preview.protected_visual_zones = [
+			{
+				id: 'PVZ-angle',
+				label: 'PVZ-angle',
+				shape: { type: 'rect', ...testCase.touchingZone },
+			},
+		]
+		overlayMap.runtime_preview.main_circulation = [
+			{
+				id: 'MC-angle',
+				label: 'MC-angle',
+				shape: { type: 'rect', ...testCase.touchingZone },
+			},
+		]
+		overlayMap.runtime_preview.seat_zone_by_seat_id = { 1: 'SZ-angle' }
+
+		const result = validateRuntimeRoom(overlayMap, 'general')
+		expect(result.seatZoneMisses).toEqual([])
+		expect(result.protectedVisualZoneIntrusions).toEqual([])
+		expect(result.mainCirculationIntrusions).toEqual([])
+		expect(result.isValid).toBe(true)
+	}
+})
+
+test('very large finite rotation angles normalize safely without overflowing radians', () => {
+	for (const rotate of [1e308, -1e308]) {
+		const bounds = rotatedRectBounds({
+			x: 300,
+			y: 300,
+			width: 140,
+			height: 100,
+			rotate,
+		})
+		expect(Number.isFinite(bounds.left)).toBe(true)
+		expect(Number.isFinite(bounds.top)).toBe(true)
+		expect(Number.isFinite(bounds.right)).toBe(true)
+		expect(Number.isFinite(bounds.bottom)).toBe(true)
+		expect(bounds.right).toBeGreaterThan(bounds.left)
+		expect(bounds.bottom).toBeGreaterThan(bounds.top)
+	}
+})
+
 test('decimal coordinates touching a shared boundary pass without IEEE-754 addition drift', () => {
 	expect(
 		rotatedRectBounds({ x: 100.2, y: 0, width: 140.4, height: 100, rotate: 0 }),
