@@ -6,7 +6,7 @@ GitHub Actions のワークフローを「人間が実行したいユースケ�
 > [!NOTE]
 > - 本書は **設計と移行の現在地** を記録します。実クラウドでの成否は対象 Run の実行結果で確認してください。
 > - 本書の記述と実際のコードが異なる場合は、`dev`（本番は `main`）上の現行コード・ワークフロー・GitHub / GCP / AWS の実設定を優先します。
-> - AWS CDK の手動デプロイは対象外とし、挙動を変更しません。
+> - AWS CDK（`aws-cdk/`）の DEV・本番デプロイは `deploy-aws-cdk.yml`（UC8）で実行できます（本番はコード・契約・ワークフロー実装済みで、AWS 側スタック適用・`RoleARN` 切替・`aws-cdk-prod-diff` Environment 作成の初回設定はオーナー承認後に実施）。境界と初回設定は [aws-cdk/README.md](../../aws-cdk/README.md#github-actions-からのデプロイoidc) を正本とし、手元からの `pnpm cdk:deploy` も引き続き使えます。
 
 ---
 
@@ -27,6 +27,7 @@ GitHub Actions のワークフローを「人間が実行したいユースケ�
 | MyPage Operator deployer WIF | `deploy-mypage-maintenance.yml` + `mypage-operator-authenticated.yml`、`workflow_dispatch`、Environment `mypage-dev-operator`（本番は `main` と `mypage-prod-operator`） | 同上。DEV は [`operator_identity.py`](../../infra/mypage-platform/scripts/operator_identity.py)、本番は `modules/runtime/main.tf` |
 | MyPage Hosting deployer WIF | `deploy-mypage-frontend.yml` + `mypage-hosting-authenticated.yml`、`workflow_dispatch`、Environment `mypage-dev-hosting`（本番は `main` と `mypage-prod-hosting`） | DEV は [MyPage 配備手順](../mypage/release/README.md)、本番は `modules/runtime/main.tf`（条件式は `release_condition`） |
 | Maintenance invoker WIF | `workflow_ref == mypage-maintenance.yml@<env ref>`（最上位ワークフロー直接）、Environment `mypage-maintenance-<env>` | [`modules/runtime/main.tf`](../../infra/mypage-platform/modules/runtime/main.tf) |
+| AWS CDK deploy / diff role | 上記 `sub`（`deploy-aws-cdk.yml` + `aws-cdk-authenticated.yml`、`workflow_dispatch`）と `aud`・`actor_id` の完全一致。DEV は `refs/heads/dev`・`aws-cdk-dev-deploy` で DEV bootstrap ロールへの `sts:AssumeRole` のみ。本番は `refs/heads/main` で `diff`（`aws-cdk-prod-diff`、専用 diff テンプレート公開ロール + diff stack ロールのみ・実行権限なし）と `deploy`（`aws-cdk-prod-deploy`、`file`/`image-publishing` + 専用 deploy stack ロール + 制限実行ロール `youtube-study-space-aws-cdk-cfn-exec-prod`）に分離（コード・テンプレート実装済み、本番 AWS 適用と `aws-cdk-prod-diff` 作成はオーナーの初回設定待ち） | [`deploy/github-deploy-targets.json`](../../aws-cdk/deploy/github-deploy-targets.json) / [`github-oidc-deploy-stack.ts`](../../aws-cdk/lib/github-oidc-deploy-stack.ts) / [`github-production-execution.ts`](../../aws-cdk/lib/github-production-execution.ts) |
 
 ### 新ワークフローへ移行する際の必須手順
 
@@ -113,6 +114,7 @@ GitHub Actions のワークフローを「人間が実行したいユースケ�
 | **UC5** | `deploy-mypage-api.yml`（`Deploy MyPage API`） | `workflow_dispatch` | `environment`、`mode=build-and-deploy\|deploy-existing\|build-only`、`image_digest`、`image_source_sha` | dev / prod |
 | **UC6** | `deploy-mypage-maintenance.yml`（`Deploy Maintenance Operator`） | `workflow_dispatch` | `environment`、`mode=build-and-deploy\|deploy-existing`、`image_digest`、`image_source_sha` | dev / prod |
 | **UC7** | `mypage-maintenance.yml`（`Set Maintenance Mode`） | `workflow_dispatch` | `environment`、`enabled` | dev / prod |
+| **UC8** | `deploy-aws-cdk.yml`（`Deploy AWS CDK`） | `workflow_dispatch` | `environment=development\|production`、`mode=diff\|deploy`、`approve_security_changes`（DEV のみ、本番は常時拒否）、`approved_sha`（DEV 承認時および本番 deploy 全実行で実行コミットと一致必須） | dev / prod（本番は初回オーナー設定後に有効化） |
 
 - 内部用 reusable workflow（`gcp-terraform-authenticated.yml` 等）には `workflow_dispatch` を持たせません。
 - 選択入力のある手動 workflow では、`run-name` に選択肢が固定された主要入力（`environment`・`operation`・`mode` など）を表示し、各 Run の Job Summary（**手動実行の入力値**）に全入力の値と既定値を表で残します。空文字・`false`・既定値と同じ値も区別して表示し、`ref`・`sha`・`actor` は選択入力とは別の表に出します。
@@ -182,6 +184,7 @@ GitHub Actions の concurrency group は 1 ジョブ 1 つのため、「Terrafo
 | `gcp-terraform-authenticated-<target>` | Core Terraform plan / apply（reusable 内） | 同一 State・同一資源の保護 |
 | `mypage-<env>-cloud-run` | 手動 `Terraform` Run 全体（Core / MyPage）、API deploy、Operator deploy | Terraform の refresh + PATCH が途中のイメージ更新を巻き戻すのを防ぐため（workflow ごとに 1 つの制限により Core のみの Run も含めて環境単位のロックとし、全操作の global lock にはしない） |
 | `mypage-<env>-hosting` | Frontend deploy（`mypage-hosting-authenticated.yml`） | Hosting サイトのみ変更 |
+| `aws-cdk-<env>` | AWS CDK diff / deploy（`aws-cdk-authenticated.yml`） | 同じ CloudFormation スタックへの変更を直列にする |
 | `mypage-maintenance-<env>` | Maintenance mode 切替 | Firestore 制御文書のみ変更（Job 実行は開始時点定義を使うため Operator deploy と排他しない） |
 | `terraform-pr-plan-<pr>`<br>（reusable 内 `gcp-terraform-pr-plan-<pr>` / `mypage-pr-plan-<pr>`） | PR Plan（`cancel-in-progress: true`） | `-lock=false` の助言用であり、手動 Plan/Apply の group に入れず待たせない |
 
@@ -189,20 +192,71 @@ GitHub Actions の concurrency group は 1 ジョブ 1 つのため、「Terrafo
 
 ### 3.6 Actions の実行保護（オーナー設定）
 
-GitHub Settings → Actions → Policies（2026-10-31 オーナー設定）で、全ブランチのワークフローに対して起動者とイベントを制限しています。`gh api repos/kani3camp/youtube-study-space/actions/policies` で一覧（ID と名前）を取得し、ID ごとに `gh api repos/kani3camp/youtube-study-space/actions/policies/<policy_id>` で対象パス（`conditions`）と許可ルール（`rules`）を確認できます。
+GitHub Settings → Actions → Policies（2026-10-31 オーナー設定。AWS CDK の 2 つは 2026-12-14 に追加）で、全ブランチのワークフローに対して起動者とイベントを制限しています。`gh api repos/kani3camp/youtube-study-space/actions/policies` で一覧（ID と名前）を取得し、ID ごとに `gh api repos/kani3camp/youtube-study-space/actions/policies/<policy_id>` で対象パス（`conditions`）と許可ルール（`rules`）を確認できます。
 
 | Policy | 対象ワークフロー | 許可する actor / event |
 | --- | --- | --- |
 | Allow base image report `pull_request_target` | `base-image-update-report.yml` | owner と `dependabot[bot]` / `pull_request_target` |
 | Restrict Terraform execution | `terraform.yml` | owner / `pull_request`・`workflow_dispatch` |
 | Restrict manual MyPage operations | `deploy-mypage-api.yml`・`deploy-mypage-frontend.yml`・`deploy-mypage-maintenance.yml`・`mypage-maintenance.yml` | owner / `workflow_dispatch` |
-| Protect authenticated reusable workflows | 資格情報を扱う reusable（`gcp-terraform-authenticated.yml`・`mypage-*-authenticated.yml`） | owner / `workflow_call` |
+| Restrict manual AWS CDK deploy | `deploy-aws-cdk.yml` | owner / `workflow_dispatch` |
+| Protect authenticated reusable workflows | 資格情報を扱う reusable（`gcp-terraform-authenticated.yml`・`mypage-*-authenticated.yml`・`aws-cdk-authenticated.yml`） | owner / `workflow_call` |
 | Block unregistered workflows | 除外リストにない全ワークフロー | なし（起動不可） |
 
 > [!IMPORTANT]
 > ワークフローを追加・改名する際は同じ PR の作業として「Block unregistered workflows」の除外リストと該当ポリシーを必ず更新し、削除時は各リストから外してください（未登録だと `startup_failure` で起動しません）。
+>
+> ポリシーは認証なしの CI からは読めないため、ワークフローを追加・改名する PR ではマージ前に次で登録漏れを確かめます（未登録があれば exit 1。除外リストにだけある項目は他ブランチ用の場合があるため情報表示のみ）。
+>
+> ```bash
+> gh api repos/kani3camp/youtube-study-space/actions/policies/10289 \
+>   | python3 .github/scripts/check_workflow_policy_registration.py
+> ```
 
 これにより協力者や外部 PR が新しいワークフローを追加して起動することや、制限対象をオーナー以外が起動することを防げます。既存 `ci.yml` などの書き換え自体は防げませんが、その場合も DEV Environment の Secret に資格情報はなく、クラウド資格情報は trust の actor 検査で取得できません（3.2）。なお参照されていても呼ばれない reusable（`main` の `ci.yml` が参照する撤去済み `gcp-user-activity-schema-audit.yml`）は起動の妨げになりません。
+
+### 3.7 デプロイ経路の変更の目印（Deploy Path Guard）
+
+`dev` は必須承認数 0 で CODEOWNERS もなく、PR の多くはオーナーと同じアカウントでエージェントが作るため、承認を必須にしても歯止めになりません。そこで、デプロイ経路に関わるファイルを変更した PR を CI で目立たせて、見落としを防ぎます。**マージは止めません。**
+
+- **仕組み**: `ci.yml` の `Deploy Path Guard` ジョブが PR の差分（`base...head`、改名は元のパスも対象）を [`deploy-paths.json`](../../.github/scripts/deploy-paths.json) と照らし合わせ、該当すれば次を出します。判定は [`deploy_path_guard.py`](../../.github/scripts/deploy_path_guard.py) が行い、[`test_ci_deploy_path_guard.py`](../../.github/scripts/test_ci_deploy_path_guard.py) で検証しています。
+  - warning アノテーション（全体で 1 件と、ファイルごとに最大 9 件。ファイルごとのものは PR の「Files changed」にも表示されます）
+  - ジョブサマリー（区分ごとの件数とマージ前の確認事項を先に出し、続けて変更ファイルの一覧を出します。GitHub のサマリーは 1 MiB を超えると表示されないため、一覧は UTF-8 で 512 KiB に収まる分だけ出し、省略した件数を書きます）
+  - `deploy-path` ラベル（同じリポジトリの PR だけ。差分が対象から外れたら外します）
+- **権限**: 判定ジョブは `contents: read` だけで動きます。ラベルの付け外しは別ジョブ `Deploy Path Label` で行い、そのジョブだけが `pull-requests: write` を持ち、コードを checkout しません。フォークの PR ではトークンが読み取り専用のため、ラベルのジョブを実行しません。
+- **ラベルの更新条件**: 書き込む直前に API で PR の現在の head SHA・base の ref と SHA を取得し、判定したときの値と一致するときだけ書き込みます。古い Run を再実行しても、古い判定でラベルが付き直したり外れたりしません。付けるか外すかは、イベント時点ではなく現在のラベル一覧で決めます。
+- **CI Gate との関係**: 判定ジョブ自体が失敗したとき（一覧の JSON が壊れている、差分を取れないなど）は `CI Gate` を失敗させます。仕組みが壊れたまま警告が出なくなるのを防ぐためです。ラベルのジョブは補助なので `CI Gate` の依存に入れず（[`check-ci-results.py`](../../.github/scripts/check-ci-results.py) の `ADVISORY`）、失敗・キャンセル・タイムアウトしてもマージを妨げません。確実に出る目印は警告とジョブサマリーです。
+- **一覧を絞る変更**: PR 側と基準ブランチ側の一覧を合わせて判定するため、一覧から対象を外す変更を同じ PR に含めても、基準ブランチの一覧に載っているファイルは警告されます。
+
+#### 対象のパス
+
+| 区分 | パス | 対象にする理由 |
+| --- | --- | --- |
+| AWS CDK の認証付きワークフローと事前検査 | `.github/workflows/deploy-aws-cdk.yml`、`.github/workflows/aws-cdk-authenticated.yml`、`.github/workflows/ci-infra.yml`、`.github/scripts/aws_cdk_deploy.py`、`.github/scripts/test_ci_aws_cdk_deploy.py` | AWS 資格情報を取得する経路と、資格情報の取得前に同じ Run で動く検査（`ci-infra.yml`）、その境界を固定するテストです。DEV の CDK 実行ロールは当面、管理者権限を持ちます（縮小は [Issue #1740](https://github.com/kani3camp/youtube-study-space/issues/1740)。本番は専用制限実行ロール + `diff`/`deploy` 分離で実装済み）。 |
+| AWS CDK のアプリ・デプロイ先・依存 | `aws-cdk/**` | 管理者権限で synth / deploy されるコード、デプロイ先の正本（`deploy/github-deploy-targets.json`）、依存（`package.json`・`pnpm-lock.yaml`）です。テストは OIDC trust を固定する契約、README は境界と手順の正本のため、一部を除外せず全体を対象にします（除外の一覧を保守すると、新しいファイルの漏れが起きやすいためです）。 |
+| AWS CDK のデプロイで使う実行環境とイメージ定義 | `.node-version`、`system/Dockerfile.lambda`、`system/Dockerfile.fargate`、`system/.dockerignore` | CDK デプロイのジョブ（AWS 資格情報あり）が使う Node.js のバージョンと、そのジョブでビルドするイメージの定義です。`system/` のアプリケーションコードは対象外です。 |
+| デプロイ経路の目印の仕組み | `.github/scripts/deploy-paths.json`、`.github/scripts/deploy_path_guard.py`、`.github/scripts/test_ci_deploy_path_guard.py`、`.github/scripts/check-ci-results.py`、`.github/workflows/ci.yml` | 仕組みを弱める・無効にする変更を検知するためです。 |
+| そのほかの資格情報・書き込み権限を使うワークフロー | `.github/workflows/deploy-*.yml`、`.github/workflows/*-authenticated.yml`、`.github/workflows/terraform.yml`、`.github/workflows/mypage-maintenance.yml` | MyPage・GCP Terraform・ドキュメント公開のワークフロー定義だけを対象にします。これらが呼ぶスクリプト（`infra/**` など）は数が多く、網羅を機械的に保証できないため対象外です。 |
+
+ワークフローのパスは、表の `.yml` に加えて同じ名前の `.yaml` も対象です。一覧に入れる条件はテストで固定しています。`id-token: write` または Environment を使うワークフローはすべて対象であること、`deploy-aws-cdk.yml` から呼ばれるローカルの reusable workflow・composite action・`.github/scripts/` のスクリプトが CDK の区分に入っていることを検査します。資格情報を使うワークフローやスクリプトを追加したら、同じ PR で `deploy-paths.json` を更新してください。
+
+#### 警告が出たときにオーナーが確認すること
+
+ジョブサマリーにも同じ内容が出ます。
+
+なお、警告が出ていても出ていなくても、`ci.yml`・判定スクリプト（`deploy_path_guard.py`）・対象パスの一覧（`deploy-paths.json`）の差分は必ず確認してください。判定の処理そのものが PR の変更対象になりうるためです。
+
+1. 変更が PR の目的に必要な範囲に収まっていて、説明のないデプロイ経路の変更がないこと。
+2. 資格情報・権限・デプロイ先が広がっていないこと（OIDC trust、`permissions`、Environment、`aws-cdk/deploy/github-deploy-targets.json`、IAM）。
+3. 資格情報を取得する前の検査やテストが弱められていないこと（`if` 条件、`continue-on-error`、テストの削除や緩和）。
+4. 依存の追加・更新は、出所と差分が妥当であること（`package.json`・ロックファイル）。
+5. この目印の仕組みを変えている場合は、検知の範囲が狭まっていないこと。
+
+#### 限界
+
+- `pull_request` のワークフローは PR 側の定義で動きます。そのため、`ci.yml` から判定ジョブを消した PR には、その PR 自体に警告が出ません。`pull_request_target` や新しいワークフローを使わない方針のため、これは防げません。Checks に `Deploy Path Guard` がない PR は、この状態を疑ってください。
+- 判定はファイルのパスだけで行い、内容は読みません。対象外のファイルからデプロイ経路に影響する変更（例: CDK が読み込む `system/` のコード）は警告されません。
+- `workflow_dispatch` など PR 以外の実行では判定しません。
 
 ---
 
@@ -307,6 +361,7 @@ PY
 | UC5 API | DEV で有効（[run 41146478688](https://github.com/kani3camp/youtube-study-space/actions/runs/41146478688)、Service のみ、trust は `deploy-mypage-api.yml` のみ、旧ルーターと自動 CD 撤去済み） | `deploy-mypage-api.yml` |
 | UC6 Operator | 実装済み・DEV で成功（run 41178451321 で build・Job 更新・読み戻し・受領記録まで確認） | `deploy-mypage-maintenance.yml` |
 | UC7 Maintenance mode | 実装済み（認証ジョブを reusable 化）。`google.subject` 修正の DEV 未適用と `MYPAGE_MAINTENANCE_WIF_PROVIDER` 未設定のため未成功 | `mypage-maintenance.yml` → `mypage-maintenance-authenticated.yml` |
+| UC8 AWS CDK | DEV で有効。本番（`diff`/`deploy` 分離・専用制限実行ロール・変更セット/テンプレート全体照合）はコード実装済みで、AWS スタック適用・`RoleARN` 切替・`aws-cdk-prod-diff` Environment 作成はオーナー承認後の初回設定待ち | `deploy-aws-cdk.yml` → `aws-cdk-authenticated.yml` |
 
 ---
 

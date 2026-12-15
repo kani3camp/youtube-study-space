@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"reflect"
 	"strconv"
 	"time"
 
@@ -60,6 +59,7 @@ func (app *WorkspaceApp) OrganizeDBAutoExit(ctx context.Context, isMemberRoom bo
 	for _, seatSnapshot := range candidateSeatsSnapshot {
 		liveChatMessage := ""
 		txErr := app.RunTransaction(ctx, func(ctx context.Context, tx *firestore.Transaction) error {
+			liveChatMessage = ""        // リトライされても前の試行の結果を持ち越さない
 			jstNow := app.currentTime() // スナップショットごとに最新の時刻を取得
 			app.SetProcessedUser(seatSnapshot.UserID, seatSnapshot.UserDisplayName, seatSnapshot.UserProfileImageURL, false, false, isMemberRoom)
 
@@ -72,7 +72,7 @@ func (app *WorkspaceApp) OrganizeDBAutoExit(ctx context.Context, isMemberRoom bo
 				}
 				return fmt.Errorf("in ReadSeat(): %w", err)
 			}
-			if !reflect.DeepEqual(seat, seatSnapshot) {
+			if !seat.Equal(seatSnapshot) {
 				slog.Info("その座席に少しでも変更が加えられているのでスルー")
 				return nil
 			}
@@ -128,6 +128,7 @@ func (app *WorkspaceApp) OrganizeDBResume(ctx context.Context, isMemberRoom bool
 	for _, seatSnapshot := range candidateSeatsSnapshot {
 		liveChatMessage := ""
 		txErr := app.RunTransaction(ctx, func(ctx context.Context, tx *firestore.Transaction) error {
+			liveChatMessage = ""        // リトライされても前の試行の結果を持ち越さない
 			jstNow := app.currentTime() // snapshotごとに最新の時刻を取得
 			app.SetProcessedUser(seatSnapshot.UserID, seatSnapshot.UserDisplayName, seatSnapshot.UserProfileImageURL, false, false, isMemberRoom)
 
@@ -140,7 +141,7 @@ func (app *WorkspaceApp) OrganizeDBResume(ctx context.Context, isMemberRoom bool
 				}
 				return fmt.Errorf("in ReadSeat(): %w", err)
 			}
-			if !reflect.DeepEqual(seat, seatSnapshot) {
+			if !seat.Equal(seatSnapshot) {
 				slog.Info("その座席に少しでも変更が加えられているのでスルー")
 				return nil
 			}
@@ -229,6 +230,7 @@ func (app *WorkspaceApp) OrganizeDBForceMove(ctx context.Context, seatsSnapshot 
 	for _, seatSnapshot := range seatsSnapshot {
 		var forcedMove bool // 長時間入室制限による強制席移動
 		txErr := app.RunTransaction(ctx, func(ctx context.Context, tx *firestore.Transaction) error {
+			forcedMove = false // リトライされても前の試行の結果を持ち越さない
 			app.SetProcessedUser(seatSnapshot.UserID, seatSnapshot.UserDisplayName, seatSnapshot.UserProfileImageURL, false, false, isMemberSeat)
 
 			// 現在も存在しているか
@@ -240,7 +242,7 @@ func (app *WorkspaceApp) OrganizeDBForceMove(ctx context.Context, seatsSnapshot 
 				}
 				return fmt.Errorf("in ReadSeat(): %w", err)
 			}
-			if !reflect.DeepEqual(seat, seatSnapshot) {
+			if !seat.Equal(seatSnapshot) {
 				slog.Info("その座席に少しでも変更が加えられているのでスルー")
 				return nil
 			}
@@ -265,33 +267,8 @@ func (app *WorkspaceApp) OrganizeDBForceMove(ctx context.Context, seatsSnapshot 
 			seatIDStr := presenter.SeatIDStr(seatSnapshot.SeatID, isMemberSeat)
 			app.MessageToLiveChat(ctx, i18nmsg.OthersForceMove(app.ProcessedUserDisplayName, seatIDStr))
 
-			var isOrderSet bool
-			var menuNum int
-			if seatSnapshot.MenuCode != "" {
-				var err error
-				menuNum, err = app.GetMenuNumByCode(seatSnapshot.MenuCode)
-				if err != nil {
-					return fmt.Errorf("in GetMenuNumByCode(): %w", err)
-				}
-			}
-
-			inCommandDetails := &utils.CommandDetails{
-				CommandType: utils.In,
-				InOption: utils.InOption{
-					IsSeatIDSet: true,
-					SeatID:      0,
-					MinWorkOrderOption: &utils.MinWorkOrderOption{
-						IsWorkNameSet:    true,
-						IsDurationMinSet: true,
-						IsOrderSet:       isOrderSet,
-						WorkName:         seatSnapshot.WorkName,
-						DurationMin:      seatSnapshot.RemainingWorkMin(app.currentTime()),
-						OrderNum:         menuNum,
-					},
-					IsMemberSeat: isMemberSeat,
-				},
-			}
-			if err := app.In(ctx, &inCommandDetails.InOption); err != nil {
+			inOption := systemSeatMoveInOption(seatSnapshot, isMemberSeat, app.currentTime())
+			if err := app.In(ctx, &inOption); err != nil {
 				return fmt.Errorf("%sさん（%s）の自動席移動処理中にエラーが発生しました: %w", app.ProcessedUserDisplayName, app.ProcessedUserID, err)
 			}
 		}
@@ -331,6 +308,7 @@ func (app *WorkspaceApp) ResetDailyTotalStudyTime(ctx context.Context) (int, err
 	isDifferentDay := now.Year() != previousDate.Year() || now.Month() != previousDate.Month() || now.Day() != previousDate.Day() // TODO: isDifferentDay := !timeutil.DateEqualJST(now, previousDate)
 	if isDifferentDay && now.After(previousDate) {
 		userIter := app.Repository.GetAllNonDailyZeroUserDocs(ctx)
+		defer userIter.Stop()
 		count := 0
 		for {
 			doc, err := userIter.Next()
@@ -431,68 +409,87 @@ func (app *WorkspaceApp) UpdateUserRP(ctx context.Context, userID string, jstNow
 	})
 }
 
+// collectionHistoryRetentionCutoff は日次バッチが Firestore の履歴（生ライブチャット・ユーザー行動ログ・注文履歴）を
+// 削除する境界を返す。now から retentionDays 日前の日付の 0 時（now と同じロケーション）より前の行が削除対象になる。
+func collectionHistoryRetentionCutoff(now time.Time, retentionDays int) time.Time {
+	from := now.Add(-time.Duration(retentionDays*24) * time.Hour)
+	return time.Date(from.Year(), from.Month(), from.Day(), 0, 0, 0, 0, from.Location())
+}
+
+// BackupCollectionHistoryFromGcsToBigquery は日次バッチの履歴処理の入口。前回の転送と別の日であれば、
+// 前日分の BigQuery 転送が成功したときだけ、保持期間を過ぎた Firestore の履歴（生ライブチャットを含む）を
+// 削除し、最終転送日時を更新する。転送に失敗した日は何も削除しない。
 func (app *WorkspaceApp) BackupCollectionHistoryFromGcsToBigquery(ctx context.Context, clientOption option.ClientOption) error {
 	slog.Info(utils.NameOf(app.BackupCollectionHistoryFromGcsToBigquery))
 	// 時間がかかる処理なのでトランザクションはなし
 	previousDate := app.Configs.Constants.LastTransferCollectionHistoryBigquery.In(timeutil.JapanLocation())
 	now := app.currentTime()
 	isDifferentDay := now.Year() != previousDate.Year() || now.Month() != previousDate.Month() || now.Day() != previousDate.Day()
-	if isDifferentDay && now.After(previousDate) {
-		gcsClient, err := mystorage.NewStorageClient(ctx, clientOption, app.Configs.Constants.GcpRegion)
-		if err != nil {
-			return fmt.Errorf("in NewStorageClient(): %w", err)
-		}
-		defer gcsClient.CloseClient()
-
-		projectID, err := utils.GetGcpProjectID(ctx, clientOption)
-		if err != nil {
-			return fmt.Errorf("in GetGcpProjectID(): %w", err)
-		}
-		bqClient, err := mybigquery.NewBigqueryClient(ctx, projectID, clientOption, app.Configs.Constants.GcpRegion)
-		if err != nil {
-			return fmt.Errorf("in NewBigqueryClient(): %w", err)
-		}
-		defer bqClient.CloseClient()
-
-		gcsTargetFolderName, err := gcsClient.GetGcsYesterdayExportFolderName(ctx, app.Configs.Constants.GcsFirestoreExportBucketName)
-		if err != nil {
-			return fmt.Errorf("in GetGcsYesterdayExportFolderName(): %w", err)
-		}
-		slog.InfoContext(ctx, "GCS export folder resolved")
-
-		if err := bqClient.ReadCollectionsFromGcs(
-			ctx,
-			gcsTargetFolderName,
-			app.Configs.Constants.GcsFirestoreExportBucketName,
-			[]string{repository.LiveChatHistory, repository.UserActivities, repository.OrderHistory},
-		); err != nil {
-			return fmt.Errorf("in ReadCollectionsFromGcs(): %w", err)
-		}
-		slog.Info("successfully transfer yesterday's live chat history to bigquery.")
-
-		// 一定期間前のライブチャットおよびユーザー行動ログを削除
-		// 何日以降分を保持するか求める
-		retentionFromDate := now.Add(-time.Duration(app.Configs.Constants.CollectionHistoryRetentionDays*24) * time.
-			Hour)
-		retentionFromDate = time.Date(retentionFromDate.Year(), retentionFromDate.Month(), retentionFromDate.Day(),
-			0, 0, 0, 0, retentionFromDate.Location())
-
-		// ライブチャット・ユーザー行動ログ削除
-		numRowsLiveChat, numRowsUserActivity, numRowsOrderHistory, err := app.DeleteCollectionHistoryBeforeDate(ctx, retentionFromDate)
-		if err != nil {
-			return fmt.Errorf("in DeleteCollectionHistoryBeforeDate(): %w", err)
-		}
-		slog.Info(strconv.Itoa(int(retentionFromDate.Month()))+"月"+strconv.Itoa(retentionFromDate.Day())+
-			"日より前の日付のライブチャット履歴およびユーザー行動ログをFirestoreから削除しました。",
-			"削除したライブチャット件数", numRowsLiveChat,
-			"削除したユーザー行動ログ件数", numRowsUserActivity,
-			"削除した注文履歴件数", numRowsOrderHistory)
-
-		if err := app.Repository.UpdateLastTransferCollectionHistoryBigquery(ctx, now); err != nil {
-			return fmt.Errorf("in UpdateLastTransferCollectionHistoryBigquery(): %w", err)
-		}
-	} else {
+	if !isDifferentDay || !now.After(previousDate) {
 		app.MessageToOwner(ctx, "yesterday's collection histories are already reset today.")
+		return nil
 	}
+	transfer := app.transferYesterdayCollectionHistoryToBigquery
+	if app.transferCollectionHistoryFunc != nil {
+		transfer = app.transferCollectionHistoryFunc
+	}
+	if err := transfer(ctx, clientOption); err != nil {
+		return fmt.Errorf("transfer yesterday's collection history to BigQuery: %w", err)
+	}
+
+	// 一定期間前のライブチャットおよびユーザー行動ログを削除
+	retentionFromDate := collectionHistoryRetentionCutoff(now, app.Configs.Constants.CollectionHistoryRetentionDays)
+
+	// ライブチャット・ユーザー行動ログ削除
+	numRowsLiveChat, numRowsUserActivity, numRowsOrderHistory, err := app.DeleteCollectionHistoryBeforeDate(ctx, retentionFromDate)
+	if err != nil {
+		return fmt.Errorf("in DeleteCollectionHistoryBeforeDate(): %w", err)
+	}
+	slog.Info(strconv.Itoa(int(retentionFromDate.Month()))+"月"+strconv.Itoa(retentionFromDate.Day())+
+		"日より前の日付のライブチャット履歴およびユーザー行動ログをFirestoreから削除しました。",
+		"削除したライブチャット件数", numRowsLiveChat,
+		"削除したユーザー行動ログ件数", numRowsUserActivity,
+		"削除した注文履歴件数", numRowsOrderHistory)
+
+	if err := app.Repository.UpdateLastTransferCollectionHistoryBigquery(ctx, now); err != nil {
+		return fmt.Errorf("in UpdateLastTransferCollectionHistoryBigquery(): %w", err)
+	}
+	return nil
+}
+
+// transferYesterdayCollectionHistoryToBigquery は前日の Firestore エクスポートから
+// user-activities と order-history だけを BigQuery へ転送する。
+func (app *WorkspaceApp) transferYesterdayCollectionHistoryToBigquery(ctx context.Context, clientOption option.ClientOption) error {
+	gcsClient, err := mystorage.NewStorageClient(ctx, clientOption, app.Configs.Constants.GcpRegion)
+	if err != nil {
+		return fmt.Errorf("in NewStorageClient(): %w", err)
+	}
+	defer gcsClient.CloseClient()
+
+	projectID, err := utils.GetGcpProjectID(ctx, clientOption)
+	if err != nil {
+		return fmt.Errorf("in GetGcpProjectID(): %w", err)
+	}
+	bqClient, err := mybigquery.NewBigqueryClient(ctx, projectID, clientOption, app.Configs.Constants.GcpRegion)
+	if err != nil {
+		return fmt.Errorf("in NewBigqueryClient(): %w", err)
+	}
+	defer bqClient.CloseClient()
+
+	gcsTargetFolderName, err := gcsClient.GetGcsYesterdayExportFolderName(ctx, app.Configs.Constants.GcsFirestoreExportBucketName)
+	if err != nil {
+		return fmt.Errorf("in GetGcsYesterdayExportFolderName(): %w", err)
+	}
+	slog.InfoContext(ctx, "GCS export folder resolved")
+
+	if err := bqClient.ReadCollectionsFromGcs(
+		ctx,
+		gcsTargetFolderName,
+		app.Configs.Constants.GcsFirestoreExportBucketName,
+		[]string{repository.UserActivities, repository.OrderHistory},
+	); err != nil {
+		return fmt.Errorf("in ReadCollectionsFromGcs(): %w", err)
+	}
+	slog.Info("successfully transfer yesterday's user activities and order history to bigquery.")
 	return nil
 }

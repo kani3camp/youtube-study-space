@@ -11,6 +11,7 @@ import {
 	type RoomGalleryEntry,
 } from '../rooms/room-gallery'
 import * as styles from '../styles/RoomGallery.styles'
+import { MonitorPaletteFrame } from './monitor-palette-frame'
 import {
 	createRoomGallerySeats,
 	type RoomGallerySeatState,
@@ -95,14 +96,16 @@ const RoomPreview = ({
 					transform: `scale(${scale})`,
 				}}
 			>
-				<SeatsPage
-					roomLayout={entry.layout}
-					usedSeats={usedSeats}
-					firstSeatId={1}
-					display={true}
-					memberOnly={memberOnly}
-					menuImageMap={menuImageMap}
-				/>
+				<MonitorPaletteFrame>
+					<SeatsPage
+						roomLayout={entry.layout}
+						usedSeats={usedSeats}
+						firstSeatId={1}
+						display={true}
+						memberOnly={memberOnly}
+						menuImageMap={menuImageMap}
+					/>
+				</MonitorPaletteFrame>
 			</div>
 		</div>
 	)

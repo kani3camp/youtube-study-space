@@ -143,20 +143,6 @@ func (mr *MockRepositoryMockRecorder) CountUserOrdersOfTheDay(ctx, userID, date 
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "CountUserOrdersOfTheDay", reflect.TypeOf((*MockRepository)(nil).CountUserOrdersOfTheDay), ctx, userID, date)
 }
 
-// CreateLiveChatHistoryDoc mocks base method.
-func (m *MockRepository) CreateLiveChatHistoryDoc(ctx context.Context, tx *firestore.Transaction, liveChatHistoryDoc repository.LiveChatHistoryDoc) error {
-	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "CreateLiveChatHistoryDoc", ctx, tx, liveChatHistoryDoc)
-	ret0, _ := ret[0].(error)
-	return ret0
-}
-
-// CreateLiveChatHistoryDoc indicates an expected call of CreateLiveChatHistoryDoc.
-func (mr *MockRepositoryMockRecorder) CreateLiveChatHistoryDoc(ctx, tx, liveChatHistoryDoc any) *gomock.Call {
-	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "CreateLiveChatHistoryDoc", reflect.TypeOf((*MockRepository)(nil).CreateLiveChatHistoryDoc), ctx, tx, liveChatHistoryDoc)
-}
-
 // CreateOrderHistoryDoc mocks base method.
 func (m *MockRepository) CreateOrderHistoryDoc(ctx context.Context, tx *firestore.Transaction, orderHistoryDoc repository.OrderHistoryDoc) error {
 	m.ctrl.T.Helper()

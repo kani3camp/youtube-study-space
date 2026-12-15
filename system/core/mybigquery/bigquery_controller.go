@@ -45,9 +45,8 @@ func (c *BigqueryController) CloseClient() {
 }
 
 func shouldArchiveCollectionToBigQuery(collectionName string) bool {
-	// Raw YouTube live chat is intentionally not a long-term analytics/archive
-	// dataset. Firestore keeps it only for its short operational retention, and
-	// historical BigQuery rows are cleaned up by the privacy retention operation.
+	// Raw YouTube live chat is never archived to BigQuery. The raw archive table
+	// was retired, so this guard keeps any caller from recreating it.
 	return collectionName != repository.LiveChatHistory
 }
 
@@ -183,11 +182,6 @@ func (c *BigqueryController) ReadCollectionsFromGcs(ctx context.Context,
 		}
 
 		switch collectionName {
-		case repository.LiveChatHistory:
-			query = c.Client.Query("SELECT * FROM `" + c.Client.Project() + "." + DatasetName + "." +
-				TemporaryTableName + "` WHERE FORMAT_TIMESTAMP('%F %T', published_at, '+09:00') " +
-				"BETWEEN '" + yesterdayStart.Format("2006-01-02 15:04:05") + "' AND '" +
-				yesterdayEnd.Format("2006-01-02 15:04:05") + "'")
 		case repository.UserActivities:
 			query = c.Client.Query("SELECT " + projection + " FROM `" + c.Client.Project() + "." + DatasetName + "." +
 				TemporaryTableName + "` WHERE FORMAT_TIMESTAMP('%F %T', taken_at, '+09:00') " +
@@ -202,8 +196,6 @@ func (c *BigqueryController) ReadCollectionsFromGcs(ctx context.Context,
 		query.Location = c.WorkingRegion
 		query.WriteDisposition = bigquery.WriteAppend // 追加
 		switch collectionName {
-		case repository.LiveChatHistory:
-			query.Dst = dataset.Table(LiveChatHistoryMainTableName)
 		case repository.UserActivities:
 			query.Dst = dataset.Table(UserActivityHistoryMainTableName)
 		case repository.OrderHistory:

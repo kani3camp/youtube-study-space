@@ -1,4 +1,4 @@
-import { ROOM_CONFIG, type RoomConfigName } from '../lib/constants'
+import { getRoomConfigName, type RoomConfigName } from '../lib/constants'
 import type { RoomLayout } from '../types/room-layout'
 import {
 	type RuntimeRoomId,
@@ -58,7 +58,9 @@ export const roomConfigs = {
 	DEV: {
 		generalBasicRooms: ['moonNight1', 'moonNight2'],
 		generalTemporaryRooms: ['moonNight1', 'moonNight2'],
-		memberBasicRooms: ['bookOffice', 'bookOffice2'],
+		// DEV ではメンバー限定ルームに入室できないため、基本ルームは 1 部屋だけにする。
+		// 0 部屋にはしない: メンバーシップが有効な間、/set_desired_max_seats は 1 席以上を求める。
+		memberBasicRooms: ['bookOffice'],
 		memberTemporaryRooms: ['bookOffice', 'bookOffice2'],
 	},
 } as const satisfies Record<RoomConfigName, RoomConfig>
@@ -106,16 +108,26 @@ export const resolveRoomConfig = (config: RoomConfig): ResolvedRoomConfig => {
 	}
 }
 
-export const allRooms = resolveRoomConfig(roomConfigs[ROOM_CONFIG])
+const allRoomsCache: Partial<Record<RoomConfigName, ResolvedRoomConfig>> = {}
+
+/**
+ * NEXT_PUBLIC_ROOM_CONFIG で選ばれたルーム構成を返す。
+ * 設定名は呼び出しごとに評価し、解決結果だけを設定名ごとにキャッシュする。
+ */
+export const getAllRooms = (): ResolvedRoomConfig => {
+	const name = getRoomConfigName()
+	allRoomsCache[name] ??= resolveRoomConfig(roomConfigs[name])
+	return allRoomsCache[name]
+}
 
 export const numSeatsInGeneralAllBasicRooms = (): number =>
-	allRooms.generalBasicRooms.reduce(
+	getAllRooms().generalBasicRooms.reduce(
 		(count, room) => count + room.seats.length,
 		0,
 	)
 
 export const numSeatsInMemberAllBasicRooms = (): number =>
-	allRooms.memberBasicRooms.reduce(
+	getAllRooms().memberBasicRooms.reduce(
 		(count, room) => count + room.seats.length,
 		0,
 	)

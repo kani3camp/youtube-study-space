@@ -31,6 +31,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: Cache pinned FSL tool
         uses: actions/cache@v6
@@ -38,8 +40,14 @@ jobs:
           path: formal-spec/fsl/.tools
           key: ${{ runner.os }}-fsl-${{ hashFiles('formal-spec/fsl/VERSION', 'formal-spec/fsl/SHA256SUMS') }}
 
+      # 一時的な回避: 上流 ymm-oss/fsl のブロックを API で確認できたときだけ、警告と summary を
+      # 出して検証を省略する。上流が復活したら失敗する。それ以外の失敗は従来どおり失敗する。
+      # 削除条件: 上流が復活するか信頼できる取得元に切り替えたら、run-formal-spec-tests.sh の
+      # 直接実行に戻す (https://github.com/kani3camp/youtube-study-space/issues/1737)。
       - name: Verify formal specifications
-        run: bash .github/scripts/run-formal-spec-tests.sh
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 .github/scripts/fsl_upstream_guard.py run
 
   room-image-prompt-go-lint:
     name: Room Image Prompt Go Lint
@@ -174,3 +182,5 @@ jobs:
         run: pnpm install --frozen-lockfile
       - name: Run build
         run: pnpm build
+      - name: Run tests
+        run: pnpm test

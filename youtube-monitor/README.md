@@ -1,6 +1,6 @@
 # YouTube Monitor
 
-`youtube-monitor/` は、YouTubeライブ配信に表示するNext.js製のUIです。Firestoreから部屋の状態を読み取り、横型・縦型のレイアウトを描画します。
+`youtube-monitor/` は、YouTubeライブ配信に表示するNext.js製のUIです。Firestoreから部屋の状態を読み取り、横型のレイアウトを描画します。
 
 > [!IMPORTANT]
 > 現在の構成では、モニターは**表示だけを担当するわけではありません**。`src/components/MainContent.tsx` は、部屋の定義と現在の利用状況から一般席・メンバー限定席の希望席数を計算し、`POST /set_desired_max_seats` を呼び出すことがあります。部屋の定義や席数を変更する前に、[`../docs/development/architecture.md`](../docs/development/architecture.md) を確認してください。
@@ -38,7 +38,6 @@ pnpm start
 | 変数                               | 用途                                                                                                                       | ブラウザからの参照 |
 | ---------------------------------- | -------------------------------------------------------------------------------------------------------------------------- | ------------------ |
 | `NEXT_PUBLIC_DEBUG`                | モニターのデバッグ動作を有効にします。`true` または `false` を指定します。                                                 | 可                 |
-| `NEXT_PUBLIC_CHANNEL_GL`           | チャンネル固有の動作を切り替えます。`true` または `false` を指定します。                                                   | 可                 |
 | `NEXT_PUBLIC_ROOM_CONFIG`          | 部屋・レイアウトの設定を選択します。`PROD` または `DEV` を指定します。                                                     | 可                 |
 | `NEXT_PUBLIC_API_ENDPOINT`         | `/set_desired_max_seats` など、モニターが呼び出すAPIのベースURLです。                                                      | 可                 |
 | `NEXT_PUBLIC_API_KEY`              | fetcherがAPIリクエストに使用するクライアント側の設定です。ブラウザへ配布されるため、サーバーの秘密情報としては扱えません。 | 可                 |
@@ -67,7 +66,6 @@ pnpm test:watch
 
 ```sh
 NEXT_PUBLIC_DEBUG=false \
-NEXT_PUBLIC_CHANNEL_GL=false \
 NEXT_PUBLIC_ROOM_CONFIG=DEV \
 NEXT_PUBLIC_API_ENDPOINT=http://localhost:3000 \
 NEXT_PUBLIC_API_KEY=ci-dummy-api-key \
@@ -78,6 +76,24 @@ pnpm build:ci
 ```
 
 これらは**ビルド確認専用の仮の値**です。配備済み環境への接続や動作を保証するものではありません。また、`build:ci` では実行時メディアの配置状況も検証しません。
+
+### 配信画面の見た目を確認する
+
+Storybookの「配信画面」で、Firestore・API・音声に接続せずに1920×1080の全画面を表示できます。時間帯ごとの見た目、休憩中、混雑時、長い文字、作業トレンドが空のときの見本があり、ツールバーで言語を切り替えられます。
+
+```sh
+pnpm storybook
+```
+
+部屋と背景の画像は `public/images/` から読み込みます。Git管理外のため、配置していない環境では画像の部分だけが表示されません。
+
+見た目を変えるときの決まりは次のとおりです。
+
+- 色は `src/lib/monitor-palette.ts` の名前を `monitorColor()` で参照します。面の色は画面の一番外側で30秒かけてまとめて変わるため、個々の部品に色の `transition` を付けないでください。文字の色はすぐに切り替わります。
+- 文字と背景のコントラスト比は4.5以上、時間帯の切り替え途中は3以上を保ちます。文字を新しい面に載せるときは、組み合わせを `src/lib/monitor-palette.test.ts` に加えてください。
+- 席のカードは席の枠いっぱいの長方形にします。はみ出すと、部屋画像の仕切り線に重なります。
+- チャットのコマンド（`!in 作業名`、`!order 1` など）を案内するときは、コマンドと引数を別の要素にして `commandWithArgument` で空けます。ふつうの空白では「!in作業名」と続けて読まれやすく、空白のないコマンドは無効になります。
+- 文言は `ja` / `en` / `ko` / `zh-Hant` のすべてに用意し、4言語とも画面に収まることを確認します。
 
 ## モニター運用者の認証
 
@@ -127,7 +143,7 @@ pnpm build:ci
 
 部屋・座席レイアウトの動作を変更する場合は、少なくとも次の項目を確認してください。
 
-- 変更したロジックを共有する横型・縦型の表示
+- 変更したロジックを共有する各レイアウト・ルーム構成の表示
 - 基本ルームの席数とページの境界
 - 固定席数モードと可変席数モードの動作
 - 可変席数モードでの臨時ルームによる席の表示範囲
