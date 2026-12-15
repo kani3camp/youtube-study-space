@@ -20,7 +20,7 @@ description: YouTube Study Space の「!order」メニューに載せるアイ�
 ## 前提
 
 - メニューは Firestore の `menu` コレクションで管理し、各ドキュメントに `code`、`name`、`image`（画像 URL）を持つ。画像は S3 に置く。
-- 配信画面（`youtube-monitor/src/components/MenuBox.tsx`）ではアイコンを 76px 四方で表示する。メニュー表画像（`tools/menu-image-generator`）は 1 ページ 12 品。
+- 配信画面のメニュー欄（`youtube-monitor/src/components/MenuBox.tsx` の `<Image width={76} height={76} />`、`youtube-monitor/src/styles/Menu.styles.ts` の `image` は `object-fit: contain` で余白・枠線なし）ではアイコンを 76px 四方で表示する。メニュー表画像（`tools/menu-image-generator`）は 1 ページ 12 品。
 - 既存アイテムの画風は、ストック素材風のフラットなベクターイラスト。グラデーションの陰影、輪郭線なし、透過背景、単品を中央に置いた、やや上からの斜め前の構図。
 
 ## ワークフロー

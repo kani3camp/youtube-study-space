@@ -161,6 +161,23 @@ def render_page(rows, old, title) -> str:
     )
 
 
+def resolve_svg_within(path: Path, base_dir_resolved: Path) -> Path | None:
+    """path が base_dir_resolved 配下の実在する .svg ファイルなら実パスを返す。
+
+    対象ディレクトリ外を指すシンボリックリンク、壊れたリンク、ループするリンク、
+    ディレクトリや .svg 以外へのリンクは None を返す。
+    """
+    try:
+        resolved = path.resolve(strict=True)
+    except (OSError, RuntimeError):
+        return None
+    if not resolved.is_file() or resolved.suffix.lower() != ".svg":
+        return None
+    if not resolved.is_relative_to(base_dir_resolved):
+        return None
+    return resolved
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("work")
@@ -168,35 +185,45 @@ def main() -> None:
     ap.add_argument("--title", default="メニュー候補")
     args = ap.parse_args()
 
-    out = os.path.join(args.work, "gallery.html")
+    work_dir = Path(args.work)
+    out = work_dir / "gallery.html"
+    svg_dir = work_dir / "svg"
+    svg_dir_resolved = svg_dir.resolve(strict=True) if svg_dir.is_dir() else None
+
     rows = []
-    with open(os.path.join(args.work, "items.tsv"), encoding="utf-8") as f:
+    with (work_dir / "items.tsv").open(encoding="utf-8") as f:
         lines = f.read().splitlines()
-    for line in lines:
-        p = line.split("\t")
-        svg = os.path.join(args.work, "svg", p[0] + ".svg")
-        if len(p) >= 3 and os.path.exists(svg):
-            rows.append(dict(
-                file=to_url_path(os.path.relpath(svg, args.work)),
-                slug=p[0],
-                ja=p[1],
-                cat=p[2],
-                kb=os.path.getsize(svg) // 1024,
-            ))
+    if svg_dir_resolved is not None:
+        for line in lines:
+            p = line.split("\t")
+            if len(p) < 3 or not p[0]:
+                continue
+            svg = svg_dir / f"{p[0]}.svg"
+            resolved = resolve_svg_within(svg, svg_dir_resolved)
+            if resolved is not None:
+                rows.append(dict(
+                    file=to_url_path(os.path.relpath(svg, work_dir)),
+                    slug=p[0],
+                    ja=p[1],
+                    cat=p[2],
+                    kb=resolved.stat().st_size // 1024,
+                ))
     old = []
     if args.old:
         old_dir = Path(args.old)
         if old_dir.is_dir():
-            for f in sorted(
-                (p for p in old_dir.iterdir() if p.is_file() and p.suffix == ".svg"),
-                key=lambda p: p.name,
-            ):
+            old_dir_resolved = old_dir.resolve(strict=True)
+            for f in sorted(old_dir.iterdir(), key=lambda p: p.name):
+                if f.suffix != ".svg":
+                    continue
+                if resolve_svg_within(f, old_dir_resolved) is None:
+                    continue
                 old.append(dict(
-                    file=to_url_path(os.path.relpath(f, args.work)),
+                    file=to_url_path(os.path.relpath(f, work_dir)),
                     name=f.stem,
                 ))
     page = render_page(rows, old, args.title)
-    with open(out, "w", encoding="utf-8") as f:
+    with out.open("w", encoding="utf-8") as f:
         f.write(page)
     print(f"{out}: {len(rows)} 品")
 

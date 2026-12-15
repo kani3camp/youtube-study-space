@@ -1,6 +1,6 @@
 # 大きさ（倍率）の決め方
 
-メニューアイコンは配信画面（`youtube-monitor/src/components/MenuBox.tsx`）で 76px 四方の枠に表示される。全品を枠いっぱいに拡大すると、いちご大福とカレーライスが同じ大きさに並んでしまう。品ごとに、実物の大きさを反映した倍率（絵の最大辺 ÷ 枠の一辺）を決める。
+メニューアイコンは配信画面（`youtube-monitor/src/components/MenuBox.tsx` の `<Image width={76} height={76} />`、`youtube-monitor/src/styles/Menu.styles.ts` の `image` は `object-fit: contain` で余白・枠線なし）で 76px 四方に描画される。全品を枠いっぱいに拡大すると、いちご大福とカレーライスが同じ大きさに並んでしまう。品ごとに、実物の大きさを反映した倍率（絵の最大辺 ÷ 枠の一辺）を決める。
 
 ## 既存アイテムの実測値
 

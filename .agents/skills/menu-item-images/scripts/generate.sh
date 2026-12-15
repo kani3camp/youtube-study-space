@@ -35,14 +35,22 @@ while IFS=$'\t' read -r slug ja cat desc scale || [ -n "${slug:-}" ]; do
   [ -n "$slug" ] || continue
   [ -f "$WORK/png/$slug.png" ] || printf '%s\t%s\n' "$slug" "$desc" >> "$RUN/todo.tsv"
 done < "$WORK/items.tsv"
+if [ ! -s "$RUN/todo.tsv" ] || ! grep -q '[^[:space:]]' "$RUN/todo.tsv"; then
+  echo "PNG: $(find "$WORK/png" -name '*.png' | wc -l | tr -d ' ') 枚、未生成: 0（ログ: ${RUN}）"
+  exit 0
+fi
 (cd "$RUN" && split -l "$CHUNK" todo.tsv chunk_)
 
 limit_hit() { grep -qiE 'usage limit|rate limit|quota exceeded|too many requests' "$RUN"/run_*/log.txt 2>/dev/null; }
 
 run_chunk() {
   local c=$1 d="$RUN/run_$(basename "$1")" list=""
+  while IFS=$'\t' read -r slug desc || [ -n "${slug:-}" ]; do
+    [ -n "$slug" ] || continue
+    list+="- ${slug}.png: ${desc}"$'\n'
+  done < "$c"
+  [ -n "$list" ] || return 0
   mkdir -p "$d"
-  while IFS=$'\t' read -r slug desc; do list+="- ${slug}.png: ${desc}"$'\n'; done < "$c"
   local prompt="Use your built-in image_gen tool (not the CLI). Generate the following images ONE BY ONE (one image_gen call per item), then copy each generated PNG into the current directory with the given filename. If one fails, continue with the rest.
 ${list}
 Apply this to every image: ${STYLE}
@@ -50,7 +58,8 @@ Do nothing else. At the end, list the files you saved."
   printf '%s' "$prompt" | codex exec --skip-git-repo-check -s workspace-write -C "$d" "${REF_ARGS[@]}" - > "$d/log.txt" 2>&1 || true
   # このまとまりで頼んだ品だけを png/ に移す
   local n=0
-  while IFS=$'\t' read -r slug _; do
+  while IFS=$'\t' read -r slug _ || [ -n "${slug:-}" ]; do
+    [ -n "$slug" ] || continue
     if [ -f "$d/$slug.png" ]; then cp "$d/$slug.png" "$WORK/png/"; n=$((n + 1)); fi
   done < "$c"
   echo "$(basename "$c"): $n 枚"
@@ -58,6 +67,7 @@ Do nothing else. At the end, list the files you saved."
 
 for c in "$RUN"/chunk_*; do
   [ -e "$c" ] || continue
+  if [ ! -s "$c" ] || ! grep -q '[^[:space:]]' "$c"; then continue; fi
   if limit_hit; then echo "利用枠の上限らしき出力があるため、$(basename "$c") 以降を起動しません（ログ: ${RUN}）" >&2; break; fi
   while [ "$(jobs -rp | wc -l)" -ge "$PARALLEL" ]; do sleep 5; done
   # 待っている間に別のまとまりが上限に達したかもしれないので、起動直前にもう一度確かめる

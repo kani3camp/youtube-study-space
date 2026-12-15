@@ -11,7 +11,8 @@ import sys
 import tempfile
 import unittest
 from unittest.mock import patch
-from urllib.parse import quote, unquote, urljoin, urlparse
+from urllib.parse import quote, urljoin, urlparse
+from urllib.request import url2pathname
 
 SCRIPT = Path(__file__).with_name("build_gallery.py")
 spec = importlib.util.spec_from_file_location("build_gallery", SCRIPT)
@@ -150,10 +151,16 @@ class BuildGalleryTests(unittest.TestCase):
                 with self.subTest(src=src):
                     resolved = urljoin((work / "gallery.html").resolve().as_uri(), src)
                     parsed = urlparse(resolved)
+                    self.assertEqual(parsed.scheme, "file")
                     self.assertEqual(parsed.query, "")
                     self.assertEqual(parsed.fragment, "")
+                    raw_path = (
+                        f"//{parsed.netloc}{parsed.path}"
+                        if parsed.netloc
+                        else parsed.path
+                    )
                     self.assertEqual(
-                        Path(unquote(parsed.path)).resolve(), expected.resolve()
+                        Path(url2pathname(raw_path)).resolve(), expected.resolve()
                     )
 
     def test_old_directory_with_brackets_is_treated_literally(self):
@@ -194,6 +201,120 @@ class BuildGalleryTests(unittest.TestCase):
                 ["候補", "target"],
             )
             self.assertNotIn("sibling", json.dumps(data, ensure_ascii=False))
+
+    def test_outside_and_broken_symlinks_are_excluded_for_candidates_and_old(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            work = tmp_path / "work"
+            svg_dir = work / "svg"
+            svg_sub = svg_dir / "nested"
+            old_dir = tmp_path / "old"
+            old_sub = old_dir / "nested"
+            outside = tmp_path / "outside"
+            for d in (svg_sub, old_sub, outside):
+                d.mkdir(parents=True)
+
+            outside_svg = outside / "secret.svg"
+            outside_svg.write_text("<svg/>", encoding="utf-8")
+
+            # 候補 SVG（通常ファイル・ディレクトリ内リンク・外リンク・壊れたリンク・ループ・非SVGリンク）
+            (svg_dir / "good.svg").write_text("<svg/>", encoding="utf-8")
+            (svg_sub / "inner.svg").write_text("<svg/>", encoding="utf-8")
+            (svg_dir / "note.txt").write_text("not svg", encoding="utf-8")
+
+            # 既存品 SVG
+            (old_dir / "existing.svg").write_text("<svg/>", encoding="utf-8")
+            (old_sub / "old-inner.svg").write_text("<svg/>", encoding="utf-8")
+            (old_dir / "note.txt").write_text("not svg", encoding="utf-8")
+
+            try:
+                os.symlink(svg_sub / "inner.svg", svg_dir / "in-dir-link.svg")
+                os.symlink(outside_svg, svg_dir / "escape.svg")
+                os.symlink(svg_dir / "missing.svg", svg_dir / "broken.svg")
+                os.symlink(svg_dir / "loop.svg", svg_dir / "loop.svg")
+                os.symlink(svg_dir / "note.txt", svg_dir / "not-svg.svg")
+
+                os.symlink(old_sub / "old-inner.svg", old_dir / "old-in-dir-link.svg")
+                os.symlink(outside_svg, old_dir / "old-escape.svg")
+                os.symlink(old_dir / "missing.svg", old_dir / "old-broken.svg")
+                os.symlink(old_dir / "old-loop.svg", old_dir / "old-loop.svg")
+                os.symlink(old_dir / "note.txt", old_dir / "old-not-svg.svg")
+            except (OSError, NotImplementedError):
+                self.skipTest("シンボリックリンクを作成できない環境")
+
+            items = [
+                ["good", "正常候補", "cat", "desc", "0.7"],
+                ["in-dir-link", "内リンク候補", "cat", "desc", "0.7"],
+                ["escape", "外リンク候補", "cat", "desc", "0.7"],
+                ["broken", "壊れたリンク候補", "cat", "desc", "0.7"],
+                ["loop", "ループ候補", "cat", "desc", "0.7"],
+                ["not-svg", "非SVG候補", "cat", "desc", "0.7"],
+            ]
+            (work / "items.tsv").write_text(
+                "".join("\t".join(row) + "\n" for row in items), encoding="utf-8"
+            )
+
+            argv = ["build_gallery.py", str(work), "--old", str(old_dir)]
+            with patch.object(sys, "argv", argv), redirect_stdout(io.StringIO()):
+                build_gallery.main()
+
+            page = (work / "gallery.html").read_text(encoding="utf-8")
+            data = self._data(page)
+
+            # 候補は対象ディレクトリ内に実在する .svg のみ（ディレクトリ内リンクは許可）
+            self.assertEqual(
+                [row["slug"] for row in data["rows"]],
+                ["good", "in-dir-link"],
+            )
+            # build_monitor_items は 5 件ごとと末尾に既存品を循環挿入するため、
+            # 候補 11 件（挿入枠 3 回）で 2 件だけが循環することを確認する
+            items_for_old = [
+                ["good", f"正常候補{i}", "cat", "desc", "0.7"] for i in range(11)
+            ]
+            (work / "items.tsv").write_text(
+                "".join("\t".join(row) + "\n" for row in items_for_old),
+                encoding="utf-8",
+            )
+            with patch.object(sys, "argv", argv), redirect_stdout(io.StringIO()):
+                build_gallery.main()
+            page_old = (work / "gallery.html").read_text(encoding="utf-8")
+            data_old = self._data(page_old)
+            old_labels = [
+                item["ja"] for item in data_old["monitor"]["mixed"] if item["old"]
+            ]
+            self.assertEqual(old_labels, ["existing", "old-in-dir-link", "existing"])
+            serialized = json.dumps(data_old, ensure_ascii=False)
+            for forbidden in (
+                "secret",
+                "escape",
+                "broken",
+                "loop",
+                "not-svg",
+            ):
+                self.assertNotIn(forbidden, serialized)
+
+    def test_candidate_slug_path_traversal_is_excluded(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            work = tmp_path / "work"
+            svg_dir = work / "svg"
+            svg_dir.mkdir(parents=True)
+            (work / "outside.svg").write_text("<svg/>", encoding="utf-8")
+            (svg_dir / "good.svg").write_text("<svg/>", encoding="utf-8")
+            items = [
+                ["good", "正常候補", "cat", "desc", "0.7"],
+                ["../outside", "親ディレクトリ候補", "cat", "desc", "0.7"],
+            ]
+            (work / "items.tsv").write_text(
+                "".join("\t".join(row) + "\n" for row in items), encoding="utf-8"
+            )
+            argv = ["build_gallery.py", str(work)]
+            with patch.object(sys, "argv", argv), redirect_stdout(io.StringIO()):
+                build_gallery.main()
+            page = (work / "gallery.html").read_text(encoding="utf-8")
+            data = self._data(page)
+            self.assertEqual([row["slug"] for row in data["rows"]], ["good"])
+            self.assertNotIn("outside", json.dumps(data, ensure_ascii=False))
 
 
 if __name__ == "__main__":
