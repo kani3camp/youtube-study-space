@@ -16,6 +16,7 @@ import html
 import json
 import os
 import re
+from urllib.parse import quote
 
 TEMPLATE = """<!DOCTYPE html>
 <html lang="ja"><head><meta charset="utf-8"><title>__TITLE__</title>
@@ -114,6 +115,17 @@ def safe_json_for_html(value) -> str:
     )
 
 
+def to_url_path(path: str) -> str:
+    """相対ファイルパスを、各セグメントを URL エンコードした src 用パスにする。"""
+    normalized = path.replace(os.sep, "/")
+    if os.altsep:
+        normalized = normalized.replace(os.altsep, "/")
+    return "/".join(
+        segment if segment == ".." else quote(segment, safe="")
+        for segment in normalized.split("/")
+    )
+
+
 def build_monitor_items(rows, old):
     only = [dict(file=r["file"], ja=r["ja"], old=False) for r in rows]
     if not old:
@@ -164,11 +176,20 @@ def main() -> None:
         p = line.split("\t")
         svg = os.path.join(args.work, "svg", p[0] + ".svg")
         if len(p) >= 3 and os.path.exists(svg):
-            rows.append(dict(file=f"svg/{p[0]}.svg", slug=p[0], ja=p[1], cat=p[2], kb=os.path.getsize(svg) // 1024))
+            rows.append(dict(
+                file=to_url_path(os.path.relpath(svg, args.work)),
+                slug=p[0],
+                ja=p[1],
+                cat=p[2],
+                kb=os.path.getsize(svg) // 1024,
+            ))
     old = []
     if args.old:
         for f in sorted(glob.glob(os.path.join(args.old, "*.svg"))):
-            old.append(dict(file=os.path.relpath(f, args.work), name=os.path.splitext(os.path.basename(f))[0]))
+            old.append(dict(
+                file=to_url_path(os.path.relpath(f, args.work)),
+                name=os.path.splitext(os.path.basename(f))[0],
+            ))
     page = render_page(rows, old, args.title)
     with open(out, "w", encoding="utf-8") as f:
         f.write(page)

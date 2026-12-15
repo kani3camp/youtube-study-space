@@ -47,6 +47,8 @@ description: YouTube Study Space の「!order」メニューに載せるアイ�
 ```bash
 SKILL_DIR=.agents/skills/menu-item-images
 WORK="$HOME/Downloads/menu-items-YYYYMMDD"
+REF_DIR="$HOME/Downloads/menu-refs-YYYYMMDD"
+OLD_SVG_DIR="$HOME/Downloads/existing-menu-svgs"
 ```
 
 作業ディレクトリはリポジトリの外に作る。スクリプトは次の構成を前提にする。
@@ -74,8 +76,8 @@ kashiwa-mochi	柏餅	spring	a white half-moon mochi folded in one smooth olive-g
 まず、画風の参照にする既存品の SVG を PNG にする。既存の SVG は S3 にある（Firestore の `image` の URL）。S3 移行前の版は private リポジトリの git 履歴にも残っている。
 
 ```bash
-"$SKILL_DIR/scripts/render_refs.py" <参照画像ディレクトリ> pudding.svg pancakes.svg hamburger.svg melon-float.svg
-"$SKILL_DIR/scripts/generate.sh" "$WORK" <参照画像ディレクトリ>
+"$SKILL_DIR/scripts/render_refs.py" "$REF_DIR" pudding.svg pancakes.svg hamburger.svg melon-float.svg
+"$SKILL_DIR/scripts/generate.sh" "$WORK" "$REF_DIR"
 ```
 
 `generate.sh` は Codex の内蔵 image_gen（gpt-image）を `codex exec` から呼び、5 品ずつ 3 並列で透過 PNG を作る。ChatGPT プランの利用枠で動くので、API キーや従量課金は要らない。PNG がすでにある品は飛ばすので、途中で止まっても再実行すれば続きから作る。作り直したい品は、`png/` のその PNG を消してから再実行する。未生成の品が残ると終了コード 1 を返す。プロンプトの書き方と参照画像の選び方は [`references/style-prompt.md`](references/style-prompt.md) を読む。
@@ -93,7 +95,7 @@ kashiwa-mochi	柏餅	spring	a white half-moon mochi folded in one smooth olive-g
 
 ```bash
 "$SKILL_DIR/scripts/contact_sheet.py" "$WORK" "$WORK/sheet.jpg" --with onigiri.svg pancakes.svg  # エージェントが一覧で確認する
-"$SKILL_DIR/scripts/build_gallery.py" "$WORK" --old <既存SVGのディレクトリ>                       # 人がブラウザで確認する
+"$SKILL_DIR/scripts/build_gallery.py" "$WORK" --old "$OLD_SVG_DIR"                                # 人がブラウザで確認する
 ```
 
 `contact_sheet.py` は既存品を先頭に同じ枠で並べた一覧画像を作る。`build_gallery.py` は分類ごとの一覧と、既存品を混ぜた 76px の並びを表示する HTML を作る（暗い背景、透過のチェック柄、表示サイズの切り替えつき）。

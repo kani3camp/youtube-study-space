@@ -10,6 +10,7 @@ import sys
 import tempfile
 import unittest
 from unittest.mock import patch
+from urllib.parse import unquote, urljoin, urlparse
 
 SCRIPT = Path(__file__).with_name("build_gallery.py")
 spec = importlib.util.spec_from_file_location("build_gallery", SCRIPT)
@@ -25,30 +26,35 @@ DATA_RE = re.compile(
 class BuildGalleryTests(unittest.TestCase):
     def _build(self, items, old_files=(), title=None):
         with tempfile.TemporaryDirectory() as tmp:
-            work = Path(tmp) / "work"
-            svg_dir = work / "svg"
-            svg_dir.mkdir(parents=True)
-            (work / "items.tsv").write_text(
-                "".join("\t".join(row) + "\n" for row in items), encoding="utf-8"
-            )
-            for slug in (row[0] for row in items):
-                svg = svg_dir / f"{slug}.svg"
-                svg.parent.mkdir(parents=True, exist_ok=True)
-                svg.write_text("<svg/>", encoding="utf-8")
+            page, _ = self._build_in(Path(tmp), items, old_files, title)
+            return page
 
-            argv = ["build_gallery.py", str(work)]
-            if title is not None:
-                argv += ["--title", title]
-            if old_files:
-                old_dir = Path(tmp) / "old"
-                old_dir.mkdir()
-                for name in old_files:
-                    (old_dir / name).write_text("<svg/>", encoding="utf-8")
-                argv += ["--old", str(old_dir)]
+    def _build_in(self, tmp, items, old_files=(), title=None):
+        work = tmp / "work"
+        svg_dir = work / "svg"
+        svg_dir.mkdir(parents=True)
+        (work / "items.tsv").write_text(
+            "".join("\t".join(row) + "\n" for row in items), encoding="utf-8"
+        )
+        for slug in (row[0] for row in items):
+            svg = svg_dir / f"{slug}.svg"
+            svg.parent.mkdir(parents=True, exist_ok=True)
+            svg.write_text("<svg/>", encoding="utf-8")
 
-            with patch.object(sys, "argv", argv), redirect_stdout(io.StringIO()):
-                build_gallery.main()
-            return (work / "gallery.html").read_text(encoding="utf-8")
+        argv = ["build_gallery.py", str(work)]
+        if title is not None:
+            argv += ["--title", title]
+        if old_files:
+            old_dir = tmp / "old"
+            old_dir.mkdir()
+            for name in old_files:
+                (old_dir / name).write_text("<svg/>", encoding="utf-8")
+            argv += ["--old", str(old_dir)]
+
+        with patch.object(sys, "argv", argv), redirect_stdout(io.StringIO()):
+            build_gallery.main()
+        page = (work / "gallery.html").read_text(encoding="utf-8")
+        return page, work
 
     def _data(self, page):
         match = DATA_RE.search(page)
@@ -95,6 +101,35 @@ class BuildGalleryTests(unittest.TestCase):
         self.assertEqual(mixed[0]["ja"], "候補")
         self.assertEqual(mixed[1]["ja"], "old-item")
         self.assertEqual([item["ja"] for item in data["monitor"]["only"]], ["候補"])
+
+    def test_special_characters_in_svg_paths_are_url_encoded(self):
+        slug = "snack 100% ?#"
+        old_name = "coffee #1.svg"
+        with tempfile.TemporaryDirectory() as tmp:
+            page, work = self._build_in(
+                Path(tmp),
+                [[slug, "候補", "cat", "description", "0.7"]],
+                old_files=[old_name],
+            )
+            data = self._data(page)
+            candidate_file = data["rows"][0]["file"]
+            old_file = data["monitor"]["mixed"][1]["file"]
+            self.assertEqual(candidate_file, "svg/snack%20100%25%20%3F%23.svg")
+            self.assertEqual(old_file, "../old/coffee%20%231.svg")
+
+            cases = [
+                (candidate_file, work / "svg" / f"{slug}.svg"),
+                (old_file, work.parent / "old" / old_name),
+            ]
+            for src, expected in cases:
+                with self.subTest(src=src):
+                    resolved = urljoin((work / "gallery.html").resolve().as_uri(), src)
+                    parsed = urlparse(resolved)
+                    self.assertEqual(parsed.query, "")
+                    self.assertEqual(parsed.fragment, "")
+                    self.assertEqual(
+                        Path(unquote(parsed.path)).resolve(), expected.resolve()
+                    )
 
 
 if __name__ == "__main__":
