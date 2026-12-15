@@ -1,23 +1,23 @@
 import type { Point } from './overlay-map'
 
-type AxisAlignedBounds = {
+export type AxisAlignedBounds = {
 	left: number
 	top: number
 	right: number
 	bottom: number
 }
 
-type Rational = {
+export type Rational = {
 	numerator: bigint
 	denominator: bigint
 }
 
-type ExactPoint = {
+export type ExactPoint = {
 	x: Rational
 	y: Rational
 }
 
-type ExactBounds = {
+export type ExactBounds = {
 	left: Rational
 	top: Rational
 	right: Rational
@@ -25,10 +25,6 @@ type ExactBounds = {
 }
 
 type BoundsEdge = keyof ExactBounds
-
-const numberBuffer = new ArrayBuffer(8)
-const numberAsFloat = new Float64Array(numberBuffer)
-const numberAsBits = new BigUint64Array(numberBuffer)
 
 function greatestCommonDivisor(first: bigint, second: bigint): bigint {
 	let a = first < 0n ? -first : first
@@ -42,7 +38,7 @@ function greatestCommonDivisor(first: bigint, second: bigint): bigint {
 }
 
 /** Keep every intermediate coordinate exact; denominators are always positive. */
-function rational(numerator: bigint, denominator = 1n): Rational {
+export function rational(numerator: bigint, denominator = 1n): Rational {
 	if (denominator === 0n) {
 		throw new Error('A rational denominator must not be zero')
 	}
@@ -57,8 +53,8 @@ function rational(numerator: bigint, denominator = 1n): Rational {
 	}
 }
 
-/** Convert the exact IEEE-754 value, not its rounded decimal display. */
-function fromNumber(value: number): Rational {
+/** Convert a finite number from its shortest decimal form so decimal inputs stay exact. */
+export function rationalFromNumber(value: number): Rational {
 	if (!Number.isFinite(value)) {
 		throw new Error(`A coordinate must be finite: ${value}`)
 	}
@@ -66,52 +62,84 @@ function fromNumber(value: number): Rational {
 		return rational(BigInt(value))
 	}
 
-	numberAsFloat[0] = value
-	const bits = numberAsBits[0]
-	const negative = bits >> 63n === 1n
-	const exponentBits = (bits >> 52n) & 0x7ffn
-	const fraction = bits & 0xfffffffffffffn
-	const mantissa = exponentBits === 0n ? fraction : fraction | (1n << 52n)
+	const text = String(value)
+	const match = /^(-?)(\d+)(?:\.(\d+))?(?:[eE]([+-]?\d+))?$/.exec(text)
+	if (!match) {
+		throw new Error(`Unsupported finite number format: ${text}`)
+	}
+	const [, sign, integerPart, fractionPart = '', exponentPart] = match
+	const unsignedDigits = BigInt(`${integerPart}${fractionPart}`)
+	const signedDigits = sign === '-' ? -unsignedDigits : unsignedDigits
 	const exponent =
-		exponentBits === 0n ? -1074 : Number(exponentBits) - 1023 - 52
-	const signedMantissa = negative ? -mantissa : mantissa
-	return exponent >= 0
-		? rational(signedMantissa << BigInt(exponent))
-		: rational(signedMantissa, 1n << BigInt(-exponent))
+		(exponentPart ? Number.parseInt(exponentPart, 10) : 0) - fractionPart.length
+	if (exponent >= 0) {
+		return rational(signedDigits * 10n ** BigInt(exponent))
+	}
+	return rational(signedDigits, 10n ** BigInt(-exponent))
 }
 
-function add(first: Rational, second: Rational): Rational {
+export function rationalToNumber(value: Rational): number {
+	const asNumber = Number(value.numerator) / Number(value.denominator)
+	if (Number.isFinite(asNumber)) {
+		return asNumber
+	}
+	const scale = 10n ** 18n
+	return Number((value.numerator * scale) / value.denominator) / 1e18
+}
+
+export function addRational(first: Rational, second: Rational): Rational {
 	return rational(
 		first.numerator * second.denominator + second.numerator * first.denominator,
 		first.denominator * second.denominator,
 	)
 }
 
-function subtract(first: Rational, second: Rational): Rational {
+export function subtractRational(first: Rational, second: Rational): Rational {
 	return rational(
 		first.numerator * second.denominator - second.numerator * first.denominator,
 		first.denominator * second.denominator,
 	)
 }
 
-function multiply(first: Rational, second: Rational): Rational {
+export function multiplyRational(first: Rational, second: Rational): Rational {
 	return rational(
 		first.numerator * second.numerator,
 		first.denominator * second.denominator,
 	)
 }
 
-function divide(first: Rational, second: Rational): Rational {
+function divideRational(first: Rational, second: Rational): Rational {
 	return rational(
 		first.numerator * second.denominator,
 		first.denominator * second.numerator,
 	)
 }
 
-function compare(first: Rational, second: Rational): number {
+export function compareRational(first: Rational, second: Rational): number {
 	const left = first.numerator * second.denominator
 	const right = second.numerator * first.denominator
 	return left < right ? -1 : left > right ? 1 : 0
+}
+
+export function exactBoundsFromBounds(bounds: AxisAlignedBounds): ExactBounds {
+	return {
+		left: rationalFromNumber(bounds.left),
+		top: rationalFromNumber(bounds.top),
+		right: rationalFromNumber(bounds.right),
+		bottom: rationalFromNumber(bounds.bottom),
+	}
+}
+
+export function exactBoundsOverlap(
+	first: ExactBounds,
+	second: ExactBounds,
+): boolean {
+	return (
+		compareRational(first.left, second.right) < 0 &&
+		compareRational(first.right, second.left) > 0 &&
+		compareRational(first.top, second.bottom) < 0 &&
+		compareRational(first.bottom, second.top) > 0
+	)
 }
 
 function pointInsideBoundsEdge(
@@ -121,13 +149,13 @@ function pointInsideBoundsEdge(
 ): boolean {
 	switch (edge) {
 		case 'left':
-			return compare(point.x, bounds.left) >= 0
+			return compareRational(point.x, bounds.left) >= 0
 		case 'right':
-			return compare(point.x, bounds.right) <= 0
+			return compareRational(point.x, bounds.right) <= 0
 		case 'top':
-			return compare(point.y, bounds.top) >= 0
+			return compareRational(point.y, bounds.top) >= 0
 		case 'bottom':
-			return compare(point.y, bounds.bottom) <= 0
+			return compareRational(point.y, bounds.bottom) <= 0
 	}
 }
 
@@ -139,12 +167,30 @@ function boundsEdgeIntersection(
 ): ExactPoint {
 	if (edge === 'left' || edge === 'right') {
 		const x = bounds[edge]
-		const ratio = divide(subtract(x, start.x), subtract(end.x, start.x))
-		return { x, y: add(start.y, multiply(ratio, subtract(end.y, start.y))) }
+		const ratio = divideRational(
+			subtractRational(x, start.x),
+			subtractRational(end.x, start.x),
+		)
+		return {
+			x,
+			y: addRational(
+				start.y,
+				multiplyRational(ratio, subtractRational(end.y, start.y)),
+			),
+		}
 	}
 	const y = bounds[edge]
-	const ratio = divide(subtract(y, start.y), subtract(end.y, start.y))
-	return { x: add(start.x, multiply(ratio, subtract(end.x, start.x))), y }
+	const ratio = divideRational(
+		subtractRational(y, start.y),
+		subtractRational(end.y, start.y),
+	)
+	return {
+		x: addRational(
+			start.x,
+			multiplyRational(ratio, subtractRational(end.x, start.x)),
+		),
+		y,
+	}
 }
 
 /** Clip one simple polygon by one half-plane, including either winding order. */
@@ -192,11 +238,11 @@ function clipPolygonToBounds(
 function polygonArea(polygon: ExactPoint[]): Rational {
 	const doubledArea = polygon.reduce(
 		(area, point, index) =>
-			add(
+			addRational(
 				area,
-				subtract(
-					multiply(point.x, polygon[(index + 1) % polygon.length].y),
-					multiply(polygon[(index + 1) % polygon.length].x, point.y),
+				subtractRational(
+					multiplyRational(point.x, polygon[(index + 1) % polygon.length].y),
+					multiplyRational(polygon[(index + 1) % polygon.length].x, point.y),
 				),
 			),
 		rational(0n),
@@ -206,27 +252,40 @@ function polygonArea(polygon: ExactPoint[]): Rational {
 	return rational(numerator, doubledArea.denominator * 2n)
 }
 
-function toExactGeometry(polygon: Point[], bounds: AxisAlignedBounds) {
-	return {
-		polygon: polygon.map((point) => ({
-			x: fromNumber(point.x),
-			y: fromNumber(point.y),
-		})),
-		bounds: {
-			left: fromNumber(bounds.left),
-			top: fromNumber(bounds.top),
-			right: fromNumber(bounds.right),
-			bottom: fromNumber(bounds.bottom),
-		},
-	}
+function exactIntersectionArea(
+	polygon: ExactPoint[],
+	bounds: ExactBounds,
+): Rational {
+	return polygonArea(clipPolygonToBounds(polygon, bounds))
 }
 
-function intersectionArea(
-	polygon: Point[],
-	bounds: AxisAlignedBounds,
-): Rational {
-	const exact = toExactGeometry(polygon, bounds)
-	return polygonArea(clipPolygonToBounds(exact.polygon, exact.bounds))
+function toExactPolygon(polygon: Point[]): ExactPoint[] {
+	return polygon.map((point) => ({
+		x: rationalFromNumber(point.x),
+		y: rationalFromNumber(point.y),
+	}))
+}
+
+/** Exact zero-area contact is disjoint; every positive-area overlap counts. */
+export function exactPolygonOverlapsBounds(
+	polygon: ExactPoint[],
+	bounds: ExactBounds,
+): boolean {
+	return exactIntersectionArea(polygon, bounds).numerator > 0n
+}
+
+/** Full containment is exact area equality, with no absolute area threshold. */
+export function exactPolygonContainsBounds(
+	polygon: ExactPoint[],
+	bounds: ExactBounds,
+): boolean {
+	const boundsArea = multiplyRational(
+		subtractRational(bounds.right, bounds.left),
+		subtractRational(bounds.bottom, bounds.top),
+	)
+	return (
+		compareRational(exactIntersectionArea(polygon, bounds), boundsArea) >= 0
+	)
 }
 
 /** Exact zero-area contact is disjoint; every positive-area overlap counts. */
@@ -234,7 +293,10 @@ export function polygonOverlapsBounds(
 	polygon: Point[],
 	bounds: AxisAlignedBounds,
 ): boolean {
-	return intersectionArea(polygon, bounds).numerator > 0n
+	return exactPolygonOverlapsBounds(
+		toExactPolygon(polygon),
+		exactBoundsFromBounds(bounds),
+	)
 }
 
 /** Full containment is exact area equality, with no absolute area threshold. */
@@ -242,9 +304,8 @@ export function polygonContainsBounds(
 	polygon: Point[],
 	bounds: AxisAlignedBounds,
 ): boolean {
-	const boundsArea = multiply(
-		subtract(fromNumber(bounds.right), fromNumber(bounds.left)),
-		subtract(fromNumber(bounds.bottom), fromNumber(bounds.top)),
+	return exactPolygonContainsBounds(
+		toExactPolygon(polygon),
+		exactBoundsFromBounds(bounds),
 	)
-	return compare(intersectionArea(polygon, bounds), boundsArea) >= 0
 }

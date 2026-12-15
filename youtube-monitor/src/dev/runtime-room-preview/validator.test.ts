@@ -453,6 +453,328 @@ test('a Seat Zone reference to an unknown ID is invalid', () => {
 	expect(result.isValid).toBe(false)
 })
 
+test('quarter-turn rotated seats touching boundaries pass without rounding false positives', () => {
+	const cases = [
+		{
+			name: '90 degrees touching x=100 and left room edge',
+			seat: { id: 1, x: 100, y: 200, rotate: 90 },
+			expectedBounds: { left: 0, top: 200, right: 100, bottom: 340 },
+			seatZone: { x: 0, y: 200, width: 100, height: 140 },
+			adjacentZone: { x: 100, y: 200, width: 100, height: 140 },
+			adjacentSeat: { id: 2, x: 100, y: 200, rotate: 0 },
+		},
+		{
+			name: '180 degrees touching x=100, y=100, x=240, y=200',
+			seat: { id: 1, x: 240, y: 200, rotate: 180 },
+			expectedBounds: { left: 100, top: 100, right: 240, bottom: 200 },
+			seatZone: { x: 100, y: 100, width: 140, height: 100 },
+			adjacentZone: { x: 240, y: 100, width: 100, height: 100 },
+			adjacentSeat: { id: 2, x: 240, y: 100, rotate: 0 },
+		},
+		{
+			name: '270 degrees touching x=100, y=100, x=200, y=240',
+			seat: { id: 1, x: 100, y: 240, rotate: 270 },
+			expectedBounds: { left: 100, top: 100, right: 200, bottom: 240 },
+			seatZone: { x: 100, y: 100, width: 100, height: 140 },
+			adjacentZone: { x: 200, y: 100, width: 100, height: 140 },
+			adjacentSeat: { id: 2, x: 200, y: 100, rotate: 0 },
+		},
+	] as const
+
+	for (const testCase of cases) {
+		expect(
+			rotatedRectBounds({
+				x: testCase.seat.x,
+				y: testCase.seat.y,
+				width: 140,
+				height: 100,
+				rotate: testCase.seat.rotate,
+			}),
+		).toEqual(testCase.expectedBounds)
+
+		const adjacentSeatMap = overlayMapWithSeats([
+			testCase.seat,
+			testCase.adjacentSeat,
+		])
+		adjacentSeatMap.runtime_preview.seat_zones = [
+			{
+				id: 'SZ-rotated',
+				label: 'SZ-rotated',
+				shape: { type: 'rect', ...testCase.seatZone },
+			},
+			{
+				id: 'SZ-adjacent',
+				label: 'SZ-adjacent',
+				shape: {
+					type: 'rect',
+					x: testCase.adjacentSeat.x,
+					y: testCase.adjacentSeat.y,
+					width: 140,
+					height: 100,
+				},
+			},
+		]
+		adjacentSeatMap.runtime_preview.seat_zone_by_seat_id = {
+			1: 'SZ-rotated',
+			2: 'SZ-adjacent',
+		}
+
+		const touchingZonesMap = overlayMapWithSeats([testCase.seat])
+		touchingZonesMap.runtime_preview.seat_zones = [
+			{
+				id: 'SZ-rotated',
+				label: 'SZ-rotated',
+				shape: { type: 'rect', ...testCase.seatZone },
+			},
+		]
+		touchingZonesMap.runtime_preview.protected_visual_zones = [
+			{
+				id: 'PVZ-touching',
+				label: 'PVZ-touching',
+				shape: { type: 'rect', ...testCase.adjacentZone },
+			},
+		]
+		touchingZonesMap.runtime_preview.main_circulation = [
+			{
+				id: 'MC-touching',
+				label: 'MC-touching',
+				shape: { type: 'rect', ...testCase.adjacentZone },
+			},
+		]
+		touchingZonesMap.runtime_preview.seat_zone_by_seat_id = { 1: 'SZ-rotated' }
+
+		const touchingResult = validateRuntimeRoom(touchingZonesMap, 'general')
+		expect(touchingResult.overflows).toEqual([])
+		expect(touchingResult.seatZoneMisses).toEqual([])
+		expect(touchingResult.protectedVisualZoneIntrusions).toEqual([])
+		expect(touchingResult.mainCirculationIntrusions).toEqual([])
+		expect(touchingResult.isValid).toBe(true)
+
+		const adjacentSeatResult = validateRuntimeRoom(adjacentSeatMap, 'general')
+		expect(adjacentSeatResult.seatCollisions).toEqual([])
+		expect(adjacentSeatResult.isValid).toBe(true)
+	}
+})
+
+test('a 90-degree rotated seat crossing x=100 by a tiny margin still fails', () => {
+	const overlayMap = overlayMapWithSeats([
+		{ id: 1, x: 100.0001, y: 200, rotate: 90 },
+	])
+	overlayMap.runtime_preview.seat_zones = [
+		{
+			id: 'SZ-left',
+			label: 'SZ-left',
+			shape: { type: 'rect', x: 0, y: 200, width: 100, height: 140 },
+		},
+	]
+	overlayMap.runtime_preview.protected_visual_zones = [
+		{
+			id: 'PVZ-right',
+			label: 'PVZ-right',
+			shape: { type: 'rect', x: 100, y: 200, width: 100, height: 140 },
+		},
+	]
+	overlayMap.runtime_preview.main_circulation = [
+		{
+			id: 'MC-right',
+			label: 'MC-right',
+			shape: { type: 'rect', x: 100, y: 200, width: 100, height: 140 },
+		},
+	]
+	overlayMap.runtime_preview.seat_zone_by_seat_id = { 1: 'SZ-left' }
+
+	const result = validateRuntimeRoom(overlayMap, 'general')
+	expect(result.seatZoneMisses).toEqual([{ seatId: 1, zoneId: 'SZ-left' }])
+	expect(result.protectedVisualZoneIntrusions).toEqual([
+		{ seatId: 1, zoneId: 'PVZ-right' },
+	])
+	expect(result.mainCirculationIntrusions).toEqual([
+		{ seatId: 1, zoneId: 'MC-right' },
+	])
+	expect(result.isValid).toBe(false)
+})
+
+test('decimal coordinates touching a shared boundary pass without IEEE-754 addition drift', () => {
+	expect(
+		rotatedRectBounds({ x: 100.2, y: 0, width: 140.4, height: 100, rotate: 0 }),
+	).toEqual({
+		left: 100.2,
+		top: 0,
+		right: 240.6,
+		bottom: 100,
+	})
+
+	const overlayMap = overlayMapWithSeats([
+		{ id: 1, x: 100.2, y: 0, rotate: 0 },
+		{ id: 2, x: 240.6, y: 0, rotate: 0 },
+	])
+	overlayMap.seat_shape = { width: 140.4, height: 100 }
+	overlayMap.room_shape = { width: 381, height: 100 }
+	overlayMap.runtime_preview.seat_zones = [
+		{
+			id: 'SZ-decimal',
+			label: 'SZ-decimal',
+			shape: {
+				type: 'polygon',
+				points: [
+					{ x: 100.2, y: 0 },
+					{ x: 240.6, y: 0 },
+					{ x: 240.6, y: 100 },
+					{ x: 100.2, y: 100 },
+				],
+			},
+		},
+		{
+			id: 'SZ-next',
+			label: 'SZ-next',
+			shape: { type: 'rect', x: 240.6, y: 0, width: 140.4, height: 100 },
+		},
+	]
+	overlayMap.runtime_preview.protected_visual_zones = [
+		{
+			id: 'PVZ-decimal-edge',
+			label: 'PVZ-decimal-edge',
+			shape: { type: 'rect', x: 0, y: 0, width: 100.2, height: 100 },
+		},
+	]
+	overlayMap.runtime_preview.main_circulation = [
+		{
+			id: 'MC-decimal-edge',
+			label: 'MC-decimal-edge',
+			shape: { type: 'rect', x: 0, y: 0, width: 100.2, height: 100 },
+		},
+	]
+	overlayMap.runtime_preview.seat_zone_by_seat_id = {
+		1: 'SZ-decimal',
+		2: 'SZ-next',
+	}
+
+	const result = validateRuntimeRoom(overlayMap, 'general')
+	expect(result.seatCollisions).toEqual([])
+	expect(result.overflows).toEqual([])
+	expect(result.protectedVisualZoneIntrusions).toEqual([])
+	expect(result.mainCirculationIntrusions).toEqual([])
+	expect(result.seatZoneMisses).toEqual([])
+	expect(result.isValid).toBe(true)
+
+	// Crossing 240.6 into a zone starting at 240.6 is still caught.
+	const singleSeatMap = overlayMapWithSeats([
+		{ id: 1, x: 100.2, y: 0, rotate: 0 },
+	])
+	singleSeatMap.seat_shape = { width: 140.4, height: 100 }
+	singleSeatMap.room_shape = { width: 240.6, height: 100 }
+	singleSeatMap.runtime_preview.seat_zones = [
+		{
+			id: 'SZ-rect',
+			label: 'SZ-rect',
+			shape: { type: 'rect', x: 100.2, y: 0, width: 140.4, height: 100 },
+		},
+	]
+	singleSeatMap.runtime_preview.protected_visual_zones = [
+		{
+			id: 'PVZ-right',
+			label: 'PVZ-right',
+			shape: { type: 'rect', x: 240.6, y: 0, width: 50, height: 100 },
+		},
+	]
+	singleSeatMap.runtime_preview.main_circulation = [
+		{
+			id: 'MC-right',
+			label: 'MC-right',
+			shape: { type: 'rect', x: 240.6, y: 0, width: 50, height: 100 },
+		},
+	]
+	singleSeatMap.runtime_preview.seat_zone_by_seat_id = { 1: 'SZ-rect' }
+	expect(validateRuntimeRoom(singleSeatMap, 'general').isValid).toBe(true)
+
+	// A tiny positive overlap between decimal seats is still detected.
+	expect(
+		boundsOverlap(
+			{ left: 100.2, top: 0, right: 240.6, bottom: 100 },
+			{ left: 240.5999999999, top: 0, right: 381, bottom: 100 },
+		),
+	).toBe(true)
+})
+
+test('duplicate Seat Zone IDs fail deterministically regardless of definition order', () => {
+	const containingZone: OverlayZone = {
+		id: 'SZ-dup',
+		label: 'contains seat',
+		shape: { type: 'rect', x: 0, y: 0, width: 200, height: 200 },
+	}
+	const nonContainingZone: OverlayZone = {
+		id: 'SZ-dup',
+		label: 'misses seat',
+		shape: { type: 'rect', x: 500, y: 500, width: 200, height: 200 },
+	}
+	const uniqueZone: OverlayZone = {
+		id: 'SZ-unique',
+		label: 'unique zone',
+		shape: { type: 'rect', x: 300, y: 0, width: 200, height: 200 },
+	}
+
+	const runWithOrder = (zones: OverlayZone[]) => {
+		const overlayMap = overlayMapWithSeats([
+			{ id: 1, x: 20, y: 20, rotate: 0 },
+			{ id: 2, x: 320, y: 20, rotate: 0 },
+		])
+		overlayMap.runtime_preview.seat_zones = zones
+		overlayMap.runtime_preview.seat_zone_by_seat_id = {
+			1: 'SZ-dup',
+			2: 'SZ-unique',
+		}
+		return validateRuntimeRoom(overlayMap, 'general')
+	}
+
+	const containingFirst = runWithOrder([
+		containingZone,
+		nonContainingZone,
+		uniqueZone,
+	])
+	const missingFirst = runWithOrder([
+		nonContainingZone,
+		containingZone,
+		uniqueZone,
+	])
+
+	expect(containingFirst).toEqual(missingFirst)
+	expect(containingFirst.seatZoneAssignmentErrors).toEqual([
+		{ seatId: 1, zoneId: 'SZ-dup', reason: 'duplicate-zone-id' },
+	])
+	expect(containingFirst.seatZoneMisses).toEqual([])
+	expect(containingFirst.isValid).toBe(false)
+})
+
+test('Seat Zone IDs that collide after trimming are reported as duplicate regardless of order', () => {
+	const exactIdZone: OverlayZone = {
+		id: 'SZ-dup',
+		label: 'contains seat',
+		shape: { type: 'rect', x: 0, y: 0, width: 200, height: 200 },
+	}
+	const paddedIdZone: OverlayZone = {
+		id: '  SZ-dup  ',
+		label: 'misses seat',
+		shape: { type: 'rect', x: 500, y: 500, width: 200, height: 200 },
+	}
+
+	const runWithOrder = (zones: OverlayZone[]) => {
+		const overlayMap = overlayMapWithSeats([{ id: 7, x: 20, y: 20, rotate: 0 }])
+		overlayMap.runtime_preview.seat_zones = zones
+		overlayMap.runtime_preview.seat_zone_by_seat_id = { 7: 'SZ-dup' }
+		return validateRuntimeRoom(overlayMap, 'general')
+	}
+
+	const firstOrder = runWithOrder([exactIdZone, paddedIdZone])
+	const reversedOrder = runWithOrder([paddedIdZone, exactIdZone])
+
+	expect(firstOrder).toEqual(reversedOrder)
+	expect(firstOrder.seatZoneAssignmentErrors).toEqual([
+		{ seatId: 7, zoneId: 'SZ-dup', reason: 'duplicate-zone-id' },
+	])
+	expect(firstOrder.seatZoneMisses).toEqual([])
+	expect(firstOrder.isValid).toBe(false)
+})
+
 test('the source profile preserves fixture seat dimensions for collision checks', () => {
 	const overlayMap = overlayMapWithSeats([
 		{ id: 1, x: 100, y: 100, rotate: 0 },

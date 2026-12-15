@@ -7,7 +7,7 @@ import { runtimeRoomPreviewFixtures } from './fixtures'
 import type { OverlayZone, RuntimeProfile } from './overlay-map'
 import { roomLayoutForProfile, runtimeProfiles } from './overlay-map'
 import * as styles from './RuntimeRoomPreview.styles'
-import { validateRuntimeRoom } from './validator'
+import { type SeatZoneAssignmentError, validateRuntimeRoom } from './validator'
 
 type OverlayVisibility = {
 	seatZones: boolean
@@ -46,6 +46,33 @@ function zonePoints(zone: OverlayZone): string {
 		`${x + width},${y + height}`,
 		`${x},${y + height}`,
 	].join(' ')
+}
+
+function keyedZones(
+	zones: OverlayZone[],
+): { key: string; zone: OverlayZone }[] {
+	const seenById = new Map<string, number>()
+	return zones.map((zone) => {
+		const occurrence = (seenById.get(zone.id) ?? 0) + 1
+		seenById.set(zone.id, occurrence)
+		return {
+			key: occurrence === 1 ? zone.id : `${zone.id}#${occurrence}`,
+			zone,
+		}
+	})
+}
+
+function formatSeatZoneAssignmentError(error: SeatZoneAssignmentError): string {
+	switch (error.reason) {
+		case 'missing':
+			return `${error.seatId}→未割り当て`
+		case 'empty-zone-id':
+			return `${error.seatId}→空のZone ID`
+		case 'duplicate-zone-id':
+			return `${error.seatId}→${error.zoneId}（Zone ID重複）`
+		case 'unknown-zone':
+			return `${error.seatId}→${error.zoneId}（参照先不在）`
+	}
 }
 
 const RuntimeRoomPreview: FC<Props> = ({
@@ -111,15 +138,7 @@ const RuntimeRoomPreview: FC<Props> = ({
 		validation.seatZoneAssignmentErrors.length === 0
 			? 'なし'
 			: validation.seatZoneAssignmentErrors
-					.map((error) => {
-						if (error.reason === 'missing') {
-							return `${error.seatId}→未割り当て`
-						}
-						if (error.reason === 'empty-zone-id') {
-							return `${error.seatId}→空のZone ID`
-						}
-						return `${error.seatId}→${error.zoneId}（参照先不在）`
-					})
+					.map(formatSeatZoneAssignmentError)
 					.join(', ')
 
 	return (
@@ -231,39 +250,43 @@ const RuntimeRoomPreview: FC<Props> = ({
 							aria-label="Runtime Room development overlay"
 						>
 							{visibility.seatZones &&
-								overlayMap.runtime_preview.seat_zones.map((zone) => (
-									<polygon
-										key={zone.id}
-										points={zonePoints(zone)}
-										fill="rgba(43, 135, 255, 0.13)"
-										stroke="#1870d5"
-										strokeWidth="3"
-										strokeDasharray="12 8"
-									/>
-								))}
-							{visibility.protectedVisualZones &&
-								overlayMap.runtime_preview.protected_visual_zones.map(
-									(zone) => (
+								keyedZones(overlayMap.runtime_preview.seat_zones).map(
+									({ key, zone }) => (
 										<polygon
-											key={zone.id}
+											key={key}
 											points={zonePoints(zone)}
-											fill="rgba(255, 54, 109, 0.16)"
-											stroke="#d91f55"
-											strokeWidth="4"
+											fill="rgba(43, 135, 255, 0.13)"
+											stroke="#1870d5"
+											strokeWidth="3"
+											strokeDasharray="12 8"
 										/>
 									),
 								)}
-							{visibility.mainCirculation &&
-								overlayMap.runtime_preview.main_circulation.map((zone) => (
+							{visibility.protectedVisualZones &&
+								keyedZones(
+									overlayMap.runtime_preview.protected_visual_zones,
+								).map(({ key, zone }) => (
 									<polygon
-										key={zone.id}
+										key={key}
 										points={zonePoints(zone)}
-										fill="rgba(255, 182, 33, 0.18)"
-										stroke="#c27400"
+										fill="rgba(255, 54, 109, 0.16)"
+										stroke="#d91f55"
 										strokeWidth="4"
-										strokeDasharray="18 10"
 									/>
 								))}
+							{visibility.mainCirculation &&
+								keyedZones(overlayMap.runtime_preview.main_circulation).map(
+									({ key, zone }) => (
+										<polygon
+											key={key}
+											points={zonePoints(zone)}
+											fill="rgba(255, 182, 33, 0.18)"
+											stroke="#c27400"
+											strokeWidth="4"
+											strokeDasharray="18 10"
+										/>
+									),
+								)}
 							{visibility.boundingBoxes &&
 								validation.seatBounds.map((bounds) => (
 									<rect
