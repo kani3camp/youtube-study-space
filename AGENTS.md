@@ -67,9 +67,9 @@ Read these before changing the corresponding behavior:
 | Data storage, forwarding, retention, or deletion | [`docs/privacy/`](docs/privacy/) | Privacy runbooks define retained vs retired data paths and migration constraints. |
 | Monitor layout or room definitions | [`youtube-monitor/README.md`](youtube-monitor/README.md), [`docs/development/architecture.md`](docs/development/architecture.md) | The monitor computes desired seat counts and may send control requests. |
 | MyPage frontend, API, or release config | [`docs/mypage/README.md`](docs/mypage/README.md), [`docs/mypage/release/README.md`](docs/mypage/release/README.md) | Distinguishes implemented behavior, credentialless release-config checks, and live-environment E2E/release gates. Local checks do not prove live readiness or release approval. |
-| GCP / MyPage Terraform infrastructure | [`infra/mypage-platform/README.md`](infra/mypage-platform/README.md), [`infra/gcp/docs/terraform-authentication-boundary.md`](infra/gcp/docs/terraform-authentication-boundary.md) | Separates credentialless local/CI validation from owner-authenticated Plan/Apply boundaries, isolated per-environment States, and protected destructive changes. |
+| AWS CDK / OIDC deploy path | [`aws-cdk/README.md`](aws-cdk/README.md), [`docs/development/ci-cd-workflows.md`](docs/development/ci-cd-workflows.md) | Defines OIDC trust conditions, production least-privilege execution role and `diff`/`deploy` separation, pre-execution change-set inspection, and `deploy-path` guard boundaries. |
+| GCP / MyPage Terraform & authenticated workflows | [`infra/gcp/README.md`](infra/gcp/README.md), [`infra/mypage-platform/README.md`](infra/mypage-platform/README.md), [`infra/gcp/docs/terraform-authentication-boundary.md`](infra/gcp/docs/terraform-authentication-boundary.md) | Separates credentialless local/CI validation from owner-authenticated normal/protected Plan/Apply boundaries, isolated per-environment States, Environment/OIDC trust, protected destructive changes, and non-secret input rules. |
 | Promotional/SNS/thumbnail design | [`docs/design/DESIGN.md`](docs/design/DESIGN.md) | Brand/production guidance only; it is not the livestream UI implementation specification. |
-| GCP Terraform / authenticated workflows | [`infra/gcp/README.md`](infra/gcp/README.md), [`infra/gcp/docs/terraform-authentication-boundary.md`](infra/gcp/docs/terraform-authentication-boundary.md) | Defines normal Plan/Apply boundaries, Environment/OIDC trust, protected Plan/Apply contracts, and non-secret input rules. |
 | GitHub PR review handling | Canonical source per area: [`formal-spec/`](formal-spec/) for seat state/allocation; Notion via Notion MCP search/fetch for Notion-designed areas (e.g. mypage); GitHub for implementation/test/deploy state | Check the area's canonical source before judging review threads; escalate diffs that stay undecidable after cross-checking spec against implementation evidence. If Notion MCP is unavailable, keep reviewing what GitHub evidence can decide and hold only Notion-dependent judgments, naming the reference and why it is unconfirmed. |
 
 ## Quality Ownership
@@ -119,7 +119,7 @@ pnpm test
 pnpm build:ci
 ```
 
-Read `youtube-monitor/README.md` for the environment variables required by `pnpm build:ci` and the CI-safe dummy values. `pnpm build` and `pnpm start` are operational commands that also validate locally provisioned runtime image/audio assets. Keep horizontal/vertical or other variants sharing domain/data behavior unless the requirement is intentionally variant-specific. When shared behavior changes, cover the relevant variants rather than assuming one rendering path represents all of them.
+Read `youtube-monitor/README.md` for the environment variables required by `pnpm build:ci` and the CI-safe dummy values. `pnpm build` and `pnpm start` are operational commands that also validate locally provisioned runtime image/audio assets. Keep room configurations and layouts sharing domain/data behavior unless the requirement is intentionally configuration-specific. When shared behavior changes, cover each affected layout and room configuration rather than assuming one rendering path represents all of them.
 
 ### MyPage frontend (`mypage/`)
 
@@ -147,7 +147,18 @@ pnpm test
 pnpm cdk:synth
 ```
 
-Do not deploy infrastructure unless the requested scope explicitly authorizes that deployment.
+When changing the GitHub OIDC trust stack, production execution role, deploy runner, or related workflows, also run credentialless OIDC synth and the workflow/guard contract tests:
+
+```sh
+# In aws-cdk/
+pnpm cdk:synth -c githubOidcTrust=true
+
+# From repository root
+python3 .github/scripts/test_ci_aws_cdk_deploy.py
+python3 .github/scripts/test_ci_deploy_path_guard.py
+```
+
+The production execution role stack (`-c githubExecution=production`) reads live stack inventory via owner AWS credentials and is covered credentiallessly by `pnpm test` (`test/github-oidc-deploy.test.ts`, `test/github-deploy-runner.test.ts`). Do not deploy infrastructure unless the requested scope explicitly authorizes that deployment.
 
 ### Terraform infrastructure (`infra/`)
 
@@ -196,7 +207,16 @@ A new file/path that should trigger existing validation must be classified by CI
 ## Pull Requests
 
 - Normal development PRs target `dev`, not `main`, unless the user explicitly requests another base.
-- **A PR whose base is `dev` must never be merged by an agent.** Creation, review, and updating are allowed when authorized; merging is reserved for the user.
+- **Merge boundary (risk-tiered; autonomous merging is prohibited)**:
+  - **Human-only PRs (agents must never merge)**:
+    - PRs targeting `main` (production releases).
+    - Deploy-path and infrastructure PRs (PRs matching CI `Deploy Path Guard` / the `deploy-path` label, as well as `aws-cdk/`, `infra/`, `.github/workflows/`, and deployment scripts).
+    - PRs modifying core security, permissions, data protection, or agent operating rules (`AGENTS.md`, `.github/copilot-instructions.md`, `firebase/firestore.rules`, `docs/privacy/`, and privacy-deletion paths).
+  - **Conditionally agent-mergeable PRs**: Other normal PRs targeting `dev` may be merged by an agent **only when all three conditions hold**:
+    1. The user has explicitly authorized merging the specific PR.
+    2. All CI checks (including required checks) pass and there are no merge conflicts.
+    3. An independent review separate from the implementation session reports zero blocking findings.
+  - Creation, review, and updating remain allowed within authorized scope.
 - When creating a normal development PR, set `dev` explicitly as the base rather than relying on the repository default.
 - For work split across multiple PRs, use a dedicated integration branch as described in **Start Every Task**. Do not use `dev` as the merge target for the intermediate PRs.
 - Keep commits and PRs coherent. Split independent concerns rather than creating a review mega-bundle.
@@ -212,8 +232,9 @@ All review agents (Copilot, Claude, Codex, Antigravity, etc.) follow these share
 - レビューコメントと要約は別の指定がない限り日本語で記述する。
 - **優先順位**: correctness、security、data integrity、既存契約・回帰を最優先する。CI・formatter・linter が機械的に担保している事項、賞賛のみのコメント、価値の低い nitpick は避ける。
 - **重大度の明示**: 指摘には重大度と意図を明示する（例: Conventional Comments の `issue (blocking):` / `suggestion:` / `question:` / `todo:` / `chore:` / `note:`）。変更スコープ外の無関係なリファクタ提案は blocking に混ぜない。
+- **blocking 判定のリスク比例原則**: 本番ランタイム、IAM・権限、認証、データ整合性、セキュリティ（XSS・インジェクション・境界逸脱）の不具合は厳格に `issue (blocking):` として止める。一方、開発専用ツール・ローカルスクリプト・スキル・テスト補助における極端な人工入力や発生確率の極めて低いエッジケースは、実害や安全上の脅威がない限り `suggestion:` / `note:` に留め、リスクに見合わない修正と再レビューの反復を避ける。
 - **事実と正本の突合**: PR 本文の Goal / Invariants / Non-goals / Verification を鵜呑みにせず、実 diff・CI 結果・対象領域の正本（`Task-specific Contracts` 参照）と突き合わせる。
-- **周辺コードと再利用の確認**: 変更箇所単体だけでなく、呼び出し元・別バリアント（横型/縦型など）・類似分岐に同じ不具合がないか確認する。既存の共通ユーティリティ（例: `system/core/timeutil` など）や既存テストヘルパーで簡潔に置き換えられる箇所も確認する。
+- **周辺コードと再利用の確認**: 変更箇所単体だけでなく、呼び出し元・共有ロジックを使う各レイアウトやルーム構成・類似分岐に同じ不具合がないか確認する。既存の共通ユーティリティ（例: `system/core/timeutil` など）や既存テストヘルパーで簡潔に置き換えられる箇所も確認する。
 - **Go 変更の重点観点**: Firestore トランザクション境界、エラーラップと `errors.Is` / `errors.As` の互換性、テストの並行安全性（別ゴルーチン内での `t.FailNow` / `require.*` 呼び出し等）を重点確認する。
 - **一時的記述の排除**: 恒久ドキュメントやコードコメントに、PR作成時点限りの文脈・レビュー専用メモ・削除条件のない暫定記述が残っていないか確認する。
-- **マージ境界**: `dev` 向け PR のレビュー・更新は認可された範囲で行ってよいが、マージはエージェントが行わない。
+- **マージ境界**: レビュー・更新は認可された範囲で行ってよいが、自律マージは禁止とする。`main` 向け PR、デプロイ経路・インフラ PR（`Deploy Path Guard` / `deploy-path` ラベル対象、`aws-cdk/`・`infra/`・`.github/workflows/`・デプロイ用スクリプト等）、およびセキュリティ・権限・データ保護・エージェント行動規範の中核（`AGENTS.md`、`.github/copilot-instructions.md`、`firebase/firestore.rules`、`docs/privacy/`・プライバシー削除系）を変更する PR は引き続き人間専用であり、エージェントがマージしてはならない。それ以外の通常の `dev` 向け PR に限り、(1) ユーザーによる対象 PR を特定した明示的なマージ許可、(2) 必須チェックを含む全 CI の通過および競合なし、(3) 実装セッションとは別の独立レビューで blocking 指摘が 0 件、の 3 条件をすべて満たす場合のみエージェントがマージしてよい（詳細は `Pull Requests` 参照）。
