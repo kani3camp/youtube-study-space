@@ -316,6 +316,74 @@ class BuildGalleryTests(unittest.TestCase):
             self.assertEqual([row["slug"] for row in data["rows"]], ["good"])
             self.assertNotIn("outside", json.dumps(data, ensure_ascii=False))
 
+    def test_directory_symlink_with_parent_traversal_resolves_src_to_verified_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            real_work = tmp_path / "real" / "work"
+            svg_dir = real_work / "svg"
+            svg_nested_deep = svg_dir / "nested" / "deep"
+            old_root = tmp_path / "real" / "old_root"
+            old_nested_deep = old_root / "nested" / "deep"
+            alias_dir = tmp_path / "alias"
+            for d in (svg_nested_deep, old_nested_deep, alias_dir):
+                d.mkdir(parents=True)
+
+            # 候補: dirlink -> nested/deep 経由で dirlink/../target を指定したとき、
+            # 実ファイルは svg/nested/target.svg であり、字句上の svg/target.svg（おとり）ではない。
+            expected_candidate = svg_dir / "nested" / "target.svg"
+            expected_candidate.write_text("<svg id='verified-candidate'/>", encoding="utf-8")
+            (svg_dir / "target.svg").write_text("<svg id='decoy-candidate'/>", encoding="utf-8")
+
+            # 既存品: old_root/deep_link -> nested/deep 経由で --old に deep_link/.. を渡し、
+            # さらに work も別階層のシンボリックリンク経由で渡す。
+            expected_old = old_root / "nested" / "existing.svg"
+            expected_old.write_text("<svg id='verified-old'/>", encoding="utf-8")
+            (old_root / "existing.svg").write_text("<svg id='decoy-old'/>", encoding="utf-8")
+
+            work_link = alias_dir / "work_link"
+            try:
+                os.symlink(real_work, work_link, target_is_directory=True)
+                os.symlink(svg_nested_deep, svg_dir / "dirlink", target_is_directory=True)
+                os.symlink(old_nested_deep, old_root / "deep_link", target_is_directory=True)
+            except (OSError, NotImplementedError):
+                self.skipTest("シンボリックリンクを作成できない環境")
+
+            (real_work / "items.tsv").write_text(
+                "dirlink/../target\t候補\tcat\tdesc\t0.7\n", encoding="utf-8"
+            )
+            old_arg = old_root / "deep_link" / ".."
+            argv = ["build_gallery.py", str(work_link), "--old", str(old_arg)]
+            with patch.object(sys, "argv", argv), redirect_stdout(io.StringIO()):
+                build_gallery.main()
+
+            gallery = (work_link / "gallery.html").resolve(strict=True)
+            data = self._data(gallery.read_text(encoding="utf-8"))
+            self.assertEqual(len(data["rows"]), 1)
+            candidate_src = data["rows"][0]["file"]
+            old_items = [item for item in data["monitor"]["mixed"] if item["old"]]
+            self.assertEqual([item["ja"] for item in old_items], ["existing"])
+            old_src = old_items[0]["file"]
+
+            for src, expected in (
+                (candidate_src, expected_candidate),
+                (old_src, expected_old),
+            ):
+                with self.subTest(src=src):
+                    resolved_url = urljoin(gallery.as_uri(), src)
+                    parsed = urlparse(resolved_url)
+                    self.assertEqual(parsed.scheme, "file")
+                    self.assertEqual(parsed.query, "")
+                    self.assertEqual(parsed.fragment, "")
+                    raw_path = (
+                        f"//{parsed.netloc}{parsed.path}"
+                        if parsed.netloc
+                        else parsed.path
+                    )
+                    self.assertEqual(
+                        Path(url2pathname(raw_path)).resolve(strict=True),
+                        expected.resolve(strict=True),
+                    )
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -187,6 +187,7 @@ def main() -> None:
 
     work_dir = Path(args.work)
     out = work_dir / "gallery.html"
+    out_dir_resolved = out.parent.resolve(strict=True)
     svg_dir = work_dir / "svg"
     svg_dir_resolved = svg_dir.resolve(strict=True) if svg_dir.is_dir() else None
 
@@ -202,7 +203,7 @@ def main() -> None:
             resolved = resolve_svg_within(svg, svg_dir_resolved)
             if resolved is not None:
                 rows.append(dict(
-                    file=to_url_path(os.path.relpath(svg, work_dir)),
+                    file=to_url_path(os.path.relpath(resolved, out_dir_resolved)),
                     slug=p[0],
                     ja=p[1],
                     cat=p[2],
@@ -216,10 +217,11 @@ def main() -> None:
             for f in sorted(old_dir.iterdir(), key=lambda p: p.name):
                 if f.suffix != ".svg":
                     continue
-                if resolve_svg_within(f, old_dir_resolved) is None:
+                resolved = resolve_svg_within(f, old_dir_resolved)
+                if resolved is None:
                     continue
                 old.append(dict(
-                    file=to_url_path(os.path.relpath(f, work_dir)),
+                    file=to_url_path(os.path.relpath(resolved, out_dir_resolved)),
                     name=f.stem,
                 ))
     page = render_page(rows, old, args.title)
