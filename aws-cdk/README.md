@@ -153,8 +153,9 @@ CDK の `deploy` ロールは CloudFormation に `cfn-exec-role` を渡す。既
 本番では共有 bootstrap の管理者実行ロールを使わず、本番 Terraform（[認証・実行境界](../infra/gcp/docs/terraform-authentication-boundary.md)）と同じ水準で `diff`（`aws-cdk-prod-diff`・実行権限なし）と `deploy`（`aws-cdk-prod-deploy`）の身元と権限を分離している。AWS 側に独立した検査・実行基盤は置かず、`deploy` ジョブ自体はレビュー済みの `main` のコードとして信頼する前提である。**同じ SHA であることや caller/reusable の一致は、内容が安全にレビュー済みであることまで保証しない。** そのうえで残るリスクと権限設計の根拠を明記する。
 
 1. **`deploy` ジョブ侵害時の影響範囲と `ExecutionRole` の権限根拠**:
-   - `deploy` ジョブが乗っ取られた場合、ランナー内の変更セット検査を迂回して `youtube-study-space-aws-cdk-cfn-exec-prod` の実効権限の範囲内（許可した既存 Lambda 7 本とバッチの範囲）で変更されうる。
+   - `deploy` ジョブが乗っ取られた場合、ランナー内の変更セット検査を迂回して `youtube-study-space-aws-cdk-cfn-exec-prod` の実効権限の範囲内（許可した既存 Lambda 7 本とバッチの更新、および Outputs / `Fn::GetAtt` 評価に必要な読み取りの範囲）で操作されうる。
    - **外せない権限とその理由**: `lambda:UpdateFunctionConfiguration`（および 7 つの Lambda サービスロールへの `iam:PassRole` + `iam:PassedToService=lambda.amazonaws.com`）は、AWS CloudFormation の `AWS::Lambda::Function` 更新ハンドラの必要権限として宣言されているため除外できない。代わりに `lambda:CreateFunction` / `DeleteFunction` / `AddPermission` / `RemovePermission` / `PutFunctionConcurrency` / `TagResource` / `UntagResource` 等は付与せず、対象リソースを既存 7 関数 ARN のみに限定したうえで、7 関数がすべてコンテナイメージ形式で Layer・VPC を使用しないことに基づき `lambda:Layer`・`lambda:VpcIds`・`lambda:SubnetIds`・`lambda:SecurityGroupIds` を指定した `UpdateFunctionConfiguration` をキーごとに明示的に `Deny` している。
+   - **Outputs と `Fn::GetAtt` 評価用の読み取り**: CloudFormation がスタック更新の完了前に Outputs とリソース参照を評価するため、実行ロールには参照先の読み取り権限も必要である。Output `BatchSecurityGroupId` の `Fn::GetAtt(BatchSecurityGroup77EC865F, GroupId)` には `ec2:DescribeSecurityGroups` を `Resource: "*"` + `aws:RequestedRegion = ap-northeast-1` で許可し、Output `BatchClusterArn` の `Fn::GetAtt(BatchClusterA79F2586, Arn)` には `ecs:DescribeClusters` を `list-stack-resources` で厳格検証した対象 1 クラスタの ARN だけに許可する。また、Lambda 7 本の `Role`、TaskDefinition の実行・タスクロール、4 つの SFN Policy 内の ECS ロール参照（すべて `Fn::GetAtt(..., Arn)`）のため、`iam:GetRole` を ECS 2 ロールと Lambda 7 ロールの明示 ARN だけに許可する。実リソースの物理名と ARN は公開リポジトリに保存しない。
    - **`BootstrapVersion` 解決用の SSM 読み取り**: `AwsCdkStack` のテンプレートは `BootstrapVersion` パラメータ（`AWS::SSM::Parameter::Value<String>`、既定値 `/cdk-bootstrap/hnb659fds/version`）を持つため、CloudFormation は `CreateChangeSet` 時に指定実行ロールでこの SSM パラメータ値を解決する（`UsePreviousValue` を指定しても CloudFormation は最新値を読み直す）。そのため `ExecutionRole` は `ssm:GetParameters` を当該パラメータ ARN（`arn:aws:ssm:ap-northeast-1:652333062396:parameter/cdk-bootstrap/hnb659fds/version`）1 つに限定して許可する。テンプレートに `{{resolve:ssm:...}}` 動的参照はなく、変更セット実行時は作成時の値を使うため、動的参照用の `ssm:GetParameter` や `parameter/*` のような広い許可は付与しない。
    - 正常な実行経路では、デプロイ前に既存の残留 `gha-*` 変更セットを一掃し、実行予定の変更セット自身の Original テンプレート（`GetTemplate --change-set-name`）と実パラメータを合成結果・デプロイ済みスタック・正本と照合し、許可フィールド以外のテンプレート全体（最上位の `Rules` / `Description` / `Metadata`、リソースキー集合、他リソースの `DeletionPolicy` / `UpdateReplacePolicy` / `DependsOn` 等）の一致とマクロ（`Transform` / `Fn::Transform`）不在を検証する。
    - **`diff` の権限範囲（完全な読み取り専用ではない点）**: `diff` はスタックの更新・実行権限（`ExecuteChangeSet` 等）を持たず、`deploy` が使う S3 zip アセットやルートテンプレート（`*.json`）への書き込み・削除権限も持たない。ただし CloudFormation の変更セット差分を作るため、bootstrap バケットの `cdk-diff/*.json` へのテンプレート配置（`PutObject`、削除なし）と `cdk-diff-change-set-*` の作成・削除を行う。また `cloudformation:DescribeChangeSet` は `cdk-diff-change-set-*` に限定しているが、`cloudformation:GetTemplate` は IAM の `cloudformation:ChangeSetName` 条件キーに非対応のため、`AwsCdkStack` に対する `GetTemplate` の読み取り権限が残る（`AwsCdkStack` のテンプレートに秘密値は置かず [`deploy-log-exposure.test.ts`](test/deploy-log-exposure.test.ts) で固定している）。
@@ -332,10 +333,12 @@ AWS の IAM と `AwsCdkStack` の `RoleARN` を変更するため、本番アカ
    pnpm cdk:deploy AwsCdkStack -c productionAdminExecRole=true --profile soraride-prod --parameters "AwsCdkStack:GoogleCloudProject=youtube-study-space" --parameters "AwsCdkStack:GcpWifAudience=//iam.googleapis.com/projects/906336399194/locations/global/workloadIdentityPools/aws-runtime/providers/aws-provider" --parameters "AwsCdkStack:GcpWifServiceAccountEmail=youtube-study-space@appspot.gserviceaccount.com"
    ```
 
+   `system/Dockerfile.fargate` は `linux/arm64` 向けのため、`x86_64` ホストでローカルビルドする場合は QEMU が必要である。ローカルビルドを避ける場合は、下の手順 6(b) で先に `RoleARN` だけを専用実行ロールへ切り替え、そのあと GitHub Actions（QEMU 内蔵）の本番 `deploy` で初回イメージ更新を行う順序を選べる。
+
    - **イメージ更新以外の差分が先にある場合（一時的に管理者ロールへ戻した場合の復旧）**: 先に従来の管理者ロール（`-c productionAdminExecRole=true` なし）で通常デプロイして差分を解消する。その直後はテンプレート・パラメータに差分がなくなるため、そのまま下の「差分ゼロ時の `RoleARN` 切り替え手順」へ進んで専用実行ロールへ戻す。
    - **差分ゼロ時の `RoleARN` 切り替え手順（テンプレート・パラメータに差分がない場合）**: **この手順の開始から末尾チェックリストの完了確認まで、本番の GitHub Actions（`diff` / `deploy`）は実行しない（停止しておく）。** CloudFormation はテンプレート・パラメータ・タグが同一のままでは `--role-arn` を変えても `No updates are to be performed` を返し、テンプレート最上位の `Metadata` だけの変更も更新対象として受け付けない。**スタックタグ（`--tags`）は使わず**（タグ変更が配下リソースへ伝播し、`cfn-exec-prod` で権限不足になるため）、次のいずれかで切り替える。
      - **(a) 次のイメージ更新とまとめて戻す**: 次のイメージ更新を `-c productionAdminExecRole=true` 付きで 1 回手元適用する。
-     - **(b) 単一リソース（`BatchLogGroupFA0EEAC1`）の `Metadata` 属性を一時変更して戻す（即時切替）**: `soraride-prod` 管理者プロファイルから、物理リソースや稼働に影響しない `BatchLogGroupFA0EEAC1` の **リソース属性 `Metadata`** を一時変更 → 復元する。**`aws cloudformation get-template` の出力は `dailybatchsfn40EFB89E` の日本語が `?` に化けておりそのまま再提出すると SFN の `DefinitionString` 更新が混入するため、提出には使わない（差分確認の比較入力にだけ使う）。** また `AwsCdkStack.template.json` は約 114 KiB あり CloudFormation `--template-body` の上限（51,200 バイト）を超えるため、bootstrap バケットに実行ごとの一意なキーで配置して `--template-url` で渡す（バージョニング有効バケットに実体が残らないよう、後始末では対象キーの全バージョンと削除マーカーを `--version-id` 付きで削除する）。
+     - **(b) 単一リソース（`DailyBatchFailedAlarmF893E37D`）の `Metadata` 属性を一時変更して戻す（即時切替）**: `soraride-prod` 管理者プロファイルから、物理リソースや稼働に影響しない `DailyBatchFailedAlarmF893E37D`（`AWS::CloudWatch::Alarm`）の **リソース属性 `Metadata`** を一時変更 → 復元する。この Alarm は他の全 Resources と Outputs から `Ref` / `Fn::GetAtt` / `Fn::Sub` で参照されない完全リーフなので、Metadata 変更が他リソースの動的参照更新へ連鎖せず、変更セットを厳密に 1 件へ限定できる。**`aws cloudformation get-template` の出力は `dailybatchsfn40EFB89E` の日本語が `?` に化けておりそのまま再提出すると SFN の `DefinitionString` 更新が混入するため、提出には使わない（差分確認の比較入力にだけ使う）。** また `AwsCdkStack.template.json` は約 114 KiB あり CloudFormation `--template-body` の上限（51,200 バイト）を超えるため、bootstrap バケットに実行ごとの一意なキーで配置して `--template-url` で渡す（バージョニング有効バケットに実体が残らないよう、後始末では対象キーの全バージョンと削除マーカーを `--version-id` 付きで削除する）。
        - **差分ゼロの確認の正本**は `pnpm --silent prod:check-template-match <get-template の出力> cdk.out/AwsCdkStack.template.json`（[`bin/check-production-template-match.ts`](bin/check-production-template-match.ts)）とする。`aws cloudformation get-template --template-stage Original` の `TemplateBody` と合成済みテンプレートの **全体**（`Rules` / `Parameters` / `Outputs` などの最上位セクションを含む）を比べ、`dailybatchsfn40EFB89E` の既知の日本語（Message / Subject）が `?` になっている位置だけを許容する。一致すれば `TEMPLATE_MATCH` を出力して終了コード 0、不一致なら `TEMPLATE_MISMATCH`、入力が読めなければ `TEMPLATE_INPUT_INVALID` を出力して非ゼロで終了する（pnpm を通すと非ゼロの値は 1 にまとめられるため、不一致と入力不正は出力行で区別する）。テンプレートの本文は出力しない。
          - `cdk diff --method=template --fail` はリソース単位の差分表示の補助として残すが、`Rules` などの最上位セクションの変更では失敗しないため、差分ゼロの判定には使わない。`--strict` は既知の `?` 化を差分と判定するため使わない。後段の `describe-change-set` もリソースの変更しか示さない。
        - 以下の本体と後始末は、それぞれファイルに保存して `bash <ファイル>` で実行する（`set -euo pipefail` のため、対話シェルに貼り付けると失敗時にそのシェルごと終了する）。差分ゼロの確認、各変更セットの `jq -e` 機械検証、各 `wait`、復元後の `UPDATE_COMPLETE` + `RoleARN` 確認、復元後のテンプレート一致確認のどれか 1 つでも失敗すれば即座に非ゼロで停止し、復元完了前には復旧用テンプレート（`${WORK_DIR}/original.json` および S3 の `${KEY_ORIG}`）を削除しない。本体は最初に `RUN_TAG=...` を表示するので、後始末のために控えておく。
@@ -392,14 +395,14 @@ AWS の IAM と `AwsCdkStack` の `RoleARN` を変更するため、本番アカ
        pnpm cdk:synth "${STACK}" --quiet
        check_template_match
 
-       # (b) BatchLogGroupFA0EEAC1 の Metadata に一時キーを加えたテンプレートを作成し、
+       # (b) DailyBatchFailedAlarmF893E37D の Metadata に一時キーを加えたテンプレートを作成し、
        #     変更が一時キー 1 か所だけであることを jq -e で確認する。
        cp cdk.out/AwsCdkStack.template.json "${WORK_DIR}/original.json"
-       jq '.Resources.BatchLogGroupFA0EEAC1.Metadata["role-switch"] = "1"' \
+       jq '.Resources.DailyBatchFailedAlarmF893E37D.Metadata["role-switch"] = "1"' \
          "${WORK_DIR}/original.json" > "${WORK_DIR}/add-meta.json"
        jq -e --slurpfile orig "${WORK_DIR}/original.json" '
-         del(.Resources.BatchLogGroupFA0EEAC1.Metadata["role-switch"]) == $orig[0]
-         and .Resources.BatchLogGroupFA0EEAC1.Metadata["role-switch"] == "1"
+         del(.Resources.DailyBatchFailedAlarmF893E37D.Metadata["role-switch"]) == $orig[0]
+         and .Resources.DailyBatchFailedAlarmF893E37D.Metadata["role-switch"] == "1"
        ' "${WORK_DIR}/add-meta.json" > /dev/null
 
        # (c) 実行ごとの一意なキーで S3（bootstrap バケット）へ配置する。
@@ -413,7 +416,7 @@ AWS の IAM と `AwsCdkStack` の `RoleARN` を変更するため、本番アカ
          --region "${REGION}" --profile "${PROFILE}" > /dev/null
 
        # 変更セットの機械検証ヘルパー: Status=CREATE_COMPLETE, ExecutionStatus=AVAILABLE, NextToken=null,
-       # かつ変更が BatchLogGroupFA0EEAC1 の Metadata 1 件のみ（Replacement=False または未設定）でなければ非ゼロ停止する。
+       # かつ変更が DailyBatchFailedAlarmF893E37D の Metadata 1 件のみ（Replacement=False または未設定）でなければ非ゼロ停止する。
        verify_metadata_only_changeset() {
          local cs_arn="$1"
          aws cloudformation describe-change-set \
@@ -426,8 +429,8 @@ AWS の IAM と `AwsCdkStack` の `RoleARN` を変更するため、本番アカ
              and ((.Changes // []) | length == 1)
              and .Changes[0].Type == "Resource"
              and .Changes[0].ResourceChange.Action == "Modify"
-             and .Changes[0].ResourceChange.LogicalResourceId == "BatchLogGroupFA0EEAC1"
-             and .Changes[0].ResourceChange.ResourceType == "AWS::Logs::LogGroup"
+             and .Changes[0].ResourceChange.LogicalResourceId == "DailyBatchFailedAlarmF893E37D"
+             and .Changes[0].ResourceChange.ResourceType == "AWS::CloudWatch::Alarm"
              and .Changes[0].ResourceChange.Scope == ["Metadata"]
              and ((.Changes[0].ResourceChange.Replacement // "False") == "False")
              and (.Changes[0].ResourceChange.ChangeSetId == null)
