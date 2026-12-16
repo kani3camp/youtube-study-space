@@ -1,0 +1,479 @@
+// @vitest-environment jsdom
+import { createMemoryHistory, RouterProvider } from '@tanstack/react-router'
+import { act } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import fixture from '../../docs/mypage/fixtures/available.json'
+import { createApp } from './app'
+import { RequestError } from './features/mypage/memory'
+import {
+	type AnalyticsPort,
+	ConsentStore,
+	consentKey,
+	createPrivacy,
+	type PreferenceStorage,
+} from './privacy'
+import { BrowserRuntime, type BrowserSession } from './runtime'
+
+;(globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true
+
+// jsdom は dialog 要素の開閉メソッドを実装していない。アプリの実装に依存しない
+// 最小限の状態（open属性とcloseイベント）だけをエミュレートする。
+if (typeof HTMLDialogElement.prototype.showModal !== 'function') {
+	HTMLDialogElement.prototype.showModal = function (this: HTMLDialogElement) {
+		this.open = true
+	}
+	HTMLDialogElement.prototype.close = function (this: HTMLDialogElement) {
+		if (!this.open) return
+		this.open = false
+		this.dispatchEvent(new Event('close'))
+	}
+}
+
+// jsdom は scrollTo を未実装ログとして出力するだけのため、
+// ルーターのスクロール指示を静かな no-op に置き換える。
+window.scrollTo = () => {}
+
+let activeRoot: Root | null = null
+let activeContainer: HTMLElement | null = null
+let activeRuntime: BrowserRuntime | null = null
+
+function sessionFixture() {
+	let uid: string | null = null
+	const listeners = new Set<(uid: string | null) => void>()
+	const setUID = (next: string | null) => {
+		uid = next
+		for (const listener of listeners) listener(next)
+	}
+	const session: BrowserSession = {
+		currentUID: () => uid,
+		idToken: async (wanted) => {
+			if (uid !== wanted) throw new RequestError(401, 'AUTH_REQUIRED')
+			return 'synthetic-id'
+		},
+		appCheck: async () => 'synthetic-app',
+		subscribe: (listener) => {
+			listeners.add(listener)
+			listener(uid)
+			return () => {
+				listeners.delete(listener)
+			}
+		},
+		recheck: vi.fn(async () => uid),
+		signIn: vi.fn(async () => {
+			setUID('synthetic')
+			return 'synthetic'
+		}),
+		signOut: vi.fn(async () => setUID(null)),
+	}
+	return { session, setUID }
+}
+
+function consentFixture() {
+	const values = new Map<string, string>()
+	const storage: PreferenceStorage = {
+		getItem: (key) => values.get(key) ?? null,
+		setItem: (key, value) => {
+			values.set(key, value)
+		},
+		removeItem: (key) => {
+			values.delete(key)
+		},
+	}
+	const port: AnalyticsPort = { start: vi.fn(), stop: vi.fn(), send: vi.fn() }
+	return {
+		port,
+		values,
+		services: createPrivacy(new ConsentStore(storage), port),
+	}
+}
+
+function makeRuntime(session: BrowserSession, request: typeof fetch) {
+	activeRuntime = new BrowserRuntime(
+		session,
+		{ privacy: 'p1', terms: 't1' },
+		request,
+	)
+	return activeRuntime
+}
+
+async function renderApp(options: {
+	entry: string
+	runtime: BrowserRuntime
+	services: ReturnType<typeof createPrivacy>
+}) {
+	const router = createApp(
+		options.runtime,
+		createMemoryHistory({ initialEntries: [options.entry] }),
+		options.services,
+	)
+	activeContainer = document.createElement('div')
+	document.body.appendChild(activeContainer)
+	activeRoot = createRoot(activeContainer)
+	await act(async () => {
+		activeRoot?.render(<RouterProvider router={router} />)
+	})
+	return router
+}
+
+async function flush(rounds = 12) {
+	for (let i = 0; i < rounds; i++)
+		await act(async () => {
+			await Promise.resolve()
+		})
+}
+
+function button(text: string) {
+	return (
+		[...document.querySelectorAll<HTMLButtonElement>('button')].find((item) =>
+			item.textContent?.includes(text),
+		) ?? null
+	)
+}
+
+function link(text: string) {
+	return (
+		[...document.querySelectorAll<HTMLAnchorElement>('a')].find(
+			(item) => item.textContent === text,
+		) ?? null
+	)
+}
+
+function status(enabled: boolean) {
+	return Response.json({ maintenanceEnabled: enabled })
+}
+
+afterEach(() => {
+	const root = activeRoot
+	const container = activeContainer
+	const runtime = activeRuntime
+	if (root)
+		act(() => {
+			root.unmount()
+		})
+	container?.remove()
+	runtime?.memory.dispose()
+	activeRoot = null
+	activeContainer = null
+	activeRuntime = null
+})
+
+describe('app interactive flows', () => {
+	it('requires both policy consents before login, keeps analytics silent and retries after a failure', async () => {
+		const { session } = sessionFixture()
+		const { port, services } = consentFixture()
+		const request = vi.fn<typeof fetch>(async (path) => {
+			if (path === '/api/public/mypage-status') return status(false)
+			if (path === '/api/auth/youtube/start')
+				return Response.json(
+					{ error: { code: 'TEMPORARY_UNAVAILABLE' } },
+					{ status: 503 },
+				)
+			throw new Error(`unexpected request: ${String(path)}`)
+		})
+		const runtime = makeRuntime(session, request)
+		await renderApp({ entry: '/login', runtime, services })
+		await flush()
+		expect(document.body.textContent).toContain('マイページへログイン')
+		const start = button('YouTubeでログイン')
+		expect(start).toBeTruthy()
+		expect(start?.disabled).toBe(true)
+		const consents = [
+			...document.querySelectorAll<HTMLInputElement>(
+				'main input[type="checkbox"]',
+			),
+		]
+		expect(consents).toHaveLength(2)
+		await act(async () => {
+			consents[0]?.click()
+		})
+		expect(start?.disabled).toBe(true)
+		await act(async () => {
+			consents[1]?.click()
+		})
+		expect(start?.disabled).toBe(false)
+		await act(async () => {
+			start?.click()
+		})
+		await flush()
+		expect(request.mock.calls.map(([path]) => path)).toEqual([
+			'/api/public/mypage-status',
+			'/api/auth/youtube/start',
+		])
+		expect(JSON.parse(String(request.mock.calls[1]?.[1]?.body))).toEqual({
+			privacyPolicyVersion: 'p1',
+			privacyAccepted: true,
+			termsVersion: 't1',
+			termsAccepted: true,
+		})
+		expect(document.body.textContent).toContain(
+			'手続きを完了できませんでした。少し待ってから、もう一度お試しください。',
+		)
+		expect(button('YouTubeでログイン')?.disabled).toBe(false)
+		expect(port.start).not.toHaveBeenCalled()
+		expect(port.send).not.toHaveBeenCalled()
+	})
+
+	it('interrupts a pending login on pagehide without an error or navigation', async () => {
+		const { session } = sessionFixture()
+		const { port, services } = consentFixture()
+		let releaseStart: (response: Response) => void = () => {}
+		const request = vi.fn<typeof fetch>(async (path) => {
+			if (path === '/api/public/mypage-status') return status(false)
+			if (path === '/api/auth/youtube/start')
+				return new Promise<Response>((resolve) => {
+					releaseStart = resolve
+				})
+			throw new Error(`unexpected request: ${String(path)}`)
+		})
+		const runtime = makeRuntime(session, request)
+		await renderApp({ entry: '/login', runtime, services })
+		await flush()
+		const consents = [
+			...document.querySelectorAll<HTMLInputElement>(
+				'main input[type="checkbox"]',
+			),
+		]
+		await act(async () => {
+			consents[0]?.click()
+			consents[1]?.click()
+		})
+		await act(async () => {
+			button('YouTubeでログイン')?.click()
+		})
+		expect(document.body.textContent).toContain('手続きを開始しています…')
+		await act(async () => {
+			window.dispatchEvent(new Event('pagehide'))
+		})
+		expect(document.body.textContent).not.toContain('手続きを開始しています…')
+		expect(document.body.textContent).not.toContain(
+			'手続きを完了できませんでした',
+		)
+		releaseStart(
+			Response.json({
+				authorizationUrl: 'https://accounts.google.com/o/oauth2/v2/auth',
+			}),
+		)
+		await flush()
+		expect(document.body.textContent).not.toContain(
+			'手続きを完了できませんでした',
+		)
+		expect(window.location.pathname).toBe('/')
+		expect(port.send).not.toHaveBeenCalled()
+	})
+
+	it('confirms the channel, signs in once and follows an internal link without a full reload', async () => {
+		const { session } = sessionFixture()
+		const { port, services } = consentFixture()
+		const request = vi.fn<typeof fetch>(async (path) => {
+			if (path === '/api/public/mypage-status') return status(false)
+			if (path === '/api/auth/youtube/channel')
+				return Response.json({
+					purpose: 'login',
+					displayName: 'Synthetic channel',
+					handle: '@synthetic',
+					avatarUrl: null,
+					confirmationRef: 'a'.repeat(64),
+				})
+			if (path === '/api/auth/youtube/confirm')
+				return Response.json({
+					purpose: 'login',
+					customToken: 'synthetic-custom',
+				})
+			if (path === '/api/auth/session/complete')
+				return new Response(null, { status: 204 })
+			if (path === '/api/mypage') return Response.json(fixture)
+			throw new Error(`unexpected request: ${String(path)}`)
+		})
+		const runtime = makeRuntime(session, request)
+		const router = await renderApp({
+			entry: '/login/channel-confirm',
+			runtime,
+			services,
+		})
+		await flush()
+		expect(document.body.textContent).toContain('Synthetic channel')
+		await act(async () => {
+			button('このチャンネルでログイン')?.click()
+		})
+		await flush(20)
+		expect(session.signIn).toHaveBeenCalledExactlyOnceWith('synthetic-custom')
+		expect(document.body.textContent).toContain('おかえりなさい。')
+		expect(document.body.textContent).toContain('読書')
+		expect(port.send).not.toHaveBeenCalled()
+		const privacy = link('プライバシー')
+		expect(privacy).toBeTruthy()
+		await act(async () => {
+			privacy?.click()
+		})
+		await flush()
+		expect(router.state.location.pathname).toBe('/privacy')
+		expect(document.body.textContent).toContain('プライバシーポリシー')
+		expect(document.body.textContent).not.toContain('おかえりなさい')
+	})
+
+	it('completes support verification as a memory-only reference and forgets it on route change', async () => {
+		const { session } = sessionFixture()
+		const { port, services } = consentFixture()
+		const requestRef = 'b'.repeat(64)
+		const request = vi.fn<typeof fetch>(async (path) => {
+			if (path === '/api/public/mypage-status') return status(false)
+			if (path === '/api/auth/youtube/channel')
+				return Response.json({
+					purpose: 'support',
+					supportPurpose: 'delete',
+					displayName: 'Synthetic channel',
+					handle: '@synthetic',
+					avatarUrl: null,
+					confirmationRef: 'a'.repeat(64),
+				})
+			if (path === '/api/auth/youtube/confirm')
+				return Response.json({ purpose: 'support', requestRef })
+			throw new Error(`unexpected request: ${String(path)}`)
+		})
+		const runtime = makeRuntime(session, request)
+		const router = await renderApp({
+			entry: '/login/channel-confirm',
+			runtime,
+			services,
+		})
+		await flush()
+		expect(document.body.textContent).toContain('保存データの削除依頼')
+		await act(async () => {
+			button('この依頼の本人確認を完了する')?.click()
+		})
+		await flush(20)
+		expect(router.state.location.pathname).toBe('/contact')
+		expect(document.body.textContent).toContain('依頼の本人確認が完了しました')
+		expect(document.body.textContent).toContain(requestRef)
+		expect(request.mock.calls.map(([path]) => path)).not.toContain(
+			'/api/auth/session/complete',
+		)
+		expect(session.signIn).not.toHaveBeenCalled()
+		expect(port.send).not.toHaveBeenCalled()
+		await act(async () => {
+			link('トップへ戻る')?.click()
+		})
+		await flush()
+		expect(document.body.textContent).not.toContain(requestRef)
+		await act(async () => {
+			link('お問い合わせ')?.click()
+		})
+		await flush()
+		expect(router.state.location.pathname).toBe('/contact')
+		expect(document.body.textContent).not.toContain(
+			'依頼の本人確認が完了しました',
+		)
+		expect(document.body.textContent).not.toContain(requestRef)
+	})
+
+	it('turns a service restriction into the public notice without private data', async () => {
+		const { session } = sessionFixture()
+		const { port, services } = consentFixture()
+		const request = vi.fn<typeof fetch>(async (path) => {
+			if (path === '/api/public/mypage-status') return status(false)
+			if (path === '/api/auth/youtube/channel')
+				return Response.json(
+					{ error: { code: 'SERVICE_ACCESS_RESTRICTED' } },
+					{ status: 403 },
+				)
+			throw new Error(`unexpected request: ${String(path)}`)
+		})
+		const runtime = makeRuntime(session, request)
+		await renderApp({
+			entry: '/login/channel-confirm',
+			runtime,
+			services,
+		})
+		await flush()
+		expect(document.body.textContent).toContain(
+			'サービスの利用を制限しています',
+		)
+		expect(document.body.textContent).toContain('新しくログインする')
+		expect(document.body.textContent).not.toContain('このチャンネルでログイン')
+		expect(runtime.memory.getSnapshot()).toMatchObject({
+			phase: 'restricted',
+			data: null,
+			error: 'SERVICE_ACCESS_RESTRICTED',
+		})
+		expect(port.send).not.toHaveBeenCalled()
+	})
+
+	it('applies the consent banner and the cookie dialog switch without analytics before consent', async () => {
+		const { session } = sessionFixture()
+		const { port, services, values } = consentFixture()
+		const request = vi.fn<typeof fetch>(async () => {
+			throw new Error('public home must not call the API')
+		})
+		const runtime = makeRuntime(session, request)
+		await renderApp({ entry: '/', runtime, services })
+		await flush()
+		expect(request).not.toHaveBeenCalled()
+		expect(document.body.textContent).toContain(
+			'サイトをもっと使いやすくするために',
+		)
+		await act(async () => {
+			button('許可しない')?.click()
+		})
+		expect(document.body.textContent).not.toContain(
+			'サイトをもっと使いやすくするために',
+		)
+		expect(values.get(consentKey)).toBe('denied')
+		expect(port.start).not.toHaveBeenCalled()
+		await act(async () => {
+			button('Cookie設定')?.click()
+		})
+		const dialog = document.querySelector<HTMLDialogElement>('dialog')
+		expect(dialog?.open).toBe(true)
+		expect(document.body.textContent).toContain('アクセス解析を許可')
+		const consentSwitch = document.querySelector<HTMLInputElement>(
+			'dialog input[type="checkbox"]',
+		)
+		expect(consentSwitch?.getAttribute('aria-checked')).toBe('false')
+		await act(async () => {
+			consentSwitch?.click()
+		})
+		expect(values.get(consentKey)).toBe('granted')
+		expect(port.start).toHaveBeenCalledOnce()
+		expect(port.send).not.toHaveBeenCalled()
+		expect(document.body.textContent).not.toContain(
+			'設定を保存できませんでした',
+		)
+		await act(async () => {
+			button('閉じる')?.click()
+		})
+		expect(document.querySelector('dialog')).toBeNull()
+	})
+
+	it('gates the private route behind maintenance and returns to the public home after recheck', async () => {
+		const { session, setUID } = sessionFixture()
+		setUID('synthetic')
+		const { port, services } = consentFixture()
+		let maintenanceEnabled = true
+		const request = vi.fn<typeof fetch>(async (path) => {
+			if (path === '/api/public/mypage-status')
+				return status(maintenanceEnabled)
+			throw new Error(`unexpected request: ${String(path)}`)
+		})
+		const runtime = makeRuntime(session, request)
+		const router = await renderApp({ entry: '/mypage', runtime, services })
+		await flush()
+		expect(document.body.textContent).toContain('ただいまメンテナンス中です')
+		expect(document.body.textContent).not.toContain('おかえりなさい')
+		expect(document.body.textContent).not.toContain('読書')
+		expect(
+			request.mock.calls.every(
+				([path]) => path === '/api/public/mypage-status',
+			),
+		).toBe(true)
+		maintenanceEnabled = false
+		await act(async () => {
+			button('状態を再確認')?.click()
+		})
+		await flush()
+		expect(router.state.location.pathname).toBe('/')
+		expect(document.body.textContent).toContain('自分のペースで、少しずつ。')
+		expect(request).toHaveBeenCalledTimes(2)
+		expect(port.send).not.toHaveBeenCalled()
+	})
+})

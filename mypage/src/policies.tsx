@@ -1,5 +1,5 @@
 import { Link } from '@tanstack/react-router'
-import { ExternalLink } from './features/mypage/view'
+import { ExternalLink } from './components/links'
 import {
 	type PublicPolicyConfig,
 	publicPolicyConfig,

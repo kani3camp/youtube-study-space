@@ -4,7 +4,7 @@
 		"target": "es2023",
 		"lib": ["ES2023", "DOM"],
 		"module": "esnext",
-		"types": ["vite/client", "node"],
+		"types": ["vite/client"],
 		"skipLibCheck": true,
 
 		/* バンドラーモード */
@@ -22,5 +22,6 @@
 		"erasableSyntaxOnly": true,
 		"noFallthroughCasesInSwitch": true
 	},
-	"include": ["src"]
+	"include": ["src"],
+	"exclude": ["src/**/*.test.ts", "src/**/*.test.tsx"]
 }
