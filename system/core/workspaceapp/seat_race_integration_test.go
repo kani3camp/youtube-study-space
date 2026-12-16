@@ -35,6 +35,8 @@ type hookedRepository struct {
 	afterAttempt func(err error) error
 	// afterSeatFound は、ReadSeatWithUserID で席が見つかるたびに呼ばれる。
 	afterSeatFound func()
+	// afterSeatRead は、ReadSeat が終わるたびに呼ばれる。
+	afterSeatRead func()
 }
 
 type hookedDBClient struct {
@@ -69,6 +71,17 @@ func (r *hookedRepository) ReadSeatWithUserID(ctx context.Context, tx *firestore
 	}
 	if r.afterSeatFound != nil {
 		r.afterSeatFound()
+	}
+	return seat, nil
+}
+
+func (r *hookedRepository) ReadSeat(ctx context.Context, tx *firestore.Transaction, seatID int, isMemberSeat bool) (repository.SeatDoc, error) {
+	seat, err := r.FirestoreControllerImplements.ReadSeat(ctx, tx, seatID, isMemberSeat)
+	if r.afterSeatRead != nil {
+		r.afterSeatRead()
+	}
+	if err != nil {
+		return seat, fmt.Errorf("read seat: %w", err)
 	}
 	return seat, nil
 }
@@ -382,8 +395,18 @@ func TestSeatCommandsRaceWithAutoExit(t *testing.T) {
 				return command.run(app.WorkspaceApp)
 			}, func(interruptRepo repository.Repository) error { return autoExit(interruptRepo, nowFunc) })
 
-			// 自動退室は、候補を選んだ後に変更された席を対象から外す。
 			seats := seatsOfUser(t, repo, userID)
+			if command.name == "!resume" { // 自動退室予定を過ぎた席は再開させず、そのまま自動退室に任せる
+				assert.Empty(t, seats)
+				user, err := repo.ReadUser(ctx, nil, userID)
+				require.NoError(t, err)
+				assert.Equal(t, command.seat.CumulativeWorkSec, user.TotalStudySec, "休憩前の作業時間だけが加算される")
+				assert.Equal(t, 2, countDocsOfUser(t, repo, repository.WorkSegments, userID), "休憩前の作業と、自動退室で終わる休憩")
+				assert.Equal(t, []string{i18nmsg.CommandResumeExitDue("競合ユーザー", utils.InCommand)}, app.chat.Messages())
+				return
+			}
+
+			// 自動退室は、候補を選んだ後に変更された席を対象から外す。
 			require.Len(t, seats, 1)
 			assert.Equal(t, command.seat.SessionID, seats[0].SessionID)
 			assert.False(t, command.seat.Equal(seats[0]), "コマンドの変更が保存されている")

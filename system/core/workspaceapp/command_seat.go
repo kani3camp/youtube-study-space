@@ -896,9 +896,16 @@ func (app *WorkspaceApp) Resume(ctx context.Context, resumeOption *utils.WorkNam
 			return nil
 		}
 
-		// 再開処理
+		// 自動退室予定（Until）に達した席は再開させず、次の自動退室に任せる。
+		// 再開させると、Until から自動退室までの時間が作業時間に余分に加算される。
 		jstNow := app.currentTime()
 		until := currentSeat.Until
+		if !jstNow.Before(until) {
+			result.Add(usecase.ResumeExitDue{})
+			return nil
+		}
+
+		// 再開処理
 		{
 			// work segmentログ記録
 			breakSegment, err := currentSeat.GenerateWorkSegment(jstNow, isInMemberRoom)

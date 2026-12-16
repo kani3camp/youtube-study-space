@@ -356,6 +356,11 @@ func CommandResumeBreakOnly(username string) string {
 	return engine.TranslateDefault("command-resume:break-only", username)
 }
 
+// CommandResumeExitDue: key "command-resume:exit-due"
+func CommandResumeExitDue(username string, inCommand string) string {
+	return engine.TranslateDefault("command-resume:exit-due", username, inCommand)
+}
+
 // CommandResumeWork: key "command-resume:work"
 func CommandResumeWork(username string, seat string, untilExitMin int) string {
 	return engine.TranslateDefault("command-resume:work", username, seat, untilExitMin)
