@@ -210,16 +210,22 @@ export function createApp(
 		})
 		useLayoutEffect(() => {
 			let stopRouteFocus = () => {}
+			// 移動が始まった時点で前の画面の見張りを止める。移動先がハッシュ付きでも、
+			// 描画で前の画面の見張りが働いて移動先のフォーカスを奪うことがない。
+			const unsubscribeBefore = router.subscribe('onBeforeNavigate', () =>
+				stopRouteFocus(),
+			)
 			const unsubscribe = router.subscribe(
 				'onRendered',
 				({ fromLocation, pathChanged, toLocation }) => {
+					if (pathChanged) stopRouteFocus()
 					if (!fromLocation || !pathChanged || toLocation.hash) return
 					// フッターを共有するページ遷移でも、描画済みの本文先頭から読み進められるようにする。
-					stopRouteFocus()
 					stopRouteFocus = focusRouteStart()
 				},
 			)
 			return () => {
+				unsubscribeBefore()
 				unsubscribe()
 				stopRouteFocus()
 			}

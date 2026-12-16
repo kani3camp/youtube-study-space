@@ -52,6 +52,28 @@ describe('focusRouteStart', () => {
 		stop()
 	})
 
+	it('moves from the main landmark to the heading that appears inside it', async () => {
+		showPage('<main><p>確認しています</p></main>')
+		const stop = focusRouteStart()
+		expect(document.activeElement?.tagName).toBe('MAIN')
+		document
+			.querySelector('main')
+			?.insertAdjacentHTML('afterbegin', '<h1>ログイン</h1>')
+		await settle()
+		expect(document.activeElement?.textContent).toBe('ログイン')
+		stop()
+	})
+
+	it('stops following the page when focus moves elsewhere without a key or tap', async () => {
+		showPage('<main><h1>確認しています</h1></main><button>別</button>')
+		const stop = focusRouteStart()
+		document.querySelector('button')?.focus()
+		showPage('<main><h1>ログイン</h1></main>')
+		await settle()
+		expect(document.activeElement).toBe(document.body)
+		stop()
+	})
+
 	it('stops following the page once the user starts typing', async () => {
 		showPage('<main><h1>確認しています</h1></main>')
 		const stop = focusRouteStart()

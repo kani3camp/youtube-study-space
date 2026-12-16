@@ -34,6 +34,7 @@ if (typeof HTMLDialogElement.prototype.showModal !== 'function') {
 // jsdom は scrollTo を未実装ログとして出力するだけのため、
 // ルーターのスクロール指示を静かな no-op に置き換える。
 window.scrollTo = () => {}
+Element.prototype.scrollIntoView = () => {}
 
 let activeRoot: Root | null = null
 let activeContainer: HTMLElement | null = null
@@ -671,6 +672,80 @@ describe('app interactive flows', () => {
 		await flush()
 		expect(document.activeElement?.tagName).toBe('H1')
 		expect(document.activeElement?.textContent).toBe('マイページへログイン')
+	})
+
+	it('moves focus to the heading when the page, still waiting for the sign-in state, finally shows its content', async () => {
+		const { session, setUID } = sessionFixture()
+		setUID('synthetic')
+		const subscribe = session.subscribe
+		let releaseAuth = () => {}
+		const authKnown = new Promise<void>((resolve) => {
+			releaseAuth = resolve
+		})
+		// 認証の知らせが後から届く（本物の Firebase と同じ）。
+		session.subscribe = (listener) => {
+			let unsubscribe = () => {}
+			let closed = false
+			void authKnown.then(() => {
+				if (!closed) unsubscribe = subscribe(listener)
+			})
+			return () => {
+				closed = true
+				unsubscribe()
+			}
+		}
+		const { services } = consentFixture()
+		const request = vi.fn<typeof fetch>(async (path) => {
+			if (path === '/api/public/mypage-status') return status(false)
+			if (path === '/api/auth/session/complete')
+				return new Response(null, { status: 204 })
+			if (String(path).startsWith('/api/mypage')) return Response.json(fixture)
+			throw new Error(`unexpected request: ${String(path)}`)
+		})
+		const runtime = makeRuntime(session, request)
+		const router = await renderApp({ entry: '/', runtime, services })
+		await flush()
+		await act(async () => {
+			await router.navigate({ to: '/mypage/account' })
+		})
+		await flush()
+		// 状態を確認中は、見出しのない main にフォーカスがある。
+		expect(document.activeElement?.tagName).toBe('MAIN')
+		expect(document.querySelector('main h1')).toBeNull()
+		await act(async () => {
+			releaseAuth()
+		})
+		await flush(20)
+		expect(document.querySelector('main h1')?.textContent).toBe(
+			'アカウント管理',
+		)
+		expect(document.activeElement).toBe(document.querySelector('main h1'))
+	})
+
+	it('does not let the previous page keep watching for focus once a hash link or history step changes the page', async () => {
+		const { session } = sessionFixture()
+		const { services } = consentFixture()
+		const request = vi.fn<typeof fetch>(async (path) => {
+			if (path === '/api/public/mypage-status')
+				return new Promise<Response>(() => {})
+			throw new Error(`unexpected request: ${String(path)}`)
+		})
+		const runtime = makeRuntime(session, request)
+		const router = await renderApp({ entry: '/', runtime, services })
+		await flush()
+		await act(async () => {
+			link('マイページへ')?.click()
+		})
+		await flush()
+		expect(document.activeElement?.textContent).toBe(
+			'マイページの状態を確認しています',
+		)
+		await act(async () => {
+			await router.navigate({ to: '/privacy', hash: 'contact' })
+		})
+		await flush()
+		expect(router.state.location.pathname).toBe('/privacy')
+		expect(document.activeElement).toBe(document.body)
 	})
 
 	it('gates the private route behind maintenance and returns to the public home after recheck', async () => {

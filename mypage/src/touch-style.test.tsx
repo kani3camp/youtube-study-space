@@ -37,6 +37,10 @@ describe('small screen and assistive technology styles', () => {
 
 	it('lets the start and end times wrap instead of overflowing when text is enlarged', () => {
 		expect(declarationOf('.time-row', 'flex-wrap')).toBe('wrap')
+		// 折り返した後も、終了側の時刻は行の右端にそろえる。
+		expect(declarationOf('.time-row > div:last-child', 'margin-left')).toBe(
+			'auto',
+		)
 	})
 
 	it('keeps the skip link at least 44px tall when it appears on focus', () => {

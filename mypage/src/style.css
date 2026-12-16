@@ -358,9 +358,11 @@ h2 {
 	display: flex;
 	flex-wrap: wrap;
 	justify-content: space-between;
-	gap: 0 12px;
+	gap: 6px 12px;
 }
 .time-row > div:last-child {
+	/* 折り返して1行に1つになっても、右端にそろえて見出しと時刻の右端も合わせる。 */
+	margin-left: auto;
 	text-align: right;
 }
 .time-row p {
