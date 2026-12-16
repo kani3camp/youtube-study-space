@@ -156,6 +156,13 @@ describe('buildLayoutPageProps', () => {
 	})
 })
 
+test.each(['1.5', '0', '-1', 'abc', ''])(
+	'ignores the query page %j because it does not name a page',
+	(queryPage) => {
+		expect(getQueryPageIndex(queryPage, 3)).toBeUndefined()
+	},
+)
+
 test('query and current page indexes are constrained to available pages', () => {
 	expect(getQueryPageIndex('2', 3)).toBe(1)
 	expect(getQueryPageIndex('4', 3)).toBeUndefined()

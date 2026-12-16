@@ -69,14 +69,10 @@ export const getQueryPageIndex = (
 	queryPage: string | string[] | undefined,
 	pageCount: number,
 ): number | undefined => {
-	if (
-		queryPage !== undefined &&
-		Number(queryPage) > 0 &&
-		Number(queryPage) <= pageCount
-	) {
-		return Number(queryPage) - 1
-	}
-	return undefined
+	const page = Number(queryPage)
+	return Number.isInteger(page) && page >= 1 && page <= pageCount
+		? page - 1
+		: undefined
 }
 
 export const normalizePageIndex = (

@@ -1,5 +1,8 @@
 import type { Seat, WorkNameTrend } from '../types/api'
-import type { SystemConstants } from './firestore'
+import {
+	findInvalidSystemConstantsFields,
+	type SystemConstants,
+} from './firestore'
 import { MonitorConfigMissingError } from './monitor-access-issues'
 import {
 	InvalidWorkNameTrendError,
@@ -19,6 +22,7 @@ type WorkNameTrendSnapshotLike = {
  * `config/constants` のスナップショットを検証して通知する。
  * ドキュメントが存在しない場合は、不完全な値で最大席数を判断しないよう、
  * 'firestore-config-missing' に分類されるエラーを onReadError に通知する。原因は console にも出す。
+ * 必須項目の欠落や型の不一致も、可変席数モードなどの別の設定と取り違えないようエラーとして通知する。
  * data() は 1 回だけ読む。
  */
 export const handleConstantsSnapshot = (
@@ -30,6 +34,15 @@ export const handleConstantsSnapshot = (
 	if (constants === undefined) {
 		const error = new MonitorConfigMissingError(
 			"Firestore document 'config/constants' does not exist.",
+		)
+		console.error(error.message)
+		onReadError(error)
+		return
+	}
+	const invalidFields = findInvalidSystemConstantsFields(constants)
+	if (invalidFields.length > 0) {
+		const error = new Error(
+			`Firestore document 'config/constants' has missing or malformed fields: ${invalidFields.join(', ')}`,
 		)
 		console.error(error.message)
 		onReadError(error)

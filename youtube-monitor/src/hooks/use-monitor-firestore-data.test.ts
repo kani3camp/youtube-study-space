@@ -1,4 +1,5 @@
 import { act, renderHook } from '@testing-library/react'
+import { onSnapshot } from 'firebase/firestore'
 import {
 	getMonitorFirestoreRetryDelay,
 	MONITOR_FIRESTORE_RETRY_MAX_DELAY_MS,
@@ -26,6 +27,7 @@ vi.mock('firebase/firestore', async (importOriginal) => ({
 	onSnapshot: vi.fn(
 		(
 			{ path }: { path: string },
+			_options: unknown,
 			next: (snapshot: unknown) => void,
 			fail: (error?: unknown) => void,
 		) => {
@@ -64,34 +66,58 @@ const latestSubscriptions = () => {
 	return latest
 }
 
-const emitSuccessfulSnapshot = (subscription: Subscription) => {
-	if (subscription.path === 'config/constants') {
-		subscription.next({
-			exists: () => true,
-			data: () => ({
-				max_seats: 10,
-				member_max_seats: 5,
-				min_vacancy_rate: 0.2,
-				youtube_membership_enabled: true,
-				fixed_max_seats_enabled: false,
-			}),
-		})
-		return
-	}
-	subscription.next({ docs: [] })
+type SnapshotOverrides = {
+	fromCache?: boolean
+	docs?: { data: () => unknown }[]
+	docChanges?: () => unknown[]
+	exists?: () => boolean
+	data?: () => unknown
 }
 
-const emitAllSuccessfulSnapshots = () => {
+const validConstants = {
+	max_seats: 10,
+	member_max_seats: 5,
+	min_vacancy_rate: 0.2,
+	youtube_membership_enabled: true,
+	fixed_max_seats_enabled: false,
+}
+
+const emitSnapshot = (
+	path: (typeof readPaths)[number],
+	{ fromCache = false, docs = [], ...overrides }: SnapshotOverrides = {},
+) => {
+	latestSubscriptions()
+		.get(path)
+		?.next({
+			metadata: { fromCache },
+			...(path === 'config/constants'
+				? { exists: () => true, data: () => ({ ...validConstants }) }
+				: { docs, docChanges: () => docs }),
+			...overrides,
+		})
+}
+
+const emitAllSnapshots = (overrides?: SnapshotOverrides) => {
 	act(() => {
-		for (const subscription of latestSubscriptions().values()) {
-			emitSuccessfulSnapshot(subscription)
+		for (const path of readPaths) {
+			emitSnapshot(path, overrides)
 		}
+	})
+}
+
+const failAndResubscribe = () => {
+	act(() => {
+		latestSubscriptions().get('menu')?.fail({ code: 'unavailable' })
+	})
+	act(() => {
+		vi.advanceTimersByTime(1_000)
 	})
 }
 
 describe('useMonitorFirestoreData recovery', () => {
 	beforeEach(() => {
 		firestoreMocks.subscriptions.length = 0
+		vi.mocked(onSnapshot).mockClear()
 		vi.useFakeTimers()
 	})
 
@@ -124,10 +150,10 @@ describe('useMonitorFirestoreData recovery', () => {
 		expect(firestoreMocks.subscriptions).toHaveLength(10)
 
 		act(() => {
-			emitSuccessfulSnapshot(latestSubscriptions().get('menu') as Subscription)
+			emitSnapshot('menu')
 		})
 		expect(result.current.readFailure).toBe('firestore-error')
-		emitAllSuccessfulSnapshots()
+		emitAllSnapshots()
 		expect(result.current.readFailure).toBeNull()
 
 		act(() => {
@@ -177,12 +203,10 @@ describe('useMonitorFirestoreData recovery', () => {
 		vi.spyOn(console, 'error').mockImplementation(() => undefined)
 
 		act(() => {
-			latestSubscriptions()
-				.get('config/constants')
-				?.next({
-					exists: () => false,
-					data: () => undefined,
-				})
+			emitSnapshot('config/constants', {
+				exists: () => false,
+				data: () => undefined,
+			})
 		})
 
 		expect(result.current.readFailure).toBe('firestore-config-missing')
@@ -190,6 +214,125 @@ describe('useMonitorFirestoreData recovery', () => {
 			vi.advanceTimersByTime(MONITOR_FIRESTORE_RETRY_MAX_DELAY_MS * 2)
 		})
 		expect(firestoreMocks.subscriptions).toHaveLength(5)
+	})
+
+	test('listens for metadata changes on every read', () => {
+		renderHook(() => useMonitorFirestoreData())
+		for (const [, options] of vi.mocked(onSnapshot).mock.calls) {
+			expect(options).toEqual({ includeMetadataChanges: true })
+		}
+	})
+
+	test('keeps the failure while every read answers only from the cache', () => {
+		const { result } = renderHook(() => useMonitorFirestoreData())
+		failAndResubscribe()
+
+		emitAllSnapshots({ fromCache: true })
+
+		expect(result.current.readFailure).toBe('firestore-error')
+		expect(result.current.constants).toBeUndefined()
+	})
+
+	test.each(readPaths)(
+		'keeps the failure until the server answers for %s',
+		(lastPath) => {
+			const { result } = renderHook(() => useMonitorFirestoreData())
+			failAndResubscribe()
+			emitAllSnapshots({ fromCache: true })
+
+			act(() => {
+				for (const path of readPaths.filter((path) => path !== lastPath)) {
+					emitSnapshot(path)
+				}
+			})
+			expect(result.current.readFailure).toBe('firestore-error')
+
+			// データがキャッシュと同じなら、変更差分のないスナップショットが届く。
+			act(() => {
+				emitSnapshot(lastPath, { docChanges: () => [] })
+			})
+			expect(result.current.readFailure).toBeNull()
+		},
+	)
+
+	test('adopts server data that matches the skipped cache answer', () => {
+		const { result } = renderHook(() => useMonitorFirestoreData())
+		failAndResubscribe()
+		const docs = [{ data: () => ({ seat_id: 1 }) }]
+		act(() => {
+			emitSnapshot('seats', { docs, fromCache: true })
+			emitSnapshot('member-seats', { docs, fromCache: true })
+		})
+		expect(result.current.generalSeats).toEqual([])
+		expect(result.current.memberSeats).toEqual([])
+
+		act(() => {
+			emitSnapshot('seats', { docs, docChanges: () => [] })
+			emitSnapshot('member-seats', { docs, docChanges: () => [] })
+		})
+		expect(result.current.generalSeats).toEqual([{ seat_id: 1 }])
+		expect(result.current.memberSeats).toEqual([{ seat_id: 1 }])
+	})
+
+	test('does not treat a config document absent from the cache as a missing config', () => {
+		const { result } = renderHook(() => useMonitorFirestoreData())
+		failAndResubscribe()
+		act(() => {
+			emitSnapshot('config/constants', {
+				fromCache: true,
+				exists: () => false,
+				data: () => undefined,
+			})
+		})
+		emitAllSnapshots()
+
+		expect(result.current.readFailure).toBeNull()
+	})
+
+	test('recovers when the server answers with an ignored trend document', () => {
+		vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+		const { result } = renderHook(() => useMonitorFirestoreData())
+		failAndResubscribe()
+		act(() => {
+			for (const path of readPaths) {
+				emitSnapshot(
+					path,
+					path === 'work-name-trend'
+						? { docs: [{ data: () => ({ ranking: null }) }] }
+						: {},
+				)
+			}
+		})
+
+		expect(result.current.readFailure).toBeNull()
+		expect(result.current.workNameTrend.ranking).toEqual([])
+	})
+
+	test('does not render again for metadata-only updates', () => {
+		let renderCount = 0
+		const { result } = renderHook(() => {
+			renderCount += 1
+			return useMonitorFirestoreData()
+		})
+		const docs = [{ data: () => ({ seat_id: 1 }) }]
+		emitAllSnapshots()
+		act(() => {
+			emitSnapshot('seats', { docs })
+			emitSnapshot('member-seats', { docs })
+		})
+		const before = result.current
+		const renderCountBefore = renderCount
+
+		for (const fromCache of [true, false]) {
+			act(() => {
+				for (const path of readPaths) {
+					emitSnapshot(path, { docs, fromCache, docChanges: () => [] })
+				}
+			})
+		}
+
+		expect(renderCount).toBe(renderCountBefore)
+		expect(result.current).toBe(before)
 	})
 
 	test('cancels a pending retry on unmount', () => {

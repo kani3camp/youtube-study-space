@@ -1,9 +1,11 @@
 import {
 	collection,
+	type DocumentSnapshot,
 	doc,
 	getFirestore,
 	onSnapshot,
 	orderBy,
+	type QuerySnapshot,
 	query,
 	Timestamp,
 } from 'firebase/firestore'
@@ -14,6 +16,7 @@ import {
 	firestoreSeatConverter,
 	firestoreWorkNameTrendConverter,
 	getFirebaseApp,
+	isSameSystemConstants,
 	type SystemConstants,
 } from '../lib/firestore'
 import {
@@ -38,6 +41,13 @@ const RETRYABLE_FIRESTORE_CODES = new Set([
 	'unavailable',
 	'unknown',
 ])
+
+// データが同じままサーバーと同期したことも受け取る。
+const SNAPSHOT_LISTEN_OPTIONS = { includeMetadataChanges: true }
+
+const hasDocumentChanges = (snapshot: {
+	docChanges: () => readonly unknown[]
+}): boolean => snapshot.docChanges().length > 0
 
 export type MonitorFirestoreData = {
 	menuItems: Menu[]
@@ -68,8 +78,9 @@ export const shouldRetryMonitorFirestoreRead = (error: unknown): boolean =>
 
 /**
  * 配信画面が必要とする 5 系統の Firestore 購読を一括管理する。
- * 一時障害では全購読を止めて指数バックオフで張り直し、全購読の正常な
- * スナップショットを受け取ってからエラー表示を解除する。
+ * 一時障害では全購読を止めて指数バックオフで張り直し、全購読でサーバーからの
+ * 正常な応答を確認してからエラー表示を解除する。キャッシュだけで復帰すると、
+ * 古い設定や在席状況で席数を制御してしまう。
  */
 export function useMonitorFirestoreData(): MonitorFirestoreState {
 	const [menuItems, setMenuItems] = useState<Menu[]>([])
@@ -94,7 +105,9 @@ export function useMonitorFirestoreData(): MonitorFirestoreState {
 		let retryAttempt = 0
 		let retryTimeoutId: number | undefined
 		let unsubscribers: (() => void)[] = []
-		const successfulSubscriptions = new Set<string>()
+		// 読み取り障害の発生から、全購読のサーバー応答を確認するまでの間 true。
+		let recovering = false
+		const serverConfirmedPaths = new Set<string>()
 
 		const stopSubscriptions = () => {
 			active = false
@@ -105,17 +118,58 @@ export function useMonitorFirestoreData(): MonitorFirestoreState {
 			}
 		}
 
-		const markSubscriptionSuccessful = (path: string) => {
-			if (!active) {
-				return
-			}
-			successfulSubscriptions.add(path)
+		const markServerConfirmed = (path: string) => {
+			serverConfirmedPaths.add(path)
 			if (
-				successfulSubscriptions.size === MONITOR_FIRESTORE_SUBSCRIPTION_COUNT
+				recovering &&
+				serverConfirmedPaths.size === MONITOR_FIRESTORE_SUBSCRIPTION_COUNT
 			) {
+				recovering = false
 				retryAttempt = 0
 				setReadFailure(null)
 			}
+		}
+
+		/**
+		 * サーバー応答の確認と、データの反映を分けて扱う。
+		 * メタデータだけの更新では反映を省き、再描画や席数の見直しを起こさない。
+		 */
+		const createSnapshotListener = <
+			Snapshot extends { metadata: { fromCache: boolean } },
+		>(
+			path: string,
+			hasDataChanges: (snapshot: Snapshot) => boolean,
+			apply: (snapshot: Snapshot) => void,
+		) => {
+			let applied = false
+			return (snapshot: Snapshot) => {
+				if (!active) {
+					return
+				}
+				const { fromCache } = snapshot.metadata
+				if (recovering && fromCache && !serverConfirmedPaths.has(path)) {
+					return
+				}
+				if (!applied || hasDataChanges(snapshot)) {
+					applied = true
+					apply(snapshot)
+				}
+				// apply が読み取りエラーを通知した場合は、購読がすでに止まっている。
+				if (active && !fromCache) {
+					markServerConfirmed(path)
+				}
+			}
+		}
+
+		// 席数 API は同じ文書の desired-* を書き換える。制御に使う値が同じ間は
+		// 参照を保ち、API 自身の書き込みで席数の見直しが繰り返されるのを防ぐ。
+		let appliedConstants: SystemConstants | undefined
+		const applyConstants = (next: SystemConstants) => {
+			if (appliedConstants && isSameSystemConstants(appliedConstants, next)) {
+				return
+			}
+			appliedConstants = next
+			setConstants(next)
 		}
 
 		const handleReadError = (error: unknown) => {
@@ -124,6 +178,7 @@ export function useMonitorFirestoreData(): MonitorFirestoreState {
 			}
 			const issue = classifyMonitorFirestoreError(error)
 			stopSubscriptions()
+			recovering = true
 			setReadFailure(issue)
 			if (!shouldRetryMonitorFirestoreRead(error)) {
 				return
@@ -141,7 +196,7 @@ export function useMonitorFirestoreData(): MonitorFirestoreState {
 			if (disposed) {
 				return
 			}
-			successfulSubscriptions.clear()
+			serverConfirmedPaths.clear()
 			active = true
 
 			try {
@@ -153,14 +208,18 @@ export function useMonitorFirestoreData(): MonitorFirestoreState {
 				unsubscribers.push(
 					onSnapshot(
 						menuQuery,
-						(snapshot) => {
-							try {
-								setMenuItems(snapshot.docs.map((menuDoc) => menuDoc.data()))
-								markSubscriptionSuccessful('menu')
-							} catch (error) {
-								handleReadError(error)
-							}
-						},
+						SNAPSHOT_LISTEN_OPTIONS,
+						createSnapshotListener<QuerySnapshot<Menu>>(
+							'menu',
+							hasDocumentChanges,
+							(snapshot) => {
+								try {
+									setMenuItems(snapshot.docs.map((menuDoc) => menuDoc.data()))
+								} catch (error) {
+									handleReadError(error)
+								}
+							},
+						),
 						handleReadError,
 					),
 				)
@@ -171,15 +230,13 @@ export function useMonitorFirestoreData(): MonitorFirestoreState {
 				unsubscribers.push(
 					onSnapshot(
 						generalSeatsQuery,
-						(snapshot) =>
-							handleSeatsSnapshot(
-								snapshot,
-								(seats) => {
-									setGeneralSeats(seats)
-									markSubscriptionSuccessful('seats')
-								},
-								handleReadError,
-							),
+						SNAPSHOT_LISTEN_OPTIONS,
+						createSnapshotListener<QuerySnapshot<Seat>>(
+							'seats',
+							hasDocumentChanges,
+							(snapshot) =>
+								handleSeatsSnapshot(snapshot, setGeneralSeats, handleReadError),
+						),
 						handleReadError,
 					),
 				)
@@ -190,15 +247,13 @@ export function useMonitorFirestoreData(): MonitorFirestoreState {
 				unsubscribers.push(
 					onSnapshot(
 						memberSeatsQuery,
-						(snapshot) =>
-							handleSeatsSnapshot(
-								snapshot,
-								(seats) => {
-									setMemberSeats(seats)
-									markSubscriptionSuccessful('member-seats')
-								},
-								handleReadError,
-							),
+						SNAPSHOT_LISTEN_OPTIONS,
+						createSnapshotListener<QuerySnapshot<Seat>>(
+							'member-seats',
+							hasDocumentChanges,
+							(snapshot) =>
+								handleSeatsSnapshot(snapshot, setMemberSeats, handleReadError),
+						),
 						handleReadError,
 					),
 				)
@@ -209,14 +264,17 @@ export function useMonitorFirestoreData(): MonitorFirestoreState {
 				unsubscribers.push(
 					onSnapshot(
 						workNameTrendQuery,
-						(snapshot) => {
-							handleWorkNameTrendSnapshot(
-								snapshot,
-								setWorkNameTrend,
-								handleReadError,
-							)
-							markSubscriptionSuccessful('work-name-trend')
-						},
+						SNAPSHOT_LISTEN_OPTIONS,
+						createSnapshotListener<QuerySnapshot<WorkNameTrend>>(
+							'work-name-trend',
+							hasDocumentChanges,
+							(snapshot) =>
+								handleWorkNameTrendSnapshot(
+									snapshot,
+									setWorkNameTrend,
+									handleReadError,
+								),
+						),
 						handleReadError,
 					),
 				)
@@ -226,15 +284,18 @@ export function useMonitorFirestoreData(): MonitorFirestoreState {
 						doc(db, 'config', 'constants').withConverter(
 							firestoreConstantsConverter,
 						),
-						(snapshot) =>
-							handleConstantsSnapshot(
-								snapshot,
-								(nextConstants) => {
-									setConstants(nextConstants)
-									markSubscriptionSuccessful('config/constants')
-								},
-								handleReadError,
-							),
+						SNAPSHOT_LISTEN_OPTIONS,
+						createSnapshotListener<DocumentSnapshot<SystemConstants>>(
+							'config/constants',
+							// 文書の購読には変更差分がないため、反映時に値を比べる。
+							() => true,
+							(snapshot) =>
+								handleConstantsSnapshot(
+									snapshot,
+									applyConstants,
+									handleReadError,
+								),
+						),
 						handleReadError,
 					),
 				)
