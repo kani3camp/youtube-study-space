@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"cloud.google.com/go/firestore"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 
 	i18nmsg "app.modules/core/i18n/typed"
 	"app.modules/core/repository"
@@ -62,6 +64,24 @@ func (app *WorkspaceApp) In(ctx context.Context, inOption *utils.InOption) error
 			currentSeat, err = app.CurrentSeat(ctx, app.ProcessedUserID, isInMemberRoom)
 			if err != nil {
 				return fmt.Errorf("in CurrentSeat(): %w", err)
+			}
+
+			// トランザクションの読み取りフェーズで現在席を再照合する。
+			// 自動退室などの並行変更で席が削除・別ユーザーに再割当てされていた場合は
+			// 未入室として扱い、旧セッションの席を復活・上書きしない。
+			// 席が健在な場合は tx 読み取りの最新値を以降の処理で使い、このドキュメントが
+			// トランザクションの read set に入ることでコミット前の競合があれば Firestore が自動リトライする。
+			txSeat, err := app.Repository.ReadSeat(ctx, tx, currentSeat.SeatID, isInMemberRoom)
+			if err != nil {
+				if status.Code(err) == codes.NotFound {
+					isInMemberRoom, isInRoom = false, false
+				} else {
+					return fmt.Errorf("in ReadSeat(): %w", err)
+				}
+			} else if txSeat.UserID != app.ProcessedUserID || txSeat.SessionID != currentSeat.SessionID {
+				isInMemberRoom, isInRoom = false, false
+			} else {
+				currentSeat = txSeat
 			}
 		}
 
