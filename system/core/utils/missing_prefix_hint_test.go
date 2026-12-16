@@ -35,6 +35,23 @@ func TestDetectMissingPrefixHint(t *testing.T) {
 		{name: "i_seat_mixed_case", input: "iSeat", want: addPrefix("!seat")},
 		{name: "i_seat_surrounding_spaces", input: "  iseat　", want: addPrefix("!seat")},
 
+		{name: "i_my", input: "imy", want: addPrefix("!my min 60")},
+		{name: "i_change", input: "ichange", want: addPrefix("!change work …")},
+		{name: "i_work", input: "iWork", want: addPrefix("!work …")},
+		{name: "i_report", input: "ireport", want: addPrefix("!report …")},
+		{name: "i_more", input: "imore", want: addPrefix("!more")},
+		{name: "i_okawari", input: "iokawari", want: addPrefix("!okawari")},
+		{name: "i_rest", input: "irest", want: addPrefix("!rest")},
+		{name: "i_chill", input: "ichill", want: addPrefix("!chill")},
+		{name: "i_order", input: "iorder", want: addPrefix("!order 1")},
+		{name: "i_clr", input: "iclr", want: addPrefix("!clr")},
+
+		// `!` を `i` と打ち間違え、引数も付けた形
+		{name: "i_in_number", input: "iin 117", want: seatOrAnySeat(117)},
+		{name: "i_more_number", input: "imore 30", want: addPrefix("!more 30")},
+		{name: "i_order_number", input: "iorder 3", want: addPrefix("!order 3")},
+		{name: "i_in_option", input: "iin work=数学", want: addPrefix("!in work …")},
+
 		// in <席番号>
 		{name: "in_number", input: "in 117", want: seatOrAnySeat(117)},
 		{name: "in_one_digit", input: "in 7", want: seatOrAnySeat(7)},
@@ -116,19 +133,7 @@ func TestDetectMissingPrefixHint(t *testing.T) {
 		{name: "empty", input: "", want: none},
 		{name: "spaces_only", input: "  　 ", want: none},
 
-		// 反応しない: i + コマンド名が普通の語・製品名・略語になりうるもの
-		{name: "imy", input: "imy", want: none},
-		{name: "iwork", input: "iwork", want: none},
-		{name: "iorder", input: "iorder", want: none},
-		{name: "irest", input: "irest", want: none},
-		{name: "ichill", input: "ichill", want: none},
-		{name: "imore", input: "imore", want: none},
-		{name: "ireport", input: "ireport", want: none},
-
-		// 反応しない: オプションなしでは実行できないコマンド
-		{name: "ichange", input: "ichange", want: none},
-
-		// 反応しない: i + コマンド名に引数が付く形、i の前後に余計な文字がある形
+		// 反応しない: i + コマンド名に、数字でもオプションでもない語が続く形、i の前後に余計な文字がある形
 		{name: "iseat_with_argument", input: "iseat d", want: none},
 		{name: "iin_with_work_name", input: "iin 数学", want: none},
 		{name: "i_space_seat", input: "i seat", want: none},
@@ -178,7 +183,7 @@ func TestDetectMissingPrefixHint_OnlyForNotCommand(t *testing.T) {
 // 案内した書き方をそのまま打てば、コマンドとして解析できる。
 func TestDetectMissingPrefixHint_ExampleIsValidCommand(t *testing.T) {
 	inputs := []string{"in 117", "more 30", "break 30", "order 3"}
-	for name := range missingPrefixTypoCommands {
+	for name := range missingPrefixTypoExamples {
 		inputs = append(inputs, "i"+name)
 	}
 	for name := range missingPrefixBareCommands {

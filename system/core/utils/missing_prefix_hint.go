@@ -32,27 +32,31 @@ type MissingPrefixHint struct {
 // `in 2026` のような年や数量らしい数字を対象から外す。
 const missingPrefixHintMaxDigits = 3
 
-// missingPrefixTypoCommands は、`!` を `i` と打ち間違えた形（`i` + コマンド名）で案内する、一般利用者向けのコマンド名。
+// missingPrefixTypoExamples は、`!` を `i` と打ち間違えた形（`i` + コマンド名）で案内する一般利用者向けのコマンド名と、
+// その案内で見せる書き方。それだけでは実行できないコマンドには、引数の例を付ける。
 //
-// 次のものは、`i` + コマンド名が実在の語・製品名・略語として単独で発言されうるため含めない。
-//   - my（imy: "I miss you" の略）
-//   - work（iwork: Apple の製品名）
-//   - order, rest, chill（普通の語に見えるうえ、別名を持つコマンドで案内の価値が低い）
-//   - more（iMore: Apple 系のニュースサイト）
-//   - report（iReport: 製品名）
-//   - okawari, clr（別名。正式名の案内で足りる）
-//   - change（オプションなしでは実行できず、案内どおりに打ってもエラーになる）
-//
+// `imy`（"I miss you" の略）や `iwork`（製品名）のように別の意味で発言されうるものもあるが、
+// 自習室のチャットではコマンドの打ち間違いのほうが多いとみて、誤って反応することを許容して含める。
 // kick・check・block はモデレーター専用のため案内しない。
-var missingPrefixTypoCommands = map[string]struct{}{
-	"in":     {},
-	"out":    {},
-	"info":   {},
-	"seat":   {},
-	"break":  {},
-	"resume": {},
-	"rank":   {},
-	"clear":  {},
+var missingPrefixTypoExamples = map[string]string{
+	"in":      "!in",
+	"out":     "!out",
+	"info":    "!info",
+	"my":      "!my min 60",
+	"change":  "!change work …",
+	"work":    "!work …",
+	"seat":    "!seat",
+	"report":  "!report …",
+	"more":    "!more",
+	"okawari": "!okawari",
+	"rank":    "!rank",
+	"break":   "!break",
+	"rest":    "!rest",
+	"chill":   "!chill",
+	"resume":  "!resume",
+	"order":   "!order 1",
+	"clear":   "!clear",
+	"clr":     "!clr",
 }
 
 // missingPrefixNumberCommands は、`<コマンド名> <数字>` の形で案内する一般利用者向けのコマンド名。
@@ -92,7 +96,8 @@ var missingPrefixOptionCommands = map[string][]string{
 const missingPrefixWorkNameSample = "…"
 
 // DetectMissingPrefixHint は、`!` や `/` を付け忘れたコマンドらしい発言かどうかを判定する純粋関数。
-// message は FormatStringToParse で整形した発言を渡す。発言全体が次のどれかに一致したときだけ案内の対象にする。
+// message は FormatStringToParse で整形した発言を渡す。次のどれかの形だけを案内の対象にする。
+// 最後の形だけは、オプションのあとに続く語を見ない。それ以外は、発言全体が一致したときに限る。
 //
 //   - `i` + 一般利用者向けのコマンド名だけ（例: `iseat`）
 //   - `in <席番号>`（例: `in 117`）
@@ -100,6 +105,7 @@ const missingPrefixWorkNameSample = "…"
 //   - コマンド名だけ（例: `in`、`out`）
 //   - コマンド名のあとにオプションが続くもの（例: `in work=数学 min=60`、`break min 10`）
 //
+// 数字とオプションの形では、コマンド名の前に `i` が付いていてもよい（例: `iin 117`、`imore 30`）。
 // 英字の大文字・小文字は ASCII の範囲だけ区別しない。数字は半角・全角の両方を認め、1〜3桁に限る。
 // `!` / `/` で始まる発言や、上のどれにも一致しない発言は MissingPrefixHintNone を返す。
 func DetectMissingPrefixHint(message string) MissingPrefixHint {
@@ -113,16 +119,13 @@ func DetectMissingPrefixHint(message string) MissingPrefixHint {
 		if _, ok := missingPrefixBareCommands[word]; ok {
 			return MissingPrefixHint{Kind: MissingPrefixHintAddPrefix, Example: CommandPrefix + word}
 		}
-		name, ok := strings.CutPrefix(word, "i")
-		if !ok {
-			return MissingPrefixHint{}
+		if name, ok := strings.CutPrefix(word, "i"); ok {
+			if example, ok := missingPrefixTypoExamples[name]; ok {
+				return MissingPrefixHint{Kind: MissingPrefixHintAddPrefix, Example: example}
+			}
 		}
-		if _, ok := missingPrefixTypoCommands[name]; !ok {
-			return MissingPrefixHint{}
-		}
-		return MissingPrefixHint{Kind: MissingPrefixHintAddPrefix, Example: CommandPrefix + name}
 	case 2:
-		name := toLowerASCII(fields[0])
+		name := trimTypoPrefix(toLowerASCII(fields[0]))
 		num, ok := parseMissingPrefixHintNumber(fields[1])
 		if !ok {
 			return MissingPrefixHint{}
@@ -140,13 +143,23 @@ func DetectMissingPrefixHint(message string) MissingPrefixHint {
 	return MissingPrefixHint{}
 }
 
+// trimTypoPrefix は、`i` + 案内対象のコマンド名なら、`i` を除いたコマンド名を返す。それ以外はそのまま返す。
+func trimTypoPrefix(word string) string {
+	if name, ok := strings.CutPrefix(word, "i"); ok {
+		if _, ok := missingPrefixTypoExamples[name]; ok {
+			return name
+		}
+	}
+	return word
+}
+
 // detectMissingPrefixOption は、`<コマンド名> <オプション名> <値>` または `<コマンド名> <オプション名>=<値>` で
 // 始まる発言に、最初のオプションまでの書き方を案内する。
 func detectMissingPrefixOption(fields []string) MissingPrefixHint {
 	if len(fields) < 2 {
 		return MissingPrefixHint{}
 	}
-	name := toLowerASCII(fields[0])
+	name := trimTypoPrefix(toLowerASCII(fields[0]))
 	option, value, found := strings.Cut(fields[1], "=")
 	if !found && len(fields) >= 3 {
 		value = fields[2]
