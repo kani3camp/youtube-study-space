@@ -169,6 +169,8 @@ Not only `!more`, but `!okawari` can also be used as the same command. Use which
 Choose your favorite item from the menu on screen and order it with this command.
 The ordered item will be displayed in the top left of your seat on screen.
 
+You can see every item and its number on the [menu page](/menu). Tap an item to copy its command.
+
 ```text title="Example: Order item 3"
 !order 3
 ```

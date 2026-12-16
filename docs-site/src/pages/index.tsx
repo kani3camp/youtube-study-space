@@ -26,6 +26,11 @@ function HomepageHeader() {
 							コマンド一覧へ
 						</Translate>
 					</Link>
+					<Link className="button button--secondary button--lg" to="/menu">
+						<Translate id="homepage.menu" description="Menu button text">
+							メニューを見る
+						</Translate>
+					</Link>
 				</div>
 			</div>
 		</header>

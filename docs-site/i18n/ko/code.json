@@ -70,5 +70,49 @@
 	"site.title": {
 		"message": "YouTube 온라인 스터디 스페이스",
 		"description": "The title of the site"
+	},
+	"homepage.menu": {
+		"message": "메뉴 보기",
+		"description": "Menu button text"
+	},
+	"menu.title": {
+		"message": "메뉴",
+		"description": "The title of the menu page"
+	},
+	"menu.description": {
+		"message": "방송 메뉴 전체 목록입니다. 아이템을 누르면 주문 명령어를 복사할 수 있습니다.",
+		"description": "The description of the menu page"
+	},
+	"menu.lead": {
+		"message": "라이브 채팅에 「!order 번호」를 입력하면 주문한 아이템이 좌석 왼쪽 상단에 표시됩니다. 아이템을 누르면 명령어가 복사됩니다.",
+		"description": "The introduction of the menu page"
+	},
+	"menu.listLabel": {
+		"message": "메뉴 목록",
+		"description": "The accessible label of the menu item list"
+	},
+	"menu.removeLabel": {
+		"message": "주문한 아이템 치우기",
+		"description": "The label before the command that removes the ordered item"
+	},
+	"menu.copied": {
+		"message": "복사했습니다. 채팅에 붙여넣으세요.",
+		"description": "Shown after the command is copied"
+	},
+	"menu.copyFailed": {
+		"message": "복사하지 못했습니다. 아래 문자를 채팅에 직접 입력하세요.",
+		"description": "Shown when the command could not be copied"
+	},
+	"menu.sampleNotice": {
+		"message": "샘플 데이터입니다. 실제 메뉴가 아닙니다.",
+		"description": "Shown only while the menu page uses sample data"
+	},
+	"menu.limitNote": {
+		"message": "하루에 주문할 수 있는 횟수에는 제한이 있습니다. YouTube 멤버는 제한 없이 주문할 수 있습니다.",
+		"description": "The note about the daily order limit"
+	},
+	"menu.fictionNote": {
+		"message": "가상의 주문입니다. 요금은 청구되지 않습니다.",
+		"description": "The note that orders are imaginary"
 	}
 }

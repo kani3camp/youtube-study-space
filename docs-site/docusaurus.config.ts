@@ -99,6 +99,11 @@ const config: Config = {
 					label: 'ドキュメント',
 				},
 				{
+					to: '/menu',
+					label: 'メニュー',
+					position: 'left',
+				},
+				{
 					type: 'localeDropdown',
 					position: 'right',
 				},
@@ -118,6 +123,10 @@ const config: Config = {
 						{
 							label: 'コマンド一覧',
 							to: '/docs/essential',
+						},
+						{
+							label: 'メニュー',
+							to: '/menu',
 						},
 						{
 							label: '公開資料',

@@ -309,5 +309,49 @@
 	"site.title": {
 		"message": "YouTube 線上學習空間",
 		"description": "The title of the site"
+	},
+	"homepage.menu": {
+		"message": "查看菜單",
+		"description": "Menu button text"
+	},
+	"menu.title": {
+		"message": "菜單",
+		"description": "The title of the menu page"
+	},
+	"menu.description": {
+		"message": "直播菜單的完整列表。點選項目即可複製訂購指令。",
+		"description": "The description of the menu page"
+	},
+	"menu.lead": {
+		"message": "在直播聊天中輸入「!order 編號」，訂購的項目就會顯示在座位的左上角。點選項目即可複製指令。",
+		"description": "The introduction of the menu page"
+	},
+	"menu.listLabel": {
+		"message": "菜單項目",
+		"description": "The accessible label of the menu item list"
+	},
+	"menu.removeLabel": {
+		"message": "移除已訂購的項目",
+		"description": "The label before the command that removes the ordered item"
+	},
+	"menu.copied": {
+		"message": "已複製。請貼到聊天室。",
+		"description": "Shown after the command is copied"
+	},
+	"menu.copyFailed": {
+		"message": "無法複製。請將下列文字直接輸入到聊天室。",
+		"description": "Shown when the command could not be copied"
+	},
+	"menu.sampleNotice": {
+		"message": "這是範例資料，並非實際菜單。",
+		"description": "Shown only while the menu page uses sample data"
+	},
+	"menu.limitNote": {
+		"message": "每天訂購的次數有限制。YouTube會員可以無限制訂購。",
+		"description": "The note about the daily order limit"
+	},
+	"menu.fictionNote": {
+		"message": "這是虛擬訂購，不會收取任何費用。",
+		"description": "The note that orders are imaginary"
 	}
 }
