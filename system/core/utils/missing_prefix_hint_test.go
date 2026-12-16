@@ -54,12 +54,41 @@ func TestDetectMissingPrefixHint(t *testing.T) {
 		{name: "break_full_width_digits", input: "break ３０", want: addPrefix("!break 30")},
 		{name: "order_full_width_space", input: "order　3", want: addPrefix("!order 3")},
 
-		// 反応しない: コマンド名だけ・1単語だけ
-		{name: "in_only", input: "in", want: none},
-		{name: "out_only", input: "out", want: none},
-		{name: "break_only", input: "break", want: none},
-		{name: "seat_only", input: "seat", want: none},
+		// コマンド名だけ
+		{name: "in_only", input: "in", want: addPrefix("!in")},
+		{name: "in_only_uppercase", input: " IN ", want: addPrefix("!in")},
+		{name: "out_only", input: "out", want: addPrefix("!out")},
+		{name: "break_only", input: "break", want: addPrefix("!break")},
+		{name: "resume_only", input: "resume", want: addPrefix("!resume")},
+		{name: "info_only", input: "info", want: addPrefix("!info")},
+		{name: "seat_only", input: "seat", want: addPrefix("!seat")},
+		{name: "rank_only", input: "rank", want: addPrefix("!rank")},
+
+		// コマンド名 + オプション
+		{name: "in_work_equal", input: "in work=簿記 min=45", want: addPrefix("!in work …")},
+		{name: "in_work_space", input: "In work 数学", want: addPrefix("!in work …")},
+		{name: "in_work_url_is_not_repeated", input: "in work=https://example.com", want: addPrefix("!in work …")},
+		{name: "in_min_first", input: "in min=120 work=レポート", want: addPrefix("!in min 120")},
+		{name: "in_full_width_equal", input: "in work＝数学", want: addPrefix("!in work …")},
+		{name: "change_work", input: "change work=世界史", want: addPrefix("!change work …")},
+		{name: "more_min", input: "more min 30", want: addPrefix("!more min 30")},
+		{name: "break_min", input: "break min=10", want: addPrefix("!break min 10")},
+
+		// 反応しない: オプションの値がない、使えないオプション、普通の文
+		{name: "in_work_without_value", input: "in work", want: none},
+		{name: "in_work_empty_value", input: "in work=", want: none},
+		{name: "in_min_not_number", input: "in min=abc", want: none},
+		{name: "break_work", input: "break work=散歩", want: none},
+		{name: "in_order_to", input: "in order to pass the exam", want: none},
+
+		// 反応しない: 単独で普通の返事や感想になりうる語
 		{name: "more_only", input: "more", want: none},
+		{name: "clear_only", input: "clear", want: none},
+		{name: "rest_only", input: "rest", want: none},
+		{name: "chill_only", input: "chill", want: none},
+		{name: "work_only", input: "work", want: none},
+		{name: "order_only", input: "order", want: none},
+		{name: "change_only", input: "change", want: none},
 		{name: "i_only", input: "i", want: none},
 
 		// 反応しない: 普通の会話
@@ -132,7 +161,7 @@ func TestDetectMissingPrefixHint(t *testing.T) {
 
 // 判定は、整形後の発言が ParseCommand でコマンドとして扱われないものにだけ案内する。
 func TestDetectMissingPrefixHint_OnlyForNotCommand(t *testing.T) {
-	inputs := []string{"iseat", "iin", "in 117", "more 30", "break 30", "order 3", "!in 117", "/in 117", "!seat", "in"}
+	inputs := []string{"iseat", "iin", "in 117", "more 30", "break 30", "order 3", "!in 117", "/in 117", "!seat", "in", "out", "in work=数学", "break min 10"}
 	for _, input := range inputs {
 		t.Run(input, func(t *testing.T) {
 			hint := DetectMissingPrefixHint(FormatStringToParse(input))
@@ -151,6 +180,14 @@ func TestDetectMissingPrefixHint_ExampleIsValidCommand(t *testing.T) {
 	inputs := []string{"in 117", "more 30", "break 30", "order 3"}
 	for name := range missingPrefixTypoCommands {
 		inputs = append(inputs, "i"+name)
+	}
+	for name := range missingPrefixBareCommands {
+		inputs = append(inputs, name)
+	}
+	for name, options := range missingPrefixOptionCommands {
+		for _, option := range options {
+			inputs = append(inputs, name+" "+option+"=30")
+		}
 	}
 	for _, input := range inputs {
 		t.Run(input, func(t *testing.T) {

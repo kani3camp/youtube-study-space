@@ -90,6 +90,8 @@ func TestProcessMessage_MissingPrefixHint_RepliesOnceWithoutRunningCommand(t *te
 		{name: "full_width_latin_is_not_a_target", message: "ＩＮ　１１７", want: ""},
 		{name: "more_number", message: "more 30", want: "@テストユーザー さん、「!more 30」のように、「!」から始めて入力してください✍️"},
 		{name: "break_number", message: "Break 30", want: "@テストユーザー さん、「!break 30」のように、「!」から始めて入力してください✍️"},
+		{name: "in_only", message: "in", want: "@テストユーザー さん、「!in」のように、「!」から始めて入力してください✍️"},
+		{name: "in_with_options", message: "in work=簿記 min=45", want: "@テストユーザー さん、「!in work …」のように、「!」から始めて入力してください✍️"},
 		{name: "order_number", message: "order 3", want: "@テストユーザー さん、「!order 3」のように、「!」から始めて入力してください✍️"},
 	}
 
@@ -112,8 +114,8 @@ func TestProcessMessage_MissingPrefixHint_DoesNotReactToOrdinaryChat(t *testing.
 	h := newMissingPrefixHintHarness(t)
 
 	for i, message := range []string{
-		"in", "out", "break", "seat",
-		"in 10 min", "in Tokyo", "more coffee", "break time", "order 3 pizzas",
+		"more", "clear", "chill",
+		"in 10 min", "in Tokyo", "in order to pass", "more coffee", "break time", "order 3 pizzas",
 		"I'm in", "iwork on math", "iPhone", "in 2026", "3", "🙂", "https://example.com/", "",
 		"!iseat", // `!` 付きの間違いコマンドは従来どおり何も返さない
 	} {
