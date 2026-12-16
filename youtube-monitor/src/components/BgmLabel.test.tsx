@@ -41,6 +41,21 @@ describe('BgmLabel', () => {
 		expect(titleSize('あ'.repeat(30))).toBe('17px')
 	})
 
+	test('counts consecutive spaces once, as they are shown on screen', () => {
+		mockCharWidth(100)
+		render(<BgmLabel title={`雨の${' '.repeat(30)}午後`} artist="作者" />)
+		expect(screen.getByText('雨の 午後').style.fontSize).toBe('21px')
+	})
+
+	test('goes back to 21px when a short title follows a long one', () => {
+		mockCharWidth(100)
+		const { rerender } = render(
+			<BgmLabel title={'あ'.repeat(30)} artist="作者" />,
+		)
+		rerender(<BgmLabel title="雨の午後" artist="作者" />)
+		expect(titleSize('雨の午後')).toBe('21px')
+	})
+
 	test('shows the artist at 17px on its own line', () => {
 		mockCharWidth(100)
 		render(<BgmLabel title="曲名" artist="作者" />)

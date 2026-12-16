@@ -41,28 +41,38 @@ const bar = (
 /** 作業例の行が、画面上で実際にこの幅になっているものとして測らせる。 */
 const mockRowWidth = (initialPx: number) => {
 	let widthPx = initialPx
-	const observers: ResizeObserverCallback[] = []
+	const observed = new Map<Element, ResizeObserverCallback>()
 	vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(
-		() => ({ width: widthPx }) as DOMRect,
+		function (this: HTMLElement) {
+			const isRow = this.dataset.testid === 'trend-content'
+			return { width: isRow ? widthPx : 0 } as DOMRect
+		},
 	)
 	vi.stubGlobal(
 		'ResizeObserver',
 		class {
-			constructor(callback: ResizeObserverCallback) {
-				observers.push(callback)
+			constructor(private readonly callback: ResizeObserverCallback) {}
+			observe(element: Element) {
+				observed.set(element, this.callback)
 			}
-			observe() {}
-			disconnect() {}
+			disconnect() {
+				for (const [element, callback] of observed) {
+					if (callback === this.callback) {
+						observed.delete(element)
+					}
+				}
+			}
 		},
 	)
-	return (nextPx: number) => {
+	const resize = (nextPx: number) => {
 		widthPx = nextPx
 		act(() => {
-			for (const callback of observers) {
+			for (const callback of observed.values()) {
 				callback([], {} as ResizeObserver)
 			}
 		})
 	}
+	return { resize, observed }
 }
 /** 日本語の見出しのとき、部屋の表示が最も広い場合に残る作業例の行の幅 */
 const NOMINAL_ROW_PX = 541
@@ -286,7 +296,7 @@ describe('BottomBar measured chips', () => {
 	})
 
 	test('drops whole chips when the board shrinks, and brings them back when it grows', () => {
-		const resize = mockRowWidth(NOMINAL_ROW_PX)
+		const { resize } = mockRowWidth(NOMINAL_ROW_PX)
 		mockCharWidth(100)
 		render(bar(trendWith('語学', ['英単語', 'リスニング'])))
 		expect(chipTexts()).toEqual(['英単語', 'リスニング'])
@@ -297,6 +307,22 @@ describe('BottomBar measured chips', () => {
 		expect(screen.queryByTestId('trend-chips')).not.toBeInTheDocument()
 		resize(NOMINAL_ROW_PX)
 		expect(chipTexts()).toEqual(['英単語', 'リスニング'])
+	})
+
+	test('counts consecutive spaces once, as they are shown on screen', () => {
+		mockRowWidth(NOMINAL_ROW_PX)
+		mockCharWidth(100)
+		const spaced = `英単語${' '.repeat(40)}暗記`
+		render(bar(trendWith('語学', [spaced, 'リスニング'])))
+		expect(chipTexts()).toEqual([spaced, 'リスニング'])
+	})
+
+	test('stops observing the row when the bar goes away', () => {
+		const { observed } = mockRowWidth(NOMINAL_ROW_PX)
+		const { unmount } = render(bar(trendOf('語学')))
+		expect([...observed.keys()]).toEqual([screen.getByTestId('trend-content')])
+		unmount()
+		expect(observed.size).toBe(0)
 	})
 })
 

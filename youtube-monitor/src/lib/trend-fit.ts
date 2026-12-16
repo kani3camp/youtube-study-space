@@ -8,7 +8,6 @@ import type { MeasureEm } from './seat-text-fit'
  */
 export const trendMetrics = {
 	width: 728,
-	iconWidth: 35,
 	/** 絵と見出しの間隔 */
 	iconGap: 10,
 	labelSize: 20,
