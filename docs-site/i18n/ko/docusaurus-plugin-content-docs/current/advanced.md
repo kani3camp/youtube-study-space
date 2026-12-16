@@ -97,6 +97,17 @@ sidebar_position: 3
 !break min 20
 ```
 
+`min`을 생략하고 숫자만 지정할 수도 있습니다. 다음 두 가지는 같은 의미입니다.
+
+```text title="예: 둘 다 20분간 휴식합니다."
+!break 20
+!break min 20
+```
+
+:::info
+`!break 20 work=산책`처럼 휴식에서 사용할 수 없는 옵션을 추가하거나, `!break 20 min 30`처럼 시간을 두 번 지정하면 오류가 발생합니다.
+:::
+
 ## !resume
 
 ### 작업 재개하기
