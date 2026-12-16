@@ -36,6 +36,10 @@
 "membership-disabled" = "@{0} さん、現在メンバーシップ機能は利用できません"
 "ordered" = "{0}の注文を受け付けました🍽（本日{1}回目）" # 0: menuName, 1: orderNum
 "too-many-orders" = "本日の注文回数が上限（{0}回）に達しています😔" # 0: maxOrderCount
+# 入室は成功したうえで、注文だけを案内する。注文回数には数えない。
+"menu-ended" = "{0}番の『{1}』は販売を終了しました🍽" # 0: number, 1: menuName
+"menu-not-found" = "{0}番のメニューは見つかりません📋" # 0: number
+"menu-not-loaded" = "メニューを読み込めていません。少し待ってからもう一度お願いします"
 
 [command-out]
 "already-exit" = "@{0} さん、すでに退室しています🚶"
@@ -112,6 +116,10 @@
 [command-order]
 "too-many-orders" = "@{0} さん、本日の注文回数が上限（{1}回）に達しています😔" # 0: userName, 1: maxOrderCount
 "ordered" = "@{0} さん、{1}の注文を受け付けました🍽（本日{2}回目）" # 0: userName, 1: menuName, 2: count
+# 注文回数には数えない。
+"menu-ended" = "@{0} さん、{1}番の『{2}』は販売を終了しました🍽" # 0: userName, 1: number, 2: menuName
+"menu-not-found" = "@{0} さん、{1}番のメニューは見つかりません📋" # 0: userName, 1: number
+"menu-not-loaded" = "@{0} さん、メニューを読み込めていません。少し待ってからもう一度お願いします" # 0: userName
 "cleared" = "@{0} さん、食器を下げました🍽️" # 0: userName
 
 [command-my-page]
@@ -147,3 +155,4 @@
 "invalid-break-time-range" = "休憩時間（分）は{0}〜{1}の値にしてください⏰"    # 0: minMin, 1: maxMin
 "non-one-or-more-extended-time" = "延長時間（分）は1以上の値にしてください⏱️"
 "invalid-menu-number-range" = "メニュー番号は1〜{0}の値にしてください📋"    # 0: maxMenuNumber
+"non-one-or-more-menu-number" = "メニュー番号は1以上の値にしてください📋"
