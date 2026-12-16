@@ -135,6 +135,20 @@ describe('SeatBox text fitting', () => {
 		expect(workName.style.fontSize).toBe('calc(26px * var(--seat-scale))')
 	})
 
+	test('keeps a two-line work name on a member seat small enough to clear the progress bar', () => {
+		vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({
+			font: '',
+			measureText: (text: string) => ({ width: text.length * 100 }),
+		} as unknown as null)
+
+		renderSeat({ work_name: 'aaaaaaa bbbbbbb' }, memberSeat)
+
+		// 文字数が少なく、上限の大きさでも2行に収まる作業名。名前の下端が進み具合の線に近づかない大きさまで。
+		expect(screen.getByTestId('seat-work-name').style.fontSize).toBe(
+			'calc(22px * var(--seat-scale))',
+		)
+	})
+
 	test('stops measuring after the person leaves', () => {
 		const fonts = new EventTarget()
 		Object.defineProperty(document, 'fonts', {
