@@ -113,7 +113,7 @@ classify_path() {
 			formal_spec=true
 			matched=true
 			;;
-		.github/scripts/run-formal-spec-tests.sh|.github/scripts/fsl_upstream_guard.py)
+		.github/scripts/run-formal-spec-tests.sh)
 			formal_spec=true
 			matched=true
 			;;
