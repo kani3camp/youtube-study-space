@@ -90,7 +90,7 @@ jobs:
       - name: Reject unreviewed context and Environment variables before authentication
         run: python3 -I .github/scripts/aws_cdk_deploy.py context --require-vars
       - name: Install pnpm
-        uses: pnpm/action-setup@f520eceda224fe1a4aed5a2a27a194379a409996 # v6
+        uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6.0.10
         with:
           package_json_file: aws-cdk/package.json
       # No dependency cache in the credentialed job: a restored cache must not
