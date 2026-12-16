@@ -73,7 +73,7 @@ Color names must be entered in Japanese, exactly as they appear in the list (for
 :::
 
 :::info
-Your favorite color is applied to your seat only once your total work time reaches 1000 hours. If you set it before then, the setting is saved.
+Your favorite color is applied to your seat color only once your total work time reaches 1000 hours. If you set it before then, your choice is still saved.
 :::
 
 ## !break

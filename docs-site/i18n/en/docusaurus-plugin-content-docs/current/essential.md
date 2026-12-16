@@ -97,7 +97,7 @@ You can omit the option name (`work` or `w`) for work names.
 :::
 
 :::info
-Work names are OK for chat messages as well.
+Casual remarks or short notes are also fine as work names.
 However, please don't use inappropriate words as they will be displayed on screen.
 :::
 
@@ -146,7 +146,7 @@ Not only with `!in`, but you can also use `work`, `min`, and `order` with `!seat
 :::
 
 :::warning
-While the `work` option itself can be omitted, the `min` option cannot be omitted.
+While the `work` option name can be omitted, the `min` option name cannot be omitted.
 
 ```text title="Example: Study English and automatically exit after 60 minutes."
 !in English min 60
