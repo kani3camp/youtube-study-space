@@ -43,7 +43,7 @@ The large text is the work name and the small text is the user's name. A seat wi
 
 ### Colors {#colors}
 
-The color of the seat number tab and the top line comes from the total time that person has worked. Compare it with "Total work time colors" on the right side to get a rough idea of the hours.
+The color of the seat number tab and the top line comes from the total time that person has worked. Compare it with "Total work time colors" (累計作業時間の色) on the right side to get a rough idea of the hours.
 
 -   White means less than 5 hours.
 -   As the time grows, the color changes through light pink, orange, yellow, green, light blue, blue, and purple.
@@ -60,7 +60,7 @@ Time in break mode is not added to your total work time. Once you reach 1000 hou
 
 ### Remaining time on members-only seats {#member-seats}
 
-![A sample members-only seat. 1 is the time since sitting down, "2h 4m", 2 is the time left until automatic exit, "あと5h 56m" (5h 56m left), 3 is the empty seat "/2".](/img/screen-guide-seats-member.webp)
+![Sample members-only seats. 1 is the time since sitting down, "2h 4m", 2 is the time left until automatic exit, "あと5h 56m" (5h 56m left), 3 is the empty seat "/2".](/img/screen-guide-seats-member.webp)
 
 1. "2h 4m" is the time since sitting down. The bar above it shows how much of the planned time has already passed.
 2. "あと5h 56m" (5h 56m left) means **5 hours 56 minutes until automatic exit**.
@@ -77,7 +77,7 @@ The screen moves from room to room by itself. A room with people stays for about
 ![The left half of the bottom area. 1 is "12人が作業中" (12 working), 2 is the dots showing which room is on screen and "ルーム3" (Room 3).](/img/screen-guide-bottom-people.webp)
 
 1. The number of people sitting at a seat right now.
-2. The dots are the rooms. The long dot is the room on screen now. The dots after a small gap are the members-only rooms. For a members-only room, "Members only" appears under the room name.
+2. The dots are the rooms. The long dot is the room on screen now. The dots after a small gap are the members-only rooms. For a members-only room, "Members only" (メンバー限定) appears under the room name.
 
 The number of rooms can go up and down depending on how busy it is.
 
@@ -101,7 +101,7 @@ As seen in [Rooms switch automatically](#rooms), the left half of the bottom are
 
 ### "N working" is not the number of YouTube viewers {#people}
 
-"N working" is **the number of people sitting at a seat right now**. People on break are counted. It is the total across all rooms, regular and members-only, not just the room on screen.
+"N working" (◯人が作業中) is **the number of people sitting at a seat right now**. People on break are counted. It is the total across all rooms, regular and members-only, not just the room on screen.
 
 It does not match YouTube's concurrent viewers for these reasons.
 
@@ -112,6 +112,6 @@ It does not match YouTube's concurrent viewers for these reasons.
 
 ![The right half of the bottom area. Work trends shows a field name and its number of people, and examples of work names.](/img/screen-guide-bottom-trend.webp)
 
-Work trends group the work names of the people sitting now by field, using AI. It shows up to 5 top fields, one at a time, about every 10 seconds. A line such as "語学 4人" (Language, 4 people) means four people are working in that field. The rounded boxes below are examples of work names.
+"Work trends" groups the work names of the people sitting now by field, using AI. It shows up to 5 top fields, one at a time, about every 10 seconds. A line such as "語学 4人" (Language, 4 people) means four people are working in that field. The rounded boxes below are examples of work names.
 
 It updates about every 15 minutes, so something you just entered may not be reflected yet. Work names appear on a screen anyone can see and are also used for work trends. Please do not use inappropriate words. To set a work name, see [Essential Commands](./essential.md#work-option).

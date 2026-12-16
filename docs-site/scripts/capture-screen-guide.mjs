@@ -144,6 +144,7 @@ const waitUntilReady = async (story) => {
 		}
 		const broken = images.find((image) => image.complete && image.naturalWidth === 0)
 		if (broken) return '読み込めない画像があります（' + broken.currentSrc + '）。'
+		if (images.some((image) => !image.complete)) return '読み込み中の画像があります。'
 		if (document.fonts.status !== 'loaded') return 'フォントを読み込み中です。'
 		return ''
 	})()`;
