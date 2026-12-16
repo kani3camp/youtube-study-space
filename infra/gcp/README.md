@@ -214,7 +214,7 @@ MyPage の公開メタデータを削除する 2 つの Cloud Run Job（`mypage-
    gcloud logging sinks describe _Default --project="$PROJECT" --format='json(exclusions)'
    ```
 
-2. Plan 用・Apply 用ロールに権限を足します。bootstrap は再実行しません（DEV では WIF と GitHub Environment Secrets まで書き換え、本番では既存ロールの更新に対応しないため）。DEV の Plan 用ロールは [共通ロールへの移行](docs/plan-read-access.md) の前後で違うので、先に付与を読みます。`terraformNormalPlan` があれば移行前、`terraformDevPlanMetadataReadV1` だけなら移行後です。移行前に足しても、後の移行は妨げません。
+2. Plan 用・Apply 用ロールに権限を足します。bootstrap は再実行しません（DEV では WIF と GitHub Environment Secrets まで書き換え、本番では既存ロールの更新に対応しないため）。DEV の Plan 用ロールは [共通ロールへの移行](docs/plan-read-access.md) の前後で違うので、先に付与を読みます。`terraformNormalPlan` があれば移行前、`terraformDevPlanMetadataReadV1` だけなら移行後です。両方ある・どちらもない場合は、権限を足さずに止めて原因を調べます。移行前に足しても、後の移行は妨げません。
 
    ```bash
    # DEV だけ: Plan 用 SA に付いているロールを読む
@@ -225,6 +225,8 @@ MyPage の公開メタデータを削除する 2 つの Cloud Run Job（`mypage-
    PLAN_ROLE=terraformNormalPlan   # DEV で移行後なら terraformDevPlanMetadataReadV1
    for role in "$PLAN_ROLE" terraformNormalApply; do
      gcloud iam roles update "$role" --project="$PROJECT" --add-permissions=logging.exclusions.get
+     # 追加後の権限を読み戻し、logging.exclusions.get があることを確かめる
+     gcloud iam roles describe "$role" --project="$PROJECT" --format='value(includedPermissions)' | tr ';' '\n' | grep -x logging.exclusions.get
    done
    ```
 
@@ -235,6 +237,7 @@ MyPage の公開メタデータを削除する 2 つの Cloud Run Job（`mypage-
 戻し方は次のとおりです。
 
 - **Apply の前に Plan が止まった**: 入力を `false` に戻し、手順 1 の照合をやり直します。クラウドの除外は変わっていません。
+- **Apply が途中で失敗した**: 取り込みが済んでいる場合があるので、入力も権限も戻さずに Plan をもう一度実行します。`GCP_NORMAL_IMPORTS` が出れば未取り込み、出ずに変更もなければ取り込み済みです。
 - **足した権限を外す**: 入力が `false` で、取り込みも済んでいないことを確かめ、同じロールに `--remove-permissions=logging.exclusions.get` を実行します。取り込み後は refresh に必要なので外しません。
 - **取り込み後に除外が Terraform の外で変わった・消えた**: Plan が停止します。説明文も含めて、元の内容に手で戻します。
 
