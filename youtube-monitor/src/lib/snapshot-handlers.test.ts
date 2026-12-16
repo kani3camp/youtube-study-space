@@ -59,6 +59,38 @@ describe('handleConstantsSnapshot', () => {
 		expect(onReadError).not.toHaveBeenCalled()
 		expect(data).toHaveBeenCalledTimes(1)
 	})
+
+	test.each([
+		['max_seats', undefined],
+		['max_seats', '10'],
+		['max_seats', 10.5],
+		['member_max_seats', undefined],
+		['member_max_seats', null],
+		['min_vacancy_rate', undefined],
+		['min_vacancy_rate', Number.NaN],
+		['youtube_membership_enabled', undefined],
+		['youtube_membership_enabled', 'true'],
+		['fixed_max_seats_enabled', undefined],
+		['fixed_max_seats_enabled', 0],
+	])('reports %s of %j as a read error naming the field', (field, value) => {
+		const onConstants = vi.fn()
+		const onReadError = vi.fn()
+
+		handleConstantsSnapshot(
+			{
+				exists: () => true,
+				data: () => ({ ...constants, [field]: value }),
+			},
+			onConstants,
+			onReadError,
+		)
+
+		expect(onConstants).not.toHaveBeenCalled()
+		expect(onReadError).toHaveBeenCalledOnce()
+		expect(onReadError.mock.calls[0][0].message).toMatch(
+			new RegExp(`fields: ${field}$`),
+		)
+	})
 })
 
 describe('handleWorkNameTrendSnapshot', () => {
