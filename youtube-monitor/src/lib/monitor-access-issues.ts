@@ -7,7 +7,7 @@ export const monitorAccessMessages = {
 	'firestore-config-missing':
 		'Firestoreの config/constants 文書が見つかりません。接続先プロジェクトとFirestoreの初期設定を確認してください。',
 	'firestore-error':
-		'Firestoreへの接続を確認できませんでした。ネットワークとFirebaseの設定を確認して、再読み込みしてください。',
+		'Firestoreへの接続を確認できませんでした。ネットワークとFirebaseの設定を確認してください。',
 } as const
 
 /**

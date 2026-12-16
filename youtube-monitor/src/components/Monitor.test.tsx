@@ -132,6 +132,45 @@ describe('Monitor Firestore failure boundary', () => {
 		}
 	})
 
+	test('automatically restores the monitor after all subscriptions recover from a transient failure', () => {
+		vi.useFakeTimers()
+		try {
+			render(<Monitor />)
+			act(() => {
+				firestoreMocks.subscriptions.get('menu')?.fail({ code: 'unavailable' })
+			})
+			expect(screen.getByText('配信画面を表示できません')).toBeInTheDocument()
+
+			act(() => {
+				vi.advanceTimersByTime(1_000)
+			})
+			act(() => {
+				for (const [path, subscription] of firestoreMocks.subscriptions) {
+					if (path === 'config/constants') {
+						subscription.next({
+							exists: () => true,
+							data: () => ({
+								max_seats: 10,
+								member_max_seats: 5,
+								min_vacancy_rate: 0.2,
+								youtube_membership_enabled: false,
+								fixed_max_seats_enabled: true,
+							}),
+						})
+					} else {
+						subscription.next({ docs: [] })
+					}
+				}
+			})
+
+			expect(
+				screen.queryByText('配信画面を表示できません'),
+			).not.toBeInTheDocument()
+		} finally {
+			vi.useRealTimers()
+		}
+	})
+
 	test('stops all Firestore listeners when the monitor unmounts', () => {
 		const view = render(<Monitor />)
 		view.unmount()

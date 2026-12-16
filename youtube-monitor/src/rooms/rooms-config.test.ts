@@ -1,4 +1,12 @@
+import { roomRegistry } from './room-registry'
 import { getAllRooms, resolveRoomConfig, roomConfigs } from './rooms-config'
+import { runtimeRoomIds, runtimeRoomRegistry } from './runtime-room-registry'
+
+test('runtime room layouts come from the shared room registry', () => {
+	for (const roomId of runtimeRoomIds) {
+		expect(runtimeRoomRegistry[roomId]).toBe(roomRegistry[roomId].layout)
+	}
+})
 
 describe('roomConfigs', () => {
 	// 席数の拡張は臨時ルームを順に足して行うため、どの構成にも席のある臨時ルームが要る。
