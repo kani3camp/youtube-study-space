@@ -535,105 +535,114 @@ describe('app interactive flows', () => {
 		expect(document.querySelector('dialog')).toBeNull()
 	})
 
-	it('asks an account that consented to an older privacy policy version to consent again, then shows its data', async () => {
-		const { session, setUID } = sessionFixture()
-		setUID('synthetic')
-		const { services } = consentFixture()
-		// 改定前の版に同意済みのアカウント。サーバーは同意版が現在の版と違う間、個人データを返さない。
-		const consented = { privacy: 'v1', terms: POLICY_VERSIONS.terms }
-		expect(consented.privacy).not.toBe(POLICY_VERSIONS.privacy)
-		const startBodies: unknown[] = []
-		const request = vi.fn<typeof fetch>(async (path, init) => {
-			if (path === '/api/public/mypage-status') return status(false)
-			if (path === '/api/mypage') {
+	it.each([
+		{ scene: 'reopens the page', rejectedBy: '/api/auth/session/complete' },
+		{ scene: 'keeps the page open', rejectedBy: '/api/mypage' },
+	])(
+		'asks an account that consented to an older privacy policy version to consent again when it $scene, then shows its data',
+		async ({ rejectedBy }) => {
+			const { session, setUID } = sessionFixture()
+			setUID('synthetic')
+			const { services } = consentFixture()
+			// 改定前の版に同意済みのアカウント。サーバーは同意版が現在の版と違う間、個人データを返さない。
+			const consented = { privacy: 'v1', terms: POLICY_VERSIONS.terms }
+			expect(consented.privacy).not.toBe(POLICY_VERSIONS.privacy)
+			const startBodies: unknown[] = []
+			const request = vi.fn<typeof fetch>(async (path, init) => {
+				if (path === '/api/public/mypage-status') return status(false)
 				if (
-					consented.privacy !== POLICY_VERSIONS.privacy ||
-					consented.terms !== POLICY_VERSIONS.terms
+					path === rejectedBy &&
+					(consented.privacy !== POLICY_VERSIONS.privacy ||
+						consented.terms !== POLICY_VERSIONS.terms)
 				)
 					return Response.json(
 						{ error: { code: 'PRIVACY_RECONSENT_REQUIRED' } },
 						{ status: 403 },
 					)
-				return Response.json(fixture)
-			}
-			if (path === '/api/auth/youtube/start') {
-				startBodies.push(JSON.parse(String(init?.body)))
-				return Response.json(
-					{ error: { code: 'TEMPORARY_UNAVAILABLE' } },
-					{ status: 503 },
-				)
-			}
-			if (path === '/api/auth/youtube/channel')
-				return Response.json({
-					purpose: 'login',
-					displayName: 'Synthetic channel',
-					handle: '@synthetic',
-					avatarUrl: null,
-					confirmationRef: 'a'.repeat(64),
-				})
-			if (path === '/api/auth/youtube/confirm')
-				return Response.json({
-					purpose: 'login',
-					customToken: 'synthetic-custom',
-				})
-			if (path === '/api/auth/session/complete')
-				return new Response(null, { status: 204 })
-			throw new Error(`unexpected request: ${String(path)}`)
-		})
-		activeRuntime = new BrowserRuntime(session, { ...POLICY_VERSIONS }, request)
-		const router = await renderApp({
-			entry: '/mypage',
-			runtime: activeRuntime,
-			services,
-		})
-		await flush(20)
-		// 旧版の同意では個人データを出さず、ログアウトして再同意の画面へ戻す。
-		expect(session.signOut).toHaveBeenCalledTimes(1)
-		expect(document.body.textContent).not.toContain('おかえりなさい')
-		expect(document.body.textContent).not.toContain('読書')
-		expect(document.body.textContent).toContain(
-			'プライバシーポリシーと利用規約が更新されています。',
-		)
-		const start = button('YouTubeでログイン')
-		expect(start?.disabled).toBe(true)
-		const consents = [
-			...document.querySelectorAll<HTMLInputElement>(
-				'main input[type="checkbox"]',
-			),
-		]
-		expect(consents.map((item) => item.checked)).toEqual([false, false])
-		for (const consent of consents)
-			await act(async () => {
-				consent.click()
+				if (path === '/api/mypage') return Response.json(fixture)
+				if (path === '/api/auth/youtube/start') {
+					startBodies.push(JSON.parse(String(init?.body)))
+					return Response.json(
+						{ error: { code: 'TEMPORARY_UNAVAILABLE' } },
+						{ status: 503 },
+					)
+				}
+				if (path === '/api/auth/youtube/channel')
+					return Response.json({
+						purpose: 'login',
+						displayName: 'Synthetic channel',
+						handle: '@synthetic',
+						avatarUrl: null,
+						confirmationRef: 'a'.repeat(64),
+					})
+				if (path === '/api/auth/youtube/confirm')
+					return Response.json({
+						purpose: 'login',
+						customToken: 'synthetic-custom',
+					})
+				if (path === '/api/auth/session/complete')
+					return new Response(null, { status: 204 })
+				throw new Error(`unexpected request: ${String(path)}`)
 			})
-		expect(start?.disabled).toBe(false)
-		await act(async () => {
-			start?.click()
-		})
-		await flush()
-		// 同意の操作では、現在の版をサーバーへ送る。
-		expect(startBodies).toEqual([
-			{
-				privacyPolicyVersion: POLICY_VERSIONS.privacy,
-				privacyAccepted: true,
-				termsVersion: POLICY_VERSIONS.terms,
-				termsAccepted: true,
-			},
-		])
-		// サーバーが現在の版の同意を記録した後は、同じアカウントで個人データを表示できる。
-		consented.privacy = POLICY_VERSIONS.privacy
-		await act(async () => {
-			await router.navigate({ to: '/login/channel-confirm' })
-		})
-		await flush()
-		await act(async () => {
-			button('このチャンネルでログイン')?.click()
-		})
-		await flush(20)
-		expect(router.state.location.pathname).toBe('/mypage')
-		expect(document.body.textContent).toContain('おかえりなさい。')
-		expect(document.body.textContent).toContain('読書')
-	})
+			activeRuntime = new BrowserRuntime(
+				session,
+				{ ...POLICY_VERSIONS },
+				request,
+			)
+			const router = await renderApp({
+				entry: '/mypage',
+				runtime: activeRuntime,
+				services,
+			})
+			await flush(20)
+			// 旧版の同意では個人データを出さず、ログアウトして再同意の画面へ戻す。
+			expect(session.signOut).toHaveBeenCalledTimes(1)
+			expect(document.body.textContent).not.toContain('おかえりなさい')
+			expect(document.body.textContent).not.toContain('読書')
+			expect(document.body.textContent).toContain(
+				'プライバシーポリシーと利用規約が更新されています。',
+			)
+			const start = button('YouTubeでログイン')
+			expect(start?.disabled).toBe(true)
+			const consents = [
+				...document.querySelectorAll<HTMLInputElement>(
+					'main input[type="checkbox"]',
+				),
+			]
+			expect(consents.map((item) => item.checked)).toEqual([false, false])
+			for (const consent of consents)
+				await act(async () => {
+					consent.click()
+				})
+			expect(start?.disabled).toBe(false)
+			await act(async () => {
+				start?.click()
+			})
+			await flush()
+			// 同意の操作では、現在の版をサーバーへ送る。
+			expect(startBodies).toEqual([
+				{
+					privacyPolicyVersion: POLICY_VERSIONS.privacy,
+					privacyAccepted: true,
+					termsVersion: POLICY_VERSIONS.terms,
+					termsAccepted: true,
+				},
+			])
+			// サーバーが現在の版の同意を記録した後は、同じアカウントで個人データを表示できる。
+			consented.privacy = POLICY_VERSIONS.privacy
+			await act(async () => {
+				await router.navigate({ to: '/login/channel-confirm' })
+			})
+			await flush()
+			await act(async () => {
+				button('このチャンネルでログイン')?.click()
+			})
+			await flush(20)
+			expect(router.state.location.pathname).toBe('/mypage')
+			expect(document.body.textContent).toContain('おかえりなさい。')
+			expect(document.body.textContent).toContain('読書')
+		},
+	)
 
 	it('gates the private route behind maintenance and returns to the public home after recheck', async () => {
 		const { session, setUID } = sessionFixture()

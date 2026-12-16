@@ -224,7 +224,13 @@ export class BrowserRuntime {
 						error.code === 'MAINTENANCE_ACTIVE'
 					) {
 						// 共通のリクエスト処理で、個人データは既に消去済みである。
-					} else await this.memory.logout()
+					} else
+						await this.memory.logout(
+							error instanceof RequestError &&
+								error.code === 'PRIVACY_RECONSENT_REQUIRED'
+								? error.code
+								: undefined,
+						)
 				}
 			})
 			.finally(() => {
