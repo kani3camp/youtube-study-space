@@ -247,6 +247,67 @@ func TestInRetriedByFirestoreRepliesOnceAndRegistersSeatLimitOnce(t *testing.T) 
 	assert.Len(t, whiteList, 1)
 }
 
+// abortConstantsReadOnceRepository はトランザクション内の最初の config/constants 読み取りだけ Aborted を返し、
+// Firestore クライアント自身にトランザクションをリトライさせる。
+type abortConstantsReadOnceRepository struct {
+	*repository.FirestoreControllerImplements
+	aborted bool
+}
+
+func (r *abortConstantsReadOnceRepository) ReadSystemConstantsConfig(ctx context.Context, tx *firestore.Transaction) (repository.ConstantsConfigDoc, error) {
+	if tx != nil && !r.aborted {
+		r.aborted = true
+		return repository.ConstantsConfigDoc{}, fmt.Errorf("read constants: %w", status.Error(codes.Aborted, "synthetic cross-transaction contention"))
+	}
+	constants, err := r.FirestoreControllerImplements.ReadSystemConstantsConfig(ctx, tx)
+	if err != nil {
+		return repository.ConstantsConfigDoc{}, fmt.Errorf("read constants: %w", err)
+	}
+	return constants, nil
+}
+
+// 席数の上限をトランザクション内で読む座席割り当ては、その読み取りが Aborted になっても、
+// 呼び出し元までのエラーラップが %w でつながっていれば Firestore クライアントに再試行され、入室できる。
+func TestInRetriedWhenConstantsReadIsAborted(t *testing.T) {
+	integrationtest.RequireFirestoreEmulator(t)
+	integrationtest.ResetFirestore(t)
+	require.NoError(t, i18n.LoadLocaleFolderFS())
+	repo := integrationtest.NewFirestoreController(t)
+	ctx := context.Background()
+	now := time.Date(2026, 10, 24, 12, 0, 0, 0, timeutil.JapanLocation())
+	const userID = "UCsyntheticConstantsAbort1"
+	constants := repository.ConstantsConfigDoc{
+		MaxSeats:           3,
+		MaxWorkTimeMin:     300,
+		RecentRangeMin:     180,
+		RecentThresholdMin: 60,
+		MinimumCheckLongTimeSittingIntervalMinutes: 10,
+	}
+	_, err := repo.FirestoreClient().Collection(repository.CONFIG).Doc(repository.SystemConstantsConfigDocName).Set(ctx, constants)
+	require.NoError(t, err)
+	require.NoError(t, repo.CreateUser(ctx, nil, userID, repository.UserDoc{IsContinuousActive: true, CurrentActivityStateStarted: now}))
+
+	wrapped := &abortConstantsReadOnceRepository{FirestoreControllerImplements: repo}
+	bot := &recordingLiveChatBot{}
+	app := &WorkspaceApp{
+		Configs:       &Configs{Constants: constants},
+		Repository:    wrapped,
+		LiveChatBot:   bot,
+		alertOwnerBot: moderatorbot.DummyMessageBot{},
+		nowFunc:       func() time.Time { return now },
+	}
+	app.SetProcessedUser(userID, "競合リトライ", "", false, false, false)
+	option := utils.InOption{IsSeatIDSet: true, SeatID: 0, MinWorkOrderOption: &utils.MinWorkOrderOption{IsWorkNameSet: true, WorkName: "作業", IsDurationMinSet: true, DurationMin: 30}}
+
+	require.NoError(t, app.In(ctx, &option))
+
+	require.True(t, wrapped.aborted, "設定の読み取りが Aborted になっていない")
+	assert.Len(t, bot.Messages(), 1)
+	seat, err := repo.ReadSeatWithUserID(ctx, userID, false)
+	require.NoError(t, err)
+	assert.Equal(t, 1, seat.SeatID)
+}
+
 // 席番号なしの /in・!in によるルーム間移動（通常席↔メンバー席）と非メンバーの拒否を Firestore Emulator 上で検証する。
 func TestInSwitchesRoomWithoutSeatID(t *testing.T) {
 	integrationtest.RequireFirestoreEmulator(t)

@@ -447,6 +447,17 @@ func (c *FirestoreControllerImplements) UpdateDesiredMemberMaxSeats(ctx context.
 	})
 }
 
+// UpdateDesiredSeats は一般席とメンバー席の希望席数を1回の書き込みで更新する。
+func (c *FirestoreControllerImplements) UpdateDesiredSeats(ctx context.Context, tx *firestore.Transaction,
+	desiredMaxSeats, desiredMemberMaxSeats int,
+) error {
+	ref := c.configCollection().Doc(SystemConstantsConfigDocName)
+	return c.update(ctx, tx, ref, []firestore.Update{
+		{Path: DesiredMaxSeatsDocProperty, Value: desiredMaxSeats},
+		{Path: DesiredMemberMaxSeatsDocProperty, Value: desiredMemberMaxSeats},
+	})
+}
+
 func (c *FirestoreControllerImplements) UpdateMaxSeats(ctx context.Context, tx *firestore.Transaction, maxSeats int) error {
 	ref := c.configCollection().Doc(SystemConstantsConfigDocName)
 	return c.update(ctx, tx, ref, []firestore.Update{

@@ -11,6 +11,7 @@ import (
 	"github.com/aws/aws-lambda-go/events"
 	"github.com/aws/aws-lambda-go/lambda"
 
+	"app.modules/core/repository"
 	"app.modules/core/utils"
 	"app.modules/core/workspaceapp"
 	"app.modules/internal/awsruntime"
@@ -78,24 +79,14 @@ func SetDesiredMaxSeats(ctx context.Context, request events.APIGatewayProxyReque
 	}
 
 	// transaction not necessary
-	if err := app.Repository.UpdateDesiredMaxSeats(gracefulCtx, nil, params.DesiredMaxSeats); err != nil {
+	if _, err := syncDesiredSeats(gracefulCtx, app.Repository, params); err != nil {
 		if errors.Is(err, context.DeadlineExceeded) {
-			slog.ErrorContext(ctx, "timeout warning in set_desired_max_seats during UpdateDesiredMaxSeats", "err", err)
-			return errorResponse(http.StatusGatewayTimeout, "timeout during UpdateDesiredMaxSeats"), nil
+			slog.ErrorContext(ctx, "timeout warning in set_desired_max_seats during syncDesiredSeats", "err", err)
+			return errorResponse(http.StatusGatewayTimeout, "timeout during UpdateDesiredSeats"), nil
 		}
-		slog.ErrorContext(ctx, "failed to update desired max seats", "err", err)
-		app.MessageToOwnerWithError(ctx, "failed UpdateDesiredMaxSeats", err)
-		return errorResponse(http.StatusInternalServerError, "failed UpdateDesiredMaxSeats"), nil
-	}
-
-	if err := app.Repository.UpdateDesiredMemberMaxSeats(gracefulCtx, nil, params.DesiredMemberMaxSeats); err != nil {
-		if errors.Is(err, context.DeadlineExceeded) {
-			slog.ErrorContext(ctx, "timeout warning in set_desired_max_seats during UpdateDesiredMemberMaxSeats", "err", err)
-			return errorResponse(http.StatusGatewayTimeout, "timeout during UpdateDesiredMemberMaxSeats"), nil
-		}
-		slog.ErrorContext(ctx, "failed to update desired member max seats", "err", err)
-		app.MessageToOwnerWithError(ctx, "failed UpdateDesiredMemberMaxSeats", err)
-		return errorResponse(http.StatusInternalServerError, "failed UpdateDesiredMemberMaxSeats"), nil
+		slog.ErrorContext(ctx, "failed to sync desired seats", "err", err)
+		app.MessageToOwnerWithError(ctx, "failed UpdateDesiredSeats", err)
+		return errorResponse(http.StatusInternalServerError, "failed UpdateDesiredSeats"), nil
 	}
 
 	body, _ := json.Marshal(SetMaxSeatsResponse{ //nolint:errcheck // This string-only response cannot contain an unsupported JSON value.
@@ -111,6 +102,26 @@ func SetDesiredMaxSeats(ctx context.Context, request events.APIGatewayProxyReque
 		Body:            string(body),
 		IsBase64Encoded: false,
 	}, nil
+}
+
+// syncDesiredSeats は希望席数を config/constants に反映し、書き込んだかどうかを返す。
+//
+// YouTubeモニターは希望値と現在値が異なる間、座席の変化のたびに呼び出すため、同じ値の書き込みを繰り返さない。
+// 比較には呼び出しごとに読み直した最新の値を使う。NewWorkspaceApp が読んだ設定は初期化処理（外部サービスの接続など）の
+// 前の値であり、他のLambdaやAdjustMaxSeatsによる更新を取りこぼし得るため使わない。
+// 一般席・メンバー席の両方が一致するときだけ書き込みを省き、どちらかが異なるときは2項目を1回の更新で書く。
+func syncDesiredSeats(ctx context.Context, repo repository.Repository, params SetMaxSeatsParams) (bool, error) {
+	current, err := repo.ReadSystemConstantsConfig(ctx, nil)
+	if err != nil {
+		return false, fmt.Errorf("read system constants config: %w", err)
+	}
+	if current.DesiredMaxSeats == params.DesiredMaxSeats && current.DesiredMemberMaxSeats == params.DesiredMemberMaxSeats {
+		return false, nil
+	}
+	if err := repo.UpdateDesiredSeats(ctx, nil, params.DesiredMaxSeats, params.DesiredMemberMaxSeats); err != nil {
+		return false, fmt.Errorf("update desired seats: %w", err)
+	}
+	return true, nil
 }
 
 func errorResponse(statusCode int, message string) events.APIGatewayProxyResponse {

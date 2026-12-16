@@ -693,6 +693,20 @@ func (mr *MockRepositoryMockRecorder) UpdateDesiredMemberMaxSeats(ctx, tx, desir
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "UpdateDesiredMemberMaxSeats", reflect.TypeOf((*MockRepository)(nil).UpdateDesiredMemberMaxSeats), ctx, tx, desiredMemberMaxSeats)
 }
 
+// UpdateDesiredSeats mocks base method.
+func (m *MockRepository) UpdateDesiredSeats(ctx context.Context, tx *firestore.Transaction, desiredMaxSeats, desiredMemberMaxSeats int) error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "UpdateDesiredSeats", ctx, tx, desiredMaxSeats, desiredMemberMaxSeats)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// UpdateDesiredSeats indicates an expected call of UpdateDesiredSeats.
+func (mr *MockRepositoryMockRecorder) UpdateDesiredSeats(ctx, tx, desiredMaxSeats, desiredMemberMaxSeats any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "UpdateDesiredSeats", reflect.TypeOf((*MockRepository)(nil).UpdateDesiredSeats), ctx, tx, desiredMaxSeats, desiredMemberMaxSeats)
+}
+
 // UpdateLastResetDailyTotalStudyTime mocks base method.
 func (m *MockRepository) UpdateLastResetDailyTotalStudyTime(ctx context.Context, timestamp time.Time) error {
 	m.ctrl.T.Helper()

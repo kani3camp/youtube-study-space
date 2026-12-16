@@ -95,6 +95,7 @@ type Repository interface {
 	UpdateLastTransferCollectionHistoryBigquery(ctx context.Context, timestamp time.Time) error
 	UpdateDesiredMaxSeats(ctx context.Context, tx *firestore.Transaction, desiredMaxSeats int) error
 	UpdateDesiredMemberMaxSeats(ctx context.Context, tx *firestore.Transaction, desiredMemberMaxSeats int) error
+	UpdateDesiredSeats(ctx context.Context, tx *firestore.Transaction, desiredMaxSeats, desiredMemberMaxSeats int) error
 	UpdateMaxSeats(ctx context.Context, tx *firestore.Transaction, maxSeats int) error
 	UpdateMemberMaxSeats(ctx context.Context, tx *firestore.Transaction, memberMaxSeats int) error
 }
