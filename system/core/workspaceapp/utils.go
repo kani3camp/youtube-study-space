@@ -22,9 +22,10 @@ import (
 	"app.modules/internal/logging"
 )
 
-// IsSeatExist 席番号1～max-seatsの席かどうかを判定。tx が nil でなければトランザクション内で設定を読む。
-func (app *WorkspaceApp) IsSeatExist(ctx context.Context, tx *firestore.Transaction, seatID int, isMemberSeat bool) (bool, error) {
-	realtimeConstants, err := app.Repository.ReadSystemConstantsConfig(ctx, tx)
+// IsSeatExist 席番号1～max-seatsの席かどうかを判定する。
+// 座席の占有は座席ドキュメント側のトランザクションで保護するため、上限設定の読み取りはトランザクションに含めない。
+func (app *WorkspaceApp) IsSeatExist(ctx context.Context, _ *firestore.Transaction, seatID int, isMemberSeat bool) (bool, error) {
+	realtimeConstants, err := app.Repository.ReadSystemConstantsConfig(ctx, nil)
 	if err != nil {
 		return false, fmt.Errorf("in ReadSystemConstantsConfig: %w", err)
 	}
@@ -354,7 +355,7 @@ func (app *WorkspaceApp) GetUserIDsToProcessRP(ctx context.Context) ([]string, e
 }
 
 // MinAvailableSeatIDForUser 空いている最小の席番号を求める。該当ユーザーの入室上限にかからない範囲に限定する。
-func (app *WorkspaceApp) MinAvailableSeatIDForUser(ctx context.Context, tx *firestore.Transaction, userID string, isMemberSeat bool) (int, error) {
+func (app *WorkspaceApp) MinAvailableSeatIDForUser(ctx context.Context, _ *firestore.Transaction, userID string, isMemberSeat bool) (int, error) {
 	var seats []repository.SeatDoc
 	var err error
 	if isMemberSeat {
@@ -369,7 +370,7 @@ func (app *WorkspaceApp) MinAvailableSeatIDForUser(ctx context.Context, tx *fire
 		}
 	}
 
-	constants, err := app.Repository.ReadSystemConstantsConfig(ctx, tx)
+	constants, err := app.Repository.ReadSystemConstantsConfig(ctx, nil)
 	if err != nil {
 		return -1, fmt.Errorf("in ReadSystemConstantsConfig(): %w", err)
 	}
@@ -654,7 +655,7 @@ func (app *WorkspaceApp) GetUserRealtimeSeatAppearance(ctx context.Context, tx *
 // RandomAvailableSeatIDForUser
 // ルームの席が空いているならその中からランダムな席番号（該当ユーザーの入室上限にかからない範囲に限定）を、
 // 空いていないならmax-seatsを増やし、最小の空席番号を返す。
-func (app *WorkspaceApp) RandomAvailableSeatIDForUser(ctx context.Context, tx *firestore.Transaction, userID string, isMemberSeat bool) (int,
+func (app *WorkspaceApp) RandomAvailableSeatIDForUser(ctx context.Context, _ *firestore.Transaction, userID string, isMemberSeat bool) (int,
 	error,
 ) {
 	var seats []repository.SeatDoc
@@ -671,7 +672,7 @@ func (app *WorkspaceApp) RandomAvailableSeatIDForUser(ctx context.Context, tx *f
 		}
 	}
 
-	constants, err := app.Repository.ReadSystemConstantsConfig(ctx, tx)
+	constants, err := app.Repository.ReadSystemConstantsConfig(ctx, nil)
 	if err != nil {
 		return 0, fmt.Errorf("in ReadSystemConstantsConfig: %w", err)
 	}

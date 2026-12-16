@@ -61,7 +61,7 @@ func TestMinAvailableSeatIDForUser_UsesRoomSpecificMaxSeats(t *testing.T) {
 			} else {
 				mockDB.EXPECT().ReadGeneralSeats(gomock.Any()).Return(seats, nil)
 			}
-			mockDB.EXPECT().ReadSystemConstantsConfig(gomock.Any(), gomock.Any()).Return(constants, nil)
+			mockDB.EXPECT().ReadSystemConstantsConfig(gomock.Any(), gomock.Nil()).Return(constants, nil)
 			mockDB.EXPECT().ReadSeatLimitsWHITEListWithSeatIDAndUserID(gomock.Any(), gomock.Any(), userID, tt.isMemberSeat).Return(nil, nil).AnyTimes()
 			mockDB.EXPECT().ReadSeatLimitsBLACKListWithSeatIDAndUserID(gomock.Any(), gomock.Any(), userID, tt.isMemberSeat).Return(nil, nil).AnyTimes()
 			mockDB.EXPECT().GetEnterRoomUserActivityDocIDsAfterDateForUserAndSeat(gomock.Any(), gomock.Any(), userID, gomock.Any(), tt.isMemberSeat).Return(nil, nil).AnyTimes()
@@ -74,7 +74,7 @@ func TestMinAvailableSeatIDForUser_UsesRoomSpecificMaxSeats(t *testing.T) {
 				nowFunc:    func() time.Time { return fixedNow },
 			}
 
-			seatID, err := app.MinAvailableSeatIDForUser(context.Background(), nil, userID, tt.isMemberSeat)
+			seatID, err := app.MinAvailableSeatIDForUser(context.Background(), &firestore.Transaction{}, userID, tt.isMemberSeat)
 			if tt.wantErr != nil {
 				require.ErrorIs(t, err, tt.wantErr)
 				return
@@ -113,7 +113,7 @@ func TestRandomAvailableSeatIDForUser_UsesRoomSpecificMaxSeats(t *testing.T) {
 			} else {
 				mockDB.EXPECT().ReadGeneralSeats(gomock.Any()).Return(seats, nil)
 			}
-			mockDB.EXPECT().ReadSystemConstantsConfig(gomock.Any(), gomock.Any()).Return(constants, nil)
+			mockDB.EXPECT().ReadSystemConstantsConfig(gomock.Any(), gomock.Nil()).Return(constants, nil)
 			mockDB.EXPECT().ReadSeatLimitsWHITEListWithSeatIDAndUserID(gomock.Any(), gomock.Any(), userID, tt.isMemberSeat).Return(nil, nil).AnyTimes()
 			mockDB.EXPECT().ReadSeatLimitsBLACKListWithSeatIDAndUserID(gomock.Any(), gomock.Any(), userID, tt.isMemberSeat).Return(nil, nil).AnyTimes()
 			mockDB.EXPECT().GetEnterRoomUserActivityDocIDsAfterDateForUserAndSeat(gomock.Any(), gomock.Any(), userID, gomock.Any(), tt.isMemberSeat).Return(nil, nil).AnyTimes()
@@ -126,7 +126,7 @@ func TestRandomAvailableSeatIDForUser_UsesRoomSpecificMaxSeats(t *testing.T) {
 				nowFunc:    func() time.Time { return fixedNow },
 			}
 
-			seatID, err := app.RandomAvailableSeatIDForUser(context.Background(), nil, userID, tt.isMemberSeat)
+			seatID, err := app.RandomAvailableSeatIDForUser(context.Background(), &firestore.Transaction{}, userID, tt.isMemberSeat)
 			if tt.wantErr != nil {
 				require.ErrorIs(t, err, tt.wantErr)
 				return
@@ -135,6 +135,22 @@ func TestRandomAvailableSeatIDForUser_UsesRoomSpecificMaxSeats(t *testing.T) {
 			assert.Equal(t, tt.wantSeatID, seatID)
 		})
 	}
+}
+
+// 指定席の確認では座席ドキュメントをトランザクション内で読み、上限設定はトランザクション外で読む。
+func TestIfSeatVacant_ReadsConstantsOutsideTransaction(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	mockDB := mock_repository.NewMockRepository(ctrl)
+	tx := &firestore.Transaction{}
+	constants := repository.ConstantsConfigDoc{MaxSeats: 5}
+	mockDB.EXPECT().ReadSeat(gomock.Any(), tx, 1, false).
+		Return(repository.SeatDoc{}, status.Error(codes.NotFound, "seat not found"))
+	mockDB.EXPECT().ReadSystemConstantsConfig(gomock.Any(), gomock.Nil()).Return(constants, nil)
+	app := WorkspaceApp{Repository: mockDB}
+
+	vacant, err := app.IfSeatVacant(context.Background(), tx, 1, false)
+	require.NoError(t, err)
+	assert.True(t, vacant)
 }
 
 // 座席数固定でメンバー席を減らすとき、消える席のユーザーはメンバーとして退室処理される。
