@@ -51,48 +51,68 @@ func (app *WorkspaceApp) In(ctx context.Context, inOption *utils.InOption) error
 		result = usecase.Result{}
 		option := copyInOption(inOption)
 
-		// 席が指定されているか？
-		if option.IsSeatIDSet {
-			// 0番席だったら最小番号の空席に決定
-			if option.SeatID == 0 {
-				seatID, err := app.MinAvailableSeatIDForUser(ctx, tx, app.ProcessedUserID, isTargetMemberSeat)
+		// 入室しているか？
+		isInMemberRoom, isInGeneralRoom, err := app.IsUserInRoom(ctx, app.ProcessedUserID)
+		if err != nil {
+			return fmt.Errorf("in IsUserInRoom(): %w", err)
+		}
+		isInRoom := isInGeneralRoom || isInMemberRoom
+		var currentSeat repository.SeatDoc
+		if isInRoom { // 現在座っている席を取得
+			currentSeat, err = app.CurrentSeat(ctx, app.ProcessedUserID, isInMemberRoom)
+			if err != nil {
+				return fmt.Errorf("in CurrentSeat(): %w", err)
+			}
+		}
+
+		// 入室中に席番号を指定したか、現在と異なるルーム種別を指定した場合は席移動として扱う
+		shouldMoveSeat := isInRoom && (option.IsSeatIDSet || isInMemberRoom != isTargetMemberSeat)
+
+		// 新規入室または席移動のときだけ移動先の席を決定する
+		if !isInRoom || shouldMoveSeat {
+			// 席が指定されているか？
+			if option.IsSeatIDSet {
+				// 0番席だったら最小番号の空席に決定
+				if option.SeatID == 0 {
+					seatID, err := app.MinAvailableSeatIDForUser(ctx, tx, app.ProcessedUserID, isTargetMemberSeat)
+					if err != nil {
+						return fmt.Errorf("in app.MinAvailableSeatIDForUser(): %w", err)
+					}
+					option.SeatID = seatID
+				} else {
+					// その席が空いているか？
+					{
+						isVacant, err := app.IfSeatVacant(ctx, tx, option.SeatID, isTargetMemberSeat)
+						if err != nil {
+							return fmt.Errorf("in app.IfSeatVacant(): %w", err)
+						}
+						if !isVacant {
+							replyMessage = i18nmsg.CommandInNoSeat(app.ProcessedUserDisplayName, utils.InCommand)
+							return nil
+						}
+					}
+					// ユーザーはその席に対して入室制限を受けてないか？
+					{
+						isTooMuch, err := app.CheckIfUserSittingTooMuchForSeat(ctx, app.ProcessedUserID, option.SeatID, isTargetMemberSeat)
+						if err != nil {
+							return fmt.Errorf("in app.CheckIfUserSittingTooMuchForSeat(): %w", err)
+						}
+						if isTooMuch {
+							replyMessage = i18nmsg.CommandInNoAvailability(app.ProcessedUserDisplayName, utils.InCommand)
+							return nil
+						}
+					}
+				}
+			} else { // 席の指定なし
+				seatID, err := app.RandomAvailableSeatIDForUser(ctx, tx, app.ProcessedUserID, isTargetMemberSeat)
 				if err != nil {
-					return fmt.Errorf("in app.MinAvailableSeatIDForUser(): %w", err)
+					if errors.Is(err, studyspaceerror.ErrNoSeatAvailable) {
+						return fmt.Errorf("席数がmax seatに達していて、ユーザーが入室できない事象が発生: %w", err)
+					}
+					return err
 				}
 				option.SeatID = seatID
-			} else {
-				// その席が空いているか？
-				{
-					isVacant, err := app.IfSeatVacant(ctx, tx, option.SeatID, isTargetMemberSeat)
-					if err != nil {
-						return fmt.Errorf("in app.IfSeatVacant(): %w", err)
-					}
-					if !isVacant {
-						replyMessage = i18nmsg.CommandInNoSeat(app.ProcessedUserDisplayName, utils.InCommand)
-						return nil
-					}
-				}
-				// ユーザーはその席に対して入室制限を受けてないか？
-				{
-					isTooMuch, err := app.CheckIfUserSittingTooMuchForSeat(ctx, app.ProcessedUserID, option.SeatID, isTargetMemberSeat)
-					if err != nil {
-						return fmt.Errorf("in app.CheckIfUserSittingTooMuchForSeat(): %w", err)
-					}
-					if isTooMuch {
-						replyMessage = i18nmsg.CommandInNoAvailability(app.ProcessedUserDisplayName, utils.InCommand)
-						return nil
-					}
-				}
 			}
-		} else { // 席の指定なし
-			seatID, err := app.RandomAvailableSeatIDForUser(ctx, tx, app.ProcessedUserID, isTargetMemberSeat)
-			if err != nil {
-				if errors.Is(err, studyspaceerror.ErrNoSeatAvailable) {
-					return fmt.Errorf("席数がmax seatに達していて、ユーザーが入室できない事象が発生: %w", err)
-				}
-				return err
-			}
-			option.SeatID = seatID
 		}
 
 		userDoc, err := app.Repository.ReadUser(ctx, tx, app.ProcessedUserID)
@@ -115,21 +135,6 @@ func (app *WorkspaceApp) In(ctx context.Context, inOption *utils.InOption) error
 			return fmt.Errorf("in GetUserRealtimeSeatAppearance(): %w", err)
 		}
 
-		// 入室しているか？
-		isInMemberRoom, isInGeneralRoom, err := app.IsUserInRoom(ctx, app.ProcessedUserID)
-		if err != nil {
-			return fmt.Errorf("in IsUserInRoom(): %w", err)
-		}
-		isInRoom := isInGeneralRoom || isInMemberRoom
-		var currentSeat repository.SeatDoc
-		if isInRoom { // 現在座っている席を取得
-			var err error
-			currentSeat, err = app.CurrentSeat(ctx, app.ProcessedUserID, isInMemberRoom)
-			if err != nil {
-				return fmt.Errorf("in CurrentSeat(): %w", err)
-			}
-		}
-
 		var totalOrderCount int64
 		var targetMenuItem repository.MenuDoc
 		var orderLimitExceeded bool
@@ -146,14 +151,11 @@ func (app *WorkspaceApp) In(ctx context.Context, inOption *utils.InOption) error
 				if err != nil {
 					return fmt.Errorf("in GetMenuItemByNumber(): %w", err)
 				}
-				if isInRoom {
-					currentSeat.SetMenuCode(targetMenuItem.Code)
-				}
 			}
 		}
 
 		var workSegments []repository.WorkSegmentDoc
-		if isInRoom && option.IsSeatIDSet {
+		if shouldMoveSeat {
 			workSegments, err = app.Repository.ReadWorkStateSegmentsBySessionID(ctx, currentSeat.SessionID)
 			if err != nil {
 				return fmt.Errorf("in ReadWorkStateSegmentsBySessionID(): %w", err)
@@ -171,12 +173,19 @@ func (app *WorkspaceApp) In(ctx context.Context, inOption *utils.InOption) error
 					currentSeat.SetMenuCode(targetMenuItem.Code)
 				}
 
+				orderSeatID := option.SeatID
+				orderIsMemberSeat := isTargetMemberSeat
+				if isInRoom && !shouldMoveSeat {
+					orderSeatID = currentSeat.SeatID
+					orderIsMemberSeat = isInMemberRoom
+				}
+
 				// 注文履歴を作成
 				orderHistoryDoc := repository.OrderHistoryDoc{
 					UserID:       app.ProcessedUserID,
 					MenuCode:     targetMenuItem.Code,
-					SeatID:       option.SeatID,
-					IsMemberSeat: isTargetMemberSeat,
+					SeatID:       orderSeatID,
+					IsMemberSeat: orderIsMemberSeat,
 					OrderedAt:    jstNow,
 				}
 				if err := app.Repository.CreateOrderHistoryDoc(ctx, tx, orderHistoryDoc); err != nil {
@@ -187,7 +196,7 @@ func (app *WorkspaceApp) In(ctx context.Context, inOption *utils.InOption) error
 			}
 		}
 
-		if isInRoom && option.IsSeatIDSet { // 入室中で、席指定があれば、席移動処理
+		if shouldMoveSeat { // 入室中で、席指定またはルーム種別の切り替えがあれば、席移動処理
 			workedTimeSec, addedRP, untilExitMin, err := app.moveSeat(
 				ctx,
 				tx,
@@ -220,7 +229,7 @@ func (app *WorkspaceApp) In(ctx context.Context, inOption *utils.InOption) error
 				RankVisible:      userDoc.RankVisible,
 				UntilExitMin:     untilExitMin,
 			})
-		} else if isInRoom && !option.IsSeatIDSet { // 入室中で、席指定がない場合は、指定があったオプションのみ更新処理（席移動なし）
+		} else if isInRoom { // 入室中で、同一ルーム種別かつ席指定がない場合は、指定があったオプションのみ更新処理（席移動なし）
 			seatIDStr := presenter.SeatIDStr(currentSeat.SeatID, isInMemberRoom)
 			replyMessage += i18nmsg.CommandInAlreadySeat(app.ProcessedUserDisplayName, seatIDStr)
 
