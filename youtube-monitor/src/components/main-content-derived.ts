@@ -132,15 +132,15 @@ export function buildLayoutPageProps({
 }
 
 /**
- * ページの表示時間。着席者が0人のメンバー部屋だけ短くし、一般の部屋と
- * 1人以上いるメンバー部屋は通常の時間にする。
+ * ページの表示時間。一般・メンバー限定のどちらでも、着席者が0人の部屋は短くし、
+ * 1人以上いる部屋は通常の時間にする。
  */
 export const pageDisplayMilliseconds = (
-	page: Pick<LayoutPageProps, 'memberOnly' | 'usedSeats'> | undefined,
+	page: Pick<LayoutPageProps, 'usedSeats'> | undefined,
 ): number => {
 	const seconds =
-		page?.memberOnly && page.usedSeats.length === 0
-			? Constants.emptyMemberRoomPagingIntervalSeconds
+		page?.usedSeats.length === 0
+			? Constants.emptyRoomPagingIntervalSeconds
 			: Constants.pagingIntervalSeconds
 	return seconds * 1000
 }
