@@ -25,7 +25,7 @@
 	"part_type.early_morning": "清晨",
 	"message.room": "房間{{index}}",
 	"member": "會員限定",
-	"message.num_studying_people": "{{value}}人就座中",
+	"message.num_studying_people": "{{value}}人已入座",
 	"work_name_trend.title": "工作趨勢",
 	"work_name_trend.updating": "統計中",
 	"work_name_trend.count": "{{value}}人"
