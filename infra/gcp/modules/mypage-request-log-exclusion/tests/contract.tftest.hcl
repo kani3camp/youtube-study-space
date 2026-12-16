@@ -12,7 +12,7 @@ run "default_is_inert" {
   }
 }
 
-run "development_declares_the_live_filter" {
+run "development_declares_the_recorded_filter" {
   command = plan
   variables {
     enabled = true
@@ -24,11 +24,11 @@ run "development_declares_the_live_filter" {
       google_logging_project_exclusion.sensitive_request_url[0].disabled == false &&
       google_logging_project_exclusion.sensitive_request_url[0].filter == "resource.type=\"cloud_run_revision\"\nresource.labels.project_id=\"test-youtube-study-space\"\nresource.labels.service_name=\"mypage-api\"\nlogName=\"projects/test-youtube-study-space/logs/run.googleapis.com%2Frequests\"\n(httpRequest.requestUrl =~ \"/api/auth/youtube/callback([?]|$)\" OR httpRequest.requestUrl =~ \"/api/[^?]*[?]\")"
     )
-    error_message = "The declaration must match the live DEV exclusion exactly."
+    error_message = "The declaration must match the recorded DEV filter exactly."
   }
 }
 
-run "production_declares_the_live_filter" {
+run "production_replaces_only_the_project" {
   command = plan
   variables {
     project_id = "youtube-study-space"

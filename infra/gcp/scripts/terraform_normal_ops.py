@@ -361,7 +361,7 @@ def validate(plan, approved, *, post=False, project=PROJECT, project_number=None
         import mypage_request_log_exclusion
         import primary_email_adoption
         if (primary_email_adoption.allows(item, project, primary_email_channel)
-                or mypage_request_log_exclusion.allows(item, project)):
+                or mypage_request_log_exclusion.adopts(item, project)):
             need(not adopted)
             adopted = True
         else:
@@ -423,8 +423,10 @@ def summarize_changes(plan, provider_schema):
             for (kind, actions), count in sorted(grouped.items())]
 
 
-def publish_plan_summary(env, changes):
+def publish_plan_summary(env, changes, imports=0):
     print('GCP_NORMAL_PLAN: ' + json.dumps({'changes': changes}, sort_keys=True))
+    if imports:
+        print(f'GCP_NORMAL_IMPORTS: {imports}')
     if env.get('GITHUB_STEP_SUMMARY'):
         lines = ['### Terraform resource changes', '']
         if changes:
@@ -433,6 +435,8 @@ def publish_plan_summary(env, changes):
                       for row in changes]
         else:
             lines += ['No resource changes.']
+        if imports:
+            lines += ['', f'Imports: {imports}']
         with open(env['GITHUB_STEP_SUMMARY'], 'a', encoding='utf-8') as summary:
             summary.write('\n'.join(lines) + '\n')
 
@@ -440,7 +444,9 @@ def publish_plan_summary(env, changes):
 def report_plan(env, root, tfroot, value):
     schema = common.decode(common.terraform(env, root, tfroot, 'summary-schema',
         ['providers', 'schema', '-json']).stdout)
-    publish_plan_summary(env, summarize_changes(value, schema))
+    # A value-preserving import is a no-op, so it never appears among the changes.
+    imports = sum(bool(item['change'].get('importing')) for item in value.get('resource_changes', []))
+    publish_plan_summary(env, summarize_changes(value, schema), imports)
 
 
 def replan_projection(plan):

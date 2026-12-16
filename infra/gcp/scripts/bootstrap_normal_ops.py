@@ -24,10 +24,13 @@ ROOTS = {
     'bigquery.routines', 'monitoring.alertPolicies', 'monitoring.notificationChannels',
     'monitoring.dashboards', 'monitoring.uptimeCheckConfigs', 'monitoring.services',
     'monitoring.slos', 'serviceusage.services', 'serviceusage.operations', 'logging.sinks',
-    'logging.logMetrics', 'logging.buckets', 'logging.views', 'logging.settings', 'logging.exclusions',
+    'logging.logMetrics', 'logging.buckets', 'logging.views', 'logging.settings',
     'secretmanager.secrets', 'secretmanager.locations', 'secretmanager.versions',
     'iam.serviceAccounts', 'iam.workloadIdentityPools', 'iam.workloadIdentityPoolProviders',
 }
+# Refresh and value-preserving import of the MyPage S04 log exclusion. Listing the
+# family in ROOTS would also grant its writes, which no normal Plan may perform.
+READ_ONLY = {'logging.exclusions.get'}
 READ = {'get', 'list', 'getIamPolicy', 'getAttestationRules'}
 WRITE = {'create', 'update', 'delete', 'setIamPolicy', 'enable', 'disable', 'use'}
 MAPPING = {
@@ -86,6 +89,10 @@ def selected_permissions(catalog, baseline):
     read, write = set(baseline), set(baseline)
     for permission in catalog:
         root, verb = permission.rsplit('.', 1)
+        if permission in READ_ONLY:
+            read.add(permission)
+            write.add(permission)
+            continue
         if root not in ROOTS:
             continue
         if verb in READ:

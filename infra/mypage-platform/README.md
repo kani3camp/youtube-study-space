@@ -151,7 +151,7 @@ Terraform のリソーススキーマ・computed 属性・`etag`・空 map/list 
 
 OAuth コールバックの `code` / `state` や、API のクエリに含まれる値は、Cloud Run のリクエストログにそのまま残ります。これを防ぐため、`_Default` sink に `mypage-api` のコールバック URL とクエリ付き API URL だけを除く除外 `mypage-sensitive-request-url` を置いています。オーナーが DEV は 2026-10-21、本番は 2026-11-22 に、project だけを変えた同じ filter で作成し、合成リクエストで効果を確認しました（本番の記録は [Issue #1133](https://github.com/kani3camp/youtube-study-space/issues/1133#issuecomment-7071763563)）。
 
-この除外は本ルートではなく [`infra/gcp`](../gcp/README.md#mypage-リクエスト-url-のログ除外s04) で定義します。Logging の構成を扱う権限は `infra/gcp` の Plan / Apply 用 SA にあり、本ルートの Apply 用 SA は持たないためです。filter の正本は [共有モジュール](../gcp/modules/mypage-request-log-exclusion/main.tf) です。
+この除外は本ルートではなく [`infra/gcp`](../gcp/README.md#mypage-リクエスト-url-のログ除外s04) で定義します。Logging の構成を扱う権限は `infra/gcp` の Plan / Apply 用 SA にあり、本ルートの Apply 用 SA は持たないためです。宣言する filter の正本は [共有モジュール](../gcp/modules/mypage-request-log-exclusion/main.tf) です。
 
 Terraform の State への取り込みは、環境ごとに権限を反映してから `mypage_request_log_exclusion_enabled` を有効にして行います（既定は無効）。[取り込みの手順](../gcp/README.md#mypage-リクエスト-url-のログ除外s04) の Apply と事後 no-op が終わるまで、その環境の除外は手動管理のままです。取り込みの状況は [Issue #1645](https://github.com/kani3camp/youtube-study-space/issues/1645) で管理します。
 

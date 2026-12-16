@@ -21,10 +21,11 @@ variable "enabled" {
 }
 
 locals {
-  # Byte-for-byte the live filter of both environments, which differ only in the
-  # project. Narrowing it would let OAuth code/state or support queries back
-  # into the logs. Queryless API request logs and application, security, audit
-  # and system logs stay included.
+  # DEV matches the recorded filter of the operator-created exclusion. Production
+  # is derived from its recorded condition (the DEV filter with only the project
+  # replaced) and is compared with the live one at import. Narrowing it would let
+  # OAuth code/state or support queries back into the logs. Queryless API request
+  # logs and application, security, audit and system logs stay included.
   request_url_filter = join("\n", [
     "resource.type=\"cloud_run_revision\"",
     "resource.labels.project_id=\"${var.project_id}\"",
