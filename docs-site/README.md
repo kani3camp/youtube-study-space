@@ -31,14 +31,18 @@ Inspect [`package.json`](./package.json) before assuming whether a command modif
 
 配信画面のデザインや本文の説明が変わったときは、次の手順で撮り直します。
 
-1. `youtube-monitor/` で `pnpm storybook` を起動します（部屋と背景の画像は `public/images/` に置きます。Git 管理外です）。
-2. 起動した Storybook の URL を指定して、撮影スクリプトを実行します。Chrome が必要で、`CHROME_BIN` で場所を指定できます。
+1. 背景と部屋の画像を、`youtube-monitor/public/images/` に置きます（Git管理外です）。撮影に必要なのは次の3つです。ひとつでも読み込めないと、撮影スクリプトはエラーで終わり、写真を書き出しません。
+   - `background/4167307_214.jpg`
+   - `rooms/cafe-rainy-room.png`
+   - `rooms/book-office-room.png`
+2. `youtube-monitor/` で `pnpm storybook` を起動します（既定のポートは 6006 です）。
+3. **リポジトリのルート**で、起動した Storybook の URL を指定して撮影スクリプトを実行します。Chrome が必要で、場所は `CHROME_BIN` で指定できます。すべて撮れたときだけ、`docs-site/static/img/` に書き出します。
 
    ```sh
    node docs-site/scripts/capture-screen-guide.mjs --storybook http://127.0.0.1:6006
    ```
 
-3. `static/img/` に書き出された画像を、1 枚ずつ開いて確かめます。目印の番号が本文の番号と合っていること、文字が読めること、実在の利用者や内部情報が写っていないことを見ます。
+4. 書き出された画像を、1 枚ずつ開いて確かめます。目印の番号が本文の番号と合っていること、文字が読めること、実在の利用者や内部情報が写っていないことを見ます。
 
 撮る範囲と倍率はスクリプトの `SHOTS`、目印の位置は `youtube-monitor/src/stories/ScreenGuide.stories.tsx` にあります。席や部屋の位置が変わったら、あわせて直してください。
 

@@ -16,7 +16,7 @@
 		"description": "The label of footer link with label=コマンド一覧 linking to /docs/essential"
 	},
 	"link.item.label.画面の見方": {
-		"message": "畫面的看法",
+		"message": "畫面說明",
 		"description": "The label of footer link with label=画面の見方 linking to /docs/screen-guide"
 	},
 	"link.item.label.公開資料": {

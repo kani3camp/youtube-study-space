@@ -11,7 +11,6 @@ const { values } = parseArgs({
 		storybook: { type: 'string', default: 'http://127.0.0.1:6006' },
 		out: { type: 'string', default: path.join(import.meta.dirname, '../static/img') },
 		format: { type: 'string', default: 'webp' },
-		only: { type: 'string' },
 	},
 });
 
@@ -39,14 +38,28 @@ const SHOTS = [
 		clip: [40, 285, 640, 250],
 		scale: 1.5,
 	},
-	{ name: 'screen-guide-sidebar', story: 'sidebar', clip: [1490, 0, 430, 1080], scale: 1.5 },
+	{ name: 'screen-guide-sidebar-top', story: 'sidebar', clip: [1490, 0, 430, 575], scale: 1.5 },
+	{
+		name: 'screen-guide-sidebar-bottom',
+		story: 'sidebar',
+		clip: [1490, 575, 430, 505],
+		scale: 1.5,
+	},
 	{ name: 'screen-guide-bottom-people', story: 'bottom-bar', clip: [0, 965, 720, 115], scale: 2 },
-	{ name: 'screen-guide-bottom-trend', story: 'bottom-bar', clip: [760, 965, 580, 115], scale: 2 },
+	{ name: 'screen-guide-bottom-trend', story: 'plain', clip: [760, 965, 580, 115], scale: 2 },
 	{ name: 'readme-hero', story: 'plain', clip: [0, 0, 1920, 1080], scale: 0.625 },
 ];
 
+/** 画面に必ず写る画像。ひとつでも読み込めなければ、欠けた写真を書き出さずに終わる。 */
+const REQUIRED_IMAGE_ALTS = ['room image', 'background image'];
+
 const STORY_PREFIX = encodeURIComponent('ドキュメント用の画面写真');
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+const storybookUrl = new URL(values.storybook);
+if (!['http:', 'https:'].includes(storybookUrl.protocol)) {
+	throw new Error('--storybook には http(s) の URL を指定してください。');
+}
 
 const profileDir = fs.mkdtempSync(path.join(os.tmpdir(), 'screen-guide-'));
 const chrome = spawn(
@@ -63,15 +76,25 @@ const chrome = spawn(
 	{ stdio: 'ignore' }
 );
 
-const readDebuggerUrl = async () => {
+/** 自分が起動した Chrome の、ローカルのデバッグ用 WebSocket にだけ接続する。 */
+const connectToChrome = async () => {
 	for (let attempt = 0; attempt < 100; attempt++) {
 		try {
-			const [port] = fs
-				.readFileSync(path.join(profileDir, 'DevToolsActivePort'), 'utf8')
-				.split('\n');
-			const targets = await (await fetch(`http://127.0.0.1:${port}/json`)).json();
-			const page = targets.find((target) => target.type === 'page');
-			if (page) return page.webSocketDebuggerUrl;
+			const port = Number(
+				fs.readFileSync(path.join(profileDir, 'DevToolsActivePort'), 'utf8').split('\n')[0]
+			);
+			if (Number.isInteger(port) && port > 0 && port < 65536) {
+				const targets = await (await fetch(`http://127.0.0.1:${port}/json`)).json();
+				const page = targets.find((target) => target.type === 'page');
+				const debuggerUrl = page && new URL(page.webSocketDebuggerUrl);
+				if (
+					debuggerUrl?.protocol === 'ws:' &&
+					debuggerUrl.hostname === '127.0.0.1' &&
+					Number(debuggerUrl.port) === port
+				) {
+					return new WebSocket(debuggerUrl);
+				}
+			}
 		} catch {
 			// Chrome の起動を待つ。
 		}
@@ -80,24 +103,69 @@ const readDebuggerUrl = async () => {
 	throw new Error('Chrome に接続できませんでした。');
 };
 
-const socket = new WebSocket(await readDebuggerUrl());
+const socket = await connectToChrome();
 await new Promise((resolve) => {
 	socket.onopen = resolve;
 });
 let lastId = 0;
+/** 応答を待っているリクエスト。キーは自分が振った整数の ID。 */
 const waiting = new Map();
 socket.onmessage = ({ data }) => {
 	const message = JSON.parse(data);
-	waiting.get(message.id)?.(message);
+	if (!Number.isInteger(message.id)) return;
+	const request = waiting.get(message.id);
+	if (request === undefined) return;
+	waiting.delete(message.id);
+	if (message.error) {
+		request.reject(new Error(message.error.message));
+	} else {
+		request.resolve(message.result);
+	}
 };
 const send = (method, params = {}) =>
 	new Promise((resolve, reject) => {
 		const id = ++lastId;
-		waiting.set(id, (message) =>
-			message.error ? reject(new Error(message.error.message)) : resolve(message.result)
-		);
+		waiting.set(id, { resolve, reject });
 		socket.send(JSON.stringify({ id, method, params }));
 	});
+
+const evaluate = async (expression) => {
+	const { result, exceptionDetails } = await send('Runtime.evaluate', {
+		expression,
+		returnByValue: true,
+	});
+	if (exceptionDetails) throw new Error(`ページ内の確認に失敗しました: ${exceptionDetails.text}`);
+	return result.value;
+};
+
+/** ストーリーが描画され、必要な画像がすべて読み込まれるまで待つ。 */
+const waitUntilReady = async (story) => {
+	const check = `(() => {
+		if (document.body.classList.contains('sb-show-errordisplay')) return 'ストーリーの描画でエラーが出ています。'
+		// 表示していない部屋の画像は写らないので、見えている画像だけを確かめる。
+		const images = [...document.images].filter((image) => image.getClientRects().length > 0)
+		for (const alt of ${JSON.stringify(REQUIRED_IMAGE_ALTS)}) {
+			const image = images.find((candidate) => candidate.alt === alt)
+			if (!image) return '「' + alt + '」の画像が見つかりません。'
+			if (!image.complete) return '「' + alt + '」の画像を読み込み中です。'
+			if (image.naturalWidth === 0) return '「' + alt + '」の画像を読み込めませんでした（' + image.currentSrc + '）。'
+		}
+		const broken = images.find((image) => image.complete && image.naturalWidth === 0)
+		if (broken) return '読み込めない画像があります（' + broken.currentSrc + '）。'
+		if (document.fonts.status !== 'loaded') return 'フォントを読み込み中です。'
+		return ''
+	})()`;
+	let problem = '';
+	for (let attempt = 0; attempt < 60; attempt++) {
+		problem = await evaluate(check);
+		if (problem === '') return;
+		if (problem.startsWith('ストーリーの描画で')) break;
+		await sleep(500);
+	}
+	throw new Error(
+		`ストーリー「${story}」を撮影できません。${problem}\n部屋と背景の画像を youtube-monitor/public/images/ に置いたか確かめてください（docs-site/README.md を参照）。`
+	);
+};
 
 try {
 	await send('Emulation.setDeviceMetricsOverride', {
@@ -106,25 +174,30 @@ try {
 		deviceScaleFactor: 1,
 		mobile: false,
 	});
-	fs.mkdirSync(values.out, { recursive: true });
-	const stories = [...new Set(SHOTS.map(({ story }) => story))];
-	for (const story of stories) {
-		const url = `${values.storybook}/iframe.html?id=${STORY_PREFIX}--${story}&viewMode=story`;
-		await send('Page.navigate', { url });
-		// 画像・フォントの読み込みと、30秒かけて変わる色の切り替えが終わるのを待つ。
-		await sleep(8000);
+	// すべて撮れてから書き出す。途中で失敗したときに、古い写真と新しい写真が混ざらないようにする。
+	const captured = [];
+	for (const story of new Set(SHOTS.map((shot) => shot.story))) {
+		await send('Page.navigate', {
+			url: new URL(`/iframe.html?id=${STORY_PREFIX}--${story}&viewMode=story`, storybookUrl).href,
+		});
+		await sleep(1000);
+		await waitUntilReady(story);
+		// 席や時計の色が変わり終えるのを待つ。
+		await sleep(7000);
 		for (const shot of SHOTS.filter((candidate) => candidate.story === story)) {
-			if (values.only && values.only !== shot.name) continue;
 			const [x, y, width, height] = shot.clip;
 			const { data } = await send('Page.captureScreenshot', {
 				format: values.format,
 				quality: 82,
 				clip: { x, y, width, height, scale: shot.scale },
 			});
-			const file = path.join(values.out, `${shot.name}.${values.format}`);
-			fs.writeFileSync(file, Buffer.from(data, 'base64'));
-			console.log(file);
+			captured.push({ file: path.join(values.out, `${shot.name}.${values.format}`), data });
 		}
+	}
+	fs.mkdirSync(values.out, { recursive: true });
+	for (const { file, data } of captured) {
+		fs.writeFileSync(file, Buffer.from(data, 'base64'));
+		console.log(file);
 	}
 } finally {
 	socket.close();

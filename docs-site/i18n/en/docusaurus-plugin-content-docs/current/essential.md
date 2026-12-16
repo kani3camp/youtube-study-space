@@ -9,7 +9,7 @@ sidebar_position: 1
 Commands start with `!`.
 
 :::tip
-To find out what `!54`, `★×20`, or "5h 56m left" on the stream screen mean, see [Reading the Screen](./screen-guide.md).
+To find out what `!54`, `★×20`, or "5h 56m left" (あと5h 56m) on the stream screen mean, see [Reading the Screen](./screen-guide.md).
 :::
 
 Command names are case-insensitive (`!in` and `!IN` are the same). Write option names such as `work` and `min` in lowercase.

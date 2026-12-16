@@ -97,6 +97,11 @@ type FixtureRoom = {
 	 */
 	productionSeatNumbers?: boolean
 	seats: SeatFixture[]
+	/**
+	 * 表示しない別の部屋にも座っている人を置く。画面の人数を、全部屋の合計にするため。
+	 * productionSeatNumbers と同じく、id はその部屋の何番目の席か（1始まり）。
+	 */
+	otherRooms?: { pageIndex: number; seats: SeatFixture[] }[]
 }
 
 const productionRooms = resolveRoomConfig(roomConfigs.PROD)
@@ -248,6 +253,23 @@ export const fixtureRooms = {
 	guideGeneral: {
 		pageIndex: 2,
 		productionSeatNumbers: true,
+		otherRooms: [
+			{
+				pageIndex: 0,
+				seats: [
+					{ id: 3, color: '#FFD4CC', name: 'Sample N', work: '数学' },
+					{ id: 8, color: '#FFFB7F', name: 'Sample P', work: '英語の宿題' },
+					{ id: 12, color: '#80D0FF', name: 'Sample Q', work: '資格試験' },
+				],
+			},
+			{
+				pageIndex: 7,
+				seats: [
+					{ id: 2, color: '#C880FF', name: 'Sample R', work: '統計検定' },
+					{ id: 5, color: '#9DFF7F', name: 'Sample S', work: '読書' },
+				],
+			},
+		],
 		seats: [
 			{
 				id: 1,
@@ -393,13 +415,33 @@ export const createRoomPages = (roomName: FixtureRoomName): FixturePages => {
 	const seats = seatFixtures.map((seat) =>
 		createSeatFixture({ ...seat, id: firstSeatId + seat.id - 1 }),
 	)
+	// 表示しない部屋の番号は、表示する部屋と重ならない位置へずらす。
+	const hiddenOffset = 1000
+	const otherSeats = new Map<number, Seat[]>(
+		(room.otherRooms ?? []).map(({ pageIndex: otherIndex, seats: others }) => [
+			otherIndex,
+			others.map((seat) =>
+				createSeatFixture({
+					...seat,
+					id: allPages[otherIndex].firstSeatId + hiddenOffset + seat.id - 1,
+				}),
+			),
+		]),
+	)
 	const pages = allPages.map((page, index) =>
 		index === pageIndex
 			? { ...page, display: true, firstSeatId, usedSeats: seats }
-			: // 表示する部屋の番号を 1 から始めるため、表示しない部屋は番号が重ならない位置へずらす。
-				{ ...page, firstSeatId: page.firstSeatId + 1000 },
+			: {
+					...page,
+					firstSeatId: page.firstSeatId + hiddenOffset,
+					usedSeats: otherSeats.get(index) ?? [],
+				},
 	)
-	return { pages, currentPageIndex: pageIndex, seats }
+	return {
+		pages,
+		currentPageIndex: pageIndex,
+		seats: [...seats, ...[...otherSeats.values()].flat()],
+	}
 }
 
 const crowdedSeatVariants: Omit<SeatFixture, 'id'>[] = [
@@ -535,17 +577,22 @@ export const fixtureTrend: WorkNameTrend = {
 	ranked_at: Timestamp.fromMillis(0),
 }
 
-/** guideGeneral の7人に収まる件数にした、「画面の見方」用の作業トレンド。 */
+/** guideGeneral の、全部屋で座っている12人に収まる件数にした「画面の見方」用の作業トレンド。 */
 export const guideTrend: WorkNameTrend = {
 	ranking: [
 		{
 			rank: 1,
 			genre: '語学',
-			count: 3,
+			count: 4,
 			examples: ['英単語', 'TOEICリスニング', '韓国語'],
 		},
-		{ rank: 2, genre: '資格試験', count: 2, examples: ['簿記2級', '統計検定'] },
-		{ rank: 3, genre: '読書', count: 1, examples: ['読書'] },
+		{
+			rank: 2,
+			genre: '資格試験',
+			count: 3,
+			examples: ['簿記2級', '統計検定'],
+		},
+		{ rank: 3, genre: '読書', count: 2, examples: ['読書'] },
 		{ rank: 4, genre: '論文・レポート', count: 1, examples: ['卒論の執筆'] },
 	],
 	ranked_at: Timestamp.fromMillis(0),
