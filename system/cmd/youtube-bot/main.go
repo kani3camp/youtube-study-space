@@ -106,15 +106,9 @@ func Bot(ctx context.Context, clientOption option.ClientOption) {
 		// max_seatsを変えるか確認
 		if timeutil.JstNow().After(lastCheckedDesiredMaxSeats.Add(time.Duration(checkDesiredMaxSeatsIntervalSec) * time.Second)) {
 			slog.Info("checking desired max seats")
-			constants, err := app.Repository.ReadSystemConstantsConfig(ctx, nil)
-			if err != nil {
-				app.MessageToOwnerWithError(ctx, "app.firestoreController.ReadSystemConstantsConfig(ctx)でエラー", err)
-			} else {
-				if constants.DesiredMaxSeats != constants.MaxSeats || constants.DesiredMemberMaxSeats != constants.MemberMaxSeats {
-					if err := app.AdjustMaxSeats(ctx); err != nil {
-						app.MessageToOwnerWithError(ctx, "failed app.AdjustMaxSeats()", err)
-					}
-				}
+			// 席数の変更がなくても、上限を超えた席が残っていないか確認するため毎回呼び出す
+			if err := app.AdjustMaxSeats(ctx); err != nil {
+				app.MessageToOwnerWithError(ctx, "failed app.AdjustMaxSeats()", err)
 			}
 			lastCheckedDesiredMaxSeats = timeutil.JstNow()
 		}

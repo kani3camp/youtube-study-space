@@ -23,7 +23,8 @@ import (
 )
 
 // IsSeatExist 席番号1～max-seatsの席かどうかを判定する。
-// 座席の占有は座席ドキュメント側のトランザクションで保護するため、上限設定の読み取りはトランザクションに含めない。
+// 設定ドキュメントの更新と競合しないよう、上限はトランザクション外で読む。座席の占有は座席ドキュメント側のトランザクションで保護する。
+// 確認の直後に上限が縮小された場合は上限を超える席を割り当て得るため、AdjustMaxSeats がその席を解消する。
 func (app *WorkspaceApp) IsSeatExist(ctx context.Context, _ *firestore.Transaction, seatID int, isMemberSeat bool) (bool, error) {
 	realtimeConstants, err := app.Repository.ReadSystemConstantsConfig(ctx, nil)
 	if err != nil {

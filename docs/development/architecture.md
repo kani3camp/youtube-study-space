@@ -50,6 +50,12 @@ When fixed mode is disabled, the monitor calculates desired capacity from curren
 
 The backend rejects a shrink that would violate the configured vacancy constraint. When shrinking is valid, users occupying seats above the new limit may be moved before `max_seats` is updated.
 
+### Seats above a confirmed limit
+
+Seat assignment (`!in`, seat moves, long-sitting forced moves) reads the limits **outside** its Firestore transaction so that updates to `config/constants` do not abort it. Occupancy is protected by the seat document itself, but an assignment that overlaps a shrink can still commit to a seat above the new limit.
+
+`WorkspaceApp.AdjustMaxSeats` is what guarantees that nobody stays there. The Bot calls it on every `check-desired-max-seats-interval-sec` tick, even when desired and current limits already match, and it queries for seats above the confirmed limit in both rooms. In variable-seat mode their users are moved to a vacant seat within the limit, or exited if none is available to them; in fixed-seat mode they are exited. Do not gate this call on a desired/current mismatch.
+
 ### Change checklist for monitor layouts
 
 Before treating a layout change as visual-only, answer all of these:

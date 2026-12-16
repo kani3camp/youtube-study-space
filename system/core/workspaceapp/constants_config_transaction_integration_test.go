@@ -4,6 +4,7 @@ package workspaceapp
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"testing"
 	"time"
@@ -16,6 +17,9 @@ import (
 	"app.modules/core/timeutil"
 	"app.modules/internal/integrationtest"
 )
+
+// constantsUpdateTimeout は、座席割り当ての途中で行う設定更新がロック待ちになったと判断するまでの時間。
+const constantsUpdateTimeout = 5 * time.Second
 
 // 空席探索と設定更新が同時に実行されても、設定ドキュメントとの競合で座席作成トランザクションを再試行しない。
 func TestSeatAllocationDoesNotContendWithConstantsUpdate(t *testing.T) {
@@ -73,6 +77,7 @@ func TestSeatAllocationDoesNotContendWithConstantsUpdate(t *testing.T) {
 
 			const userID = "constants-contention-user"
 			attempts := 0
+			var updateErr error
 			err = repo.FirestoreClient().RunTransaction(ctx, func(ctx context.Context, tx *firestore.Transaction) error {
 				attempts++
 				seatID, err := tt.findSeat(ctx, app, tx, userID)
@@ -84,16 +89,17 @@ func TestSeatAllocationDoesNotContendWithConstantsUpdate(t *testing.T) {
 				}
 
 				// 空席探索で設定を読み終わった後、コミット前に必ず同じ設定ドキュメントを更新する。
-				updated := make(chan error, 1)
-				go func(maxSeats int) {
-					updated <- repo.UpdateMaxSeats(context.Background(), nil, maxSeats)
-				}(constants.MaxSeats + attempts)
-				if err := <-updated; err != nil {
-					return fmt.Errorf("update constants during seat transaction: %w", err)
+				// 空席探索が設定ドキュメントのロックを保持していると更新は待たされ続けるため、期限を設けて失敗させる。
+				updateCtx, cancel := context.WithTimeout(context.Background(), constantsUpdateTimeout)
+				defer cancel()
+				if updateErr = repo.UpdateMaxSeats(updateCtx, nil, constants.MaxSeats+attempts); updateErr != nil {
+					// ロック待ちの失敗は Aborted で返ることがある。そのまま返すと再試行されて失敗の判明が遅れるため、別のエラーで打ち切る。
+					return errors.New("constants update failed during seat transaction")
 				}
 
 				return repo.CreateSeat(tx, repository.SeatDoc{SeatID: seatID, UserID: userID}, false)
 			})
+			require.NoError(t, updateErr, "設定を更新できない。空席探索が設定ドキュメントをロックしている可能性がある（期限 %s）", constantsUpdateTimeout)
 			require.NoError(t, err)
 			assert.Equal(t, 1, attempts, "設定更新との競合でトランザクションが再試行された")
 			seat, err := repo.ReadSeat(ctx, nil, 1, false)

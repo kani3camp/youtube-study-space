@@ -2,15 +2,21 @@ package workspaceapp
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strconv"
 
 	"app.modules/core/repository"
+	"app.modules/core/studyspaceerror"
 	"app.modules/core/utils"
 )
 
-// AdjustMaxSeats 一般席とメンバー席の数を調整する
+// AdjustMaxSeats 一般席とメンバー席の数を調整する。
+//
+// NOTE: 座席の割り当ては席数の上限をトランザクション外で読むため、縮小の確定と並行した入室・席移動は、
+// 上限を超える席にコミットされ得る。そのような席を次の定期確認で必ず解消できるよう、
+// 希望の席数と現在の席数が一致しているときも呼び出すこと。
 func (app *WorkspaceApp) AdjustMaxSeats(ctx context.Context) error {
 	slog.Info(utils.NameOf(app.AdjustMaxSeats))
 	// UpdateDesiredMaxSeats()などはLambdaからも並列で実行される可能性があるが、競合が起こってもそこまで深刻な問題にはならないためトランザクションは使用しない。
@@ -19,6 +25,9 @@ func (app *WorkspaceApp) AdjustMaxSeats(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("in ReadSystemConstantsConfig(): %w", err)
 	}
+
+	app.resolveSeatsOverLimit(ctx, constants, false)
+	app.resolveSeatsOverLimit(ctx, constants, true)
 
 	// 一般席の調整
 	if err := app.adjustGeneralSeats(ctx, constants); err != nil {
@@ -31,6 +40,41 @@ func (app *WorkspaceApp) AdjustMaxSeats(ctx context.Context) error {
 	}
 
 	return nil
+}
+
+// resolveSeatsOverLimit は、確定済みの上限を超える席にいるユーザーを上限内の空席へ移動させる。
+// 座席数固定のとき、または移動できる席がないときは退室させる。
+// 1人の処理に失敗しても、ほかのユーザーの処理や席数の調整は続ける。失敗した席は次回の呼び出しで再び対象になる。
+func (app *WorkspaceApp) resolveSeatsOverLimit(ctx context.Context, constants repository.ConstantsConfigDoc, isMemberSeat bool) {
+	// これから席を増やす場合は、増やした後の上限に収まる席を対象にしない。
+	limit := max(constants.MaxSeats, constants.DesiredMaxSeats)
+	if isMemberSeat {
+		limit = max(constants.MemberMaxSeats, constants.DesiredMemberMaxSeats)
+	}
+	seats, err := app.Repository.ReadSeatsAboveSeatID(ctx, limit, isMemberSeat)
+	if err != nil {
+		app.MessageToOwnerWithError(ctx, "failed to read seats over the limit", err)
+		return
+	}
+	for _, seat := range seats {
+		slog.WarnContext(ctx, "seat over the limit found", "seat_id", seat.SeatID, "limit", limit, "is_member_seat", isMemberSeat)
+		app.SetProcessedUser(seat.UserID, seat.UserDisplayName, seat.UserProfileImageURL, false, false, isMemberSeat)
+
+		if !constants.FixedMaxSeatsEnabled {
+			inOption := systemSeatMoveInOption(seat, isMemberSeat, app.currentTime())
+			err := app.In(ctx, &inOption)
+			if err == nil {
+				continue
+			}
+			if !errors.Is(err, studyspaceerror.ErrNoSeatAvailable) {
+				app.MessageToOwnerWithError(ctx, "failed to move user from seat over the limit", err)
+				continue
+			}
+		}
+		if err := app.Out(ctx); err != nil {
+			app.MessageToOwnerWithError(ctx, "failed to exit user from seat over the limit", err)
+		}
+	}
 }
 
 // adjustGeneralSeats 一般席の数を調整する

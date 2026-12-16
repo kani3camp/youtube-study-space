@@ -576,6 +576,21 @@ func (mr *MockRepositoryMockRecorder) ReadSeatWithUserID(ctx, userID, isMemberSe
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ReadSeatWithUserID", reflect.TypeOf((*MockRepository)(nil).ReadSeatWithUserID), ctx, userID, isMemberSeat)
 }
 
+// ReadSeatsAboveSeatID mocks base method.
+func (m *MockRepository) ReadSeatsAboveSeatID(ctx context.Context, seatID int, isMemberSeat bool) ([]repository.SeatDoc, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "ReadSeatsAboveSeatID", ctx, seatID, isMemberSeat)
+	ret0, _ := ret[0].([]repository.SeatDoc)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// ReadSeatsAboveSeatID indicates an expected call of ReadSeatsAboveSeatID.
+func (mr *MockRepositoryMockRecorder) ReadSeatsAboveSeatID(ctx, seatID, isMemberSeat any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ReadSeatsAboveSeatID", reflect.TypeOf((*MockRepository)(nil).ReadSeatsAboveSeatID), ctx, seatID, isMemberSeat)
+}
+
 // ReadSeatsExpiredBreakUntil mocks base method.
 func (m *MockRepository) ReadSeatsExpiredBreakUntil(ctx context.Context, thresholdTime time.Time, isMemberSeat bool) ([]repository.SeatDoc, error) {
 	m.ctrl.T.Helper()

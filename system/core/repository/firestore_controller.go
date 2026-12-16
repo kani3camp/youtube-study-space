@@ -261,6 +261,12 @@ func (c *FirestoreControllerImplements) ReadSeatsExpiredBreakUntil(ctx context.C
 	return getDocDataFromIterator[SeatDoc](iter)
 }
 
+// ReadSeatsAboveSeatID は、席番号が seatID より大きい座席だけを返す。
+func (c *FirestoreControllerImplements) ReadSeatsAboveSeatID(ctx context.Context, seatID int, isMemberSeat bool) ([]SeatDoc, error) {
+	iter := c.seatsCollection(isMemberSeat).Where(SeatIDDocProperty, ">", seatID).Documents(ctx)
+	return getDocDataFromIterator[SeatDoc](iter)
+}
+
 func (c *FirestoreControllerImplements) ReadSeat(ctx context.Context, tx *firestore.Transaction, seatID int, isMemberSeat bool) (SeatDoc, error) {
 	ref := c.seatsCollection(isMemberSeat).Doc(strconv.Itoa(seatID))
 	doc, err := c.get(ctx, tx, ref)

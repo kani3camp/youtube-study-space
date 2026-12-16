@@ -33,6 +33,7 @@ type Repository interface {
 	ReadMemberSeats(ctx context.Context) ([]SeatDoc, error)
 	ReadSeatsExpiredUntil(ctx context.Context, thresholdTime time.Time, isMemberSeat bool) ([]SeatDoc, error)
 	ReadSeatsExpiredBreakUntil(ctx context.Context, thresholdTime time.Time, isMemberSeat bool) ([]SeatDoc, error)
+	ReadSeatsAboveSeatID(ctx context.Context, seatID int, isMemberSeat bool) ([]SeatDoc, error)
 	ReadSeat(ctx context.Context, tx *firestore.Transaction, seatID int, isMemberSeat bool) (SeatDoc, error)
 	ReadSeatWithUserID(ctx context.Context, userID string, isMemberSeat bool) (SeatDoc, error)
 	ReadActiveWorkNameSeats(ctx context.Context, isMemberSeat bool) ([]SeatDoc, error)
