@@ -48,10 +48,10 @@ func TestDetectMissingPrefixHint(t *testing.T) {
 
 		// more / break / order <数字>
 		{name: "more_number", input: "more 30", want: addPrefix("!more 30")},
-		{name: "break_number", input: "break 30", want: addPrefix("!break min=30")},
+		{name: "break_number", input: "break 30", want: addPrefix("!break 30")},
 		{name: "order_number", input: "order 3", want: addPrefix("!order 3")},
 		{name: "more_uppercase", input: "MORE 30", want: addPrefix("!more 30")},
-		{name: "break_full_width_digits", input: "break ３０", want: addPrefix("!break min=30")},
+		{name: "break_full_width_digits", input: "break ３０", want: addPrefix("!break 30")},
 		{name: "order_full_width_space", input: "order　3", want: addPrefix("!order 3")},
 
 		// 反応しない: コマンド名だけ・1単語だけ

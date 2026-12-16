@@ -89,7 +89,7 @@ func TestProcessMessage_MissingPrefixHint_RepliesOnceWithoutRunningCommand(t *te
 		{name: "in_full_width_digits_and_space", message: "in　１１７", want: "@テストユーザー さん、席を選ぶなら「!117」、席をおまかせにするなら「!in」と入力してください🪑"},
 		{name: "full_width_latin_is_not_a_target", message: "ＩＮ　１１７", want: ""},
 		{name: "more_number", message: "more 30", want: "@テストユーザー さん、「!more 30」のように、「!」から始めて入力してください✍️"},
-		{name: "break_number", message: "Break 30", want: "@テストユーザー さん、「!break min=30」のように、「!」から始めて入力してください✍️"},
+		{name: "break_number", message: "Break 30", want: "@テストユーザー さん、「!break 30」のように、「!」から始めて入力してください✍️"},
 		{name: "order_number", message: "order 3", want: "@テストユーザー さん、「!order 3」のように、「!」から始めて入力してください✍️"},
 	}
 
