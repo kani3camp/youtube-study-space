@@ -5,9 +5,13 @@ import { monitorColor } from './MonitorPalette.styles'
 /** 作業例の数は、この太さで描く幅を測って決める。 */
 export const TREND_TEXT_WEIGHT = 700
 
+/**
+ * 部屋の表示が想定より広くなったときは、バーの外へはみ出さず、この幅のほうを縮める。
+ * 入らなくなった作業例は「…」で省略される。
+ */
 export const trendBoard = css`
-	flex: none;
-	width: ${trendMetrics.width}px;
+	flex: 0 1 ${trendMetrics.width}px;
+	min-width: 0;
 	display: flex;
 	align-items: center;
 	gap: ${trendMetrics.labelGap}px;
