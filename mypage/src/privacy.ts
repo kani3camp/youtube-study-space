@@ -78,13 +78,9 @@ const sourcePairs = new Set([
 ])
 export type SafePage = { page_path: string; page_title: string }
 export type AnalyticsEvent =
-	| 'login_started'
-	| 'channel_confirmation_viewed'
-	| 'login'
-	| 'mypage_viewed'
+	'login_started' | 'channel_confirmation_viewed' | 'login' | 'mypage_viewed'
 export type SafeEvent =
-	| { name: 'page_view'; page: SafePage }
-	| { name: AnalyticsEvent }
+	{ name: 'page_view'; page: SafePage } | { name: AnalyticsEvent }
 export type AnalyticsPort = {
 	start: () => void
 	stop: () => void
