@@ -5,9 +5,9 @@
  * 書き出し側（tools/menu-image-generator）も、出力を書いたあとにこの検査を通す。
  *
  * 番号（`number`）は並び順から計算し直さず、データに書かれた値をそのまま使う。
- * 今は bot の仕様（`menu` を `code` の昇順に並べた位置）に合わせて 1..N の連番だけを許す。
- * 番号を固定して提供終了の品を残す運用に変えるときは、連番の検査と、提供終了の印の
- * 項目をここに足す。
+ * 番号は正の整数で、重複せず、`items` が番号の昇順に並んでいればよい。
+ * 途中の番号が抜けていても、201 番から始まっていてもよい。
+ * 品が 0 件のデータも許す（ページは「今はメニューがありません」と出す）。
  */
 
 export const MENU_SCHEMA_VERSION = 1;
@@ -99,15 +99,6 @@ function validateNumbers(items: MenuItem[], errors: string[]): void {
 			seen.set(item.number, item.code);
 		}
 	}
-	const missing: number[] = [];
-	for (let n = 1; n <= items.length; n++) {
-		if (!seen.has(n)) missing.push(n);
-	}
-	if (missing.length > 0) {
-		errors.push(
-			`番号が 1 から ${items.length} まで続いていません。欠けている番号: ${missing.join(', ')}`
-		);
-	}
 	for (let i = 1; i < items.length; i++) {
 		if (items[i].number < items[i - 1].number) {
 			errors.push('items は number の昇順に並べてください');
@@ -147,8 +138,8 @@ export function validateMenuData(value: unknown): string[] {
 	if (value.dataset !== 'real' && value.dataset !== 'sample') {
 		errors.push('dataset は "real" か "sample" にしてください');
 	}
-	if (!Array.isArray(value.items) || value.items.length === 0) {
-		errors.push('items が空です');
+	if (!Array.isArray(value.items)) {
+		errors.push('items は配列にしてください');
 		return errors;
 	}
 

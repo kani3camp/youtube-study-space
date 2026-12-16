@@ -36,8 +36,10 @@ Inspect [`package.json`](./package.json) before assuming whether a command modif
 | `src/pages/menu.tsx`, `src/menu/` | ページ本体                                                                            |
 | `scripts/check-menu-data.ts`      | データと絵の検査。`pnpm build`の前に走る                                              |
 
-- データは`tools/menu-image-generator`の`pnpm generate`で書き出します。手順と、手で足した外国語の名前が残る仕組みは[そのREADME](../tools/menu-image-generator/README.md)にあります。
-- 番号はデータの`number`をそのまま表示します。並び順から計算し直しません。今は1から続く連番だけを許し、重複・欠けは検査で失敗します。番号を固定して提供終了の品を残す運用にするときは、検査の連番の条件を見直します。
+- データは当面、普通のPRで`menu.json`と絵を更新します。ページが読むのは`menu.json`と絵だけで、元データがFirestoreか別の一覧かには依存しません。元データが替わっても、ページは直しません。
+- 今のところ、`tools/menu-image-generator`の`pnpm generate`がFirestoreから`menu.json`と絵を書き出します。手順と、手で足した外国語の名前が残る仕組みは[そのREADME](../tools/menu-image-generator/README.md)にあります。
+- 番号はデータの`number`をそのまま表示し、並び順から計算し直しません。検査するのは「正の整数」「重複なし」「`items`が番号の昇順」だけです。途中の番号が抜けていても、201番から始まっていてもかまいません。
+- 品が0件でも検査とビルドは通り、ページは「今はメニューがありません」と表示します。
 - 名前は`names`に言語ごとに持ちます（`ja`は必須）。ない言語は日本語名を出します。
 - `dataset`が`sample`のデータは見本です。`main`/`release`への公開、`main`/`release`向けのPR、手動実行（`workflow_dispatch`）、`pnpm deploy`では、`sample`のままだと`pnpm build`（`pnpm deploy`は事前の検査）が失敗します。
 - `pnpm test`でデータ検査の単体テストを、`pnpm check:menu`で現在のデータの検査を実行できます。どちらも`pnpm build`に含まれます。

@@ -280,6 +280,30 @@ describe('見本の書き出し（Firestore なし）', () => {
 		}
 	})
 
+	it('番号が抜けていても、品が0件でも、検査を通して書き出せる', () => {
+		const siteDir = fs.mkdtempSync(path.join(os.tmpdir(), 'menu-site-test-'))
+		try {
+			const gap = buildMenuData('sample', sampleItems(), null).data
+			gap.items[2].number = 201
+			gap.items[3].number = 202
+			gap.items[4].number = 203
+			writeSiteFiles(siteDir, gap, assets())
+			const empty: SiteMenuData = {
+				schemaVersion: 1,
+				dataset: 'real',
+				items: [],
+			}
+			writeSiteFiles(siteDir, empty, new Map())
+			assert.deepEqual(readExistingMenuData(siteDir)?.items, [])
+			assert.deepEqual(
+				fs.readdirSync(path.join(siteDir, SITE_IMAGE_FILES_DIR)),
+				[],
+			)
+		} finally {
+			fs.rmSync(siteDir, { recursive: true, force: true })
+		}
+	})
+
 	it('見本のデータは公開用の検査（--release）で落ちる', () => {
 		const siteDir = fs.mkdtempSync(path.join(os.tmpdir(), 'menu-site-test-'))
 		try {

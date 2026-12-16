@@ -40,6 +40,14 @@ export default function MenuList({ data, locale }: MenuListProps): JSX.Element {
 
 	const copiedCommand = notice?.kind === 'copied' ? notice.command : null;
 
+	if (data.items.length === 0) {
+		return (
+			<p className={styles.empty}>
+				<Translate id="menu.empty">今はメニューがありません。</Translate>
+			</p>
+		);
+	}
+
 	return (
 		<>
 			<ul

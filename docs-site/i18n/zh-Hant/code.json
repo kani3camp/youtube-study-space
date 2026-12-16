@@ -330,6 +330,10 @@
 		"message": "菜單項目",
 		"description": "The accessible label of the menu item list"
 	},
+	"menu.empty": {
+		"message": "目前沒有菜單。",
+		"description": "Shown when the menu has no items"
+	},
 	"menu.removeLabel": {
 		"message": "移除已訂購的項目",
 		"description": "The label before the command that removes the ordered item"

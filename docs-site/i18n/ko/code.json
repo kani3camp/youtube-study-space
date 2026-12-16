@@ -91,6 +91,10 @@
 		"message": "메뉴 목록",
 		"description": "The accessible label of the menu item list"
 	},
+	"menu.empty": {
+		"message": "지금은 메뉴가 없습니다.",
+		"description": "Shown when the menu has no items"
+	},
 	"menu.removeLabel": {
 		"message": "주문한 아이템 치우기",
 		"description": "The label before the command that removes the ordered item"

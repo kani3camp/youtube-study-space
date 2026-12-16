@@ -44,11 +44,22 @@ describe('validateMenuData', () => {
 		assert.ok(errors.some((e) => e.includes('番号 2 が重複')));
 	});
 
-	it('番号の欠けを見つけて、欠けた番号を示す', () => {
-		const data = realData();
-		data.items[2].number = 5;
-		const errors = validateMenuData(data);
-		assert.ok(errors.some((e) => e.includes('欠けている番号: 3')));
+	it('番号が抜けていても、201 番から始まっていても通る（昇順であればよい）', () => {
+		const gap = realData();
+		gap.items[2].number = 5;
+		assert.deepEqual(validateMenuData(gap), []);
+
+		const seasonal = realData();
+		seasonal.items.forEach((entry, i) => {
+			entry.number = 201 + i;
+		});
+		assert.deepEqual(validateMenuData(seasonal), []);
+
+		const mixed = realData();
+		mixed.items[0].number = 3;
+		mixed.items[1].number = 20;
+		mixed.items[2].number = 1000;
+		assert.deepEqual(validateMenuData(mixed), []);
 	});
 
 	it('0 や小数や文字列の番号を受け付けない', () => {
@@ -105,8 +116,13 @@ describe('validateMenuData', () => {
 		}
 	});
 
-	it('空の items と未知の schemaVersion を受け付けない', () => {
-		assert.notDeepEqual(validateMenuData({ ...realData(), items: [] }), []);
+	it('品が 0 件のデータは通る', () => {
+		assert.deepEqual(validateMenuData({ ...realData(), items: [] }), []);
+		assert.deepEqual(validateMenuData({ ...sampleData(), items: [] }), []);
+	});
+
+	it('items が配列でない、未知の schemaVersion を受け付けない', () => {
+		assert.notDeepEqual(validateMenuData({ ...realData(), items: null }), []);
 		assert.notDeepEqual(validateMenuData({ ...realData(), schemaVersion: 2 }), []);
 		assert.notDeepEqual(validateMenuData(null), []);
 	});

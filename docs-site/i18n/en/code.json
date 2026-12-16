@@ -326,6 +326,10 @@
 		"message": "Menu items",
 		"description": "The accessible label of the menu item list"
 	},
+	"menu.empty": {
+		"message": "There is no menu right now.",
+		"description": "Shown when the menu has no items"
+	},
 	"menu.removeLabel": {
 		"message": "Have your ordered item removed",
 		"description": "The label before the command that removes the ordered item"

@@ -161,3 +161,11 @@
 		transition: border-color 0.15s;
 	}
 }
+
+.empty {
+	margin: 1.5rem 0;
+	padding: 1.5rem 1rem;
+	border: 1px dashed var(--ifm-color-emphasis-400);
+	border-radius: 0.75rem;
+	text-align: center;
+}
