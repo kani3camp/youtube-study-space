@@ -231,10 +231,10 @@ const SeatBox: FC<SeatProps> = (props) => {
 	const showRank = appearance.rank_visible
 	const showStars = !showRank && appearance.num_stars > 0
 	const hasWorkName = validateString(workName)
-	const menuImageSrc =
-		!isBreak && validateString(seat.menu_code)
-			? props.menuImageMap.get(seat.menu_code)
-			: undefined
+	// 注文した品は休憩中も席に残す。下げるのは `!order -` だけ。
+	const menuImageSrc = validateString(seat.menu_code)
+		? props.menuImageMap.get(seat.menu_code)
+		: undefined
 	const hasProfileImage =
 		memberOnly && validateString(seat.user_profile_image_url)
 

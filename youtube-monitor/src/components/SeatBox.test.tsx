@@ -221,16 +221,29 @@ describe('SeatBox break', () => {
 		expect(screen.getByText('R10')).toBeInTheDocument()
 	})
 
-	test.each([false, true])('hides the menu item (member: %s)', (memberOnly) => {
-		const menuImageMap = new Map([['coffee', '/images/menu_default.svg']])
-		const props = { ...(memberOnly ? memberSeat : {}), menuImageMap }
-		const { unmount } = renderSeat({ menu_code: 'coffee' }, props)
-		expect(screen.getByLabelText('menu item')).toBeInTheDocument()
-		unmount()
+	test.each([false, true])(
+		'keeps the ordered menu item on a break (member: %s)',
+		(memberOnly) => {
+			const menuImageMap = new Map([['coffee', '/images/menu_default.svg']])
+			const props = { ...(memberOnly ? memberSeat : {}), menuImageMap }
+			const { unmount } = renderSeat({ menu_code: 'coffee' }, props)
+			expect(screen.getByLabelText('menu item')).toBeInTheDocument()
+			unmount()
 
-		renderSeat({ menu_code: 'coffee', state: 'break' }, props)
-		expect(screen.queryByLabelText('menu item')).not.toBeInTheDocument()
-	})
+			renderSeat({ menu_code: 'coffee', state: 'break' }, props)
+			expect(screen.getByLabelText('menu item')).toBeInTheDocument()
+		},
+	)
+
+	test.each([false, true])(
+		'shows no menu item when nothing is ordered, even on a break (member: %s)',
+		(memberOnly) => {
+			const menuImageMap = new Map([['coffee', '/images/menu_default.svg']])
+			const props = { ...(memberOnly ? memberSeat : {}), menuImageMap }
+			renderSeat({ menu_code: '', state: 'break' }, props)
+			expect(screen.queryByLabelText('menu item')).not.toBeInTheDocument()
+		},
+	)
 })
 
 describe('SeatBox member time', () => {
