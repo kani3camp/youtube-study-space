@@ -1,6 +1,7 @@
 ---
 
 title: 基本指令
+description: "進入房間後常用的指令：查看作業紀錄（!info）和座位資訊（!seat）、變更工作名稱（!change）、延長自動退出時間（!more）、菜單訂購（!order）。"
 sidebar_position: 2
 ---
 

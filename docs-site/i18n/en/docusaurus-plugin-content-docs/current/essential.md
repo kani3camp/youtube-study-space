@@ -1,6 +1,7 @@
 ---
 
 title: Essential Commands
+description: "How to take a seat with !in and leave with !out in the YouTube live chat, plus choosing a seat, naming your task, setting an auto-leave time and ordering."
 sidebar_position: 1
 ---
 

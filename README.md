@@ -16,6 +16,8 @@
 
 [ライブ配信に入る](https://www.youtube.com/channel/UCXuD2XmPTdpVy7zmwbFVZWg/live) · [コマンド一覧を見る](https://kani3camp.github.io/youtube-study-space/) · [English](./README.en.md)
 
+<sub>コマンド一覧（言語別）：[日本語](https://kani3camp.github.io/youtube-study-space/) · [English](https://kani3camp.github.io/youtube-study-space/en/) · [한국어](https://kani3camp.github.io/youtube-study-space/ko/) · [繁體中文](https://kani3camp.github.io/youtube-study-space/zh-Hant/)</sub>
+
 </div>
 
 ---

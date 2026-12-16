@@ -1,6 +1,7 @@
 ---
 
 title: 進階指令
+description: "休息（!break）與恢復工作（!resume）、切換等級顯示模式（!rank），以及設置喜好工作時間和喜好顏色（!my）等進階指令。"
 sidebar_position: 3
 ---
 

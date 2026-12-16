@@ -1,6 +1,7 @@
 ---
 
 title: 고급 명령어
+description: "휴식(!break)과 작업 재개(!resume), 랭크 표시 모드(!rank), 즐겨찾기 작업 시간과 색상 설정(!my) 등 더 폭넓게 쓰고 싶은 분을 위한 명령어입니다."
 sidebar_position: 3
 ---
 

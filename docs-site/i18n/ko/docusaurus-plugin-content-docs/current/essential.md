@@ -1,6 +1,7 @@
 ---
 
 title: 필수 명령어
+description: "YouTube 라이브 채팅에서 좌석에 앉는 !in 과 퇴장하는 !out 의 사용법입니다. 좌석 번호 지정, 작업명, 자동 퇴장 시간, 메뉴 주문 방법도 안내합니다."
 sidebar_position: 1
 ---
 

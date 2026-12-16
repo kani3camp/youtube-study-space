@@ -1,6 +1,7 @@
 ---
 
 title: 発展コマンド
+description: "休憩に入る（!break）、作業に戻る（!resume）、ランク表示（!rank）、お気に入りの作業時間や色の設定（!my）など、もっと使いこなしたい人向けのコマンドです。"
 sidebar_position: 3
 ---
 
