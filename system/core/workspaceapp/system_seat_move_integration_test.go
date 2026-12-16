@@ -794,3 +794,120 @@ func TestInDoesNotReviveSeatExitedConcurrentlyByAutoExit(t *testing.T) {
 		})
 	}
 }
+
+// 現在席の取得後に自動処理（自動退室・休憩復帰）が In の開始時刻より後の時刻で確定しても、
+// /in・!in はその確定より過去の時刻で書き込まず、セッションや作業区間の時間が重複・逆転しない。
+func TestInUsesTimeAfterSeatRevalidationWhenAutoProcessCommitsLater(t *testing.T) {
+	integrationtest.RequireFirestoreEmulator(t)
+	startedAt := time.Date(2026, 10, 24, 12, 0, 0, 0, timeutil.JapanLocation())
+	autoProcessedAt := startedAt.Add(time.Minute)
+	enteredAt := startedAt.Add(-15 * time.Minute)
+	const userID = "UCsyntheticAutoClock0001"
+	constants := repository.ConstantsConfigDoc{
+		MaxSeats:           2,
+		MaxWorkTimeMin:     300,
+		DefaultWorkTimeMin: 120,
+		MaxDailyOrderCount: 5,
+		RecentRangeMin:     180,
+		RecentThresholdMin: 60,
+		MinimumCheckLongTimeSittingIntervalMinutes: 10,
+	}
+	baseSeat := repository.SeatDoc{
+		SeatID:                  1,
+		UserID:                  userID,
+		SessionID:               "synthetic-auto-clock-session",
+		UserDisplayName:         "時計ユーザー",
+		WorkName:                "旧作業",
+		State:                   repository.WorkState,
+		EnteredAt:               enteredAt,
+		Until:                   startedAt.Add(30 * time.Second), // In の開始後・自動処理の時点で期限切れ
+		CurrentStateStartedAt:   enteredAt,
+		CurrentStateUntil:       startedAt.Add(30 * time.Second),
+		CurrentSegmentStartedAt: enteredAt,
+	}
+	breakSeat := baseSeat
+	breakSeat.State = repository.BreakState
+	breakSeat.Until = startedAt.Add(60 * time.Minute)
+	breakSeat.CurrentStateStartedAt = startedAt.Add(-10 * time.Minute)
+	breakSeat.CurrentStateUntil = startedAt.Add(30 * time.Second) // 自動処理の時点で休憩終了
+	breakSeat.CurrentSegmentStartedAt = startedAt.Add(-10 * time.Minute)
+
+	tests := []struct {
+		name  string
+		seat  repository.SeatDoc
+		auto  func(ctx context.Context, app *WorkspaceApp) error
+		check func(t *testing.T, repo *repository.FirestoreControllerImplements)
+	}{
+		{
+			name: "自動退室が先に確定: 新セッションの入室時刻は旧セッションの退室時刻より前にならない",
+			seat: baseSeat,
+			auto: func(ctx context.Context, app *WorkspaceApp) error { return app.OrganizeDBAutoExit(ctx, false) },
+			check: func(t *testing.T, repo *repository.FirestoreControllerImplements) {
+				ctx := context.Background()
+				user, err := repo.ReadUser(ctx, nil, userID)
+				require.NoError(t, err)
+				require.True(t, user.LastExited.Equal(autoProcessedAt), "自動退室の時刻が想定と異なる")
+				seat, err := repo.ReadSeatWithUserID(ctx, userID, false)
+				require.NoError(t, err)
+				assert.NotEqual(t, baseSeat.SessionID, seat.SessionID)
+				assert.False(t, seat.EnteredAt.Before(user.LastExited), "新セッションが旧セッションの退室より前から始まっている")
+			},
+		},
+		{
+			name: "自動の休憩復帰が先に確定: 記録される作業区間の終了が開始より前にならない",
+			seat: breakSeat,
+			auto: func(ctx context.Context, app *WorkspaceApp) error { return app.OrganizeDBResume(ctx, false) },
+			check: func(t *testing.T, repo *repository.FirestoreControllerImplements) {
+				ctx := context.Background()
+				seat, err := repo.ReadSeatWithUserID(ctx, userID, false)
+				require.NoError(t, err)
+				assert.Equal(t, baseSeat.SessionID, seat.SessionID)
+				assert.Equal(t, "新作業", seat.WorkName)
+				assert.True(t, seat.CurrentSegmentStartedAt.Equal(autoProcessedAt), "新しい区間は復帰確定の時刻から始まる")
+				docs, err := repo.FirestoreClient().Collection(repository.WorkSegments).Where(repository.SessionIDDocProperty, "==", baseSeat.SessionID).Documents(ctx).GetAll()
+				require.NoError(t, err)
+				require.NotEmpty(t, docs)
+				for _, doc := range docs {
+					var segment repository.WorkSegmentDoc
+					require.NoError(t, doc.DataTo(&segment))
+					assert.False(t, segment.EndedAt.Before(segment.StartedAt), "終了が開始より前の作業区間: %s %v〜%v", segment.SegmentType, segment.StartedAt, segment.EndedAt)
+				}
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := newSystemSeatMoveFixture(t, constants, tt.seat)
+			ctx := context.Background()
+
+			clock := startedAt
+			nowFunc := func() time.Time { return clock }
+			f.app.nowFunc = nowFunc
+
+			racing := &racingSeatRepository{FirestoreControllerImplements: f.repo}
+			racing.afterCurrentSeatRead = func() {
+				// In の開始後に時計が進み、自動処理が独立したトランザクションで確定する。
+				clock = autoProcessedAt
+				alerts := &recordingAlertBot{}
+				autoApp := &WorkspaceApp{
+					Configs:       &Configs{Constants: constants},
+					Repository:    f.repo,
+					LiveChatBot:   &recordingLiveChatBot{},
+					alertOwnerBot: alerts,
+					nowFunc:       nowFunc,
+				}
+				require.NoError(t, tt.auto(context.Background(), autoApp))
+				require.Empty(t, alerts.Alerts(), "自動処理でエラーが発生した")
+			}
+			f.app.Repository = racing
+			f.app.SetProcessedUser(userID, "時計ユーザー", "", false, false, false)
+
+			option := utils.InOption{MinWorkOrderOption: &utils.MinWorkOrderOption{IsWorkNameSet: true, WorkName: "新作業"}}
+			require.NoError(t, f.app.In(ctx, &option))
+
+			require.True(t, racing.fired, "現在席の取得後に自動処理を差し込めていない")
+			tt.check(t, f.repo)
+		})
+	}
+}

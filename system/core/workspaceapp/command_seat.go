@@ -33,7 +33,6 @@ func copyInOption(src *utils.InOption) utils.InOption {
 }
 
 func (app *WorkspaceApp) In(ctx context.Context, inOption *utils.InOption) error {
-	jstNow := app.currentTime()
 	var replyMessage string
 	result := usecase.Result{}
 	isTargetMemberSeat := inOption.IsMemberSeat
@@ -84,6 +83,11 @@ func (app *WorkspaceApp) In(ctx context.Context, inOption *utils.InOption) error
 				currentSeat = txSeat
 			}
 		}
+
+		// 判定と書き込みに使う時刻は、現在席の再照合が済んだ後に試行ごとに取得する。
+		// 再照合より前の時刻だと、並行して確定した自動退室・休憩復帰より過去の時刻で
+		// 作業区間を記録し、区間の重複や逆転を生む。
+		jstNow := app.currentTime()
 
 		// 入室中に席番号を指定したか、現在と異なるルーム種別を指定した場合は席移動として扱う。
 		// ただし現在座っている席と同じルーム種別・同じ席番号を指定した場合は席移動せず、
