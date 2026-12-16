@@ -65,8 +65,11 @@ func (app *WorkspaceApp) In(ctx context.Context, inOption *utils.InOption) error
 			}
 		}
 
-		// 入室中に席番号を指定したか、現在と異なるルーム種別を指定した場合は席移動として扱う
-		shouldMoveSeat := isInRoom && (option.IsSeatIDSet || isInMemberRoom != isTargetMemberSeat)
+		// 入室中に席番号を指定したか、現在と異なるルーム種別を指定した場合は席移動として扱う。
+		// ただし現在座っている席と同じルーム種別・同じ席番号を指定した場合は席移動せず、
+		// 同一席に留まって指定されたオプションのみ更新する。
+		staysInCurrentSeat := isInRoom && option.IsSeatIDSet && isInMemberRoom == isTargetMemberSeat && option.SeatID == currentSeat.SeatID
+		shouldMoveSeat := isInRoom && !staysInCurrentSeat && (option.IsSeatIDSet || isInMemberRoom != isTargetMemberSeat)
 
 		// 新規入室または席移動のときだけ移動先の席を決定する
 		if !isInRoom || shouldMoveSeat {
@@ -229,7 +232,7 @@ func (app *WorkspaceApp) In(ctx context.Context, inOption *utils.InOption) error
 				RankVisible:      userDoc.RankVisible,
 				UntilExitMin:     untilExitMin,
 			})
-		} else if isInRoom { // 入室中で、同一ルーム種別かつ席指定がない場合は、指定があったオプションのみ更新処理（席移動なし）
+		} else if isInRoom { // 入室中で、同一ルーム種別かつ席指定なし、または現在と同一の席を指定した場合は、指定があったオプションのみ更新処理（席移動なし）
 			seatIDStr := presenter.SeatIDStr(currentSeat.SeatID, isInMemberRoom)
 			replyMessage += i18nmsg.CommandInAlreadySeat(app.ProcessedUserDisplayName, seatIDStr)
 

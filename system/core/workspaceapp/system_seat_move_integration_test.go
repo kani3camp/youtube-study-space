@@ -389,3 +389,180 @@ func TestInSwitchesRoomWithoutSeatID(t *testing.T) {
 	_, err = repo.ReadSeatWithUserID(ctx, nonMemberUserID, true)
 	require.Equal(t, codes.NotFound, status.Code(err), "非メンバーはメンバー席に入室していない")
 }
+
+// 自分の座っている席番号を指定した !in は同一席に留まって指定オプションのみ更新し、
+// 他人が座っている席番号を指定した !in は拒否され、
+// メンバー席の同番号指定（/in）は別ルームへの席移動になることを Firestore Emulator 上で検証する。
+func TestInWithOwnOrOtherUserSeatID(t *testing.T) {
+	integrationtest.RequireFirestoreEmulator(t)
+	integrationtest.ResetFirestore(t)
+	require.NoError(t, i18n.LoadLocaleFolderFS())
+	repo := integrationtest.NewFirestoreController(t)
+	ctx := context.Background()
+	now := time.Date(2026, 10, 24, 12, 0, 0, 0, timeutil.JapanLocation())
+	enteredAt := now.Add(-15 * time.Minute)
+	const (
+		memberUserID = "UCsyntheticOwnSeat000001"
+		otherUserID  = "UCsyntheticOwnSeat000002"
+	)
+	constants := repository.ConstantsConfigDoc{
+		YoutubeMembershipEnabled: true,
+		MaxSeats:                 2,
+		MemberMaxSeats:           1,
+		MaxWorkTimeMin:           300,
+		DefaultWorkTimeMin:       120,
+		MaxDailyOrderCount:       5,
+		RecentRangeMin:           180,
+		RecentThresholdMin:       60,
+		MinimumCheckLongTimeSittingIntervalMinutes: 10,
+	}
+	_, err := repo.FirestoreClient().Collection(repository.CONFIG).Doc(repository.SystemConstantsConfigDocName).Set(ctx, constants)
+	require.NoError(t, err)
+	require.NoError(t, repo.CreateUser(ctx, nil, memberUserID, repository.UserDoc{DefaultStudyMin: 100, IsContinuousActive: true, CurrentActivityStateStarted: enteredAt}))
+	require.NoError(t, repo.CreateUser(ctx, nil, otherUserID, repository.UserDoc{DefaultStudyMin: 100, IsContinuousActive: true, CurrentActivityStateStarted: enteredAt}))
+
+	memberGeneralSeat := repository.SeatDoc{
+		SeatID:                  1,
+		UserID:                  memberUserID,
+		SessionID:               "synthetic-own-seat-member",
+		UserDisplayName:         "メンバーユーザー",
+		WorkName:                "英語",
+		State:                   repository.WorkState,
+		EnteredAt:               enteredAt,
+		Until:                   now.Add(45 * time.Minute),
+		CurrentStateStartedAt:   enteredAt,
+		CurrentStateUntil:       now.Add(45 * time.Minute),
+		CurrentSegmentStartedAt: enteredAt,
+	}
+	otherGeneralSeat := repository.SeatDoc{
+		SeatID:                  2,
+		UserID:                  otherUserID,
+		SessionID:               "synthetic-own-seat-other",
+		UserDisplayName:         "他席ユーザー",
+		WorkName:                "読書",
+		State:                   repository.WorkState,
+		EnteredAt:               enteredAt,
+		Until:                   now.Add(45 * time.Minute),
+		CurrentStateStartedAt:   enteredAt,
+		CurrentStateUntil:       now.Add(45 * time.Minute),
+		CurrentSegmentStartedAt: enteredAt,
+	}
+	require.NoError(t, repo.FirestoreClient().RunTransaction(ctx, func(ctx context.Context, tx *firestore.Transaction) error {
+		for _, seat := range []repository.SeatDoc{memberGeneralSeat, otherGeneralSeat} {
+			if err := repo.CreateSeat(tx, seat, false); err != nil {
+				return fmt.Errorf("create fixture seat %d: %w", seat.SeatID, err)
+			}
+			if err := repo.CreateUserActivityDoc(ctx, tx, repository.UserActivityDoc{
+				UserID:       seat.UserID,
+				ActivityType: repository.EnterRoomActivity,
+				SeatID:       seat.SeatID,
+				TakenAt:      seat.EnteredAt,
+			}); err != nil {
+				return fmt.Errorf("create fixture enter activity for seat %d: %w", seat.SeatID, err)
+			}
+		}
+		return nil
+	}))
+
+	bot := &recordingLiveChatBot{}
+	app := &WorkspaceApp{
+		Configs:         &Configs{Constants: constants},
+		Repository:      repo,
+		LiveChatBot:     bot,
+		alertOwnerBot:   moderatorbot.DummyMessageBot{},
+		SortedMenuItems: []repository.MenuDoc{{Code: "black-tea", Name: "紅茶"}},
+		nowFunc:         func() time.Time { return now },
+	}
+
+	// 1. 通常席1番在席のメンバーが自分の席番号(!1)とwork/minを指定すると、同一席に留まってオプションが更新される。
+	app.SetProcessedUser(memberUserID, "メンバーユーザー", "", false, false, true)
+	stayOpt := utils.InOption{
+		IsSeatIDSet:  true,
+		SeatID:       1,
+		IsMemberSeat: false,
+		MinWorkOrderOption: &utils.MinWorkOrderOption{
+			IsWorkNameSet:    true,
+			WorkName:         "フランス語",
+			IsDurationMinSet: true,
+			DurationMin:      60,
+		},
+	}
+	require.NoError(t, app.In(ctx, &stayOpt))
+
+	stayedSeat, err := repo.ReadSeatWithUserID(ctx, memberUserID, false)
+	require.NoError(t, err)
+	assert.Equal(t, 1, stayedSeat.SeatID)
+	assert.Equal(t, memberGeneralSeat.SessionID, stayedSeat.SessionID, "同一席に留まるためセッションは変わらない")
+	assert.Equal(t, "フランス語", stayedSeat.WorkName)
+	assert.True(t, stayedSeat.Until.Equal(enteredAt.Add(60*time.Minute)), "入室起点の指定作業時間が反映される")
+	generalSeats, err := repo.ReadGeneralSeats(ctx)
+	require.NoError(t, err)
+	assert.Len(t, generalSeats, 2, "席移動していないため通常席のドキュメント構成は変わらない")
+	require.Len(t, bot.Messages(), 1)
+	assert.Contains(t, bot.Messages()[0], "1番席に座っています")
+	assert.Contains(t, bot.Messages()[0], "フランス語")
+
+	// 2. 自分の席番号(!1)とorderを指定すると、現在席の注文履歴が作成される。
+	orderOpt := utils.InOption{
+		IsSeatIDSet:  true,
+		SeatID:       1,
+		IsMemberSeat: false,
+		MinWorkOrderOption: &utils.MinWorkOrderOption{
+			IsOrderSet: true,
+			OrderNum:   1,
+		},
+	}
+	require.NoError(t, app.In(ctx, &orderOpt))
+
+	orderedSeat, err := repo.ReadSeatWithUserID(ctx, memberUserID, false)
+	require.NoError(t, err)
+	assert.Equal(t, "black-tea", orderedSeat.MenuCode)
+	orderDocs, err := repo.FirestoreClient().Collection(repository.OrderHistory).Where(repository.UserIDDocProperty, "==", memberUserID).Documents(ctx).GetAll()
+	require.NoError(t, err)
+	require.Len(t, orderDocs, 1)
+	var orderDoc repository.OrderHistoryDoc
+	require.NoError(t, orderDocs[0].DataTo(&orderDoc))
+	assert.Equal(t, 1, orderDoc.SeatID, "同一席留まりの注文は現在着席中の席番号を記録する")
+	assert.False(t, orderDoc.IsMemberSeat)
+	assert.Equal(t, "black-tea", orderDoc.MenuCode)
+
+	// 3. 他人が座っている席番号(!1)を指定すると拒否され、指定したユーザーの現在席は維持される。
+	app.SetProcessedUser(otherUserID, "他席ユーザー", "", false, false, false)
+	rejectOpt := utils.InOption{
+		IsSeatIDSet:        true,
+		SeatID:             1,
+		IsMemberSeat:       false,
+		MinWorkOrderOption: &utils.MinWorkOrderOption{},
+	}
+	require.NoError(t, app.In(ctx, &rejectOpt))
+
+	keptSeat, err := repo.ReadSeatWithUserID(ctx, otherUserID, false)
+	require.NoError(t, err)
+	assert.Equal(t, 2, keptSeat.SeatID)
+	otherOrders, err := repo.FirestoreClient().Collection(repository.OrderHistory).Where(repository.UserIDDocProperty, "==", otherUserID).Documents(ctx).GetAll()
+	require.NoError(t, err)
+	assert.Empty(t, otherOrders, "拒否されたユーザーの注文履歴は増えない")
+	require.Len(t, bot.Messages(), 3)
+	assert.Contains(t, bot.Messages()[2], "その番号の席は今は使えません")
+
+	// 4. 通常席1番在席のメンバーがメンバー席の同番号(/1)を指定すると、VIP1へ席移動する。
+	app.SetProcessedUser(memberUserID, "メンバーユーザー", "", false, false, true)
+	switchOpt := utils.InOption{
+		IsSeatIDSet:        true,
+		SeatID:             1,
+		IsMemberSeat:       true,
+		MinWorkOrderOption: &utils.MinWorkOrderOption{},
+	}
+	require.NoError(t, app.In(ctx, &switchOpt))
+
+	_, err = repo.ReadSeat(ctx, nil, 1, false)
+	require.Equal(t, codes.NotFound, status.Code(err), "移動元の通常席は削除されている")
+	movedSeat, err := repo.ReadSeatWithUserID(ctx, memberUserID, true)
+	require.NoError(t, err)
+	assert.Equal(t, 1, movedSeat.SeatID)
+	assert.Equal(t, "フランス語", movedSeat.WorkName, "作業名は移動元から引き継がれる")
+	assert.Equal(t, "black-tea", movedSeat.MenuCode, "メニューは移動元から引き継がれる")
+	assert.True(t, movedSeat.Until.Equal(now.Add(45*time.Minute)), "残り作業時間は移動時点を起点に引き継がれる")
+	require.Len(t, bot.Messages(), 4)
+	assert.Contains(t, bot.Messages()[3], "1→VIP1番席")
+}
