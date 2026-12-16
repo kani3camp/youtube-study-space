@@ -2,6 +2,7 @@ import { act, render, screen } from '@testing-library/react'
 import { Timestamp } from 'firebase/firestore'
 import type { MonitorFirestoreData } from '../hooks/use-monitor-firestore-data'
 import { Constants } from '../lib/constants'
+import type { Seat } from '../types/api'
 import Seats from './MainContent'
 import type RoomPages from './RoomPages'
 
@@ -114,20 +115,50 @@ describe('MainContent paging', () => {
 		vi.unstubAllEnvs()
 	})
 
-	const renderPages = () => {
+	const pagesData = (memberSeats: Seat[] = []) => {
 		const data = monitorData({
 			ranking: [],
 			ranked_at: Timestamp.fromMillis(1),
 		})
+		data.memberSeats = memberSeats
 		if (data.constants) {
 			data.constants.youtube_membership_enabled = true
 		}
-		render(<Seats data={data} onReadError={vi.fn()} />)
+		return data
 	}
-	const advanceOnePage = () =>
+	const renderPages = () => {
+		render(<Seats data={pagesData()} onReadError={vi.fn()} />)
+	}
+	const advanceMilliseconds = (milliseconds: number) =>
 		act(() => {
-			vi.advanceTimersByTime(Constants.pagingIntervalSeconds * 1000)
+			vi.advanceTimersByTime(milliseconds)
 		})
+	const advanceOnePage = () =>
+		advanceMilliseconds(Constants.pagingIntervalSeconds * 1000)
+	const emptyMemberRoomMsec =
+		Constants.emptyMemberRoomPagingIntervalSeconds * 1000
+	const seatedMember = (seatId: number): Seat => ({
+		seat_id: seatId,
+		user_id: `user-${seatId}`,
+		user_display_name: `member-${seatId}`,
+		work_name: '',
+		entered_at: Timestamp.fromMillis(1),
+		until: Timestamp.fromMillis(2),
+		appearance: {
+			schema_version: 1,
+			top_bar_color: '#000000',
+			rank: 0,
+			rank_visible: false,
+			num_stars: 0,
+		},
+		menu_code: '',
+		state: 'work',
+		current_state_started_at: Timestamp.fromMillis(1),
+		current_state_until: Timestamp.fromMillis(2),
+		cumulative_work_sec: 0,
+		daily_cumulative_work_sec: 0,
+		user_profile_image_url: '',
+	})
 	/** 表示中のページ番号。一般席のページ、メンバー席のページの順に並ぶ。 */
 	const displayedPages = () =>
 		roomPagesMock.mock.lastCall?.[0].pages.flatMap((page, index) =>
@@ -149,6 +180,105 @@ describe('MainContent paging', () => {
 		routerQuery.page = '3'
 		renderPages()
 		advanceOnePage()
+
+		expect(displayedPages()).toEqual([3])
+	})
+
+	test('shows a general room and an occupied member room for the normal interval', () => {
+		render(<Seats data={pagesData([seatedMember(1)])} onReadError={vi.fn()} />)
+
+		advanceMilliseconds(Constants.pagingIntervalSeconds * 1000 - 1)
+		expect(displayedPages()).toEqual([1])
+		advanceMilliseconds(1)
+		expect(displayedPages()).toEqual([2])
+		advanceOnePage()
+		expect(displayedPages()).toEqual([3])
+		advanceMilliseconds(Constants.pagingIntervalSeconds * 1000 - 1)
+		expect(displayedPages()).toEqual([3])
+		advanceMilliseconds(1)
+		expect(displayedPages()).toEqual([1])
+	})
+
+	test('shows an empty member room for the shorter interval without skipping it', () => {
+		renderPages()
+		advanceOnePage()
+		advanceOnePage()
+		expect(displayedPages()).toEqual([3])
+
+		advanceMilliseconds(emptyMemberRoomMsec - 1)
+		expect(displayedPages()).toEqual([3])
+		advanceMilliseconds(1)
+		expect(displayedPages()).toEqual([1])
+	})
+
+	test('keeps the interval decided when the page appeared if a member sits down meanwhile', () => {
+		const { rerender } = render(
+			<Seats data={pagesData()} onReadError={vi.fn()} />,
+		)
+		advanceOnePage()
+		advanceOnePage()
+		advanceMilliseconds(emptyMemberRoomMsec - 1)
+		rerender(
+			<Seats data={pagesData([seatedMember(1)])} onReadError={vi.fn()} />,
+		)
+		expect(displayedPages()).toEqual([3])
+		advanceMilliseconds(1)
+		expect(displayedPages()).toEqual([1])
+	})
+
+	test('does not restart the timer on every seat update', () => {
+		const { rerender } = render(
+			<Seats data={pagesData()} onReadError={vi.fn()} />,
+		)
+		advanceOnePage()
+		advanceOnePage()
+		for (let i = 0; i < 4; i++) {
+			advanceMilliseconds(1000)
+			rerender(<Seats data={pagesData()} onReadError={vi.fn()} />)
+		}
+		expect(displayedPages()).toEqual([3])
+		advanceMilliseconds(1000)
+		expect(displayedPages()).toEqual([1])
+	})
+
+	test('uses the normal interval for a member room that was occupied when it appeared, even if everyone leaves', () => {
+		const { rerender } = render(
+			<Seats data={pagesData([seatedMember(1)])} onReadError={vi.fn()} />,
+		)
+		advanceOnePage()
+		advanceOnePage()
+		advanceMilliseconds(emptyMemberRoomMsec)
+		rerender(<Seats data={pagesData()} onReadError={vi.fn()} />)
+		expect(displayedPages()).toEqual([3])
+		advanceMilliseconds(
+			Constants.pagingIntervalSeconds * 1000 - emptyMemberRoomMsec,
+		)
+		expect(displayedPages()).toEqual([1])
+	})
+
+	test('applies the interval of the new page when the number of pages changes', () => {
+		const { rerender } = render(
+			<Seats data={pagesData()} onReadError={vi.fn()} />,
+		)
+		advanceOnePage()
+		advanceOnePage()
+		const shrunk = pagesData()
+		if (shrunk.constants) {
+			shrunk.constants.youtube_membership_enabled = false
+		}
+		rerender(<Seats data={shrunk} onReadError={vi.fn()} />)
+		// メンバー部屋がなくなり、表示は一般の1ページ目に戻って通常の時間で切り替わる。
+		expect(displayedPages()).toEqual([1])
+		advanceMilliseconds(Constants.pagingIntervalSeconds * 1000 - 1)
+		expect(displayedPages()).toEqual([1])
+		advanceMilliseconds(1)
+		expect(displayedPages()).toEqual([2])
+	})
+
+	test('stays on the room named by the query page even when it is an empty member room', () => {
+		routerQuery.page = '3'
+		renderPages()
+		advanceMilliseconds(Constants.pagingIntervalSeconds * 1000 * 3)
 
 		expect(displayedPages()).toEqual([3])
 	})

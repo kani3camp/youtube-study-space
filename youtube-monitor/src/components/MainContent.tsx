@@ -1,9 +1,7 @@
 import { useRouter } from 'next/router'
-import { type FC, useEffect, useMemo, useState } from 'react'
+import { type FC, useEffect, useMemo, useRef, useState } from 'react'
 import type { MonitorFirestoreData } from '../hooks/use-monitor-firestore-data'
 import api from '../lib/api-config'
-import { useInterval } from '../lib/common'
-import { Constants } from '../lib/constants'
 import fetcher from '../lib/fetcher'
 import { getAllRooms } from '../rooms/rooms-config'
 import type { SetDesiredMaxSeatsResponse } from '../types/api'
@@ -14,10 +12,9 @@ import {
 	deriveRoomState,
 	getQueryPageIndex,
 	normalizePageIndex,
+	pageDisplayMilliseconds,
 } from './main-content-derived'
 import RoomPages from './RoomPages'
-
-const PAGING_INTERVAL_MSEC = Constants.pagingIntervalSeconds * 1000
 
 type SeatsProps = {
 	data: MonitorFirestoreData
@@ -151,13 +148,27 @@ const Seats: FC<SeatsProps> = ({ data, onReadError }) => {
 		}
 	}, [pageCount, queryPage])
 
-	useInterval(() => {
-		if (pageCount === 0) {
+	// 表示時間は「そのページを表示し始めた時点」の着席状況で決める。座席が更新されても
+	// タイマーを引き直さないため、更新が続いても切り替えは止まらない。表示中に着席・
+	// 退室があっても、そのページの残り時間は変わらない。
+	const displayedPageRef = useRef(pageProps[displayedPageIndex])
+	useEffect(() => {
+		displayedPageRef.current = pageProps[displayedPageIndex]
+	}, [displayedPageIndex, pageProps])
+
+	const queryPageIndex = getQueryPageIndex(queryPage, pageCount)
+	useEffect(() => {
+		// ?page= の固定表示と、切り替え先のないページ数では切り替えない。
+		if (queryPageIndex !== undefined || pageCount <= 1) {
 			return
 		}
-		const queryPageIndex = getQueryPageIndex(queryPage, pageCount)
-		setCurrentPageIndex(queryPageIndex ?? (displayedPageIndex + 1) % pageCount)
-	}, PAGING_INTERVAL_MSEC)
+		const id = setTimeout(() => {
+			setCurrentPageIndex((displayedPageIndex + 1) % pageCount)
+		}, pageDisplayMilliseconds(displayedPageRef.current))
+		return () => {
+			clearTimeout(id)
+		}
+	}, [displayedPageIndex, pageCount, queryPageIndex])
 
 	useEffect(() => {
 		console.log('[currentPageIndex]:', displayedPageIndex)

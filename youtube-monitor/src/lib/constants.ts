@@ -39,4 +39,6 @@ export const Constants = {
 	chimeSingleFilePath: '/chime/chime1.mp3',
 	chimeDoubleFilePath: '/chime/chime2.mp3',
 	pagingIntervalSeconds: 8,
+	// 着席者が0人のメンバー部屋の表示時間。部屋は飛ばさず、空席の番号だけ短く見せる。
+	emptyMemberRoomPagingIntervalSeconds: 5,
 }

@@ -1,4 +1,5 @@
 import { numSeatsOfRoomLayouts } from '../lib/common'
+import { Constants } from '../lib/constants'
 import type { SystemConstants } from '../lib/firestore'
 import {
 	buildRoomLayouts,
@@ -128,4 +129,18 @@ export function buildLayoutPageProps({
 		appendLayouts(memberLayouts, memberSeats, true)
 	}
 	return pages
+}
+
+/**
+ * ページの表示時間。着席者が0人のメンバー部屋だけ短くし、一般の部屋と
+ * 1人以上いるメンバー部屋は通常の時間にする。
+ */
+export const pageDisplayMilliseconds = (
+	page: Pick<LayoutPageProps, 'memberOnly' | 'usedSeats'> | undefined,
+): number => {
+	const seconds =
+		page?.memberOnly && page.usedSeats.length === 0
+			? Constants.emptyMemberRoomPagingIntervalSeconds
+			: Constants.pagingIntervalSeconds
+	return seconds * 1000
 }
