@@ -62,72 +62,64 @@ if (!['http:', 'https:'].includes(storybookUrl.protocol)) {
 }
 
 const profileDir = fs.mkdtempSync(path.join(os.tmpdir(), 'screen-guide-'));
+// ネットワークのポートは開かず、fd 3（Chrome への入力）と fd 4（Chrome からの出力）のパイプで
+// DevTools プロトコルを話す。メッセージは NUL 区切りの JSON。
 const chrome = spawn(
 	process.env.CHROME_BIN ?? 'google-chrome',
 	[
 		'--headless=new',
-		'--remote-debugging-port=0',
+		'--remote-debugging-pipe',
 		`--user-data-dir=${profileDir}`,
 		'--no-first-run',
 		'--hide-scrollbars',
 		'--force-color-profile=srgb',
 		'about:blank',
 	],
-	{ stdio: 'ignore' }
+	{ stdio: ['ignore', 'ignore', 'ignore', 'pipe', 'pipe'] }
 );
+const [, , , toChrome, fromChrome] = chrome.stdio;
 
-/** 自分が起動した Chrome の、ローカルのデバッグ用 WebSocket にだけ接続する。 */
-const connectToChrome = async () => {
-	for (let attempt = 0; attempt < 100; attempt++) {
-		try {
-			const port = Number(
-				fs.readFileSync(path.join(profileDir, 'DevToolsActivePort'), 'utf8').split('\n')[0]
-			);
-			if (Number.isInteger(port) && port > 0 && port < 65536) {
-				const targets = await (await fetch(`http://127.0.0.1:${port}/json`)).json();
-				const page = targets.find((target) => target.type === 'page');
-				const debuggerUrl = page && new URL(page.webSocketDebuggerUrl);
-				if (
-					debuggerUrl?.protocol === 'ws:' &&
-					debuggerUrl.hostname === '127.0.0.1' &&
-					Number(debuggerUrl.port) === port
-				) {
-					return new WebSocket(debuggerUrl);
-				}
-			}
-		} catch {
-			// Chrome の起動を待つ。
-		}
-		await sleep(200);
-	}
-	throw new Error('Chrome に接続できませんでした。');
-};
-
-const socket = await connectToChrome();
-await new Promise((resolve) => {
-	socket.onopen = resolve;
-});
 let lastId = 0;
 /** 応答を待っているリクエスト。キーは自分が振った整数の ID。 */
 const waiting = new Map();
-socket.onmessage = ({ data }) => {
-	const message = JSON.parse(data);
-	if (!Number.isInteger(message.id)) return;
-	const request = waiting.get(message.id);
-	if (request === undefined) return;
-	waiting.delete(message.id);
-	if (message.error) {
-		request.reject(new Error(message.error.message));
-	} else {
-		request.resolve(message.result);
+let pending = '';
+fromChrome.setEncoding('utf8');
+fromChrome.on('data', (chunk) => {
+	pending += chunk;
+	let end = pending.indexOf('\0');
+	while (end !== -1) {
+		const message = JSON.parse(pending.slice(0, end));
+		pending = pending.slice(end + 1);
+		end = pending.indexOf('\0');
+		if (!Number.isInteger(message.id)) continue;
+		const request = waiting.get(message.id);
+		if (request === undefined) continue;
+		waiting.delete(message.id);
+		if (message.error) {
+			request.reject(new Error(message.error.message));
+		} else {
+			request.resolve(message.result);
+		}
 	}
-};
-const send = (method, params = {}) =>
+});
+chrome.on('exit', () => {
+	for (const request of waiting.values()) {
+		request.reject(new Error('Chrome が終了しました。'));
+	}
+	waiting.clear();
+});
+
+const sendRaw = (method, params, sessionId) =>
 	new Promise((resolve, reject) => {
 		const id = ++lastId;
 		waiting.set(id, { resolve, reject });
-		socket.send(JSON.stringify({ id, method, params }));
+		toChrome.write(`${JSON.stringify({ id, method, params, sessionId })}\0`);
 	});
+
+// ブラウザ全体への命令で、撮影用のタブを開いて接続する。
+const { targetId } = await sendRaw('Target.createTarget', { url: 'about:blank' });
+const { sessionId } = await sendRaw('Target.attachToTarget', { targetId, flatten: true });
+const send = (method, params = {}) => sendRaw(method, params, sessionId);
 
 const evaluate = async (expression) => {
 	const { result, exceptionDetails } = await send('Runtime.evaluate', {
@@ -200,7 +192,6 @@ try {
 		console.log(file);
 	}
 } finally {
-	socket.close();
 	chrome.kill();
 	await sleep(500);
 	fs.rmSync(profileDir, { recursive: true, force: true, maxRetries: 5 });
