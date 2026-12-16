@@ -19,7 +19,7 @@ const (
 	// MyPageMyOption は `!my page`（別名）の項目名。
 	MyPageMyOption = "page"
 
-	// myPageEntryURLMaxLength は入口 URL の最大長。
+	// myPageEntryURLMaxLength は入口 URL（UTM を足す前。パスの文字はエスケープした後）の最大長。
 	// UTM を足した URL と短い一言、表示名を含む返信が、YouTube ライブチャットの
 	// 1メッセージの上限（200文字）の中で URL を分割されずに収まるようにする。
 	myPageEntryURLMaxLength = 64
@@ -53,9 +53,6 @@ func BuildMyPageEntryURL(raw string) (string, error) {
 	if raw == "" {
 		return "", nil
 	}
-	if len(raw) > myPageEntryURLMaxLength {
-		return "", ErrMyPageEntryURLTooLong
-	}
 	for _, r := range raw {
 		if r <= ' ' || r >= 0x7f || r == '\\' {
 			return "", ErrMyPageEntryURLUnparsable
@@ -78,7 +75,11 @@ func BuildMyPageEntryURL(raw string) (string, error) {
 	if u.Path == "" {
 		u.Path = "/"
 	}
-	return u.String() + "?" + myPageUTMQuery, nil
+	entryURL := u.String()
+	if len(entryURL) > myPageEntryURLMaxLength {
+		return "", ErrMyPageEntryURLTooLong
+	}
+	return entryURL + "?" + myPageUTMQuery, nil
 }
 
 func isMyPageCommandName(commandName string) bool {

@@ -28,7 +28,8 @@ func (app *WorkspaceApp) ConfigureMyPageEntryURL(ctx context.Context, raw string
 }
 
 // ReplyMyPageEntry はマイページの入口の URL を返信する。
-// 入室の有無にかかわらず誰でも使え、座席・利用者・作業時間のデータは読み書きしない。
+// 入室の有無にかかわらず誰でも使え、この処理では座席・利用者・作業時間のデータを読み書きしない。
+// 初めて発言した人の登録は、ほかの発言と同じく、コマンドの処理より前に ProcessMessage が行う。
 // 返信の頻度は !info や !rank と同じく制限しない。
 func (app *WorkspaceApp) ReplyMyPageEntry(ctx context.Context) {
 	if app.myPageEntryURL == "" {

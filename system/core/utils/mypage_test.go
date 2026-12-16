@@ -65,6 +65,7 @@ func TestBuildMyPageEntryURL_RejectsUnsafeValuesWithoutEchoingThem(t *testing.T)
 		{name: "non_ascii_host", raw: "https://例え.jp/", wantErr: ErrMyPageEntryURLUnparsable},
 		{name: "backslash", raw: `https://example.com\evil/`, wantErr: ErrMyPageEntryURLUnparsable},
 		{name: "bad_port", raw: "https://example.com:port/", wantErr: ErrMyPageEntryURLUnparsable},
+		{name: "too_long_after_escaping", raw: "https://example.com/" + strings.Repeat("|", 43), wantErr: ErrMyPageEntryURLTooLong},
 		{name: "too_long", raw: "https://example.com/" + strings.Repeat("a", 64), wantErr: ErrMyPageEntryURLTooLong},
 	}
 	for _, tt := range tests {
