@@ -200,11 +200,16 @@ const SeatBox: FC<SeatProps> = (props) => {
 	const { t } = useTranslation()
 	const { globalSeatId, isUsed, memberOnly, seatPosition, seatShape } = props
 	const seat = isUsed ? props.processingSeat : undefined
-	// 注文の絵の読み込みに失敗した（利用者, 絵の URL）。同じ席で作業・休憩・再開と更新されても
-	// 同じ組み合わせなら外したままにし、利用者か URL が変わればまた出す。
+	const orderedImageSrc =
+		seat && validateString(seat.menu_code)
+			? props.menuImageMap.get(seat.menu_code)
+			: undefined
+	// 読み込みに失敗した注文の絵（利用者, 入室時刻, 絵の URL）。同じ入室の間は、作業・休憩・再開と
+	// 更新されても外したままにする。どれかが変わった時点で忘れ、次からはまた出す。
+	const menuImageKey =
+		seat && `${seat.user_id}|${seat.entered_at.seconds}|${orderedImageSrc}`
 	const [failedMenuImage, setFailedMenuImage] = useState<string>()
-	if (seat === undefined && failedMenuImage !== undefined) {
-		// 退室したら忘れ、次に入った人には改めて絵を出す。
+	if (failedMenuImage !== undefined && failedMenuImage !== menuImageKey) {
 		setFailedMenuImage(undefined)
 	}
 	if (isUsed && seat === undefined) {
@@ -249,10 +254,6 @@ const SeatBox: FC<SeatProps> = (props) => {
 	const showStars = !showRank && appearance.num_stars > 0
 	const hasWorkName = validateString(workName)
 	// 注文した絵は休憩中でも表示する。読み込めなかった絵は外し、名前の幅を戻す。
-	const orderedImageSrc = validateString(seat.menu_code)
-		? props.menuImageMap.get(seat.menu_code)
-		: undefined
-	const menuImageKey = `${seat.user_id}|${orderedImageSrc}`
 	const menuImageSrc =
 		failedMenuImage === menuImageKey ? undefined : orderedImageSrc
 	const hasProfileImage =
