@@ -300,7 +300,8 @@ func newWorkNameTrendResponseParams(userInput string) responses.ResponseNewParam
 			Effort:  shared.ReasoningEffortMedium,
 			Summary: shared.ReasoningSummaryAuto,
 		},
-		Store: openai.Bool(true),
+		// 集計には保存が不要なため、省略時は保存される API 既定を避けて false を明示する。
+		Store: openai.Bool(false),
 		Instructions: openai.String(`作業内容の一覧を改行区切りで入力します。
 作業内容のトレンドのジャンルをランキング形式で上位5個を列挙してください。
 ランキングでは、そのジャンル名、代表的な作業項目（例）を含めるようにしてください。

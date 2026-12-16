@@ -51,6 +51,17 @@ func TestGenerateWorkNameTrendRankingsDoesNotLogWorkNamesOrResponse(t *testing.T
 		if !bytes.Contains(body, []byte(workName)) {
 			t.Error("expected synthetic work name in provider request")
 		}
+		var requestBody struct {
+			Store *bool `json:"store"`
+		}
+		if err := json.Unmarshal(body, &requestBody); err != nil {
+			t.Errorf("decode provider request: %v", err)
+		}
+		if requestBody.Store == nil {
+			t.Error("expected store to be explicitly set in provider request")
+		} else if *requestBody.Store {
+			t.Error("expected store=false in provider request")
+		}
 		w.Header().Set("Content-Type", "application/json")
 		if err := json.NewEncoder(w).Encode(completedMessagePayload("resp_ok_1", responseText)); err != nil {
 			t.Errorf("write provider response: %v", err)
