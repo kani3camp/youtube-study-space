@@ -122,6 +122,42 @@ func TestPostMessageLogsErrorAfterRefreshRetryFails(t *testing.T) {
 	assert.True(t, hasLogEntry(entries, "ERROR", "third post failed"))
 }
 
+func TestPostMessageProcessLogsExcludeReplyBody(t *testing.T) {
+	const privateReply = "PRIVATE_DISPLAY_NAME_987 PRIVATE_WORK_NAME_986"
+	receivedMessage := make(chan string, 1)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, "/youtube/v3/liveChat/messages", r.URL.Path)
+		var posted youtube.LiveChatMessage
+		if err := json.NewDecoder(r.Body).Decode(&posted); err != nil {
+			t.Errorf("failed to decode posted message: %v", err)
+			writeGoogleAPIError(t, w, http.StatusBadRequest, "badRequest")
+			return
+		}
+		var messageText string
+		if posted.Snippet != nil && posted.Snippet.TextMessageDetails != nil {
+			messageText = posted.Snippet.TextMessageDetails.MessageText
+		}
+		receivedMessage <- messageText
+		w.Header().Set("Content-Type", "application/json")
+		writeResponseBody(t, w, `{"id":"posted-message-id"}`)
+	}))
+	defer server.Close()
+
+	bot := &YoutubeLiveChatBot{
+		LiveChatID:        "live-chat-id",
+		BotYoutubeService: newTestYouTubeService(t, server),
+	}
+	logs := captureSlog(t)
+
+	err := bot.PostMessage(context.Background(), privateReply)
+
+	assert.NoError(t, err)
+	assert.Equal(t, privateReply, <-receivedMessage)
+	assert.NotContains(t, logs.String(), privateReply)
+	assert.NotContains(t, logs.String(), "PRIVATE_DISPLAY_NAME_987")
+	assert.NotContains(t, logs.String(), "PRIVATE_WORK_NAME_986")
+}
+
 func newTestYouTubeService(t *testing.T, server *httptest.Server) *youtube.Service {
 	t.Helper()
 

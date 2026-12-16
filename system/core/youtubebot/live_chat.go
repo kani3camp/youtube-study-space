@@ -144,7 +144,8 @@ func (b *YoutubeLiveChatBot) tryListMessages(ctx context.Context, nextPageToken 
 }
 
 func (b *YoutubeLiveChatBot) PostMessage(ctx context.Context, message string) error {
-	slog.Info("sending a message to Youtube Live.", "message", message)
+	// 返信本文には視聴者の表示名や作業名が含まれ得るため、送信イベントだけをログに残す。
+	slog.InfoContext(ctx, "sending a message to Youtube Live.")
 
 	if utf8.RuneCountInString(message) <= MaxLiveChatMessageLength {
 		return b.postMessage(ctx, message)

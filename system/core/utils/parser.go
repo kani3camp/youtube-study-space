@@ -3,7 +3,6 @@ package utils
 import (
 	"errors"
 	"fmt"
-	"log/slog"
 	"regexp"
 	"strconv"
 	"strings"
@@ -29,10 +28,7 @@ func ParseCommand(fullString string, isMember bool) (*CommandDetails, string) {
 			return nil, message
 		}
 		fullString = FormatStringToParse(fullString)
-		slog.Info("Replaced emoji command to text", "fullString", fullString)
 	}
-
-	slog.Info("formatted string", "fullString", fullString)
 
 	if strings.HasPrefix(fullString, CommandPrefix) || strings.HasPrefix(fullString, MemberCommandPrefix) {
 		slice := strings.Split(fullString, HalfWidthSpace)
