@@ -79,7 +79,7 @@ func TestI18nRealWorldUsage(t *testing.T) {
 		assert.Contains(t, seatMoveMsg, "勉強")
 		assert.Contains(t, seatMoveMsg, "1→2")
 		assert.Contains(t, seatMoveMsg, "30分")
-		assert.Contains(t, seatMoveMsg, "90分後")
+		assert.Contains(t, seatMoveMsg, "あと90分")
 	})
 
 	t.Run("ConcurrentAccess", func(t *testing.T) {
