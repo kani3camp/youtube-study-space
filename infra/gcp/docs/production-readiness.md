@@ -210,8 +210,9 @@ legacy quotaの作成用opt-inはcreateを提案するため、import準備や�
 
 - メール認証設定（[monitor-auth](../modules/monitor-auth/README.md)）
 - 本番の主要メール通知先（[`primary_email_adoption.py`](../scripts/primary_email_adoption.py)）：managed入力で選んだ通知先名と取り込みIDが完全に一致し、本番projectの数値IDで、アドレス・型・providerが一致し、before/afterの値が同一で、未知値と置換がない場合。sensitiveの印は宛先ラベルだけに付き、`update`はその印の追加だけ、`no-op`は印が変わらない場合に限ります。同じPlanのほかの資源はすべて`no-op`でなければならず、事後Planに取り込みが残れば停止します。選択と宛先・通知先名はmanaged入力だけで渡し、`normal.tfvars.json`に置くと実行前に停止します。
+- 両環境の MyPage S04 ログ除外（[`mypage_request_log_exclusion.py`](../scripts/mypage_request_log_exclusion.py)）：アドレス・型・provider・取り込みIDが一致し、有効な除外の値を変えない `no-op` の場合だけ。ほかの資源の変更や別の取り込みと同じPlanには混ぜられません。取り込み後も、この除外のcreate・update・deleteは拒否します。
 
-必要な権限は既存の通常identityで足ります。Plan SAは `monitoring.notificationChannels.get`、Apply SAは `monitoring.alertPolicies.update` を通常の権限カタログから持っています。
+通知先の採用と修復に必要な権限は既存の通常identityで足ります。Plan SAは `monitoring.notificationChannels.get`、Apply SAは `monitoring.alertPolicies.update` を通常の権限カタログから持っています。ログ除外は権限の追加が先に必要です（[手順](../README.md#mypage-リクエスト-url-のログ除外s04)）。
 
 取り消すときは次のとおりです。
 

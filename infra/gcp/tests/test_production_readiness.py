@@ -126,7 +126,7 @@ class ProductionMockPlanTest(unittest.TestCase):
                          "retained-bigquery-dataset", "retained-order-history", "retained-user-activity-history",
                          "firestore-export-topic", "firestore-export-scheduler", "firestore-export-function",
                          "runtime-aws-wif", "owned-project-apis", "monitor-auth",
-                         "mypage-metadata-cleanup-alerts"):
+                         "mypage-metadata-cleanup-alerts", "mypage-request-log-exclusion"):
                 shutil.copytree(GCP / "modules" / name, Path(directory) / "modules" / name,
                                 ignore=shutil.ignore_patterns(".terraform", "node_modules", "source.zip", "*debug.log",
                                                              "*.tfstate*", "*.tfplan", "*.tfvars*"))
