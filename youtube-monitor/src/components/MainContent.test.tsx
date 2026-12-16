@@ -1,7 +1,10 @@
 import { act, render, screen } from '@testing-library/react'
 import { Timestamp } from 'firebase/firestore'
 import type { MonitorFirestoreData } from '../hooks/use-monitor-firestore-data'
+import { numSeatsOfRoomLayouts } from '../lib/common'
 import { Constants } from '../lib/constants'
+import { getAllRooms } from '../rooms/rooms-config'
+import type { Seat } from '../types/api'
 import Seats from './MainContent'
 import type RoomPages from './RoomPages'
 
@@ -114,20 +117,51 @@ describe('MainContent paging', () => {
 		vi.unstubAllEnvs()
 	})
 
-	const renderPages = () => {
+	const pagesData = (memberSeats: Seat[] = [], generalSeats: Seat[] = []) => {
 		const data = monitorData({
 			ranking: [],
 			ranked_at: Timestamp.fromMillis(1),
 		})
+		data.memberSeats = memberSeats
+		data.generalSeats = generalSeats
 		if (data.constants) {
 			data.constants.youtube_membership_enabled = true
 		}
-		render(<Seats data={data} onReadError={vi.fn()} />)
+		return data
 	}
-	const advanceOnePage = () =>
+	const renderPages = () => {
+		render(<Seats data={pagesData()} onReadError={vi.fn()} />)
+	}
+	const advanceMilliseconds = (milliseconds: number) =>
 		act(() => {
-			vi.advanceTimersByTime(Constants.pagingIntervalSeconds * 1000)
+			vi.advanceTimersByTime(milliseconds)
 		})
+	const occupiedRoomMsec = Constants.pagingIntervalSeconds * 1000
+	const emptyRoomMsec = Constants.emptyRoomPagingIntervalSeconds * 1000
+	const passEmptyRoom = () => advanceMilliseconds(emptyRoomMsec)
+	const passOccupiedRoom = () => advanceMilliseconds(occupiedRoomMsec)
+	const seatedUser = (seatId: number): Seat => ({
+		seat_id: seatId,
+		user_id: `user-${seatId}`,
+		user_display_name: `member-${seatId}`,
+		work_name: '',
+		entered_at: Timestamp.fromMillis(1),
+		until: Timestamp.fromMillis(2),
+		appearance: {
+			schema_version: 1,
+			top_bar_color: '#000000',
+			rank: 0,
+			rank_visible: false,
+			num_stars: 0,
+		},
+		menu_code: '',
+		state: 'work',
+		current_state_started_at: Timestamp.fromMillis(1),
+		current_state_until: Timestamp.fromMillis(2),
+		cumulative_work_sec: 0,
+		daily_cumulative_work_sec: 0,
+		user_profile_image_url: '',
+	})
 	/** 表示中のページ番号。一般席のページ、メンバー席のページの順に並ぶ。 */
 	const displayedPages = () =>
 		roomPagesMock.mock.lastCall?.[0].pages.flatMap((page, index) =>
@@ -140,7 +174,7 @@ describe('MainContent paging', () => {
 
 		expect(displayedPages()).toEqual([1])
 		for (const expectedPage of [2, 3, 1]) {
-			advanceOnePage()
+			passEmptyRoom()
 			expect(displayedPages()).toEqual([expectedPage])
 		}
 	})
@@ -148,7 +182,185 @@ describe('MainContent paging', () => {
 	test('stays on the room named by an integer query page', () => {
 		routerQuery.page = '3'
 		renderPages()
-		advanceOnePage()
+		passEmptyRoom()
+
+		expect(displayedPages()).toEqual([3])
+	})
+
+	test('shows occupied general and member rooms for the normal interval', () => {
+		const secondRoomFirstSeatId =
+			numSeatsOfRoomLayouts(getAllRooms().generalBasicRooms.slice(0, 1)) + 1
+		render(
+			<Seats
+				data={pagesData(
+					[seatedUser(1)],
+					[seatedUser(1), seatedUser(secondRoomFirstSeatId)],
+				)}
+				onReadError={vi.fn()}
+			/>,
+		)
+
+		for (const [page, nextPage] of [
+			[1, 2],
+			[2, 3],
+			[3, 1],
+		]) {
+			advanceMilliseconds(occupiedRoomMsec - 1)
+			expect(displayedPages()).toEqual([page])
+			advanceMilliseconds(1)
+			expect(displayedPages()).toEqual([nextPage])
+		}
+	})
+
+	test('shows empty general and member rooms for the shorter interval without skipping them', () => {
+		renderPages()
+
+		for (const [page, nextPage] of [
+			[1, 2],
+			[2, 3],
+			[3, 1],
+		]) {
+			advanceMilliseconds(emptyRoomMsec - 1)
+			expect(displayedPages()).toEqual([page])
+			advanceMilliseconds(1)
+			expect(displayedPages()).toEqual([nextPage])
+		}
+	})
+
+	test('decides the interval for each room separately', () => {
+		render(
+			<Seats data={pagesData([], [seatedUser(1)])} onReadError={vi.fn()} />,
+		)
+
+		passOccupiedRoom()
+		expect(displayedPages()).toEqual([2])
+		passEmptyRoom()
+		expect(displayedPages()).toEqual([3])
+		passEmptyRoom()
+		expect(displayedPages()).toEqual([1])
+	})
+
+	test('keeps the interval decided when the page appeared if someone sits down meanwhile', () => {
+		const { rerender } = render(
+			<Seats data={pagesData()} onReadError={vi.fn()} />,
+		)
+		passEmptyRoom()
+		passEmptyRoom()
+		advanceMilliseconds(emptyRoomMsec - 1)
+		rerender(<Seats data={pagesData([seatedUser(1)])} onReadError={vi.fn()} />)
+		expect(displayedPages()).toEqual([3])
+		advanceMilliseconds(1)
+		expect(displayedPages()).toEqual([1])
+	})
+
+	test('keeps the switch time through repeated seat updates', () => {
+		const { rerender } = render(
+			<Seats data={pagesData()} onReadError={vi.fn()} />,
+		)
+		passEmptyRoom()
+		passEmptyRoom()
+		for (let i = 0; i < 4; i++) {
+			advanceMilliseconds(1000)
+			rerender(<Seats data={pagesData()} onReadError={vi.fn()} />)
+		}
+		expect(displayedPages()).toEqual([3])
+		advanceMilliseconds(1000)
+		expect(displayedPages()).toEqual([1])
+	})
+
+	test('uses the normal interval for a room that was occupied when it appeared, even if everyone leaves', () => {
+		const { rerender } = render(
+			<Seats data={pagesData([seatedUser(1)])} onReadError={vi.fn()} />,
+		)
+		passEmptyRoom()
+		passEmptyRoom()
+		advanceMilliseconds(emptyRoomMsec)
+		rerender(<Seats data={pagesData()} onReadError={vi.fn()} />)
+		expect(displayedPages()).toEqual([3])
+		advanceMilliseconds(occupiedRoomMsec - emptyRoomMsec)
+		expect(displayedPages()).toEqual([1])
+	})
+
+	test('applies the interval of the new page when the number of pages changes', () => {
+		const { rerender } = render(
+			<Seats data={pagesData([], [seatedUser(1)])} onReadError={vi.fn()} />,
+		)
+		passOccupiedRoom()
+		passEmptyRoom()
+		const shrunk = pagesData([], [seatedUser(1)])
+		if (shrunk.constants) {
+			shrunk.constants.youtube_membership_enabled = false
+		}
+		rerender(<Seats data={shrunk} onReadError={vi.fn()} />)
+		// メンバー部屋がなくなり、表示は人がいる一般の1ページ目に戻って通常の時間で切り替わる。
+		expect(displayedPages()).toEqual([1])
+		advanceMilliseconds(occupiedRoomMsec - 1)
+		expect(displayedPages()).toEqual([1])
+		advanceMilliseconds(1)
+		expect(displayedPages()).toEqual([2])
+	})
+
+	/** 臨時の部屋を加えた席数を指定する。DEV の基本の部屋は一般2部屋・メンバー1部屋。 */
+	const pagesDataWithTemporaryRoom = (kind: 'general' | 'member') => {
+		const data = pagesData()
+		if (data.constants) {
+			const rooms = getAllRooms()
+			data.constants.fixed_max_seats_enabled = false
+			data.constants.max_seats =
+				numSeatsOfRoomLayouts(rooms.generalBasicRooms) +
+				(kind === 'general' ? 1 : 0)
+			data.constants.member_max_seats =
+				numSeatsOfRoomLayouts(rooms.memberBasicRooms) +
+				(kind === 'member' ? 1 : 0)
+		}
+		return data
+	}
+
+	test('keeps the switch time of the displayed room when a room is added behind it', () => {
+		const { rerender } = render(
+			<Seats data={pagesData()} onReadError={vi.fn()} />,
+		)
+		passEmptyRoom()
+		passEmptyRoom()
+		advanceMilliseconds(emptyRoomMsec - 1)
+		rerender(
+			<Seats
+				data={pagesDataWithTemporaryRoom('member')}
+				onReadError={vi.fn()}
+			/>,
+		)
+		expect(displayedPages()).toEqual([3])
+		advanceMilliseconds(1)
+		expect(displayedPages()).toEqual([4])
+	})
+
+	test('shows a replaced room for its own interval when the number of pages stays the same', () => {
+		const { rerender } = render(
+			<Seats
+				data={pagesDataWithTemporaryRoom('member')}
+				onReadError={vi.fn()}
+			/>,
+		)
+		passEmptyRoom()
+		passEmptyRoom()
+		expect(displayedPages()).toEqual([3])
+		advanceMilliseconds(emptyRoomMsec - 1)
+		// 3ページ目が無人のメンバー部屋から、人がいる臨時の一般部屋に入れ替わる。
+		const replaced = pagesDataWithTemporaryRoom('general')
+		replaced.generalSeats = [
+			seatedUser(numSeatsOfRoomLayouts(getAllRooms().generalBasicRooms) + 1),
+		]
+		rerender(<Seats data={replaced} onReadError={vi.fn()} />)
+		advanceMilliseconds(occupiedRoomMsec - 1)
+		expect(displayedPages()).toEqual([3])
+		advanceMilliseconds(1)
+		expect(displayedPages()).toEqual([4])
+	})
+
+	test('stays on the room named by the query page even when it is an empty room', () => {
+		routerQuery.page = '3'
+		renderPages()
+		advanceMilliseconds(occupiedRoomMsec * 3)
 
 		expect(displayedPages()).toEqual([3])
 	})

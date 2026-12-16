@@ -1,4 +1,5 @@
 import { numSeatsOfRoomLayouts } from '../lib/common'
+import { Constants } from '../lib/constants'
 import type { SystemConstants } from '../lib/firestore'
 import {
 	buildRoomLayouts,
@@ -129,3 +130,23 @@ export function buildLayoutPageProps({
 	}
 	return pages
 }
+
+/**
+ * ページの表示時間。一般・メンバー限定のどちらでも、着席者が0人の部屋は短くし、
+ * 1人以上いる部屋は通常の時間にする。
+ */
+export const pageDisplayMilliseconds = (
+	page: Pick<LayoutPageProps, 'usedSeats'> | undefined,
+): number => {
+	const seconds =
+		page?.usedSeats.length === 0
+			? Constants.emptyRoomPagingIntervalSeconds
+			: Constants.pagingIntervalSeconds
+	return seconds * 1000
+}
+
+/** 席の番号の範囲とレイアウトで、同じ部屋のページかどうかを判定する。着席状況は比べない。 */
+export const isSameRoom = (a: LayoutPageProps, b: LayoutPageProps): boolean =>
+	a.memberOnly === b.memberOnly &&
+	a.firstSeatId === b.firstSeatId &&
+	a.roomLayout === b.roomLayout

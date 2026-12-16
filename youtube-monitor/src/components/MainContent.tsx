@@ -1,9 +1,7 @@
 import { useRouter } from 'next/router'
-import { type FC, useEffect, useMemo, useState } from 'react'
+import { type FC, useEffect, useMemo, useRef, useState } from 'react'
 import type { MonitorFirestoreData } from '../hooks/use-monitor-firestore-data'
 import api from '../lib/api-config'
-import { useInterval } from '../lib/common'
-import { Constants } from '../lib/constants'
 import fetcher from '../lib/fetcher'
 import { getAllRooms } from '../rooms/rooms-config'
 import type { SetDesiredMaxSeatsResponse } from '../types/api'
@@ -13,11 +11,12 @@ import {
 	type DerivedRoomState,
 	deriveRoomState,
 	getQueryPageIndex,
+	isSameRoom,
 	normalizePageIndex,
+	pageDisplayMilliseconds,
 } from './main-content-derived'
 import RoomPages from './RoomPages'
-
-const PAGING_INTERVAL_MSEC = Constants.pagingIntervalSeconds * 1000
+import type { LayoutPageProps } from './SeatsPage'
 
 type SeatsProps = {
 	data: MonitorFirestoreData
@@ -151,13 +150,36 @@ const Seats: FC<SeatsProps> = ({ data, onReadError }) => {
 		}
 	}, [pageCount, queryPage])
 
-	useInterval(() => {
-		if (pageCount === 0) {
+	// 表示時間は「その部屋を表示し始めた時点」の着席状況で決め、次へ切り替える時刻を保持する。
+	// 座席の更新や部屋の増減があっても、同じ部屋を表示している間は切り替える時刻を変えない。
+	// 部屋の増減で表示中の部屋が入れ替わったときは、新しい部屋の着席状況で決め直す。
+	const displayedPage = pageProps[displayedPageIndex]
+	const queryPageIndex = getQueryPageIndex(queryPage, pageCount)
+	const shownRoomRef = useRef<{ page: LayoutPageProps; switchAt: number }>(
+		undefined,
+	)
+	useEffect(() => {
+		// ?page= の固定表示と、切り替え先のないページ数では切り替えない。
+		if (!displayedPage || queryPageIndex !== undefined || pageCount <= 1) {
+			shownRoomRef.current = undefined
 			return
 		}
-		const queryPageIndex = getQueryPageIndex(queryPage, pageCount)
-		setCurrentPageIndex(queryPageIndex ?? (displayedPageIndex + 1) % pageCount)
-	}, PAGING_INTERVAL_MSEC)
+		if (
+			!shownRoomRef.current ||
+			!isSameRoom(shownRoomRef.current.page, displayedPage)
+		) {
+			shownRoomRef.current = {
+				page: displayedPage,
+				switchAt: performance.now() + pageDisplayMilliseconds(displayedPage),
+			}
+		}
+		const id = setTimeout(() => {
+			setCurrentPageIndex((displayedPageIndex + 1) % pageCount)
+		}, shownRoomRef.current.switchAt - performance.now())
+		return () => {
+			clearTimeout(id)
+		}
+	}, [displayedPage, displayedPageIndex, pageCount, queryPageIndex])
 
 	useEffect(() => {
 		console.log('[currentPageIndex]:', displayedPageIndex)
