@@ -112,6 +112,10 @@
 "force-move" = "@{0} 님이 {1}번 좌석의 사용 가능 시간 한도에 도달하여 좌석을 이동합니다💨"   # 0: userName, 1: seatID
 "clear-work" = "@{0} 님, 작업 내용을 리셋했습니다🧹({1}번 좌석)"
 
+[hint]
+"add-prefix" = "「{0}」처럼 앞에 「!」를 붙여주세요✍️" # 0: Example
+"in-seat-number" = "좌석을 직접 고르려면 「{0}」, 좌석을 자동으로 배정받으려면 「{1}」를 입력해주세요🪑" # 0: SeatCommand, 1: InCommand
+
 [parse]
 "isolated-!" = "느낌표는 옆 문자와 붙여서 사용하세요 ✍️"
 "non-half-width-!" = "느낌표는 반각 문자로 사용하세요 ✍️"

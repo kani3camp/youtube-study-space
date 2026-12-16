@@ -391,6 +391,16 @@ func OthersClearWork(username string, seat string) string {
 	return engine.TranslateDefault("others:clear-work", username, seat)
 }
 
+// HintAddPrefix: key "hint:add-prefix"
+func HintAddPrefix(example string) string {
+	return engine.TranslateDefault("hint:add-prefix", example)
+}
+
+// HintInSeatNumber: key "hint:in-seat-number"
+func HintInSeatNumber(seatCommand string, inCommand string) string {
+	return engine.TranslateDefault("hint:in-seat-number", seatCommand, inCommand)
+}
+
 // ParseInvalidSeatId: key "parse:invalid-seat-id"
 func ParseInvalidSeatId() string {
 	return engine.TranslateDefault("parse:invalid-seat-id")

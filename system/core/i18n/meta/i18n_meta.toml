@@ -107,6 +107,10 @@ cleared = ["username: string"]
 force-move = ["username: string", "seat: string"]
 clear-work = ["username: string", "seat: string"]
 
+[hint]
+add-prefix = ["example: string"]
+in-seat-number = ["seatCommand: string", "inCommand: string"]
+
 [parse]
 "isolated-!" = []
 "non-half-width-!" = []

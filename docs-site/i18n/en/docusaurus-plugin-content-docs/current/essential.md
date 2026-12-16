@@ -10,6 +10,8 @@ Commands start with `!`.
 
 Command names are case-insensitive (`!in` and `!IN` are the same). Write option names such as `work` and `min` in lowercase.
 
+If you forget the `!` and write something like `iseat` or `in 117`, the bot replies in chat with the correct way to write it (the command is not run).
+
 ## !in
 
 ### Enter the room

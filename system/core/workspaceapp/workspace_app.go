@@ -39,6 +39,9 @@ type WorkspaceApp struct {
 
 	nowFunc func() time.Time // テストの時刻注入用
 
+	// missingPrefixHints は `!` の付け忘れへの案内の返信頻度を制限する（メモリ上のみ）。
+	missingPrefixHints missingPrefixHintLimiter
+
 	// transferCollectionHistoryFunc は日次バッチの前日分 BigQuery 転送を差し替えるテスト用の注入点。
 	// nil のときは transferYesterdayCollectionHistoryToBigquery を使う。
 	transferCollectionHistoryFunc func(ctx context.Context, clientOption option.ClientOption) error
@@ -377,6 +380,12 @@ func (app *WorkspaceApp) ProcessMessage(
 	commandDetails, message := utils.ParseCommand(commandString, isChatMember)
 	if message != "" { // システム内部のエラーではなく入力コマンド不正のため、nilを返す
 		app.MessageToLiveChat(ctx, i18nmsg.CommonSir(app.ProcessedUserDisplayName)+message)
+		return nil
+	}
+
+	// プレフィックスのない発言はコマンドとして扱わない。確実な書き間違いにだけ案内を返す。
+	if commandDetails.CommandType == utils.NotCommand {
+		app.replyMissingPrefixHint(ctx, commandString)
 		return nil
 	}
 

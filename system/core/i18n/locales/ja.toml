@@ -112,6 +112,10 @@
 "force-move" = "@{0} さんが{1}番席での入室時間の一時上限に達したため、席を移動します💨"   # 0: userName, 1:  seatID
 "clear-work" = "@{0} さん、作業内容をリセットしました🧹（{1}番席）"
 
+[hint]
+"add-prefix" = "「{0}」のように、頭に「!」を付けてください✍️" # 0: Example
+"in-seat-number" = "席を選ぶなら「{0}」、席をおまかせにするなら「{1}」と入力してください🪑" # 0: SeatCommand, 1: InCommand
+
 [parse]
 "isolated-!" = "びっくりマークは隣の文字とくっつけてください✍️"
 "non-half-width-!" = "びっくりマークは半角にしてください✍️"
