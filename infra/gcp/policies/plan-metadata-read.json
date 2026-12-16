@@ -73,6 +73,8 @@
       "permissions": [
         "logging.buckets.get",
         "logging.buckets.list",
+        "logging.exclusions.get",
+        "logging.exclusions.list",
         "logging.logMetrics.get",
         "logging.logMetrics.list",
         "logging.settings.get",

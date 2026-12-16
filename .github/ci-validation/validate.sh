@@ -84,6 +84,8 @@ case "$1" in
         python3 -B infra/gcp/tests/test_primary_email_adoption.py
         # Test the MyPage metadata cleanup alert policies and their DEV wiring
         python3 -B infra/gcp/tests/test_mypage_metadata_cleanup_alerts.py
+        # Test the MyPage S04 request-log exclusion, adoption and least-privilege IAM
+        python3 -B infra/gcp/tests/test_mypage_request_log_exclusion.py
         python3 -B infra/gcp/scripts/test_monitor_auth_terraform.py
         # Validate MyPage OAuth TTL Terraform
         bash infra/mypage-oauth-ttl/scripts/check-local.sh

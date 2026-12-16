@@ -197,6 +197,36 @@ MyPage の公開メタデータを削除する 2 つの Cloud Run Job（`mypage-
 
 無効にするときは入力を `false` に戻します。5 件の `delete` になるため、同じ PR の `normal-operations.json` に各アドレスと `["delete"]` を記載します。
 
+## MyPage リクエスト URL のログ除外（S04）
+
+`mypage-api` のリクエストログから OAuth コールバック URL とクエリ付き `/api/` URL を除く既存の除外 `mypage-sensitive-request-url`（`_Default` sink）を、両 root の `module.mypage_request_log_exclusion` で定義しています。filter の正本と不変条件は [モジュールの README](modules/mypage-request-log-exclusion/README.md) を参照してください。
+
+- 有効化は非秘密の入力 `mypage_request_log_exclusion_enabled`（既定 `false`）を、その環境の `normal.tfvars.json` に `true` で記載する通常変更です。既定のままなら、両環境とも Plan は変わりません。
+- 資源と `import` は同じ入力で同時に有効になります。既存の除外がなければ取り込みがエラーになり、新規作成はされません。
+- 通常経路は、この除外の値を変えない取り込み（`no-op`）だけを [型付きの例外](scripts/mypage_request_log_exclusion.py) として許可します。filter などに差があれば `update` になるため停止します。ほかの資源の変更や別の取り込みとは同じ Plan に混ぜられず、事後 Plan に取り込みが残れば停止します。
+- 必要な権限は、Plan 用ロールに `logging.exclusions.get` / `list`、Apply 用ロールに同じ読み取りと `create` / `update` / `delete` です。ログ本文を読む権限は要りません。コードの変更だけでは実際のロールは変わりません。
+
+**権限の反映より先に有効にしないでください。** その環境の Core の Plan（DEV では PR Plan も含む）が、除外を読めずにすべて失敗します。DEV を終えてから本番へ進みます。
+
+1. DEV のロールに権限を反映します。Plan 用の共通ロールは [Plan の構成参照権限の手順](docs/plan-read-access.md)、続いて Apply 用ロールは `bootstrap_normal_ops.py`（先に `--check`）で更新します。Plan 用の共通ロールは MyPage の Plan 用 SA と共有しているため、その SA にも同じ読み取りが付きます。
+2. DEV の `normal.tfvars.json` に `"mypage_request_log_exclusion_enabled": true` を記載する PR を作ります。Plan が取り込み 1 件だけで、`create` / `update` / `delete` がないことを確かめます。
+3. 同じ HEAD から `Terraform`（`environment=development`、`component=core`）を `operation=plan`、`operation=apply` の順に実行し、事後 full-root no-op を確認します。
+4. 合成のコールバック URL とクエリ付きの API URL がリクエストログに残らず、クエリのない URL は残ることを確かめます。実際の `code` / `state` は使いません。
+5. 本番のロールに、次のコマンドで権限を追加し、読み戻します。`bootstrap_production_normal_ops.py` は、既存ロールの権限がカタログと違うと停止し、更新はしないため、この追加には使えません。
+
+   ```bash
+   gcloud iam roles update terraformNormalPlan --project=youtube-study-space \
+     --add-permissions=logging.exclusions.get,logging.exclusions.list
+   gcloud iam roles update terraformNormalApply --project=youtube-study-space \
+     --add-permissions=logging.exclusions.get,logging.exclusions.list,logging.exclusions.create,logging.exclusions.update,logging.exclusions.delete
+   gcloud iam roles describe terraformNormalPlan --project=youtube-study-space
+   gcloud iam roles describe terraformNormalApply --project=youtube-study-space
+   ```
+
+6. 本番の `normal.tfvars.json` に同じ入力を記載する PR を作り、`main` へ取り込んだ後、`environment=production` で手順 3・4 と同じ確認をします。
+
+取り込んだ後に入力を `false` へ戻すと削除の Plan になり、`prevent_destroy` で停止します。除外が Terraform の外で削除された場合も、取り込みのエラーで Plan が停止します。秘匿を優先し、同じ名前と filter の除外を先に手で作り直してから、取り込みをやり直します。
+
 ## 完了済み移行経路の撤去
 
 既存資源の取り込みはDEV・PRODとも完了しています。[Issue #1191](https://github.com/kani3camp/youtube-study-space/issues/1191)に実行記録を残し、
@@ -207,7 +237,7 @@ MyPage の公開メタデータを削除する 2 つの Cloud Run Job（`mypage-
 
 通常Plan/Applyは既存の管理対象・private tfvarsを維持します。既存Secretのwire schema名と4field形式は互換性のため保持し、
 入力・JSON/圧縮処理、State読取とprovider schema検証は`terraform_runtime.py`を使います。
-新しいimportやStateの初期化が必要な場合は、通常Applyへ流さず、目的と権限を明示して別途設計します。通常経路で許可する取り込みは、型と条件を限定した例外（メール認証設定、[本番の主要メール通知先](docs/production-readiness.md#本番の主要メール通知先の採用と通知の修復)）だけです。
+新しいimportやStateの初期化が必要な場合は、通常Applyへ流さず、目的と権限を明示して別途設計します。通常経路で許可する取り込みは、型と条件を限定した例外（メール認証設定、[本番の主要メール通知先](docs/production-readiness.md#本番の主要メール通知先の採用と通知の修復)、[MyPage リクエスト URL のログ除外](#mypage-リクエスト-url-のログ除外s04)）だけです。
 
 ## ディレクトリと現行の責務
 
@@ -239,6 +269,7 @@ python3 -B infra/gcp/tests/test_terraform_normal_ops.py
 python3 -B infra/gcp/tests/test_terraform_normal_ops_native.py
 python3 -B infra/gcp/tests/test_primary_email_adoption.py
 python3 -B infra/gcp/tests/test_mypage_metadata_cleanup_alerts.py
+python3 -B infra/gcp/tests/test_mypage_request_log_exclusion.py
 terraform fmt -check -recursive infra/gcp
 for env in dev prod; do
   (cd "infra/gcp/environments/$env" && terraform init -backend=false -lockfile=readonly && terraform validate)

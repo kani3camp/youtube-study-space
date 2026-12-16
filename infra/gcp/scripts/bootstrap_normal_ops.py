@@ -24,7 +24,7 @@ ROOTS = {
     'bigquery.routines', 'monitoring.alertPolicies', 'monitoring.notificationChannels',
     'monitoring.dashboards', 'monitoring.uptimeCheckConfigs', 'monitoring.services',
     'monitoring.slos', 'serviceusage.services', 'serviceusage.operations', 'logging.sinks',
-    'logging.logMetrics', 'logging.buckets', 'logging.views', 'logging.settings',
+    'logging.logMetrics', 'logging.buckets', 'logging.views', 'logging.settings', 'logging.exclusions',
     'secretmanager.secrets', 'secretmanager.locations', 'secretmanager.versions',
     'iam.serviceAccounts', 'iam.workloadIdentityPools', 'iam.workloadIdentityPoolProviders',
 }

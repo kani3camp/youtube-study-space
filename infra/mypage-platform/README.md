@@ -52,7 +52,7 @@ Terraform が作れない前提（番号固定の Secret 値、環境別 Registr
 3. Signer 権限は専用 SA 自身の `roles/iam.serviceAccountTokenCreator`、Secret Accessor は各 secret、Firestore は `roles/datastore.user` をプロジェクト単位で付与します。現状 Firestore IAM はコレクション単位に絞れないため他データにも権限が及びます（D01 削除運用と合わせて実審査し、より限定的なカスタムロールの採否を評価します。運用 SA の他権限もオーナー確認まで勝手に付けません）。
 4. `INGRESS_TRAFFIC_ALL` は Hosting 転送用です。公開 Invoker はオーナーの付与を取り込むだけで、公開時もアプリ側の Auth / App Check / SAC / Origin 検証を維持し、直 URL・Host/callback・Cookie `__session` の実経路試験は別条件とします。また `MYPAGE_INFRASTRUCTURE_READY=true` は起動時の要求フラグであり、公開準備の完了証明ではありません。
 
-※本ルートは Google APIs の所有権、Firebase Auth / App Check / Hosting site、DEV の配備者（Backend / Operator / Hosting）の SA・WIF、Cloud Run Service 上の配備者バインディング（両環境）、OAuth コンソールクライアント、Artifact Registry の既存資源、Firestore DB/インデックス、メタデータ削除以外の Cloud Scheduler、監視アラート・通知先（`infra/gcp` の管轄）、Privacy の実削除の実行は作成せず、既存 `google_project_service` と二重管理しません。
+※本ルートは Google APIs の所有権、Firebase Auth / App Check / Hosting site、DEV の配備者（Backend / Operator / Hosting）の SA・WIF、Cloud Run Service 上の配備者バインディング（両環境）、OAuth コンソールクライアント、Artifact Registry の既存資源、Firestore DB/インデックス、メタデータ削除以外の Cloud Scheduler、監視アラート・通知先・S04 リクエストログ除外（`infra/gcp` の管轄）、Privacy の実削除の実行は作成せず、既存 `google_project_service` と二重管理しません。
 
 ---
 
@@ -147,8 +147,12 @@ Terraform のリソーススキーマ・computed 属性・`etag`・空 map/list 
 
 なお 2026-10 の旧方式で使っていた 4 値のリリース設定ファイルは削除済み（Git 履歴のみ保持）であり、以降の通常アプリ更新は [Backend CI 手順](../../docs/mypage/release/backend-ci.md) の専用 deployer が v1 `resourceVersion` 付き PUT でイメージのみ更新します（初回接続時のみ固定ホスト環境変数 1 個を追加し、以降は環境変数・Secret・IAM 等を不変のまま維持して Terraform apply を行いません）。オーナー更新後に `mypage-api-00002-qcs` の Ready と App Check 欠落 `403`・不正 Origin `400`・method `405` を確認した際、[run 39592888606](https://github.com/kani3camp/youtube-study-space/actions/runs/39592888606) の Plan は自動命名時の空 `template.revision` により `runtime-owner-refresh-ready` で停止しましたが、更新前後とも空の場合のみ許可し、固定サービスの最新 Ready/Created 一致・成功 condition・最新 100% トラフィック・`generation+1` の検証は維持しています。
 
-### S04 実測後の DEV リクエスト URL 保存抑止
+### S04 リクエスト URL の保存抑止（DEV・本番）
 
-2026-10-21 11:16 UTC に合成コールバックで `code`/`state` クエリが Cloud Run リクエストログに残ることを確認したため（実 OAuth は未実施）、オーナーが既存 sink 一覧とフィルタ確認のうえ `_Default` sink に `mypage-api` の callback URL とクエリ付き API URL のみを除外する exclusion（`mypage-sensitive-request-url`）を手動適用し、読み戻しと別合成マーカーで再確認しました（Terraform State 外・JSON 非コード管理、DEV のみ）。
+OAuth コールバックの `code` / `state` や、API のクエリに含まれる値は、Cloud Run のリクエストログにそのまま残ります。これを防ぐため、`_Default` sink に `mypage-api` のコールバック URL とクエリ付き API URL だけを除く除外 `mypage-sensitive-request-url` を置いています。オーナーが DEV は 2026-10-21、本番は 2026-11-22 に、project だけを変えた同じ filter で作成し、合成リクエストで効果を確認しました（本番の記録は [Issue #1133](https://github.com/kani3camp/youtube-study-space/issues/1133#issuecomment-7071763563)）。
 
-クエリなしの通常 API リクエストやアプリ/セキュリティ/監査/システムログ、他サービス/プロジェクトは対象外であり、既存の合成記録も保持期間中は既存閲覧境界内に残ります。この局所修正だけで Hosting/CDN や実 OAuth を含む全層の S04 完了とは扱いません（実 Auth・実データ削除・本番は対象外）。
+この除外は本ルートではなく [`infra/gcp`](../gcp/README.md#mypage-リクエスト-url-のログ除外s04) で定義します。Logging の構成を扱う権限は `infra/gcp` の Plan / Apply 用 SA にあり、本ルートの Apply 用 SA は持たないためです。filter の正本は [共有モジュール](../gcp/modules/mypage-request-log-exclusion/main.tf) です。
+
+Terraform の State への取り込みは、環境ごとに権限を反映してから `mypage_request_log_exclusion_enabled` を有効にして行います（既定は無効）。[取り込みの手順](../gcp/README.md#mypage-リクエスト-url-のログ除外s04) の Apply と事後 no-op が終わるまで、その環境の除外は手動管理のままです。取り込みの状況は [Issue #1645](https://github.com/kani3camp/youtube-study-space/issues/1645) で管理します。
+
+クエリなしの通常 API リクエスト、アプリ / セキュリティ / 監査 / システムログ、他サービス / プロジェクトは対象外です。除外の作成前に記録されたログは、保持期間中は既存の閲覧境界内に残ります。この除外だけで Hosting / CDN を含む全層の S04 完了とは扱わず、実経路の確認は [E2E 手順](../../docs/mypage/release/e2e.md#canon-s01--s04-実経路セキュリティ検証) に従います。
