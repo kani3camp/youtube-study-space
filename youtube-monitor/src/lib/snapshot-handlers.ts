@@ -1,6 +1,10 @@
 import type { Seat, WorkNameTrend } from '../types/api'
 import type { SystemConstants } from './firestore'
 import { MonitorConfigMissingError } from './monitor-access-issues'
+import {
+	InvalidWorkNameTrendError,
+	isValidWorkNameTrend,
+} from './work-name-trend'
 
 type ConstantsSnapshotLike = {
 	exists: () => boolean
@@ -36,7 +40,8 @@ export const handleConstantsSnapshot = (
 
 /**
  * `work-name-trend` コレクションのスナップショットを検証して通知する。
- * 0 件の場合は何もしない。複数件の場合は例外を投げず onReadError に通知する。
+ * 0 件または不正なドキュメントの場合は直前の正常な表示を維持するため通知せず無視する。
+ * 複数件の場合は例外を投げず onReadError に通知する。
  */
 export const handleWorkNameTrendSnapshot = (
 	snapshot: WorkNameTrendSnapshotLike,
@@ -54,7 +59,20 @@ export const handleWorkNameTrendSnapshot = (
 		onReadError(error)
 		return
 	}
-	onWorkNameTrend(snapshot.docs[0].data())
+	let workNameTrend: WorkNameTrend
+	try {
+		workNameTrend = snapshot.docs[0].data()
+	} catch (error) {
+		const reason =
+			error instanceof InvalidWorkNameTrendError ? error.reason : 'read_error'
+		console.warn(`Ignored malformed work-name-trend snapshot (${reason})`)
+		return
+	}
+	if (!isValidWorkNameTrend(workNameTrend)) {
+		console.warn('Ignored malformed work-name-trend snapshot (invalid_shape)')
+		return
+	}
+	onWorkNameTrend(workNameTrend)
 }
 
 type SeatsSnapshotLike = {

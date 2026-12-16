@@ -1,5 +1,5 @@
 import { act, render, screen } from '@testing-library/react'
-import type { Timestamp } from 'firebase/firestore'
+import { Timestamp } from 'firebase/firestore'
 import { resetMeasureContextForTest } from '../hooks/use-measured-text'
 import type { WorkNameTrend } from '../types/api'
 import BottomBar from './BottomBar'
@@ -20,7 +20,7 @@ const trendOf = (...genres: string[]): WorkNameTrend => ({
 		count: 10 - index,
 		examples: [`${genre}の例`],
 	})),
-	ranked_at: {} as Timestamp,
+	ranked_at: Timestamp.fromMillis(0),
 })
 
 const memberOnlyPages = [false, false, true, true]
@@ -159,6 +159,44 @@ describe('BottomBar work trend', () => {
 		advance(TREND_HOLD_MS)
 		advance(TREND_FADE_MS)
 		expect(shownText()).toBe('集計中です')
+	})
+
+	test.each([
+		['ranking is null', { ranking: null, ranked_at: Timestamp.fromMillis(0) }],
+		[
+			'examples is null',
+			{
+				ranking: [{ rank: 1, genre: '語学', count: 2, examples: null }],
+				ranked_at: Timestamp.fromMillis(0),
+			},
+		],
+		[
+			'ranking contains null and invalid entries',
+			{
+				ranking: [
+					null,
+					{ rank: 1, genre: '', count: 2, examples: ['a'] },
+					{ rank: 2, genre: '語学', count: 0, examples: ['a'] },
+				],
+				ranked_at: Timestamp.fromMillis(0),
+			},
+		],
+		['workNameTrend is undefined', undefined],
+	])(
+		'falls back to the safe waiting text without crashing when %s',
+		(_name, malformed) => {
+			render(bar(malformed as unknown as WorkNameTrend))
+			expect(shownText()).toBe('集計中です')
+			expect(document.body.textContent).not.toMatch(/Error|Invalid|TypeError/i)
+		},
+	)
+
+	test('does not crash when ranked_at is missing', () => {
+		const withoutRankedAt = {
+			ranking: trendOf('語学').ranking,
+		} as unknown as WorkNameTrend
+		render(bar(withoutRankedAt))
+		expect(shownText()).toBe('語学10人語学の例')
 	})
 })
 

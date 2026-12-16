@@ -76,9 +76,12 @@ func UpdateWorkNameTrend(ctx context.Context) error {
 			slog.ErrorContext(ctx, "timeout warning in update_work_name_trend during UpdateWorkNameTrend", "error_class", "deadline_exceeded")
 			return nil
 		}
-		slog.ErrorContext(ctx, "failed to update work name trends",
-			logging.ErrorClassAttrs("trend_update_failed", err)...,
-		)
+		attrs := logging.ErrorClassAttrs("trend_update_failed", err)
+		var trendRespErr *workspaceapp.WorkNameTrendResponseError
+		if errors.As(err, &trendRespErr) {
+			attrs = append(attrs, trendRespErr.LogAttrs()...)
+		}
+		slog.ErrorContext(ctx, "failed to update work name trends", attrs...)
 		return nil
 	}
 

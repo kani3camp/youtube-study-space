@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"strings"
 
@@ -18,6 +19,93 @@ import (
 	"app.modules/core/utils"
 	"app.modules/internal/logging"
 )
+
+const (
+	maxWorkNameTrendRankings = 5
+	minWorkNameTrendRank     = 1
+	maxWorkNameTrendRank     = 5
+	minWorkNameTrendCount    = 1
+	minWorkNameTrendExamples = 1
+	maxWorkNameTrendExamples = 5
+)
+
+// WorkNameTrendFailureReason は作業トレンドAI応答の検証失敗種別を表す。
+type WorkNameTrendFailureReason string
+
+const (
+	WorkNameTrendFailureNilResponse          WorkNameTrendFailureReason = "nil_response"
+	WorkNameTrendFailureIncomplete           WorkNameTrendFailureReason = "incomplete"
+	WorkNameTrendFailureUnexpectedStatus     WorkNameTrendFailureReason = "unexpected_status"
+	WorkNameTrendFailureResponseError        WorkNameTrendFailureReason = "response_error"
+	WorkNameTrendFailureRefusal              WorkNameTrendFailureReason = "refusal"
+	WorkNameTrendFailureUnexpectedOutputType WorkNameTrendFailureReason = "unexpected_output_type"
+	WorkNameTrendFailureUnexpectedContent    WorkNameTrendFailureReason = "unexpected_content_type"
+	WorkNameTrendFailureMissingOutputText    WorkNameTrendFailureReason = "missing_output_text"
+	WorkNameTrendFailureEmptyOutputText      WorkNameTrendFailureReason = "empty_output_text"
+	WorkNameTrendFailureInvalidJSON          WorkNameTrendFailureReason = "invalid_json"
+	WorkNameTrendFailureSchemaMismatch       WorkNameTrendFailureReason = "schema_mismatch"
+)
+
+// WorkNameTrendResponseError は作業トレンドAI応答の検証失敗を表す。
+// Error() には生応答や作業名を含めず、固定の分類情報だけを返す。
+type WorkNameTrendResponseError struct {
+	FailureReason     WorkNameTrendFailureReason
+	ValidationCode    string
+	ResponseID        string
+	ResponseStatus    string
+	IncompleteReason  string
+	ResponseErrorCode string
+	Cause             error
+}
+
+func (e *WorkNameTrendResponseError) Error() string {
+	if e.ValidationCode != "" {
+		return fmt.Sprintf("work name trend response invalid: %s (%s)", e.FailureReason, e.ValidationCode)
+	}
+	return fmt.Sprintf("work name trend response invalid: %s", e.FailureReason)
+}
+
+func (e *WorkNameTrendResponseError) Unwrap() error {
+	return e.Cause
+}
+
+// LogAttrs はログ出力しても安全な構造化診断属性を返す。
+func (e *WorkNameTrendResponseError) LogAttrs() []any {
+	attrs := []any{
+		slog.String("failure_reason", string(e.FailureReason)),
+	}
+	if e.ValidationCode != "" {
+		attrs = append(attrs, slog.String("validation_code", e.ValidationCode))
+	}
+	if id := sanitizeWorkNameTrendLogToken(e.ResponseID, 128); id != "" {
+		attrs = append(attrs, slog.String("response_id", id))
+	}
+	if st := sanitizeWorkNameTrendLogToken(e.ResponseStatus, 64); st != "" {
+		attrs = append(attrs, slog.String("response_status", st))
+	}
+	if reason := sanitizeWorkNameTrendLogToken(e.IncompleteReason, 64); reason != "" {
+		attrs = append(attrs, slog.String("incomplete_reason", reason))
+	}
+	if code := sanitizeWorkNameTrendLogToken(e.ResponseErrorCode, 64); code != "" {
+		attrs = append(attrs, slog.String("response_error_code", code))
+	}
+	return attrs
+}
+
+// sanitizeWorkNameTrendLogToken は ID や列挙値らしい短い識別子だけを通し、自由文の混入を防ぐ。
+func sanitizeWorkNameTrendLogToken(s string, maxLen int) string {
+	if s == "" || len(s) > maxLen {
+		return ""
+	}
+	for _, r := range s {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '_', r == '-', r == '.':
+		default:
+			return ""
+		}
+	}
+	return s
+}
 
 func (app *WorkspaceApp) UpdateWorkNameTrend(ctx context.Context, apiKey string) error {
 	slog.Info(utils.NameOf(app.UpdateWorkNameTrend))
@@ -67,7 +155,11 @@ func (app *WorkspaceApp) generateWorkNameTrendRankings(ctx context.Context, apiK
 		return []repository.WorkNameTrendRanking{}, nil
 	}
 
-	client := openai.NewClient(option.WithAPIKey(apiKey))
+	opts := []option.RequestOption{option.WithAPIKey(apiKey)}
+	if app.workNameTrendOpenAIBaseURL != "" {
+		opts = append(opts, option.WithBaseURL(app.workNameTrendOpenAIBaseURL))
+	}
+	client := openai.NewClient(opts...)
 	return generateWorkNameTrendRankingsWithClient(ctx, client, workNames)
 }
 
@@ -88,14 +180,117 @@ func generateWorkNameTrendRankingsWithClient(ctx context.Context, client openai.
 		return nil, &logging.ClassifiedError{Message: "work name trend provider request failed", Cause: err}
 	}
 
-	rankings, err := parseWorkNameTrendRankings(resp.OutputText())
-	if err != nil {
-		slog.WarnContext(ctx, "work name trend response rejected", "error_class", "invalid_response")
-		return nil, err
+	rankings, respErr := extractAndParseWorkNameTrendRankings(resp)
+	if respErr != nil {
+		attrs := append([]any{slog.String("error_class", "invalid_response")}, respErr.LogAttrs()...)
+		slog.WarnContext(ctx, "work name trend response rejected", attrs...)
+		return nil, respErr
 	}
 	slog.InfoContext(ctx, "work name trend rankings parsed", "ranking_count", len(rankings))
 
 	return rankings, nil
+}
+
+func extractAndParseWorkNameTrendRankings(resp *responses.Response) ([]repository.WorkNameTrendRanking, *WorkNameTrendResponseError) {
+	outputText, respErr := extractWorkNameTrendOutputText(resp)
+	if respErr != nil {
+		return nil, respErr
+	}
+
+	rankings, err := parseWorkNameTrendRankings(outputText)
+	if err != nil {
+		var trendErr *WorkNameTrendResponseError
+		if errors.As(err, &trendErr) {
+			return nil, attachResponseMetadata(trendErr, resp)
+		}
+		return nil, newWorkNameTrendResponseError(resp, WorkNameTrendFailureInvalidJSON, "", err)
+	}
+	return rankings, nil
+}
+
+func extractWorkNameTrendOutputText(resp *responses.Response) (string, *WorkNameTrendResponseError) {
+	if resp == nil {
+		return "", &WorkNameTrendResponseError{
+			FailureReason: WorkNameTrendFailureNilResponse,
+		}
+	}
+
+	switch resp.Status {
+	case responses.ResponseStatusCompleted:
+		// 正常完了のみ本文抽出へ進む。
+	case responses.ResponseStatusIncomplete:
+		return "", newWorkNameTrendResponseError(resp, WorkNameTrendFailureIncomplete, "", nil)
+	default:
+		return "", newWorkNameTrendResponseError(resp, WorkNameTrendFailureUnexpectedStatus, "", nil)
+	}
+
+	if resp.Error.Code != "" || resp.Error.Message != "" {
+		return "", newWorkNameTrendResponseError(resp, WorkNameTrendFailureResponseError, "", nil)
+	}
+
+	var outputText strings.Builder
+	hasOutputText := false
+
+	for _, item := range resp.Output {
+		switch item.Type {
+		case "reasoning":
+			// Reasoning モデルが付与する推論アイテムはスキップする。
+			continue
+		case "message":
+			if item.Status != "" && item.Status != string(responses.ResponseOutputMessageStatusCompleted) {
+				if item.Status == string(responses.ResponseOutputMessageStatusIncomplete) {
+					return "", newWorkNameTrendResponseError(resp, WorkNameTrendFailureIncomplete, "message_incomplete", nil)
+				}
+				return "", newWorkNameTrendResponseError(resp, WorkNameTrendFailureUnexpectedStatus, "message_status", nil)
+			}
+			for _, content := range item.Content {
+				switch content.Type {
+				case "refusal":
+					return "", newWorkNameTrendResponseError(resp, WorkNameTrendFailureRefusal, "", nil)
+				case "output_text":
+					hasOutputText = true
+					outputText.WriteString(content.Text)
+				default:
+					return "", newWorkNameTrendResponseError(resp, WorkNameTrendFailureUnexpectedContent, "", nil)
+				}
+			}
+		default:
+			return "", newWorkNameTrendResponseError(resp, WorkNameTrendFailureUnexpectedOutputType, "", nil)
+		}
+	}
+
+	if !hasOutputText {
+		return "", newWorkNameTrendResponseError(resp, WorkNameTrendFailureMissingOutputText, "", nil)
+	}
+	text := outputText.String()
+	if strings.TrimSpace(text) == "" {
+		return "", newWorkNameTrendResponseError(resp, WorkNameTrendFailureEmptyOutputText, "", nil)
+	}
+	return text, nil
+}
+
+func newWorkNameTrendResponseError(
+	resp *responses.Response,
+	reason WorkNameTrendFailureReason,
+	validationCode string,
+	cause error,
+) *WorkNameTrendResponseError {
+	return attachResponseMetadata(&WorkNameTrendResponseError{
+		FailureReason:  reason,
+		ValidationCode: validationCode,
+		Cause:          cause,
+	}, resp)
+}
+
+func attachResponseMetadata(err *WorkNameTrendResponseError, resp *responses.Response) *WorkNameTrendResponseError {
+	if resp == nil {
+		return err
+	}
+	err.ResponseID = resp.ID
+	err.ResponseStatus = string(resp.Status)
+	err.IncompleteReason = resp.IncompleteDetails.Reason
+	err.ResponseErrorCode = string(resp.Error.Code)
+	return err
 }
 
 func newWorkNameTrendResponseParams(userInput string) responses.ResponseNewParams {
@@ -173,16 +368,173 @@ func newWorkNameTrendResponseParams(userInput string) responses.ResponseNewParam
 	}
 }
 
+type rawWorkNameTrendResponse struct {
+	Rankings *[]*rawWorkNameTrendRanking `json:"rankings"`
+}
+
+type rawWorkNameTrendRanking struct {
+	Rank     *int       `json:"rank"`
+	Genre    *string    `json:"genre"`
+	Count    *int       `json:"count"`
+	Examples *[]*string `json:"examples"`
+}
+
 func parseWorkNameTrendRankings(outputText string) ([]repository.WorkNameTrendRanking, error) {
-	type workNameTrendResponse struct {
-		Rankings []repository.WorkNameTrendRanking `json:"rankings"`
+	if strings.TrimSpace(outputText) == "" {
+		return nil, &WorkNameTrendResponseError{
+			FailureReason: WorkNameTrendFailureEmptyOutputText,
+		}
 	}
-	var result workNameTrendResponse
-	err := json.Unmarshal([]byte(outputText), &result)
-	if err != nil {
-		return nil, fmt.Errorf("in json.Unmarshal(): %w", err)
+
+	decoder := json.NewDecoder(strings.NewReader(outputText))
+	decoder.DisallowUnknownFields()
+
+	var raw *rawWorkNameTrendResponse
+	if err := decoder.Decode(&raw); err != nil {
+		return nil, classifyWorkNameTrendDecodeError(err)
 	}
-	return normalizeWorkNameTrendRankings(result.Rankings), nil
+	if _, err := decoder.Token(); !errors.Is(err, io.EOF) {
+		return nil, &WorkNameTrendResponseError{
+			FailureReason:  WorkNameTrendFailureInvalidJSON,
+			ValidationCode: "trailing_tokens",
+			Cause:          err,
+		}
+	}
+
+	if raw == nil {
+		return nil, &WorkNameTrendResponseError{
+			FailureReason:  WorkNameTrendFailureSchemaMismatch,
+			ValidationCode: "root_null",
+		}
+	}
+	if raw.Rankings == nil {
+		return nil, &WorkNameTrendResponseError{
+			FailureReason:  WorkNameTrendFailureSchemaMismatch,
+			ValidationCode: "rankings_missing_or_null",
+		}
+	}
+
+	rawRankings := *raw.Rankings
+	if len(rawRankings) > maxWorkNameTrendRankings {
+		return nil, &WorkNameTrendResponseError{
+			FailureReason:  WorkNameTrendFailureSchemaMismatch,
+			ValidationCode: "rankings_too_many",
+		}
+	}
+
+	rankings := make([]repository.WorkNameTrendRanking, 0, len(rawRankings))
+	for i, item := range rawRankings {
+		if item == nil {
+			return nil, &WorkNameTrendResponseError{
+				FailureReason:  WorkNameTrendFailureSchemaMismatch,
+				ValidationCode: "ranking_item_null",
+			}
+		}
+		if item.Rank == nil {
+			return nil, &WorkNameTrendResponseError{
+				FailureReason:  WorkNameTrendFailureSchemaMismatch,
+				ValidationCode: "rank_missing_or_null",
+			}
+		}
+		rank := *item.Rank
+		if rank < minWorkNameTrendRank || rank > maxWorkNameTrendRank {
+			return nil, &WorkNameTrendResponseError{
+				FailureReason:  WorkNameTrendFailureSchemaMismatch,
+				ValidationCode: "rank_out_of_range",
+			}
+		}
+		if rank != i+1 {
+			return nil, &WorkNameTrendResponseError{
+				FailureReason:  WorkNameTrendFailureSchemaMismatch,
+				ValidationCode: "rank_invalid_sequence",
+			}
+		}
+		if item.Genre == nil {
+			return nil, &WorkNameTrendResponseError{
+				FailureReason:  WorkNameTrendFailureSchemaMismatch,
+				ValidationCode: "genre_missing_or_null",
+			}
+		}
+		if strings.TrimSpace(*item.Genre) == "" {
+			return nil, &WorkNameTrendResponseError{
+				FailureReason:  WorkNameTrendFailureSchemaMismatch,
+				ValidationCode: "genre_empty",
+			}
+		}
+		if item.Count == nil {
+			return nil, &WorkNameTrendResponseError{
+				FailureReason:  WorkNameTrendFailureSchemaMismatch,
+				ValidationCode: "count_missing_or_null",
+			}
+		}
+		if *item.Count < minWorkNameTrendCount {
+			return nil, &WorkNameTrendResponseError{
+				FailureReason:  WorkNameTrendFailureSchemaMismatch,
+				ValidationCode: "count_out_of_range",
+			}
+		}
+		if item.Examples == nil {
+			return nil, &WorkNameTrendResponseError{
+				FailureReason:  WorkNameTrendFailureSchemaMismatch,
+				ValidationCode: "examples_missing_or_null",
+			}
+		}
+		rawExamples := *item.Examples
+		if len(rawExamples) < minWorkNameTrendExamples || len(rawExamples) > maxWorkNameTrendExamples {
+			return nil, &WorkNameTrendResponseError{
+				FailureReason:  WorkNameTrendFailureSchemaMismatch,
+				ValidationCode: "examples_length_out_of_range",
+			}
+		}
+		examples := make([]string, 0, len(rawExamples))
+		for _, example := range rawExamples {
+			if example == nil {
+				return nil, &WorkNameTrendResponseError{
+					FailureReason:  WorkNameTrendFailureSchemaMismatch,
+					ValidationCode: "example_null",
+				}
+			}
+			if strings.TrimSpace(*example) == "" {
+				return nil, &WorkNameTrendResponseError{
+					FailureReason:  WorkNameTrendFailureSchemaMismatch,
+					ValidationCode: "example_empty",
+				}
+			}
+			examples = append(examples, *example)
+		}
+
+		rankings = append(rankings, repository.WorkNameTrendRanking{
+			Rank:     rank,
+			Genre:    *item.Genre,
+			Count:    *item.Count,
+			Examples: examples,
+		})
+	}
+
+	return rankings, nil
+}
+
+func classifyWorkNameTrendDecodeError(err error) *WorkNameTrendResponseError {
+	var typeErr *json.UnmarshalTypeError
+	if errors.As(err, &typeErr) {
+		return &WorkNameTrendResponseError{
+			FailureReason:  WorkNameTrendFailureSchemaMismatch,
+			ValidationCode: "type_mismatch",
+			Cause:          err,
+		}
+	}
+	if strings.HasPrefix(err.Error(), "json: unknown field ") {
+		return &WorkNameTrendResponseError{
+			FailureReason:  WorkNameTrendFailureSchemaMismatch,
+			ValidationCode: "unknown_field",
+			Cause:          err,
+		}
+	}
+	return &WorkNameTrendResponseError{
+		FailureReason:  WorkNameTrendFailureInvalidJSON,
+		ValidationCode: "syntax_error",
+		Cause:          err,
+	}
 }
 
 func (app *WorkspaceApp) saveWorkNameTrend(ctx context.Context, rankings []repository.WorkNameTrendRanking) error {

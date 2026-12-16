@@ -1,6 +1,6 @@
-import type {
-	QueryDocumentSnapshot,
-	SnapshotOptions,
+import {
+	type QueryDocumentSnapshot,
+	type SnapshotOptions,
 	Timestamp,
 } from 'firebase/firestore'
 import type { Seat } from '../types/api'
@@ -9,8 +9,9 @@ import {
 	firestoreSeatConverter,
 	firestoreWorkNameTrendConverter,
 } from './firestore'
+import { InvalidWorkNameTrendError } from './work-name-trend'
 
-const timestamp = {} as Timestamp
+const timestamp = Timestamp.fromMillis(0)
 
 function snapshotWith(data: Record<string, unknown>): QueryDocumentSnapshot {
 	return {
@@ -214,27 +215,77 @@ test.each([
 	).toEqual({ code: 'coffee', name: expected, image: '' })
 })
 
-test('an empty ranking or examples saved as null is read as an empty list', () => {
-	const read = (ranking: unknown) =>
-		firestoreWorkNameTrendConverter.fromFirestore(
-			snapshotWith({ ranking, 'ranked-at': timestamp }),
+describe('firestoreWorkNameTrendConverter validation contract', () => {
+	test('reads a valid work name trend document', () => {
+		const trend = firestoreWorkNameTrendConverter.fromFirestore(
+			snapshotWith({
+				ranking: [
+					{
+						rank: 1,
+						genre: '語学',
+						count: 2,
+						examples: ['英単語', 'リスニング'],
+					},
+				],
+				'ranked-at': timestamp,
+			}),
 			{} as SnapshotOptions,
-		).ranking
-	expect(read(null)).toEqual([])
-	expect(read([{ rank: 1, genre: '語学', count: 2, examples: null }])).toEqual([
-		{ rank: 1, genre: '語学', count: 2, examples: [] },
-	])
-})
+		)
 
-test('a genre and examples that are not text are read as text', () => {
-	const { ranking } = firestoreWorkNameTrendConverter.fromFirestore(
-		snapshotWith({
-			ranking: [{ rank: 1, genre: null, count: 2, examples: ['英単語', 100] }],
-			'ranked-at': timestamp,
-		}),
-		{} as SnapshotOptions,
-	)
-	expect(ranking).toEqual([
-		{ rank: 1, genre: '', count: 2, examples: ['英単語', '100'] },
-	])
+		expect(trend).toEqual({
+			ranking: [
+				{
+					rank: 1,
+					genre: '語学',
+					count: 2,
+					examples: ['英単語', 'リスニング'],
+				},
+			],
+			ranked_at: timestamp,
+		})
+	})
+
+	test('reads an empty ranking array when ranked-at is a valid Timestamp', () => {
+		const trend = firestoreWorkNameTrendConverter.fromFirestore(
+			snapshotWith({ ranking: [], 'ranked-at': timestamp }),
+			{} as SnapshotOptions,
+		)
+
+		expect(trend).toEqual({ ranking: [], ranked_at: timestamp })
+	})
+
+	test.each([
+		['ranking null', { ranking: null, 'ranked-at': timestamp }],
+		[
+			'examples null',
+			{
+				ranking: [{ rank: 1, genre: '語学', count: 2, examples: null }],
+				'ranked-at': timestamp,
+			},
+		],
+		[
+			'genre null',
+			{
+				ranking: [{ rank: 1, genre: null, count: 2, examples: ['英単語'] }],
+				'ranked-at': timestamp,
+			},
+		],
+		[
+			'non-string example',
+			{
+				ranking: [
+					{ rank: 1, genre: '語学', count: 2, examples: ['英単語', 100] },
+				],
+				'ranked-at': timestamp,
+			},
+		],
+		['missing ranked-at', { ranking: [] }],
+	])('rejects malformed document (%s)', (_name, data) => {
+		expect(() =>
+			firestoreWorkNameTrendConverter.fromFirestore(
+				snapshotWith(data),
+				{} as SnapshotOptions,
+			),
+		).toThrow(InvalidWorkNameTrendError)
+	})
 })

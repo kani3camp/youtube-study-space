@@ -42,6 +42,10 @@ type WorkspaceApp struct {
 	// transferCollectionHistoryFunc は日次バッチの前日分 BigQuery 転送を差し替えるテスト用の注入点。
 	// nil のときは transferYesterdayCollectionHistoryToBigquery を使う。
 	transferCollectionHistoryFunc func(ctx context.Context, clientOption option.ClientOption) error
+
+	// workNameTrendOpenAIBaseURL は作業トレンド集計の OpenAI 接続先を差し替えるテスト用の注入点。
+	// 空のときは SDK のデフォルトエンドポイントを使う。
+	workNameTrendOpenAIBaseURL string
 }
 
 // Configs WorkspaceApp生成時に初期化すべきフィールド値

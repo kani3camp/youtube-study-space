@@ -3,13 +3,14 @@ import { type FC, memo, useCallback, useMemo } from 'react'
 import { type MeasureEmAt, useMeasuredTextAt } from '../hooks/use-measured-text'
 import { useRotatingItem } from '../hooks/use-rotating-item'
 import { countFittingExamples, TREND_EXAMPLE_SEPARATOR } from '../lib/trend-fit'
+import { MAX_TREND_GENRES, sanitizeTrendGenres } from '../lib/work-name-trend'
 import * as styles from '../styles/TrendBoard.styles'
 import type { WorkNameTrend } from '../types/api'
 import { BookIcon } from './MonitorIcons'
 
 export const TREND_HOLD_MS = 10_000
 export const TREND_FADE_MS = 600
-export const MAX_TREND_GENRES = 5
+export { MAX_TREND_GENRES }
 
 type TrendGenre = WorkNameTrend['ranking'][number]
 
@@ -53,9 +54,12 @@ type TrendBoardProps = {
 }
 
 /** 作業トレンド。1ジャンルずつ順に表示する。 */
-const TrendBoard: FC<TrendBoardProps> = ({ workNameTrend: { ranking } }) => {
+const TrendBoard: FC<TrendBoardProps> = ({ workNameTrend }) => {
 	const { t } = useTranslation()
-	const genres = useMemo(() => ranking.slice(0, MAX_TREND_GENRES), [ranking])
+	const genres = useMemo(
+		() => sanitizeTrendGenres(workNameTrend),
+		[workNameTrend],
+	)
 	const { item, isVisible } = useRotatingItem(genres, isSameGenre, {
 		holdMs: TREND_HOLD_MS,
 		fadeMs: TREND_FADE_MS,
