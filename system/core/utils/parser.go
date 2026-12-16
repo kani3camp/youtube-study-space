@@ -564,16 +564,27 @@ func ParseBreak(argStr string) (*CommandDetails, string) {
 		}, ""
 	}
 
-	if fields[0] != TimeOptionKey {
-		return nil, i18nmsg.ParseInvalidOption()
-	}
-	if len(fields) != 2 {
-		return nil, i18nmsg.ParseCheckOption(TimeOptionPrefix)
-	}
-
-	durationMin, err := strconv.Atoi(fields[1])
-	if err != nil {
-		return nil, i18nmsg.ParseCheckOption(TimeOptionPrefix)
+	var durationMin int
+	if fields[0] == TimeOptionKey {
+		if len(fields) != 2 {
+			return nil, i18nmsg.ParseCheckOption(TimeOptionPrefix)
+		}
+		value, err := strconv.Atoi(fields[1])
+		if err != nil {
+			return nil, i18nmsg.ParseCheckOption(TimeOptionPrefix)
+		}
+		durationMin = value
+	} else {
+		// NOTE: `!break 10` は `!break min=10` と同じ。数字のあとに別の語が続く場合は、
+		// どれが休憩時間か推測せずエラーにする（workなど休憩で使えないオプションもここで弾く）。
+		if len(fields) != 1 {
+			return nil, i18nmsg.ParseInvalidOption()
+		}
+		value, err := strconv.Atoi(fields[0])
+		if err != nil {
+			return nil, i18nmsg.ParseInvalidOption()
+		}
+		durationMin = value
 	}
 	option.IsDurationMinSet = true
 	option.DurationMin = durationMin

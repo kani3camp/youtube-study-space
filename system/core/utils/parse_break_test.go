@@ -30,6 +30,151 @@ func TestParseBreak(t *testing.T) {
 			},
 		},
 		{
+			Name:  "休憩（時間の数値直接指定）",
+			Input: "!break 10",
+			Output: &CommandDetails{
+				CommandType: Break,
+				BreakOption: BreakOption{
+					IsDurationMinSet: true,
+					DurationMin:      10,
+				},
+			},
+		},
+		{
+			Name:  "休憩（別名restの数値直接指定）",
+			Input: "!rest 10",
+			Output: &CommandDetails{
+				CommandType: Break,
+				BreakOption: BreakOption{
+					IsDurationMinSet: true,
+					DurationMin:      10,
+				},
+			},
+		},
+		{
+			Name:  "休憩（別名chillの数値直接指定）",
+			Input: "!chill 10",
+			Output: &CommandDetails{
+				CommandType: Break,
+				BreakOption: BreakOption{
+					IsDurationMinSet: true,
+					DurationMin:      10,
+				},
+			},
+		},
+		{
+			Name:  "休憩（全角！と全角スペースの数値直接指定）",
+			Input: "！break　10",
+			Output: &CommandDetails{
+				CommandType: Break,
+				BreakOption: BreakOption{
+					IsDurationMinSet: true,
+					DurationMin:      10,
+				},
+			},
+		},
+		{
+			Name:  "休憩（範囲外の値もパーサーでは通す）",
+			Input: "!break 0",
+			Output: &CommandDetails{
+				CommandType: Break,
+				BreakOption: BreakOption{
+					IsDurationMinSet: true,
+					DurationMin:      0,
+				},
+			},
+		},
+		{
+			Name:  "休憩（m=指定）",
+			Input: "!break m=15",
+			Output: &CommandDetails{
+				CommandType: Break,
+				BreakOption: BreakOption{
+					IsDurationMinSet: true,
+					DurationMin:      15,
+				},
+			},
+		},
+		{
+			Name:  "休憩（min 区切りがスペース）",
+			Input: "!break min 15",
+			Output: &CommandDetails{
+				CommandType: Break,
+				BreakOption: BreakOption{
+					IsDurationMinSet: true,
+					DurationMin:      15,
+				},
+			},
+		},
+		{
+			Name:  "休憩（全角＝指定）",
+			Input: "!break min＝15",
+			Output: &CommandDetails{
+				CommandType: Break,
+				BreakOption: BreakOption{
+					IsDurationMinSet: true,
+					DurationMin:      15,
+				},
+			},
+		},
+		{
+			Name:     "メンバーによる数値直接指定の休憩",
+			Input:    "!break 10",
+			IsMember: true,
+			Output: &CommandDetails{
+				CommandType: Break,
+				BreakOption: BreakOption{
+					IsDurationMinSet: true,
+					DurationMin:      10,
+				},
+			},
+		},
+		{
+			Name:    "休憩（数値直接指定が2つ）",
+			Input:   "!break 10 20",
+			WillErr: true,
+		},
+		{
+			Name:    "休憩（数値とmin=の併記）",
+			Input:   "!break 10 min=20",
+			WillErr: true,
+		},
+		{
+			Name:    "休憩（min=と数値の併記）",
+			Input:   "!break min=20 10",
+			WillErr: true,
+		},
+		{
+			Name:    "休憩（数値のあとにwork=は無効）",
+			Input:   "!break 10 work=散歩",
+			WillErr: true,
+		},
+		{
+			Name:    "休憩（work=のあとに数値は無効）",
+			Input:   "!break work=散歩 10",
+			WillErr: true,
+		},
+		{
+			Name:    "休憩（数値でない直接指定）",
+			Input:   "!break abc",
+			WillErr: true,
+		},
+		{
+			Name:    "休憩（単位付きの直接指定）",
+			Input:   "!break 10min",
+			WillErr: true,
+		},
+		{
+			Name:    "休憩（min=の値なし）",
+			Input:   "!break min=",
+			WillErr: true,
+		},
+		{
+			Name:    "休憩（min=の値が数値でない）",
+			Input:   "!break min=abc",
+			WillErr: true,
+		},
+		{
 			Name:    "休憩（workオプションは無効）",
 			Input:   "!break work coffee",
 			WillErr: true,

@@ -106,9 +106,19 @@ func CommandInSeatMove(username string, workName string, fromSeat string, toSeat
 	return engine.TranslateDefault("command-in:seat-move", username, workName, fromSeat, toSeat, workedMin, rpEarned, untilExitMin)
 }
 
+// CommandInSeatMoveNoWork: key "command-in:seat-move-no-work"
+func CommandInSeatMoveNoWork(username string, fromSeat string, toSeat string, workedMin int, rpEarned string, untilExitMin int) string {
+	return engine.TranslateDefault("command-in:seat-move-no-work", username, fromSeat, toSeat, workedMin, rpEarned, untilExitMin)
+}
+
 // CommandInStart: key "command-in:start"
 func CommandInStart(username string, workName string, untilExitMin int, seat string) string {
 	return engine.TranslateDefault("command-in:start", username, workName, untilExitMin, seat)
+}
+
+// CommandInStartNoWork: key "command-in:start-no-work"
+func CommandInStartNoWork(username string, untilExitMin int, seat string) string {
+	return engine.TranslateDefault("command-in:start-no-work", username, untilExitMin, seat)
 }
 
 // CommandInMemberSeatForbidden: key "command-in:member-seat-forbidden"
