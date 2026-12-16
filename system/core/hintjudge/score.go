@@ -59,11 +59,29 @@ func guidanceScore(probabilities map[string]float64) (score float64, ok bool) {
 	return 1 / (1 + math.Exp(-z)), true
 }
 
-// needsGuidance は、質問ごとの確率から案内が必要かを決める。判定できないときは ok=false を返す。
-func needsGuidance(probabilities map[string]float64) (needs bool, ok bool) {
-	score, ok := guidanceScore(probabilities)
-	if !ok {
-		return false, false
+// 集計で案内が必要である確率を数える帯の境目。しきい値（threshold）は 0.8 と 0.97 の間にある。
+const (
+	scoreBandLow  = 0.5
+	scoreBandMid  = 0.8
+	scoreBandHigh = 0.97
+
+	// numScoreBands は帯の数: 0.5 未満 / 0.5〜0.8 / 0.8〜しきい値 / しきい値〜0.97 / 0.97 以上。
+	numScoreBands = 5
+)
+
+// scoreBand は、案内が必要である確率がどの帯に入るかを返す。0 から numScoreBands-1。
+// 発言ごとの値は残さず、帯ごとの件数だけを数えるために使う。
+func scoreBand(score float64) int {
+	switch {
+	case score < scoreBandLow:
+		return 0
+	case score < scoreBandMid:
+		return 1
+	case score < threshold:
+		return 2
+	case score < scoreBandHigh:
+		return 3
+	default:
+		return 4
 	}
-	return score >= threshold, true
 }

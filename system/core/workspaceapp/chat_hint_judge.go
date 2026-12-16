@@ -36,8 +36,10 @@ func (app *WorkspaceApp) StartChatHintJudge(ctx context.Context, getenv func(str
 
 // submitChatHintJudge は、プレフィックスのない発言を案内の判定へ回す。待たずに戻り、返信も座席の変更もしない。
 // 判定は別の goroutine で動くため、ProcessedUser* などの共有状態は渡す前にここで値として取り出す。
-// matchedRule は、#1768 のルールが案内の対象と判定した発言か。その発言は外部へ送らない。
-func (app *WorkspaceApp) submitChatHintJudge(commandString string, matchedRule bool) {
+// matchedRule は、`utils.DetectMissingPrefixHint` のルールが案内の対象と判定した発言か。
+// ngWordFlagged は、NG ワードの確認が正常に終わらなかった、または通知だけの NG ワードに一致した発言か。
+// どちらの発言も外部へ送らない。
+func (app *WorkspaceApp) submitChatHintJudge(commandString string, matchedRule, ngWordFlagged bool) {
 	if app.chatHintJudge == nil {
 		return
 	}
@@ -47,5 +49,6 @@ func (app *WorkspaceApp) submitChatHintJudge(commandString string, matchedRule b
 		IsModeratorOrOwner: app.ProcessedUserIsModeratorOrOwner,
 		IsBot:              app.ProcessedUserID == app.Configs.LiveChatBotChannelID,
 		GuidedByRule:       matchedRule,
+		NGWordUnchecked:    ngWordFlagged,
 	})
 }

@@ -48,7 +48,7 @@ Only run it for an explicitly authorized real-environment smoke test. Before pro
 | `CHAT_HINT_JUDGE_MODE` | 案内が必要な発言の判定。未設定・`off` は何もしない（既定）。`count` は返信せず件数だけ数える |
 | `OPENAI_API_KEY` | `CHAT_HINT_JUDGE_MODE=count` のときだけ読む OpenAI の API キー |
 
-`count` は発言の本文を OpenAI へ送るため、有効にする条件・送る情報・残す情報を [`../docs/privacy/chat-hint-judge-count-mode.md`](../docs/privacy/chat-hint-judge-count-mode.md) で確認してから使います。
+`count` は発言の本文を OpenAI へ送るため、有効にする条件・送る情報・残す情報・運用の注意（`GODEBUG=http2debug` を付けて起動しない、など）を [`../docs/privacy/chat-hint-judge-count-mode.md`](../docs/privacy/chat-hint-judge-count-mode.md) で確認してから使います。この試験モードは、返信モードへ移るか見送るかを決めた時点で更新または削除します。
 
 ## i18n翻訳関数の自動生成
 

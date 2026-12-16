@@ -45,14 +45,12 @@ func TestGuidanceScoreMatchesEvaluationFormula(t *testing.T) {
 			require.True(t, ok)
 			assert.InDelta(t, 1/(1+math.Exp(-tt.wantZ)), score, 1e-9)
 
-			needs, ok := needsGuidance(tt.p)
-			require.True(t, ok)
-			assert.Equal(t, tt.need, needs)
+			assert.Equal(t, tt.need, score >= threshold)
 		})
 	}
 }
 
-func TestNeedsGuidanceIsUndecidableUnlessAllEightAnswersAreUsable(t *testing.T) {
+func TestGuidanceScoreIsUndecidableUnlessAllEightAnswersAreUsable(t *testing.T) {
 	complete := probs(.99, .3, .02, .01, .02, .01, .01, 0)
 
 	missing := make(map[string]float64)
@@ -71,11 +69,35 @@ func TestNeedsGuidanceIsUndecidableUnlessAllEightAnswersAreUsable(t *testing.T) 
 	}
 	for name, p := range tests {
 		t.Run(name, func(t *testing.T) {
-			needs, ok := needsGuidance(p)
+			_, ok := guidanceScore(p)
 			assert.False(t, ok)
-			assert.False(t, needs)
 		})
 	}
+}
+
+func TestScoreBand(t *testing.T) {
+	assert.Less(t, scoreBandMid, threshold)
+	assert.Less(t, threshold, scoreBandHigh)
+
+	tests := []struct {
+		score float64
+		want  int
+	}{
+		{0, 0},
+		{0.4999, 0},
+		{0.5, 1},
+		{0.7999, 1},
+		{0.8, 2},
+		{math.Nextafter(threshold, 0), 2},
+		{threshold, 3},
+		{0.9699, 3},
+		{0.97, 4},
+		{1, 4},
+	}
+	for _, tt := range tests {
+		assert.Equal(t, tt.want, scoreBand(tt.score), "%v", tt.score)
+	}
+	assert.Equal(t, numScoreBands-1, scoreBand(1))
 }
 
 func TestQuestionsAreEightPredicatesWithUniqueNames(t *testing.T) {

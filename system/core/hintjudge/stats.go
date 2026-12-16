@@ -19,7 +19,10 @@ type Counts struct {
 	Sent int
 	// Judged は、8 つの答えが揃って案内の要否を判定できた件数。
 	Judged int
-	// NeedsGuidance は、案内が必要と判定した件数。
+	// ScoreBands は、判定できた発言の「案内が必要である確率」を帯ごとに数えた件数。
+	// 0.5 未満 / 0.5〜0.8 / 0.8〜しきい値 / しきい値〜0.97 / 0.97 以上。発言ごとの値は残さない。
+	ScoreBands [numScoreBands]int
+	// NeedsGuidance は、案内が必要と判定した件数（しきい値以上の帯の合計）。
 	NeedsGuidance int
 	// WouldReply は、案内が必要と判定した発言のうち、頻度の制限を通して実際に案内したはずの件数。
 	WouldReply int
@@ -51,7 +54,7 @@ type Summary struct {
 
 // skipReasons は、集計で表示する順序。
 var skipReasons = [...]SkipReason{
-	SkipCommandPrefix, SkipRuleHint, SkipModeratorOrOwner, SkipBot, SkipEmpty, SkipTooLong, SkipSensitive,
+	SkipCommandPrefix, SkipRuleHint, SkipModeratorOrOwner, SkipBot, SkipEmpty, SkipTooLong, SkipSensitive, SkipNGWord,
 }
 
 // SkippedTotal は、外部へ送らなかった発言の合計。
@@ -112,21 +115,41 @@ func percentile95(samples []time.Duration) (time.Duration, bool) {
 	return sorted[rank], true
 }
 
+// scoreBandLabels は、帯の表示名。しきい値の値は FormatDailyMessage の見出しに示す。
+var scoreBandLabels = [numScoreBands]string{"0.5未満", "0.5〜0.8", "0.8〜しきい値", "しきい値〜0.97", "0.97以上"}
+
+// scoreBandAttrKeys は、process log の属性名。
+var scoreBandAttrKeys = [numScoreBands]string{
+	"score_lt_0_5", "score_0_5_to_0_8", "score_0_8_to_threshold", "score_threshold_to_0_97", "score_ge_0_97",
+}
+
 // FormatDailyMessage はオーナー向けの 1 日分の集計メッセージ。本文・利用者は含まない。
 func FormatDailyMessage(day string, s Summary) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "【案内の判定（件数だけ数える試験・返信なし）】%s\n", day)
-	fmt.Fprintf(&b, "判定のため送信 %d 件 → 案内が必要と判定 %d 件（頻度の制限を通して案内したはずの件数 %d 件）\n",
-		s.Sent, s.NeedsGuidance, s.WouldReply)
-	fmt.Fprintf(&b, "送らなかった発言 %d 件（", s.SkippedTotal())
-	for i, reason := range skipReasons {
+	fmt.Fprintf(&b, "【使い方案内のAI判定（件数だけ・返信なし）】%s\n", day)
+	fmt.Fprintf(&b, "送信 %d 件 / 判定完了 %d 件 / 案内が必要と判定 %d 件 / 頻度制限後の案内見込み %d 件\n",
+		s.Sent, s.Judged, s.NeedsGuidance, s.WouldReply)
+
+	fmt.Fprintf(&b, "案内が必要である確率の帯（しきい値 %.3f）: ", threshold)
+	for i, label := range scoreBandLabels {
 		if i > 0 {
-			b.WriteString("、")
+			b.WriteString(" / ")
 		}
-		fmt.Fprintf(&b, "%s %d", skipReasonLabel(reason), s.Skipped[reason])
+		fmt.Fprintf(&b, "%s %d", label, s.ScoreBands[i])
 	}
-	b.WriteString("）\n")
-	fmt.Fprintf(&b, "判定できず %d / 打ち切り %d / エラー %d / 捨てた %d（待ち行列 %d、上限 %d、停止中 %d）\n",
+	b.WriteString("\n")
+
+	fmt.Fprintf(&b, "送らなかった発言 %d 件", s.SkippedTotal())
+	var skipped []string
+	for _, reason := range skipReasons {
+		// `!` や `/` で始まる発言と Bot 自身の発言は、判定の入口に届かないため、あったときだけ示す。
+		if n := s.Skipped[reason]; n > 0 || (reason != SkipCommandPrefix && reason != SkipBot) {
+			skipped = append(skipped, fmt.Sprintf("%s %d", skipReasonLabel(reason), n))
+		}
+	}
+	fmt.Fprintf(&b, "（%s）\n", strings.Join(skipped, "、"))
+
+	fmt.Fprintf(&b, "判定不能 %d / タイムアウト %d / エラー %d / 送信見送り %d（キュー満杯 %d、時間上限 %d、一時停止中 %d）\n",
 		s.Undecidable, s.TimedOut, s.Errored,
 		s.DroppedQueueFull+s.DroppedOverLimit+s.DroppedPaused, s.DroppedQueueFull, s.DroppedOverLimit, s.DroppedPaused)
 	if s.HasP95 {
@@ -148,11 +171,13 @@ func skipReasonLabel(reason SkipReason) string {
 	case SkipBot:
 		return "Bot"
 	case SkipEmpty:
-		return "空・記号だけ"
+		return "空・記号のみ"
 	case SkipTooLong:
-		return "長すぎる"
+		return "200文字超"
 	case SkipSensitive:
 		return "URL・@・長い数字"
+	case SkipNGWord:
+		return "NGワード関係"
 	default:
 		return string(reason)
 	}
@@ -171,6 +196,9 @@ func (s Summary) logAttrs() []any {
 		"dropped_queue_full", s.DroppedQueueFull,
 		"dropped_over_limit", s.DroppedOverLimit,
 		"dropped_paused", s.DroppedPaused,
+	}
+	for i, key := range scoreBandAttrKeys {
+		attrs = append(attrs, key, s.ScoreBands[i])
 	}
 	for _, reason := range skipReasons {
 		attrs = append(attrs, "skipped_"+string(reason), s.Skipped[reason])

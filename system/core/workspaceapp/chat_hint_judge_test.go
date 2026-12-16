@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
@@ -245,7 +246,9 @@ func TestProcessMessage_ChatHintJudgeCountMode_KeepsSeatsAndUsersUntouched(t *te
 	stop()
 
 	assert.Empty(t, h.takePosts())
-	assert.True(t, h.app.missingPrefixHints.lastAny.IsZero(), "試験の判定は #1768 の案内の頻度の枠を使わない")
+
+	h.sendAs(t, hintJudgeTestUserA, "iseat", false)
+	assert.Len(t, h.takePosts(), 1, "試験の判定は、ルールの案内の頻度の枠を使わない")
 }
 
 func TestProcessMessage_ChatHintJudgeCountMode_NGWordBlockedMessagesAreNeverSent(t *testing.T) {
@@ -269,6 +272,51 @@ func TestProcessMessage_ChatHintJudgeCountMode_NGWordBlockedMessagesAreNeverSent
 	bodies := server.allBodies()
 	assert.Contains(t, bodies[0], "入室したいです")
 	assert.NotContains(t, bodies[0], "禁止の言葉")
+}
+
+// NG ワードの確認が正常に終わらなかった発言と、通知だけの NG ワードに一致した発言は、外部へ送らない。
+// 発言の処理そのものは、これまでどおり続く。
+func TestProcessMessage_ChatHintJudgeCountMode_NGWordFlaggedMessagesAreNeverSent(t *testing.T) {
+	banFailure := errors.New("ban failed")
+	tests := []struct {
+		name           string
+		config         NGWordConfig
+		banErr         error
+		wantOwnerError bool
+	}{
+		{name: "notification_only_chat_message", config: NewNGWordConfig(nil, nil, []string{`入室したい`}, nil)},
+		{name: "notification_only_channel_name", config: NewNGWordConfig(nil, nil, nil, []string{hintJudgeTestUserName})},
+		{name: "ban_failed", config: NewNGWordConfig([]string{`入室したい`}, nil, nil, nil), banErr: banFailure, wantOwnerError: true},
+		{name: "invalid_regex", config: NewNGWordConfig([]string{`(`}, nil, nil, nil), wantOwnerError: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			server := newHintJudgeServer(t, respondHintJudgePositive)
+			h := newMissingPrefixHintHarness(t)
+			alertBot := &spyMessageBot{}
+			h.app.alertOwnerBot = alertBot
+			h.app.alertModeratorsBot = &spyMessageBot{}
+			h.app.logModeratorsBot = &spyMessageBot{}
+			stop := startHintJudge(t, h, server, countModeEnv("sk-test-key"))
+
+			ctrl := gomock.NewController(t)
+			mockLiveChatBot := mock_youtubebot.NewMockLiveChatBot(ctrl)
+			mockLiveChatBot.EXPECT().BanUser(gomock.Any(), gomock.Any()).Return(tt.banErr).AnyTimes()
+			h.app.LiveChatBot = mockLiveChatBot
+
+			// NG ワードの確認に引っかかった発言（判定へは送らない）。そのあと、問題のない発言（送る）。
+			require.NoError(t, h.app.ProcessMessage(h.ctx, tt.config, "入室したいです（フラグ付き）", hintJudgeTestUserA, hintJudgeTestUserName, "", false, false, false))
+			require.NoError(t, h.app.ProcessMessage(h.ctx, NGWordConfig{}, "どうやって参加するの？", hintJudgeTestUserB, "別のユーザー", "", false, false, false))
+			server.waitRequests(t, 1)
+			stop()
+
+			require.EqualValues(t, 1, server.requests.Load())
+			bodies := server.allBodies()
+			assert.Contains(t, bodies[0], "どうやって参加するの？")
+			assert.NotContains(t, bodies[0], "フラグ付き")
+			assert.Equal(t, tt.wantOwnerError, len(alertBot.messagesWithError) > 0, "既存のオーナー通知は変えない")
+		})
+	}
 }
 
 func TestProcessMessage_ChatHintJudgeCountMode_DoesNotWaitForTheAPI(t *testing.T) {
@@ -349,7 +397,7 @@ func TestChatHintJudge_DailyOwnerMessageHasCountsOnly(t *testing.T) {
 	h.app.chatHintJudge.Tick(context.Background(), h.now.Add(48*time.Hour))
 
 	require.Len(t, alertBot.messages, 1)
-	assert.Contains(t, alertBot.messages[0], "案内の判定（件数だけ数える試験・返信なし）")
+	assert.Contains(t, alertBot.messages[0], "使い方案内のAI判定（件数だけ・返信なし）")
 	for _, secret := range []string{"SENTINEL_BODY_TEXT", "入室したい", hintJudgeTestUserA, hintJudgeTestUserName} {
 		assert.NotContains(t, alertBot.messages[0], secret)
 	}

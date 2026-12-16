@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -302,6 +303,11 @@ func TestJudge_NeverSendsExcludedMessages(t *testing.T) {
 		{Text: "taro@example.org"},
 		{Text: "@someone 参加したい"},
 		{Text: "09012345678"},
+		{Text: "参加 forms.gle/abc"},
+		{Text: "電話 090 - 1234 - 5678"},
+		{Text: "1️⃣"},
+		{Text: " " + strings.Repeat("あ", 200) + " "},
+		{Text: "参加したいです", NGWordUnchecked: true},
 	}
 	for _, msg := range excluded {
 		msg.SenderKey = privateUserID
@@ -314,7 +320,7 @@ func TestJudge_NeverSendsExcludedMessages(t *testing.T) {
 	assert.Equal(t, len(excluded), summary.SkippedTotal())
 	assert.Equal(t, map[SkipReason]int{
 		SkipCommandPrefix: 3, SkipRuleHint: 2, SkipModeratorOrOwner: 1, SkipBot: 1,
-		SkipEmpty: 2, SkipTooLong: 1, SkipSensitive: 4,
+		SkipEmpty: 3, SkipTooLong: 2, SkipSensitive: 6, SkipNGWord: 1,
 	}, summary.Skipped)
 }
 
@@ -348,16 +354,6 @@ func TestJudge_CountsGuidanceAndAppliesTheReplyLimits(t *testing.T) {
 	assert.Equal(t, 6, summary.Judged)
 	assert.Equal(t, 5, summary.NeedsGuidance)
 	assert.Equal(t, 3, summary.WouldReply)
-}
-
-func TestJudge_ReplyLimiterForgetsUsersAfterTheInterval(t *testing.T) {
-	var l replyLimiter
-	now := newFakeClock().Now()
-	for i := range 100 {
-		require.True(t, l.tryAcquire("user_"+strings.Repeat("x", i), now))
-		now = now.Add(ReplyGlobalInterval)
-	}
-	assert.LessOrEqual(t, len(l.lastByUser), int(ReplyUserInterval/ReplyGlobalInterval)+1)
 }
 
 func TestJudge_UndecidableResponsesAreCountedAndDoNotPause(t *testing.T) {
@@ -641,6 +637,8 @@ func TestJudge_TickReportsHourlyToTheLogAndDailyToTheOwner(t *testing.T) {
 	assert.Contains(t, h.logs.String(), `"needs_guidance":1`)
 	assert.Contains(t, h.logs.String(), `"would_reply":1`)
 	assert.Contains(t, h.logs.String(), `"skipped_command_prefix":1`)
+	assert.Contains(t, h.logs.String(), `"judged":1`)
+	assert.Contains(t, h.logs.String(), `"score_ge_0_97":1`)
 	assert.Empty(t, h.owner.all())
 
 	// 日本時間で日付が変わると、前日分を 1 回だけオーナーへ送る。
@@ -648,13 +646,14 @@ func TestJudge_TickReportsHourlyToTheLogAndDailyToTheOwner(t *testing.T) {
 	h.judge.Tick(ctx, time.Date(2026, time.December, 17, 0, 2, 0, 0, timeutil.JapanLocation()))
 	require.Len(t, h.owner.all(), 1)
 	assert.Contains(t, h.owner.all()[0], "2026-12-16")
-	assert.Contains(t, h.owner.all()[0], "判定のため送信 1 件 → 案内が必要と判定 1 件（頻度の制限を通して案内したはずの件数 1 件）")
+	assert.Contains(t, h.owner.all()[0], "送信 1 件 / 判定完了 1 件 / 案内が必要と判定 1 件 / 頻度制限後の案内見込み 1 件")
+	assert.Contains(t, h.owner.all()[0], "しきい値〜0.97 0 / 0.97以上 1")
 
 	// 件数が 0 の日も、動いていることが分かるよう報告する。
 	h.judge.Tick(ctx, time.Date(2026, time.December, 18, 0, 0, 0, 0, timeutil.JapanLocation()))
 	require.Len(t, h.owner.all(), 2)
 	assert.Contains(t, h.owner.all()[1], "2026-12-17")
-	assert.Contains(t, h.owner.all()[1], "判定のため送信 0 件 → 案内が必要と判定 0 件")
+	assert.Contains(t, h.owner.all()[1], "送信 0 件 / 判定完了 0 件 / 案内が必要と判定 0 件")
 }
 
 // ログ・オーナー通知のどこにも、本文・利用者・応答や要求の中身が出ない。
@@ -711,4 +710,136 @@ func TestJudge_ConcurrentUseIsRaceFree(t *testing.T) {
 	}
 	wg.Wait()
 	h.judge.inflight.Wait()
+}
+
+func TestJudge_CountsScoresByBandWithoutKeepingPerMessageValues(t *testing.T) {
+	vectors := []map[string]float64{
+		probs(.02, .01, .01, .01, .9, .02, .05, 0),       // 0.056: 0.5 未満
+		probs(.5, .5, .5, .5, .5, .5, .5, .5),            // 0.228: 0.5 未満
+		probs(.6, .05, .05, .02, .1, .02, .97, .01),      // 0.631: 0.5〜0.8
+		probs(.753145, .1, .05, .02, .02, .02, .02, .01), // 0.92825: 0.8〜しきい値
+		probs(.757145, .1, .05, .02, .02, .02, .02, .01), // 0.92950: しきい値〜0.97
+		probs(.99, .3, .02, .01, .02, .01, .01, 0),       // 0.9967: 0.97 以上
+		probs(.95, .9, .5, .01, .02, .01, .01, .99),      // 0.9985: 0.97 以上
+	}
+	api := newFakeAPI(t, func(w http.ResponseWriter, r *http.Request, n int) { respondWith(vectors[n-1])(w, r, n) })
+	h := newHarness(t, api, nil)
+
+	for range vectors {
+		h.submit(ordinary("どうやって参加するの", "user_a"))
+	}
+
+	summary := h.daily()
+	assert.Equal(t, [numScoreBands]int{2, 1, 1, 1, 2}, summary.ScoreBands)
+	assert.Equal(t, len(vectors), summary.Judged)
+	assert.Equal(t, 3, summary.NeedsGuidance, "しきい値以上の帯の合計")
+}
+
+// SDK が環境変数から読む送信先・認証情報・組織・プロジェクトは、本番の経路では使わない。
+func TestJudge_IgnoresTheSDKEnvironmentAndAlwaysUsesTheOfficialEndpoint(t *testing.T) {
+	envTarget := newFakeAPI(t, respondWith(positiveProbs))
+	t.Setenv("OPENAI_BASE_URL", envTarget.baseURL())
+	t.Setenv("OPENAI_API_KEY", "key-from-environment")
+	t.Setenv("OPENAI_ORG_ID", "org-from-environment")
+	t.Setenv("OPENAI_PROJECT_ID", "project-from-environment")
+	t.Setenv("OPENAI_WEBHOOK_SECRET", "secret-from-environment")
+
+	recorder := &recordingDoer{}
+	clock := newFakeClock()
+	j := New(Config{APIKey: "configured-key", HTTPClient: recorder, Now: clock.Now, Logger: slog.New(slog.NewJSONHandler(io.Discard, nil))})
+	stop := j.Start(context.Background())
+	defer stop()
+
+	j.Submit(ordinary("どうやって参加するの", "user_a"))
+	j.inflight.Wait()
+
+	require.Len(t, recorder.requests(), 1)
+	req := recorder.requests()[0]
+	assert.Equal(t, "https://api.openai.com/v1/decisions", req.URL.String())
+	assert.Equal(t, "Bearer configured-key", req.Header.Get("Authorization"))
+	assert.Empty(t, req.Header.Get("OpenAI-Organization"))
+	assert.Empty(t, req.Header.Get("OpenAI-Project"))
+	assert.Zero(t, envTarget.requests.Load(), "OPENAI_BASE_URL を設定しても、その送信先には届かない")
+}
+
+// recordingDoer は要求を記録して固定の応答を返す。ネットワークへは出ない。
+type recordingDoer struct {
+	mu   sync.Mutex
+	reqs []*http.Request
+}
+
+func (d *recordingDoer) Do(r *http.Request) (*http.Response, error) {
+	d.mu.Lock()
+	d.reqs = append(d.reqs, r.Clone(context.Background()))
+	d.mu.Unlock()
+	return &http.Response{
+		StatusCode: http.StatusOK,
+		Header:     http.Header{"Content-Type": []string{"application/json"}},
+		Body:       io.NopCloser(strings.NewReader(answerBody(positiveProbs))),
+		Request:    r,
+	}, nil
+}
+
+func (d *recordingDoer) requests() []*http.Request {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return append([]*http.Request(nil), d.reqs...)
+}
+
+func TestJudge_DoesNotFollowRedirects(t *testing.T) {
+	elsewhere := newFakeAPI(t, respondWith(positiveProbs))
+	redirecting := newFakeAPI(t, func(w http.ResponseWriter, r *http.Request, _ int) {
+		http.Redirect(w, r, elsewhere.server.URL+"/v1/decisions", http.StatusTemporaryRedirect)
+	})
+	h := newHarness(t, redirecting, nil)
+
+	h.submit(ordinary(privateText, privateUserID))
+
+	assert.EqualValues(t, 1, redirecting.requests.Load())
+	assert.Zero(t, elsewhere.requests.Load(), "本文とキーを、リダイレクト先へ送らない")
+	summary := h.daily()
+	assert.Equal(t, 1, summary.Errored)
+	assert.Zero(t, summary.Judged)
+}
+
+// 提供元が返すエラーの項目（code・type・message・param）のどれに本文が入っても、ログには出ない。
+func TestJudge_LogsNeverContainProviderErrorFields(t *testing.T) {
+	const echoed = "SENTINEL_PROVIDER_FIELD"
+	fields := []string{"code", "type", "message", "param"}
+	for _, field := range fields {
+		t.Run(field, func(t *testing.T) {
+			errorObject := map[string]any{"code": "c", "type": "t", "message": "m", "param": "p"}
+			errorObject[field] = echoed + " " + privateText
+			body, err := json.Marshal(map[string]any{"error": errorObject})
+			require.NoError(t, err)
+
+			for _, status := range []int{http.StatusBadRequest, http.StatusTooManyRequests, http.StatusInternalServerError} {
+				api := newFakeAPI(t, respondStatus(status, string(body)))
+				h := newHarness(t, api, func(c *Config) { c.FailureThreshold = 100 })
+
+				h.submit(ordinary(privateText, privateUserID))
+
+				logs := h.logs.String()
+				require.Contains(t, logs, `"error_class":"hint_judge_request_failed"`)
+				assert.Contains(t, logs, `"http_status":`+strconv.Itoa(status))
+				assert.Contains(t, logs, `"timeout":false`)
+				for _, secret := range []string{echoed, "SENTINEL_BODY_TEXT", privateUserID, "error_code", "error_type", "error_kind"} {
+					assert.NotContains(t, logs, secret, "status %d", status)
+				}
+			}
+		})
+	}
+}
+
+func TestJudge_TimeoutLogHasOnlyAFixedClassification(t *testing.T) {
+	api := newFakeAPI(t, func(_ http.ResponseWriter, r *http.Request, _ int) { <-r.Context().Done() })
+	h := newHarness(t, api, func(c *Config) { c.RequestTimeout = 20 * time.Millisecond })
+
+	h.submit(ordinary(privateText, privateUserID))
+
+	logs := h.logs.String()
+	assert.Contains(t, logs, `"error_class":"hint_judge_timeout"`)
+	assert.Contains(t, logs, `"timeout":true`)
+	assert.NotContains(t, logs, "SENTINEL_BODY_TEXT")
+	assert.NotContains(t, logs, "http_status")
 }

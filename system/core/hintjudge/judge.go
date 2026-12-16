@@ -17,10 +17,11 @@ import (
 	"sync"
 	"time"
 
+	"github.com/openai/openai-go/v2" // imported as openai
 	"github.com/openai/openai-go/v2/option"
 
+	"app.modules/core/replylimit"
 	"app.modules/core/timeutil"
-	"app.modules/internal/logging"
 )
 
 // Message は判定へ渡す発言。判定への入口で値をコピーして渡し、WorkspaceApp の共有状態は参照しない。
@@ -36,6 +37,9 @@ type Message struct {
 	// GuidedByRule は、ルール（utils.DetectMissingPrefixHint）がすでに案内の対象と判定した発言か。
 	// 呼び出し元が案内の返信に使った判定結果をそのまま渡す。その発言は外部へ送らない。
 	GuidedByRule bool
+	// NGWordUnchecked は、NG ワードの確認が正常に終わらなかった、またはモデレーターへの通知だけの NG ワードに一致した発言か。
+	// その発言は外部へ送らない。
+	NGWordUnchecked bool
 }
 
 // Config は Judge の設定。ゼロ値のフィールドは既定値になる。
@@ -103,7 +107,7 @@ type Judge struct {
 	client decisionsClient
 	queue  chan job
 
-	limiter replyLimiter
+	limiter replylimit.Limiter
 	hourly  accumulator
 	daily   accumulator
 
@@ -237,16 +241,20 @@ func (j *Judge) handle(ctx context.Context, jb job) {
 
 	j.recordSuccess()
 	j.addLatency(elapsed)
-	needs, ok := needsGuidance(probabilities)
+	score, ok := guidanceScore(probabilities)
 	if !ok {
 		j.count(func(c *Counts) { c.Undecidable++ })
 		return
 	}
-	j.count(func(c *Counts) { c.Judged++ })
-	if !needs {
+	band := scoreBand(score)
+	j.count(func(c *Counts) {
+		c.Judged++
+		c.ScoreBands[band]++
+	})
+	if score < threshold {
 		return
 	}
-	wouldReply := j.limiter.tryAcquire(jb.senderKey, j.cfg.Now())
+	wouldReply := j.limiter.TryAcquire(jb.senderKey, j.cfg.Now())
 	j.count(func(c *Counts) {
 		c.NeedsGuidance++
 		if wouldReply {
@@ -285,24 +293,27 @@ func (j *Judge) recordSuccess() {
 }
 
 // handleFailure は失敗を数え、連続して失敗が続いたら送信を止める。
-// 要求・応答の中身を含み得る err のメッセージは出さず、種別だけをログに残す。
+// ログに出すのは、こちらで決めた固定の分類・HTTP ステータス・タイムアウトの有無だけ。
+// 提供元が返す error.code・type・message・param は、要求した本文を含み得るため出さない。
 func (j *Judge) handleFailure(ctx context.Context, err error) {
 	if ctx.Err() != nil {
 		// Bot の終了による中断。失敗としては数えない。
 		return
 	}
 
-	if isTimeout(err) {
+	timedOut := isTimeout(err)
+	class := "hint_judge_request_failed"
+	switch {
+	case timedOut:
 		j.count(func(c *Counts) { c.TimedOut++ })
-		j.cfg.Logger.WarnContext(ctx, "chat hint judge request timed out", logging.ErrorClassAttrs("hint_judge_timeout", err)...)
-	} else {
+		class = "hint_judge_timeout"
+	case errors.Is(err, errInvalidResponse):
 		j.count(func(c *Counts) { c.Errored++ })
-		class := "hint_judge_request_failed"
-		if errors.Is(err, errInvalidResponse) {
-			class = "hint_judge_invalid_response"
-		}
-		j.cfg.Logger.WarnContext(ctx, "chat hint judge request failed", logging.ErrorClassAttrs(class, err)...)
+		class = "hint_judge_invalid_response"
+	default:
+		j.count(func(c *Counts) { c.Errored++ })
 	}
+	j.cfg.Logger.WarnContext(ctx, "chat hint judge request failed", failureAttrs(class, timedOut, err)...)
 
 	j.mu.Lock()
 	defer j.mu.Unlock()
@@ -312,6 +323,16 @@ func (j *Judge) handleFailure(ctx context.Context, err error) {
 		j.cfg.Logger.WarnContext(ctx, "chat hint judge paused after consecutive failures",
 			"error_class", "hint_judge_paused", "pause_seconds", int(j.cfg.PauseDuration.Seconds()))
 	}
+}
+
+// failureAttrs は失敗のログ属性。err のメッセージや、提供元のエラー本文の項目は含めない。
+func failureAttrs(class string, timedOut bool, err error) []any {
+	attrs := []any{slog.String("error_class", class), slog.Bool("timeout", timedOut)}
+	var apiErr *openai.Error
+	if errors.As(err, &apiErr) {
+		attrs = append(attrs, slog.Int("http_status", apiErr.StatusCode))
+	}
+	return attrs
 }
 
 func isTimeout(err error) bool {

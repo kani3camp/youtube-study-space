@@ -19,6 +19,9 @@ func TestClassify_SendsOnlyOrdinaryMessages(t *testing.T) {
 		{"exactly_200_runes", strings.Repeat("あ", 200), strings.Repeat("あ", 200)},
 		{"short_digits_are_allowed", "117番に座りたい", "117番に座りたい"},
 		{"a_few_separated_numbers_are_allowed", "in 117 for 30 min", "in 117 for 30 min"},
+		{"digits_split_by_words_are_not_a_run", "090 and 1234 and 5678", "090 and 1234 and 5678"},
+		{"sentence_with_a_decimal_number", "3.5 hours studied", "3.5 hours studied"},
+		{"keycap_next_to_words", "1️⃣ 番に座りたい", "1️⃣ 番に座りたい"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -36,6 +39,7 @@ func TestClassify_NeverSends(t *testing.T) {
 		isModeratorOrOwner bool
 		isBot              bool
 		guidedByRule       bool
+		ngWordUnchecked    bool
 		want               SkipReason
 	}{
 		{name: "half_width_bang", text: "!in", want: SkipCommandPrefix},
@@ -64,10 +68,29 @@ func TestClassify_NeverSends(t *testing.T) {
 		{name: "phone_full_width_digits", text: "０９０１２３４５６７８", want: SkipSensitive},
 		{name: "phone_with_spaces", text: "電話は 090 1234 5678 です", want: SkipSensitive},
 		{name: "seven_digits_exactly", text: "1234567", want: SkipSensitive},
+		// URL は、トップレベルドメインの一覧に頼らず、ドメイン名らしい形を広く除く。
+		{name: "url_unlisted_tld", text: "参加 forms.gle/abc", want: SkipSensitive},
+		{name: "url_unlisted_tld_without_path", text: "see sample.museum please", want: SkipSensitive},
+		{name: "url_with_hyphenated_host", text: "my-site.example.dev", want: SkipSensitive},
+		{name: "url_full_width", text: "ｆｏｒｍｓ．ｇｌｅ／ａｂｃ を見て", want: SkipSensitive},
+		{name: "url_full_width_scheme", text: "ｈｔｔｐｓ：／／ｅｘａｍｐｌｅ．ｃｏｍ", want: SkipSensitive},
+		// 電話番号は、区切りが連続しても桁数を通算し、全角の数字・区切りも同じに扱う。
+		{name: "phone_spaced_hyphens", text: "電話 090 - 1234 - 5678", want: SkipSensitive},
+		{name: "phone_parentheses", text: "(090) 1234-5678", want: SkipSensitive},
+		{name: "phone_full_width_separators", text: "０９０－１２３４－５６７８", want: SkipSensitive},
+		{name: "phone_full_width_spaced", text: "０９０　－　１２３４　－　５６７８", want: SkipSensitive},
+		{name: "phone_international", text: "+81 90-1234-5678", want: SkipSensitive},
+		{name: "phone_as_keycaps", text: "0️⃣9️⃣0️⃣1️⃣2️⃣3️⃣4️⃣5️⃣", want: SkipEmpty},
+		// 絵文字と同じ扱いにする囲み数字。
+		{name: "keycap_digit_only", text: "1️⃣", want: SkipEmpty},
+		{name: "keycap_without_variation_selector", text: "1⃣ 2⃣", want: SkipEmpty},
+		// 200 文字の判定は、前後の空白を除く前の長さで行う。
+		{name: "200_runes_with_surrounding_spaces", text: " " + strings.Repeat("あ", 200) + " ", want: SkipTooLong},
+		{name: "ng_word_unchecked", text: "どうやって参加するの？", ngWordUnchecked: true, want: SkipNGWord},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			cleaned, reason := classify(Message{Text: tt.text, IsModeratorOrOwner: tt.isModeratorOrOwner, IsBot: tt.isBot, GuidedByRule: tt.guidedByRule})
+			cleaned, reason := classify(Message{Text: tt.text, IsModeratorOrOwner: tt.isModeratorOrOwner, IsBot: tt.isBot, GuidedByRule: tt.guidedByRule, NGWordUnchecked: tt.ngWordUnchecked})
 			assert.Equal(t, tt.want, reason)
 			assert.Empty(t, cleaned)
 		})
@@ -78,7 +101,8 @@ func TestHasLongDigitRun(t *testing.T) {
 	assert.False(t, hasLongDigitRun("123456"), "6 digits")
 	assert.True(t, hasLongDigitRun("1234567"), "7 digits")
 	assert.False(t, hasLongDigitRun("117 abc 4567"), "a word breaks the run")
-	assert.False(t, hasLongDigitRun("123  456  789"), "two separators in a row break the run")
+	assert.True(t, hasLongDigitRun("123  456  789"), "separators in a row do not break the run")
+	assert.True(t, hasLongDigitRun("090 - 1234 - 5678"))
 	assert.False(t, hasLongDigitRun("12-34-56"), "6 digits across separators")
 	assert.True(t, hasLongDigitRun("12-34-56-78"), "8 digits across separators")
 }

@@ -15,6 +15,7 @@ import (
 	"app.modules/core/i18n"
 	i18nmsg "app.modules/core/i18n/typed"
 	"app.modules/core/moderatorbot"
+	"app.modules/core/replylimit"
 	"app.modules/core/repository"
 	"app.modules/core/timeutil"
 	"app.modules/core/utils"
@@ -41,7 +42,7 @@ type WorkspaceApp struct {
 	nowFunc func() time.Time // テストの時刻注入用
 
 	// missingPrefixHints は `!` の付け忘れへの案内の返信頻度を制限する（メモリ上のみ）。
-	missingPrefixHints missingPrefixHintLimiter
+	missingPrefixHints replylimit.Limiter
 
 	// chatHintJudge は、案内が必要な発言かを判定して件数だけを数える試験機能。nil のときは無効（既定）。
 	// StartChatHintJudge がチャット処理の開始前に 1 度だけ設定する。
@@ -272,17 +273,38 @@ func (app *WorkspaceApp) GoroutineCheckLongTimeSitting(ctx context.Context) {
 	}
 }
 
+// unwantedWordCheck は、NG ワードの確認の結果。
+type unwantedWordCheck int
+
+const (
+	// unwantedWordNone は、一致しなかった（または確認が途中で失敗した）。
+	unwantedWordNone unwantedWordCheck = iota
+	// unwantedWordNotified は、モデレーターへの通知だけの NG ワードに一致した。発言の処理は続く。
+	unwantedWordNotified
+	// unwantedWordBlocked は、ブロック対象の NG ワードに一致した。発言の処理は止まる。
+	unwantedWordBlocked
+)
+
+// CheckIfUnwantedWordIncluded は、発言がブロック対象の NG ワードに一致したか（ブロックしたか）を返す。
+// 通知だけの NG ワードに一致した場合は、通知して false を返す。
 func (app *WorkspaceApp) CheckIfUnwantedWordIncluded(ctx context.Context, ngWordConfig NGWordConfig, userID, message, channelName string) (bool, error) {
+	result, err := app.checkUnwantedWords(ctx, ngWordConfig, userID, message, channelName)
+	return result == unwantedWordBlocked, err
+}
+
+// checkUnwantedWords は NG ワードを確認し、ブロックまたは通知を行う。
+// 一致の種別と、確認の途中で起きたエラー（ブロック・通知の実行の失敗を含む）を返す。
+func (app *WorkspaceApp) checkUnwantedWords(ctx context.Context, ngWordConfig NGWordConfig, userID, message, channelName string) (unwantedWordCheck, error) {
 	// ブロック対象チェック
 	found, index, err := utils.ContainsRegexWithIndex(ngWordConfig.blockRegexesForChatMessage, message)
 	if err != nil {
-		return false, fmt.Errorf("check chat message against block regexes: %w", err)
+		return unwantedWordNone, fmt.Errorf("check chat message against block regexes: %w", err)
 	}
 	if found {
 		if err := app.BanUser(ctx, userID); err != nil {
-			return false, fmt.Errorf("in BanUser(): %w", err)
+			return unwantedWordNone, fmt.Errorf("in BanUser(): %w", err)
 		}
-		return true, app.LogToModerators(ctx, "発言から禁止ワードを検出、ユーザーをブロックしました。"+
+		return unwantedWordBlocked, app.LogToModerators(ctx, "発言から禁止ワードを検出、ユーザーをブロックしました。"+
 			"\n禁止ワード: `"+ngWordConfig.blockRegexesForChatMessage[index]+"`"+
 			"\nチャンネル名: `"+channelName+"`"+
 			"\nチャンネルURL: https://youtube.com/channel/"+userID+
@@ -291,13 +313,13 @@ func (app *WorkspaceApp) CheckIfUnwantedWordIncluded(ctx context.Context, ngWord
 	}
 	found, index, err = utils.ContainsRegexWithIndex(ngWordConfig.blockRegexesForChannelName, channelName)
 	if err != nil {
-		return false, fmt.Errorf("in ContainsRegexWithIndex(): %w", err)
+		return unwantedWordNone, fmt.Errorf("in ContainsRegexWithIndex(): %w", err)
 	}
 	if found {
 		if err := app.BanUser(ctx, userID); err != nil {
-			return false, fmt.Errorf("in BanUser(): %w", err)
+			return unwantedWordNone, fmt.Errorf("in BanUser(): %w", err)
 		}
-		return true, app.LogToModerators(ctx, "チャンネル名から禁止ワードを検出、ユーザーをブロックしました。"+
+		return unwantedWordBlocked, app.LogToModerators(ctx, "チャンネル名から禁止ワードを検出、ユーザーをブロックしました。"+
 			"\n禁止ワード: `"+ngWordConfig.blockRegexesForChannelName[index]+"`"+
 			"\nチャンネル名: `"+channelName+"`"+
 			"\nチャンネルURL: https://youtube.com/channel/"+userID+
@@ -308,10 +330,10 @@ func (app *WorkspaceApp) CheckIfUnwantedWordIncluded(ctx context.Context, ngWord
 	// 通知対象チェック
 	found, index, err = utils.ContainsRegexWithIndex(ngWordConfig.notificationRegexesForChatMessage, message)
 	if err != nil {
-		return false, fmt.Errorf("in ContainsRegexWithIndex(): %w", err)
+		return unwantedWordNone, fmt.Errorf("in ContainsRegexWithIndex(): %w", err)
 	}
 	if found {
-		return false, app.MessageToModerators(ctx, "発言から禁止ワードを検出しました。（通知のみ）"+
+		return unwantedWordNotified, app.MessageToModerators(ctx, "発言から禁止ワードを検出しました。（通知のみ）"+
 			"\n禁止ワード: `"+ngWordConfig.notificationRegexesForChatMessage[index]+"`"+
 			"\nチャンネル名: `"+channelName+"`"+
 			"\nチャンネルURL: https://youtube.com/channel/"+userID+
@@ -320,17 +342,17 @@ func (app *WorkspaceApp) CheckIfUnwantedWordIncluded(ctx context.Context, ngWord
 	}
 	found, index, err = utils.ContainsRegexWithIndex(ngWordConfig.notificationRegexesForChannelName, channelName)
 	if err != nil {
-		return false, fmt.Errorf("in ContainsRegexWithIndex(): %w", err)
+		return unwantedWordNone, fmt.Errorf("in ContainsRegexWithIndex(): %w", err)
 	}
 	if found {
-		return false, app.MessageToModerators(ctx, "チャンネルから禁止ワードを検出しました。（通知のみ）"+
+		return unwantedWordNotified, app.MessageToModerators(ctx, "チャンネルから禁止ワードを検出しました。（通知のみ）"+
 			"\n禁止ワード: `"+ngWordConfig.notificationRegexesForChannelName[index]+"`"+
 			"\nチャンネル名: `"+channelName+"`"+
 			"\nチャンネルURL: https://youtube.com/channel/"+userID+
 			"\nチャット内容: `"+message+"`"+
 			"\n日時: "+app.currentTime().String())
 	}
-	return false, nil
+	return unwantedWordNone, nil
 }
 
 // ProcessMessage 入力コマンドを解析して実行
@@ -354,14 +376,21 @@ func (app *WorkspaceApp) ProcessMessage(
 	app.SetProcessedUser(userID, userDisplayName, userProfileImageURL, isChatModerator, isChatOwner, isChatMember)
 
 	// check if an unwanted word included
+	// ngWordFlagged は、確認が正常に終わらなかった、または通知だけの NG ワードに一致した発言。
+	// 発言の処理は続けるが、外部（案内の判定）へは送らない。
+	ngWordFlagged := false
 	if !isChatModerator && !isChatOwner {
-		blocked, err := app.CheckIfUnwantedWordIncluded(ctx, ngWordConfig, userID, commandString, userDisplayName)
+		check, err := app.checkUnwantedWords(ctx, ngWordConfig, userID, commandString, userDisplayName)
 		if err != nil {
 			app.MessageToOwnerWithError(ctx, "in CheckIfUnwantedWordIncluded", err)
 			// continue
+			ngWordFlagged = true
 		}
-		if blocked {
+		if check == unwantedWordBlocked {
 			return nil
+		}
+		if check == unwantedWordNotified {
+			ngWordFlagged = true
 		}
 	}
 
@@ -393,7 +422,7 @@ func (app *WorkspaceApp) ProcessMessage(
 	// プレフィックスのない発言はコマンドとして扱わない。確実な書き間違いにだけ案内を返す。
 	if commandDetails.CommandType == utils.NotCommand {
 		matchedRule := app.replyMissingPrefixHint(ctx, commandString)
-		app.submitChatHintJudge(commandString, matchedRule)
+		app.submitChatHintJudge(commandString, matchedRule, ngWordFlagged)
 		return nil
 	}
 
