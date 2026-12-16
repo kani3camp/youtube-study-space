@@ -68,6 +68,14 @@ You can set your [favorite color](https://youtube-study-space.notion.site/3fc22e
 !my color
 ```
 
+:::info
+Color names must be entered in Japanese, exactly as they appear in the list (for example, `アクアマリン`).
+:::
+
+:::info
+Your favorite color is applied to your seat only once your total work time reaches 1000 hours. If you set it before then, the setting is saved.
+:::
+
 ## !break
 
 ### Take a break
