@@ -28,6 +28,7 @@ git verify-commit "$commit"   # Primary key fingerprint が上記と一致する
 - 固定している: ソース（コミット SHA）、依存 crate（上流の `Cargo.lock` のチェックサムを `--locked` で強制）、Z3（`z3-src` crate が同梱するソースを crate のチェックサムで検証してビルドし、ビルド中に Z3 を別途ダウンロードしない）、Rust のコンパイラ（完全な版番号）。
 - 固定していない: C/C++ コンパイラと `cmake`（実行環境のもの。CI では `ubuntu-24.04` の runner image）、rustup が取得する Rust ツールチェーンのハッシュ（rustup が HTTPS で取得するマニフェストで検証する）、`gitlab.com` と crates.io の可用性、git のコミット ID が SHA-1 であること。
 - 組み立ては再現可能ではなく、同じコミットからでもバイナリのバイト列は環境で変わり得ます。そのため実行ファイル単位のチェックサム（`SHA256SUMS`）は持たず、コミットと依存の固定で代えています。出自の根拠は「署名を確認したコミットから、ロックされた依存だけで組み立てた」ことです。
+- 組み立ての内容を変え得る環境変数と cargo の設定は切り離します。`Z3_SRC_SOURCE_DIR`（設定されていると `--locked` でも別の Z3 ソースが使われる）、`Z3_SYS_*`、`RUSTFLAGS` 系、`RUSTC_WRAPPER` 系、`CARGO_PROFILE_*` / `CARGO_TARGET_*` / `CARGO_PATCH_*` / `CARGO_SOURCE_*`、`CARGO_BUILD_TARGET` は組み立て中だけ無効にし、`CARGO_HOME` も組み立てごとの空のものにして利用者の `config.toml` や認証情報を読みません。作業ディレクトリはリポジトリ外の一時領域（`TMPDIR`）に作り、親ディレクトリの `.cargo/config.toml` も拾いません。`CC` / `CXX` / `CFLAGS` などコンパイラの選択と `CARGO_BUILD_JOBS` は利用者の指定を尊重します。
 - 組み立てでは上流のビルドスクリプトと依存 crate のコードが実行されます。固定したコミットと `Cargo.lock` の範囲に限られますが、更新するときはその差分を信頼できる範囲で確認してください。
 
 FSL の更新は通常の依存更新として、`VERSION`・`SOURCE_COMMIT`・必要なら `RUST_TOOLCHAIN`（上流の `.github/workflows/release.yml` と同じ版）と、全仕様の検証結果を同じ PR で確認してください。
@@ -53,7 +54,7 @@ bash formal-spec/fsl/scripts/report.sh seat_session
 bash formal-spec/fsl/scripts/report.sh seat_allocation
 ```
 
-対応している FSL 開発環境は Linux x86_64 / arm64 と macOS Apple Silicon です。組み立てには `git`、`rustup`、`cmake`、C++ コンパイラが必要で、初回は同梱の Z3 のコンパイルを含めて数十分かかることがあります。CPU やメモリを抑えたいときは `CARGO_BUILD_JOBS=4 nice -n 19 bash formal-spec/fsl/scripts/install.sh` のように実行します。`fslc` は `formal-spec/fsl/.tools/<コミット SHA>/fslc` に置かれ、固定コミットのものがあれば再利用されます。`rustup` は `RUST_TOOLCHAIN` の版を `RUSTUP_HOME` へ入れます（既定のツールチェーンが未設定のときだけ、それを既定にします）。生成した conformance JSON / HTML は `formal-spec/fsl/generated/` に置かれ、どちらもコミットされません。
+対応している FSL 開発環境は Linux x86_64 / arm64 と macOS Apple Silicon です。組み立てには `git`、`rustup`、`cmake`、C++ コンパイラが必要で、初回は同梱の Z3 のコンパイルを含めて数十分かかることがあります。CPU やメモリを抑えたいときは `CARGO_BUILD_JOBS=4 nice -n 19 bash formal-spec/fsl/scripts/install.sh` のように実行します。`fslc` は `formal-spec/fsl/.tools/<コミット SHA>-rust<Rust の版>/fslc` に置かれ、固定コミット・Rust の版のものがあり `--version` が成功して版が一致すれば再利用されます（`FSL_TOOL_DIR` は相対パスでも動き、実行ファイルのパスは絶対パスで返ります）。`rustup` は `RUST_TOOLCHAIN` の版を `RUSTUP_HOME` へ入れます（既定のツールチェーンが未設定のときだけ、それを既定にします）。生成した conformance JSON / HTML は `formal-spec/fsl/generated/` に置かれ、どちらもコミットされません。
 
 環境変数:
 
@@ -89,7 +90,7 @@ Go adapter は FSL の `conformance.v1` JSON を読み、各 reachable state / a
 
 ### CI での `fslc` の組み立てとキャッシュ
 
-`Formal Spec (FSL)` job と `Formal Spec Report` workflow は、どちらも [`setup-fslc`](../../.github/actions/setup-fslc/action.yml) で `fslc` を用意します。組み立てた `fslc` は Actions のキャッシュに保存します。キーは OS・アーキテクチャ・コミット SHA・Rust の版・`install.sh` のハッシュで、どれかが変わると組み立て直します。キャッシュがあれば組み立てを省き、版の表示だけ確かめて使います。
+`Formal Spec (FSL)` job と `Formal Spec Report` workflow は、どちらも [`setup-fslc`](../../.github/actions/setup-fslc/action.yml) で `fslc` を用意します。組み立てた `fslc` は Actions のキャッシュに保存します。キーは OS・アーキテクチャ・コミット SHA・Rust の版・`install.sh` のハッシュで、保存するのは `.tools/<コミット SHA>-rust<Rust の版>` だけです。キーのどれかが変わると組み立て直します。キャッシュがあれば組み立てを省き、版の表示だけ確かめて使います。
 
 - PR の実行で保存したキャッシュは、その PR の ref からしか読めません。信頼できない PR が保存した `fslc` が `dev` / `main` の実行に渡ることはありません。`dev` で保存したキャッシュは PR から読めます。
 - `dev` のキャッシュは `workflow_dispatch` で CI を `dev` に対して実行すると保存されます（この repository の CI は `push` では動きません）。キャッシュは 7 日間使われないと破棄され、その間に `dev` のキャッシュがないと、各 PR の初回の実行が組み立てから始まります。

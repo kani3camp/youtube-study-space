@@ -23,7 +23,7 @@ runs:
       id: cache
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
-        path: formal-spec/fsl/.tools
+        path: formal-spec/fsl/.tools/${{ steps.pin.outputs.commit }}-rust${{ steps.pin.outputs.toolchain }}
         key: fslc-${{ runner.os }}-${{ runner.arch }}-${{ steps.pin.outputs.commit }}-rust${{ steps.pin.outputs.toolchain }}-${{ hashFiles('formal-spec/fsl/scripts/install.sh') }}
 
     # キャッシュがあれば install.sh は組み立てずに版だけ確かめて終わる。
@@ -36,5 +36,5 @@ runs:
       if: ${{ steps.cache.outputs.cache-hit != 'true' }}
       uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
-        path: formal-spec/fsl/.tools
+        path: formal-spec/fsl/.tools/${{ steps.pin.outputs.commit }}-rust${{ steps.pin.outputs.toolchain }}
         key: ${{ steps.cache.outputs.cache-primary-key }}

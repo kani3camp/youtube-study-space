@@ -35,12 +35,16 @@ case "$(uname -s):$(uname -m)" in
 		;;
 esac
 
-install_dir="$tool_root/$commit"
+# 実行ファイルのパスは相対パスのままだと呼び出し元の cd で壊れるため、絶対パスにして返す。
+mkdir -p "$tool_root"
+tool_root="$(cd -- "$tool_root" && pwd)"
+install_dir="$tool_root/$commit-rust$toolchain"
 binary="$install_dir/fslc"
 expected_version="fslc ${version#v}"
 
-# 組み立て済みの実行ファイルは、固定コミットのディレクトリにあり、版の表示が一致するときだけ使う。
-if [[ -x "$binary" ]] && [[ "$("$binary" --version 2>/dev/null || true)" == "$expected_version" ]]; then
+# 組み立て済みの実行ファイルは、固定コミット・Rust の版のディレクトリにあり、
+# `--version` が成功して版の表示が一致するときだけ使う。
+if [[ -x "$binary" ]] && cached_version="$("$binary" --version 2>/dev/null)" && [[ "$cached_version" == "$expected_version" ]]; then
 	echo "$binary"
 	exit 0
 fi
@@ -56,8 +60,9 @@ if ! command -v "${CXX:-c++}" >/dev/null 2>&1; then
 	exit 2
 fi
 
-mkdir -p "$tool_root"
-work="$(mktemp -d "$tool_root/.build.XXXXXX")"
+# 作業ディレクトリはリポジトリ外の一時領域に作る。cargo は作業ディレクトリの親を遡って
+# .cargo/config.toml を探すため、リポジトリ配下や利用者の HOME 配下を避ける。
+work="$(mktemp -d "${TMPDIR:-/tmp}/fslc-build.XXXXXX")"
 trap 'rm -rf "$work"' EXIT
 
 # タグ名ではなくコミット SHA で取得し、取得結果が固定コミットと一致しなければ失敗する。
@@ -82,9 +87,24 @@ if [[ "$actual_rustc" != "rustc $toolchain "* ]]; then
 fi
 
 echo "Building fslc with $actual_rustc (vendored Z3 is compiled from source; this takes several minutes)" >&2
+# 組み立ての内容を変え得る環境変数と cargo の設定を、この組み立てから切り離す。
+# - Z3_SRC_SOURCE_DIR: 設定されていると z3-src が同梱ソースではなく別の Z3 ソースを使う
+# - Z3_SYS_* / Z3_LIBRARY_PATH_OVERRIDE: 別の Z3 のヘッダ・ライブラリを指す
+# - RUSTFLAGS 系・RUSTC_WRAPPER 系・CARGO_PROFILE_* / CARGO_TARGET_* / CARGO_PATCH_* / CARGO_SOURCE_*・
+#   CARGO_BUILD_TARGET: コンパイル結果や依存の入手元を変える
+# - CARGO_HOME: 利用者の config.toml（[patch] / [source] / rustflags）と認証情報を読まないよう空のものにする
+# コンパイラの選択（CC / CXX / CFLAGS など）と CARGO_BUILD_JOBS などの資源の指定は利用者に任せる。
 (
 	cd "$work/src/rust"
-	CARGO_TARGET_DIR="$work/target" cargo build --release --locked -p fslc-rust >&2
+	unset Z3_SRC_SOURCE_DIR Z3_SYS_Z3_HEADER Z3_SYS_Z3_VERSION Z3_LIBRARY_PATH_OVERRIDE \
+		RUSTFLAGS CARGO_ENCODED_RUSTFLAGS CARGO_BUILD_RUSTFLAGS RUSTC_WRAPPER RUSTC_WORKSPACE_WRAPPER \
+		CARGO_BUILD_TARGET CARGO_BUILD_TARGET_DIR CARGO_BUILD_RUSTC CARGO_BUILD_RUSTC_WRAPPER
+	while IFS= read -r name; do
+		unset "$name"
+	done < <(compgen -e | grep -E '^CARGO_(PROFILE|TARGET|PATCH|SOURCE)_' || true)
+	export CARGO_HOME="$work/cargo-home"
+	export CARGO_TARGET_DIR="$work/target"
+	cargo build --release --locked -p fslc-rust >&2
 )
 
 built="$work/target/release/fslc"
