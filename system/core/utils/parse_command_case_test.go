@@ -78,7 +78,9 @@ func TestParseCommandNameIsCaseInsensitive(t *testing.T) {
 		{Name: "全角／のキック", Input: "／kick 12"},
 		{Name: "絵文字オプション付き入室", Input: "!in " + TestEmojiWork0 + "AWS", IsMember: true},
 		{Name: "本文なしの通報（エラー）", Input: "!report", WillErr: true},
-		{Name: "時間キーなしの休憩（エラー）", Input: "!break 20", WillErr: true},
+		{Name: "時間キーなしの休憩", Input: "!break 20"},
+		{Name: "時間キーなしの休憩（別名）", Input: "!rest 20"},
+		{Name: "時間が重複する休憩（エラー）", Input: "!break 20 30", WillErr: true},
 	}
 
 	variants := []struct {
