@@ -11,7 +11,7 @@ type MissingPrefixHintKind uint
 const (
 	// MissingPrefixHintNone は案内の対象ではないことを表す。
 	MissingPrefixHintNone MissingPrefixHintKind = iota
-	// MissingPrefixHintAddPrefix は、頭に「!」を付けた書き方（MissingPrefixHint.Example）を案内する。
+	// MissingPrefixHintAddPrefix は、「!」から始まる正しい書き方（MissingPrefixHint.Example）を案内する。
 	MissingPrefixHintAddPrefix
 	// MissingPrefixHintSeatOrAnySeat は、`in <席番号>` の発言に対して、
 	// 席を選ぶなら「!<席番号>」、席をおまかせにするなら「!in」と案内する。
