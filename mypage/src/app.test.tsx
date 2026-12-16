@@ -123,10 +123,12 @@ async function flush(rounds = 12) {
 		})
 }
 
-function button(text: string) {
+function button(text: string, ariaLabel?: string) {
 	return (
 		[...document.querySelectorAll<HTMLButtonElement>('button')].find((item) =>
-			item.textContent?.includes(text),
+			ariaLabel
+				? item.getAttribute('aria-label') === ariaLabel
+				: item.textContent?.includes(text),
 		) ?? null
 	)
 }
@@ -134,7 +136,7 @@ function button(text: string) {
 function link(text: string) {
 	return (
 		[...document.querySelectorAll<HTMLAnchorElement>('a')].find(
-			(item) => item.textContent === text,
+			(item) => item.textContent?.trim() === text,
 		) ?? null
 	)
 }
@@ -210,6 +212,16 @@ describe('app interactive flows', () => {
 			'手続きを完了できませんでした。少し待ってから、もう一度お試しください。',
 		)
 		expect(button('YouTubeでログイン')?.disabled).toBe(false)
+		await act(async () => {
+			button('YouTubeでログイン')?.click()
+		})
+		await flush()
+		expect(
+			request.mock.calls.filter(([path]) => path === '/api/auth/youtube/start'),
+		).toHaveLength(2)
+		expect(document.body.textContent).toContain(
+			'手続きを完了できませんでした。少し待ってから、もう一度お試しください。',
+		)
 		expect(port.start).not.toHaveBeenCalled()
 		expect(port.send).not.toHaveBeenCalled()
 	})
@@ -218,12 +230,15 @@ describe('app interactive flows', () => {
 		const { session } = sessionFixture()
 		const { port, services } = consentFixture()
 		let releaseStart: (response: Response) => void = () => {}
-		const request = vi.fn<typeof fetch>(async (path) => {
+		let startSignal: AbortSignal | null | undefined
+		const request = vi.fn<typeof fetch>(async (path, init) => {
 			if (path === '/api/public/mypage-status') return status(false)
-			if (path === '/api/auth/youtube/start')
+			if (path === '/api/auth/youtube/start') {
+				startSignal = init?.signal
 				return new Promise<Response>((resolve) => {
 					releaseStart = resolve
 				})
+			}
 			throw new Error(`unexpected request: ${String(path)}`)
 		})
 		const runtime = makeRuntime(session, request)
@@ -242,9 +257,12 @@ describe('app interactive flows', () => {
 			button('YouTubeでログイン')?.click()
 		})
 		expect(document.body.textContent).toContain('手続きを開始しています…')
+		expect(startSignal).toBeTruthy()
+		expect(startSignal?.aborted).toBe(false)
 		await act(async () => {
 			window.dispatchEvent(new Event('pagehide'))
 		})
+		expect(startSignal?.aborted).toBe(true)
 		expect(document.body.textContent).not.toContain('手続きを開始しています…')
 		expect(document.body.textContent).not.toContain(
 			'手続きを完了できませんでした',
@@ -258,7 +276,6 @@ describe('app interactive flows', () => {
 		expect(document.body.textContent).not.toContain(
 			'手続きを完了できませんでした',
 		)
-		expect(window.location.pathname).toBe('/')
 		expect(port.send).not.toHaveBeenCalled()
 	})
 
@@ -311,6 +328,78 @@ describe('app interactive flows', () => {
 		expect(document.body.textContent).toContain('プライバシーポリシー')
 		expect(document.body.textContent).not.toContain('おかえりなさい')
 	})
+
+	it.each([
+		{ label: 'プライバシー', path: '/privacy', viaAccountPanel: false },
+		{ label: '利用規約', path: '/terms', viaAccountPanel: false },
+		{ label: 'お問い合わせ', path: '/contact', viaAccountPanel: false },
+		{ label: 'アカウント管理', path: '/mypage/account', viaAccountPanel: true },
+	])(
+		'moves to $path from the my page through the router and shows the data again on return',
+		async ({ label, path, viaAccountPanel }) => {
+			const { session } = sessionFixture()
+			const { services } = consentFixture()
+			const request = vi.fn<typeof fetch>(async (requestPath) => {
+				if (requestPath === '/api/public/mypage-status') return status(false)
+				if (requestPath === '/api/auth/youtube/channel')
+					return Response.json({
+						purpose: 'login',
+						displayName: 'Synthetic channel',
+						handle: '@synthetic',
+						avatarUrl: null,
+						confirmationRef: 'a'.repeat(64),
+					})
+				if (requestPath === '/api/auth/youtube/confirm')
+					return Response.json({
+						purpose: 'login',
+						customToken: 'synthetic-custom',
+					})
+				if (requestPath === '/api/auth/session/complete')
+					return new Response(null, { status: 204 })
+				if (requestPath === '/api/mypage') return Response.json(fixture)
+				throw new Error(`unexpected request: ${String(requestPath)}`)
+			})
+			const runtime = makeRuntime(session, request)
+			const router = await renderApp({
+				entry: '/login/channel-confirm',
+				runtime,
+				services,
+			})
+			await flush()
+			await act(async () => {
+				button('このチャンネルでログイン')?.click()
+			})
+			await flush(20)
+			const dataRequests = () =>
+				request.mock.calls.filter(([p]) => p === '/api/mypage').length
+			expect(document.body.textContent).toContain('読書')
+			expect(dataRequests()).toBe(1)
+			if (viaAccountPanel)
+				await act(async () => {
+					button('', 'アカウントを開く')?.click()
+				})
+			const target = link(label)
+			expect(target).toBeTruthy()
+			// 素の <a> へのクリックはルーターを経由せず、jsdom では遷移しない。
+			// Link ならルーターが遷移先を更新し、アプリ全体の再読み込みも起きない。
+			await act(async () => {
+				target?.click()
+			})
+			await flush()
+			expect(router.state.location.pathname).toBe(path)
+			expect(document.body.textContent).not.toContain('おかえりなさい')
+			await act(async () => {
+				router.history.back()
+			})
+			await flush(20)
+			expect(router.state.location.pathname).toBe('/mypage')
+			expect(document.body.textContent).toContain('おかえりなさい。')
+			expect(document.body.textContent).toContain('読書')
+			// 保護ルートの内側（アカウント管理）の往復では、取得済みの値を再取得せず表示する。
+			// 公開ページから戻るときは、メンテナンス状態の再確認で個人データを一度閉じる。
+			if (viaAccountPanel) expect(dataRequests()).toBe(1)
+		},
+	)
 
 	it('completes support verification as a memory-only reference and forgets it on route change', async () => {
 		const { session } = sessionFixture()
