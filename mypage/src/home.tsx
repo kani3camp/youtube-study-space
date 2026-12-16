@@ -1,14 +1,15 @@
 import { Link } from '@tanstack/react-router'
 import { ExternalLink, guideURL } from './components/links'
+import { homeServiceName } from './static-home-marker'
 
 // トップページ（/）の本文。アプリ本体と、JavaScriptなしで読める静的HTMLが同じ部品を使い、文言を二重に持たない。
 // Googleのサービス確認では、公開トップにサービスの説明・YouTubeデータの用途・
-// プライバシーポリシーへのリンクが必要なため、利用者に見える本文としてここに置く。
+// プライバシーポリシーへのリンクが必要。リンクはJavaScriptなしでも使える共有フッターにある。
 // 用途の説明は、スマホで最初のボタンを押し下げないよう、ボタンの下に置く。
 export function PublicHome({ liveURL }: { liveURL: string | null }) {
 	return (
 		<main className="main-content public-page">
-			<p className="eyebrow">オンライン作業部屋</p>
+			<p className="eyebrow">{homeServiceName}</p>
 			<h1>自分のペースで、少しずつ。</h1>
 			<p>
 				オンライン作業部屋は、YouTubeライブチャットで入室・休憩・退室しながら、いっしょに作業する場所です。
@@ -27,12 +28,6 @@ export function PublicHome({ liveURL }: { liveURL: string | null }) {
 			</div>
 			<p>
 				ログインのとき、ご自身のYouTubeチャンネルを確認するため、読み取りだけの許可をお願いしています。
-			</p>
-			<p>
-				取り扱う情報の詳細は、
-				<Link to="/privacy">プライバシーポリシー</Link>と
-				<Link to="/terms">利用規約</Link>
-				をご確認ください。
 			</p>
 		</main>
 	)

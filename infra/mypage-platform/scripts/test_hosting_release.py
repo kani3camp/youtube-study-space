@@ -222,7 +222,7 @@ class ReleaseTest(unittest.TestCase):
                 h.backend('synthetic-token')
 
     def publication(self, package, *, moved=False, upload_foreign=False, upload_failure=False, smoke_failure=False, lost_ack=False,
-                    first_publish=False):
+                    first_publish=False, old_type='DEPLOY', old_fallback='/index.html', real_current=False, expect=None):
         env = environment() | {'RUNNER_TEMP': str(package.parent), 'MYPAGE_HOSTING_PACKAGE_DIGEST': 'b' * 64}
         rest = hosting()
         csp = rest['headers'][0]['headers']
@@ -236,11 +236,12 @@ class ReleaseTest(unittest.TestCase):
                    {'name': 'MYPAGE_PRIVACY_VERSION', 'value': 'retired-p'},
                    {'name': 'MYPAGE_TERMS_VERSION', 'value': 'retired-t'},
                    {'name': 'MYPAGE_PUBLIC_ORIGIN', 'value': h.ORIGIN}]}]}}
-        old = {'name': 'sites/' + h.SITE + '/releases/old', 'version': {'name': 'sites/' + h.SITE + '/versions/old'}}
+        old = {'name': 'sites/' + h.SITE + '/releases/old', 'version': {'name': 'sites/' + h.SITE + '/versions/old'},
+               'type': old_type}
         name = 'sites/' + h.SITE + '/versions/new'
         calls = []
         state = {'current': None if first_publish else old, 'reads': 0}
-        def current(token):
+        def current(token, types=None):
             state['reads'] += 1
             if moved and state['reads'] == 2:
                 return old | {'name': 'sites/' + h.SITE + '/releases/foreign'}
@@ -251,7 +252,7 @@ class ReleaseTest(unittest.TestCase):
                 return {'name': 'projects/' + h.PROJECT + '/sites/' + h.SITE, 'defaultUrl': h.ORIGIN}
             if url.endswith('/versions/old'):
                 legacy = {k: v for k, v in rest.items() if k != 'redirects'}
-                legacy['rewrites'] = [legacy['rewrites'][0], {'glob': '**', 'path': '/index.html'}]
+                legacy['rewrites'] = [legacy['rewrites'][0], {'glob': '**', 'path': old_fallback}]
                 return {'status': 'FINALIZED', 'config': legacy}
             if url.endswith('/versions'):
                 return {'name': name}
@@ -268,13 +269,24 @@ class ReleaseTest(unittest.TestCase):
                     raise ValueError('synthetic-lost-response')
                 return state['current']
             raise AssertionError('Unexpected fake cloud call')
+        def cloud(url, token, *, method='GET', body=None):
+            # 実際のcurrent()を通すため、リリース一覧の応答だけを加える。
+            if '/releases?pageSize=1' in url:
+                return {'releases': [state['current']]}
+            return request(url, token, method=method, body=body)
         def upload(*args, **kwargs):
             if upload_failure:
                 raise ValueError('cloud-http-503')
             return 200, {}, b''
         with patch.object(h, 'directory', return_value=package), patch.object(h, 'validate_package', return_value=(release, config, rest)), \
-             patch.object(h, 'verify_head'), patch.object(h, 'current', side_effect=current), \
-             patch.object(h, 'backend', return_value=api), patch.object(h, 'verify_public', side_effect=ValueError('smoke') if smoke_failure else None):
+             patch.object(h, 'verify_head'), patch.object(h, 'backend', return_value=api), \
+             patch.object(h, 'verify_public', side_effect=ValueError('smoke') if smoke_failure else None), \
+             patch.object(h, 'current', **({'wraps': h.current} if real_current else {'side_effect': current})), \
+             patch.object(h, 'cloud', side_effect=cloud if real_current else h.cloud):
+            if expect:
+                with self.assertRaisesRegex(ValueError, expect):
+                    h.deploy(env, request=request, transport=upload)
+                return calls, package.parent / 'mypage-hosting-release-record.json'
             try:
                 h.deploy(env, request=request, transport=upload)
             except ValueError:
@@ -309,10 +321,41 @@ class ReleaseTest(unittest.TestCase):
             with self.subTest(listing=listing), patch.object(h, 'cloud', return_value=listing):
                 self.assertIs(h.current('synthetic-token'), expected)
         for listing in ({'releases': [], 'nextPageToken': 'x'}, {'releases': 'x'},
-                        {'releases': [{'type': 'ROLLBACK'}]}):
+                        {'releases': [{'type': 'SITE_DISABLE', 'name': 'sites/' + h.SITE + '/releases/x'}]},
+                        {'releases': [{'type': 'SYNTHETIC_UNKNOWN', 'name': 'sites/' + h.SITE + '/releases/x',
+                                       'version': {'name': 'sites/' + h.SITE + '/versions/x'}}]},
+                        {'releases': [{'name': 'sites/' + h.SITE + '/releases/x',
+                                       'version': {'name': 'sites/' + h.SITE + '/versions/x'}}]}):
             with self.subTest(listing=listing), patch.object(h, 'cloud', return_value=listing), \
                     self.assertRaises(ValueError):
                 h.current('synthetic-token')
+
+    def test_rollback_release_is_live_but_only_deploy_confirms_our_own_release(self):
+        rollback = {'type': 'ROLLBACK', 'name': 'sites/' + h.SITE + '/releases/r',
+                    'version': {'name': 'sites/' + h.SITE + '/versions/v'}}
+        with patch.object(h, 'cloud', return_value={'releases': [rollback]}):
+            self.assertEqual(h.current('synthetic-token'), rollback)
+            with self.assertRaisesRegex(ValueError, 'current-release'):
+                h.current('synthetic-token', ('DEPLOY',))
+        # ロールバックのリリースでも版の名前の形式は同じ基準で検査する。
+        with patch.object(h, 'cloud', return_value={'releases': [rollback | {'version': {'name': 'x'}}]}), \
+                self.assertRaisesRegex(ValueError, 'version-name'):
+            h.current('synthetic-token')
+
+    def test_release_after_a_console_rollback_gets_the_same_settings_check_as_a_deploy(self):
+        for release_type in ('DEPLOY', 'ROLLBACK'):
+            with self.subTest(release_type=release_type, config='allowed'), tempfile.TemporaryDirectory() as temp:
+                package = Path(temp) / 'package'
+                self.make_dist(package)
+                calls, receipt = self.publication(package, old_type=release_type, real_current=True)
+                self.assertEqual(sum(method == 'POST' and '/releases?' in url for method, url in calls), 1)
+                self.assertEqual(json.loads(receipt.read_bytes())['publicReadback'], 'passed')
+            with self.subTest(release_type=release_type, config='not allowed'), tempfile.TemporaryDirectory() as temp:
+                package = Path(temp) / 'package'
+                self.make_dist(package)
+                calls, receipt = self.publication(package, old_type=release_type, old_fallback='/privacy.html',
+                                                  real_current=True, expect='hosting-settings-changed')
+                self.assertFalse(any(method == 'POST' for method, _ in calls))
 
     def test_moved_release_foreign_upload_or_failed_upload_cannot_publish(self):
         for option in ('moved', 'upload_foreign', 'upload_failure'):

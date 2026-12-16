@@ -292,7 +292,13 @@ def cloud(url, token, *, method='GET', body=None):
     return json.loads(raw) if raw else {}
 
 
-def current(token):
+# 公開中の版を持つリリースの種別。ROLLBACKは、コンソールで旧版へ戻したときにできる新しいリリースで、
+# DEPLOYと同じく、公開中の版（FINALIZEDの版の設定）を指す。SITE_DISABLEなど版を持たない種別や
+# 未知の種別は、公開中の状態を判断できないため拒む。
+LIVE_RELEASE_TYPES = ('DEPLOY', 'ROLLBACK')
+
+
+def current(token, types=LIVE_RELEASE_TYPES):
     """Return the live release, or None for a site that has never been published."""
     listing = cloud(API + 'sites/' + SITE + '/releases?pageSize=1', token)
     releases = listing.get('releases', [])
@@ -300,7 +306,7 @@ def current(token):
     if not releases:
         need(not listing.get('nextPageToken'), 'current-release')
         return None
-    need(len(releases) == 1 and releases[0].get('type') == 'DEPLOY', 'current-release')
+    need(len(releases) == 1 and releases[0].get('type') in types, 'current-release')
     item = releases[0]
     need(re.fullmatch('sites/' + SITE + '/releases/[A-Za-z0-9_-]+', item.get('name', '')), 'release-name')
     name = item.get('version', {}).get('name', '')
@@ -445,7 +451,8 @@ def deploy(env, *, request=cloud, transport=http):
     need(published.get('version', {}).get('name') == name and published.get('type') == 'DEPLOY', 'release-response')
     record.update(hostingRelease=published.get('name'), publishStatus='confirmed')
     record_path.write_bytes(canonical(record))
-    need(current(token)['version']['name'] == name and backend(token) == api_before, 'post-release-state')
+    # 自分が作ったリリースの読み戻しなので、DEPLOYだけを受け入れる。
+    need(current(token, ('DEPLOY',))['version']['name'] == name and backend(token) == api_before, 'post-release-state')
     verify_public(release, hosting)
     record['publicReadback'] = 'passed'
     record_path.write_bytes(canonical(record))

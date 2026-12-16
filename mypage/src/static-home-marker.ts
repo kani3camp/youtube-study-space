@@ -20,3 +20,7 @@ export function removeStaticHome(staticHome: Element, app: Element) {
 	}
 	staticHome.remove()
 }
+
+// Googleの許可画面に出すアプリ名。審査ではトップページの名前と一致している必要があるため、
+// トップの小見出しと、「/」の静的HTMLの<title>が同じ定数を使う。
+export const homeServiceName = 'オンライン作業部屋 (Online Study Space)'

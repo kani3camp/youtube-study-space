@@ -38,6 +38,8 @@ describe('built HTML files', () => {
 			'読み取りだけの許可をお願いしています',
 			'href="/privacy"',
 			'href="/terms"',
+			'<p class="eyebrow">オンライン作業部屋 (Online Study Space)</p>',
+			'<title>オンライン作業部屋 (Online Study Space)</title>',
 		])
 			expect(home).toContain(required)
 		// 静的トップは#rootの外に置く。アプリが描画するまで#rootは空のまま。
@@ -54,8 +56,11 @@ describe('built HTML files', () => {
 			'class="site-footer',
 			'href="/privacy"',
 			'static-home',
+			'Online Study Space',
 		])
 			expect(shell).not.toContain(forbidden)
+		// ほかの経路のタイトルは変えない。
+		expect(shell).toContain('<title>オンライン作業部屋 マイページ</title>')
 	})
 
 	it('loads the same script and style in the top page and in the app shell', () => {

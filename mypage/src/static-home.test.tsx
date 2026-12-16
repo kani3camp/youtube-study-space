@@ -44,11 +44,19 @@ describe('static top page', () => {
 		)
 		const main = page.querySelector('main')
 		expect(main && hrefs(main)).toEqual(
-			expect.arrayContaining(['/privacy', '/terms', '/login', liveURL]),
+			expect.arrayContaining(['/login', liveURL]),
 		)
+		// プライバシーポリシーと利用規約へのリンクは、JavaScriptなしでも使える共有フッターに置く。
+		// 本文には同じリンクを重ねない（取り除くときのフォーカスの移し先が曖昧になるため）。
+		expect(main && hrefs(main)).not.toContain('/privacy')
 		const footer = page.querySelector('footer')
 		expect(footer && hrefs(footer)).toEqual(
 			expect.arrayContaining(['/privacy', '/terms', '/contact']),
+		)
+		expect(hrefs(page).filter((href) => href === '/privacy')).toHaveLength(1)
+		// 審査で名前が一致する必要があるアプリ名。
+		expect(page.querySelector('.eyebrow')?.textContent).toBe(
+			'オンライン作業部屋 (Online Study Space)',
 		)
 		expect(html).not.toContain('<script')
 		// 審査のための隠しテキストは置かない。利用者に見える内容をそのまま静的にしている。

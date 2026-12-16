@@ -3,7 +3,7 @@ import { readFile, writeFile } from 'node:fs/promises'
 import { resolve, sep } from 'node:path'
 import { createServer, type Plugin, type ResolvedConfig } from 'vite'
 import { appShellFilename } from '../src/hosting.ts'
-import { staticHomeID } from '../src/static-home-marker.ts'
+import { homeServiceName, staticHomeID } from '../src/static-home-marker.ts'
 
 const emptyRoot = '<div id="root"></div>'
 const templateTitle = '<title>オンライン作業部屋 マイページ</title>'
@@ -111,11 +111,13 @@ export function staticPages(): Plugin {
 				await writeFile(resolve(outDir, appShellFilename), template)
 				await writeFile(
 					resolve(outDir, 'index.html'),
-					template.replace(
-						emptyRoot,
-						() =>
-							`<div id="${staticHomeID}">${renderStaticHome()}</div>${emptyRoot}`,
-					),
+					template
+						.replace(
+							emptyRoot,
+							() =>
+								`<div id="${staticHomeID}">${renderStaticHome()}</div>${emptyRoot}`,
+						)
+						.replace(templateTitle, () => `<title>${homeServiceName}</title>`),
 				)
 			} finally {
 				await server.close()

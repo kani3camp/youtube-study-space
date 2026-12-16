@@ -141,7 +141,9 @@ Go 変更の必須検査は [AGENTS.md](../../../AGENTS.md) に従い生成後�
 
 配備スクリプトは、公開中の版と配備する版で Hosting の設定（書き換え・転送・ヘッダー）が違うと `hosting-settings-changed` で止まります。`**` の書き換え先が `/index.html` から `/app.html` に変わる最初の公開だけは、移行用の一時規則（`hosting_release.py` の `hosting_settings_match`）が公開済みの旧設定を受け入れます。削除条件は「開発・本番の両方で `**` が `/app.html` の版が公開済みになったら」で、条件を満たしたら規則を削除します。
 
-規則を削除した後に、公開中の版を `**` が `/index.html` の旧版へ手動で戻した（コンソールのロールバックなど）場合、次の配備は `hosting-settings-changed` で止まります。復旧は、`**` が `/app.html` の版（直近の配備済みの版）へコンソールでロールバックしてから、新しく配備を実行します。それができないときは、移行用の一時規則を戻す PR を出して配備し、再度削除します。
+配備スクリプトは、公開中のリリースの種別が `DEPLOY` または `ROLLBACK`（コンソールで旧版へ戻したときにできるリリース）のとき、そのリリースが指す版の状態（`FINALIZED`）と設定を、どちらも同じ基準で検査します。`SITE_DISABLE` など版を持たないリリースや未知の種別は `current-release` で止まります（公開後の読み戻しは、自分が作った `DEPLOY` だけを受け入れます）。
+
+移行用の一時規則を削除した後に、公開中の版を `**` が `/index.html` の旧版へ手動で戻した場合、次の配備は `hosting-settings-changed` で止まります。復旧は、コンソールで `**` が `/app.html` の版（直近に配備された版）へロールバックしてから、新しく配備を実行します（そのロールバックのリリースは受け入れられ、設定が一致するため配備が進みます）。その版が見つからないときは、移行用の一時規則を戻す PR を出して配備し、再度削除します。
 
 ページの更新は基盤 Terraform Apply とは別に `Deploy MyPage Frontend`（[`deploy-mypage-frontend.yml`](../../../.github/workflows/deploy-mypage-frontend.yml)）を手動実行します。DEV は `dev` から `environment=development`、本番は `main` から `environment=production` で実行し、同じジョブとスクリプトを使います（実行 SHA には選択した ref の `github.sha` を使い、手入力しません。PR 実行・環境と ref の組み合わせ違い・別所有者・再実行・SHA 不一致は拒否し、失敗時は同じ Run を再実行せず、現在の状態を確認して新しく実行します）。以下は DEV の値で説明し、本番の差分は手順の後に示します。
 
