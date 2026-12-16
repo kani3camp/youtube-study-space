@@ -31,7 +31,8 @@ The normal publication path is GitHub Actions, defined in [`../.github/workflows
 
 - pushes that change `docs-site/**` on `main` or `release` trigger the deploy workflow;
 - `workflow_dispatch` can run the same workflow manually;
-- the workflow builds the site and publishes `docs-site/build` to GitHub Pages.
+- the `build` job (`contents: read`, no persisted checkout credentials) installs dependencies, builds the site, and passes `docs-site/build` as a one-day artifact (hidden files such as `.nojekyll` included);
+- the `deploy` job (`contents: write`) installs and builds nothing: it only downloads that artifact and publishes it to GitHub Pages.
 
 A documentation PR should normally validate the build and then rely on the repository's branch/release workflow. Do not run a manual production publish just to preview a PR.
 
