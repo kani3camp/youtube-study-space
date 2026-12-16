@@ -11,6 +11,7 @@ import (
 	"cloud.google.com/go/firestore"
 	"google.golang.org/api/option"
 
+	"app.modules/core/hintjudge"
 	"app.modules/core/i18n"
 	i18nmsg "app.modules/core/i18n/typed"
 	"app.modules/core/moderatorbot"
@@ -41,6 +42,12 @@ type WorkspaceApp struct {
 
 	// missingPrefixHints は `!` の付け忘れへの案内の返信頻度を制限する（メモリ上のみ）。
 	missingPrefixHints missingPrefixHintLimiter
+
+	// chatHintJudge は、案内が必要な発言かを判定して件数だけを数える試験機能。nil のときは無効（既定）。
+	// StartChatHintJudge がチャット処理の開始前に 1 度だけ設定する。
+	chatHintJudge *hintjudge.Judge
+	// chatHintJudgeBaseURL は案内の判定の接続先を差し替えるテスト用の注入点。空のときは公式のエンドポイントを使う。
+	chatHintJudgeBaseURL string
 
 	// transferCollectionHistoryFunc は日次バッチの前日分 BigQuery 転送を差し替えるテスト用の注入点。
 	// nil のときは transferYesterdayCollectionHistoryToBigquery を使う。
@@ -385,7 +392,8 @@ func (app *WorkspaceApp) ProcessMessage(
 
 	// プレフィックスのない発言はコマンドとして扱わない。確実な書き間違いにだけ案内を返す。
 	if commandDetails.CommandType == utils.NotCommand {
-		app.replyMissingPrefixHint(ctx, commandString)
+		matchedRule := app.replyMissingPrefixHint(ctx, commandString)
+		app.submitChatHintJudge(commandString, matchedRule)
 		return nil
 	}
 

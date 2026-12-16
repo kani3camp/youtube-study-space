@@ -38,6 +38,18 @@ go run ./cmd/seat-appearance-drain-audit <expected-project-id>
 Only run it for an explicitly authorized real-environment smoke test. Before proceeding past startup, verify the Google Cloud Project ID printed by the program is the intended target. Never copy credential values into documentation, issues, or logs.
 
 
+## Bot の環境変数
+
+`cmd/youtube-bot` は、`.env`（`utils.LoadEnv`）または実行環境の環境変数から次を読みます。
+
+| 環境変数 | 内容 |
+| --- | --- |
+| `CREDENTIAL_FILE_LOCATION` | Google 認証情報ファイルの場所 |
+| `CHAT_HINT_JUDGE_MODE` | 案内が必要な発言の判定。未設定・`off` は何もしない（既定）。`count` は返信せず件数だけ数える |
+| `OPENAI_API_KEY` | `CHAT_HINT_JUDGE_MODE=count` のときだけ読む OpenAI の API キー |
+
+`count` は発言の本文を OpenAI へ送るため、有効にする条件・送る情報・残す情報を [`../docs/privacy/chat-hint-judge-count-mode.md`](../docs/privacy/chat-hint-judge-count-mode.md) で確認してから使います。
+
 ## i18n翻訳関数の自動生成
 
 翻訳文言（TOML）とメタファイル（TOML）から、型付きラッパー関数を自動生成して利用します。

@@ -94,6 +94,10 @@ func Bot(ctx context.Context, clientOption option.ClientOption) {
 
 	go CheckLongTimeSitting(ctx, clientOption) // 居座り防止処理を並行実行
 
+	// 案内が必要な発言かを判定して件数だけを数える試験機能。既定ではオフで、環境変数が count のときだけ動く。
+	stopChatHintJudge := app.StartChatHintJudge(ctx, os.Getenv)
+	defer stopChatHintJudge()
+
 	checkDesiredMaxSeatsIntervalSec := app.Configs.Constants.CheckDesiredMaxSeatsIntervalSec
 
 	lastCheckedDesiredMaxSeats := timeutil.JstNow()
