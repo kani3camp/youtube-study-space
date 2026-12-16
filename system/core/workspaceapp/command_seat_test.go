@@ -1446,6 +1446,7 @@ func TestSystem_BreakDurationLimitedByAutoExit(t *testing.T) {
 		mockDB := mock_repository.NewMockRepository(ctrl)
 		mockDB.EXPECT().FirestoreClient().Return(newSingleAttemptDBClient(ctrl)).AnyTimes()
 		mockDB.EXPECT().ReadSeatWithUserID(gomock.Any(), "test_user_id", false).Return(seat, nil).AnyTimes()
+		mockDB.EXPECT().ReadSeat(gomock.Any(), gomock.Any(), seat.SeatID, false).Return(seat, nil).AnyTimes()
 		mockDB.EXPECT().ReadSeatWithUserID(gomock.Any(), "test_user_id", true).Return(repository.SeatDoc{}, status.Error(codes.NotFound, "")).AnyTimes()
 		mockDB.EXPECT().ReadUser(gomock.Any(), gomock.Any(), "test_user_id").Return(repository.UserDoc{}, nil).AnyTimes()
 		mockDB.EXPECT().CreateWorkSegmentDoc(gomock.Any(), gomock.Any(), gomock.Any()).Return(nil).Times(1)
