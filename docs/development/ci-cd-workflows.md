@@ -274,7 +274,7 @@ GitHub Settings → Actions → Policies（2026-10-31 オーナー設定。AWS C
 - Settings → Environments → `github-pages` の Deployment branches は `main` だけにする（`release` ブランチは存在せず、`dev`・`docusaurus`・`gh-pages` は公開に使わない）。
 - Settings → Actions → General の OIDC の `sub` の設定（`environment` を含む）は変えない。AWS / GCP の信頼条件の前提です。`deploy` は Environment を持つため、この設定でもトークンを取得できます。旧方式（Source = Deploy from a branch）では GitHub が自動で動かす `pages-build-deployment` の build ジョブに Environment がなく、`the claim 'environment' cannot be null or empty` で失敗していました。
 
-緑の Run は公開完了の証拠になりません。`deploy` ジョブの Environment URL（`https://kani3camp.github.io/youtube-study-space/`）の更新日時（`curl -sI … | grep -i last-modified`）と、変更した内容が表示されることを確かめてください。成果物は 1 日で消えるため、やり直しは Run の再実行ではなく `main` での `workflow_dispatch` で行います。
+緑の Run は公開完了の証拠になりません。`deploy` ジョブの Environment URL（`https://kani3camp.github.io/youtube-study-space/`）を開き、変更した内容が表示されることを確かめてください（`Last-Modified` は補助に使います）。`deploy` が手順を1つも出さずに失敗したときは、Environment の許可ブランチに `main` があるかを先に見ます。成果物は 1 日で消えるため、やり直しは Run の再実行ではなく `main` での `workflow_dispatch` で行います。
 
 ---
 

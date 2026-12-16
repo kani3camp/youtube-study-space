@@ -34,10 +34,10 @@ The only publication path is GitHub Actions, defined in [`../.github/workflows/d
 - the `build` job (`contents: read`, no persisted checkout credentials) installs dependencies, builds the site, and uploads `docs-site/build` as a one-day Pages artifact (hidden files included);
 - the `deploy` job (`pages: write` and `id-token: write` only, no checkout) installs and builds nothing: it only deploys that artifact to the `github-pages` Environment, whose allowed branch must be `main`.
 
-A green run is not proof of publication. After a publish, confirm that the `deploy` job's Environment URL shows the new content, e.g. `curl -sI https://kani3camp.github.io/youtube-study-space/ | grep -i last-modified` is recent, or that a page changed by the commit is visible.
+A green run is not proof of publication. After a publish, open the site and confirm that a page changed by the commit shows the new content. `curl -sI https://kani3camp.github.io/youtube-study-space/ | grep -i last-modified` is only a supporting signal.
 
 A documentation PR should normally validate the build and then rely on the repository's branch/release workflow. Do not run a manual production publish just to preview a PR.
 
 ## No manual `pnpm deploy`
 
-There is no manual push-to-branch deploy. `docusaurus deploy` writes a branch that Pages (Source = GitHub Actions) never serves, and `pnpm deploy` is otherwise pnpm's own workspace command. To republish, re-run or dispatch the workflow on `main`. Required GitHub-side settings and the Pages rationale are in [`../docs/development/ci-cd-workflows.md`](../docs/development/ci-cd-workflows.md#38-利用ガイドの公開deploy-docsyml).
+There is no manual push-to-branch deploy. `docusaurus deploy` writes a branch that Pages (Source = GitHub Actions) never serves, and `pnpm deploy` is otherwise pnpm's own workspace command. To republish, dispatch the workflow on `main` (`workflow_dispatch`); do not re-run an old run, because its artifact expires after one day. Required GitHub-side settings and the Pages rationale are in [`../docs/development/ci-cd-workflows.md`](../docs/development/ci-cd-workflows.md#38-利用ガイドの公開deploy-docsyml).
