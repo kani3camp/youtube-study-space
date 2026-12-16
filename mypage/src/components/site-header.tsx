@@ -1,13 +1,7 @@
 import type { ReactNode } from 'react'
 
 type IconName =
-	| 'refresh'
-	| 'info'
-	| 'calendar'
-	| 'history'
-	| 'clock'
-	| 'logout'
-	| 'settings'
+	'refresh' | 'info' | 'calendar' | 'history' | 'clock' | 'logout' | 'settings'
 
 export function Icon({ name }: { name: IconName }) {
 	const paths: Record<IconName, ReactNode> = {

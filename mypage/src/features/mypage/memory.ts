@@ -47,8 +47,7 @@ export class RequestError extends Error {
 }
 
 export type RestrictionCode =
-	| 'SERVICE_ACCESS_RESTRICTED'
-	| 'DATA_DELETION_IN_PROGRESS'
+	'SERVICE_ACCESS_RESTRICTED' | 'DATA_DELETION_IN_PROGRESS'
 
 export function restrictionFrom(error: unknown): RestrictionCode | null {
 	return error instanceof RequestError &&
