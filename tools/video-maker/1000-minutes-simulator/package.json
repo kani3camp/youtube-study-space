@@ -2,6 +2,7 @@
 	"name": "1000-minutes-simulator",
 	"version": "0.1.0",
 	"private": true,
+	"packageManager": "pnpm@10.4.0",
 	"engines": {
 		"node": ">=24.22.1 <25"
 	},
@@ -11,7 +12,7 @@
 		"start": "next start",
 		"lint": "biome lint .",
 		"lint:fix": "biome lint . --write",
-		"format": "biome format . --write",
+		"format": "biome format .",
 		"format:fix": "biome format . --write",
 		"check": "biome check .",
 		"check:fix": "biome check . --write",
