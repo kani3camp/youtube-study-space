@@ -54,11 +54,7 @@ Inspect [`package.json`](./package.json) before assuming whether a command modif
 - 絵のファイルが`static/img/menu/`の中の通常のファイルで、拡張子と先頭のバイトが合うこと。どの品からも使われていないファイルや、SVGがないこと。
 - 見本と本物が混ざっていないこと。
 
-公開へつながる実行では、見本のままだと失敗します。対象は、サイトを公開するワークフロー（手動実行を含む）、`main`/`release`へのpush、`main`/`release`向けのPRです。`dev`向けのPRや、検証用に手動で動かした別のワークフローは対象外です。
-
-### 手動の公開（`pnpm deploy`）
-
-`pnpm deploy`は、`pnpm build:release`（テスト、公開用の検査、ビルド）を続けて行い、できた成果物をそのまま公開します（`docusaurus deploy --skip-build`）。
+公開へつながる実行では、見本のままだと失敗します。対象は、サイトを公開するワークフロー（手動実行を含む）、`main`/`release`へのpush、`main`/`release`向けのPRです。`dev`向けのPRや、`main`/`release`以外のブランチで手動で動かした検証用のワークフローは対象外です。PRの向き先を後から変えただけでは検査は動き直しませんが、公開のワークフローが必ず検査します。
 
 ## Normal publication path
 
@@ -70,14 +66,4 @@ The normal publication path is GitHub Actions, defined in [`../.github/workflows
 
 A documentation PR should normally validate the build and then rely on the repository's branch/release workflow. Do not run a manual production publish just to preview a PR.
 
-## Manual `pnpm deploy`
-
-Docusaurus also exposes a package-level manual deploy command, but treat it as an exceptional/operator path rather than the standard release flow. It pushes generated content to the pages branch and therefore mutates external repository state.
-
-```sh
-USE_SSH=true pnpm deploy
-# or
-GIT_USER=<github-user> pnpm deploy
-```
-
-Use it only when the task explicitly calls for that manual path and the target/repository state has been confirmed.
+手元から直接公開するコマンドは用意していません。手動で公開するときも、上のワークフローを`workflow_dispatch`で動かします。公開用の検査を必ず通すためです。

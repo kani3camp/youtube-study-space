@@ -207,8 +207,7 @@ export function detectImageKind(bytes: Uint8Array): ImageKind | null {
  * - サイトを公開するワークフロー（deploy-docs.yml）の実行。手動実行も含む
  * - main / release への push
  * - main / release を base にした pull request（リリースの PR）
- * 検証用に手動で動かした別のワークフローや、dev 向けの実行は対象にしない。
- * 手元の公開（`pnpm deploy`）は、公開用の検査を続けて行う。
+ * dev 向けの実行や、main / release 以外で手動で動かした検証用のワークフローは対象にしない。
  */
 export function isReleaseBuild(env: Record<string, string | undefined>): boolean {
 	if (env.GITHUB_ACTIONS !== 'true') return false;
