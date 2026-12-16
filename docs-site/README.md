@@ -25,25 +25,19 @@ pnpm build
 
 Inspect [`package.json`](./package.json) before assuming whether a command modifies files. The current `lint` and `check` scripts are non-writing; `format` and `check:fix` include `--write` and modify the working tree.
 
-## Normal publication path
+## Publication path
 
-The normal publication path is GitHub Actions, defined in [`../.github/workflows/deploy-docs.yml`](../.github/workflows/deploy-docs.yml).
+The only publication path is GitHub Actions, defined in [`../.github/workflows/deploy-docs.yml`](../.github/workflows/deploy-docs.yml). The site is served by GitHub Pages with **Source = GitHub Actions** (Settings → Pages → Build and deployment); the `gh-pages` branch is no longer used.
 
-- pushes that change `docs-site/**` on `main` or `release` trigger the deploy workflow;
-- `workflow_dispatch` can run the same workflow manually;
-- the `build` job (`contents: read`, no persisted checkout credentials) installs dependencies, builds the site, and passes `docs-site/build` as a one-day artifact (hidden files such as `.nojekyll` included);
-- the `deploy` job (`contents: write`) installs and builds nothing: it only downloads that artifact and publishes it to GitHub Pages.
+- pushes to `main` that change `docs-site/**` or `.github/workflows/deploy-docs.yml` trigger the workflow;
+- `workflow_dispatch` can run the same workflow manually, but only a run on `main` reaches the `deploy` job;
+- the `build` job (`contents: read`, no persisted checkout credentials) installs dependencies, builds the site, and uploads `docs-site/build` as a one-day Pages artifact (hidden files included);
+- the `deploy` job (`pages: write` and `id-token: write` only, no checkout) installs and builds nothing: it only deploys that artifact to the `github-pages` Environment, whose allowed branch must be `main`.
+
+A green run is not proof of publication. After a publish, confirm that the `deploy` job's Environment URL shows the new content, e.g. `curl -sI https://kani3camp.github.io/youtube-study-space/ | grep -i last-modified` is recent, or that a page changed by the commit is visible.
 
 A documentation PR should normally validate the build and then rely on the repository's branch/release workflow. Do not run a manual production publish just to preview a PR.
 
-## Manual `pnpm deploy`
+## No manual `pnpm deploy`
 
-Docusaurus also exposes a package-level manual deploy command, but treat it as an exceptional/operator path rather than the standard release flow. It pushes generated content to the pages branch and therefore mutates external repository state.
-
-```sh
-USE_SSH=true pnpm deploy
-# or
-GIT_USER=<github-user> pnpm deploy
-```
-
-Use it only when the task explicitly calls for that manual path and the target/repository state has been confirmed.
+There is no manual push-to-branch deploy. `docusaurus deploy` writes a branch that Pages (Source = GitHub Actions) never serves, and `pnpm deploy` is otherwise pnpm's own workspace command. To republish, re-run or dispatch the workflow on `main`. Required GitHub-side settings and the Pages rationale are in [`../docs/development/ci-cd-workflows.md`](../docs/development/ci-cd-workflows.md#38-利用ガイドの公開deploy-docsyml).

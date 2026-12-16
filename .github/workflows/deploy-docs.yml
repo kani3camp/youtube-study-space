@@ -4,7 +4,6 @@ on:
   push:
     branches:
       - main
-      - release
     paths:
       - "docs-site/**"
       - ".github/workflows/deploy-docs.yml"
@@ -14,8 +13,10 @@ concurrency:
   group: deploy-docs-${{ github.ref }}
   cancel-in-progress: false
 
-# NOTE: 依存パッケージの導入とビルドは書き込み権限のない build ジョブだけで行い、
-# リポジトリへ書き込める deploy ジョブでは第三者コードを実行しない（成果物の公開のみ）。
+# NOTE: 依存パッケージの導入とビルドは、リポジトリへ書き込めない build ジョブだけで行う。
+# 公開を行う deploy ジョブは、Pages への公開（pages: write）と OIDC トークンの取得
+# （id-token: write）だけを持ち、checkout・依存導入・ビルドをしない。contents: write は
+# どのジョブにも付けない（gh-pages ブランチへ push しない）。
 permissions:
   contents: read
 
@@ -49,33 +50,31 @@ jobs:
       - name: Build website
         run: pnpm build
 
-      # NOTE: build 直下の .nojekyll などドットで始まるファイルも公開物に含まれる。
-      # upload-artifact は隠しファイルを既定で除外するため include-hidden-files が必須。
-      - name: Upload built site
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      # NOTE: upload-pages-artifact は隠しファイル（Docusaurus が各言語の直下に出す
+      # .nojekyll など）を既定で除外する。Actions からの公開は Jekyll を通さないため
+      # .nojekyll 自体は不要だが、dotfile の黙った欠落を避けるため含める。
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         with:
-          name: docs-site-build
           path: docs-site/build
           include-hidden-files: true
-          if-no-files-found: error
           retention-days: 1
 
   deploy:
     name: Deploy to GitHub Pages
     needs: build
+    # NOTE: Environment `github-pages` の許可ブランチも main だけにする。ここは手動実行を
+    # 他ブランチから始めたときに、環境の拒否ではなく skipped にして分かりやすくする補助。
+    if: ${{ github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
-      contents: write
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
     steps:
-      - name: Download built site
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: docs-site-build
-          path: docs-site-build
-
       - name: Deploy to GitHub Pages
-        uses: peaceiris/actions-gh-pages@84c30a85c19949d7eee79c4ff27748b70285e453 # v4.1.0
-        with:
-          github_token: ${{ secrets.GITHUB_TOKEN }}
-          publish_dir: ./docs-site-build
+        id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

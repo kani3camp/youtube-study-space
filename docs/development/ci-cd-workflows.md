@@ -65,7 +65,8 @@ GitHub Actions のワークフローを「人間が実行したいユースケ�
 | [`mypage-backend-authenticated.yml`](../../.github/workflows/mypage-backend-authenticated.yml) | API Service と maintenance Job の同一 digest 同期デプロイ | **分割** | `deploy-mypage-api.yml`（Service のみ）と `deploy-mypage-maintenance.yml`（Job のみ）へ分割 |
 | [`mypage-maintenance.yml`](../../.github/workflows/mypage-maintenance.yml) | UC7 メンテナンスモードの ON / OFF | **残す（認証分離）** | 最上位ワークフロー名は維持し、認証ジョブを reusable workflow へ分離して WIF condition に `job_workflow_ref` を追加 |
 | `gcp-user-activity-schema-audit.yml` | 読み取り専用 schema audit（`false` で無効化済み） | **撤去（#8）** | 2026 年の一回限りの監査（PR #1238）用だったため撤去。結果は [`user-activity-history-canonicalization.md`](../../infra/gcp/docs/user-activity-history-canonicalization.md) に保存 |
-| `codeql-*`、`deploy-docs.yml`、`base-image-update-report.yml`、`formal-spec-report.yml` | 本 Issue の対象外 | 対象外 | 変更なし |
+| `codeql-*`、`base-image-update-report.yml`、`formal-spec-report.yml` | 本 Issue の対象外 | 対象外 | 変更なし |
+| [`deploy-docs.yml`](../../.github/workflows/deploy-docs.yml) | 利用ガイド（`docs-site`）の GitHub Pages 公開 | 対象外（クラウド資格情報なし） | 公開方式のみ別途見直し済み（[3.8](#38-利用ガイドの公開deploy-docsyml)） |
 
 ### 2.2 資格情報付き workflow の棚卸し詳細
 
@@ -257,6 +258,23 @@ GitHub Settings → Actions → Policies（2026-10-31 オーナー設定。AWS C
 - `pull_request` のワークフローは PR 側の定義で動きます。そのため、`ci.yml` から判定ジョブを消した PR には、その PR 自体に警告が出ません。`pull_request_target` や新しいワークフローを使わない方針のため、これは防げません。Checks に `Deploy Path Guard` がない PR は、この状態を疑ってください。
 - 判定はファイルのパスだけで行い、内容は読みません。対象外のファイルからデプロイ経路に影響する変更（例: CDK が読み込む `system/` のコード）は警告されません。
 - `workflow_dispatch` など PR 以外の実行では判定しません。
+
+### 3.8 利用ガイドの公開（deploy-docs.yml）
+
+利用ガイドは、GitHub Pages の **Source = GitHub Actions** で公開します（`gh-pages` ブランチへの push は使いません）。`deploy-docs.yml` は 2 ジョブに分かれています。
+
+| ジョブ | 権限 | 役割 |
+| --- | --- | --- |
+| `build` | `contents: read`、checkout は `persist-credentials: false` | 依存導入と `pnpm build`、`docs-site/build` を Pages 成果物（保持 1 日、隠しファイル込み）として保存 |
+| `deploy` | `pages: write`、`id-token: write`（`contents` なし） | Environment `github-pages` で成果物を公開するだけ。checkout・依存導入・ビルドはしない |
+
+必要な GitHub 側の設定（オーナー作業）:
+
+- Settings → Pages → Build and deployment → Source を **GitHub Actions** にする。
+- Settings → Environments → `github-pages` の Deployment branches は `main` だけにする（`release` ブランチは存在せず、`dev`・`docusaurus`・`gh-pages` は公開に使わない）。
+- Settings → Actions → General の OIDC の `sub` の設定（`environment` を含む）は変えない。AWS / GCP の信頼条件の前提です。`deploy` は Environment を持つため、この設定でもトークンを取得できます。旧方式（Source = Deploy from a branch）では GitHub が自動で動かす `pages-build-deployment` の build ジョブに Environment がなく、`the claim 'environment' cannot be null or empty` で失敗していました。
+
+緑の Run は公開完了の証拠になりません。`deploy` ジョブの Environment URL（`https://kani3camp.github.io/youtube-study-space/`）の更新日時（`curl -sI … | grep -i last-modified`）と、変更した内容が表示されることを確かめてください。成果物は 1 日で消えるため、やり直しは Run の再実行ではなく `main` での `workflow_dispatch` で行います。
 
 ---
 
