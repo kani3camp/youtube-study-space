@@ -21,7 +21,7 @@ const (
 // MissingPrefixHint は DetectMissingPrefixHint の判定結果。
 type MissingPrefixHint struct {
 	Kind MissingPrefixHintKind
-	// Example は MissingPrefixHintAddPrefix のときの正しい書き方（例: `!seat`、`!more 30`）。
+	// Example は MissingPrefixHintAddPrefix のときのそのまま実行できる書き方（例: `!seat`、`!more 30`、`!break min=30`）。
 	Example string
 	// SeatID は MissingPrefixHintSeatOrAnySeat のときの席番号。
 	SeatID int
@@ -40,6 +40,7 @@ const missingPrefixHintMaxDigits = 3
 //   - more（iMore: Apple 系のニュースサイト）
 //   - report（iReport: 製品名）
 //   - okawari, clr（別名。正式名の案内で足りる）
+//   - change（オプションなしでは実行できず、案内どおりに打ってもエラーになる）
 //
 // kick・check・block はモデレーター専用のため案内しない。
 var missingPrefixTypoCommands = map[string]struct{}{
@@ -47,18 +48,18 @@ var missingPrefixTypoCommands = map[string]struct{}{
 	"out":    {},
 	"info":   {},
 	"seat":   {},
-	"change": {},
 	"break":  {},
 	"resume": {},
 	"rank":   {},
 	"clear":  {},
 }
 
-// missingPrefixNumberCommands は、`<コマンド名> <数字>` の形で案内する一般利用者向けのコマンド名。
-var missingPrefixNumberCommands = map[string]struct{}{
-	"more":  {},
-	"break": {},
-	"order": {},
+// missingPrefixNumberCommands は、`<コマンド名> <数字>` の形で案内する一般利用者向けのコマンド名と、
+// 正しい書き方で数字の前に付けるオプション名。break は `!break 30` と書けず、`!break min=30` と書く。
+var missingPrefixNumberCommands = map[string]string{
+	"more":  "",
+	"break": TimeOptionPrefix,
+	"order": "",
 }
 
 // DetectMissingPrefixHint は、`!` や `/` を付け忘れたコマンドらしい発言かどうかを判定する純粋関数。
@@ -91,10 +92,10 @@ func DetectMissingPrefixHint(message string) MissingPrefixHint {
 		if name == "in" {
 			return MissingPrefixHint{Kind: MissingPrefixHintSeatOrAnySeat, SeatID: num}
 		}
-		if _, ok := missingPrefixNumberCommands[name]; ok {
+		if optionPrefix, ok := missingPrefixNumberCommands[name]; ok {
 			return MissingPrefixHint{
 				Kind:    MissingPrefixHintAddPrefix,
-				Example: CommandPrefix + name + HalfWidthSpace + strconv.Itoa(num),
+				Example: CommandPrefix + name + HalfWidthSpace + optionPrefix + strconv.Itoa(num),
 			}
 		}
 	}

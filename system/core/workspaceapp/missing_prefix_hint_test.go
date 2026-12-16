@@ -84,13 +84,13 @@ func TestProcessMessage_MissingPrefixHint_RepliesOnceWithoutRunningCommand(t *te
 		message string
 		want    string
 	}{
-		{name: "i_seat", message: "iseat", want: "@テストユーザー さん、「!seat」のように、頭に「!」を付けてください✍️"},
+		{name: "i_seat", message: "iseat", want: "@テストユーザー さん、「!seat」のように、頭に「!」を付けて入力してください✍️"},
 		{name: "in_number", message: "in 117", want: "@テストユーザー さん、席を選ぶなら「!117」、席をおまかせにするなら「!in」と入力してください🪑"},
 		{name: "in_full_width_digits_and_space", message: "in　１１７", want: "@テストユーザー さん、席を選ぶなら「!117」、席をおまかせにするなら「!in」と入力してください🪑"},
 		{name: "full_width_latin_is_not_a_target", message: "ＩＮ　１１７", want: ""},
-		{name: "more_number", message: "more 30", want: "@テストユーザー さん、「!more 30」のように、頭に「!」を付けてください✍️"},
-		{name: "break_number", message: "Break 30", want: "@テストユーザー さん、「!break 30」のように、頭に「!」を付けてください✍️"},
-		{name: "order_number", message: "order 3", want: "@テストユーザー さん、「!order 3」のように、頭に「!」を付けてください✍️"},
+		{name: "more_number", message: "more 30", want: "@テストユーザー さん、「!more 30」のように、頭に「!」を付けて入力してください✍️"},
+		{name: "break_number", message: "Break 30", want: "@テストユーザー さん、「!break min=30」のように、頭に「!」を付けて入力してください✍️"},
+		{name: "order_number", message: "order 3", want: "@テストユーザー さん、「!order 3」のように、頭に「!」を付けて入力してください✍️"},
 	}
 
 	for _, tt := range tests {
@@ -128,7 +128,7 @@ func TestProcessMessage_MissingPrefixHint_DoesNotReactToOrdinaryChat(t *testing.
 func TestProcessMessage_MissingPrefixHint_RateLimit(t *testing.T) {
 	h := newMissingPrefixHintHarness(t)
 	const hintA = "@テストユーザー さん、席を選ぶなら「!117」、席をおまかせにするなら「!in」と入力してください🪑"
-	const hintSeat = "@テストユーザー さん、「!seat」のように、頭に「!」を付けてください✍️"
+	const hintSeat = "@テストユーザー さん、「!seat」のように、頭に「!」を付けて入力してください✍️"
 
 	steps := []struct {
 		after   time.Duration // 直前の発言からの経過時間

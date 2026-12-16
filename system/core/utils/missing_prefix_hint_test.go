@@ -1,9 +1,11 @@
 package utils
 
 import (
+	"strconv"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestDetectMissingPrefixHint(t *testing.T) {
@@ -25,7 +27,6 @@ func TestDetectMissingPrefixHint(t *testing.T) {
 		{name: "i_in", input: "iin", want: addPrefix("!in")},
 		{name: "i_out", input: "iout", want: addPrefix("!out")},
 		{name: "i_info", input: "iinfo", want: addPrefix("!info")},
-		{name: "i_change", input: "ichange", want: addPrefix("!change")},
 		{name: "i_break", input: "ibreak", want: addPrefix("!break")},
 		{name: "i_resume", input: "iresume", want: addPrefix("!resume")},
 		{name: "i_rank", input: "irank", want: addPrefix("!rank")},
@@ -47,10 +48,10 @@ func TestDetectMissingPrefixHint(t *testing.T) {
 
 		// more / break / order <数字>
 		{name: "more_number", input: "more 30", want: addPrefix("!more 30")},
-		{name: "break_number", input: "break 30", want: addPrefix("!break 30")},
+		{name: "break_number", input: "break 30", want: addPrefix("!break min=30")},
 		{name: "order_number", input: "order 3", want: addPrefix("!order 3")},
 		{name: "more_uppercase", input: "MORE 30", want: addPrefix("!more 30")},
-		{name: "break_full_width_digits", input: "break ３０", want: addPrefix("!break 30")},
+		{name: "break_full_width_digits", input: "break ３０", want: addPrefix("!break min=30")},
 		{name: "order_full_width_space", input: "order　3", want: addPrefix("!order 3")},
 
 		// 反応しない: コマンド名だけ・1単語だけ
@@ -95,6 +96,9 @@ func TestDetectMissingPrefixHint(t *testing.T) {
 		{name: "imore", input: "imore", want: none},
 		{name: "ireport", input: "ireport", want: none},
 
+		// 反応しない: オプションなしでは実行できないコマンド
+		{name: "ichange", input: "ichange", want: none},
+
 		// 反応しない: i + コマンド名に引数が付く形、i の前後に余計な文字がある形
 		{name: "iseat_with_argument", input: "iseat d", want: none},
 		{name: "iin_with_work_name", input: "iin 数学", want: none},
@@ -138,6 +142,28 @@ func TestDetectMissingPrefixHint_OnlyForNotCommand(t *testing.T) {
 			details, message := ParseCommand(input, false)
 			assert.Empty(t, message)
 			assert.Equal(t, NotCommand, details.CommandType)
+		})
+	}
+}
+
+// 案内した書き方をそのまま打てば、コマンドとして解析できる。
+func TestDetectMissingPrefixHint_ExampleIsValidCommand(t *testing.T) {
+	inputs := []string{"in 117", "more 30", "break 30", "order 3"}
+	for name := range missingPrefixTypoCommands {
+		inputs = append(inputs, "i"+name)
+	}
+	for _, input := range inputs {
+		t.Run(input, func(t *testing.T) {
+			hint := DetectMissingPrefixHint(FormatStringToParse(input))
+			examples := []string{hint.Example}
+			if hint.Kind == MissingPrefixHintSeatOrAnySeat {
+				examples = []string{CommandPrefix + strconv.Itoa(hint.SeatID), InCommand}
+			}
+			for _, example := range examples {
+				details, message := ParseCommand(example, false)
+				require.Empty(t, message)
+				assert.NotContains(t, []CommandType{NotCommand, InvalidCommand}, details.CommandType)
+			}
 		})
 	}
 }

@@ -113,7 +113,7 @@
 "clear-work" = "@{0} 님, 작업 내용을 리셋했습니다🧹({1}번 좌석)"
 
 [hint]
-"add-prefix" = "「{0}」처럼 앞에 「!」를 붙여주세요✍️" # 0: Example
+"add-prefix" = "「{0}」처럼 앞에 「!」를 붙여서 입력해주세요✍️" # 0: Example
 "in-seat-number" = "좌석을 직접 고르려면 「{0}」, 좌석을 자동으로 배정받으려면 「{1}」를 입력해주세요🪑" # 0: SeatCommand, 1: InCommand
 
 [parse]
