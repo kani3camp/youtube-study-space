@@ -52,7 +52,8 @@ assert_exact_groups youtube_monitor youtube-monitor/src/app.ts
 assert_exact_groups mypage mypage/src/main.tsx
 assert_exact_groups mypage mypage/package.json
 assert_exact_groups mypage docs/mypage/openapi.yaml
-assert_exact_groups "youtube_monitor mypage" biome.json
+assert_exact_groups "menu_image_generator video_maker_simulator youtube_monitor mypage docs_site" biome.json
+assert_exact_groups youtube_monitor youtube-monitor/biome.json
 assert_exact_groups "system firestore_integration" system/core/mypage/store.go
 assert_exact_groups "system firestore_integration" system/cmd/mypage-server/main.go
 assert_exact_groups "system firestore_integration" system/cmd/mypage-metadata-cleanup/main.go
