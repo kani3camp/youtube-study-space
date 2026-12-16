@@ -99,6 +99,8 @@
 
 [command-resume]
 "break-only" = "@{0} さん、休憩中のみ使えるコマンドです🙏"
+# 0: Username, 1: InCommand
+"exit-due" = "@{0} さん、自動退室の時刻を過ぎたため再開できません🙏 続ける場合は、自動退室のあとに「{1}」で入り直してください"
 "work" = "@{0} さんが作業を再開します🔥（{1}番席、自動退室まで{2}分）" # 0: Username, 1: seatID, 2: until exit
 
 [command-order]

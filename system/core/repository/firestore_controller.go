@@ -274,8 +274,20 @@ func (c *FirestoreControllerImplements) ReadSeat(ctx context.Context, tx *firest
 	return seatDoc, nil
 }
 
-func (c *FirestoreControllerImplements) ReadSeatWithUserID(ctx context.Context, userID string, isMemberSeat bool) (SeatDoc, error) {
-	docs, err := c.seatsCollection(isMemberSeat).Where(UserIDDocProperty, "==", userID).Documents(ctx).GetAll()
+// ReadSeatWithUserID は userID の利用者が座っている席を検索する。席がなければ codes.NotFound を返す。
+//
+// tx が nil でなければトランザクション内で検索し、検索条件に一致する席の集合（0件を含む）を競合検知の対象にする。
+// 検索からコミットまでに本人の席が追加・移動・更新・削除されると、トランザクションは Aborted になり最初から再試行される。
+// 検索結果を根拠に書き込む場合は、必ず tx を渡すこと。
+func (c *FirestoreControllerImplements) ReadSeatWithUserID(ctx context.Context, tx *firestore.Transaction, userID string, isMemberSeat bool) (SeatDoc, error) {
+	query := c.seatsCollection(isMemberSeat).Where(UserIDDocProperty, "==", userID)
+	var iter *firestore.DocumentIterator
+	if tx != nil {
+		iter = tx.Documents(query)
+	} else {
+		iter = query.Documents(ctx)
+	}
+	docs, err := iter.GetAll()
 	if err != nil {
 		return SeatDoc{}, fmt.Errorf("query seat by user ID: %w", err)
 	}

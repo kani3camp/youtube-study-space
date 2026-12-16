@@ -201,6 +201,11 @@ type ResumeBreakOnly struct{}
 
 func (ResumeBreakOnly) isEvent() {}
 
+// ResumeExitDue は、自動退室予定に達しているため作業を再開しなかったことを表す。
+type ResumeExitDue struct{}
+
+func (ResumeExitDue) isEvent() {}
+
 type ResumeStarted struct {
 	SeatID                int
 	IsMemberSeat          bool

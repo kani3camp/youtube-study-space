@@ -95,6 +95,7 @@ break = ["username: string", "maxBreakDurationMin: int", "seat: string"]
 
 [command-resume]
 break-only = ["username: string"]
+exit-due = ["username: string", "inCommand: string"]
 work = ["username: string", "seat: string", "untilExitMin: int"]
 
 [command-order]

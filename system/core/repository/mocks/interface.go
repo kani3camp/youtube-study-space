@@ -562,18 +562,18 @@ func (mr *MockRepositoryMockRecorder) ReadSeatLimitsWHITEListWithSeatIDAndUserID
 }
 
 // ReadSeatWithUserID mocks base method.
-func (m *MockRepository) ReadSeatWithUserID(ctx context.Context, userID string, isMemberSeat bool) (repository.SeatDoc, error) {
+func (m *MockRepository) ReadSeatWithUserID(ctx context.Context, tx *firestore.Transaction, userID string, isMemberSeat bool) (repository.SeatDoc, error) {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "ReadSeatWithUserID", ctx, userID, isMemberSeat)
+	ret := m.ctrl.Call(m, "ReadSeatWithUserID", ctx, tx, userID, isMemberSeat)
 	ret0, _ := ret[0].(repository.SeatDoc)
 	ret1, _ := ret[1].(error)
 	return ret0, ret1
 }
 
 // ReadSeatWithUserID indicates an expected call of ReadSeatWithUserID.
-func (mr *MockRepositoryMockRecorder) ReadSeatWithUserID(ctx, userID, isMemberSeat any) *gomock.Call {
+func (mr *MockRepositoryMockRecorder) ReadSeatWithUserID(ctx, tx, userID, isMemberSeat any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ReadSeatWithUserID", reflect.TypeOf((*MockRepository)(nil).ReadSeatWithUserID), ctx, userID, isMemberSeat)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ReadSeatWithUserID", reflect.TypeOf((*MockRepository)(nil).ReadSeatWithUserID), ctx, tx, userID, isMemberSeat)
 }
 
 // ReadSeatsExpiredBreakUntil mocks base method.
