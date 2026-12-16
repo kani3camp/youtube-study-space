@@ -16,7 +16,7 @@
 
 [Enter the live room](https://www.youtube.com/channel/UCXuD2XmPTdpVy7zmwbFVZWg/live) · [Read the command guide](https://kani3camp.github.io/youtube-study-space/en/) · [日本語](./README.md)
 
-<sub>Command guide in other languages: [English](https://kani3camp.github.io/youtube-study-space/en/) · [日本語](https://kani3camp.github.io/youtube-study-space/) · [한국어](https://kani3camp.github.io/youtube-study-space/ko/) · [繁體中文](https://kani3camp.github.io/youtube-study-space/zh-Hant/)</sub>
+<sub>Command guide by language: [English](https://kani3camp.github.io/youtube-study-space/en/) · [日本語](https://kani3camp.github.io/youtube-study-space/) · [한국어](https://kani3camp.github.io/youtube-study-space/ko/) · [繁體中文](https://kani3camp.github.io/youtube-study-space/zh-Hant/)</sub>
 
 </div>
 

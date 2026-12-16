@@ -3,8 +3,8 @@ import type { Config } from '@docusaurus/types';
 import { themes as prismThemes } from 'prism-react-renderer';
 
 // ページの <title> 末尾に付くサイト名。Docusaurus の `title` は言語別に設定できないため、
-// ビルド中の言語（`docusaurus build` が言語ごとに設定する環境変数）で切り替える。
-// 値は各言語の `navbar.json` の `title` と揃える。
+// 処理中の言語（`docusaurus build` と `docusaurus start --locale` が設定する環境変数）で切り替える。
+// トップページの <title> で名前が重ならないよう、各言語の `homepage.title` と揃える。
 const siteTitles: Record<string, string> = {
 	ja: 'YouTubeオンライン作業部屋 コマンド一覧',
 	en: 'YouTube Study Space Commands',

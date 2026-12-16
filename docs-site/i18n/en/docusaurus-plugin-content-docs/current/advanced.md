@@ -1,7 +1,7 @@
 ---
 
 title: Advanced Commands
-description: "Take a break (!break), get back to work (!resume), turn on rank display (!rank) and set your favorite work time or color (!my)."
+description: "Take a break (!break), get back to work (!resume), toggle rank display (!rank) and set your favorite work time or color (!my)."
 sidebar_position: 3
 ---
 
