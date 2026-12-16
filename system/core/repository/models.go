@@ -63,6 +63,23 @@ type ConstantsConfigDoc struct {
 	FixedMaxSeatsEnabled bool `firestore:"fixed-max-seats-enabled" json:"fixed_max_seats_enabled"`
 }
 
+// SeatControlSnapshot は、希望席数の計算と照合に使う値だけをまとめたもの。利用者の情報は含めない。
+type SeatControlSnapshot struct {
+	MaxSeats              int
+	MemberMaxSeats        int
+	DesiredMaxSeats       int
+	DesiredMemberMaxSeats int
+
+	// MinVacancyRate は保存された倍精度のまま持つ。ConstantsConfigDoc の単精度の値から戻すと、
+	// 倍精度で計算するモニターと、切り上げの境目で結果が変わる。
+	MinVacancyRate           float64
+	YoutubeMembershipEnabled bool
+	FixedMaxSeatsEnabled     bool
+
+	NumGeneralSeats int // 使用中の一般席の数
+	NumMemberSeats  int // 使用中のメンバー席の数
+}
+
 // CredentialsConfigDoc defines credentials for various services.
 type CredentialsConfigDoc struct {
 	DiscordOwnerBotToken         string `firestore:"discord-owner-bot-token"`

@@ -21,7 +21,8 @@
 		"build-storybook": "storybook build",
 		"test": "vitest run && pnpm test:assets",
 		"test:assets": "node --test scripts/verify-runtime-assets.test.mjs",
-		"test:watch": "vitest"
+		"test:watch": "vitest",
+		"generate:room-capacities": "vitest run src/rooms/room-capacities.test.ts --update"
 	},
 	"keywords": [],
 	"author": "",

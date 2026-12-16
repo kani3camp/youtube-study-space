@@ -20,6 +20,7 @@
 - `core/workspaceapp/`: コマンド処理、席管理、休憩、バリデーション、バッチロジック
 - `core/mypage/`: MyPage API・アクセス制御・メンテナンス・履歴ドメインロジック
 - `core/serviceaccess/`, `core/supportdelete/`: サービスアクセス制限管理・サポート削除エンジン
+- `core/seatcapacity/`: 部屋の定員（モニターの部屋定義からの生成物）と希望席数の計算
 - `core/repository/`: Firestore データアクセス
 - `core/youtubebot/`: YouTube Live Chat API
 - `core/guardians/`: ライブ監視

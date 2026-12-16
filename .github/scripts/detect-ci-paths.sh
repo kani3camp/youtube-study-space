@@ -106,6 +106,10 @@ classify_path() {
 				system/core/mypage/policy.go)
 					mypage=true
 					;;
+				# The YouTube monitor tests read the generated room capacities and the shared golden cases.
+				system/core/seatcapacity/*.json)
+					youtube_monitor=true
+					;;
 			esac
 			matched=true
 			;;

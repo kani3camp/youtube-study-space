@@ -5,6 +5,7 @@ package repository_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -82,6 +83,59 @@ func TestFirestoreRepository_UpdateDesiredSeatsWritesBothFieldsOnly(t *testing.T
 	assert.Equal(t, 20, got.MaxSeats)
 	assert.Equal(t, 8, got.MemberMaxSeats)
 	assert.Equal(t, 300, got.MaxWorkTimeMin)
+}
+
+// 席数の設定と、一般席・メンバー席それぞれの使用中の件数を読む。空席率は単精度に丸めない。
+func TestFirestoreRepository_ReadSeatControlSnapshot(t *testing.T) {
+	integrationtest.ResetFirestore(t)
+	controller := newTestRepository(t)
+	ctx := context.Background()
+	ref := controller.FirestoreClient().Collection(repository.CONFIG).Doc(repository.SystemConstantsConfigDocName)
+	_, err := ref.Set(ctx, map[string]any{
+		"max-seats":                  20,
+		"member-max-seats":           8,
+		"desired-max-seats":          25,
+		"desired-member-max-seats":   12,
+		"min-vacancy-rate":           0.2,
+		"youtube-membership-enabled": true,
+		"fixed-max-seats-enabled":    false,
+	})
+	require.NoError(t, err)
+	runTransaction(t, controller, func(_ context.Context, tx *firestore.Transaction) error {
+		for i := 1; i <= 3; i++ {
+			if err := controller.CreateSeat(tx, newSeatDoc(i, fmt.Sprintf("general-%d", i), fmt.Sprintf("general-session-%d", i)), false); err != nil {
+				return err
+			}
+		}
+		return controller.CreateSeat(tx, newSeatDoc(1, "member-1", "member-session-1"), true)
+	})
+
+	got, err := controller.ReadSeatControlSnapshot(ctx)
+
+	require.NoError(t, err)
+	assert.Equal(t, repository.SeatControlSnapshot{
+		MaxSeats:                 20,
+		MemberMaxSeats:           8,
+		DesiredMaxSeats:          25,
+		DesiredMemberMaxSeats:    12,
+		MinVacancyRate:           0.2,
+		YoutubeMembershipEnabled: true,
+		FixedMaxSeatsEnabled:     false,
+		NumGeneralSeats:          3,
+		NumMemberSeats:           1,
+	}, got)
+
+	// 空席率は整数で保存されていても読める。
+	_, err = ref.Update(ctx, []firestore.Update{{Path: "min-vacancy-rate", Value: 0}})
+	require.NoError(t, err)
+	got, err = controller.ReadSeatControlSnapshot(ctx)
+	require.NoError(t, err)
+	assert.Zero(t, got.MinVacancyRate)
+
+	_, err = ref.Update(ctx, []firestore.Update{{Path: "min-vacancy-rate", Value: firestore.Delete}})
+	require.NoError(t, err)
+	_, err = controller.ReadSeatControlSnapshot(ctx)
+	require.Error(t, err, "モニターが席数を計算しない設定では、値を返さない")
 }
 
 func TestFirestoreRepository_SeatCreateAndRead(t *testing.T) {

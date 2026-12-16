@@ -93,6 +93,8 @@ func Bot(ctx context.Context, clientOption option.ClientOption) {
 	}()
 
 	go CheckLongTimeSitting(ctx, clientOption) // 居座り防止処理を並行実行
+	// 希望席数の照合を並行実行（読み取りとログだけ）
+	go app.GoroutineCheckDesiredSeatsParity(ctx, os.Getenv("SEAT_PARITY_ROOM_CONFIG"))
 
 	checkDesiredMaxSeatsIntervalSec := app.Configs.Constants.CheckDesiredMaxSeatsIntervalSec
 
