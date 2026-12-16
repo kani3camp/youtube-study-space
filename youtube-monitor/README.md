@@ -189,7 +189,7 @@ Runtime Room追加時は、次を両profileで確認します。
 - 部屋の定義と基本・臨時ルームの構成：`src/rooms/rooms-config.ts`
 - 希望席数の計算：`src/components/main-content-derived.ts`、`src/rooms/max-seats.ts`
 - APIリクエスト：`src/components/MainContent.tsx`
-- バックエンド用の定員の一覧（生成物）：`../system/core/seatcapacity/room-capacities.json`。部屋の席数や並びを変えたら `pnpm generate:room-capacities` で更新します。
+- バックエンド用の定員の一覧（生成物）：`../system/core/seatcapacity/room-capacities.json`。部屋の席数か、臨時の部屋の並びが変わったら `pnpm generate:room-capacities` で更新します。
 - APIパス：`src/lib/api-config.ts`
 - バックエンドのエンドポイント：`../system/cmd/lambda/set_desired_max_seats/main.go`
 - バックエンドでの席数調整：`../system/core/workspaceapp/max_seats_adjustment.go`

@@ -311,7 +311,7 @@ func (c *FirestoreControllerImplements) ReadActiveWorkNameSeats(ctx context.Cont
 
 // ReadSeatControlSnapshot は、席数の設定と使用中の席数を読む。席の文書は取得せず、件数だけを集計する。
 // 設定と件数は別々の読み取りなので、読む間の変更で数秒分ずれることがある。
-// モニターは必要な項目が欠けると席数を計算しないため、欠けている項目があればエラーにする。
+// モニターは必要な項目が欠けるか型が合わないと席数を計算しないため、その場合は ErrInvalidSeatControlConstants を返す。
 func (c *FirestoreControllerImplements) ReadSeatControlSnapshot(ctx context.Context) (SeatControlSnapshot, error) {
 	doc, err := c.get(ctx, nil, c.configCollection().Doc(SystemConstantsConfigDocName))
 	if err != nil {
@@ -327,12 +327,12 @@ func (c *FirestoreControllerImplements) ReadSeatControlSnapshot(ctx context.Cont
 		FixedMaxSeatsEnabled     *bool    `firestore:"fixed-max-seats-enabled"`
 	}
 	if err := doc.DataTo(&constants); err != nil {
-		return SeatControlSnapshot{}, fmt.Errorf("decode seat control constants: %w", err)
+		return SeatControlSnapshot{}, fmt.Errorf("decode seat control constants: %w: %w", ErrInvalidSeatControlConstants, err)
 	}
 	if constants.MaxSeats == nil || constants.MemberMaxSeats == nil ||
 		constants.DesiredMaxSeats == nil || constants.DesiredMemberMaxSeats == nil ||
 		constants.MinVacancyRate == nil || constants.YoutubeMembershipEnabled == nil || constants.FixedMaxSeatsEnabled == nil {
-		return SeatControlSnapshot{}, errors.New("seat control constants have missing fields")
+		return SeatControlSnapshot{}, fmt.Errorf("missing fields: %w", ErrInvalidSeatControlConstants)
 	}
 
 	numGeneralSeats, err := countDocuments(ctx, c.generalSeatsCollection().Query)

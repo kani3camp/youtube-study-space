@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"testing"
 	"testing/synctest"
@@ -115,6 +116,7 @@ func TestDesiredSeatsParityChecker_RecordsOnlyPersistentMismatch(t *testing.T) {
 		assert.Equal(t, "desired seats parity summary", logs[0]["msg"])
 		assert.EqualValues(t, 60, logs[0]["matched"])
 		assert.EqualValues(t, 0, logs[0]["recorded_mismatches"])
+		assert.EqualValues(t, 0, logs[0]["unfit_rooms"])
 	})
 
 	t.Run("5分に満たない食い違いの繰り返しは記録しない", func(t *testing.T) {
@@ -145,26 +147,84 @@ func TestDesiredSeatsParityChecker_RecordsOnlyPersistentMismatch(t *testing.T) {
 		assert.Equal(t, map[string]any{
 			"level": "WARN", "msg": "desired seats mismatch persisted", "duration_sec": 300.0,
 			"backend_general": 15.0, "backend_member": 4.0,
-			"monitor_general": 10.0, "monitor_member": 4.0,
+			"desired_general": 10.0, "desired_member": 4.0,
 			"current_general": 10.0, "current_member": 4.0,
 			"used_general": 9.0, "used_member": 1.0,
 			"min_vacancy_rate": 0.2, "fixed": false, "membership": true,
-			"monitor_value_fits_rooms": true,
+			"general_mismatch_seen": true, "member_mismatch_seen": false, "unfit_rooms_seen": false,
 		}, records[0])
 		ended := logsWithMessage(logs, "desired seats mismatch ended")
 		require.Len(t, ended, 1)
 		assert.EqualValues(t, 20*60, ended[0]["duration_sec"])
+		assert.Equal(t, "matched", ended[0]["ended_by"])
 	})
 
-	t.Run("部屋の定義が違うときは、計算し得ない席数だと分かる", func(t *testing.T) {
-		logs := runParityCheck(t, 10*time.Minute, func(time.Duration) (repository.SeatControlSnapshot, error) {
-			return paritySnapshot(seatcapacity.Seats{General: 12, Member: 4}, seatcapacity.Seats{General: 12, Member: 4}), nil
+	t.Run("食い違いの途中で一度だけ見た状態も、警告に残す", func(t *testing.T) {
+		logs := runParityCheck(t, 10*time.Minute, func(elapsed time.Duration) (repository.SeatControlSnapshot, error) {
+			if int(elapsed.Minutes()) == 2 {
+				// 一般席だけ一致し、メンバー席は部屋の定義から作れない値
+				seats := seatcapacity.Seats{General: 15, Member: 5}
+				return paritySnapshot(seats, seats), nil
+			}
+			return stale, nil
 		})
 
 		records := logsWithMessage(logs, "desired seats mismatch persisted")
 		require.Len(t, records, 1)
-		assert.Equal(t, false, records[0]["monitor_value_fits_rooms"])
+		assert.EqualValues(t, 4, records[0]["desired_member"], "記録する時点の値は部屋の定義に合っている")
+		assert.Equal(t, true, records[0]["general_mismatch_seen"])
+		assert.Equal(t, true, records[0]["member_mismatch_seen"])
+		assert.Equal(t, true, records[0]["unfit_rooms_seen"])
 	})
+
+	t.Run("前の食い違いで見た状態は、次の食い違いに持ち越さない", func(t *testing.T) {
+		unfit := paritySnapshot(seatcapacity.Seats{General: 12, Member: 5}, seatcapacity.Seats{General: 12, Member: 5})
+		waiting := paritySnapshot(seatcapacity.Seats{General: 10, Member: 4}, seatcapacity.Seats{General: 15, Member: 4})
+		logs := runParityCheck(t, 20*time.Minute, func(elapsed time.Duration) (repository.SeatControlSnapshot, error) {
+			switch minutes := int(elapsed.Minutes()); {
+			case minutes < 8:
+				return unfit, nil
+			case minutes == 8:
+				return waiting, nil
+			default:
+				return stale, nil
+			}
+		})
+
+		records := logsWithMessage(logs, "desired seats mismatch persisted")
+		require.Len(t, records, 2)
+		assert.Equal(t, true, records[0]["unfit_rooms_seen"])
+		assert.Equal(t, false, records[1]["unfit_rooms_seen"])
+		assert.Equal(t, false, records[1]["member_mismatch_seen"])
+		ended := logsWithMessage(logs, "desired seats mismatch ended")
+		require.Len(t, ended, 1)
+		assert.Equal(t, "waiting", ended[0]["ended_by"])
+	})
+
+	// 警告が出ない場合でも、部屋の定義の違いは集計から分かる。
+	unfitWaiting := paritySnapshot(seatcapacity.Seats{General: 12, Member: 4}, seatcapacity.Seats{General: 15, Member: 4})
+	unfitMismatched := paritySnapshot(seatcapacity.Seats{General: 12, Member: 4}, seatcapacity.Seats{General: 12, Member: 4})
+	for _, tc := range []struct {
+		name           string
+		waitingMinutes func(minutes int) bool
+	}{
+		{"毎回 waiting でも", func(int) bool { return true }},
+		{"食い違いが5分になる前に waiting を挟んでも", func(minutes int) bool { return minutes%5 == 0 }},
+	} {
+		t.Run(tc.name+"、部屋の定義から作れない希望席数を集計で数える", func(t *testing.T) {
+			logs := runParityCheck(t, time.Hour, func(elapsed time.Duration) (repository.SeatControlSnapshot, error) {
+				if tc.waitingMinutes(int(elapsed.Minutes())) {
+					return unfitWaiting, nil
+				}
+				return unfitMismatched, nil
+			})
+
+			assert.Empty(t, logsWithMessage(logs, "desired seats mismatch persisted"))
+			summaries := logsWithMessage(logs, "desired seats parity summary")
+			require.Len(t, summaries, 1)
+			assert.EqualValues(t, 60, summaries[0]["unfit_rooms"])
+		})
+	}
 }
 
 func TestDesiredSeatsParityChecker_ContinuesAfterFailure(t *testing.T) {
@@ -176,6 +236,8 @@ func TestDesiredSeatsParityChecker_ContinuesAfterFailure(t *testing.T) {
 			return repository.SeatControlSnapshot{}, errors.New("synthetic-secret")
 		case 2:
 			panic("synthetic-secret")
+		case 3:
+			return repository.SeatControlSnapshot{}, fmt.Errorf("synthetic-secret: %w", repository.ErrInvalidSeatControlConstants)
 		default:
 			return matched, nil
 		}
@@ -183,8 +245,12 @@ func TestDesiredSeatsParityChecker_ContinuesAfterFailure(t *testing.T) {
 
 	summaries := logsWithMessage(logs, "desired seats parity summary")
 	require.Len(t, summaries, 1)
-	assert.EqualValues(t, 2, summaries[0]["failed"])
-	assert.EqualValues(t, 58, summaries[0]["matched"])
+	assert.EqualValues(t, 3, summaries[0]["failed"])
+	assert.EqualValues(t, 57, summaries[0]["matched"])
+	failures := logsWithMessage(logs, "failed to read for desired seats parity check")
+	require.Len(t, failures, 2)
+	assert.Equal(t, "seat_parity_read_failed", failures[0]["error_class"])
+	assert.Equal(t, "seat_parity_constants_invalid", failures[1]["error_class"], "設定の不備は Firestore の障害と区別する")
 	raw, err := json.Marshal(logs)
 	require.NoError(t, err)
 	assert.NotContains(t, string(raw), "synthetic-secret", "エラーや panic の本文はログに出さない")
@@ -192,8 +258,18 @@ func TestDesiredSeatsParityChecker_ContinuesAfterFailure(t *testing.T) {
 
 // 部屋構成が未設定・不正なら、Firestore を読まずに終わる（Repository が nil なので、読めば panic する）。
 func TestGoroutineCheckDesiredSeatsParity_DisabledWithoutValidRoomConfig(t *testing.T) {
+	var logs bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewJSONHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous) })
 	app := &WorkspaceApp{}
-	for _, name := range []string{"", "prod"} {
-		app.GoroutineCheckDesiredSeatsParity(context.Background(), name)
-	}
+
+	app.GoroutineCheckDesiredSeatsParity(context.Background(), "")
+	assert.NotContains(t, logs.String(), `"level":"ERROR"`, "未設定は正常")
+
+	app.GoroutineCheckDesiredSeatsParity(context.Background(), "synthetic-value")
+	assert.Contains(t, logs.String(), `"level":"ERROR"`)
+	assert.Contains(t, logs.String(), "SEAT_PARITY_ROOM_CONFIG")
+	assert.Contains(t, logs.String(), "PROD, DEV")
+	assert.NotContains(t, logs.String(), "synthetic-value", "設定された値は出さない")
 }

@@ -135,7 +135,18 @@ func TestFirestoreRepository_ReadSeatControlSnapshot(t *testing.T) {
 	_, err = ref.Update(ctx, []firestore.Update{{Path: "min-vacancy-rate", Value: firestore.Delete}})
 	require.NoError(t, err)
 	_, err = controller.ReadSeatControlSnapshot(ctx)
-	require.Error(t, err, "モニターが席数を計算しない設定では、値を返さない")
+	require.ErrorIs(t, err, repository.ErrInvalidSeatControlConstants, "モニターが席数を計算しない設定では、値を返さない")
+
+	_, err = ref.Update(ctx, []firestore.Update{{Path: "min-vacancy-rate", Value: "0.2"}})
+	require.NoError(t, err)
+	_, err = controller.ReadSeatControlSnapshot(ctx)
+	require.ErrorIs(t, err, repository.ErrInvalidSeatControlConstants)
+
+	_, err = ref.Delete(ctx)
+	require.NoError(t, err)
+	_, err = controller.ReadSeatControlSnapshot(ctx)
+	require.Equal(t, codes.NotFound, status.Code(err))
+	require.NotErrorIs(t, err, repository.ErrInvalidSeatControlConstants, "文書を読めない失敗とは区別する")
 }
 
 func TestFirestoreRepository_SeatCreateAndRead(t *testing.T) {

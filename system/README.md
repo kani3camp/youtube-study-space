@@ -37,7 +37,7 @@ go run ./cmd/seat-appearance-drain-audit <expected-project-id>
 
 Only run it for an explicitly authorized real-environment smoke test. Before proceeding past startup, verify the Google Cloud Project ID printed by the program is the intended target. Never copy credential values into documentation, issues, or logs.
 
-任意の環境変数 `SEAT_PARITY_ROOM_CONFIG` に、接続先の環境に合わせて `PROD` または `DEV` を設定すると、モニターとバックエンドの希望席数を照合してログに残す。席数の制御には影響しない。ログの読み方は [`../docs/development/architecture.md`](../docs/development/architecture.md) の「希望席数の照合」を参照する。
+Bot の任意の環境変数 `SEAT_PARITY_ROOM_CONFIG` に、接続先の環境に合わせて `PROD` または `DEV` を設定すると、モニターとバックエンドの希望席数を照合してログに残す。席数の制御には影響しない。席数の制御をバックエンドへ移す間だけの暫定機能で、モニターが希望席数を送らなくなったら、この環境変数ごと削除する。ログの見方は [`../docs/development/architecture.md`](../docs/development/architecture.md) の「希望席数の照合」を参照する。
 
 
 ## i18n翻訳関数の自動生成

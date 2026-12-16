@@ -8,6 +8,7 @@ package seatcapacity
 import (
 	_ "embed"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
 )
@@ -40,7 +41,7 @@ func LoadRoomConfig(name string) (RoomConfig, error) {
 	}
 	config, ok := configs[name]
 	if !ok {
-		return RoomConfig{}, fmt.Errorf("unknown room config: %q", name)
+		return RoomConfig{}, errors.New("unknown room config")
 	}
 	return config, nil
 }

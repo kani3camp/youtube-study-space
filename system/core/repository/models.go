@@ -1,6 +1,7 @@
 package repository
 
 import (
+	"errors"
 	"time"
 )
 
@@ -62,6 +63,9 @@ type ConstantsConfigDoc struct {
 
 	FixedMaxSeatsEnabled bool `firestore:"fixed-max-seats-enabled" json:"fixed_max_seats_enabled"`
 }
+
+// ErrInvalidSeatControlConstants は、config/constants は読めたが、席数の制御に使う項目が欠けているか型が合わないことを表す。
+var ErrInvalidSeatControlConstants = errors.New("invalid seat control constants")
 
 // SeatControlSnapshot は、希望席数の計算と照合に使う値だけをまとめたもの。利用者の情報は含めない。
 type SeatControlSnapshot struct {
