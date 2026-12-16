@@ -18,6 +18,8 @@ import {
 	useState,
 	useSyncExternalStore,
 } from 'react'
+import { AccountAvatar } from './components/avatar'
+import { ExternalLink, guideURL } from './components/links'
 import { SiteHeader } from './components/site-header'
 import { ContactPage } from './contact'
 import {
@@ -25,12 +27,8 @@ import {
 	type RestrictionCode,
 	restrictionFrom,
 } from './features/mypage/memory'
-import {
-	AccountAvatar,
-	ExternalLink,
-	guideURL,
-	MyPageView,
-} from './features/mypage/view'
+import { MyPageView } from './features/mypage/view'
+import { isOpaqueReference } from './lib/opaque-reference'
 import { maintenanceDestination } from './maintenance'
 import { maintenanceAnnouncementURLForProject } from './maintenance-announcement'
 import { PrivacyPolicy, TermsOfUse } from './policies'
@@ -1105,7 +1103,7 @@ export function createApp(
 				(raw.supportInvalid === true || raw.supportChallenge !== undefined) &&
 				!(
 					typeof raw.supportChallenge === 'string' &&
-					/^[a-f0-9]{64}$/.test(raw.supportChallenge)
+					isOpaqueReference(raw.supportChallenge)
 				)
 					? true
 					: undefined,
@@ -1113,7 +1111,7 @@ export function createApp(
 			logout: raw.logout === true || raw.logout === 'true' ? true : undefined,
 			supportChallenge:
 				typeof raw.supportChallenge === 'string' &&
-				/^[a-f0-9]{64}$/.test(raw.supportChallenge)
+				isOpaqueReference(raw.supportChallenge)
 					? raw.supportChallenge
 					: undefined,
 		}),

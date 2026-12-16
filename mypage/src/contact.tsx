@@ -1,5 +1,5 @@
 import { Link } from '@tanstack/react-router'
-import { ExternalLink, guideURL } from './features/mypage/view'
+import { ExternalLink, guideURL } from './components/links'
 import { publicPolicyConfig } from './public-policy-config'
 
 function ContactDestination({ href }: { href?: string }) {
