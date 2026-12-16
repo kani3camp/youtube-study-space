@@ -11,10 +11,12 @@ import {
 	type DerivedRoomState,
 	deriveRoomState,
 	getQueryPageIndex,
+	isSameRoom,
 	normalizePageIndex,
 	pageDisplayMilliseconds,
 } from './main-content-derived'
 import RoomPages from './RoomPages'
+import type { LayoutPageProps } from './SeatsPage'
 
 type SeatsProps = {
 	data: MonitorFirestoreData
@@ -148,27 +150,36 @@ const Seats: FC<SeatsProps> = ({ data, onReadError }) => {
 		}
 	}, [pageCount, queryPage])
 
-	// 表示時間は「そのページを表示し始めた時点」の着席状況で決める。座席が更新されても
-	// タイマーを引き直さないため、更新が続いても切り替えは止まらない。表示中に着席・
-	// 退室があっても、そのページの残り時間は変わらない。
-	const displayedPageRef = useRef(pageProps[displayedPageIndex])
-	useEffect(() => {
-		displayedPageRef.current = pageProps[displayedPageIndex]
-	}, [displayedPageIndex, pageProps])
-
+	// 表示時間は「その部屋を表示し始めた時点」の着席状況で決め、次へ切り替える時刻を保持する。
+	// 座席の更新や部屋の増減があっても、同じ部屋を表示している間は切り替える時刻を変えない。
+	// 部屋の増減で表示中の部屋が入れ替わったときは、新しい部屋の着席状況で決め直す。
+	const displayedPage = pageProps[displayedPageIndex]
 	const queryPageIndex = getQueryPageIndex(queryPage, pageCount)
+	const shownRoomRef = useRef<{ page: LayoutPageProps; switchAt: number }>(
+		undefined,
+	)
 	useEffect(() => {
 		// ?page= の固定表示と、切り替え先のないページ数では切り替えない。
-		if (queryPageIndex !== undefined || pageCount <= 1) {
+		if (!displayedPage || queryPageIndex !== undefined || pageCount <= 1) {
+			shownRoomRef.current = undefined
 			return
+		}
+		if (
+			!shownRoomRef.current ||
+			!isSameRoom(shownRoomRef.current.page, displayedPage)
+		) {
+			shownRoomRef.current = {
+				page: displayedPage,
+				switchAt: performance.now() + pageDisplayMilliseconds(displayedPage),
+			}
 		}
 		const id = setTimeout(() => {
 			setCurrentPageIndex((displayedPageIndex + 1) % pageCount)
-		}, pageDisplayMilliseconds(displayedPageRef.current))
+		}, shownRoomRef.current.switchAt - performance.now())
 		return () => {
 			clearTimeout(id)
 		}
-	}, [displayedPageIndex, pageCount, queryPageIndex])
+	}, [displayedPage, displayedPageIndex, pageCount, queryPageIndex])
 
 	useEffect(() => {
 		console.log('[currentPageIndex]:', displayedPageIndex)

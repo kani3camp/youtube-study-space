@@ -1,7 +1,9 @@
 import { act, render, screen } from '@testing-library/react'
 import { Timestamp } from 'firebase/firestore'
 import type { MonitorFirestoreData } from '../hooks/use-monitor-firestore-data'
+import { numSeatsOfRoomLayouts } from '../lib/common'
 import { Constants } from '../lib/constants'
+import { getAllRooms } from '../rooms/rooms-config'
 import type { Seat } from '../types/api'
 import Seats from './MainContent'
 import type RoomPages from './RoomPages'
@@ -226,7 +228,7 @@ describe('MainContent paging', () => {
 		expect(displayedPages()).toEqual([1])
 	})
 
-	test('does not restart the timer on every seat update', () => {
+	test('keeps the switch time through repeated seat updates', () => {
 		const { rerender } = render(
 			<Seats data={pagesData()} onReadError={vi.fn()} />,
 		)
@@ -273,6 +275,64 @@ describe('MainContent paging', () => {
 		expect(displayedPages()).toEqual([1])
 		advanceMilliseconds(1)
 		expect(displayedPages()).toEqual([2])
+	})
+
+	/** 臨時の部屋を加えた席数を指定する。DEV の基本の部屋は一般2部屋・メンバー1部屋。 */
+	const pagesDataWithTemporaryRoom = (kind: 'general' | 'member') => {
+		const data = pagesData()
+		if (data.constants) {
+			const rooms = getAllRooms()
+			data.constants.fixed_max_seats_enabled = false
+			data.constants.max_seats =
+				numSeatsOfRoomLayouts(rooms.generalBasicRooms) +
+				(kind === 'general' ? 1 : 0)
+			data.constants.member_max_seats =
+				numSeatsOfRoomLayouts(rooms.memberBasicRooms) +
+				(kind === 'member' ? 1 : 0)
+		}
+		return data
+	}
+
+	test('keeps the switch time of the displayed room when a room is added behind it', () => {
+		const { rerender } = render(
+			<Seats data={pagesData()} onReadError={vi.fn()} />,
+		)
+		advanceOnePage()
+		advanceOnePage()
+		advanceMilliseconds(emptyMemberRoomMsec - 1)
+		rerender(
+			<Seats
+				data={pagesDataWithTemporaryRoom('member')}
+				onReadError={vi.fn()}
+			/>,
+		)
+		expect(displayedPages()).toEqual([3])
+		advanceMilliseconds(1)
+		expect(displayedPages()).toEqual([4])
+	})
+
+	test('shows a replaced room for its own interval when the number of pages stays the same', () => {
+		const { rerender } = render(
+			<Seats
+				data={pagesDataWithTemporaryRoom('member')}
+				onReadError={vi.fn()}
+			/>,
+		)
+		advanceOnePage()
+		advanceOnePage()
+		expect(displayedPages()).toEqual([3])
+		advanceMilliseconds(emptyMemberRoomMsec - 1)
+		// 3ページ目がメンバー部屋から臨時の一般部屋に入れ替わる。
+		rerender(
+			<Seats
+				data={pagesDataWithTemporaryRoom('general')}
+				onReadError={vi.fn()}
+			/>,
+		)
+		advanceMilliseconds(Constants.pagingIntervalSeconds * 1000 - 1)
+		expect(displayedPages()).toEqual([3])
+		advanceMilliseconds(1)
+		expect(displayedPages()).toEqual([4])
 	})
 
 	test('stays on the room named by the query page even when it is an empty member room', () => {

@@ -144,3 +144,9 @@ export const pageDisplayMilliseconds = (
 			: Constants.pagingIntervalSeconds
 	return seconds * 1000
 }
+
+/** 席の番号の範囲とレイアウトで、同じ部屋のページかどうかを判定する。着席状況は比べない。 */
+export const isSameRoom = (a: LayoutPageProps, b: LayoutPageProps): boolean =>
+	a.memberOnly === b.memberOnly &&
+	a.firstSeatId === b.firstSeatId &&
+	a.roomLayout === b.roomLayout
