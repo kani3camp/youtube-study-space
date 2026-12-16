@@ -280,7 +280,9 @@ func (app *WorkspaceApp) In(ctx context.Context, inOption *utils.InOption) error
 						remainingBreakDuration := currentSeat.CurrentStateUntil.Sub(jstNow)
 						replyMessage += i18nmsg.CommandChangeBreakDurationBefore(option.MinWorkOrderOption.DurationMin, int(realtimeBreakDuration.Minutes()), int(remainingBreakDuration.Minutes()))
 					} else { // それ以外ならuntilを変更
-						currentSeat.SetCurrentStateUntil(requestedUntil)
+						if err := currentSeat.SetBreakDuration(requestedUntil); err != nil {
+							return fmt.Errorf("in SetBreakDuration: %w", err)
+						}
 						remainingBreakDuration := requestedUntil.Sub(jstNow)
 						replyMessage += i18nmsg.CommandChangeBreakDuration(option.MinWorkOrderOption.DurationMin, int(realtimeBreakDuration.Minutes()), int(remainingBreakDuration.Minutes()))
 					}
@@ -548,7 +550,9 @@ func (app *WorkspaceApp) Change(ctx context.Context, changeOption *utils.MinWork
 						RemainingBreakMin:        int(remainingBreakDuration.Minutes()),
 					})
 				} else { // それ以外ならuntilを変更
-					currentSeat.SetCurrentStateUntil(requestedUntil)
+					if err := currentSeat.SetBreakDuration(requestedUntil); err != nil {
+						return fmt.Errorf("in SetBreakDuration: %w", err)
+					}
 					remainingBreakDuration := requestedUntil.Sub(jstNow)
 					result.Add(usecase.ChangeBreakDurationUpdated{
 						RequestedMin:             changeOption.DurationMin,
