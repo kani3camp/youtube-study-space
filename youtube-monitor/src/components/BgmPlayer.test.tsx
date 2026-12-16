@@ -3,6 +3,10 @@ import { type IAudioMetadata, parseBlob } from 'music-metadata'
 import { Constants, getBgmVolume } from '../lib/constants'
 import BgmPlayer, { MAX_CONSECUTIVE_BGM_ERRORS } from './BgmPlayer'
 
+vi.mock('next/font/google', () => ({
+	M_PLUS_Rounded_1c: () => ({ style: { fontFamily: 'mock-font' } }),
+	Source_Code_Pro: () => ({ style: { fontFamily: 'mock-code-font' } }),
+}))
 vi.mock('music-metadata', () => ({
 	parseBlob: vi.fn(),
 	parseWebStream: vi.fn(),

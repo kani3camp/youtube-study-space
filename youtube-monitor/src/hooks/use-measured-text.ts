@@ -7,6 +7,10 @@ const MEASURE_FONT_SIZE_PX = 100
 /** 計測できない環境（サーバーでの描画など）では、全角の幅で見積もる。 */
 const estimateEm: MeasureEm = (text) => [...text].length
 
+/** 画面では、続いた半角の空白や改行が1つの空白にまとまるため、測る前に同じ形にそろえる。 */
+const collapseSpaces = (text: string): string =>
+	text.replace(/[ \t\r\n\f]+/g, ' ')
+
 let context: CanvasRenderingContext2D | null | undefined
 
 const createMeasureEm =
@@ -17,7 +21,9 @@ const createMeasureEm =
 			return estimateEm(text)
 		}
 		context.font = `${fontWeight} ${MEASURE_FONT_SIZE_PX}px ${fontFamily}`
-		return context.measureText(text).width / MEASURE_FONT_SIZE_PX
+		return (
+			context.measureText(collapseSpaces(text)).width / MEASURE_FONT_SIZE_PX
+		)
 	}
 
 /** Test helper: 描画の検証ごとに canvas の差し替えを反映する。 */

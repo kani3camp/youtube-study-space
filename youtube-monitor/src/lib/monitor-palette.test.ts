@@ -47,7 +47,7 @@ const clockArea: TextPlacement['surfaces'] = ({ sky, haze }) => [
 const textPlacements: TextPlacement[] = [
 	{ ink: 'ink', surfaces: on('ground', 'surface') },
 	{ ink: 'ink', surfaces: clockArea },
-	{ ink: 'inkSub', surfaces: on('ground', 'surface') },
+	{ ink: 'inkSub', surfaces: on('ground', 'surface', 'tint') },
 	{ ink: 'inkSub', surfaces: clockArea },
 	{ ink: 'command', surfaces: on('ground', 'surface', 'tint') },
 	{ ink: 'work', surfaces: on('surface') },

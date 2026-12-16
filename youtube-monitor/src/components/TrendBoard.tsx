@@ -1,12 +1,14 @@
 import { useTranslation } from 'next-i18next/pages'
-import { type FC, memo, useCallback, useMemo } from 'react'
-import { type MeasureEmAt, useMeasuredTextAt } from '../hooks/use-measured-text'
+import { type FC, memo, useCallback, useMemo, useRef } from 'react'
+import { useElementWidth } from '../hooks/use-element-width'
+import { useMeasuredText } from '../hooks/use-measured-text'
 import { useRotatingItem } from '../hooks/use-rotating-item'
-import { countFittingExamples, TREND_EXAMPLE_SEPARATOR } from '../lib/trend-fit'
+import type { MeasureEm } from '../lib/seat-text-fit'
+import { countFittingChips } from '../lib/trend-fit'
 import { MAX_TREND_GENRES, sanitizeTrendGenres } from '../lib/work-name-trend'
 import * as styles from '../styles/TrendBoard.styles'
 import type { WorkNameTrend } from '../types/api'
-import { BookIcon } from './MonitorIcons'
+import { TrendIcon } from './MonitorIcons'
 
 export const TREND_HOLD_MS = 10_000
 export const TREND_FADE_MS = 600
@@ -20,29 +22,36 @@ const isSameGenre = (a: TrendGenre, b: TrendGenre): boolean =>
 	a.examples.length === b.examples.length &&
 	a.examples.every((example, index) => example === b.examples[index])
 
-const GenreContent: FC<{ genre: TrendGenre; label: string }> = ({
+const GenreContent: FC<{ genre: TrendGenre; rowWidthPx: number }> = ({
 	genre: { genre, count, examples },
-	label,
+	rowWidthPx,
 }) => {
 	const { t } = useTranslation()
 	const countLabel = t('work_name_trend.count', { value: count })
-	const computeExampleCount = useCallback(
-		(measureAt: MeasureEmAt) =>
-			countFittingExamples(
-				{ label, genre, count: countLabel, examples },
-				measureAt(styles.trendFontWeights.text),
-				measureAt(styles.trendFontWeights.genre),
-			),
-		[label, genre, countLabel, examples],
+	const computeChipCount = useCallback(
+		(measureEm: MeasureEm) =>
+			countFittingChips(examples, rowWidthPx, measureEm),
+		[examples, rowWidthPx],
 	)
-	const exampleCount = useMeasuredTextAt(computeExampleCount)
+	const chipCount = useMeasuredText(styles.TREND_TEXT_WEIGHT, computeChipCount)
 	return (
 		<>
-			<div css={styles.genre}>{genre}</div>
-			<div css={styles.count}>{countLabel}</div>
-			{exampleCount > 0 && (
-				<div css={styles.examples} data-testid="trend-examples">
-					{examples.slice(0, exampleCount).join(TREND_EXAMPLE_SEPARATOR)}
+			<div css={styles.headline}>
+				<div css={styles.genre}>{genre}</div>
+				<div css={styles.count}>{countLabel}</div>
+			</div>
+			{chipCount > 0 && (
+				<div css={styles.chips} data-testid="trend-chips">
+					{examples.slice(0, chipCount).map((example, index) => (
+						<div
+							// biome-ignore lint/suspicious/noArrayIndexKey: 同じ作業例が重なることがある
+							key={index}
+							css={styles.chip}
+							data-testid="trend-chip"
+						>
+							{example}
+						</div>
+					))}
 				</div>
 			)}
 		</>
@@ -64,15 +73,17 @@ const TrendBoard: FC<TrendBoardProps> = ({ workNameTrend }) => {
 		holdMs: TREND_HOLD_MS,
 		fadeMs: TREND_FADE_MS,
 	})
-	const label = t('work_name_trend.title')
+	const contentRef = useRef<HTMLDivElement>(null)
+	const rowWidthPx = useElementWidth(contentRef)
 
 	return (
 		<div css={styles.trendBoard}>
 			<div css={styles.label}>
-				<BookIcon />
-				{label}
+				<TrendIcon />
+				{t('work_name_trend.title')}
 			</div>
 			<div
+				ref={contentRef}
 				css={styles.content}
 				data-testid="trend-content"
 				style={{
@@ -81,9 +92,11 @@ const TrendBoard: FC<TrendBoardProps> = ({ workNameTrend }) => {
 				}}
 			>
 				{item ? (
-					<GenreContent genre={item} label={label} />
+					<GenreContent genre={item} rowWidthPx={rowWidthPx} />
 				) : (
-					<div css={styles.count}>{t('work_name_trend.updating')}</div>
+					<div css={styles.headline}>
+						<div css={styles.count}>{t('work_name_trend.updating')}</div>
+					</div>
 				)}
 			</div>
 		</div>

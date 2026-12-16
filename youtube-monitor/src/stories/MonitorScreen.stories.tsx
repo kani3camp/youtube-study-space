@@ -12,6 +12,7 @@ import {
 	fixtureMenuItems,
 	fixtureRoomNames,
 	fixtureTrend,
+	longestGenreTrend,
 	longNameMenuItems,
 	longNameTrend,
 } from '../dev/monitor-fixtures'
@@ -29,13 +30,14 @@ type MonitorStoryProps = {
 	 * 指定すると room は使わない。
 	 */
 	crowdedPageIndex?: number
-	trend?: 'normal' | 'long' | 'empty'
+	trend?: 'normal' | 'long' | 'longest' | 'empty'
 	longText?: boolean
 }
 
 const trends = {
 	normal: fixtureTrend,
 	long: longNameTrend,
+	longest: longestGenreTrend,
 	empty: emptyTrend,
 }
 
@@ -171,7 +173,7 @@ export const LargeRoom: Story = {
 
 export const CrowdedGeneral: Story = {
 	name: '混雑時・一般ルーム（28部屋、長い文字）',
-	args: { crowdedPageIndex: 7, trend: 'long', longText: true },
+	args: { crowdedPageIndex: 7, trend: 'longest', longText: true },
 }
 
 export const CrowdedMember: Story = {

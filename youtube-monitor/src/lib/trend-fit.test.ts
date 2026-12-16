@@ -1,53 +1,75 @@
-import { countFittingExamples } from './trend-fit'
+import { chipMetrics, countFittingChips } from './trend-fit'
 
+/** 全角1字=1em。チップの幅は 17px×字数 + 左右の余白 24px。 */
 const measureEm = (text: string) => [...text].length
 
-const countExamples = (genre: string, examples: string[]) =>
-	countFittingExamples(
-		{ label: '作業トレンド', genre, count: '9人', examples },
-		measureEm,
-	)
+const chipWidth = (length: number) =>
+	length * chipMetrics.textSize + chipMetrics.paddingX * 2
 
-test('keeps every example that fits', () => {
-	expect(countExamples('語学', ['英単語', 'リスニング', '韓国語'])).toBe(3)
+test('keeps every chip that fits', () => {
+	const row = chipWidth(3) + chipMetrics.gap + chipWidth(5) + 1
+	expect(countFittingChips(['英単語', 'リスニング'], row, measureEm)).toBe(2)
 })
 
-test('drops whole examples from the first one that does not fit', () => {
-	const tooLong = 'あ'.repeat(30)
-	expect(countExamples('語学', ['英単語', tooLong, '韓国語'])).toBe(1)
-	expect(countExamples('語学', [tooLong, '韓国語'])).toBe(0)
+test('keeps only the leading chips that fit whole', () => {
+	const row = chipWidth(3) + chipMetrics.gap + chipWidth(5) + 1
+	expect(
+		countFittingChips(['英単語', 'リスニング', '韓国語'], row, measureEm),
+	).toBe(2)
+	// 後ろの短いチップが入る余白があっても、入らない手前のチップを飛ばして出さない。
+	const first = chipWidth(3) + 1
+	expect(
+		countFittingChips(
+			['英単語', 'あ'.repeat(30), 'あ'],
+			first + 200,
+			measureEm,
+		),
+	).toBe(1)
+})
+
+test('shows no chip when even the first one does not fit', () => {
+	expect(countFittingChips(['あ'.repeat(40), '英単語'], 500, measureEm)).toBe(0)
+	expect(countFittingChips(['英単語'], chipWidth(3), measureEm)).toBe(0)
+	expect(countFittingChips([], 500, measureEm)).toBe(0)
 })
 
 test('leaves a small margin for the difference between measuring and drawing', () => {
-	// 見出し・ジャンル名・人数などで 310px を使い、残りは 392px。
-	const exactly = (px: number) => ({
-		label: '作業トレンド',
-		genre: '語学',
-		count: '9人',
-		examples: [`${px}`],
-	})
-	const measure = (px: number) => (text: string) =>
-		text === `${px}` ? px / 20 : [...text].length
-	expect(countFittingExamples(exactly(391), measure(391))).toBe(1)
-	expect(countFittingExamples(exactly(392), measure(392))).toBe(0)
+	const exact = chipWidth(3) + chipMetrics.gap + chipWidth(3)
+	expect(countFittingChips(['英単語', '韓国語'], exact + 1, measureEm)).toBe(2)
+	expect(countFittingChips(['英単語', '韓国語'], exact + 0.5, measureEm)).toBe(
+		1,
+	)
 })
 
-test('measures the genre with its own weight', () => {
-	// 作業例は 390px で、残りの 391px に収まる。
-	const texts = {
-		label: '作業トレンド',
-		genre: '語学',
-		count: '9人',
-		examples: ['例'],
+test('the number of chips depends only on the row width and the examples', () => {
+	const examples = ['数学の過去問', '英語長文の音読', '古文の復習']
+	// 行の幅が同じなら、ジャンル名や人数の長さで変わらない。広くなれば増え、狭くなれば減る。
+	const counts = [100, 140, 270, 300, 380, 560].map((row) =>
+		countFittingChips(examples, row, measureEm),
+	)
+	expect(counts).toEqual([0, 1, 1, 2, 2, 3])
+	expect(counts).toEqual([...counts].sort((a, b) => a - b))
+})
+
+test.each([
+	['narrow characters', 0.5],
+	['full-width characters', 1],
+	['wide characters', 1.1],
+])('never lets the shown chips run past the row with %s', (_, em) => {
+	const measure = (text: string) => [...text].length * em
+	for (const row of [60, 150, 300, 541, 700]) {
+		for (const length of [1, 3, 8, 15, 22, 29]) {
+			const examples = ['あ', 'い'.repeat(length), 'う'.repeat(length), 'え']
+			const count = countFittingChips(examples, row, measure)
+			const shown = examples.slice(0, count)
+			const used =
+				shown.reduce(
+					(sum, example) =>
+						sum + measure(example) * chipMetrics.textSize + chipWidth(0),
+					0,
+				) +
+				Math.max(0, count - 1) * chipMetrics.gap
+			expect(used).toBeLessThanOrEqual(row)
+		}
 	}
-	const measureEm = (text: string) => (text === '例' ? 19.5 : [...text].length)
-	expect(countFittingExamples(texts, measureEm)).toBe(1)
-	// ジャンル名を太い文字で測ると 1.56px 広くなり、作業例は収まらない。
-	const measureGenreEm = (text: string) => [...text].length * 1.03
-	expect(countFittingExamples(texts, measureEm, measureGenreEm)).toBe(0)
-})
-
-test('shows no examples when the genre already fills the width', () => {
-	expect(countExamples('あ'.repeat(40), ['英単語'])).toBe(0)
-	expect(countExamples('語学', [])).toBe(0)
 })
