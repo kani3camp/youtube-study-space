@@ -346,7 +346,8 @@ export class MyPageMemory {
 		this.clear('bootstrapping')
 	}
 
-	async logout() {
+	// reason は、ログアウト後のログイン画面で理由を案内するためのエラーコード。
+	async logout(reason?: string) {
 		this.ignoreAuthUntilSignedOut = true
 		this.uid = null
 		this.clear('signing-out')
@@ -355,7 +356,11 @@ export class MyPageMemory {
 			await this.signOut()
 			if (epoch !== this.epoch) return
 			this.ignoreAuthUntilSignedOut = false
-			this.publish({ ...this.state, phase: 'anonymous' })
+			this.publish({
+				...this.state,
+				phase: 'anonymous',
+				...(reason ? { error: reason } : {}),
+			})
 		} catch {
 			if (epoch !== this.epoch) return
 			this.publish({
@@ -522,13 +527,7 @@ export class MyPageMemory {
 					error.code === 'PRIVACY_RECONSENT_REQUIRED' ||
 					error.code === 'WEB_ACCOUNT_REQUIRED')
 			) {
-				const code = error.code
-				await this.logout()
-				if (
-					this.state.phase === 'anonymous' &&
-					this.state.error !== 'LOGOUT_FAILED'
-				)
-					this.publish({ ...this.state, error: code })
+				await this.logout(error.code)
 				return
 			}
 			if (this.state.data) {

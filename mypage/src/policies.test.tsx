@@ -31,6 +31,7 @@ const publicValues: PublicPolicyConfig = {
 	operatorName: 'Synthetic Service & "Friends"',
 	contactURL: 'https://contact.example.invalid/form',
 	effectiveDate: '2026-10-07',
+	privacyRevisedDate: '2026-12-01',
 }
 
 describe('public policy rendering', () => {
@@ -136,6 +137,7 @@ describe('public policy rendering', () => {
 		for (const html of [privacy, terms]) {
 			expect(html).not.toMatch(/公開前|公開承認済み|要確定|遅滞なく|非公開検証/)
 			expect(html).not.toContain('施行日')
+			expect(html).not.toContain('最終改定日')
 			expect(html).not.toContain('<time')
 		}
 		expect(privacy.match(/<h2(?: id="[^"]+")?>第[0-9]+節/g)).toHaveLength(17)
@@ -286,6 +288,10 @@ describe('public policy rendering', () => {
 		const privacy = markup(<PrivacyPolicy config={publicValues} />)
 		const terms = markup(<TermsOfUse config={publicValues} />)
 		expect(privacy).toContain('Synthetic Service &amp; &quot;Friends&quot;')
+		expect(privacy).toContain(
+			'最終改定日：<time dateTime="2026-12-01">2026-12-01</time>',
+		)
+		expect(terms).not.toContain('最終改定日')
 		expect(privacy).toContain('href="/contact">お問い合わせ</a>')
 		expect(privacy).toContain('href="https://contact.example.invalid/form"')
 		expect(terms).not.toContain('href="https://contact.example.invalid/form"')
@@ -295,6 +301,65 @@ describe('public policy rendering', () => {
 		}
 		expect(terms).toContain('訴訟の管轄裁判所は、法令の定めに従います。')
 		expect(terms).not.toContain('専属的合意管轄裁判所')
+	})
+	it('shows the published privacy revision date only on the privacy policy', () => {
+		const privacy = markup(<PrivacyPolicy />)
+		const terms = markup(<TermsOfUse />)
+		expect(privacy).toContain(
+			'施行日：<time dateTime="2026-11-22">2026-11-22</time>',
+		)
+		expect(privacy).toContain(
+			'最終改定日：<time dateTime="2026-12-16">2026-12-16</time>',
+		)
+		expect(terms).toContain(
+			'施行日：<time dateTime="2026-11-22">2026-11-22</time>',
+		)
+		expect(terms).not.toContain('最終改定日')
+	})
+	it('discloses what is sent to OpenAI, what is not, and how it is retained', () => {
+		const html = markup(<PrivacyPolicy config={unset} />)
+		const terms = markup(<TermsOfUse config={unset} />)
+		expect(html).toContain(
+			'ライブチャットのメッセージは指示の解析や、使い方の案内が必要かどうかの判定などに利用します。',
+		)
+		const purposes = html.split('<h2>第3節')[1]?.split('<h2>第4節')[0]
+		expect(purposes).toContain(
+			'<li>利用者が入力した作業名を集計し、どのような作業が多いかの傾向を配信画面などに表示するため</li><li>使い方に困っている利用者へ、ライブチャットで案内を返すため</li>',
+		)
+		const sending = html
+			.split('<h3 id="ai-processing">AIサービスへの送信</h3>')[1]
+			?.split('<h2>第9節')[0]
+		expect(sending).toContain(
+			'OpenAIが提供するAPIへ情報を送信することがあります。この送信は、任意のアクセス解析を許可しない場合も行われます。</p>',
+		)
+		expect(sending).toContain(
+			'<li>作業の傾向の集計：入室中の利用者が入力した作業名</li>',
+		)
+		expect(sending).toContain(
+			'使い方の案内が必要かどうかの判定：ライブチャットのメッセージの本文</li>',
+		)
+		expect(sending).toContain(
+			'表示名、ハンドル、チャンネルID、プロフィール画像を付け加えることはありません。ただし、作業名やメッセージの本文に個人情報が書かれている場合は、その内容も送信されます。',
+		)
+		expect(sending).toContain(
+			'本サービスは、OpenAI側に応答を保存しない設定で送信します。また、送信した情報をAIモデルの学習に使うことを許可しません。ただし、不正利用の監視のため、OpenAIのシステムに原則として最長30日間保存される場合があります。',
+		)
+		const services = html.split('<h2>第9節')[1]?.split('<h2>第10節')[0]
+		expect(services).toContain(
+			'<li>Google アナリティクス 4</li><li>OpenAI（OpenAI API）</li>',
+		)
+		const retention = html.split('<h2>第10節')[1]?.split('<h2>第11節')[0]
+		expect(retention).toContain(
+			'<a href="#ai-processing">第8節の「AIサービスへの送信」</a>をご覧ください。',
+		)
+		const deletion = html
+			.split('第12節 保存データの削除')[1]
+			?.split('<h2>第13節')[0]
+		expect(deletion).toContain(
+			'OpenAIへ送信する情報には、利用者を識別する情報を付け加えていません。そのため、不正利用の監視のためにOpenAIが一時的に保存する情報（<a href="#ai-processing">第8節</a>）を、本サービスから個別に削除することはできません。',
+		)
+		// 利用規約は改定しない。
+		expect(terms).not.toContain('OpenAI')
 	})
 	it('shows only the contact page link when no shared destination is configured', () => {
 		const html = markup(<PublicPolicyContact config={unset} />)
