@@ -150,7 +150,10 @@ func TestProcessMessage_MyPage_EnabledDoesNotAddMissingPrefixHints(t *testing.T)
 	}
 
 	assert.Empty(t, h.takePosts())
-	assert.True(t, h.app.missingPrefixHints.lastAny.IsZero())
+
+	// 案内の頻度制限も使っていないので、続く本来の付け忘れにはすぐ案内が出る。
+	h.send(t, "user_a", "in")
+	assert.Len(t, h.takePosts(), 1)
 }
 
 func TestConfigureMyPageEntryURL_Logging(t *testing.T) {
