@@ -38,6 +38,35 @@ const bar = (
 	/>
 )
 
+/** 作業例の行が、画面上で実際にこの幅になっているものとして測らせる。 */
+const mockRowWidth = (initialPx: number) => {
+	let widthPx = initialPx
+	const observers: ResizeObserverCallback[] = []
+	vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(
+		() => ({ width: widthPx }) as DOMRect,
+	)
+	vi.stubGlobal(
+		'ResizeObserver',
+		class {
+			constructor(callback: ResizeObserverCallback) {
+				observers.push(callback)
+			}
+			observe() {}
+			disconnect() {}
+		},
+	)
+	return (nextPx: number) => {
+		widthPx = nextPx
+		act(() => {
+			for (const callback of observers) {
+				callback([], {} as ResizeObserver)
+			}
+		})
+	}
+}
+/** 日本語の見出しのとき、部屋の表示が最も広い場合に残る作業例の行の幅 */
+const NOMINAL_ROW_PX = 541
+
 const advance = (ms: number) =>
 	act(() => {
 		vi.advanceTimersByTime(ms)
@@ -48,9 +77,12 @@ const opacity = () => screen.getByTestId('trend-content').style.opacity
 describe('BottomBar work trend', () => {
 	beforeEach(() => {
 		vi.useFakeTimers()
+		mockRowWidth(NOMINAL_ROW_PX)
 	})
 	afterEach(() => {
 		vi.useRealTimers()
+		vi.restoreAllMocks()
+		vi.unstubAllGlobals()
 	})
 
 	test('shows one genre for 10 seconds and then fades to the next', () => {
@@ -200,9 +232,13 @@ describe('BottomBar work trend', () => {
 	})
 })
 
-describe('BottomBar measured examples', () => {
+const chipTexts = () =>
+	screen.queryAllByTestId('trend-chip').map((chip) => chip.textContent)
+
+describe('BottomBar measured chips', () => {
 	afterEach(() => {
 		vi.restoreAllMocks()
+		vi.unstubAllGlobals()
 		resetMeasureContextForTest()
 	})
 
@@ -214,38 +250,53 @@ describe('BottomBar measured examples', () => {
 			}),
 		} as unknown as null)
 
+	const trendWith = (genre: string, examples: string[]) => {
+		const trend = trendOf(genre)
+		trend.ranking[0].examples = examples
+		return trend
+	}
+
 	test.each([
-		[100, '英単語・リスニング'],
-		[60, `英単語・リスニング・${'あ'.repeat(20)}`],
+		[100, ['英単語', 'リスニング']],
+		[60, ['英単語', 'リスニング', 'あ'.repeat(20)]],
 	])(
-		'with %ipx wide characters it shows only whole examples that fit',
+		'with %ipx wide characters it shows only whole chips that fit',
 		(charWidthPx, shown) => {
+			mockRowWidth(NOMINAL_ROW_PX)
 			mockCharWidth(charWidthPx)
-			const trend = trendOf('語学')
-			trend.ranking[0].examples = ['英単語', 'リスニング', 'あ'.repeat(20)]
-			render(bar(trend))
-			expect(screen.getByTestId('trend-examples').textContent).toBe(shown)
+			render(bar(trendWith('語学', ['英単語', 'リスニング', 'あ'.repeat(20)])))
+			expect(chipTexts()).toEqual(shown)
 		},
 	)
 
-	test('a long genre name does not take room from the examples', () => {
+	test('a long genre name does not take room from the chips', () => {
+		mockRowWidth(NOMINAL_ROW_PX)
 		mockCharWidth(100)
-		const trend = trendOf('あ'.repeat(30))
-		trend.ranking[0].examples = ['英単語', 'リスニング']
-		render(bar(trend))
-		expect(screen.getByTestId('trend-examples').textContent).toBe(
-			'英単語・リスニング',
-		)
+		render(bar(trendWith('あ'.repeat(30), ['英単語', 'リスニング'])))
+		expect(chipTexts()).toEqual(['英単語', 'リスニング'])
+		expect(screen.getByText('あ'.repeat(30))).toBeInTheDocument()
 	})
 
-	test('keeps the first example when it alone is wider than the row', () => {
+	test('shows no chip row when not even the first chip fits', () => {
+		mockRowWidth(NOMINAL_ROW_PX)
 		mockCharWidth(100)
-		const trend = trendOf('語学')
-		trend.ranking[0].examples = ['あ'.repeat(40), '英単語']
-		render(bar(trend))
-		expect(screen.getByTestId('trend-examples').textContent).toBe(
-			'あ'.repeat(40),
-		)
+		render(bar(trendWith('語学', ['あ'.repeat(40), '英単語'])))
+		expect(screen.queryByTestId('trend-chips')).not.toBeInTheDocument()
+		expect(shownText()).toBe('語学10人')
+	})
+
+	test('drops whole chips when the board shrinks, and brings them back when it grows', () => {
+		const resize = mockRowWidth(NOMINAL_ROW_PX)
+		mockCharWidth(100)
+		render(bar(trendWith('語学', ['英単語', 'リスニング'])))
+		expect(chipTexts()).toEqual(['英単語', 'リスニング'])
+
+		resize(150)
+		expect(chipTexts()).toEqual(['英単語'])
+		resize(70)
+		expect(screen.queryByTestId('trend-chips')).not.toBeInTheDocument()
+		resize(NOMINAL_ROW_PX)
+		expect(chipTexts()).toEqual(['英単語', 'リスニング'])
 	})
 })
 

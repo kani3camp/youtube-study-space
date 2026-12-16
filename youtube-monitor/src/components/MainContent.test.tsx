@@ -78,6 +78,10 @@ describe('MainContent work-name-trend display', () => {
 	})
 
 	test('renders valid trend data passed to the component', () => {
+		// 作業例の行が実際に幅を持つものとして測らせる。
+		vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({
+			width: 541,
+		} as DOMRect)
 		render(
 			<Seats
 				data={monitorData({

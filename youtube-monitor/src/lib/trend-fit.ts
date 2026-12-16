@@ -8,51 +8,47 @@ import type { MeasureEm } from './seat-text-fit'
  */
 export const trendMetrics = {
 	width: 728,
-	iconWidth: 34,
-	/** 見出しの絵と文字の縦の間隔 */
-	iconGap: 6,
+	iconWidth: 35,
+	/** 絵と見出しの間隔 */
+	iconGap: 10,
 	labelSize: 20,
 	/** 見出しと、ジャンル名・作業例の間隔 */
 	labelGap: 22,
-	genreSize: 26,
-	countGap: 9,
-	countSize: 22,
+	genreSize: 27,
+	countGap: 10,
+	countSize: 21,
 	/** ジャンル名の行と作業例の行の間隔 */
-	rowGap: 4,
-	examplesSize: 20,
+	rowGap: 5,
 } as const
 
-export const TREND_EXAMPLE_SEPARATOR = '・'
+/** 作業例のチップの寸法（px）。幅は文字幅に左右の余白を足したもの。 */
+export const chipMetrics = {
+	height: 27,
+	paddingX: 12,
+	gap: 8,
+	textSize: 17,
+} as const
 
-/** 計測と描画の端数の差で、作業例が「…」にならないようにする余裕（px） */
+/** 計測と描画の端数の差で、チップがはみ出さないようにする余裕（px） */
 const FIT_MARGIN_PX = 1
 
-type TrendTexts = {
-	label: string
-	examples: string[]
-}
-
 /**
- * 作業例の行に表示する作業例の数。先頭から順に数え、入らない例があればそこで止める。
- * 先頭の例すら入らないときも、先頭の例を1つ出し、入らない分は「…」で省略する。
- * ジャンル名と人数は別の行なので、作業例の幅には影響しない。
+ * 作業例の行（rowWidthPx）に、先頭から順に全体が入るチップの数。
+ * 入らないチップが出た時点で止めるため、途中で切れたチップは出さない。
+ * 先頭すら入らないときは 0（行を出さない）。ジャンル名や人数の長さには影響されない。
  */
-export const countFittingExamples = (
-	{ label, examples }: TrendTexts,
+export const countFittingChips = (
+	examples: string[],
+	rowWidthPx: number,
 	measureEm: MeasureEm,
 ): number => {
-	const m = trendMetrics
-	let remaining =
-		m.width -
-		FIT_MARGIN_PX -
-		Math.max(m.iconWidth, measureEm(label) * m.labelSize) -
-		m.labelGap
+	const { paddingX, gap, textSize } = chipMetrics
+	let remaining = rowWidthPx - FIT_MARGIN_PX
 	for (const [index, example] of examples.entries()) {
 		remaining -=
-			measureEm((index > 0 ? TREND_EXAMPLE_SEPARATOR : '') + example) *
-			m.examplesSize
+			(index > 0 ? gap : 0) + measureEm(example) * textSize + paddingX * 2
 		if (remaining < 0) {
-			return Math.max(index, 1)
+			return index
 		}
 	}
 	return examples.length

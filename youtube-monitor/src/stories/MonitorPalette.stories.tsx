@@ -1,7 +1,6 @@
 import type { Meta, StoryObj } from '@storybook/nextjs-vite'
 import type { FC } from 'react'
 import {
-	BookIcon,
 	ChatIcon,
 	LeafIcon,
 	MusicIcon,
@@ -9,6 +8,7 @@ import {
 	PeopleIcon,
 	RoomIcon,
 	SendArrowIcon,
+	TrendIcon,
 } from '../components/MonitorIcons'
 import { fontFamily } from '../lib/fonts'
 import {
@@ -93,7 +93,7 @@ const PaletteStory: FC = () => (
 				<MusicIcon />
 				<PeopleIcon />
 				<RoomIcon />
-				<BookIcon />
+				<TrendIcon />
 				<div style={{ display: 'flex' }}>
 					{monitorSurfaceNames.map((name) => (
 						<div
