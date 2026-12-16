@@ -247,16 +247,15 @@ func (j *Judge) handle(ctx context.Context, jb job) {
 		return
 	}
 	band := scoreBand(score)
+	needsGuidance := score >= threshold
+	wouldReply := needsGuidance && j.limiter.TryAcquire(jb.senderKey, j.cfg.Now())
+	// 途中で集計が区切られても、確率の帯と案内の件数が別の期間に分かれないように、まとめて数える。
 	j.count(func(c *Counts) {
 		c.Judged++
 		c.ScoreBands[band]++
-	})
-	if score < threshold {
-		return
-	}
-	wouldReply := j.limiter.TryAcquire(jb.senderKey, j.cfg.Now())
-	j.count(func(c *Counts) {
-		c.NeedsGuidance++
+		if needsGuidance {
+			c.NeedsGuidance++
+		}
 		if wouldReply {
 			c.WouldReply++
 		}

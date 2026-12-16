@@ -39,17 +39,14 @@ const (
 	longDigitRunDigits = 7
 )
 
-// urlPattern は URL らしい文字列。スキームのあるもの、または「英数字.英字2文字以上」の形（ドメイン名らしいもの）を、
-// トップレベルドメインを限らずに広く拾う。過剰に拾っても送らないだけなので、見逃しを避ける向きに広く取る。
+// urlPattern は URL らしい文字列。スキームのあるもの、または「文字か数字.英字2文字以上」の形（ドメイン名らしいもの。
+// `例え.jp` のような日本語のドメインを含む）を、トップレベルドメインを限らずに広く拾う。
+// `.` の代わりに句点（`forms。gle`）を打ったものは、ふつうの文の区切りと見分けるため、直前が英数字のときだけ拾う。過剰に拾っても送らないだけなので、見逃しを避ける向きに広く取る。
 // 全角の文字は、あらかじめ foldFullWidth で半角にそろえてから使う。
-var urlPattern = regexp.MustCompile(`(?i)(?:[a-z][a-z0-9+.\-]*://|[a-z0-9][a-z0-9\-]*\.[a-z]{2,})`)
+var urlPattern = regexp.MustCompile(`(?i)(?:[a-z][a-z0-9+.\-]*://|[\p{L}\p{N}][\p{L}\p{N}\-]*\.[a-z]{2,}|[a-z0-9][。｡][a-z]{2,})`)
 
 // keycapPattern は、`1️⃣` のような囲み数字（数字・#・* ＋ 異体字選択子 ＋ U+20E3）。絵文字として扱う。
 var keycapPattern = regexp.MustCompile(`[0-9#*]\x{FE0F}?\x{20E3}`)
-
-// digitSeparators は、数字の並びを途切れさせない区切り文字（電話番号の `-` や空白など）。連続してもよい。
-// 囲み数字の異体字選択子（U+FE0F）と結合文字（U+20E3）も区切りとして扱う。
-const digitSeparators = " -‐‑‒–—―ー−()（）.,、+\u30fb\ufe0f\u20e3"
 
 // classify は発言を外部へ送ってよいか判断する。送ってよいときは、前後の空白を除いた本文を返す。
 // 送らないときは、その理由を返す。
@@ -114,7 +111,8 @@ func isSensitive(folded string) bool {
 	return strings.Contains(folded, "@") || urlPattern.MatchString(folded) || hasLongDigitRun(folded)
 }
 
-// hasLongDigitRun は、longDigitRunDigits 桁以上の数字が、区切り文字（連続してもよい）をはさんで連なっているかを返す。
+// hasLongDigitRun は、longDigitRunDigits 桁以上の数字が、間に文字をはさまずに連なっているかを返す。
+// 空白や記号は、種類も個数も問わず、並びを途切れさせない（電話番号の区切りには多くの書き方があるため）。
 func hasLongDigitRun(text string) bool {
 	digits := 0
 	for _, r := range text {
@@ -124,9 +122,8 @@ func hasLongDigitRun(text string) bool {
 			if digits >= longDigitRunDigits {
 				return true
 			}
-		case strings.ContainsRune(digitSeparators, r):
-			// 数字の並びは途切れない。
-		default:
+		case unicode.IsLetter(r) && !unicode.Is(unicode.Lm, r):
+			// 長音（ー・ｰ）などの修飾文字（Lm）は、ハイフンの代わりに打たれることがあるため、文字とみなさない。
 			digits = 0
 		}
 	}

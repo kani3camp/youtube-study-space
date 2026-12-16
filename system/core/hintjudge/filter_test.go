@@ -76,6 +76,13 @@ func TestClassify_NeverSends(t *testing.T) {
 		{name: "url_full_width_scheme", text: "ｈｔｔｐｓ：／／ｅｘａｍｐｌｅ．ｃｏｍ", want: SkipSensitive},
 		// 電話番号は、区切りが連続しても桁数を通算し、全角の数字・区切りも同じに扱う。
 		{name: "phone_spaced_hyphens", text: "電話 090 - 1234 - 5678", want: SkipSensitive},
+		{name: "phone_no_break_space", text: "電話 090\u00a01234\u00a05678", want: SkipSensitive},
+		{name: "phone_halfwidth_prolonged_sound", text: "電話 ０９０ｰ１２３４ｰ５６７８", want: SkipSensitive},
+		{name: "phone_halfwidth_middle_dot", text: "電話 090･1234･5678", want: SkipSensitive},
+		{name: "phone_slashes", text: "電話 090/1234/5678", want: SkipSensitive},
+		{name: "phone_zero_width_space", text: "電話 090\u200b1234\u200b5678", want: SkipSensitive},
+		{name: "url_ideographic_full_stop", text: "参加 forms。gle/abc", want: SkipSensitive},
+		{name: "url_japanese_domain", text: "参加 例え.jp/abc", want: SkipSensitive},
 		{name: "phone_parentheses", text: "(090) 1234-5678", want: SkipSensitive},
 		{name: "phone_full_width_separators", text: "０９０－１２３４－５６７８", want: SkipSensitive},
 		{name: "phone_full_width_spaced", text: "０９０　－　１２３４　－　５６７８", want: SkipSensitive},

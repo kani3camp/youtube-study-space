@@ -19,7 +19,7 @@ const (
 )
 
 // Limiter は案内の返信頻度を制限する。ゼロ値で使える。
-// 状態はメモリ上だけに持ち、再起動で消える。利用者の識別子は UserInterval を過ぎたものを次の TryAcquire で消す。
+// 状態はメモリ上だけに持ち、再起動で消える。利用者の識別子は UserInterval を過ぎたものを、次に TryAcquire が true を返すときに消す。
 // 全体の最短間隔があるため、保持する利用者は直近 UserInterval の間に高々 UserInterval / GlobalInterval 人で、
 // 件数は増え続けない。複数の goroutine から呼んでよい。
 type Limiter struct {
