@@ -117,7 +117,6 @@ DEV は [backend_identity.py](../../../infra/mypage-platform/scripts/backend_ide
   - `mypage-api` Service の `run.services.get` / `run.services.update`
   - API ランタイム SA へのリソース単位の `roles/iam.serviceAccountUser`（`actAs`）
   - DEV Artifact Registry の reader、Hosting viewer、quota 用最小権限
-  - （※過去に Terraform で付与していた `mypage-maintenance-operator` Job の `run.jobs.get` / `run.jobs.update` と maintenance runtime SA への `actAs` の 2 binding は、DEV での初回 Maintenance Operator 配備確認後、2026-11-01 の [run 41260474728](https://github.com/kani3camp/youtube-study-space/actions/runs/41260474728) で削除済みです。読み戻しで `mypageMaintenanceImageRelease` と `roles/iam.serviceAccountUser` のメンバーが `mypage-operator-deploy` のみになったことを確認しました。今後の MyPage Terraform 削除は [Plan 承認手順](../../development/ci-cd-workflows.md#32-terraform-plan--apply) を使います。）
 - 権限の補足: `run.services.update` と `actAs` の組み合わせは IAM の仕様上イメージ以外のフィールドも更新し得るため、イメージ固定・コミット/digest 照合・v1 `resourceVersion`・前後全設定比較・CI 保護・手動運用を組み合わせて安全性を担保しています。Secret 本文・IAM setter・Cloud Run 作成/削除・Production 権限は付与しません。
 
 ---

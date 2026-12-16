@@ -3,7 +3,7 @@
 この文書は MyPage のバックエンド・フロントエンド・周辺 CLI に実装されている仕様と制約をまとめたものです。
 
 > [!IMPORTANT]
-> 本書はソースコード上の実装仕様を説明しており、実環境への配備状態や一般公開の承認を示すものではありません。最新の実装・配備・試験状況は [統合 PR #1236](https://github.com/kani3camp/youtube-study-space/pull/1236) を確認し、設定検査やローカルの合成 QA の結果を公開承認や実環境 E2E の証拠とみなさないでください。
+> 本書はソースコード上の実装仕様を説明しており、実環境への配備状態や一般公開の承認を示すものではありません。配備・公開受入の最新状況は [Issue #1133](https://github.com/kani3camp/youtube-study-space/issues/1133) と GitHub Actions の実行記録で確認し、設定検査やローカルの合成 QA の結果を公開承認や実環境 E2E の証拠とみなさないでください。
 
 ## 関連ドキュメント
 
@@ -88,7 +88,7 @@ RS256 署名・JWT type・標準 claim・JWKS キャッシュ/更新は公式 Fi
 - `NewMyPageServer` では固定の環境・プロジェクト・アプリ・オリジン、`FirebaseBoundary`、OAuth プロバイダー、Firestore の Auth/Support ストア、読み取り専用のスナップショット/BFF を 6 本のエンドポイントに接続します。コンストラクターはシークレットや認証情報の取得、外部通信、待ち受け、通知を行いません。
 - `NewKeylessFirebaseClient` は既存 ADC の token source と明示した同一プロジェクトの署名者メールアドレスを受け取り、公式 SDK に `ServiceAccountID` を指定して IAM のリモート署名を使います（認証情報 JSON・鍵ファイル・Auth エミュレーター・プロジェクト不一致は拒否）。テストでは合成 IAM トランスポートで `signBlob` を RSA 署名して検証していますが、必要な `iam.serviceAccounts.signBlob` は別途インフラで確認する事項であり、権限付与コードは含めません。
 - `cmd/mypage-server` は Cloud Run 用の起動処理で、固定設定の検証と基盤準備条件を満たすまで ADC を取得しません（実サーバー初期化ではエミュレーターと認証情報ファイルを拒否）。設定値・シークレット・SDK エラー詳細はログに出さず、HTTP タイムアウト・ヘッダー制限と graceful shutdown を備えます（readiness フラグはレビューの代わりにならず、実起動や配備には別途承認が必要です）。
-- Cloud Run に設定するサーバー専用項目は、環境・リージョン・プロジェクト番号・Web App ID・公開オリジン・ポリシーバージョン・署名者メールアドレス・OAuth クライアント ID/シークレットです（OAuth 共通シークレットは Secret Manager から供給し、Vite に渡しません）。
+- Cloud Run に設定するサーバー専用項目は、環境・リージョン・プロジェクト番号・Web App ID・公開オリジン・署名者メールアドレス・OAuth クライアント ID/シークレットです（OAuth 共通シークレットは Secret Manager から供給し、Vite に渡しません。ポリシーバージョンはソースの定数で管理し、環境変数では渡しません。本番では Hosting 転送ホスト `MYPAGE_HOSTING_BACKEND_HOST` も設定します）。
 
 ---
 
@@ -177,7 +177,7 @@ Bot は既存の座席遷移と原記録の保存を担当します。マイペ�
 
 チャンネル確認画面で `pagehide` や本人の変更が起きたら処理待ちの確認を中断し、旧チャンネルを消去して中断理由とやり直しの導線を表示します。bfcache でマウント済み画面へ戻っても待機表示を続けず、旧成功応答による受付情報の復活や遷移を抑止します（通常ログインはログインからやり直し、サポートは受付窓口へ戻ります）。
 
-実際の bfcache は HMR を含まない専用の静的ビルドで確認します（実行方法は [表示の受入条件](design/README.md)）。
+実際の bfcache 復帰は、開発サーバーの HMR ではなく実 Hosting 上の Chromium で確認します（[表示の受入条件](design/README.md#bfcache-と利用制限の確認)・[実環境 E2E 手順](release/e2e.md)）。
 
 ### 表示・合成検証
 
