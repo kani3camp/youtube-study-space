@@ -7,7 +7,7 @@ type BgmLabelProps = {
 	artist: string
 }
 
-/** 再生中の曲名とアーティスト名。入らない分は「…」で省略する。 */
+/** 再生中の曲名とアーティスト名。曲名は2行まで、アーティスト名は1行で、入らない分は「…」で省略する。 */
 const BgmLabel: FC<BgmLabelProps> = ({ title, artist }) => (
 	<div css={styles.bgmLabel}>
 		<MusicIcon />

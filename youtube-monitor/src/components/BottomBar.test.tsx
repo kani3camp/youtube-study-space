@@ -206,53 +206,47 @@ describe('BottomBar measured examples', () => {
 		resetMeasureContextForTest()
 	})
 
+	const mockCharWidth = (charWidthPx: number) =>
+		vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({
+			font: '',
+			measureText: (text: string) => ({
+				width: [...text].length * charWidthPx,
+			}),
+		} as unknown as null)
+
 	test.each([
 		[100, '英単語・リスニング'],
-		[60, '英単語・リスニング・韓国語の文法と会話'],
+		[60, `英単語・リスニング・${'あ'.repeat(20)}`],
 	])(
 		'with %ipx wide characters it shows only whole examples that fit',
 		(charWidthPx, shown) => {
-			vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({
-				font: '',
-				measureText: (text: string) => ({ width: text.length * charWidthPx }),
-			} as unknown as null)
+			mockCharWidth(charWidthPx)
 			const trend = trendOf('語学')
-			trend.ranking[0].examples = ['英単語', 'リスニング', '韓国語の文法と会話']
+			trend.ranking[0].examples = ['英単語', 'リスニング', 'あ'.repeat(20)]
 			render(bar(trend))
 			expect(screen.getByTestId('trend-examples').textContent).toBe(shown)
 		},
 	)
-})
 
-describe('BottomBar measured with each font weight', () => {
-	afterEach(() => {
-		vi.restoreAllMocks()
-		resetMeasureContextForTest()
+	test('a long genre name does not take room from the examples', () => {
+		mockCharWidth(100)
+		const trend = trendOf('あ'.repeat(30))
+		trend.ranking[0].examples = ['英単語', 'リスニング']
+		render(bar(trend))
+		expect(screen.getByTestId('trend-examples').textContent).toBe(
+			'英単語・リスニング',
+		)
 	})
 
-	// 太さ700の文字は1字0.5em。作業例（40字）は、ジャンル名が1字1emなら収まり、3emなら収まらない。
-	test.each([
-		[1, true],
-		[3, false],
-	])(
-		'measures only the genre in bold: %iem per bold character',
-		(boldEm, fits) => {
-			const context = {
-				font: '',
-				measureText(text: string) {
-					const em = this.font.startsWith('800 ') ? boldEm : 0.5
-					return { width: [...text].length * em * 100 }
-				},
-			}
-			vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(
-				context as unknown as null,
-			)
-			const trend = trendOf('語学')
-			trend.ranking[0].examples = ['あ'.repeat(40)]
-			render(bar(trend))
-			expect(screen.queryByTestId('trend-examples') !== null).toBe(fits)
-		},
-	)
+	test('keeps the first example when it alone is wider than the row', () => {
+		mockCharWidth(100)
+		const trend = trendOf('語学')
+		trend.ranking[0].examples = ['あ'.repeat(40), '英単語']
+		render(bar(trend))
+		expect(screen.getByTestId('trend-examples').textContent).toBe(
+			'あ'.repeat(40),
+		)
+	})
 })
 
 describe('BottomBar room status', () => {

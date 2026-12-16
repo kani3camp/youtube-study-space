@@ -2,6 +2,9 @@ import { css } from '@emotion/react'
 import { Constants } from '../lib/constants'
 import { monitorColor } from './MonitorPalette.styles'
 
+/** 人数・部屋の表示と作業トレンドの間に必ず空ける間隔（px） */
+export const ROOM_STATUS_TREND_GAP_PX = 24
+
 export const bottomBar = css`
 	position: absolute;
 	bottom: 0;
@@ -13,6 +16,7 @@ export const bottomBar = css`
 	display: flex;
 	align-items: center;
 	justify-content: space-between;
+	gap: ${ROOM_STATUS_TREND_GAP_PX}px;
 	background-color: ${monitorColor('ground')};
 	color: ${monitorColor('ink')};
 	font-weight: 700;
