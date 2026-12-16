@@ -58,6 +58,32 @@ func newSeatDoc(seatID int, userID string, sessionID string) repository.SeatDoc 
 	}
 }
 
+// UpdateDesiredSeats は希望席数の2項目だけを更新し、config/constants の他の項目は変えない。
+func TestFirestoreRepository_UpdateDesiredSeatsWritesBothFieldsOnly(t *testing.T) {
+	integrationtest.RequireFirestoreEmulator(t)
+	integrationtest.ResetFirestore(t)
+	controller := newTestRepository(t)
+	ctx := context.Background()
+	_, err := controller.FirestoreClient().Collection(repository.CONFIG).Doc(repository.SystemConstantsConfigDocName).Set(ctx, repository.ConstantsConfigDoc{
+		MaxSeats:              20,
+		MemberMaxSeats:        8,
+		DesiredMaxSeats:       20,
+		DesiredMemberMaxSeats: 8,
+		MaxWorkTimeMin:        300,
+	})
+	require.NoError(t, err)
+
+	require.NoError(t, controller.UpdateDesiredSeats(ctx, nil, 25, 12))
+
+	got, err := controller.ReadSystemConstantsConfig(ctx, nil)
+	require.NoError(t, err)
+	assert.Equal(t, 25, got.DesiredMaxSeats)
+	assert.Equal(t, 12, got.DesiredMemberMaxSeats)
+	assert.Equal(t, 20, got.MaxSeats)
+	assert.Equal(t, 8, got.MemberMaxSeats)
+	assert.Equal(t, 300, got.MaxWorkTimeMin)
+}
+
 func TestFirestoreRepository_SeatCreateAndRead(t *testing.T) {
 	integrationtest.ResetFirestore(t)
 	controller := newTestRepository(t)
