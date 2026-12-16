@@ -186,6 +186,19 @@ describe('絵の取り込み', () => {
 			/SVGとして/,
 		)
 	})
+	it('XML宣言やコメントが先頭にあるSVGも通し、コメントだらけの入力でも固まらない', () => {
+		assertValidImage(
+			'svg',
+			bytes('<?xml version="1.0"?>\n<!-- c --><svg></svg>'),
+			'x',
+		)
+		const started = Date.now()
+		assert.throws(
+			() => assertValidImage('svg', bytes('<!---->'.repeat(50000)), 'x'),
+			/SVGとして/,
+		)
+		assert.ok(Date.now() - started < 2000)
+	})
 	it('空のファイルと大きすぎるファイルを止める', () => {
 		assert.throws(() => assertValidImage('png', new Uint8Array(0), 'x'), /空/)
 		assert.throws(

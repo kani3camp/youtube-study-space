@@ -45,6 +45,23 @@ const startsWith = (bytes: Uint8Array, signature: number[], offset = 0) =>
 	signature.every((value, i) => bytes[offset + i] === value)
 
 /**
+ * SVGの先頭にあるXML宣言・DOCTYPE・コメント・空白を読み飛ばす。
+ * 入れ子の繰り返しを持つ正規表現は、入力次第で極端に遅くなるため使わない。
+ */
+function skipSvgPrologue(text: string): string {
+	let rest = text.trimStart()
+	for (;;) {
+		let end = -1
+		if (rest.startsWith('<?')) end = rest.indexOf('?>') + 2
+		else if (rest.startsWith('<!--')) end = rest.indexOf('-->') + 3
+		else if (/^<!doctype/i.test(rest)) end = rest.indexOf('>') + 1
+		else return rest
+		if (end < 3) return rest
+		rest = rest.slice(end).trimStart()
+	}
+}
+
+/**
  * サイトへ置く前に、絵として妥当かを確かめる。
  * SVGはサイトと同じ出所から配信され、直接開かれるとスクリプトが動くため、
  * スクリプトや外部への参照を含むものは取り込まない。
@@ -65,9 +82,7 @@ export function assertValidImage(
 	switch (extension) {
 		case 'svg': {
 			const text = new TextDecoder('utf-8').decode(bytes)
-			if (
-				!/^\s*(<\?xml[^>]*\?>\s*)?(<!--[\s\S]*?-->\s*)*<svg[\s>]/i.test(text)
-			) {
+			if (!/^<svg[\s>]/i.test(skipSvgPrologue(text))) {
 				throw new Error(`${label}: SVGとして読めません`)
 			}
 			if (
