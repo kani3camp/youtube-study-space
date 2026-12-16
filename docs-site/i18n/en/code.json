@@ -298,6 +298,10 @@
 		"message": "Command List",
 		"description": "Command list button text"
 	},
+	"homepage.screenGuide": {
+		"message": "Reading the Screen",
+		"description": "Screen guide button text"
+	},
 	"homepage.description": {
 		"message": "A site explaining the commands for YouTube Online Study Space.",
 		"description": "The description of the homepage"

@@ -15,6 +15,10 @@
 		"message": "Command List",
 		"description": "The label of footer link with label=コマンド一覧 linking to /docs/essential"
 	},
+	"link.item.label.画面の見方": {
+		"message": "Reading the Screen",
+		"description": "The label of footer link with label=画面の見方 linking to /docs/screen-guide"
+	},
 	"link.item.label.公開資料": {
 		"message": "Public Resources",
 		"description": "The label of footer link with label=公開資料 linking to https://youtube-study-space.notion.site/5021213988a34747a7513f1067deb76d"

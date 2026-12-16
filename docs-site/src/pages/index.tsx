@@ -26,6 +26,11 @@ function HomepageHeader() {
 							コマンド一覧へ
 						</Translate>
 					</Link>
+					<Link className="button button--secondary button--lg" to="/docs/screen-guide">
+						<Translate id="homepage.screenGuide" description="Screen guide button text">
+							画面の見方
+						</Translate>
+					</Link>
 				</div>
 			</div>
 		</header>

@@ -298,6 +298,10 @@
 		"message": "指令列表",
 		"description": "Command list button text"
 	},
+	"homepage.screenGuide": {
+		"message": "畫面的看法",
+		"description": "Screen guide button text"
+	},
 	"homepage.description": {
 		"message": "解釋 YouTube 線上學習空間指令的網站。",
 		"description": "The description of the homepage"

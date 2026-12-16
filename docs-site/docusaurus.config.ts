@@ -120,6 +120,10 @@ const config: Config = {
 							to: '/docs/essential',
 						},
 						{
+							label: '画面の見方',
+							to: '/docs/screen-guide',
+						},
+						{
 							label: '公開資料',
 							href: 'https://youtube-study-space.notion.site/5021213988a34747a7513f1067deb76d',
 						},

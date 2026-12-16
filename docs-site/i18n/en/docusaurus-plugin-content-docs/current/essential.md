@@ -8,6 +8,10 @@ sidebar_position: 1
 
 Commands start with `!`.
 
+:::tip
+To find out what `!54`, `★×20`, or "5h 56m left" on the stream screen mean, see [Reading the Screen](./screen-guide.md).
+:::
+
 Command names are case-insensitive (`!in` and `!IN` are the same). Write option names such as `work` and `min` in lowercase.
 
 If you forget the `!` or type `i` in its place, as in `in` or `iseat`, the bot may reply in chat with the correct way to write it (the command is not run).

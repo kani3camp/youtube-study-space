@@ -59,6 +59,10 @@
 		"message": "명령어 목록",
 		"description": "Command list button text"
 	},
+	"homepage.screenGuide": {
+		"message": "화면 보는 법",
+		"description": "Screen guide button text"
+	},
 	"homepage.description": {
 		"message": "YouTube 온라인 스터디 스페이스 명령어를 설명하는 사이트입니다.",
 		"description": "The description of the homepage"

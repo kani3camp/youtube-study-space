@@ -25,6 +25,23 @@ pnpm build
 
 Inspect [`package.json`](./package.json) before assuming whether a command modifies files. The current `lint` and `check` scripts are non-writing; `format` and `check:fix` include `--write` and modify the working tree.
 
+## 画面写真の更新
+
+「画面の見方」（`docs/screen-guide.md` と各言語の同名ページ）と、ルート `README.md` / `README.en.md` が参照する `static/img/readme-hero.webp` の画像は、`youtube-monitor/` の Storybook「ドキュメント用の画面写真」から撮ります。実際の配信・DEV・本番や、実在の利用者の名前・アイコン・作業名は使いません。席の名前は `Sample A` などの見本で、`youtube-monitor/src/dev/monitor-fixtures.ts` の `guideGeneral` / `guideMember` に定義しています。
+
+配信画面のデザインや本文の説明が変わったときは、次の手順で撮り直します。
+
+1. `youtube-monitor/` で `pnpm storybook` を起動します（部屋と背景の画像は `public/images/` に置きます。Git 管理外です）。
+2. 起動した Storybook の URL を指定して、撮影スクリプトを実行します。Chrome が必要で、`CHROME_BIN` で場所を指定できます。
+
+   ```sh
+   node docs-site/scripts/capture-screen-guide.mjs --storybook http://127.0.0.1:6006
+   ```
+
+3. `static/img/` に書き出された画像を、1 枚ずつ開いて確かめます。目印の番号が本文の番号と合っていること、文字が読めること、実在の利用者や内部情報が写っていないことを見ます。
+
+撮る範囲と倍率はスクリプトの `SHOTS`、目印の位置は `youtube-monitor/src/stories/ScreenGuide.stories.tsx` にあります。席や部屋の位置が変わったら、あわせて直してください。
+
 ## Normal publication path
 
 The normal publication path is GitHub Actions, defined in [`../.github/workflows/deploy-docs.yml`](../.github/workflows/deploy-docs.yml).

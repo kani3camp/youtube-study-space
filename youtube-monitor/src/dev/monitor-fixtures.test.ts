@@ -26,4 +26,19 @@ describe('monitor fixtures', () => {
 				.size,
 		).toBe(pages.length)
 	})
+
+	test('the guide samples keep the production seat numbers and fictional names', () => {
+		const general = createRoomPages('guideGeneral')
+		const firstSeatId = general.pages[general.currentPageIndex].firstSeatId
+		expect(firstSeatId).toBeGreaterThan(1)
+		expect(general.seats.map((seat) => seat.seat_id)).toEqual(
+			[1, 2, 4, 5, 7, 9, 11].map((id) => firstSeatId + id - 1),
+		)
+		const member = createRoomPages('guideMember')
+		expect(member.pages[member.currentPageIndex].memberOnly).toBe(true)
+		expect(member.pages[member.currentPageIndex].firstSeatId).toBe(1)
+		for (const { user_display_name } of [...general.seats, ...member.seats]) {
+			expect(user_display_name).toMatch(/^Sample [A-Z]$/)
+		}
+	})
 })

@@ -91,6 +91,11 @@ export const createSeatFixture = ({
 type FixtureRoom = {
 	/** 本番のルーム構成での位置（0始まり） */
 	pageIndex: number
+	/**
+	 * seats の id を、その部屋の何番目の席か（1始まり）として、本番と同じ通し番号に直す。
+	 * 省略すると、表示する部屋の番号を 1 から始める。
+	 */
+	productionSeatNumbers?: boolean
 	seats: SeatFixture[]
 }
 
@@ -236,6 +241,113 @@ export const fixtureRooms = {
 			},
 		],
 	},
+	/**
+	 * docs-site の「画面の見方」に載せる画面写真用。
+	 * 席の名前は、実在の利用者と取り違えない明らかな見本にする。
+	 */
+	guideGeneral: {
+		pageIndex: 2,
+		productionSeatNumbers: true,
+		seats: [
+			{
+				id: 1,
+				color: '#FF7FFF',
+				name: 'Sample A',
+				work: '英単語',
+				stars: 20,
+				elapsedMin: 95,
+			},
+			{
+				id: 2,
+				color: '#9DFF7F',
+				name: 'Sample B',
+				work: 'プログラミング',
+				rank: 7,
+				elapsedMin: 48,
+			},
+			{
+				id: 4,
+				color: '#FFC880',
+				name: 'Sample C',
+				work: '卒論の執筆',
+				elapsedMin: 62,
+			},
+			{
+				id: 5,
+				color: '#FFFB7F',
+				name: 'Sample D',
+				work: 'ひと休み',
+				isBreak: true,
+				elapsedMin: 110,
+			},
+			{
+				id: 7,
+				color: '#D0FF80',
+				name: 'Sample E',
+				work: '簿記2級',
+				elapsedMin: 25,
+			},
+			{
+				id: 9,
+				color: '#FFD4CC',
+				name: 'Sample F',
+				work: '読書',
+				menu: true,
+				elapsedMin: 36,
+			},
+			{ id: 11, color: '#FFFFFF', name: 'Sample G', work: '', elapsedMin: 5 },
+		],
+	},
+	guideMember: {
+		pageIndex: 7,
+		productionSeatNumbers: true,
+		seats: [
+			{
+				id: 1,
+				color: '#80D0FF',
+				name: 'Sample H',
+				work: '英語長文の音読',
+				rank: 7,
+				elapsedMin: 124,
+				remainingMin: 356,
+			},
+			{
+				id: 3,
+				color: '#9DFF7F',
+				name: 'Sample J',
+				work: 'データベースの設計',
+				menu: true,
+				elapsedMin: 42,
+				remainingMin: 78,
+			},
+			{
+				id: 4,
+				color: '#FFC880',
+				name: 'Sample K',
+				work: '',
+				elapsedMin: 12,
+				remainingMin: 108,
+			},
+			{
+				id: 6,
+				color: '#C880FF',
+				name: 'Sample L',
+				work: '昼ごはん',
+				isBreak: true,
+				elapsedMin: 131,
+				remainingMin: 49,
+			},
+			{
+				id: 7,
+				color: '#FF7FFF',
+				name: 'Sample M',
+				work: '統計検定',
+				stars: 20,
+				elapsedMin: 65,
+				remainingMin: 25,
+			},
+		],
+	},
 } as const satisfies Record<string, FixtureRoom>
 
 export type FixtureRoomName = keyof typeof fixtureRooms
@@ -269,14 +381,21 @@ export type FixturePages = {
 
 /** 通常時の本番と同じ部屋数で、1部屋だけに人がいる状態を作る。席番号はその部屋だけで数える。 */
 export const createRoomPages = (roomName: FixtureRoomName): FixturePages => {
-	const { pageIndex, seats: seatFixtures } = fixtureRooms[roomName]
-	const seats = seatFixtures.map(createSeatFixture)
-	const pages = [
+	const room: FixtureRoom = fixtureRooms[roomName]
+	const { pageIndex, seats: seatFixtures } = room
+	const allPages = [
 		...toPages(productionRooms.generalBasicRooms, false),
 		...toPages(productionRooms.memberBasicRooms, true),
-	].map((page, index) =>
+	]
+	const firstSeatId = room.productionSeatNumbers
+		? allPages[pageIndex].firstSeatId
+		: 1
+	const seats = seatFixtures.map((seat) =>
+		createSeatFixture({ ...seat, id: firstSeatId + seat.id - 1 }),
+	)
+	const pages = allPages.map((page, index) =>
 		index === pageIndex
-			? { ...page, display: true, firstSeatId: 1, usedSeats: seats }
+			? { ...page, display: true, firstSeatId, usedSeats: seats }
 			: // 表示する部屋の番号を 1 から始めるため、表示しない部屋は番号が重ならない位置へずらす。
 				{ ...page, firstSeatId: page.firstSeatId + 1000 },
 	)
@@ -412,6 +531,22 @@ export const fixtureTrend: WorkNameTrend = {
 			count: 2,
 			examples: ['イラスト制作', '動画編集'],
 		},
+	],
+	ranked_at: Timestamp.fromMillis(0),
+}
+
+/** guideGeneral の7人に収まる件数にした、「画面の見方」用の作業トレンド。 */
+export const guideTrend: WorkNameTrend = {
+	ranking: [
+		{
+			rank: 1,
+			genre: '語学',
+			count: 3,
+			examples: ['英単語', 'TOEICリスニング', '韓国語'],
+		},
+		{ rank: 2, genre: '資格試験', count: 2, examples: ['簿記2級', '統計検定'] },
+		{ rank: 3, genre: '読書', count: 1, examples: ['読書'] },
+		{ rank: 4, genre: '論文・レポート', count: 1, examples: ['卒論の執筆'] },
 	],
 	ranked_at: Timestamp.fromMillis(0),
 }
