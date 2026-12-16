@@ -359,6 +359,99 @@ func TestSeatDoc_SetWorkDuration(t *testing.T) {
 	})
 }
 
+func TestSeatDoc_SetBreakDuration(t *testing.T) {
+	breakStart := mustParseTime(testTimeLayout, "2026-02-01 12:00:00")
+	breakUntil := mustParseTime(testTimeLayout, "2026-02-01 12:30:00")
+	until := mustParseTime(testTimeLayout, "2026-02-01 18:00:00")
+
+	newBreakSeat := func() SeatDoc {
+		return SeatDoc{
+			State:                 BreakState,
+			CurrentStateStartedAt: breakStart,
+			CurrentStateUntil:     breakUntil,
+			Until:                 until,
+		}
+	}
+
+	t.Run("通常の休憩時間変更_BreakEndsBeforeExitは保持", func(t *testing.T) {
+		seat := newBreakSeat()
+
+		newBreakUntil := mustParseTime(testTimeLayout, "2026-02-01 13:30:00")
+		err := seat.SetBreakDuration(newBreakUntil)
+
+		assert.NoError(t, err)
+		assert.Equal(t, newBreakUntil, seat.CurrentStateUntil)
+		assert.Equal(t, until, seat.Until) // 自動退室時刻は変わらない
+	})
+
+	t.Run("短縮ケース", func(t *testing.T) {
+		seat := newBreakSeat()
+
+		shortened := mustParseTime(testTimeLayout, "2026-02-01 12:10:00")
+		err := seat.SetBreakDuration(shortened)
+
+		assert.NoError(t, err)
+		assert.Equal(t, shortened, seat.CurrentStateUntil)
+		assert.Equal(t, until, seat.Until)
+	})
+
+	t.Run("Untilちょうどの休憩終了は許可", func(t *testing.T) {
+		seat := newBreakSeat()
+
+		err := seat.SetBreakDuration(until)
+
+		assert.NoError(t, err)
+		assert.Equal(t, until, seat.CurrentStateUntil)
+		assert.Equal(t, until, seat.Until)
+	})
+
+	t.Run("WorkStateでは拒否", func(t *testing.T) {
+		workUntil := mustParseTime(testTimeLayout, "2026-02-01 18:00:00")
+		seat := SeatDoc{
+			State:                 WorkState,
+			CurrentStateStartedAt: mustParseTime(testTimeLayout, "2026-02-01 12:00:00"),
+			CurrentStateUntil:     workUntil,
+			Until:                 workUntil,
+		}
+		before := seat
+
+		err := seat.SetBreakDuration(mustParseTime(testTimeLayout, "2026-02-01 13:30:00"))
+
+		assert.Error(t, err)
+		assert.Equal(t, before, seat) // WorkDeadlineMatchesExit を破る変更は適用されない
+	})
+
+	t.Run("BreakStateでUntilを超える値は拒否", func(t *testing.T) {
+		seat := newBreakSeat()
+		before := seat
+
+		err := seat.SetBreakDuration(mustParseTime(testTimeLayout, "2026-02-01 18:30:00"))
+
+		assert.Error(t, err)
+		assert.Equal(t, before, seat) // BreakEndsBeforeExit を破る変更は適用されない
+	})
+
+	t.Run("休憩開始時刻より前の値は拒否", func(t *testing.T) {
+		seat := newBreakSeat()
+		before := seat
+
+		err := seat.SetBreakDuration(mustParseTime(testTimeLayout, "2026-02-01 11:00:00"))
+
+		assert.Error(t, err)
+		assert.Equal(t, before, seat)
+	})
+
+	t.Run("ゼロ値は拒否", func(t *testing.T) {
+		seat := newBreakSeat()
+		before := seat
+
+		err := seat.SetBreakDuration(time.Time{})
+
+		assert.Error(t, err)
+		assert.Equal(t, before, seat)
+	})
+}
+
 func TestSeatDoc_ExtendWorkDuration(t *testing.T) {
 	time1600 := mustParseTime(testTimeLayout, "2026-02-01 16:00:00")
 	time1700 := mustParseTime(testTimeLayout, "2026-02-01 17:00:00")

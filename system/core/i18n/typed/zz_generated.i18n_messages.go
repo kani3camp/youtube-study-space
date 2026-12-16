@@ -296,6 +296,16 @@ func CommandChangeBreakDurationBefore(requestedMin int, realtimeBreakDurationMin
 	return engine.TranslateDefault("command-change:break-duration-before", requestedMin, realtimeBreakDurationMin, remainingBreakMin)
 }
 
+// CommandChangeBreakDurationAfter: key "command-change:break-duration-after"
+func CommandChangeBreakDurationAfter(maxBreakDurationMin int, remainingWorkMin int) string {
+	return engine.TranslateDefault("command-change:break-duration-after", maxBreakDurationMin, remainingWorkMin)
+}
+
+// CommandChangeBreakDurationExitNear: key "command-change:break-duration-exit-near"
+func CommandChangeBreakDurationExitNear(remainingWorkMin int) string {
+	return engine.TranslateDefault("command-change:break-duration-exit-near", remainingWorkMin)
+}
+
 // CommandChangeBreakDuration: key "command-change:break-duration"
 func CommandChangeBreakDuration(requestedMin int, realtimeBreakDurationMin int, remainingBreakMin int) string {
 	return engine.TranslateDefault("command-change:break-duration", requestedMin, realtimeBreakDurationMin, remainingBreakMin)

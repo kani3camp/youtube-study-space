@@ -306,8 +306,18 @@ func (app *WorkspaceApp) In(ctx context.Context, inOption *utils.InOption) error
 						// もし現在時刻が指定時間を経過していたら却下
 						remainingBreakDuration := currentSeat.CurrentStateUntil.Sub(jstNow)
 						replyMessage += i18nmsg.CommandChangeBreakDurationBefore(option.MinWorkOrderOption.DurationMin, int(realtimeBreakDuration.Minutes()), int(remainingBreakDuration.Minutes()))
+					} else if requestedUntil.After(currentSeat.Until) {
+						// 休憩の終了予定は自動退室予定（Until）を超えられないため、休憩時間の変更だけを見送る。
+						// !in の時間指定は作業時間の範囲で検証される。
+						if maxBreakDurationMin, ok := maxSettableBreakDurationMin(currentSeat, jstNow, app.Configs.Constants.MinWorkTimeMin, app.Configs.Constants.MaxWorkTimeMin); ok {
+							replyMessage += i18nmsg.CommandChangeBreakDurationAfter(maxBreakDurationMin, currentSeat.RemainingWorkMin(jstNow))
+						} else {
+							replyMessage += i18nmsg.CommandChangeBreakDurationExitNear(currentSeat.RemainingWorkMin(jstNow))
+						}
 					} else { // それ以外ならuntilを変更
-						currentSeat.SetCurrentStateUntil(requestedUntil)
+						if err := currentSeat.SetBreakDuration(requestedUntil); err != nil {
+							return fmt.Errorf("in SetBreakDuration: %w", err)
+						}
 						remainingBreakDuration := requestedUntil.Sub(jstNow)
 						replyMessage += i18nmsg.CommandChangeBreakDuration(option.MinWorkOrderOption.DurationMin, int(realtimeBreakDuration.Minutes()), int(remainingBreakDuration.Minutes()))
 					}
@@ -475,6 +485,29 @@ func (app *WorkspaceApp) ShowSeatInfo(ctx context.Context, seatOption *utils.Sea
 	return txErr
 }
 
+// maxSettableBreakDurationMin は、休憩中の席に対して指定し直せる休憩時間（分）の最大値を返す。
+// 次をすべて満たす整数分のうち最大のものが対象で、存在しなければ ok=false を返す。
+//   - 休憩の終了時刻（CurrentStateStartedAt + 分）が Until を超えない
+//   - 休憩の終了時刻が now より前にならない（過ぎた時刻として拒否されない）
+//   - minInputMin 以上 maxInputMin 以下（そのコマンドで入力できる範囲）
+func maxSettableBreakDurationMin(seat repository.SeatDoc, now time.Time, minInputMin, maxInputMin int) (maxMin int, ok bool) {
+	untilLimit := seat.Until.Sub(seat.CurrentStateStartedAt)
+	if untilLimit < 0 {
+		return 0, false
+	}
+	maxMin = min(int(untilLimit/time.Minute), maxInputMin)
+
+	elapsed := now.Sub(seat.CurrentStateStartedAt)
+	minMin := minInputMin
+	if elapsedMin := int((elapsed + time.Minute - 1) / time.Minute); elapsed > 0 && elapsedMin > minMin {
+		minMin = elapsedMin
+	}
+	if maxMin < minMin {
+		return 0, false
+	}
+	return maxMin, true
+}
+
 func (app *WorkspaceApp) Change(ctx context.Context, changeOption *utils.MinWorkOrderOption) error {
 	jstNow := app.currentTime()
 	replyMessage := ""
@@ -574,8 +607,23 @@ func (app *WorkspaceApp) Change(ctx context.Context, changeOption *utils.MinWork
 						RealtimeBreakDurationMin: int(realtimeBreakDuration.Minutes()),
 						RemainingBreakMin:        int(remainingBreakDuration.Minutes()),
 					})
+				} else if requestedUntil.After(currentSeat.Until) {
+					// 休憩の終了予定は自動退室予定（Until）を超えられないため、休憩時間の変更だけを見送る
+					// !change の時間指定は休憩時間の範囲で検証される。
+					if maxBreakDurationMin, ok := maxSettableBreakDurationMin(currentSeat, jstNow, app.Configs.Constants.MinBreakDurationMin, app.Configs.Constants.MaxBreakDurationMin); ok {
+						result.Add(usecase.ChangeBreakDurationRejectedAfter{
+							MaxBreakDurationMin: maxBreakDurationMin,
+							RemainingWorkMin:    currentSeat.RemainingWorkMin(jstNow),
+						})
+					} else {
+						result.Add(usecase.ChangeBreakDurationRejectedExitNear{
+							RemainingWorkMin: currentSeat.RemainingWorkMin(jstNow),
+						})
+					}
 				} else { // それ以外ならuntilを変更
-					currentSeat.SetCurrentStateUntil(requestedUntil)
+					if err := currentSeat.SetBreakDuration(requestedUntil); err != nil {
+						return fmt.Errorf("in SetBreakDuration: %w", err)
+					}
 					remainingBreakDuration := requestedUntil.Sub(jstNow)
 					result.Add(usecase.ChangeBreakDurationUpdated{
 						RequestedMin:             changeOption.DurationMin,
