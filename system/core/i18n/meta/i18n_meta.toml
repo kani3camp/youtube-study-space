@@ -77,6 +77,7 @@ work-duration-before = ["requestedMin: int", "realtimeEntryDurationMin: int", "r
 work-duration-after = ["maxWorkTimeMin: int", "realtimeEntryDurationMin: int", "remainingWorkMin: int"]
 work-duration = ["requestedMin: int", "realtimeEntryDurationMin: int", "remainingWorkMin: int"]
 break-duration-before = ["requestedMin: int", "realtimeBreakDurationMin: int", "remainingBreakMin: int"]
+break-duration-after = ["maxBreakDurationMin: int", "remainingWorkMin: int"]
 break-duration = ["requestedMin: int", "realtimeBreakDurationMin: int", "remainingBreakMin: int"]
 
 [command-more]

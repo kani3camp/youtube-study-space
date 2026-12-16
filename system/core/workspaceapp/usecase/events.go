@@ -95,6 +95,15 @@ type ChangeBreakDurationRejectedBefore struct {
 
 func (ChangeBreakDurationRejectedBefore) isEvent() {}
 
+// ChangeBreakDurationRejectedAfter は、休憩の終了予定が自動退室予定（Until）を超えるため
+// 休憩時間の変更だけを見送ったことを表す。
+type ChangeBreakDurationRejectedAfter struct {
+	MaxBreakDurationMin int
+	RemainingWorkMin    int
+}
+
+func (ChangeBreakDurationRejectedAfter) isEvent() {}
+
 type ChangeBreakDurationUpdated struct {
 	RequestedMin             int
 	RealtimeBreakDurationMin int

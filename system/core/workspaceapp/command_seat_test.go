@@ -1348,6 +1348,132 @@ func TestSystem_Change(t *testing.T) {
 	}
 }
 
+// 休憩の終了予定は自動退室予定（Until）を超えられない。
+// 超過する指定では休憩時間の変更だけを見送って理由と上限を案内し、同時に指定された変更は保存する。
+// Until ちょうどの指定は受け付ける。
+func TestSystem_BreakDurationLimitedByAutoExit(t *testing.T) {
+	require.NoError(t, i18n.LoadLocaleFolderFS())
+	fixedNow := time.Date(2026, time.January, 1, 10, 0, 0, 0, timeutil.JapanLocation())
+	menuItems := []repository.MenuDoc{{Code: "black-tea", Name: "紅茶"}}
+
+	// 休憩開始から自動退室予定までは60分
+	newBreakSeat := func() repository.SeatDoc {
+		return repository.SeatDoc{
+			SeatID:                  1,
+			UserID:                  "test_user_id",
+			SessionID:               "session-break",
+			UserDisplayName:         "テストユーザー",
+			WorkName:                "元の作業",
+			State:                   repository.BreakState,
+			EnteredAt:               fixedNow.Add(-30 * time.Minute),
+			Until:                   fixedNow.Add(50 * time.Minute),
+			CurrentStateStartedAt:   fixedNow.Add(-10 * time.Minute),
+			CurrentStateUntil:       fixedNow.Add(20 * time.Minute),
+			CurrentSegmentStartedAt: fixedNow.Add(-10 * time.Minute),
+		}
+	}
+
+	tests := []struct {
+		name              string
+		requestedBreakMin int
+		wantBreakUntil    time.Time
+		wantDurationText  string
+	}{
+		{
+			name:              "休憩開始から自動退室までを1分超える指定は休憩時間だけ見送る",
+			requestedBreakMin: 61,
+			wantBreakUntil:    fixedNow.Add(20 * time.Minute),
+			wantDurationText:  "休憩の終了予定が自動退室の予定時刻を超えるため変更できません。この休憩では最大60分まで指定できます（自動退室まで残り50分）☕",
+		},
+		{
+			name:              "休憩の終了予定が自動退室予定ちょうどになる指定は受け付ける",
+			requestedBreakMin: 60,
+			wantBreakUntil:    fixedNow.Add(50 * time.Minute),
+			wantDurationText:  "休憩時間を60分に変更しました。現在10分休憩中、作業再開まで残り50分です☕",
+		},
+	}
+
+	newApp := func(t *testing.T, ctrl *gomock.Controller, seat repository.SeatDoc, wantReply string, wantBreakUntil time.Time, wantMenuCode string) WorkspaceApp {
+		t.Helper()
+		mockDB := mock_repository.NewMockRepository(ctrl)
+		mockDB.EXPECT().FirestoreClient().Return(newSingleAttemptDBClient(ctrl)).AnyTimes()
+		mockDB.EXPECT().ReadSeatWithUserID(gomock.Any(), "test_user_id", false).Return(seat, nil).AnyTimes()
+		mockDB.EXPECT().ReadSeatWithUserID(gomock.Any(), "test_user_id", true).Return(repository.SeatDoc{}, status.Error(codes.NotFound, "")).AnyTimes()
+		mockDB.EXPECT().ReadUser(gomock.Any(), gomock.Any(), "test_user_id").Return(repository.UserDoc{}, nil).AnyTimes()
+		mockDB.EXPECT().CreateWorkSegmentDoc(gomock.Any(), gomock.Any(), gomock.Any()).Return(nil).Times(1)
+		if wantMenuCode != "" {
+			mockDB.EXPECT().CountUserOrdersOfTheDay(gomock.Any(), "test_user_id", fixedNow).Return(int64(0), nil).Times(1)
+			mockDB.EXPECT().CreateOrderHistoryDoc(gomock.Any(), gomock.Any(), gomock.Any()).Return(nil).Times(1)
+		}
+		mockDB.EXPECT().UpdateSeat(gomock.Any(), gomock.Any(), gomock.Any(), false).
+			DoAndReturn(func(_ context.Context, _ *firestore.Transaction, updated repository.SeatDoc, _ bool) error {
+				assert.Equal(t, "新作業", updated.WorkName, "同時に指定した作業名は保存される")
+				assert.Equal(t, wantMenuCode, updated.MenuCode, "同時に指定した注文は保存される")
+				assert.True(t, wantBreakUntil.Equal(updated.CurrentStateUntil), "休憩終了予定: want=%s got=%s", wantBreakUntil, updated.CurrentStateUntil)
+				assert.True(t, seat.Until.Equal(updated.Until), "自動退室予定は延長しない")
+				assert.False(t, updated.CurrentStateUntil.After(updated.Until), "BreakEndsBeforeExit")
+				return nil
+			}).Times(1)
+
+		mockLiveChatBot := mock_youtubebot.NewMockLiveChatBot(ctrl)
+		mockLiveChatBot.EXPECT().PostMessage(gomock.Any(), wantReply).Return(nil).Times(1)
+
+		return WorkspaceApp{
+			Configs: &Configs{Constants: repository.ConstantsConfigDoc{
+				MaxSeats:            1,
+				MaxDailyOrderCount:  5,
+				DefaultWorkTimeMin:  120,
+				MinBreakDurationMin: 5,
+				MaxBreakDurationMin: 120,
+			}},
+			Repository:               mockDB,
+			LiveChatBot:              mockLiveChatBot,
+			alertOwnerBot:            moderatorbot.DummyMessageBot{},
+			SortedMenuItems:          menuItems,
+			ProcessedUserID:          "test_user_id",
+			ProcessedUserDisplayName: "テストユーザー",
+			nowFunc:                  func() time.Time { return fixedNow },
+		}
+	}
+
+	for _, tt := range tests {
+		t.Run("In_"+tt.name, func(t *testing.T) {
+			ctrl := gomock.NewController(t)
+			wantReply := "@テストユーザー さんは1番席に座っています🪑作業内容を\"新作業\"に更新しました✍️（1番席）" +
+				tt.wantDurationText +
+				"紅茶の注文を受け付けました🍽（本日1回目）"
+			app := newApp(t, ctrl, newBreakSeat(), wantReply, tt.wantBreakUntil, "black-tea")
+
+			inOption := utils.InOption{
+				IsSeatIDSet: false,
+				MinWorkOrderOption: &utils.MinWorkOrderOption{
+					IsWorkNameSet:    true,
+					WorkName:         "新作業",
+					IsDurationMinSet: true,
+					DurationMin:      tt.requestedBreakMin,
+					IsOrderSet:       true,
+					OrderNum:         1,
+				},
+			}
+			require.NoError(t, app.In(context.Background(), &inOption))
+		})
+
+		t.Run("Change_"+tt.name, func(t *testing.T) {
+			ctrl := gomock.NewController(t)
+			wantReply := "@テストユーザー さん、作業内容を\"新作業\"に更新しました✍️（1番席）" + tt.wantDurationText
+			app := newApp(t, ctrl, newBreakSeat(), wantReply, tt.wantBreakUntil, "")
+
+			changeOption := utils.MinWorkOrderOption{
+				IsWorkNameSet:    true,
+				WorkName:         "新作業",
+				IsDurationMinSet: true,
+				DurationMin:      tt.requestedBreakMin,
+			}
+			require.NoError(t, app.Change(context.Background(), &changeOption))
+		})
+	}
+}
+
 func TestSystem_More(t *testing.T) {
 	ctrl := gomock.NewController(t)
 	defer ctrl.Finish()
