@@ -105,6 +105,10 @@ too-many-orders = ["username: string", "maxOrderCount: int"]
 ordered = ["username: string", "menuName: string", "count: int64"]
 cleared = ["username: string"]
 
+[command-my-page]
+entry = ["username: string", "url: string"]
+entry-anonymous = ["url: string"]
+
 [others]
 force-move = ["username: string", "seat: string"]
 clear-work = ["username: string", "seat: string"]

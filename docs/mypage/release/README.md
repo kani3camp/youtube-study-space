@@ -78,7 +78,7 @@ Hosting の画像接続先一覧（`img-src` 専用で `script` / `connect` / `f
 | 公開案内 | [`public-policy-config.ts`](../../../mypage/src/public-policy-config.ts) の `OPERATOR_NAME`・`POLICY_EFFECTIVE_DATE`・`POLICY_PRIVACY_REVISED_DATE` | 運営者の公開表記は `らいど開発`。施行日は両文書で共通とし、未設定の間は表示しない（本番公開向けの設定事前検査では `YYYY-MM-DD` の有効な日付を必須化）。管轄裁判所は特定せず、利用規約で法令の定めに従うと記載 |
 | お問い合わせ先 | [`public-policy-config.ts`](../../../mypage/src/public-policy-config.ts) の `contactForms` | 一般・プライバシーのお問い合わせで共通フォームを使用。`VITE_FIREBASE_PROJECT_ID` が `test-youtube-study-space` または `youtube-study-space` の場合だけ環境別固定 URL を表示し、未知・未設定プロジェクトではお問い合わせボタンを表示しない |
 | ライブ・メンテナンス告知 | [`youtube-channel.ts`](../../../mypage/src/youtube-channel.ts)（キーは `VITE_FIREBASE_PROJECT_ID`） | DEV は `UChBj4xZePvWyGmTKct5FBcg`、PROD は `UCXuD2XmPTdpVy7zmwbFVZWg` の `/live`・`/posts` を使用（公開トップとマイページで共通）。未知・未設定プロジェクトでは両導線を非表示にしフォールバックせず、変更にはソースレビューと再ビルドを必須化 |
-| Bot 設定案 | `MYPAGE_PUBLIC_ENTRY_URL`（runtime 未接続） | 承認済み public 入口のみ（user 固有 query/token 不可）。0A/0B は未設定、Phase 1 承認後に設定 |
+| Bot 設定 | `MYPAGE_PUBLIC_ENTRY_URL`（`system/cmd/youtube-bot` が起動時に読む。運用手順は [`system/README.md`](../../../system/README.md#マイページの入口-url-コマンド)） | 承認済み public 入口のみ（user 固有 query/token 不可）。未設定・不正な値ではコマンド（`!app` / `!mypage` / `!page` / `!my page`）を無効にし、利用者には存在を見せない。0A/0B は未設定、Phase 1 承認後に設定。コマンド一覧・利用者向け文書への掲載も Phase 1 の公開時に行う |
 
 ### お問い合わせ窓口の設定と受入
 

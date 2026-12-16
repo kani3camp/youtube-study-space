@@ -38,6 +38,17 @@ go run ./cmd/seat-appearance-drain-audit <expected-project-id>
 Only run it for an explicitly authorized real-environment smoke test. Before proceeding past startup, verify the Google Cloud Project ID printed by the program is the intended target. Never copy credential values into documentation, issues, or logs.
 
 
+## マイページの入口 URL コマンド
+
+環境変数 `MYPAGE_PUBLIC_ENTRY_URL` を設定した `cmd/youtube-bot` だけが、マイページの入口 URL を返すコマンド（`!app`、別名 `!mypage` / `!page` / `!my page`）を有効にする。
+
+- **未設定・空白だけ・不正な値では、コマンド自体が無効**で、これらの発言には今までどおり何も返さない（`!my page` は項目なしの `!my` と同じ案内になる）。マイページは告知前のため、利用者にコマンドの存在を見せない。不正な値のときは、値を出さずに理由だけを起動時に1回警告する。
+- 値は `https` の絶対 URL（ホスト必須、全体で64文字以内、印字できる ASCII のみ）に限る。user 情報・query・fragment を含むものは不正とする。利用者ごとの値や token は入れない。
+- 返信は、この URL に固定の UTM（`utm_source=youtube` / `utm_medium=live_chat` / `utm_campaign=mypage` / `utm_content=bot_command`）を付けたものと短い一言。入室していない人も使え、座席・利用者・作業時間のデータは読み書きしない。返信の頻度は `!info` / `!rank` と同じく制限しない。
+- `!my page` は `page` だけを指定したときの別名。ほかの項目と並べた場合（例: `!my page min 60`）は別名にせず、今までどおり `!my` の項目として処理する。
+- `!` の付け忘れの案内（`utils.DetectMissingPrefixHint`）には加えない。`app` / `page` は普通の単語として発言されうるうえ、未設定の環境では案内した書き方が使えないため。
+- 設定値を変えたら Bot を再起動する（起動時にだけ読む）。値を設定するのは Phase 1 の公開承認後。公開の段階は [`../docs/mypage/release/README.md`](../docs/mypage/release/README.md) を参照する。
+
 ## i18n翻訳関数の自動生成
 
 翻訳文言（TOML）とメタファイル（TOML）から、型付きラッパー関数を自動生成して利用します。

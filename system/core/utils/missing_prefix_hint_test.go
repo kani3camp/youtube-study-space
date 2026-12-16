@@ -165,6 +165,16 @@ func TestDetectMissingPrefixHint(t *testing.T) {
 }
 
 // 判定は、整形後の発言が ParseCommand でコマンドとして扱われないものにだけ案内する。
+// マイページのコマンド名（app など）は、普通の単語や名前として発言されうる。さらに、マイページは環境変数で有効にするまで
+// 告知しないため、`!` の付け忘れの案内の対象にしない。
+func TestDetectMissingPrefixHint_IgnoresMyPageCommandNames(t *testing.T) {
+	for _, input := range []string{"app", "App", "mypage", "page", "my page", "iapp", "imypage", "ipage", "app 30", "page min 30", "page work=数学"} {
+		t.Run(input, func(t *testing.T) {
+			assert.Equal(t, MissingPrefixHint{}, DetectMissingPrefixHint(FormatStringToParse(input)))
+		})
+	}
+}
+
 func TestDetectMissingPrefixHint_OnlyForNotCommand(t *testing.T) {
 	inputs := []string{"iseat", "iin", "in 117", "more 30", "break 30", "order 3", "!in 117", "/in 117", "!seat", "in", "out", "in work=数学", "break min 10"}
 	for _, input := range inputs {
