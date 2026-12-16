@@ -21,6 +21,11 @@ pnpm build
 
 CI では `mypage/**` の変更に対して上記の検証を実行します。
 
+## テストと tsconfig の構成
+
+- `tsconfig.app.json` はブラウザで動くアプリ（`src`、テスト除外）だけを対象とし、`node` 型を含めません。`*.test.ts(x)` は `tsconfig.test.json`（`node` 型あり）、`vite.config.ts` / `vitest.config.ts` は `tsconfig.node.json` で検査します。`pnpm typecheck`（`tsc -b`）は3つすべてを検査します。
+- Vitest の既定環境は `node` です。DOM の操作が必要なテストだけ、ファイル先頭の `// @vitest-environment jsdom` で環境を切り替えます。
+
 ## 依存関係とビルドのセキュリティ検査
 
 - Node.js / 脆弱性検査: Node はルートの `.node-version` / `.nvmrc` を使用します。CI では開発依存も含めて `pnpm audit --audit-level=high` を実行し、High / Critical を検出した場合は失敗させます（Go 側は `govulncheck -test ./...`）。
