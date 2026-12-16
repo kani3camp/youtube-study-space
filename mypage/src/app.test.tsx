@@ -644,6 +644,35 @@ describe('app interactive flows', () => {
 		},
 	)
 
+	it('keeps keyboard focus on the login heading after the maintenance check replaces the pending page', async () => {
+		const { session } = sessionFixture()
+		const { services } = consentFixture()
+		let releaseStatus: (response: Response) => void = () => {}
+		const request = vi.fn<typeof fetch>(async (path) => {
+			if (path === '/api/public/mypage-status')
+				return new Promise<Response>((resolve) => {
+					releaseStatus = resolve
+				})
+			throw new Error(`unexpected request: ${String(path)}`)
+		})
+		const runtime = makeRuntime(session, request)
+		await renderApp({ entry: '/', runtime, services })
+		await flush()
+		await act(async () => {
+			link('マイページへ')?.click()
+		})
+		await flush()
+		expect(document.activeElement?.textContent).toBe(
+			'マイページの状態を確認しています',
+		)
+		await act(async () => {
+			releaseStatus(status(false))
+		})
+		await flush()
+		expect(document.activeElement?.tagName).toBe('H1')
+		expect(document.activeElement?.textContent).toBe('マイページへログイン')
+	})
+
 	it('gates the private route behind maintenance and returns to the public home after recheck', async () => {
 		const { session, setUID } = sessionFixture()
 		setUID('synthetic')
