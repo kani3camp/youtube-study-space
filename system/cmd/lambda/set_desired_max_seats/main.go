@@ -79,7 +79,7 @@ func SetDesiredMaxSeats(ctx context.Context, request events.APIGatewayProxyReque
 	}
 
 	// transaction not necessary
-	if _, err := syncDesiredSeats(gracefulCtx, app.Repository, params); err != nil {
+	if err := syncDesiredSeats(gracefulCtx, app.Repository, params); err != nil {
 		if errors.Is(err, context.DeadlineExceeded) {
 			slog.ErrorContext(ctx, "timeout warning in set_desired_max_seats during syncDesiredSeats", "err", err)
 			return errorResponse(http.StatusGatewayTimeout, "timeout during UpdateDesiredSeats"), nil
@@ -104,24 +104,24 @@ func SetDesiredMaxSeats(ctx context.Context, request events.APIGatewayProxyReque
 	}, nil
 }
 
-// syncDesiredSeats は希望席数を config/constants に反映し、書き込んだかどうかを返す。
+// syncDesiredSeats は希望席数を config/constants に反映する。
 //
 // YouTubeモニターは希望値と現在値が異なる間、座席の変化のたびに呼び出すため、同じ値の書き込みを繰り返さない。
 // 比較には呼び出しごとに読み直した最新の値を使う。NewWorkspaceApp が読んだ設定は初期化処理（外部サービスの接続など）の
 // 前の値であり、他のLambdaやAdjustMaxSeatsによる更新を取りこぼし得るため使わない。
 // 一般席・メンバー席の両方が一致するときだけ書き込みを省き、どちらかが異なるときは2項目を1回の更新で書く。
-func syncDesiredSeats(ctx context.Context, repo repository.Repository, params SetMaxSeatsParams) (bool, error) {
+func syncDesiredSeats(ctx context.Context, repo repository.Repository, params SetMaxSeatsParams) error {
 	current, err := repo.ReadSystemConstantsConfig(ctx, nil)
 	if err != nil {
-		return false, fmt.Errorf("read system constants config: %w", err)
+		return fmt.Errorf("read system constants config: %w", err)
 	}
 	if current.DesiredMaxSeats == params.DesiredMaxSeats && current.DesiredMemberMaxSeats == params.DesiredMemberMaxSeats {
-		return false, nil
+		return nil
 	}
 	if err := repo.UpdateDesiredSeats(ctx, nil, params.DesiredMaxSeats, params.DesiredMemberMaxSeats); err != nil {
-		return false, fmt.Errorf("update desired seats: %w", err)
+		return fmt.Errorf("update desired seats: %w", err)
 	}
-	return true, nil
+	return nil
 }
 
 func errorResponse(statusCode int, message string) events.APIGatewayProxyResponse {

@@ -5,7 +5,6 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
 
@@ -22,10 +21,9 @@ func TestSyncDesiredSeats(t *testing.T) {
 		repo.EXPECT().ReadSystemConstantsConfig(gomock.Any(), nil).Return(current, nil)
 		// UpdateDesiredSeats の呼び出しを期待しないため、書き込めば gomock が失敗させる。
 
-		written, err := syncDesiredSeats(context.Background(), repo, SetMaxSeatsParams{DesiredMaxSeats: 30, DesiredMemberMaxSeats: 10})
+		err := syncDesiredSeats(context.Background(), repo, SetMaxSeatsParams{DesiredMaxSeats: 30, DesiredMemberMaxSeats: 10})
 
 		require.NoError(t, err)
-		assert.False(t, written)
 	})
 
 	for _, tc := range []struct {
@@ -42,10 +40,9 @@ func TestSyncDesiredSeats(t *testing.T) {
 			repo.EXPECT().ReadSystemConstantsConfig(gomock.Any(), nil).Return(current, nil)
 			repo.EXPECT().UpdateDesiredSeats(gomock.Any(), nil, tc.params.DesiredMaxSeats, tc.params.DesiredMemberMaxSeats).Return(nil).Times(1)
 
-			written, err := syncDesiredSeats(context.Background(), repo, tc.params)
+			err := syncDesiredSeats(context.Background(), repo, tc.params)
 
 			require.NoError(t, err)
-			assert.True(t, written)
 		})
 	}
 
@@ -54,10 +51,9 @@ func TestSyncDesiredSeats(t *testing.T) {
 		repo := mock_repository.NewMockRepository(ctrl)
 		repo.EXPECT().ReadSystemConstantsConfig(gomock.Any(), nil).Return(repository.ConstantsConfigDoc{}, context.DeadlineExceeded)
 
-		written, err := syncDesiredSeats(context.Background(), repo, SetMaxSeatsParams{DesiredMaxSeats: 30, DesiredMemberMaxSeats: 10})
+		err := syncDesiredSeats(context.Background(), repo, SetMaxSeatsParams{DesiredMaxSeats: 30, DesiredMemberMaxSeats: 10})
 
 		require.ErrorIs(t, err, context.DeadlineExceeded)
-		assert.False(t, written)
 	})
 
 	t.Run("書き込みに失敗したら元のエラーを保つ", func(t *testing.T) {
@@ -67,9 +63,8 @@ func TestSyncDesiredSeats(t *testing.T) {
 		repo.EXPECT().ReadSystemConstantsConfig(gomock.Any(), nil).Return(current, nil)
 		repo.EXPECT().UpdateDesiredSeats(gomock.Any(), nil, 25, 5).Return(errWrite)
 
-		written, err := syncDesiredSeats(context.Background(), repo, SetMaxSeatsParams{DesiredMaxSeats: 25, DesiredMemberMaxSeats: 5})
+		err := syncDesiredSeats(context.Background(), repo, SetMaxSeatsParams{DesiredMaxSeats: 25, DesiredMemberMaxSeats: 5})
 
 		require.ErrorIs(t, err, errWrite)
-		assert.False(t, written)
 	})
 }
