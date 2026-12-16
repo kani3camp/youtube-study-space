@@ -324,23 +324,25 @@ describe('public policy rendering', () => {
 		)
 		const purposes = html.split('<h2>第3節')[1]?.split('<h2>第4節')[0]
 		expect(purposes).toContain(
-			'<li>利用者が入力した作業名を集計し、どのような作業が多いかの傾向を配信画面などに表示するため</li><li>使い方に困っている方へ、ライブチャットで案内を返すため</li>',
+			'<li>利用者が入力した作業名を集計し、どのような作業が多いかの傾向を配信画面などに表示するため</li><li>使い方に困っている利用者へ、ライブチャットで案内を返すため</li>',
 		)
 		const sending = html
 			.split('<h3 id="ai-processing">AIサービスへの送信</h3>')[1]
 			?.split('<h2>第9節')[0]
-		expect(sending).toContain('OpenAIが提供するAPIへ情報を送信します。</p>')
 		expect(sending).toContain(
-			'<li>作業の傾向の集計：利用中の方が入力した作業名</li>',
+			'OpenAIが提供するAPIへ情報を送信することがあります。この送信は、任意のアクセス解析を許可しない場合も行われます。</p>',
 		)
 		expect(sending).toContain(
-			'ライブチャットのメッセージの本文。この送信は、機能の提供を始めてから行います。</li>',
+			'<li>作業の傾向の集計：入室中の利用者が入力した作業名</li>',
+		)
+		expect(sending).toContain(
+			'使い方の案内が必要かどうかの判定：ライブチャットのメッセージの本文</li>',
 		)
 		expect(sending).toContain(
 			'表示名、ハンドル、チャンネルID、プロフィール画像を付け加えることはありません。ただし、作業名やメッセージの本文に個人情報が書かれている場合は、その内容も送信されます。',
 		)
 		expect(sending).toContain(
-			'OpenAIの標準の設定では、AIモデルの学習に使われません。不正利用の監視のため、OpenAIのシステムに原則として最長30日間保存される場合があります。',
+			'本サービスは、OpenAI側に応答を保存しない設定で送信します。また、送信した情報をAIモデルの学習に使うことを許可しません。ただし、不正利用の監視のため、OpenAIのシステムに原則として最長30日間保存される場合があります。',
 		)
 		const services = html.split('<h2>第9節')[1]?.split('<h2>第10節')[0]
 		expect(services).toContain(
@@ -349,6 +351,12 @@ describe('public policy rendering', () => {
 		const retention = html.split('<h2>第10節')[1]?.split('<h2>第11節')[0]
 		expect(retention).toContain(
 			'<a href="#ai-processing">第8節の「AIサービスへの送信」</a>をご覧ください。',
+		)
+		const deletion = html
+			.split('第12節 保存データの削除')[1]
+			?.split('<h2>第13節')[0]
+		expect(deletion).toContain(
+			'OpenAIへ送信する情報には、利用者を識別する情報を付け加えていません。そのため、不正利用の監視のためにOpenAIが一時的に保存する情報（<a href="#ai-processing">第8節</a>）を、本サービスから個別に削除することはできません。',
 		)
 		// 利用規約は改定しない。
 		expect(terms).not.toContain('OpenAI')
