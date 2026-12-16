@@ -359,14 +359,19 @@ def hosting_settings_match(current_config, candidate_config):
     need(candidate_settings['redirects'] == POLICY_REDIRECTS and
          rewrites[-3:] == [*POLICY_REWRITES, {'glob': '**', 'path': '/' + APP_SHELL}],
          'hosting-policy-routes')
-    # 一時的な移行許可: フォールバックが/index.htmlだった公開済みの設定を、
-    # アプリ本体専用の/app.htmlへ切り替える最初の公開でも差分として受け入れる。
-    # 削除条件: 開発・本番の両方で`**`が/app.htmlの版が公開済みになったら、previousの行を削除する。
-    previous = {'glob': '**', 'path': '/index.html'}
-    allowed = []
-    for fallback in (rewrites[-1], previous):
-        allowed.append(candidate_settings | {'rewrites': rewrites[:-1] + [fallback]})
-        allowed.append(candidate_settings | {'redirects': [], 'rewrites': rewrites[:-3] + [fallback]})
+    # 一時的な移行許可。公開履歴に存在した設定だけを、配備前の状態として受け入れる:
+    #   - 規約ルールあり、`**`が/index.html（このPR以前の最新）
+    #   - 規約ルールなし、`**`が/index.html（規約ルール追加前。初回の公開時だけ）
+    # 規約ルールなしで`**`が/app.htmlの版は公開されたことがないため、許可しない。
+    # 削除条件: 開発・本番の両方で`**`が/app.htmlの版が公開済みになったら、old_fallbackに関する2行を削除する。
+    # 削除後に公開版を旧設定へ手動で戻した場合は、次の配備が'hosting-settings-changed'で止まる。
+    # 復旧手順は docs/mypage/release/README.md の「Hosting のフォールバック設定の移行」を参照。
+    old_fallback = {'glob': '**', 'path': '/index.html'}
+    allowed = [
+        candidate_settings,
+        candidate_settings | {'rewrites': rewrites[:-1] + [old_fallback]},
+        candidate_settings | {'redirects': [], 'rewrites': rewrites[:-3] + [old_fallback]},
+    ]
     return current_settings in allowed
 
 

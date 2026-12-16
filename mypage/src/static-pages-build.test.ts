@@ -1,7 +1,7 @@
 import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
-import { build } from 'vite'
+import { build, preview } from 'vite'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { previewRewrite } from '../scripts/static-pages.ts'
 import { hostingCandidate, validateHostingAssets } from './hosting.ts'
@@ -35,7 +35,7 @@ describe('built HTML files', () => {
 		const shell = read('app.html')
 		for (const required of [
 			'<h1>自分のペースで、少しずつ。</h1>',
-			'YouTube Data APIの読み取り専用権限',
+			'読み取りだけの許可をお願いしています',
 			'href="/privacy"',
 			'href="/terms"',
 		])
@@ -49,7 +49,7 @@ describe('built HTML files', () => {
 		expect(shell).toContain(emptyRoot)
 		for (const forbidden of [
 			'自分のペースで、少しずつ。',
-			'YouTube Data API',
+			'読み取りだけの許可',
 			'class="site-header"',
 			'class="site-footer',
 			'href="/privacy"',
@@ -107,6 +107,13 @@ describe('built HTML files', () => {
 })
 
 describe('vite preview routing', () => {
+	const files = new Set([
+		'/index.html',
+		'/app.html',
+		'/privacy.html',
+		'/favicon.png',
+		'/assets/index-12345678.js',
+	])
 	it.each([
 		['/', '/'],
 		['/?utm=1', '/?utm=1'],
@@ -116,13 +123,47 @@ describe('vite preview routing', () => {
 		['/assets/index-12345678.js', '/assets/index-12345678.js'],
 		['/favicon.png', '/favicon.png'],
 		['/login', '/app.html'],
-		['/login?error=x', '/app.html?error=x'],
+		['/login?error=x&a=b?c', '/app.html?error=x&a=b?c'],
 		['/login/channel-confirm', '/app.html'],
 		['/mypage', '/app.html'],
 		['/mypage/account', '/app.html'],
 		['/privacy_policy', '/app.html'],
 		['/unknown', '/app.html'],
+		['/unknown.txt', '/app.html'],
+		['/unknown.html', '/app.html'],
+		['/missing.js', '/app.html'],
+		['/assets/missing-12345678.js', '/app.html'],
 	])('maps %s to %s', (url, expected) => {
-		expect(previewRewrite(url)).toBe(expected)
+		expect(previewRewrite(url, (pathname) => files.has(pathname))).toBe(
+			expected,
+		)
+	})
+
+	it('serves only the built files and the app shell from a running preview server', async () => {
+		const server = await preview({
+			root,
+			logLevel: 'silent',
+			build: { outDir: out },
+			preview: { port: 0, host: '127.0.0.1' },
+		})
+		try {
+			const origin = server.resolvedUrls?.local[0]?.replace(/\/$/, '')
+			const body = async (path: string) =>
+				(await fetch(`${origin}${path}`)).text()
+			expect(await body('/')).toContain('自分のペースで、少しずつ。')
+			for (const path of [
+				'/login',
+				'/mypage?code=synthetic&state=synthetic',
+				'/unknown.txt',
+				'/unknown.html',
+				'/missing.js',
+				'/../package.json',
+			])
+				expect(await body(path), path).not.toContain('自分のペースで')
+			expect(await body('/app.html')).toContain(emptyRoot)
+			expect(await body('/privacy')).toContain('プライバシーポリシー')
+		} finally {
+			await server.close()
+		}
 	})
 })

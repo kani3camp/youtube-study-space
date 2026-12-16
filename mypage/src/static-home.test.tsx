@@ -5,6 +5,7 @@ import { createRoot } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApp } from './app'
 import { BrowserRuntime } from './runtime'
+import { removeStaticHome } from './static-home-marker'
 import { renderStaticHome } from './static-pages'
 
 ;(globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true
@@ -35,11 +36,11 @@ describe('static top page', () => {
 		)
 		expect(text).toContain('いっしょに作業する場所です')
 		expect(text).toContain(
-			'YouTube Data APIの読み取り専用権限への同意をお願いしています',
+			'ご自身のYouTubeチャンネルを確認するため、読み取りだけの許可をお願いしています',
 		)
-		expect(text).toContain('ご自身のYouTubeチャンネルを確認するために使います')
-		expect(text).toContain(
-			'投稿したり、編集したり、削除したりすることはありません',
+		// 用途の説明はボタンの下。スマホで最初のボタンを押し下げない。
+		expect(text.indexOf('マイページへ')).toBeLessThan(
+			text.indexOf('読み取りだけの許可'),
 		)
 		const main = page.querySelector('main')
 		expect(main && hrefs(main)).toEqual(
@@ -76,7 +77,13 @@ describe('static top page', () => {
 				await Promise.resolve()
 			})
 		expect(router.state.location.pathname).toBe('/')
-		expect(container.innerHTML).toBe(renderStaticHome())
+		// 静的HTMLと違ってよいのは、Cookie設定ボタンの無効化（JavaScriptなしでは開けない）だけ。
+		const staticHome = renderStaticHome()
+		expect(staticHome.match(/ disabled=""/g)).toHaveLength(1)
+		expect(staticHome).toContain(
+			'<button type="button" disabled="">Cookie設定</button>',
+		)
+		expect(container.innerHTML).toBe(staticHome.replace(' disabled=""', ''))
 		await act(async () => root.unmount())
 		runtime.memory.dispose()
 	})
@@ -84,5 +91,32 @@ describe('static top page', () => {
 	it('omits the live link outside the reviewed projects, as the app does', () => {
 		vi.stubEnv('VITE_FIREBASE_PROJECT_ID', 'unknown-project')
 		expect(renderStaticHome()).not.toContain('/live')
+	})
+})
+
+describe('handing over from the static top page', () => {
+	function pages() {
+		document.body.innerHTML = `
+			<div id="static-home"><a href="/login">マイページへ</a><a href="/privacy">プライバシー</a><button type="button" disabled>Cookie設定</button></div>
+			<div id="root"><a href="/login">マイページへ</a><aside><button type="button">許可する</button></aside><a href="/privacy">プライバシー</a><button type="button">Cookie設定</button></div>`
+		return {
+			staticHome: document.getElementById('static-home') as HTMLElement,
+			app: document.getElementById('root') as HTMLElement,
+		}
+	}
+	it('moves focus to the same link in the app before removing the static page', () => {
+		const { staticHome, app } = pages()
+		staticHome.querySelectorAll('a')[1]?.focus()
+		removeStaticHome(staticHome, app)
+		expect(document.getElementById('static-home')).toBeNull()
+		expect(document.activeElement).toBe(app.querySelector('a[href="/privacy"]'))
+	})
+	it('leaves focus alone when nothing in the static page has it', () => {
+		const { staticHome, app } = pages()
+		const outside = app.querySelector('button') as HTMLElement
+		outside.focus()
+		removeStaticHome(staticHome, app)
+		expect(document.getElementById('static-home')).toBeNull()
+		expect(document.activeElement).toBe(outside)
 	})
 })

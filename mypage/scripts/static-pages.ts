@@ -1,5 +1,6 @@
+import { statSync } from 'node:fs'
 import { readFile, writeFile } from 'node:fs/promises'
-import { resolve } from 'node:path'
+import { resolve, sep } from 'node:path'
 import { createServer, type Plugin, type ResolvedConfig } from 'vite'
 import { appShellFilename } from '../src/hosting.ts'
 import { staticHomeID } from '../src/static-home-marker.ts'
@@ -30,17 +31,33 @@ export function withStaticBody(
 // `vite preview`でHostingと同じ振り分けにするための書き換え先。
 // Viteの既定のフォールバックはindex.html（静的なトップ）なので、
 // ほかの経路でトップの本文が一瞬でも見えないよう、アプリ本体のHTMLへ向ける。
-export function previewRewrite(url: string) {
-	const [pathname = '', query] = url.split('?', 2)
+// Hostingと同じく、出力に実在するファイルだけをそのまま返し、実在しない経路は
+// 拡張子の有無にかかわらず（/unknown.txt も）アプリ本体のHTMLにする。
+export function previewRewrite(
+	url: string,
+	exists: (pathname: string) => boolean,
+) {
+	const split = url.indexOf('?')
+	const pathname = split < 0 ? url : url.slice(0, split)
+	const query = split < 0 ? '' : url.slice(split)
 	const target = (() => {
-		if (pathname === '/' || pathname === '/index.html') return pathname
+		if (pathname === '/') return pathname
 		if (/^\/(privacy|terms)\/?$/.test(pathname))
 			return `/${pathname.replaceAll('/', '')}.html`
-		// 拡張子付きの静的ファイル（assets、フォント、各HTML）はそのまま返す。
-		if (/\.[A-Za-z0-9]+$/.test(pathname)) return pathname
-		return `/${appShellFilename}`
+		return exists(pathname) ? pathname : `/${appShellFilename}`
 	})()
-	return query === undefined ? target : `${target}?${query}`
+	return target + query
+}
+
+function fileExistsIn(outDir: string) {
+	return (pathname: string) => {
+		try {
+			const file = resolve(outDir, `.${decodeURIComponent(pathname)}`)
+			return file.startsWith(outDir + sep) && statSync(file).isFile()
+		} catch {
+			return false
+		}
+	}
 }
 
 export function staticPages(): Plugin {
@@ -52,8 +69,10 @@ export function staticPages(): Plugin {
 			config = resolved
 		},
 		configurePreviewServer(server) {
+			const { root, build } = server.config
+			const exists = fileExistsIn(resolve(root, build.outDir))
 			server.middlewares.use((req, _res, next) => {
-				if (req.url) req.url = previewRewrite(req.url)
+				if (req.url) req.url = previewRewrite(req.url, exists)
 				next()
 			})
 		},

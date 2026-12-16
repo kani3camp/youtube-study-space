@@ -119,7 +119,7 @@ class ReleaseTest(unittest.TestCase):
     def test_only_policy_routes_can_change_between_hosting_releases(self):
         candidate = hosting()
         current = {k: v for k, v in candidate.items() if k != 'redirects'}
-        current['rewrites'] = [current['rewrites'][0], current['rewrites'][-1]]
+        current['rewrites'] = [current['rewrites'][0], {'glob': '**', 'path': '/index.html'}]
         self.assertTrue(h.hosting_settings_match(current, candidate))
         self.assertTrue(h.hosting_settings_match(candidate, candidate))
         current['rewrites'].insert(1, {'glob': '/custom', 'path': '/index.html'})
@@ -144,6 +144,14 @@ class ReleaseTest(unittest.TestCase):
         before = copy.deepcopy(candidate)
         before['rewrites'][-1] = {'glob': '**', 'path': '/index.html'}
         self.assertTrue(h.hosting_settings_match(before, candidate))
+        # 規約ルール追加前の設定（旧フォールバック）も、初回の公開では受け入れる。
+        legacy = {k: v for k, v in before.items() if k != 'redirects'}
+        legacy['rewrites'] = [before['rewrites'][0], before['rewrites'][-1]]
+        self.assertTrue(h.hosting_settings_match(legacy, candidate))
+        # 規約ルールなしで/app.htmlの版は公開されたことがないため、受け入れない。
+        never_published = {k: v for k, v in candidate.items() if k != 'redirects'}
+        never_published['rewrites'] = [candidate['rewrites'][0], candidate['rewrites'][-1]]
+        self.assertFalse(h.hosting_settings_match(never_published, candidate))
         arbitrary = copy.deepcopy(candidate)
         arbitrary['rewrites'][-1] = {'glob': '**', 'path': '/privacy.html'}
         self.assertFalse(h.hosting_settings_match(arbitrary, candidate))
@@ -243,7 +251,7 @@ class ReleaseTest(unittest.TestCase):
                 return {'name': 'projects/' + h.PROJECT + '/sites/' + h.SITE, 'defaultUrl': h.ORIGIN}
             if url.endswith('/versions/old'):
                 legacy = {k: v for k, v in rest.items() if k != 'redirects'}
-                legacy['rewrites'] = [legacy['rewrites'][0], legacy['rewrites'][-1]]
+                legacy['rewrites'] = [legacy['rewrites'][0], {'glob': '**', 'path': '/index.html'}]
                 return {'status': 'FINALIZED', 'config': legacy}
             if url.endswith('/versions'):
                 return {'name': name}

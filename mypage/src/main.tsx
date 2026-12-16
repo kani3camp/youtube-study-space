@@ -3,7 +3,7 @@ import { createRoot } from 'react-dom/client'
 import { createApp } from './app'
 import { initializeRuntime } from './firebase'
 import { configuredPrivacy, type TagWindow } from './ga4-loader'
-import { staticHomeID } from './static-home-marker'
+import { removeStaticHome, staticHomeID } from './static-home-marker'
 import './style.css'
 
 const root = document.getElementById('root')
@@ -24,7 +24,7 @@ if (root) {
 	if (staticHome) {
 		const stop = router.subscribe('onRendered', () => {
 			stop()
-			staticHome.remove()
+			removeStaticHome(staticHome, root)
 		})
 	}
 	createRoot(root).render(<RouterProvider router={router} />)

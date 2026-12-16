@@ -137,6 +137,12 @@ Go 変更の必須検査は [AGENTS.md](../../../AGENTS.md) に従い生成後�
 
 トップ（`/`）も同じ仕組みで、サービスの説明・YouTube データの利用目的・`/privacy` と `/terms` へのリンクを含む静的 HTML をビルド時に生成して `index.html` にします（本文はアプリ本体のトップと同じ [home.tsx](../../../mypage/src/home.tsx) を使い、文言を二重に持ちません）。Hosting は「/」を静的ファイルの `index.html` で返し、ログイン・callback・マイページ・不明な経路など残りの経路は、本文を持たないアプリ本体の `app.html` へ書き換えます。静的なトップの本文がほかの経路で表示されないよう、フォールバックを `index.html` にしない構造にしています。`vite preview` も同じ振り分けで動きます（`vite dev` は元の `index.html` のみを返し、静的トップは含みません）。
 
+#### Hosting のフォールバック設定の移行
+
+配備スクリプトは、公開中の版と配備する版で Hosting の設定（書き換え・転送・ヘッダー）が違うと `hosting-settings-changed` で止まります。`**` の書き換え先が `/index.html` から `/app.html` に変わる最初の公開だけは、移行用の一時規則（`hosting_release.py` の `hosting_settings_match`）が公開済みの旧設定を受け入れます。削除条件は「開発・本番の両方で `**` が `/app.html` の版が公開済みになったら」で、条件を満たしたら規則を削除します。
+
+規則を削除した後に、公開中の版を `**` が `/index.html` の旧版へ手動で戻した（コンソールのロールバックなど）場合、次の配備は `hosting-settings-changed` で止まります。復旧は、`**` が `/app.html` の版（直近の配備済みの版）へコンソールでロールバックしてから、新しく配備を実行します。それができないときは、移行用の一時規則を戻す PR を出して配備し、再度削除します。
+
 ページの更新は基盤 Terraform Apply とは別に `Deploy MyPage Frontend`（[`deploy-mypage-frontend.yml`](../../../.github/workflows/deploy-mypage-frontend.yml)）を手動実行します。DEV は `dev` から `environment=development`、本番は `main` から `environment=production` で実行し、同じジョブとスクリプトを使います（実行 SHA には選択した ref の `github.sha` を使い、手入力しません。PR 実行・環境と ref の組み合わせ違い・別所有者・再実行・SHA 不一致は拒否し、失敗時は同じ Run を再実行せず、現在の状態を確認して新しく実行します）。以下は DEV の値で説明し、本番の差分は手順の後に示します。
 
 1. 同じ Run 内でまず MyPage の認証なし CI（`ci-frontend.yml` の `mypage`: audit・cost model・フォント整合性・check・test・build）を通し、続くクラウド認証情報なしの Build ジョブで固定依存検査・check・typecheck・テスト・DEV 公開設定検査・ビルドを実行します。
