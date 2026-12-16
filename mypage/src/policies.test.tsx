@@ -172,6 +172,15 @@ describe('public policy rendering', () => {
 			'保存データ全体の削除をご希望の場合は、<a href="#data-deletion">第12節</a>の方法でご依頼ください。',
 		)
 	})
+	it('declares adherence to the Google API Limited Use requirements with a link', () => {
+		const html = markup(<PrivacyPolicy />)
+		expect(html).toContain(
+			'Google APIから受け取った情報は、Limited Use（利用の制限）の要件を含む',
+		)
+		expect(html).toContain(
+			'href="https://developers.google.com/terms/api-services-user-data-policy"',
+		)
+	})
 	it('explains how to request action after a Google disconnect', () => {
 		const html = markup(<PrivacyPolicy config={unset} />)
 		expect(html).toContain(

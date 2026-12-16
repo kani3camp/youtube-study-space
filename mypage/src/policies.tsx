@@ -136,6 +136,13 @@ export function PrivacyPolicy({
 					このログイン手続きで、YouTubeに動画やコメントを投稿したり、編集したり、削除したりすることはありません。
 				</p>
 				<p>
+					Google APIから受け取った情報は、Limited Use（利用の制限）の要件を含む
+					<ExternalLink href="https://developers.google.com/terms/api-services-user-data-policy">
+						Google API Services User Data Policy
+					</ExternalLink>
+					に従って利用します。
+				</p>
+				<p>
 					YouTube API Servicesの利用には、
 					<ExternalLink href="https://developers.google.com/youtube/terms/api-services-terms-of-service">
 						YouTube API Servicesの利用規約
