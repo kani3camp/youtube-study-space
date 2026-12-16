@@ -2,7 +2,7 @@ import * as path from 'node:path'
 import * as dotenv from 'dotenv'
 import { cert, initializeApp } from 'firebase-admin/app'
 import { getFirestore } from 'firebase-admin/firestore'
-import type { MenuItemWithNumber } from '../types'
+import type { Menu, MenuItemWithNumber } from '../types'
 
 // .envファイルを読み込み
 dotenv.config()
@@ -38,10 +38,10 @@ export function initializeFirebase(): void {
 
 /**
  * Firestoreからmenuコレクションを取得する
- * codeの文字列昇順でソート（現行システムと同様）
- * @returns メニューアイテムの配列（番号付き）
+ * codeの文字列昇順でソート（現行システムと同様）。番号はここでは振らない。
+ * @returns メニューアイテムの配列（codeの昇順）
  */
-export async function fetchMenuItems(): Promise<MenuItemWithNumber[]> {
+export async function fetchMenuItems(): Promise<Menu[]> {
 	initializeFirebase()
 
 	const db = getFirestore()
@@ -54,10 +54,18 @@ export async function fetchMenuItems(): Promise<MenuItemWithNumber[]> {
 		throw new Error('menuコレクションにドキュメントがありません')
 	}
 
-	const menuItems: MenuItemWithNumber[] = []
+	const menuItems: Menu[] = []
 
 	snapshot.forEach((doc) => {
 		const data = doc.data()
+
+		// codeとnameの検証（空だと番号と名前の対応が崩れるため、補わずに止める）
+		if (typeof data.code !== 'string' || data.code.trim() === '') {
+			throw new Error(`メニュー (doc: ${doc.id}) のcodeが欠損しています`)
+		}
+		if (typeof data.name !== 'string' || data.name.trim() === '') {
+			throw new Error(`メニュー (code: ${data.code}) のnameが欠損しています`)
+		}
 
 		// imageフィールドの検証
 		if (
@@ -80,10 +88,9 @@ export async function fetchMenuItems(): Promise<MenuItemWithNumber[]> {
 		}
 
 		menuItems.push({
-			code: data.code || '',
-			name: data.name || '',
+			code: data.code,
+			name: data.name,
 			image: data.image,
-			number: menuItems.length + 1, // 1から始まる番号
 		})
 	})
 

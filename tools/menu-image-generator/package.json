@@ -5,7 +5,8 @@
 	"description": "Firestoreのmenuコレクションからメニュー表画像を生成するCLIツール",
 	"main": "dist/index.js",
 	"scripts": {
-		"build": "tsc",
+		"build": "tsc && node --test \"dist/**/*.test.js\"",
+		"test": "pnpm build",
 		"generate": "tsc && node dist/index.js",
 		"lint": "biome check .",
 		"lint:fix": "biome check --write .",
