@@ -19,7 +19,8 @@ import {
 	useSyncExternalStore,
 } from 'react'
 import { AccountAvatar } from './components/avatar'
-import { ExternalLink, guideURL } from './components/links'
+import { ExternalLink } from './components/links'
+import { PublicFooter } from './components/public-footer'
 import { SiteHeader } from './components/site-header'
 import { ContactPage } from './contact'
 import {
@@ -28,13 +29,14 @@ import {
 	restrictionFrom,
 } from './features/mypage/memory'
 import { MyPageView } from './features/mypage/view'
+import { PublicHome } from './home'
 import { isOpaqueReference } from './lib/opaque-reference'
 import { maintenanceDestination } from './maintenance'
 import { maintenanceAnnouncementURLForProject } from './maintenance-announcement'
 import { PrivacyPolicy, TermsOfUse } from './policies'
 import { consentKey, createPrivacy } from './privacy'
 import type { BrowserRuntime, ChannelConfirmation } from './runtime'
-import { youtubeChannelURLsForProject } from './youtube-channel'
+import { liveURLForProject } from './youtube-channel'
 
 type LoginSearch = {
 	error?: string
@@ -93,9 +95,7 @@ export function createApp(
 	maintenanceAnnouncementURL = maintenanceAnnouncementURLForProject(
 		import.meta.env.VITE_FIREBASE_PROJECT_ID,
 	),
-	liveURL = youtubeChannelURLsForProject(
-		import.meta.env.VITE_FIREBASE_PROJECT_ID,
-	)?.live ?? null,
+	liveURL = liveURLForProject(import.meta.env.VITE_FIREBASE_PROJECT_ID),
 ) {
 	function useMemory() {
 		return useSyncExternalStore(
@@ -371,16 +371,7 @@ export function createApp(
 									</div>
 								</aside>
 							)}
-						{publicChrome && (
-							<footer className="site-footer public-footer">
-								<Link to="/privacy">プライバシー</Link>
-								<Link to="/terms">利用規約</Link>
-								<button type="button" onClick={openCookie}>
-									Cookie設定
-								</button>
-								<Link to="/contact">お問い合わせ</Link>
-							</footer>
-						)}
+						{publicChrome && <PublicFooter onOpenCookie={openCookie} />}
 						{cookieOpen && (
 							<dialog
 								className="account-dialog"
@@ -467,28 +458,8 @@ export function createApp(
 			</SupportReceipt.Provider>
 		)
 	}
-	function PublicHome() {
-		return (
-			<main className="main-content public-page">
-				<p className="eyebrow">オンライン作業部屋</p>
-				<h1>自分のペースで、少しずつ。</h1>
-				<p>
-					オンライン作業部屋は、YouTubeライブチャットで入室・休憩・退室しながら、いっしょに作業する場所です。
-				</p>
-				<p>
-					マイページでは、現在の作業と、今日・今週・累計・直近7日の作業時間を確認できます。
-				</p>
-				<div className="hero-links">
-					<Link className="button primary" to="/login">
-						マイページへ
-					</Link>
-					{liveURL && (
-						<ExternalLink href={liveURL}>YouTubeライブを開く</ExternalLink>
-					)}
-					<ExternalLink href={guideURL}>使い方・コマンド</ExternalLink>
-				</div>
-			</main>
-		)
+	function PublicHomePage() {
+		return <PublicHome liveURL={liveURL} />
 	}
 	function Login() {
 		const state = useMemory()
@@ -1133,7 +1104,7 @@ export function createApp(
 		createRoute({
 			getParentRoute: () => root,
 			path: '/',
-			component: PublicHome,
+			component: PublicHomePage,
 		}),
 		loginRoute,
 		createRoute({

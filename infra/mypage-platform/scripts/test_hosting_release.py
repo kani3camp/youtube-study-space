@@ -33,7 +33,7 @@ def hosting():
         'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer'}}],
         'redirects': h.POLICY_REDIRECTS,
             'rewrites': [{'glob': '/api/**', 'run': {'serviceId': 'mypage-api', 'region': 'asia-southeast2'}},
-                     *h.POLICY_REWRITES, {'glob': '**', 'path': '/index.html'}]}
+                     *h.POLICY_REWRITES, {'glob': '**', 'path': '/app.html'}]}
 
 
 class ReleaseTest(unittest.TestCase):
@@ -55,7 +55,8 @@ class ReleaseTest(unittest.TestCase):
     def make_dist(self, base):
         dist = base / 'dist'
         (dist / 'assets').mkdir(parents=True)
-        for name, data in [('index.html', b'<!doctype html>'), ('assets/index-12345678.js', b'console.log(1)'),
+        for name, data in [('index.html', b'<!doctype html><div id="static-home"><main>home</main></div><div id="root"></div>'),
+                           (h.APP_SHELL, b'<!doctype html><div id="root"></div>'), ('assets/index-12345678.js', b'console.log(1)'),
                            ('assets/index-12345678.css', b'body{}')]:
             (dist / name).write_bytes(data)
         for filename in h.POLICY_PAGES.values():
@@ -137,6 +138,35 @@ class ReleaseTest(unittest.TestCase):
         self.assertEqual(config['hosting']['inventory']['script'], ['https://www.google.com/recaptcha/', h.GA4_TAG])
         self.assertTrue(config['hosting']['inventory']['analyticsApproved'])
         self.assertEqual(config['hosting']['inventory']['frame'], ['https://frame.example'])
+
+    def test_fallback_switches_from_index_to_app_shell_only_through_the_transition_rule(self):
+        candidate = hosting()
+        before = copy.deepcopy(candidate)
+        before['rewrites'][-1] = {'glob': '**', 'path': '/index.html'}
+        self.assertTrue(h.hosting_settings_match(before, candidate))
+        arbitrary = copy.deepcopy(candidate)
+        arbitrary['rewrites'][-1] = {'glob': '**', 'path': '/privacy.html'}
+        self.assertFalse(h.hosting_settings_match(arbitrary, candidate))
+        # 候補側が「/」と同じindex.htmlへ戻るのは受け付けない。
+        regress = copy.deepcopy(candidate)
+        regress['rewrites'][-1] = {'glob': '**', 'path': '/index.html'}
+        with self.assertRaises(ValueError):
+            h.hosting_settings_match(candidate, regress)
+
+    def test_inventory_requires_the_top_page_and_the_empty_app_shell_to_be_split(self):
+        with tempfile.TemporaryDirectory() as temp:
+            dist = self.make_dist(Path(temp))
+            h.inventory(dist)
+            (dist / h.APP_SHELL).write_bytes((dist / 'index.html').read_bytes())
+            with self.assertRaisesRegex(ValueError, 'app-shell-split'):
+                h.inventory(dist)
+            (dist / h.APP_SHELL).write_bytes(b'<!doctype html><div id="root"></div>')
+            (dist / 'index.html').write_bytes(b'<!doctype html><div id="root"></div>')
+            with self.assertRaisesRegex(ValueError, 'app-shell-split'):
+                h.inventory(dist)
+            (dist / 'index.html').unlink()
+            with self.assertRaises(ValueError):
+                h.inventory(dist)
 
     def test_existing_dev_manifest_drops_only_retired_policy_settings(self):
         manifest = json.loads((h.ROOT / 'docs/mypage/release/public-config.example.json').read_text())
@@ -316,8 +346,10 @@ class ReleaseTest(unittest.TestCase):
                 if name == 'privacy_policy':
                     return mode.get('redirect', 302), {'Location': '/privacy'}, b''
                 name = h.POLICY_PAGES.get('/' + name, name)
-                if name in ('', 'mypage'):
+                if name == '':
                     name = 'index.html'
+                if name in ('mypage', 'login'):
+                    name = h.APP_SHELL
                 headers = dict(rest['headers'][0]['headers'])
                 if name.endswith('.html'):
                     headers['Content-Type'] = 'text/html; charset=utf-8'

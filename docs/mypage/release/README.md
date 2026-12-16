@@ -135,6 +135,8 @@ Go 変更の必須検査は [AGENTS.md](../../../AGENTS.md) に従い生成後�
 
 ビルド時に既存の React コンポーネントから規約本文を含む静的 HTML を生成します。Firebase Hosting は `/privacy` と `/terms` にその HTML を返すため、ログインや JavaScript の実行なしで本文を読めます（JavaScript が動くブラウザでは Cookie 設定や画面内遷移も引き続き利用可能）。Google OAuth 同意画面に登録済みの `/privacy_policy` は HTTP 302 で `/privacy` へ転送します（反映にはフロントエンド再デプロイが必要）。
 
+トップ（`/`）も同じ仕組みで、サービスの説明・YouTube データの利用目的・`/privacy` と `/terms` へのリンクを含む静的 HTML をビルド時に生成して `index.html` にします（本文はアプリ本体のトップと同じ [home.tsx](../../../mypage/src/home.tsx) を使い、文言を二重に持ちません）。Hosting は「/」を静的ファイルの `index.html` で返し、ログイン・callback・マイページ・不明な経路など残りの経路は、本文を持たないアプリ本体の `app.html` へ書き換えます。静的なトップの本文がほかの経路で表示されないよう、フォールバックを `index.html` にしない構造にしています。`vite preview` も同じ振り分けで動きます（`vite dev` は元の `index.html` のみを返し、静的トップは含みません）。
+
 ページの更新は基盤 Terraform Apply とは別に `Deploy MyPage Frontend`（[`deploy-mypage-frontend.yml`](../../../.github/workflows/deploy-mypage-frontend.yml)）を手動実行します。DEV は `dev` から `environment=development`、本番は `main` から `environment=production` で実行し、同じジョブとスクリプトを使います（実行 SHA には選択した ref の `github.sha` を使い、手入力しません。PR 実行・環境と ref の組み合わせ違い・別所有者・再実行・SHA 不一致は拒否し、失敗時は同じ Run を再実行せず、現在の状態を確認して新しく実行します）。以下は DEV の値で説明し、本番の差分は手順の後に示します。
 
 1. 同じ Run 内でまず MyPage の認証なし CI（`ci-frontend.yml` の `mypage`: audit・cost model・フォント整合性・check・test・build）を通し、続くクラウド認証情報なしの Build ジョブで固定依存検査・check・typecheck・テスト・DEV 公開設定検査・ビルドを実行します。

@@ -1,5 +1,10 @@
 // 外部処理を伴わない候補生成だけを行う。Firebaseのinit/deployは実行せず、
 // リポジトリの既存Firestore設定も変更しない。
+// 「/」はHostingが静的ファイルindex.html（静的なトップ本文を持つ）で返す。
+// それ以外の経路のフォールバックは、本文を持たないアプリ本体のこのファイルにして、
+// トップの本文が別の経路で一瞬でも表示されないようにする。
+export const appShellFilename = 'app.html'
+
 export type HostingInputs = {
 	environment: 'development' | 'production'
 	projectID: string
@@ -144,7 +149,7 @@ export function hostingCandidate(
 					},
 					{ source: '/privacy{,/}', destination: '/privacy.html' },
 					{ source: '/terms{,/}', destination: '/terms.html' },
-					{ source: '**', destination: '/index.html' },
+					{ source: '**', destination: `/${appShellFilename}` },
 				],
 				headers: [
 					{
@@ -178,8 +183,8 @@ export function hostingCandidate(
 // 公開の静的成果物がAPIを隠さないよう、競合する出力とソースマップを拒否する。
 export function validateHostingAssets(paths: string[]) {
 	if (
-		!['index.html', 'privacy.html', 'terms.html'].every((path) =>
-			paths.includes(path),
+		!['index.html', appShellFilename, 'privacy.html', 'terms.html'].every(
+			(path) => paths.includes(path),
 		) ||
 		paths.some(
 			(path) =>

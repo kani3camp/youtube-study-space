@@ -281,7 +281,7 @@ go run ./cmd/mypage-operator-dryrun < /path/to/private-synthetic-reference
 
 `mypage/src/hosting.ts` の `hostingCandidate` は明示した環境・プロジェクト・対象・Cloud Run サービス・リージョン（`development` は `asia-southeast2`、`production` は `asia-northeast2`）とレビュー済みの SDK 接続先から設定候補だけを生成する純粋関数です。既存の `firebase/firebase.json` は変更せず CLI の `init`/`deploy` も実行せず、`public=dist` は `mypage` ディレクトリを基準にします。
 
-- ルーティング: `/privacy_policy` は `/privacy` へ HTTP 302 転送、`/api` と `/api/**` は Cloud Run へ、`/privacy` と `/terms` はビルド時に生成した規約 HTML へ書き換え、残りは SPA へ書き換えます。
+- ルーティング: `/privacy_policy` は `/privacy` へ HTTP 302 転送、`/api` と `/api/**` は Cloud Run へ、`/privacy` と `/terms` はビルド時に生成した規約 HTML へ書き換え、残りは本文を持たない SPA の殻 `app.html` へ書き換えます（`/` は静的なトップ本文を持つ `index.html` をそのまま返します）。
 - キャッシュとヘッダー: 既定では全パスに `no-store` / `no-referrer` / CSP とセキュリティヘッダーを設定し、`hostingCandidate(input, assetPaths)` に検証済みの実ビルド全ファイル一覧を渡した場合だけ既知のハッシュ付き JS・CSS・`woff2` の完全一致パスを `public immutable` にします（HTML・API・未知のハッシュパスの SPA 代替表示は `no-store`）。
 - セキュリティ境界: CSP は明示した HTTPS 接続先だけを許可し、`wildcard` / `unsafe-inline` / `eval` / 認証情報 / クエリ / フラグメントを拒否します。Firebase・App Check・reCAPTCHA の実接続先を推測せず、アクセス解析の接続先には別の承認が必要です。`validateHostingAssets` は静的ファイルと API の衝突・ソースマップ・秘密ファイル向けパスを拒否し、Cloud Run API 自身のレスポンスヘッダーも保持します。
 

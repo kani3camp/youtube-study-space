@@ -48,6 +48,12 @@ MAX_FILE = 4 * 1024 * 1024
 MAX_TOTAL = 20 * 1024 * 1024
 IMMUTABLE = 'public, max-age=31536000, immutable'
 POLICY_PAGES = {'/privacy': 'privacy.html', '/terms': 'terms.html'}
+# 「/」は静的なトップ本文を持つindex.htmlで返す。ほかの経路のフォールバック（`**`）は、
+# トップ本文が別の経路で表示されないよう、本文を持たないアプリ本体のこのファイルにする。
+APP_SHELL = 'app.html'
+EMPTY_APP_ROOT = b'<div id="root"></div>'
+# 「/」のindex.htmlにだけある、#rootの外の静的トップ（mypage/src/static-home-marker.ts）。
+STATIC_HOME = b'<div id="static-home">'
 POLICY_REWRITES = [{'glob': route + '{,/}', 'path': '/' + filename}
                    for route, filename in POLICY_PAGES.items()]
 POLICY_REDIRECTS = [{'glob': '/privacy_policy{,/}', 'statusCode': 302, 'location': '/privacy'}]
@@ -122,7 +128,7 @@ def command(args, *, env=None, cwd=ROOT, timeout=600):
 
 
 def allowed_path(name):
-    return name in {'index.html', 'favicon.png', 'fonts/mplus-rounded-1c/OFL.txt', *POLICY_PAGES.values()} or bool(
+    return name in {'index.html', APP_SHELL, 'favicon.png', 'fonts/mplus-rounded-1c/OFL.txt', *POLICY_PAGES.values()} or bool(
         re.fullmatch(r'assets/[A-Za-z0-9][A-Za-z0-9._-]*-[A-Za-z0-9_-]{8,}\.(js|css|woff2)', name))
 
 
@@ -138,7 +144,11 @@ def inventory(dist):
         need(0 < p.stat().st_size <= MAX_FILE, 'asset-size')
         data = p.read_bytes()
         files[name] = {'bytes': len(data), 'sha256': sha(data)}
-    need(len(files) <= 64 and {'index.html', *POLICY_PAGES.values()} <= files.keys(), 'asset-count')
+    need(len(files) <= 64 and {'index.html', APP_SHELL, *POLICY_PAGES.values()} <= files.keys(), 'asset-count')
+    # フォールバックは本文のない殻、「/」は本文入りであること。取り違えると別経路でトップが一瞬表示される。
+    shell, top = (dist / APP_SHELL).read_bytes(), (dist / 'index.html').read_bytes()
+    need(EMPTY_APP_ROOT in shell and STATIC_HOME not in shell and
+         EMPTY_APP_ROOT in top and STATIC_HOME + b'<' in top, 'app-shell-split')
     need(sum(f['bytes'] for f in files.values()) <= MAX_TOTAL, 'release-size')
     need(sum(n.endswith('.js') for n in files) == 1 and
          sum(n.endswith('.css') for n in files) == 1, 'entry-assets')
@@ -347,10 +357,17 @@ def hosting_settings_match(current_config, candidate_config):
     rewrites = candidate_settings['rewrites']
     # 初回の公開時だけ、規約ルール追加前の設定も許可する。
     need(candidate_settings['redirects'] == POLICY_REDIRECTS and
-         rewrites[-3:] == [*POLICY_REWRITES, {'glob': '**', 'path': '/index.html'}],
+         rewrites[-3:] == [*POLICY_REWRITES, {'glob': '**', 'path': '/' + APP_SHELL}],
          'hosting-policy-routes')
-    legacy = candidate_settings | {'redirects': [], 'rewrites': rewrites[:-3] + rewrites[-1:]}
-    return current_settings in (candidate_settings, legacy)
+    # 一時的な移行許可: フォールバックが/index.htmlだった公開済みの設定を、
+    # アプリ本体専用の/app.htmlへ切り替える最初の公開でも差分として受け入れる。
+    # 削除条件: 開発・本番の両方で`**`が/app.htmlの版が公開済みになったら、previousの行を削除する。
+    previous = {'glob': '**', 'path': '/index.html'}
+    allowed = []
+    for fallback in (rewrites[-1], previous):
+        allowed.append(candidate_settings | {'rewrites': rewrites[:-1] + [fallback]})
+        allowed.append(candidate_settings | {'redirects': [], 'rewrites': rewrites[:-3] + [fallback]})
+    return current_settings in allowed
 
 
 def check_ga4_csp(hosting):
@@ -439,9 +456,9 @@ def verify_public(release, hosting):
         need(headers.get('cache-control') == (IMMUTABLE if name.startswith('assets/') else 'no-store'), 'public-cache')
         for key in ('Content-Security-Policy', 'X-Content-Type-Options', 'Referrer-Policy'):
             need(headers.get(key.lower()) == expected[key], 'public-security-header')
-    for route in ('/', '/mypage'):
+    for route, filename in (('/', 'index.html'), ('/mypage', APP_SHELL), ('/login', APP_SHELL)):
         status, headers, data = http(ORIGIN + route)
-        need(status == 200 and sha(data) == release['files']['index.html']['sha256'], 'public-route')
+        need(status == 200 and sha(data) == release['files'][filename]['sha256'], 'public-route')
     for route, filename in POLICY_PAGES.items():
         status, headers, data = http(ORIGIN + route)
         headers = {k.lower(): v for k, v in headers.items()}
