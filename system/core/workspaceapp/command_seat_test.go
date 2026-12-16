@@ -128,7 +128,7 @@ func TestSystem_In(t *testing.T) {
 			},
 			userIsMember:         false,
 			targetSeatDoc:        nil,
-			expectedReplyMessage: "@テストユーザー さんが作業を始めました🔥（作業内容：\"\"、最大100分、1番席）",
+			expectedReplyMessage: "@テストユーザー さんが作業を始めました🔥（最大100分、1番席）",
 		},
 		{
 			name: "一般席：指定した座席が空いていない",
@@ -182,7 +182,7 @@ func TestSystem_In(t *testing.T) {
 			},
 			userIsMember:         true,
 			targetSeatDoc:        nil,
-			expectedReplyMessage: "@テストユーザー さんが作業を始めました🔥（作業内容：\"\"、最大100分、VIP1番席）",
+			expectedReplyMessage: "@テストユーザー さんが作業を始めました🔥（最大100分、VIP1番席）",
 		},
 		{
 			name: "一般席入室：すでに入室中",
@@ -255,7 +255,7 @@ func TestSystem_In(t *testing.T) {
 			},
 			currentSeatDeleted:   true,
 			seatMoved:            true,
-			expectedReplyMessage: "@テストユーザー さんが席を移動しました🚶（作業内容：\"\"）（VIP1→1番席）（+ 10分）（0分後に自動退室）",
+			expectedReplyMessage: "@テストユーザー さんが席を移動しました🚶 VIP1→1番席 +10分（あと0分で自動退室）",
 		},
 		{
 			name: "空の作業名で入室",
@@ -280,7 +280,7 @@ func TestSystem_In(t *testing.T) {
 			currentSeatOfUser:    nil,
 			currentSeatDeleted:   false,
 			seatMoved:            false,
-			expectedReplyMessage: "@テストユーザー さんが作業を始めました🔥（作業内容：\"\"、最大60分、1番席）",
+			expectedReplyMessage: "@テストユーザー さんが作業を始めました🔥（最大60分、1番席）",
 		},
 	}
 
@@ -434,7 +434,7 @@ func TestSystem_In_RoomSwitchWithoutSeatID(t *testing.T) {
 			wantWorkName:     "元の作業",
 			wantUntilExitMin: 50,
 			wantMenuCode:     "coffee",
-			wantReply:        "@テストユーザー さんが席を移動しました🚶（作業内容：\"元の作業\"）（2→VIP1番席）（+ 10分）（50分後に自動退室）",
+			wantReply:        "@テストユーザー さんが席を移動しました🚶 2→VIP1番席「元の作業」+10分（あと50分で自動退室）",
 		},
 		{
 			name:            "通常席在席中のメンバーが席番号なし/in（work/min/order付き）でメンバー席へ移動",
@@ -468,7 +468,7 @@ func TestSystem_In_RoomSwitchWithoutSeatID(t *testing.T) {
 			wantUntilExitMin:  45,
 			wantMenuCode:      "black-tea",
 			wantOrderRecorded: true,
-			wantReply:         "@テストユーザー さんが席を移動しました🚶（作業内容：\"英語\"）（2→VIP1番席）（+ 10分）（45分後に自動退室）紅茶の注文を受け付けました🍽（本日1回目）",
+			wantReply:         "@テストユーザー さんが席を移動しました🚶 2→VIP1番席「英語」+10分（あと45分で自動退室）紅茶の注文を受け付けました🍽（本日1回目）",
 		},
 		{
 			name:            "メンバー席在席中のユーザーが席番号なし!inで通常席へ移動（オプションなし）",
@@ -494,7 +494,7 @@ func TestSystem_In_RoomSwitchWithoutSeatID(t *testing.T) {
 			wantWorkName:     "読書",
 			wantUntilExitMin: 50,
 			wantMenuCode:     "coffee",
-			wantReply:        "@テストユーザー さんが席を移動しました🚶（作業内容：\"読書\"）（VIP2→1番席）（+ 10分）（50分後に自動退室）",
+			wantReply:        "@テストユーザー さんが席を移動しました🚶 VIP2→1番席「読書」+10分（あと50分で自動退室）",
 		},
 		{
 			name:            "メンバー席在席中のユーザーが席番号なし!in（work/min/order付き）で通常席へ移動",
@@ -528,7 +528,7 @@ func TestSystem_In_RoomSwitchWithoutSeatID(t *testing.T) {
 			wantUntilExitMin:  30,
 			wantMenuCode:      "black-tea",
 			wantOrderRecorded: true,
-			wantReply:         "@テストユーザー さんが席を移動しました🚶（作業内容：\"数学\"）（VIP2→1番席）（+ 10分）（30分後に自動退室）紅茶の注文を受け付けました🍽（本日1回目）",
+			wantReply:         "@テストユーザー さんが席を移動しました🚶 VIP2→1番席「数学」+10分（あと30分で自動退室）紅茶の注文を受け付けました🍽（本日1回目）",
 		},
 	}
 
@@ -873,7 +873,7 @@ func TestSystem_In_RoomSwitchWithoutSeatID_RetriedTransactionReresolvesWithoutMu
 	mockDB.EXPECT().UpdateUserLastEnteredDate(gomock.Any(), "test_user_id", fixedNow).Return(nil).Times(2)
 
 	mockLiveChatBot := mock_youtubebot.NewMockLiveChatBot(ctrl)
-	mockLiveChatBot.EXPECT().PostMessage(gomock.Any(), "@テストユーザー さんが席を移動しました🚶（作業内容：\"元の作業\"）（2→VIP2番席）（+ 10分）（50分後に自動退室）").Return(nil).Times(1)
+	mockLiveChatBot.EXPECT().PostMessage(gomock.Any(), "@テストユーザー さんが席を移動しました🚶 2→VIP2番席「元の作業」+10分（あと50分で自動退室）").Return(nil).Times(1)
 
 	app := WorkspaceApp{
 		Configs:                  &Configs{Constants: constants},
@@ -1188,7 +1188,7 @@ func TestSystem_In_DifferentSeatIDWhileSeatedMoves(t *testing.T) {
 			targetIsMember:  true,
 			currentSeatID:   1,
 			targetSeatID:    1,
-			wantReply:       "@テストユーザー さんが席を移動しました🚶（作業内容：\"元の作業\"）（1→VIP1番席）（+ 10分）（50分後に自動退室）",
+			wantReply:       "@テストユーザー さんが席を移動しました🚶 1→VIP1番席「元の作業」+10分（あと50分で自動退室）",
 		},
 		{
 			name:            "メンバー席VIP1在席のユーザーが通常席の同番号(!1)を指定して1番席へ席移動",
@@ -1197,7 +1197,7 @@ func TestSystem_In_DifferentSeatIDWhileSeatedMoves(t *testing.T) {
 			targetIsMember:  false,
 			currentSeatID:   1,
 			targetSeatID:    1,
-			wantReply:       "@テストユーザー さんが席を移動しました🚶（作業内容：\"元の作業\"）（VIP1→1番席）（+ 10分）（50分後に自動退室）",
+			wantReply:       "@テストユーザー さんが席を移動しました🚶 VIP1→1番席「元の作業」+10分（あと50分で自動退室）",
 		},
 		{
 			name:            "通常席1番在席のユーザーが同一ルームの別番号(!2)を指定して2番席へ席移動",
@@ -1206,7 +1206,7 @@ func TestSystem_In_DifferentSeatIDWhileSeatedMoves(t *testing.T) {
 			targetIsMember:  false,
 			currentSeatID:   1,
 			targetSeatID:    2,
-			wantReply:       "@テストユーザー さんが席を移動しました🚶（作業内容：\"元の作業\"）（1→2番席）（+ 10分）（50分後に自動退室）",
+			wantReply:       "@テストユーザー さんが席を移動しました🚶 1→2番席「元の作業」+10分（あと50分で自動退室）",
 		},
 	}
 
