@@ -146,7 +146,9 @@ func (app *WorkspaceApp) OrganizeDBResume(ctx context.Context, isMemberRoom bool
 				return nil
 			}
 
-			resume := seat.State == repository.BreakState && seat.CurrentStateUntil.Before(jstNow)
+			// 自動退室予定（Until）に達した席は復帰させず、次の自動退室に任せる。
+			// 復帰させると Until より後に作業が始まり、自動退室までの時間が作業時間に余分に加算される。
+			resume := seat.State == repository.BreakState && seat.CurrentStateUntil.Before(jstNow) && jstNow.Before(seat.Until)
 
 			// 以下書き込みのみ
 

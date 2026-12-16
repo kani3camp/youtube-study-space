@@ -18,9 +18,11 @@ import (
 	"google.golang.org/grpc/status"
 
 	"app.modules/core/i18n"
+	i18nmsg "app.modules/core/i18n/typed"
 	"app.modules/core/repository"
 	"app.modules/core/timeutil"
 	"app.modules/core/utils"
+	"app.modules/core/workspaceapp/presenter"
 	"app.modules/internal/integrationtest"
 )
 
@@ -533,66 +535,105 @@ func TestForceMoveRaceWithOutDoesNotReenter(t *testing.T) {
 	}
 }
 
+// systemMoveCase は、システム都合の席移動を行う処理と、移動前に利用者が座っている席を表す。
+type systemMoveCase struct {
+	name         string
+	constants    repository.ConstantsConfigDoc
+	seatID       int
+	isMemberSeat bool
+	// moveTransaction は、席移動のトランザクションが何番目のトランザクションか。
+	moveTransaction int
+	run             func(app *WorkspaceApp, snapshot repository.SeatDoc) error
+	// systemMessages は、席移動の有無によらず投稿される件数（座席数の削減の告知など）。
+	systemMessages int
+	// 処理の後に保存されているべき席数の上限。
+	wantMaxSeats, wantMemberMaxSeats int
+}
+
+// systemMoveCases は、長時間入室制限と、席数を5から3へ減らす場合の席移動を返す。
+func systemMoveCases() []systemMoveCase {
+	ctx := context.Background()
+	shrinkConstants := raceConstants
+	shrinkConstants.MaxSeats = 5
+	shrinkConstants.MemberMaxSeats = 5
+	shrinkConstants.DesiredMaxSeats = 3
+	shrinkConstants.DesiredMemberMaxSeats = 3
+	shrinkConstants.RecentThresholdMin = 600
+	return []systemMoveCase{
+		{"長時間入室制限", raceConstants, 1, false, 2, func(app *WorkspaceApp, snapshot repository.SeatDoc) error {
+			return app.OrganizeDBForceMove(ctx, []repository.SeatDoc{snapshot}, false)
+		}, 0, raceConstants.MaxSeats, raceConstants.MemberMaxSeats},
+		{"一般席の削減", shrinkConstants, 5, false, 1, func(app *WorkspaceApp, _ repository.SeatDoc) error {
+			return app.adjustGeneralSeats(ctx, shrinkConstants)
+		}, 1, 3, 5},
+		{"メンバー席の削減", shrinkConstants, 5, true, 1, func(app *WorkspaceApp, _ repository.SeatDoc) error {
+			return app.adjustMemberSeats(ctx, shrinkConstants)
+		}, 1, 5, 3},
+	}
+}
+
+// prepare は、seat の利用者だけが入室している状態を作り、保存された座席を返す。
+func (c systemMoveCase) prepare(t *testing.T, seat repository.SeatDoc) (*repository.FirestoreControllerImplements, repository.SeatDoc) {
+	t.Helper()
+	ctx := context.Background()
+	integrationtest.ResetFirestore(t)
+	require.NoError(t, i18n.LoadLocaleFolderFS())
+	repo := integrationtest.NewFirestoreController(t)
+	_, err := repo.FirestoreClient().Collection(repository.CONFIG).Doc(repository.SystemConstantsConfigDocName).Set(ctx, c.constants)
+	require.NoError(t, err)
+	require.NoError(t, repo.CreateUser(ctx, nil, seat.UserID, repository.UserDoc{IsContinuousActive: true, CurrentActivityStateStarted: seat.EnteredAt}))
+	createSeat(t, repo, seat, c.isMemberSeat)
+	require.NoError(t, repo.CreateUserActivityDoc(ctx, nil, repository.UserActivityDoc{
+		UserID: seat.UserID, ActivityType: repository.EnterRoomActivity, SeatID: seat.SeatID, IsMemberSeat: c.isMemberSeat, TakenAt: seat.EnteredAt,
+	}))
+	snapshot, err := repo.ReadSeat(ctx, nil, seat.SeatID, c.isMemberSeat)
+	require.NoError(t, err)
+	return repo, snapshot
+}
+
+func (c systemMoveCase) requireMaxSeats(t *testing.T, repo *repository.FirestoreControllerImplements) {
+	t.Helper()
+	constants, err := repo.ReadSystemConstantsConfig(context.Background(), nil)
+	require.NoError(t, err)
+	assert.Equal(t, c.wantMaxSeats, constants.MaxSeats)
+	assert.Equal(t, c.wantMemberMaxSeats, constants.MemberMaxSeats)
+}
+
 // システム都合の席移動は、移動の判断と席移動のトランザクションの間に利用者の席が変わった場合、
-// 退室した利用者を入室させず、移動の理由がなくなった利用者も移動させない。
-func TestSystemSeatMoveSkipsUserNoLongerTargeted(t *testing.T) {
+// 退室した利用者を入室させず、移動の理由がなくなった利用者も移動させない。理由が残っている利用者は移動させる。
+// どの場合も、席数の上限の更新まで完了する。
+func TestSystemSeatMoveReevaluatesLatestSeat(t *testing.T) {
 	integrationtest.RequireFirestoreEmulator(t)
 	now := time.Date(2026, 10, 24, 12, 0, 0, 0, timeutil.JapanLocation())
 	nowFunc := func() time.Time { return now }
 	ctx := context.Background()
-	shrinkConstants := raceConstants
-	shrinkConstants.DesiredMaxSeats = 3
-	shrinkConstants.DesiredMemberMaxSeats = 3
-	shrinkConstants.RecentThresholdMin = 600
 
-	systemMoves := []struct {
-		name         string
-		constants    repository.ConstantsConfigDoc
-		seatID       int
-		isMemberSeat bool
-		// moveTransaction は、席移動のトランザクションが何番目のトランザクションか。
-		moveTransaction int
-		run             func(app *WorkspaceApp, snapshot repository.SeatDoc) error
-		// noMoveMessages は、席移動がないときにシステムが投稿する件数（座席数の削減の告知など）。
-		noMoveMessages int
-	}{
-		{"長時間入室制限", raceConstants, 1, false, 2, func(app *WorkspaceApp, snapshot repository.SeatDoc) error {
-			return app.OrganizeDBForceMove(ctx, []repository.SeatDoc{snapshot}, false)
-		}, 0},
-		{"一般席の削減", shrinkConstants, 4, false, 1, func(app *WorkspaceApp, _ repository.SeatDoc) error {
-			return app.adjustGeneralSeats(ctx, shrinkConstants)
-		}, 1},
-		{"メンバー席の削減", shrinkConstants, 4, true, 1, func(app *WorkspaceApp, _ repository.SeatDoc) error {
-			return app.adjustMemberSeats(ctx, shrinkConstants)
-		}, 1},
+	moveTo := func(seatID int) func(app *WorkspaceApp, isMemberSeat bool) error {
+		return func(app *WorkspaceApp, isMemberSeat bool) error {
+			return app.In(ctx, &utils.InOption{IsSeatIDSet: true, SeatID: seatID, IsMemberSeat: isMemberSeat, MinWorkOrderOption: &utils.MinWorkOrderOption{}})
+		}
 	}
 	userActions := []struct {
-		name      string
-		run       func(app *WorkspaceApp, isMemberSeat bool) error
-		wantSeats int
+		name string
+		run  func(app *WorkspaceApp, isMemberSeat bool) error
+		// wantSeatID は、処理の後に利用者が座っている席。0 なら退室している。
+		wantSeatID int
+		wantMoved  bool
+		shrinkOnly bool
 	}{
-		{"退室", func(app *WorkspaceApp, _ bool) error { return app.Out(ctx) }, 0},
-		{"別の席へ移動", func(app *WorkspaceApp, isMemberSeat bool) error {
-			return app.In(ctx, &utils.InOption{IsSeatIDSet: true, SeatID: 3, IsMemberSeat: isMemberSeat, MinWorkOrderOption: &utils.MinWorkOrderOption{}})
-		}, 1},
+		{"退室", func(app *WorkspaceApp, _ bool) error { return app.Out(ctx) }, 0, false, false},
+		{"移動の理由がない席へ移動", moveTo(3), 3, false, false},
+		{"新しい上限を超える別の席へ移動", moveTo(4), 1, true, true},
 	}
 
-	for _, systemMove := range systemMoves {
+	for _, systemMove := range systemMoveCases() {
 		for _, action := range userActions {
+			if action.shrinkOnly && systemMove.wantMaxSeats == systemMove.constants.MaxSeats && systemMove.wantMemberMaxSeats == systemMove.constants.MemberMaxSeats {
+				continue
+			}
 			t.Run(systemMove.name+"の判断の後に利用者が"+action.name, func(t *testing.T) {
-				integrationtest.ResetFirestore(t)
-				require.NoError(t, i18n.LoadLocaleFolderFS())
-				repo := integrationtest.NewFirestoreController(t)
-				_, err := repo.FirestoreClient().Collection(repository.CONFIG).Doc(repository.SystemConstantsConfigDocName).Set(ctx, systemMove.constants)
-				require.NoError(t, err)
 				seat := longSittingSeat(now, systemMove.seatID)
-				require.NoError(t, repo.CreateUser(ctx, nil, seat.UserID, repository.UserDoc{IsContinuousActive: true, CurrentActivityStateStarted: seat.EnteredAt}))
-				createSeat(t, repo, seat, systemMove.isMemberSeat)
-				require.NoError(t, repo.CreateUserActivityDoc(ctx, nil, repository.UserActivityDoc{
-					UserID: seat.UserID, ActivityType: repository.EnterRoomActivity, SeatID: seat.SeatID, IsMemberSeat: systemMove.isMemberSeat, TakenAt: seat.EnteredAt,
-				}))
-				snapshot, err := repo.ReadSeat(ctx, nil, seat.SeatID, systemMove.isMemberSeat)
-				require.NoError(t, err)
+				repo, snapshot := systemMove.prepare(t, seat)
 
 				transactions := 0
 				acted := false
@@ -615,14 +656,135 @@ func TestSystemSeatMoveSkipsUserNoLongerTargeted(t *testing.T) {
 
 				require.True(t, acted, "席移動のトランザクションの前に割り込めていない")
 				seats := seatsOfUser(t, repo, seat.UserID)
-				require.Len(t, seats, action.wantSeats)
-				if action.wantSeats == 1 {
-					assert.Equal(t, 3, seats[0].SeatID, "本人が選んだ席から動かさない")
+				if action.wantSeatID == 0 {
+					require.Empty(t, seats)
+				} else {
+					require.Len(t, seats, 1)
+					assert.Equal(t, action.wantSeatID, seats[0].SeatID)
 				}
-				assert.Len(t, systemApp.chat.Messages(), systemMove.noMoveMessages, "移動しなかった利用者に投稿しない: %v", systemApp.chat.Messages())
+				wantMessages := systemMove.systemMessages
+				if action.wantMoved {
+					wantMessages++
+				}
+				assert.Len(t, systemApp.chat.Messages(), wantMessages, "移動しなかった利用者に投稿しない: %v", systemApp.chat.Messages())
 				assert.Empty(t, systemApp.alerts.Alerts())
+				systemMove.requireMaxSeats(t, repo)
 			})
 		}
+	}
+}
+
+// 休憩中の利用者をシステム都合で移動しても休憩状態を引き継ぎ、休憩の終了予定は自動退室予定を超えない。
+func TestSystemSeatMoveKeepsBreakWithinExit(t *testing.T) {
+	integrationtest.RequireFirestoreEmulator(t)
+	now := time.Date(2026, 10, 24, 12, 0, 0, 0, timeutil.JapanLocation())
+
+	for _, systemMove := range systemMoveCases() {
+		t.Run(systemMove.name, func(t *testing.T) {
+			seat := longSittingSeat(now, systemMove.seatID)
+			seat.State = repository.BreakState
+			seat.CurrentStateStartedAt = now.Add(-5 * time.Minute)
+			seat.CurrentSegmentStartedAt = seat.CurrentStateStartedAt
+			// 移動後の自動退室予定は分単位に切り捨てられ、移動前の休憩の終了予定より早くなる。
+			seat.Until = now.Add(20*time.Minute + 59*time.Second)
+			seat.CurrentStateUntil = seat.Until
+			repo, snapshot := systemMove.prepare(t, seat)
+
+			systemApp := newRaceApp(repo, systemMove.constants, func() time.Time { return now })
+			require.NoError(t, systemMove.run(systemApp.WorkspaceApp, snapshot))
+
+			seats := seatsOfUser(t, repo, seat.UserID)
+			require.Len(t, seats, 1)
+			moved := seats[0]
+			assert.NotEqual(t, seat.SeatID, moved.SeatID)
+			assert.Equal(t, repository.BreakState, moved.State)
+			assert.True(t, moved.CurrentStateStartedAt.Equal(seat.CurrentStateStartedAt), "休憩の開始時刻は引き継ぐ")
+			assert.Equal(t, 20*time.Minute, moved.Until.Sub(now), "自動退室予定は延びない")
+			assert.Equal(t, 20*time.Minute, moved.CurrentStateUntil.Sub(now), "休憩の終了予定が自動退室予定を超えている")
+			systemMove.requireMaxSeats(t, repo)
+		})
+	}
+}
+
+// failingCreateSeatRepository は、座席の作成を必ず失敗させる。
+type failingCreateSeatRepository struct {
+	*repository.FirestoreControllerImplements
+	attempts int
+}
+
+func (r *failingCreateSeatRepository) CreateSeat(*firestore.Transaction, repository.SeatDoc, bool) error {
+	r.attempts++
+	return status.Error(codes.Internal, "synthetic create failure")
+}
+
+// 強制移動が確定しなければ、移動の案内を投稿しない。利用者は元の席に残る。
+func TestForceMoveFailureDoesNotAnnounceMove(t *testing.T) {
+	integrationtest.RequireFirestoreEmulator(t)
+	now := time.Date(2026, 10, 24, 12, 0, 0, 0, timeutil.JapanLocation())
+	nowFunc := func() time.Time { return now }
+	ctx := context.Background()
+	repo, snapshot := longSittingRaceFixture(t, now)
+	announcement := i18nmsg.OthersForceMove(snapshot.UserDisplayName, presenter.SeatIDStr(snapshot.SeatID, false))
+
+	failingRepo := &failingCreateSeatRepository{FirestoreControllerImplements: repo}
+	failed := newRaceApp(failingRepo, raceConstants, nowFunc)
+	require.Error(t, failed.OrganizeDBForceMove(ctx, []repository.SeatDoc{snapshot}, false))
+	require.Positive(t, failingRepo.attempts, "席移動まで進んでいない")
+	assert.NotContains(t, failed.chat.Messages(), announcement)
+	seats := seatsOfUser(t, repo, snapshot.UserID)
+	require.Len(t, seats, 1)
+	assert.True(t, snapshot.Equal(seats[0]), "席が変更されている: %+v", seats[0])
+
+	// 確定したときは、結果より先に案内を投稿する。
+	succeeded := newRaceApp(repo, raceConstants, nowFunc)
+	require.NoError(t, succeeded.OrganizeDBForceMove(ctx, []repository.SeatDoc{snapshot}, false))
+	messages := succeeded.chat.Messages()
+	require.Len(t, messages, 2)
+	assert.Equal(t, announcement, messages[0])
+	assert.Contains(t, messages[1], "1→2番席")
+}
+
+// 退室コマンドと自動退室が重なっても退室は1回だけ行われ、作業時間と RP は二重に加算されない。
+func TestOutRaceWithAutoExitExitsOnce(t *testing.T) {
+	integrationtest.RequireFirestoreEmulator(t)
+	now := time.Date(2026, 10, 24, 12, 0, 0, 0, timeutil.JapanLocation())
+	nowFunc := func() time.Time { return now }
+	ctx := context.Background()
+	seat := longSittingSeat(now, 1)
+	seat.Until = now.Add(-time.Minute)
+	seat.CurrentStateUntil = seat.Until
+
+	for _, tt := range []struct {
+		name             string
+		order            raceOrder
+		wantOutReply     string
+		wantAutoExitChat int
+	}{
+		{"自動退室が先に確定: 退室済みと返信する", interruptFirst, "すでに退室", 1},
+		{"退室コマンドが先に確定: 自動退室は何も投稿しない", operationFirst, "退室しました", 0},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			f := newSystemSeatMoveFixture(t, raceConstants, seat)
+			var userApp, batchApp raceApp
+			runSeatRace(t, f.repo, tt.order, func(operationRepo repository.Repository) error {
+				userApp = newRaceApp(operationRepo, raceConstants, nowFunc)
+				userApp.SetProcessedUser(seat.UserID, seat.UserDisplayName, "", false, false, false)
+				return userApp.Out(ctx)
+			}, func(interruptRepo repository.Repository) error {
+				batchApp = newRaceApp(interruptRepo, raceConstants, nowFunc)
+				return batchApp.OrganizeDBAutoExit(ctx, false)
+			})
+
+			assert.Empty(t, seatsOfUser(t, f.repo, seat.UserID))
+			require.Len(t, userApp.chat.Messages(), 1)
+			assert.Contains(t, userApp.chat.Messages()[0], tt.wantOutReply)
+			assert.Len(t, batchApp.chat.Messages(), tt.wantAutoExitChat)
+			assert.Empty(t, batchApp.alerts.Alerts())
+			assert.Equal(t, 1, countDocsOfUser(t, f.repo, repository.WorkSegments, seat.UserID), "退室の作業区間は1件だけ")
+			user, err := f.repo.ReadUser(ctx, nil, seat.UserID)
+			require.NoError(t, err)
+			assert.Equal(t, int(now.Sub(seat.EnteredAt).Seconds()), user.TotalStudySec, "作業時間は1回だけ加算される")
+		})
 	}
 }
 
@@ -659,17 +821,28 @@ func TestSystemSeatMoveCarriesLatestSeat(t *testing.T) {
 //
 // Emulator はトランザクション内クエリでコレクション全体をロックするため、別々の利用者の操作も互いに競合する。
 // 1つの操作が複数回の試行を要しても、SDK の上限の範囲で完了することを確認する。
+//
+// 各段階に自動退室と休憩復帰の対象を用意し、バッチの更新と利用者の操作を実際に競合させる。
+// どちらの対象でもない席も本番の規模で置き、席数が多くても完了することを確かめる。
 func TestConcurrentUsersCompleteWithoutRetryExhaustion(t *testing.T) {
 	integrationtest.RequireFirestoreEmulator(t)
 	integrationtest.ResetFirestore(t)
 	require.NoError(t, i18n.LoadLocaleFolderFS())
-	const users = 4
+	const (
+		users = 4
+		// 各段階で用意する、自動退室と休憩復帰の対象の人数。
+		expiredPerStep = 2
+		idleSeats      = 150
+		// 対象の席と対象外の席は、利用者が使う番号と重ならない範囲に置く。
+		firstBatchSeatID = 2*users + 1
+		firstIdleSeatID  = 101
+	)
 	repo := integrationtest.NewFirestoreController(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 	start := time.Date(2026, 10, 24, 12, 0, 0, 0, timeutil.JapanLocation())
 	constants := raceConstants
-	constants.MaxSeats = 2*users + 1
+	constants.MaxSeats = firstIdleSeatID + idleSeats
 	constants.RecentThresholdMin = 600
 	_, err := repo.FirestoreClient().Collection(repository.CONFIG).Doc(repository.SystemConstantsConfigDocName).Set(ctx, constants)
 	require.NoError(t, err)
@@ -680,7 +853,47 @@ func TestConcurrentUsersCompleteWithoutRetryExhaustion(t *testing.T) {
 		require.NoError(t, repo.CreateUser(ctx, nil, userIDs[i], repository.UserDoc{IsContinuousActive: true, CurrentActivityStateStarted: start}))
 	}
 
-	var maxAttempts atomic.Int64
+	idleSeat := func(i int) repository.SeatDoc {
+		return repository.SeatDoc{
+			SeatID: firstIdleSeatID + i, UserID: fmt.Sprintf("UCsyntheticIdle%09d", i), SessionID: fmt.Sprintf("synthetic-idle-%d", i),
+			UserDisplayName: "対象外ユーザー", WorkName: "対象外", State: repository.WorkState, EnteredAt: start, Until: start.Add(5 * time.Hour),
+			CurrentStateStartedAt: start, CurrentStateUntil: start.Add(5 * time.Hour), CurrentSegmentStartedAt: start,
+		}
+	}
+	require.NoError(t, repo.FirestoreClient().RunTransaction(ctx, func(_ context.Context, tx *firestore.Transaction) error {
+		for i := range idleSeats {
+			if err := repo.CreateSeat(tx, idleSeat(i), false); err != nil {
+				return fmt.Errorf("create idle seat: %w", err)
+			}
+		}
+		return nil
+	}))
+	// createBatchSeats は、now の定時処理で自動退室または休憩復帰する席を作る。どちらも30分前に入室している。
+	createBatchSeats := func(step int, now time.Time, state repository.SeatState) []repository.SeatDoc {
+		seats := make([]repository.SeatDoc, expiredPerStep)
+		for i := range seats {
+			seatID := firstBatchSeatID + step*2*expiredPerStep + i
+			enteredAt := now.Add(-30 * time.Minute)
+			seat := repository.SeatDoc{
+				State: state, EnteredAt: enteredAt, Until: now.Add(-time.Second),
+				CurrentStateStartedAt: enteredAt, CurrentStateUntil: now.Add(-time.Second), CurrentSegmentStartedAt: enteredAt,
+			}
+			if state == repository.BreakState {
+				seatID += expiredPerStep
+				seat.Until = now.Add(5 * time.Hour)
+			}
+			seat.SeatID = seatID
+			seat.UserID = fmt.Sprintf("UCsyntheticBatch%08d", seatID)
+			seat.SessionID = fmt.Sprintf("synthetic-batch-%d", seatID)
+			seat.UserDisplayName = fmt.Sprintf("定時処理の対象%d", seatID)
+			require.NoError(t, repo.CreateUser(ctx, nil, seat.UserID, repository.UserDoc{IsContinuousActive: true, CurrentActivityStateStarted: start}))
+			createSeat(t, repo, seat, false)
+			seats[i] = seat
+		}
+		return seats
+	}
+
+	var maxAttempts, batchRetries atomic.Int64
 	steps := []struct {
 		name string
 		run  func(app *WorkspaceApp, i int) error
@@ -701,6 +914,8 @@ func TestConcurrentUsersCompleteWithoutRetryExhaustion(t *testing.T) {
 	}
 	for stepIndex, step := range steps {
 		now := start.Add(time.Duration(stepIndex+1) * time.Minute)
+		exiting := createBatchSeats(stepIndex, now, repository.WorkState)
+		resuming := createBatchSeats(stepIndex, now, repository.BreakState)
 		var wg sync.WaitGroup
 		ready := make(chan struct{})
 		errs := make([]error, users+1)
@@ -709,6 +924,9 @@ func TestConcurrentUsersCompleteWithoutRetryExhaustion(t *testing.T) {
 			go func() {
 				defer wg.Done()
 				app := newRaceApp(&hookedRepository{FirestoreControllerImplements: repo, beforeAttempt: func(attempt int) {
+					if slot == users && attempt > 1 {
+						batchRetries.Add(1)
+					}
 					for n := int64(attempt); ; {
 						current := maxAttempts.Load()
 						if n <= current || maxAttempts.CompareAndSwap(current, n) {
@@ -747,11 +965,30 @@ func TestConcurrentUsersCompleteWithoutRetryExhaustion(t *testing.T) {
 				require.Equal(t, users+i+1, seats[0].SeatID)
 			}
 		}
+		for _, seat := range exiting {
+			require.Empty(t, seatsOfUser(t, repo, seat.UserID), "%s: 期限切れの席が自動退室していない", step.name)
+			user, err := repo.ReadUser(ctx, nil, seat.UserID)
+			require.NoError(t, err)
+			require.True(t, user.LastExited.Equal(now))
+			require.Equal(t, 30*60, user.TotalStudySec, "自動退室の作業時間が1回だけ加算される")
+		}
+		for _, seat := range resuming {
+			seats := seatsOfUser(t, repo, seat.UserID)
+			require.Len(t, seats, 1)
+			require.Equal(t, repository.WorkState, seats[0].State, "%s: 休憩が終わった席が復帰していない", step.name)
+			require.True(t, seats[0].CurrentStateStartedAt.Equal(now))
+		}
 	}
 	for _, userID := range userIDs {
 		user, err := repo.ReadUser(ctx, nil, userID)
 		require.NoError(t, err)
 		assert.Equal(t, 2*60, user.TotalStudySec, "入室から休憩開始までの作業時間が1回だけ加算される")
 	}
-	t.Logf("max attempts per transaction: %d (limit %d)", maxAttempts.Load(), firestore.DefaultTransactionMaxAttempts)
+	for i := range idleSeats {
+		want := idleSeat(i)
+		got, err := repo.ReadSeat(ctx, nil, want.SeatID, false)
+		require.NoError(t, err)
+		require.True(t, want.Equal(got), "対象外の席が変更されている: %+v", got)
+	}
+	t.Logf("max attempts per transaction: %d (limit %d), batch retries: %d", maxAttempts.Load(), firestore.DefaultTransactionMaxAttempts, batchRetries.Load())
 }

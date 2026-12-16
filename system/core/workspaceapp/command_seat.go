@@ -140,19 +140,24 @@ func (app *WorkspaceApp) enterOrMoveSeat(ctx context.Context, inOption *utils.In
 			return fmt.Errorf("in ReadUser(): %w", err)
 		}
 
-		// 作業時間が指定されているか？
-		if !option.MinWorkOrderOption.IsDurationMinSet {
-			if userDoc.DefaultStudyMin == 0 {
-				option.MinWorkOrderOption.DurationMin = app.Configs.Constants.DefaultWorkTimeMin
-			} else {
-				option.MinWorkOrderOption.DurationMin = userDoc.DefaultStudyMin
+		// 新規入室のときだけ、作業時間の既定値と席の色を決める。
+		// 席移動では移動元の席と退室後の累計から moveSeat が決め、同じ席に留まる場合はどちらも変えない。
+		var seatAppearance repository.SeatAppearance
+		if !isInRoom {
+			// 作業時間が指定されているか？
+			if !option.MinWorkOrderOption.IsDurationMinSet {
+				if userDoc.DefaultStudyMin == 0 {
+					option.MinWorkOrderOption.DurationMin = app.Configs.Constants.DefaultWorkTimeMin
+				} else {
+					option.MinWorkOrderOption.DurationMin = userDoc.DefaultStudyMin
+				}
 			}
-		}
 
-		// ランクから席の色を決定
-		seatAppearance, err := app.GetUserRealtimeSeatAppearance(ctx, tx, app.ProcessedUserID)
-		if err != nil {
-			return fmt.Errorf("in GetUserRealtimeSeatAppearance(): %w", err)
+			// ランクから席の色を決定
+			seatAppearance, err = app.GetUserRealtimeSeatAppearance(ctx, tx, app.ProcessedUserID)
+			if err != nil {
+				return fmt.Errorf("in GetUserRealtimeSeatAppearance(): %w", err)
+			}
 		}
 
 		var totalOrderCount int64
@@ -354,7 +359,7 @@ func (app *WorkspaceApp) enterOrMoveSeat(ctx context.Context, inOption *utils.In
 		slog.InfoContext(ctx, "system seat move skipped", "reason", "seat_no_longer_targeted")
 		return nil
 	}
-	if systemMove != nil && systemMove.announcement != "" {
+	if txErr == nil && systemMove != nil && systemMove.announcement != "" {
 		app.MessageToLiveChat(ctx, systemMove.announcement)
 	}
 	if txErr != nil {

@@ -968,7 +968,7 @@ type systemSeatMove struct {
 	// 移動の判断に使ったスナップショットは古くなりうるため、確定する試行ごとに評価する。
 	isTarget func(currentSeat repository.SeatDoc, isMemberSeat bool) bool
 	// announcement は、移動の結果より先にライブチャットへ投稿する案内。空なら投稿しない。
-	// 移動の対象でなくなっていた利用者には投稿しない。
+	// 移動が確定したときだけ投稿し、移動の対象でなくなっていた場合や失敗した場合は投稿しない。
 	announcement string
 }
 

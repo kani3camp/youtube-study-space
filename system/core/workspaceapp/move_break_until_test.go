@@ -38,6 +38,7 @@ func TestIn_MoveKeepsBreakEndWithinExit(t *testing.T) {
 		{"通常席から通常席", false, false, 2},
 		{"通常席からメンバー席", false, true, 1},
 		{"メンバー席から通常席", true, false, 1},
+		{"メンバー席からメンバー席", true, true, 2},
 	}
 	tests := []struct {
 		name           string
