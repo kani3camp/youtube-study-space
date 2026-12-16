@@ -29,8 +29,8 @@ export default function MenuPage() {
 				</Heading>
 				<p className={styles.lead}>
 					<Translate id="menu.lead">
-						ライブチャットに「!order
-						番号」と書き込むと、注文した品が席の左上に表示されます。品を押すと、そのコマンドをコピーできます。
+						架空のメニューです（無料）。品を押すと「!order
+						番号」をコピーできます。ライブチャットに送ると、配信画面の席の左上に表示されます。
 					</Translate>
 				</p>
 				{menu.dataset === 'sample' && (
@@ -46,9 +46,6 @@ export default function MenuPage() {
 						<Translate id="menu.limitNote">
 							注文できる回数には1日の上限があります。YouTubeメンバーは上限なしで注文できます。
 						</Translate>
-					</li>
-					<li>
-						<Translate id="menu.fictionNote">架空の注文です。料金はかかりません。</Translate>
 					</li>
 				</ul>
 			</main>

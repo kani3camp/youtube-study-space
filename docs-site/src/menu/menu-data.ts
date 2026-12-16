@@ -2,12 +2,14 @@
  * メニューのページ（/menu）が読む `src/data/menu.json` の形と、その検査。
  *
  * このファイルは Node 単体（型除去）でも動くよう、型注釈と `import type` だけを使う。
- * 書き出し側（tools/menu-image-generator）も、出力を書いたあとにこの検査を通す。
  *
- * 番号（`number`）は並び順から計算し直さず、データに書かれた値をそのまま使う。
- * 番号は正の整数で、重複せず、`items` が番号の昇順に並んでいればよい。
- * 途中の番号が抜けていても、201 番から始まっていてもよい。
- * 品が 0 件のデータも許す（ページは「今はメニューがありません」と出す）。
+ * 番号（`number`）は `menu.json` に書かれた値がそのまま正本で、並べ替えも振り直しもしない。
+ * 検査するのは、1 以上の整数で重複しないことだけ。抜けた番号があってもよく、
+ * `items` は書かれた順に表示する。
+ * 品が 0 件のデータも正しい状態で、ページは「準備中」の表示を出す。
+ *
+ * 絵は PNG か WebP だけを許す。SVG はブラウザで直接開くとスクリプトが動きうるため、
+ * 置くこともできない（検査で断る）。
  */
 
 export const MENU_SCHEMA_VERSION = 1;
@@ -21,7 +23,7 @@ export type MenuNames = { ja: string } & Partial<Record<Exclude<MenuLocale, 'ja'
 export type MenuItem = {
 	/** `!order` に書く番号。 */
 	number: number;
-	/** Firestore の `menu` の `code`。品を見分ける鍵で、番号とは別。 */
+	/** 品を見分ける鍵。番号とは別で、見本の品は `sample-` で始める。 */
 	code: string;
 	names: MenuNames;
 	/** サイトのルートからの絵のパス（`img/menu/` の下）。 */
@@ -29,8 +31,8 @@ export type MenuItem = {
 };
 
 /**
- * `real`: 本物のメニュー。どこから作ったか（Firestore か Git のファイルか）は問わない。
- * `sample`: 実環境につながずに試すための見本。公開してはいけない。
+ * `real`: 本物のメニュー。
+ * `sample`: 試すための見本。公開してはいけない。
  */
 export type MenuDataset = 'real' | 'sample';
 
@@ -44,8 +46,7 @@ export const MENU_IMAGE_DIR = 'img/menu';
 /** 見本の品の `code` は、必ずこの接頭辞で始める。本物の品はこの接頭辞を使わない。 */
 export const SAMPLE_CODE_PREFIX = 'sample-';
 
-const IMAGE_FILE_PATTERN = /\.(svg|png|webp|jpg)$/;
-const IMAGE_PATH_PATTERN = /^img\/menu\/[A-Za-z0-9_-]+\.(svg|png|webp|jpg)$/;
+const IMAGE_PATH_PATTERN = /^img\/menu\/[A-Za-z0-9_-]+\.(png|webp)$/;
 const ITEM_KEYS = ['number', 'code', 'names', 'image'];
 
 const isPlainObject = (value: unknown): value is Record<string, unknown> =>
@@ -71,7 +72,9 @@ function validateItem(item: unknown, label: string, errors: string[]): void {
 		errors.push(`${label}: code が空です`);
 	}
 	if (typeof item.image !== 'string' || !IMAGE_PATH_PATTERN.test(item.image)) {
-		errors.push(`${label}: image は ${MENU_IMAGE_DIR}/<名前>.svg などの形にしてください`);
+		errors.push(
+			`${label}: image は ${MENU_IMAGE_DIR}/<名前>.png か .webp の形にしてください（SVG は使えません）`
+		);
 	}
 	if (!isPlainObject(item.names)) {
 		errors.push(`${label}: names がありません`);
@@ -97,12 +100,6 @@ function validateNumbers(items: MenuItem[], errors: string[]): void {
 			errors.push(`番号 ${item.number} が重複しています（${earlier} と ${item.code}）`);
 		} else {
 			seen.set(item.number, item.code);
-		}
-	}
-	for (let i = 1; i < items.length; i++) {
-		if (items[i].number < items[i - 1].number) {
-			errors.push('items は number の昇順に並べてください');
-			break;
 		}
 	}
 }
@@ -190,43 +187,32 @@ export function findReleaseProblems(data: MenuData): string[] {
 	return [];
 }
 
-/**
- * JSON が指す絵のファイルと、`static/img/menu/` にあるファイルの食い違いを返す。
- * `directoryFiles` は `static/img/menu/` の中のファイル名の一覧。
- */
-export function findImageFileProblems(data: MenuData, directoryFiles: string[]): string[] {
-	const errors: string[] = [];
-	// 絵ではないファイル（このディレクトリ向けの設定ファイルなど）は対象にしない。
-	const files = directoryFiles.filter((file) => IMAGE_FILE_PATTERN.test(file));
-	const referenced = new Set(
-		data.items.map((item) => item.image.slice(`${MENU_IMAGE_DIR}/`.length))
-	);
-	for (const item of data.items) {
-		if (!files.includes(item.image.slice(`${MENU_IMAGE_DIR}/`.length))) {
-			errors.push(`${item.code}: 絵のファイル ${item.image} がありません`);
-		}
+export type ImageKind = 'png' | 'webp';
+
+/** 先頭のバイトから、PNG か WebP かを見分ける。どちらでもなければ null。 */
+export function detectImageKind(bytes: Uint8Array): ImageKind | null {
+	const startsWith = (signature: number[], offset = 0) =>
+		bytes.length >= offset + signature.length &&
+		signature.every((value, i) => bytes[offset + i] === value);
+	if (startsWith([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])) return 'png';
+	// "RIFF" ???? "WEBP"
+	if (startsWith([0x52, 0x49, 0x46, 0x46]) && startsWith([0x57, 0x45, 0x42, 0x50], 8)) {
+		return 'webp';
 	}
-	for (const file of files) {
-		if (!referenced.has(file)) {
-			errors.push(
-				`static/${MENU_IMAGE_DIR}/${file} はどの品からも使われていません。消してください`
-			);
-		}
-	}
-	return errors;
+	return null;
 }
 
 /**
- * 公開用のビルドかどうか。GitHub Actions 上で、公開へつながる実行なら true。
- * - main / release への push と、そこから始まる手動実行（サイトの公開）
+ * 公開用のビルドかどうか。公開へつながる GitHub Actions の実行なら true。
+ * - サイトを公開するワークフロー（deploy-docs.yml）の実行。手動実行も含む
+ * - main / release への push
  * - main / release を base にした pull request（リリースの PR）
- * 手元の公開（`pnpm deploy`）は package.json 側で `--release` を付けて検査する。
+ * 検証用に手動で動かした別のワークフローや、dev 向けの実行は対象にしない。
+ * 手元の公開（`pnpm deploy`）は、公開用の検査を続けて行う。
  */
 export function isReleaseBuild(env: Record<string, string | undefined>): boolean {
 	if (env.GITHUB_ACTIONS !== 'true') return false;
-	const publishBranches = ['refs/heads/main', 'refs/heads/release'];
-	const publishBases = ['main', 'release'];
-	if (env.GITHUB_EVENT_NAME === 'workflow_dispatch') return true;
-	if (publishBranches.includes(env.GITHUB_REF ?? '')) return true;
-	return publishBases.includes(env.GITHUB_BASE_REF ?? '');
+	if ((env.GITHUB_WORKFLOW_REF ?? '').includes('/.github/workflows/deploy-docs.yml@')) return true;
+	if (['refs/heads/main', 'refs/heads/release'].includes(env.GITHUB_REF ?? '')) return true;
+	return ['main', 'release'].includes(env.GITHUB_BASE_REF ?? '');
 }

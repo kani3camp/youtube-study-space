@@ -1,22 +1,20 @@
 /**
  * メニューのページのデータ（src/data/menu.json）と絵（static/img/menu/）を検査する。
- * `pnpm build` の前に走り、番号の重複・欠け、絵の過不足、見本の混入を見つけると失敗する。
+ * `pnpm build` の前に走り、番号の重複、絵の過不足と中身、見本の混入を見つけると失敗する。
  *
- *   node scripts/check-menu-data.ts                  通常の検査。公開へつながる CI では、見本のままだと失敗する
- *   node scripts/check-menu-data.ts --release        公開用の検査。見本のままだと失敗する
- *   node scripts/check-menu-data.ts --structure-only 形だけを調べる（書き出しツールが使う）
- *   --site-dir <dir>                                 docs-site 以外の場所を調べる（<dir>/src/data/menu.json）
+ *   node scripts/check-menu-data.ts            通常の検査。公開へつながる CI では、見本のままだと失敗する
+ *   node scripts/check-menu-data.ts --release  公開用の検査。見本のままだと失敗する
+ *   --site-dir <dir>                           docs-site 以外の場所を調べる（<dir>/src/data/menu.json）
  */
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import {
-	findImageFileProblems,
 	findReleaseProblems,
 	isReleaseBuild,
-	MENU_IMAGE_DIR,
 	parseMenuData,
 	validateMenuData,
 } from '../src/menu/menu-data.ts';
+import { findImageFileProblems } from '../src/menu/menu-files.ts';
 
 const args = process.argv.slice(2);
 const flag = (name: string): boolean => args.includes(name);
@@ -44,13 +42,10 @@ const problems = validateMenuData(raw);
 if (problems.length > 0) fail(problems);
 const data = parseMenuData(raw);
 
-const imageDir = path.join(siteDir, 'static', ...MENU_IMAGE_DIR.split('/'));
-const imageFiles = fs.existsSync(imageDir) ? fs.readdirSync(imageDir) : [];
-const fileProblems = findImageFileProblems(data, imageFiles);
+const fileProblems = findImageFileProblems(data, siteDir);
 if (fileProblems.length > 0) fail(fileProblems);
 
-const structureOnly = flag('--structure-only');
-if (!structureOnly && (flag('--release') || isReleaseBuild(process.env))) {
+if (flag('--release') || isReleaseBuild(process.env)) {
 	const releaseProblems = findReleaseProblems(data);
 	if (releaseProblems.length > 0) fail(releaseProblems);
 }

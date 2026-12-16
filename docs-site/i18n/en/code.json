@@ -307,7 +307,7 @@
 		"description": "Enter YouTube button text"
 	},
 	"homepage.menu": {
-		"message": "View the menu",
+		"message": "View Menu",
 		"description": "Menu button text"
 	},
 	"menu.title": {
@@ -319,7 +319,7 @@
 		"description": "The description of the menu page"
 	},
 	"menu.lead": {
-		"message": "Type “!order” and a number in the live chat to order. The item appears at the top left of your seat. Tap an item to copy its command.",
+		"message": "Free virtual menu for the stream. Tap an item to copy its command, then send it in the live chat to show it at the top left of your seat.",
 		"description": "The introduction of the menu page"
 	},
 	"menu.listLabel": {
@@ -327,15 +327,15 @@
 		"description": "The accessible label of the menu item list"
 	},
 	"menu.empty": {
-		"message": "There is no menu right now.",
+		"message": "No menu items available right now.",
 		"description": "Shown when the menu has no items"
 	},
 	"menu.removeLabel": {
-		"message": "Have your ordered item removed",
+		"message": "Remove ordered item",
 		"description": "The label before the command that removes the ordered item"
 	},
 	"menu.copied": {
-		"message": "Copied. Paste it into the chat.",
+		"message": "Copied. Paste and send it in the chat.",
 		"description": "Shown after the command is copied"
 	},
 	"menu.copyFailed": {
@@ -349,9 +349,5 @@
 	"menu.limitNote": {
 		"message": "There is a daily limit on orders. YouTube members can order without limits.",
 		"description": "The note about the daily order limit"
-	},
-	"menu.fictionNote": {
-		"message": "Orders are imaginary. Nothing is charged.",
-		"description": "The note that orders are imaginary"
 	}
 }

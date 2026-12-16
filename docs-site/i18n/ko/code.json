@@ -84,7 +84,7 @@
 		"description": "The description of the menu page"
 	},
 	"menu.lead": {
-		"message": "라이브 채팅에 「!order 번호」를 입력하면 주문한 아이템이 좌석 왼쪽 상단에 표시됩니다. 아이템을 누르면 명령어가 복사됩니다.",
+		"message": "방송 화면에 표시되는 무료 가상 메뉴입니다. 아이템을 누르면 '!order 번호' 명령어가 복사됩니다. 라이브 채팅에 보내면 좌석 왼쪽 상단에 표시됩니다.",
 		"description": "The introduction of the menu page"
 	},
 	"menu.listLabel": {
@@ -100,11 +100,11 @@
 		"description": "The label before the command that removes the ordered item"
 	},
 	"menu.copied": {
-		"message": "복사했습니다. 채팅에 붙여넣으세요.",
+		"message": "복사했습니다. 채팅에 붙여넣고 보내세요.",
 		"description": "Shown after the command is copied"
 	},
 	"menu.copyFailed": {
-		"message": "복사하지 못했습니다. 아래 문자를 채팅에 직접 입력하세요.",
+		"message": "복사하지 못했습니다. 이 명령어를 채팅에 직접 입력하세요.",
 		"description": "Shown when the command could not be copied"
 	},
 	"menu.sampleNotice": {
@@ -114,9 +114,5 @@
 	"menu.limitNote": {
 		"message": "하루에 주문할 수 있는 횟수에는 제한이 있습니다. YouTube 멤버는 제한 없이 주문할 수 있습니다.",
 		"description": "The note about the daily order limit"
-	},
-	"menu.fictionNote": {
-		"message": "가상의 주문입니다. 요금은 청구되지 않습니다.",
-		"description": "The note that orders are imaginary"
 	}
 }

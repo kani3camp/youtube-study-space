@@ -11,7 +11,7 @@
 				"ko": "샘플 케이크",
 				"zh-Hant": "範例蛋糕"
 			},
-			"image": "img/menu/sample-cake.svg"
+			"image": "img/menu/sample-cake.png"
 		},
 		{
 			"number": 2,
@@ -20,7 +20,7 @@
 				"ja": "見本のアイスクリームソーダ・おおもり",
 				"en": "Sample Ice Cream Soda, Extra Large"
 			},
-			"image": "img/menu/sample-icecream.svg"
+			"image": "img/menu/sample-icecream.png"
 		},
 		{
 			"number": 3,
@@ -28,7 +28,7 @@
 			"names": {
 				"ja": "見本のスープ"
 			},
-			"image": "img/menu/sample-soup.svg"
+			"image": "img/menu/sample-soup.png"
 		},
 		{
 			"number": 4,
@@ -39,7 +39,7 @@
 				"ko": "샘플 홍차",
 				"zh-Hant": "範例紅茶"
 			},
-			"image": "img/menu/sample-tea.svg"
+			"image": "img/menu/sample-tea.png"
 		},
 		{
 			"number": 5,
@@ -48,7 +48,7 @@
 				"ja": "見本のトースト",
 				"ko": "샘플 토스트"
 			},
-			"image": "img/menu/sample-toast.svg"
+			"image": "img/menu/sample-toast.png"
 		}
 	]
 }

@@ -113,30 +113,35 @@
 	box-shadow: 0 0 0 2px var(--ifm-color-success);
 }
 
-/* コピーの結果を、画面の下に出したままにする。次に押すまで消えない。 */
-.status {
-	position: fixed;
-	right: 0;
-	bottom: 0;
-	left: 0;
-	z-index: 100;
-	display: flex;
-	justify-content: center;
-	padding: 0 0.75rem calc(0.75rem + env(safe-area-inset-bottom));
+/*
+ * コピーの結果。リストの上に置き、画面を下へ送ってもナビバーの下に残す。
+ * 出る前から高さを確保して、出たときに下の品がずれないようにする。
+ */
+.statusSlot {
+	position: sticky;
+	top: calc(var(--ifm-navbar-height) + 0.5rem);
+	z-index: 10;
+	min-height: 3.25rem;
+	margin-bottom: 0.5rem;
 	pointer-events: none;
+}
+
+/* 狭い画面では案内が3行になるので、その高さを確保する。 */
+@media (max-width: 480px) {
+	.statusSlot {
+		min-height: 6.75rem;
+	}
 }
 
 .statusBody {
 	display: flex;
 	flex-wrap: wrap;
 	align-items: center;
-	justify-content: center;
 	gap: 0.25rem 0.75rem;
-	max-width: 36rem;
-	padding: 0.75rem 1rem;
+	padding: 0.625rem 0.875rem;
 	border-radius: 0.75rem;
 	background: var(--ifm-color-success-darkest);
-	box-shadow: 0 4px 16px rgba(0, 0, 0, 0.3);
+	box-shadow: 0 2px 8px rgba(0, 0, 0, 0.25);
 	color: #fff;
 	font-weight: 700;
 	pointer-events: auto;
@@ -146,6 +151,7 @@
 	background: var(--ifm-color-danger-darkest);
 }
 
+/* 手で写せるよう、1回押すだけで全体を選択できるようにする。 */
 .statusCommand {
 	padding: 0.125rem 0.5rem;
 	border: 0;
