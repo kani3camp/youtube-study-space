@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"cloud.google.com/go/firestore"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 
 	i18nmsg "app.modules/core/i18n/typed"
 	"app.modules/core/repository"
@@ -31,7 +33,6 @@ func copyInOption(src *utils.InOption) utils.InOption {
 }
 
 func (app *WorkspaceApp) In(ctx context.Context, inOption *utils.InOption) error {
-	jstNow := app.currentTime()
 	var replyMessage string
 	result := usecase.Result{}
 	isTargetMemberSeat := inOption.IsMemberSeat
@@ -63,10 +64,36 @@ func (app *WorkspaceApp) In(ctx context.Context, inOption *utils.InOption) error
 			if err != nil {
 				return fmt.Errorf("in CurrentSeat(): %w", err)
 			}
+
+			// トランザクションの読み取りフェーズで現在席を再照合する。
+			// 自動退室などの並行変更で席が削除・別ユーザーに再割当てされていた場合は
+			// 未入室として扱い、旧セッションの席を復活・上書きしない。
+			// 席が健在な場合は tx 読み取りの最新値を以降の処理で使い、このドキュメントが
+			// トランザクションの read set に入ることでコミット前の競合があれば Firestore が自動リトライする。
+			txSeat, err := app.Repository.ReadSeat(ctx, tx, currentSeat.SeatID, isInMemberRoom)
+			if err != nil {
+				if status.Code(err) == codes.NotFound {
+					isInMemberRoom, isInRoom = false, false
+				} else {
+					return fmt.Errorf("in ReadSeat(): %w", err)
+				}
+			} else if txSeat.UserID != app.ProcessedUserID || txSeat.SessionID != currentSeat.SessionID {
+				isInMemberRoom, isInRoom = false, false
+			} else {
+				currentSeat = txSeat
+			}
 		}
 
-		// 入室中に席番号を指定したか、現在と異なるルーム種別を指定した場合は席移動として扱う
-		shouldMoveSeat := isInRoom && (option.IsSeatIDSet || isInMemberRoom != isTargetMemberSeat)
+		// 判定と書き込みに使う時刻は、現在席の再照合が済んだ後に試行ごとに取得する。
+		// 再照合より前の時刻だと、並行して確定した自動退室・休憩復帰より過去の時刻で
+		// 作業区間を記録し、区間の重複や逆転を生む。
+		jstNow := app.currentTime()
+
+		// 入室中に席番号を指定したか、現在と異なるルーム種別を指定した場合は席移動として扱う。
+		// ただし現在座っている席と同じルーム種別・同じ席番号を指定した場合は席移動せず、
+		// 同一席に留まって指定されたオプションのみ更新する。
+		staysInCurrentSeat := isInRoom && option.IsSeatIDSet && isInMemberRoom == isTargetMemberSeat && option.SeatID == currentSeat.SeatID
+		shouldMoveSeat := isInRoom && !staysInCurrentSeat && (option.IsSeatIDSet || isInMemberRoom != isTargetMemberSeat)
 
 		// 新規入室または席移動のときだけ移動先の席を決定する
 		if !isInRoom || shouldMoveSeat {
@@ -229,7 +256,7 @@ func (app *WorkspaceApp) In(ctx context.Context, inOption *utils.InOption) error
 				RankVisible:      userDoc.RankVisible,
 				UntilExitMin:     untilExitMin,
 			})
-		} else if isInRoom { // 入室中で、同一ルーム種別かつ席指定がない場合は、指定があったオプションのみ更新処理（席移動なし）
+		} else if isInRoom { // 入室中で、同一ルーム種別かつ席指定なし、または現在と同一の席を指定した場合は、指定があったオプションのみ更新処理（席移動なし）
 			seatIDStr := presenter.SeatIDStr(currentSeat.SeatID, isInMemberRoom)
 			replyMessage += i18nmsg.CommandInAlreadySeat(app.ProcessedUserDisplayName, seatIDStr)
 
