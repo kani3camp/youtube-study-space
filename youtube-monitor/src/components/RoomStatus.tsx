@@ -12,7 +12,7 @@ type RoomStatusProps = {
 	currentPageIndex: number
 }
 
-/** 作業中の人数と、いま表示している部屋 */
+/** 着席中の人数と、いま表示している部屋 */
 const RoomStatus: FC<RoomStatusProps> = ({
 	numPeople,
 	memberOnlyPages,
