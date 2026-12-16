@@ -104,6 +104,14 @@ type ChangeBreakDurationRejectedAfter struct {
 
 func (ChangeBreakDurationRejectedAfter) isEvent() {}
 
+// ChangeBreakDurationRejectedExitNear は、自動退室予定（Until）が近く、
+// 指定できる休憩時間がないため休憩時間の変更だけを見送ったことを表す。
+type ChangeBreakDurationRejectedExitNear struct {
+	RemainingWorkMin int
+}
+
+func (ChangeBreakDurationRejectedExitNear) isEvent() {}
+
 type ChangeBreakDurationUpdated struct {
 	RequestedMin             int
 	RealtimeBreakDurationMin int

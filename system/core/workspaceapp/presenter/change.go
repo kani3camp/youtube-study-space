@@ -28,6 +28,8 @@ func BuildChangeMessage(res usecase.Result, displayName string) string {
 			builder.WriteString(i18nmsg.CommandChangeBreakDurationBefore(e.RequestedMin, e.RealtimeBreakDurationMin, e.RemainingBreakMin))
 		case usecase.ChangeBreakDurationRejectedAfter:
 			builder.WriteString(i18nmsg.CommandChangeBreakDurationAfter(e.MaxBreakDurationMin, e.RemainingWorkMin))
+		case usecase.ChangeBreakDurationRejectedExitNear:
+			builder.WriteString(i18nmsg.CommandChangeBreakDurationExitNear(e.RemainingWorkMin))
 		case usecase.ChangeBreakDurationUpdated:
 			builder.WriteString(i18nmsg.CommandChangeBreakDuration(e.RequestedMin, e.RealtimeBreakDurationMin, e.RemainingBreakMin))
 		}

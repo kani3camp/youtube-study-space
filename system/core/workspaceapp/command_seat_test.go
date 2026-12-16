@@ -1349,47 +1349,84 @@ func TestSystem_Change(t *testing.T) {
 }
 
 // 休憩の終了予定は自動退室予定（Until）を超えられない。
-// 超過する指定では休憩時間の変更だけを見送って理由と上限を案内し、同時に指定された変更は保存する。
-// Until ちょうどの指定は受け付ける。
+// 指定できない値では休憩時間の変更だけを見送って理由を案内し、同時に指定された変更は保存する。
+// 案内する上限は、そのまま指定し直して受け付けられる値に限る。
 func TestSystem_BreakDurationLimitedByAutoExit(t *testing.T) {
 	require.NoError(t, i18n.LoadLocaleFolderFS())
 	fixedNow := time.Date(2026, time.January, 1, 10, 0, 0, 0, timeutil.JapanLocation())
 	menuItems := []repository.MenuDoc{{Code: "black-tea", Name: "紅茶"}}
 
-	// 休憩開始から自動退室予定までは60分
-	newBreakSeat := func() repository.SeatDoc {
-		return repository.SeatDoc{
-			SeatID:                  1,
-			UserID:                  "test_user_id",
-			SessionID:               "session-break",
-			UserDisplayName:         "テストユーザー",
-			WorkName:                "元の作業",
-			State:                   repository.BreakState,
-			EnteredAt:               fixedNow.Add(-30 * time.Minute),
-			Until:                   fixedNow.Add(50 * time.Minute),
-			CurrentStateStartedAt:   fixedNow.Add(-10 * time.Minute),
-			CurrentStateUntil:       fixedNow.Add(20 * time.Minute),
-			CurrentSegmentStartedAt: fixedNow.Add(-10 * time.Minute),
-		}
-	}
+	const (
+		capText      = "休憩の終了予定が自動退室の予定時刻を超えるため変更できません。この休憩では最大%d分まで指定できます（自動退室まで残り%d分）☕"
+		exitNearText = "自動退室の予定時刻が近いため、休憩時間は変更できません（自動退室まで残り%d分）☕"
+		acceptedText = "休憩時間を%d分に変更しました。現在%d分休憩中、作業再開まで残り%d分です☕"
+	)
 
 	tests := []struct {
-		name              string
-		requestedBreakMin int
-		wantBreakUntil    time.Time
-		wantDurationText  string
+		name string
+		// 休憩開始が現在よりどれだけ前か、自動退室予定が現在よりどれだけ後か
+		breakStartedAgo time.Duration
+		untilAfterNow   time.Duration
+		requestedMin    int
+		// 保存後の休憩時間（分）。0は休憩時間を変更しない（元の休憩終了予定のまま）
+		wantBreakDurationMin int
+		wantDurationText     string
 	}{
 		{
-			name:              "休憩開始から自動退室までを1分超える指定は休憩時間だけ見送る",
-			requestedBreakMin: 61,
-			wantBreakUntil:    fixedNow.Add(20 * time.Minute),
-			wantDurationText:  "休憩の終了予定が自動退室の予定時刻を超えるため変更できません。この休憩では最大60分まで指定できます（自動退室まで残り50分）☕",
+			name:                 "休憩開始から自動退室までを1分超える指定は上限を案内して休憩時間だけ見送る",
+			breakStartedAgo:      10 * time.Minute,
+			untilAfterNow:        50 * time.Minute,
+			requestedMin:         61,
+			wantBreakDurationMin: 0,
+			wantDurationText:     fmt.Sprintf(capText, 60, 50),
 		},
 		{
-			name:              "休憩の終了予定が自動退室予定ちょうどになる指定は受け付ける",
-			requestedBreakMin: 60,
-			wantBreakUntil:    fixedNow.Add(50 * time.Minute),
-			wantDurationText:  "休憩時間を60分に変更しました。現在10分休憩中、作業再開まで残り50分です☕",
+			name:                 "休憩の終了予定が自動退室予定ちょうどになる指定は受け付ける",
+			breakStartedAgo:      10 * time.Minute,
+			untilAfterNow:        50 * time.Minute,
+			requestedMin:         60,
+			wantBreakDurationMin: 60,
+			wantDurationText:     fmt.Sprintf(acceptedText, 60, 10, 50),
+		},
+		{
+			name:                 "自動退室予定が分の途中でも案内された上限はそのまま受け付けられる_案内",
+			breakStartedAgo:      10 * time.Minute,
+			untilAfterNow:        50*time.Minute + 30*time.Second,
+			requestedMin:         61,
+			wantBreakDurationMin: 0,
+			wantDurationText:     fmt.Sprintf(capText, 60, 50),
+		},
+		{
+			name:                 "自動退室予定が分の途中でも案内された上限はそのまま受け付けられる_指定し直し",
+			breakStartedAgo:      10 * time.Minute,
+			untilAfterNow:        50*time.Minute + 30*time.Second,
+			requestedMin:         60,
+			wantBreakDurationMin: 60,
+			wantDurationText:     fmt.Sprintf(acceptedText, 60, 10, 50),
+		},
+		{
+			name:                 "上限の分数が現在時刻より前の終了になる場合は数値を出さず変更できないと案内する",
+			breakStartedAgo:      20*time.Minute + 15*time.Second,
+			untilAfterNow:        15 * time.Second,
+			requestedMin:         21,
+			wantBreakDurationMin: 0,
+			wantDurationText:     fmt.Sprintf(exitNearText, 0),
+		},
+		{
+			name:                 "自動退室予定を過ぎている場合は数値を出さず変更できないと案内する",
+			breakStartedAgo:      10 * time.Minute,
+			untilAfterNow:        -time.Minute,
+			requestedMin:         20,
+			wantBreakDurationMin: 0,
+			wantDurationText:     fmt.Sprintf(exitNearText, 0),
+		},
+		{
+			name:                 "上限がコマンドの下限未満になる場合は数値を出さず変更できないと案内する",
+			breakStartedAgo:      time.Minute,
+			untilAfterNow:        2 * time.Minute,
+			requestedMin:         10,
+			wantBreakDurationMin: 0,
+			wantDurationText:     fmt.Sprintf(exitNearText, 2),
 		},
 	}
 
@@ -1423,6 +1460,8 @@ func TestSystem_BreakDurationLimitedByAutoExit(t *testing.T) {
 				MaxSeats:            1,
 				MaxDailyOrderCount:  5,
 				DefaultWorkTimeMin:  120,
+				MinWorkTimeMin:      5,
+				MaxWorkTimeMin:      360,
 				MinBreakDurationMin: 5,
 				MaxBreakDurationMin: 120,
 			}},
@@ -1437,12 +1476,30 @@ func TestSystem_BreakDurationLimitedByAutoExit(t *testing.T) {
 	}
 
 	for _, tt := range tests {
+		seat := repository.SeatDoc{
+			SeatID:                  1,
+			UserID:                  "test_user_id",
+			SessionID:               "session-break",
+			UserDisplayName:         "テストユーザー",
+			WorkName:                "元の作業",
+			State:                   repository.BreakState,
+			EnteredAt:               fixedNow.Add(-tt.breakStartedAgo - 20*time.Minute),
+			Until:                   fixedNow.Add(tt.untilAfterNow),
+			CurrentStateStartedAt:   fixedNow.Add(-tt.breakStartedAgo),
+			CurrentStateUntil:       fixedNow.Add(min(-tt.breakStartedAgo+30*time.Minute, tt.untilAfterNow)),
+			CurrentSegmentStartedAt: fixedNow.Add(-tt.breakStartedAgo),
+		}
+		wantBreakUntil := seat.CurrentStateUntil
+		if tt.wantBreakDurationMin > 0 {
+			wantBreakUntil = seat.CurrentStateStartedAt.Add(time.Duration(tt.wantBreakDurationMin) * time.Minute)
+		}
+
 		t.Run("In_"+tt.name, func(t *testing.T) {
 			ctrl := gomock.NewController(t)
 			wantReply := "@テストユーザー さんは1番席に座っています🪑作業内容を\"新作業\"に更新しました✍️（1番席）" +
 				tt.wantDurationText +
 				"紅茶の注文を受け付けました🍽（本日1回目）"
-			app := newApp(t, ctrl, newBreakSeat(), wantReply, tt.wantBreakUntil, "black-tea")
+			app := newApp(t, ctrl, seat, wantReply, wantBreakUntil, "black-tea")
 
 			inOption := utils.InOption{
 				IsSeatIDSet: false,
@@ -1450,7 +1507,7 @@ func TestSystem_BreakDurationLimitedByAutoExit(t *testing.T) {
 					IsWorkNameSet:    true,
 					WorkName:         "新作業",
 					IsDurationMinSet: true,
-					DurationMin:      tt.requestedBreakMin,
+					DurationMin:      tt.requestedMin,
 					IsOrderSet:       true,
 					OrderNum:         1,
 				},
@@ -1461,15 +1518,61 @@ func TestSystem_BreakDurationLimitedByAutoExit(t *testing.T) {
 		t.Run("Change_"+tt.name, func(t *testing.T) {
 			ctrl := gomock.NewController(t)
 			wantReply := "@テストユーザー さん、作業内容を\"新作業\"に更新しました✍️（1番席）" + tt.wantDurationText
-			app := newApp(t, ctrl, newBreakSeat(), wantReply, tt.wantBreakUntil, "")
+			app := newApp(t, ctrl, seat, wantReply, wantBreakUntil, "")
 
 			changeOption := utils.MinWorkOrderOption{
 				IsWorkNameSet:    true,
 				WorkName:         "新作業",
 				IsDurationMinSet: true,
-				DurationMin:      tt.requestedBreakMin,
+				DurationMin:      tt.requestedMin,
 			}
 			require.NoError(t, app.Change(context.Background(), &changeOption))
+		})
+	}
+}
+
+func TestMaxSettableBreakDurationMin(t *testing.T) {
+	now := time.Date(2026, time.January, 1, 10, 0, 0, 0, timeutil.JapanLocation())
+	newSeat := func(startedAgo, untilAfter time.Duration) repository.SeatDoc {
+		return repository.SeatDoc{
+			CurrentStateStartedAt: now.Add(-startedAgo),
+			Until:                 now.Add(untilAfter),
+		}
+	}
+
+	tests := []struct {
+		name     string
+		seat     repository.SeatDoc
+		minInput int
+		maxInput int
+		wantMax  int
+		wantOK   bool
+	}{
+		{name: "自動退室予定までの分数が上限", seat: newSeat(10*time.Minute, 50*time.Minute), minInput: 5, maxInput: 120, wantMax: 60, wantOK: true},
+		{name: "分の端数は切り捨てる", seat: newSeat(10*time.Minute, 50*time.Minute+59*time.Second), minInput: 5, maxInput: 120, wantMax: 60, wantOK: true},
+		{name: "入力範囲の上限が自動退室予定より小さければ入力範囲の上限", seat: newSeat(10*time.Minute, 50*time.Minute), minInput: 5, maxInput: 45, wantMax: 45, wantOK: true},
+		{name: "終了時刻が現在時刻ちょうどになる値は過ぎた時刻ではない", seat: newSeat(20*time.Minute, 10*time.Minute), minInput: 5, maxInput: 120, wantMax: 30, wantOK: true},
+		{name: "上限の終了時刻が現在時刻より前なら該当なし", seat: newSeat(20*time.Minute+15*time.Second, 15*time.Second), minInput: 5, maxInput: 120, wantOK: false},
+		{name: "自動退室予定を過ぎていれば該当なし", seat: newSeat(10*time.Minute, -time.Minute), minInput: 5, maxInput: 120, wantOK: false},
+		{name: "休憩開始より前に自動退室予定があれば該当なし", seat: newSeat(10*time.Minute, -20*time.Minute), minInput: 5, maxInput: 120, wantOK: false},
+		{name: "上限が入力範囲の下限未満なら該当なし", seat: newSeat(time.Minute, 2*time.Minute), minInput: 5, maxInput: 120, wantOK: false},
+		{name: "入力範囲の上限が0以下なら該当なし", seat: newSeat(10*time.Minute, 50*time.Minute), minInput: 0, maxInput: 0, wantOK: false},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, ok := maxSettableBreakDurationMin(tt.seat, now, tt.minInput, tt.maxInput)
+
+			assert.Equal(t, tt.wantOK, ok)
+			if tt.wantOK {
+				assert.Equal(t, tt.wantMax, got)
+				// 案内する上限は、そのまま指定し直して受け付けられる
+				end := tt.seat.CurrentStateStartedAt.Add(time.Duration(got) * time.Minute)
+				assert.False(t, end.After(tt.seat.Until))
+				assert.False(t, end.Before(now))
+				assert.GreaterOrEqual(t, got, tt.minInput)
+				assert.LessOrEqual(t, got, tt.maxInput)
+			}
 		})
 	}
 }
