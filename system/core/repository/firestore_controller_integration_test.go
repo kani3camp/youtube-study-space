@@ -606,3 +606,41 @@ func TestFirestoreRepository_CountUserOrdersOfTheDayUsesJSTCalendarDay(t *testin
 	require.NoError(t, err)
 	assert.Equal(t, int64(3), count)
 }
+
+// トランザクション内の ReadSeatWithUserID は、席が見つからなかった結果も競合検知の対象にする。
+// 「席がない」と読んだトランザクションが確定するまでに、同じ利用者の席が別に作られることはない。
+func TestFirestoreRepository_ReadSeatWithUserIDInTransactionDetectsNewSeat(t *testing.T) {
+	integrationtest.RequireFirestoreEmulator(t)
+	for _, isMemberSeat := range []bool{false, true} {
+		integrationtest.ResetFirestore(t)
+		controller := newTestRepository(t)
+		const userID = "synthetic-phantom-user"
+		attempts := 0
+
+		runTransaction(t, controller, func(ctx context.Context, tx *firestore.Transaction) error {
+			attempts++
+			_, err := controller.ReadSeatWithUserID(ctx, tx, userID, isMemberSeat)
+			if err == nil {
+				return nil // 並行して作られた席を検知し、やり直した試行
+			}
+			if status.Code(err) != codes.NotFound {
+				return err
+			}
+			if attempts == 1 {
+				// 独立したトランザクションが同じ利用者の席を作る。ロック方式ではここで拒否され、
+				// 楽観的競合検知では確定し、外側のトランザクションがやり直しになる。
+				concurrentErr := controller.FirestoreClient().RunTransaction(context.Background(), func(_ context.Context, concurrentTx *firestore.Transaction) error {
+					return controller.CreateSeat(concurrentTx, newSeatDoc(2, userID, "concurrent-session"), isMemberSeat)
+				}, firestore.MaxAttempts(1))
+				if concurrentErr != nil {
+					assert.Equal(t, codes.Aborted, status.Code(concurrentErr))
+				}
+			}
+			return controller.CreateSeat(tx, newSeatDoc(1, userID, "own-session"), isMemberSeat)
+		})
+
+		// 2席になっていれば ReadSeatWithUserID はエラーを返す。
+		_, err := controller.ReadSeatWithUserID(context.Background(), nil, userID, isMemberSeat)
+		require.NoError(t, err)
+	}
+}

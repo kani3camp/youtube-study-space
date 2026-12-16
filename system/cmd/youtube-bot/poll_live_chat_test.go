@@ -101,8 +101,8 @@ func TestPollLiveChatPageResumesFromSavedTokenAfterHTTP500(t *testing.T) {
 	).Times(2)
 	// 以下は新着の !seat を1回だけ処理するときの読み取り。トランザクション内の読み取りにはトランザクション用の ctx が渡る。
 	store.EXPECT().ReadUser(gomock.Any(), gomock.Any(), userID).Return(repository.UserDoc{}, nil)
-	store.EXPECT().ReadSeatWithUserID(gomock.Any(), userID, true).Return(repository.SeatDoc{}, status.Error(codes.NotFound, "no member seat"))
-	store.EXPECT().ReadSeatWithUserID(gomock.Any(), userID, false).Return(repository.SeatDoc{}, status.Error(codes.NotFound, "no general seat"))
+	store.EXPECT().ReadSeatWithUserID(gomock.Any(), gomock.Any(), userID, true).Return(repository.SeatDoc{}, status.Error(codes.NotFound, "no member seat"))
+	store.EXPECT().ReadSeatWithUserID(gomock.Any(), gomock.Any(), userID, false).Return(repository.SeatDoc{}, status.Error(codes.NotFound, "no general seat"))
 	app := &workspaceapp.WorkspaceApp{
 		Configs:     &workspaceapp.Configs{},
 		Repository:  store,

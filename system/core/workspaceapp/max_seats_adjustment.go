@@ -33,6 +33,15 @@ func (app *WorkspaceApp) AdjustMaxSeats(ctx context.Context) error {
 	return nil
 }
 
+// seatBeyondLimitMove は、座席数の削減でなくなる席（番号が maxSeats を超える席）に座っている利用者だけを対象とする席移動を返す。
+func seatBeyondLimitMove(maxSeats int, isMemberSeat bool) systemSeatMove {
+	return systemSeatMove{
+		isTarget: func(currentSeat repository.SeatDoc, isInMemberSeat bool) bool {
+			return isInMemberSeat == isMemberSeat && currentSeat.SeatID > maxSeats
+		},
+	}
+}
+
 // adjustGeneralSeats 一般席の数を調整する
 func (app *WorkspaceApp) adjustGeneralSeats(ctx context.Context, constants repository.ConstantsConfigDoc) error {
 	// 一般席
@@ -84,9 +93,8 @@ func (app *WorkspaceApp) adjustGeneralSeats(ctx context.Context, constants repos
 					if seat.SeatID > constants.DesiredMaxSeats {
 						app.SetProcessedUser(seat.UserID, seat.UserDisplayName, seat.UserProfileImageURL, false, false, false)
 						// 移動させる
-						inOption := systemSeatMoveInOption(seat, false, app.currentTime())
-						if err := app.In(ctx, &inOption); err != nil {
-							return fmt.Errorf("in In(): %w", err)
+						if err := app.moveSeatBySystem(ctx, false, seatBeyondLimitMove(constants.DesiredMaxSeats, false)); err != nil {
+							return fmt.Errorf("in moveSeatBySystem(): %w", err)
 						}
 					}
 				}
@@ -152,9 +160,8 @@ func (app *WorkspaceApp) adjustMemberSeats(ctx context.Context, constants reposi
 					if seat.SeatID > constants.DesiredMemberMaxSeats {
 						app.SetProcessedUser(seat.UserID, seat.UserDisplayName, seat.UserProfileImageURL, false, false, true)
 						// 移動させる
-						inOption := systemSeatMoveInOption(seat, true, app.currentTime())
-						if err := app.In(ctx, &inOption); err != nil {
-							return fmt.Errorf("in In(): %w", err)
+						if err := app.moveSeatBySystem(ctx, true, seatBeyondLimitMove(constants.DesiredMemberMaxSeats, true)); err != nil {
+							return fmt.Errorf("in moveSeatBySystem(): %w", err)
 						}
 					}
 				}

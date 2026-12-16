@@ -66,17 +66,20 @@ func (app *WorkspaceApp) IfUserRegistered(ctx context.Context, tx *firestore.Tra
 }
 
 // IsUserInRoom 登録済みかに関わらず、そのユーザーがルーム内にいるかを返す。
-func (app *WorkspaceApp) IsUserInRoom(ctx context.Context, userID string) (isInMemberRoom bool, isInGeneralRoom bool, returnErr error) {
+//
+// トランザクション内で検索するため、判定からコミットまでに本人の席が変わった場合（未入室から入室した場合を含む）は
+// トランザクションが再試行される。「未入室」の判定も「入室中」の判定も、コミット時点の状態と一致する。
+func (app *WorkspaceApp) IsUserInRoom(ctx context.Context, tx *firestore.Transaction, userID string) (isInMemberRoom bool, isInGeneralRoom bool, returnErr error) {
 	isInMemberRoom = true
 	isInGeneralRoom = true
-	if _, err := app.Repository.ReadSeatWithUserID(ctx, userID, true); err != nil {
+	if _, err := app.Repository.ReadSeatWithUserID(ctx, tx, userID, true); err != nil {
 		if status.Code(err) == codes.NotFound {
 			isInMemberRoom = false
 		} else {
 			return false, false, fmt.Errorf("in ReadSeatWithUserID: %w", err)
 		}
 	}
-	if _, err := app.Repository.ReadSeatWithUserID(ctx, userID, false); err != nil {
+	if _, err := app.Repository.ReadSeatWithUserID(ctx, tx, userID, false); err != nil {
 		if status.Code(err) == codes.NotFound {
 			isInGeneralRoom = false
 		} else {
@@ -117,8 +120,9 @@ func (app *WorkspaceApp) SaveNextPageToken(ctx context.Context, nextPageToken st
 	return nil
 }
 
-func (app *WorkspaceApp) CurrentSeat(ctx context.Context, userID string, isMemberSeat bool) (repository.SeatDoc, error) {
-	seat, err := app.Repository.ReadSeatWithUserID(ctx, userID, isMemberSeat)
+// CurrentSeat はユーザーが現在座っている席を返す。IsUserInRoom と同じくトランザクション内で検索する。
+func (app *WorkspaceApp) CurrentSeat(ctx context.Context, tx *firestore.Transaction, userID string, isMemberSeat bool) (repository.SeatDoc, error) {
+	seat, err := app.Repository.ReadSeatWithUserID(ctx, tx, userID, isMemberSeat)
 	if err != nil {
 		if status.Code(err) == codes.NotFound {
 			return repository.SeatDoc{}, studyspaceerror.ErrUserNotInTheRoom
@@ -149,20 +153,20 @@ func (app *WorkspaceApp) UpdateTotalWorkTime(tx *firestore.Transaction, userID s
 
 // GetUserRealtimeTotalStudyDurations リアルタイムの累積作業時間・当日累積作業時間を返す。
 func (app *WorkspaceApp) GetUserRealtimeTotalStudyDurations(ctx context.Context, tx *firestore.Transaction, userID string) (time.Duration, time.Duration, error) {
-	jstNow := app.currentTime()
 	// 入室中ならばリアルタイムの作業時間も加算する
 	realtimeDuration := time.Duration(0)
 	realtimeDailyDuration := time.Duration(0)
-	isInMemberRoom, isInGeneralRoom, err := app.IsUserInRoom(ctx, userID)
+	isInMemberRoom, isInGeneralRoom, err := app.IsUserInRoom(ctx, tx, userID)
 	if err != nil {
 		return 0, 0, fmt.Errorf("failed IsUserInRoom: %w", err)
 	}
 	if isInMemberRoom || isInGeneralRoom {
 		// 作業時間を計算
-		currentSeat, err := app.CurrentSeat(ctx, userID, isInMemberRoom)
+		currentSeat, err := app.CurrentSeat(ctx, tx, userID, isInMemberRoom)
 		if err != nil {
 			return 0, 0, fmt.Errorf("failed s.CurrentSeat(): %w", err)
 		}
+		jstNow := app.currentTime()
 
 		realtimeDuration, err = utils.RealTimeTotalStudyDurationOfSeat(currentSeat, jstNow)
 		if err != nil {
@@ -742,7 +746,11 @@ func (app *WorkspaceApp) enterRoom(
 		currentStateUntil = exitDate
 	case repository.BreakState:
 		currentStateStartedAt = breakStartedAt
+		// 休憩の終了予定は自動退室予定（Until）を超えない。超える場合は自動退室を優先し、Until は延ばさない。
 		currentStateUntil = breakUntil
+		if currentStateUntil.After(exitDate) {
+			currentStateUntil = exitDate
+		}
 	}
 
 	newSeat := repository.SeatDoc{
@@ -954,24 +962,29 @@ func (app *WorkspaceApp) exitRoomAt(
 	return addedWorkedTimeSec, addedRP, nil
 }
 
-// systemSeatMoveInOption は、長時間入室制限や座席数の削減などシステム都合で
-// 入室中のユーザーを最小番号の空席へ移動させるためのInオプションを返す。
-// 作業名と残り作業時間は移動元の座席を引き継ぐ。
+// systemSeatMove は、長時間入室制限や座席数の削減などシステム都合の席移動の条件を表す。
+type systemSeatMove struct {
+	// isTarget は、トランザクション内で読んだ現在席が移動の対象かを返す。
+	// 移動の判断に使ったスナップショットは古くなりうるため、確定する試行ごとに評価する。
+	isTarget func(currentSeat repository.SeatDoc, isMemberSeat bool) bool
+	// announcement は、移動の結果より先にライブチャットへ投稿する案内。空なら投稿しない。
+	// 移動の対象でなくなっていた利用者には投稿しない。
+	announcement string
+}
+
+// moveSeatBySystem は、app.ProcessedUser を同じ種別のルームの最小番号の空席へ移動させる。
+//
+// 退室済み、または move.isTarget を満たさない利用者は入室も移動もさせず、何も返信しない。
+// 作業名と残り作業時間は、トランザクション内で読んだ最新の座席から引き継ぐため、オプションでは指定しない。
 // メニューは moveSeat が移動元の座席のメニューコードをそのまま新しい座席へ引き継ぐ。
 // ユーザーによる注文ではないため IsOrderSet は false とし、注文履歴を作らない（当日の注文回数を増やさない）。
-func systemSeatMoveInOption(seat repository.SeatDoc, isMemberSeat bool, now time.Time) utils.InOption {
-	return utils.InOption{
-		IsSeatIDSet: true,
-		SeatID:      0,
-		MinWorkOrderOption: &utils.MinWorkOrderOption{
-			IsWorkNameSet:    true,
-			IsDurationMinSet: true,
-			IsOrderSet:       false,
-			WorkName:         seat.WorkName,
-			DurationMin:      seat.RemainingWorkMin(now),
-		},
-		IsMemberSeat: isMemberSeat,
-	}
+func (app *WorkspaceApp) moveSeatBySystem(ctx context.Context, isMemberSeat bool, move systemSeatMove) error {
+	return app.enterOrMoveSeat(ctx, &utils.InOption{
+		IsSeatIDSet:        true,
+		SeatID:             0,
+		MinWorkOrderOption: &utils.MinWorkOrderOption{},
+		IsMemberSeat:       isMemberSeat,
+	}, &move)
 }
 
 func (app *WorkspaceApp) moveSeat(

@@ -102,7 +102,7 @@ func (f systemSeatMoveFixture) requireMovedWithMenuAndNoOrder(t *testing.T, from
 	_, err := f.repo.ReadSeat(ctx, nil, fromSeatID, false)
 	require.Equal(t, codes.NotFound, status.Code(err), "移動元の座席が残っている")
 
-	moved, err := f.repo.ReadSeatWithUserID(ctx, f.userID, false)
+	moved, err := f.repo.ReadSeatWithUserID(ctx, nil, f.userID, false)
 	require.NoError(t, err)
 	assert.Equal(t, wantSeatID, moved.SeatID)
 	assert.Equal(t, wantMenuCode, moved.MenuCode, "メニューを引き継ぐ")
@@ -239,7 +239,7 @@ func TestInRetriedByFirestoreRepliesOnceAndRegistersSeatLimitOnce(t *testing.T) 
 
 	require.True(t, wrapped.aborted, "トランザクションがリトライされていない")
 	assert.Len(t, bot.Messages(), 1)
-	seat, err := repo.ReadSeatWithUserID(ctx, userID, false)
+	seat, err := repo.ReadSeatWithUserID(ctx, nil, userID, false)
 	require.NoError(t, err)
 	assert.Equal(t, 1, seat.SeatID)
 	whiteList, err := repo.ReadSeatLimitsWHITEListWithSeatIDAndUserID(ctx, seat.SeatID, userID, false)
@@ -303,7 +303,7 @@ func TestInRetriedWhenConstantsReadIsAborted(t *testing.T) {
 
 	require.True(t, wrapped.aborted, "設定の読み取りが Aborted になっていない")
 	assert.Len(t, bot.Messages(), 1)
-	seat, err := repo.ReadSeatWithUserID(ctx, userID, false)
+	seat, err := repo.ReadSeatWithUserID(ctx, nil, userID, false)
 	require.NoError(t, err)
 	assert.Equal(t, 1, seat.SeatID)
 }
@@ -403,7 +403,7 @@ func TestInSwitchesRoomWithoutSeatID(t *testing.T) {
 
 	_, err = repo.ReadSeat(ctx, nil, 1, false)
 	require.Equal(t, codes.NotFound, status.Code(err), "移動元の通常席は削除されている")
-	memberSeat, err := repo.ReadSeatWithUserID(ctx, memberUserID, true)
+	memberSeat, err := repo.ReadSeatWithUserID(ctx, nil, memberUserID, true)
 	require.NoError(t, err)
 	assert.Equal(t, 1, memberSeat.SeatID)
 	assert.Equal(t, "英語", memberSeat.WorkName)
@@ -429,7 +429,7 @@ func TestInSwitchesRoomWithoutSeatID(t *testing.T) {
 
 	_, err = repo.ReadSeat(ctx, nil, 1, true)
 	require.Equal(t, codes.NotFound, status.Code(err), "移動元のメンバー席は削除されている")
-	generalSeat, err := repo.ReadSeatWithUserID(ctx, memberUserID, false)
+	generalSeat, err := repo.ReadSeatWithUserID(ctx, nil, memberUserID, false)
 	require.NoError(t, err)
 	assert.Equal(t, 1, generalSeat.SeatID)
 	assert.Equal(t, "英語", generalSeat.WorkName)
@@ -444,10 +444,10 @@ func TestInSwitchesRoomWithoutSeatID(t *testing.T) {
 	}
 	require.NoError(t, app.In(ctx, &nonMemberOpt))
 
-	keptSeat, err := repo.ReadSeatWithUserID(ctx, nonMemberUserID, false)
+	keptSeat, err := repo.ReadSeatWithUserID(ctx, nil, nonMemberUserID, false)
 	require.NoError(t, err)
 	assert.Equal(t, 2, keptSeat.SeatID)
-	_, err = repo.ReadSeatWithUserID(ctx, nonMemberUserID, true)
+	_, err = repo.ReadSeatWithUserID(ctx, nil, nonMemberUserID, true)
 	require.Equal(t, codes.NotFound, status.Code(err), "非メンバーはメンバー席に入室していない")
 }
 
@@ -550,7 +550,7 @@ func TestInWithOwnOrOtherUserSeatID(t *testing.T) {
 	}
 	require.NoError(t, app.In(ctx, &stayOpt))
 
-	stayedSeat, err := repo.ReadSeatWithUserID(ctx, memberUserID, false)
+	stayedSeat, err := repo.ReadSeatWithUserID(ctx, nil, memberUserID, false)
 	require.NoError(t, err)
 	assert.Equal(t, 1, stayedSeat.SeatID)
 	assert.Equal(t, memberGeneralSeat.SessionID, stayedSeat.SessionID, "同一席に留まるためセッションは変わらない")
@@ -578,7 +578,7 @@ func TestInWithOwnOrOtherUserSeatID(t *testing.T) {
 	}
 	require.NoError(t, app.In(ctx, &orderOpt))
 
-	orderedSeat, err := repo.ReadSeatWithUserID(ctx, memberUserID, false)
+	orderedSeat, err := repo.ReadSeatWithUserID(ctx, nil, memberUserID, false)
 	require.NoError(t, err)
 	assert.Equal(t, "black-tea", orderedSeat.MenuCode)
 	orderDocs, err := repo.FirestoreClient().Collection(repository.OrderHistory).Where(repository.UserIDDocProperty, "==", memberUserID).Documents(ctx).GetAll()
@@ -600,7 +600,7 @@ func TestInWithOwnOrOtherUserSeatID(t *testing.T) {
 	}
 	require.NoError(t, app.In(ctx, &rejectOpt))
 
-	keptSeat, err := repo.ReadSeatWithUserID(ctx, otherUserID, false)
+	keptSeat, err := repo.ReadSeatWithUserID(ctx, nil, otherUserID, false)
 	require.NoError(t, err)
 	assert.Equal(t, 2, keptSeat.SeatID)
 	otherOrders, err := repo.FirestoreClient().Collection(repository.OrderHistory).Where(repository.UserIDDocProperty, "==", otherUserID).Documents(ctx).GetAll()
@@ -621,7 +621,7 @@ func TestInWithOwnOrOtherUserSeatID(t *testing.T) {
 
 	_, err = repo.ReadSeat(ctx, nil, 1, false)
 	require.Equal(t, codes.NotFound, status.Code(err), "移動元の通常席は削除されている")
-	movedSeat, err := repo.ReadSeatWithUserID(ctx, memberUserID, true)
+	movedSeat, err := repo.ReadSeatWithUserID(ctx, nil, memberUserID, true)
 	require.NoError(t, err)
 	assert.Equal(t, 1, movedSeat.SeatID)
 	assert.Equal(t, "フランス語", movedSeat.WorkName, "作業名は移動元から引き継がれる")
@@ -657,30 +657,7 @@ func (b *recordingAlertBot) Alerts() []string {
 	return append([]string(nil), b.alerts...)
 }
 
-// racingSeatRepository は、ユーザーの現在席をトランザクション外で取得した直後に任意の並行処理を差し込む。
-// IsUserInRoom が在室側の検索に成功して1回、CurrentSeat が1回成功するため、
-// 席が見つかった2回目の ReadSeatWithUserID の直後に afterCurrentSeatRead を1度だけ実行する。
-type racingSeatRepository struct {
-	*repository.FirestoreControllerImplements
-	afterCurrentSeatRead func()
-	foundCount           int
-	fired                bool
-}
-
-func (r *racingSeatRepository) ReadSeatWithUserID(ctx context.Context, userID string, isMemberSeat bool) (repository.SeatDoc, error) {
-	seat, err := r.FirestoreControllerImplements.ReadSeatWithUserID(ctx, userID, isMemberSeat)
-	if err != nil {
-		return seat, fmt.Errorf("read seat with user ID: %w", err)
-	}
-	r.foundCount++
-	if r.foundCount == 2 && !r.fired {
-		r.fired = true
-		r.afterCurrentSeatRead()
-	}
-	return seat, nil
-}
-
-// 現在席の取得後・トランザクション内の読み取り前に自動退室が確定しても、
+// 現在席の検索の直後に自動退室が確定しても、
 // /in・!in は退室済みのセッションを復活させず、再割り当て済みの後任の席も上書きしない。
 func TestInDoesNotReviveSeatExitedConcurrentlyByAutoExit(t *testing.T) {
 	integrationtest.RequireFirestoreEmulator(t)
@@ -741,7 +718,7 @@ func TestInDoesNotReviveSeatExitedConcurrentlyByAutoExit(t *testing.T) {
 				MinWorkOrderOption: &utils.MinWorkOrderOption{IsWorkNameSet: true, WorkName: "新作業"},
 			},
 			check: func(t *testing.T, repo *repository.FirestoreControllerImplements, _ repository.UserDoc, _ []string) {
-				seat, err := repo.ReadSeatWithUserID(context.Background(), userID, false)
+				seat, err := repo.ReadSeatWithUserID(context.Background(), nil, userID, false)
 				require.NoError(t, err)
 				assert.Equal(t, 1, seat.SeatID)
 				assert.NotEqual(t, staleSeat.SessionID, seat.SessionID, "退室済みのセッションが復活している")
@@ -755,7 +732,7 @@ func TestInDoesNotReviveSeatExitedConcurrentlyByAutoExit(t *testing.T) {
 				MinWorkOrderOption: &utils.MinWorkOrderOption{IsWorkNameSet: true, WorkName: "新作業"},
 			},
 			check: func(t *testing.T, repo *repository.FirestoreControllerImplements, _ repository.UserDoc, _ []string) {
-				seat, err := repo.ReadSeatWithUserID(context.Background(), userID, false)
+				seat, err := repo.ReadSeatWithUserID(context.Background(), nil, userID, false)
 				require.NoError(t, err)
 				assert.NotEqual(t, staleSeat.SessionID, seat.SessionID, "退室済みのセッションが復活している")
 				assert.Equal(t, "新作業", seat.WorkName)
@@ -780,7 +757,7 @@ func TestInDoesNotReviveSeatExitedConcurrentlyByAutoExit(t *testing.T) {
 				assert.Equal(t, successorSeat.UserID, got.UserID, "後任の席が上書きされている")
 				assert.Equal(t, successorSeat.SessionID, got.SessionID)
 				assert.Equal(t, successorSeat.WorkName, got.WorkName)
-				_, err = repo.ReadSeatWithUserID(ctx, userID, false)
+				_, err = repo.ReadSeatWithUserID(ctx, nil, userID, false)
 				require.Equal(t, codes.NotFound, status.Code(err), "拒否されたユーザーが着席している")
 				require.Len(t, replies, 1)
 				assert.Contains(t, replies[0], "その番号の席は今は使えません")
@@ -799,7 +776,7 @@ func TestInDoesNotReviveSeatExitedConcurrentlyByAutoExit(t *testing.T) {
 				assert.Equal(t, successorSeat.UserID, got.UserID, "後任の席が上書きされている")
 				assert.Equal(t, successorSeat.SessionID, got.SessionID)
 				assert.Equal(t, successorSeat.WorkName, got.WorkName)
-				seat, err := repo.ReadSeatWithUserID(ctx, userID, false)
+				seat, err := repo.ReadSeatWithUserID(ctx, nil, userID, false)
 				require.NoError(t, err)
 				assert.Equal(t, 2, seat.SeatID, "空席の2番席へ新規入室する")
 				assert.NotEqual(t, staleSeat.SessionID, seat.SessionID)
@@ -814,51 +791,39 @@ func TestInDoesNotReviveSeatExitedConcurrentlyByAutoExit(t *testing.T) {
 			require.NoError(t, f.repo.CreateUser(ctx, nil, successorID, repository.UserDoc{IsContinuousActive: true, CurrentActivityStateStarted: now}))
 
 			var userAfterExit repository.UserDoc
-			racing := &racingSeatRepository{FirestoreControllerImplements: f.repo}
-			racing.afterCurrentSeatRead = func() {
-				// 呼び出し元のトランザクション文脈を引き継がず、独立した別トランザクションとして並行処理を模擬する。
-				ctx := context.Background()
-				exitAlerts := &recordingAlertBot{}
-				exitApp := &WorkspaceApp{
-					Configs:       &Configs{Constants: constants},
-					Repository:    f.repo,
-					LiveChatBot:   &recordingLiveChatBot{},
-					alertOwnerBot: exitAlerts,
-					nowFunc:       func() time.Time { return now },
+			var app raceApp
+			nowFunc := func() time.Time { return now }
+			runSeatRace(t, f.repo, interruptFirst, func(operationRepo repository.Repository) error {
+				app = newRaceApp(operationRepo, constants, nowFunc)
+				app.SetProcessedUser(userID, "競合ユーザー", "", false, false, false)
+				option := tt.option
+				return app.In(ctx, &option)
+			}, func(interruptRepo repository.Repository) error {
+				if err := autoExit(interruptRepo, nowFunc); err != nil {
+					return err
 				}
-				require.NoError(t, exitApp.OrganizeDBAutoExit(ctx, false))
-				require.Empty(t, exitAlerts.Alerts(), "自動退室でエラーが発生した")
-				_, err := f.repo.ReadSeat(ctx, nil, 1, false)
-				require.Equal(t, codes.NotFound, status.Code(err), "自動退室で席が削除されていない")
-				user, err := f.repo.ReadUser(ctx, nil, userID)
-				require.NoError(t, err)
-				userAfterExit = user
-				require.Positive(t, userAfterExit.TotalStudySec, "自動退室で作業時間が集計されていない")
-
+				var err error
+				if userAfterExit, err = f.repo.ReadUser(ctx, nil, userID); err != nil {
+					return fmt.Errorf("read user after exit: %w", err)
+				}
 				if tt.reassignSeat {
-					require.NoError(t, f.repo.FirestoreClient().RunTransaction(ctx, func(ctx context.Context, tx *firestore.Transaction) error {
-						return f.repo.CreateSeat(tx, successorSeat, false)
-					}))
+					return createSeatDoc(f.repo, successorSeat, false)
 				}
-			}
-			f.app.Repository = racing
-			f.app.SetProcessedUser(userID, "競合ユーザー", "", false, false, false)
+				return nil
+			})
 
-			option := tt.option
-			require.NoError(t, f.app.In(ctx, &option))
-
-			require.True(t, racing.fired, "現在席の取得後に自動退室を差し込めていない")
+			require.Positive(t, userAfterExit.TotalStudySec, "自動退室で作業時間が集計されていない")
 			user, err := f.repo.ReadUser(ctx, nil, userID)
 			require.NoError(t, err)
 			assert.Equal(t, userAfterExit.TotalStudySec, user.TotalStudySec, "作業時間が二重に集計されていない")
-			tt.check(t, f.repo, userAfterExit, f.bot.Messages())
+			tt.check(t, f.repo, userAfterExit, app.chat.Messages())
 		})
 	}
 }
 
-// 現在席の取得後に自動処理（自動退室・休憩復帰）が In の開始時刻より後の時刻で確定しても、
+// 現在席の検索の直後に自動処理（自動退室・休憩復帰）が In の開始時刻より後の時刻で確定しても、
 // /in・!in はその確定より過去の時刻で書き込まず、セッションや作業区間の時間が重複・逆転しない。
-func TestInUsesTimeAfterSeatRevalidationWhenAutoProcessCommitsLater(t *testing.T) {
+func TestInUsesTimeAfterSeatReadWhenAutoProcessCommitsLater(t *testing.T) {
 	integrationtest.RequireFirestoreEmulator(t)
 	startedAt := time.Date(2026, 10, 24, 12, 0, 0, 0, timeutil.JapanLocation())
 	autoProcessedAt := startedAt.Add(time.Minute)
@@ -908,7 +873,7 @@ func TestInUsesTimeAfterSeatRevalidationWhenAutoProcessCommitsLater(t *testing.T
 				user, err := repo.ReadUser(ctx, nil, userID)
 				require.NoError(t, err)
 				require.True(t, user.LastExited.Equal(autoProcessedAt), "自動退室の時刻が想定と異なる")
-				seat, err := repo.ReadSeatWithUserID(ctx, userID, false)
+				seat, err := repo.ReadSeatWithUserID(ctx, nil, userID, false)
 				require.NoError(t, err)
 				assert.NotEqual(t, baseSeat.SessionID, seat.SessionID)
 				assert.False(t, seat.EnteredAt.Before(user.LastExited), "新セッションが旧セッションの退室より前から始まっている")
@@ -920,7 +885,7 @@ func TestInUsesTimeAfterSeatRevalidationWhenAutoProcessCommitsLater(t *testing.T
 			auto: func(ctx context.Context, app *WorkspaceApp) error { return app.OrganizeDBResume(ctx, false) },
 			check: func(t *testing.T, repo *repository.FirestoreControllerImplements) {
 				ctx := context.Background()
-				seat, err := repo.ReadSeatWithUserID(ctx, userID, false)
+				seat, err := repo.ReadSeatWithUserID(ctx, nil, userID, false)
 				require.NoError(t, err)
 				assert.Equal(t, baseSeat.SessionID, seat.SessionID)
 				assert.Equal(t, "新作業", seat.WorkName)
@@ -944,30 +909,23 @@ func TestInUsesTimeAfterSeatRevalidationWhenAutoProcessCommitsLater(t *testing.T
 
 			clock := startedAt
 			nowFunc := func() time.Time { return clock }
-			f.app.nowFunc = nowFunc
-
-			racing := &racingSeatRepository{FirestoreControllerImplements: f.repo}
-			racing.afterCurrentSeatRead = func() {
+			runSeatRace(t, f.repo, interruptFirst, func(operationRepo repository.Repository) error {
+				app := newRaceApp(operationRepo, constants, nowFunc)
+				app.SetProcessedUser(userID, "時計ユーザー", "", false, false, false)
+				return app.In(ctx, &utils.InOption{MinWorkOrderOption: &utils.MinWorkOrderOption{IsWorkNameSet: true, WorkName: "新作業"}})
+			}, func(interruptRepo repository.Repository) error {
 				// In の開始後に時計が進み、自動処理が独立したトランザクションで確定する。
 				clock = autoProcessedAt
-				alerts := &recordingAlertBot{}
-				autoApp := &WorkspaceApp{
-					Configs:       &Configs{Constants: constants},
-					Repository:    f.repo,
-					LiveChatBot:   &recordingLiveChatBot{},
-					alertOwnerBot: alerts,
-					nowFunc:       nowFunc,
+				app := newRaceApp(interruptRepo, constants, nowFunc)
+				if err := tt.auto(ctx, app.WorkspaceApp); err != nil {
+					return err
 				}
-				require.NoError(t, tt.auto(context.Background(), autoApp))
-				require.Empty(t, alerts.Alerts(), "自動処理でエラーが発生した")
-			}
-			f.app.Repository = racing
-			f.app.SetProcessedUser(userID, "時計ユーザー", "", false, false, false)
+				if alerts := app.alerts.Alerts(); len(alerts) > 0 {
+					return fmt.Errorf("auto process alerts: %v", alerts)
+				}
+				return nil
+			})
 
-			option := utils.InOption{MinWorkOrderOption: &utils.MinWorkOrderOption{IsWorkNameSet: true, WorkName: "新作業"}}
-			require.NoError(t, f.app.In(ctx, &option))
-
-			require.True(t, racing.fired, "現在席の取得後に自動処理を差し込めていない")
 			tt.check(t, f.repo)
 		})
 	}

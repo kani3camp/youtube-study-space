@@ -95,23 +95,17 @@ func (app *WorkspaceApp) My(ctx context.Context, myOptions []utils.MyOption) err
 			return fmt.Errorf("in ReadUser: %w", err)
 		}
 
-		isInMemberRoom, isInGeneralRoom, err := app.IsUserInRoom(ctx, app.ProcessedUserID)
+		isInMemberRoom, isInGeneralRoom, err := app.IsUserInRoom(ctx, tx, app.ProcessedUserID)
 		if err != nil {
 			return fmt.Errorf("failed IsUserInRoom: %w", err)
 		}
 		isInRoom := isInMemberRoom || isInGeneralRoom
 
-		var seats []repository.SeatDoc
-		if isInMemberRoom {
-			seats, err = app.Repository.ReadMemberSeats(ctx)
+		var currentSeat repository.SeatDoc
+		if isInRoom {
+			currentSeat, err = app.CurrentSeat(ctx, tx, app.ProcessedUserID, isInMemberRoom)
 			if err != nil {
-				return fmt.Errorf("in ReadMemberSeats: %w", err)
-			}
-		}
-		if isInGeneralRoom {
-			seats, err = app.Repository.ReadGeneralSeats(ctx)
-			if err != nil {
-				return fmt.Errorf("in ReadGeneralSeats: %w", err)
+				return fmt.Errorf("failed app.CurrentSeat(): %w", err)
 			}
 		}
 		realTimeTotalStudyDuration, _, err := app.GetUserRealtimeTotalStudyDurations(ctx, tx, app.ProcessedUserID)
@@ -157,12 +151,8 @@ func (app *WorkspaceApp) My(ctx context.Context, myOptions []utils.MyOption) err
 						}
 
 						// 席の色を更新
-						newSeat, err := utils.GetSeatByUserID(seats, app.ProcessedUserID)
-						if err != nil {
-							return fmt.Errorf("in GetSeatByUserID: %w", err)
-						}
-						newSeat.Appearance = seatAppearance
-						if err := app.Repository.UpdateSeat(ctx, tx, newSeat, isInMemberRoom); err != nil {
+						currentSeat.Appearance = seatAppearance
+						if err := app.Repository.UpdateSeat(ctx, tx, currentSeat, isInMemberRoom); err != nil {
 							return fmt.Errorf("in app.Repository.UpdateSeat: %w", err)
 						}
 					}
@@ -191,18 +181,14 @@ func (app *WorkspaceApp) My(ctx context.Context, myOptions []utils.MyOption) err
 
 				// 入室中であれば、座席の色も変える
 				if isInRoom {
-					newSeat, err := utils.GetSeatByUserID(seats, app.ProcessedUserID)
-					if err != nil {
-						return fmt.Errorf("in GetSeatByUserID: %w", err)
-					}
 					seatAppearance, err := utils.GetSeatAppearance(realTimeTotalStudySec, currentRankVisible, userDoc.RankPoint, colorCode)
 					if err != nil {
 						return fmt.Errorf("in GetSeatAppearance: %w", err)
 					}
 
 					// 席の色を更新
-					newSeat.Appearance = seatAppearance
-					if err := app.Repository.UpdateSeat(ctx, tx, newSeat, isInMemberRoom); err != nil {
+					currentSeat.Appearance = seatAppearance
+					if err := app.Repository.UpdateSeat(ctx, tx, currentSeat, isInMemberRoom); err != nil {
 						return fmt.Errorf("in app.Repository.UpdateSeat(): %w", err)
 					}
 				}
@@ -232,7 +218,7 @@ func (app *WorkspaceApp) Rank(ctx context.Context, _ *utils.CommandDetails) erro
 			return fmt.Errorf("in ReadUser: %w", err)
 		}
 
-		isInMemberRoom, isInGeneralRoom, err := app.IsUserInRoom(ctx, app.ProcessedUserID)
+		isInMemberRoom, isInGeneralRoom, err := app.IsUserInRoom(ctx, tx, app.ProcessedUserID)
 		if err != nil {
 			return fmt.Errorf("failed IsUserInRoom: %w", err)
 		}
@@ -242,7 +228,7 @@ func (app *WorkspaceApp) Rank(ctx context.Context, _ *utils.CommandDetails) erro
 		var realtimeTotalStudySec int
 		if isInRoom {
 			var err error
-			currentSeat, err = app.CurrentSeat(ctx, app.ProcessedUserID, isInMemberRoom)
+			currentSeat, err = app.CurrentSeat(ctx, tx, app.ProcessedUserID, isInMemberRoom)
 			if err != nil {
 				return fmt.Errorf("failed app.CurrentSeat(): %w", err)
 			}

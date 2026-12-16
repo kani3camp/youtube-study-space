@@ -8,8 +8,6 @@ import (
 	"time"
 
 	"cloud.google.com/go/firestore"
-	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/status"
 
 	i18nmsg "app.modules/core/i18n/typed"
 	"app.modules/core/repository"
@@ -33,8 +31,15 @@ func copyInOption(src *utils.InOption) utils.InOption {
 }
 
 func (app *WorkspaceApp) In(ctx context.Context, inOption *utils.InOption) error {
+	return app.enterOrMoveSeat(ctx, inOption, nil)
+}
+
+// enterOrMoveSeat は入室・席移動・同一席でのオプション更新を行い、結果をライブチャットへ返信する。
+// systemMove はシステム都合の席移動のときだけ指定する。移動の対象でなくなっていた場合は、何も変更せず、返信もしない。
+func (app *WorkspaceApp) enterOrMoveSeat(ctx context.Context, inOption *utils.InOption, systemMove *systemSeatMove) error {
 	var replyMessage string
 	result := usecase.Result{}
+	systemMoveSkipped := false
 	isTargetMemberSeat := inOption.IsMemberSeat
 
 	if isTargetMemberSeat && !app.ProcessedUserIsMember {
@@ -50,42 +55,30 @@ func (app *WorkspaceApp) In(ctx context.Context, inOption *utils.InOption) error
 		// リトライされても前の試行の結果を持ち越さず、呼び出し元のオプションも書き換えない
 		replyMessage = ""
 		result = usecase.Result{}
+		systemMoveSkipped = false
 		option := copyInOption(inOption)
 
 		// 入室しているか？
-		isInMemberRoom, isInGeneralRoom, err := app.IsUserInRoom(ctx, app.ProcessedUserID)
+		isInMemberRoom, isInGeneralRoom, err := app.IsUserInRoom(ctx, tx, app.ProcessedUserID)
 		if err != nil {
 			return fmt.Errorf("in IsUserInRoom(): %w", err)
 		}
 		isInRoom := isInGeneralRoom || isInMemberRoom
 		var currentSeat repository.SeatDoc
 		if isInRoom { // 現在座っている席を取得
-			currentSeat, err = app.CurrentSeat(ctx, app.ProcessedUserID, isInMemberRoom)
+			currentSeat, err = app.CurrentSeat(ctx, tx, app.ProcessedUserID, isInMemberRoom)
 			if err != nil {
 				return fmt.Errorf("in CurrentSeat(): %w", err)
 			}
-
-			// トランザクションの読み取りフェーズで現在席を再照合する。
-			// 自動退室などの並行変更で席が削除・別ユーザーに再割当てされていた場合は
-			// 未入室として扱い、旧セッションの席を復活・上書きしない。
-			// 席が健在な場合は tx 読み取りの最新値を以降の処理で使い、このドキュメントが
-			// トランザクションの read set に入ることでコミット前の競合があれば Firestore が自動リトライする。
-			txSeat, err := app.Repository.ReadSeat(ctx, tx, currentSeat.SeatID, isInMemberRoom)
-			if err != nil {
-				if status.Code(err) == codes.NotFound {
-					isInMemberRoom, isInRoom = false, false
-				} else {
-					return fmt.Errorf("in ReadSeat(): %w", err)
-				}
-			} else if txSeat.UserID != app.ProcessedUserID || txSeat.SessionID != currentSeat.SessionID {
-				isInMemberRoom, isInRoom = false, false
-			} else {
-				currentSeat = txSeat
-			}
 		}
 
-		// 判定と書き込みに使う時刻は、現在席の再照合が済んだ後に試行ごとに取得する。
-		// 再照合より前の時刻だと、並行して確定した自動退室・休憩復帰より過去の時刻で
+		if systemMove != nil && (!isInRoom || !systemMove.isTarget(currentSeat, isInMemberRoom)) {
+			systemMoveSkipped = true
+			return nil
+		}
+
+		// 判定と書き込みに使う時刻は、現在席を確認した後に試行ごとに取得する。
+		// 確認より前の時刻だと、並行して確定した自動退室・休憩復帰より過去の時刻で
 		// 作業区間を記録し、区間の重複や逆転を生む。
 		jstNow := app.currentTime()
 
@@ -357,6 +350,13 @@ func (app *WorkspaceApp) In(ctx context.Context, inOption *utils.InOption) error
 		}
 		return nil
 	})
+	if txErr == nil && systemMoveSkipped {
+		slog.InfoContext(ctx, "system seat move skipped", "reason", "seat_no_longer_targeted")
+		return nil
+	}
+	if systemMove != nil && systemMove.announcement != "" {
+		app.MessageToLiveChat(ctx, systemMove.announcement)
+	}
 	if txErr != nil {
 		slog.Error("txErr in In()", "txErr", txErr)
 		replyMessage = i18nmsg.CommandError(app.ProcessedUserDisplayName)
@@ -378,7 +378,7 @@ func (app *WorkspaceApp) Out(ctx context.Context) error {
 			return fmt.Errorf("in ReadUser(): %w", err)
 		}
 
-		isInMemberRoom, isInGeneralRoom, err := app.IsUserInRoom(ctx, app.ProcessedUserID)
+		isInMemberRoom, isInGeneralRoom, err := app.IsUserInRoom(ctx, tx, app.ProcessedUserID)
 		if err != nil {
 			return fmt.Errorf("in IsUserInRoom(): %w", err)
 		}
@@ -394,7 +394,7 @@ func (app *WorkspaceApp) Out(ctx context.Context) error {
 		}
 
 		// 現在座っている席を特定
-		seat, err := app.CurrentSeat(ctx, app.ProcessedUserID, isInMemberRoom)
+		seat, err := app.CurrentSeat(ctx, tx, app.ProcessedUserID, isInMemberRoom)
 		if err != nil {
 			return fmt.Errorf("in CurrentSeat(): %w", err)
 		}
@@ -426,7 +426,6 @@ func (app *WorkspaceApp) Out(ctx context.Context) error {
 }
 
 func (app *WorkspaceApp) ShowSeatInfo(ctx context.Context, seatOption *utils.SeatOption) error {
-	jstNow := app.currentTime()
 	showDetails := seatOption.ShowDetails
 	var replyMessage string
 	txErr := app.RunTransaction(ctx, func(ctx context.Context, tx *firestore.Transaction) error {
@@ -434,16 +433,17 @@ func (app *WorkspaceApp) ShowSeatInfo(ctx context.Context, seatOption *utils.Sea
 		replyMessage = ""
 
 		// そのユーザーは入室しているか？
-		isInMemberRoom, isInGeneralRoom, err := app.IsUserInRoom(ctx, app.ProcessedUserID)
+		isInMemberRoom, isInGeneralRoom, err := app.IsUserInRoom(ctx, tx, app.ProcessedUserID)
 		if err != nil {
 			return fmt.Errorf("in IsUserInRoom(): %w", err)
 		}
 		isInRoom := isInMemberRoom || isInGeneralRoom
 		if isInRoom {
-			currentSeat, err := app.CurrentSeat(ctx, app.ProcessedUserID, isInMemberRoom)
+			currentSeat, err := app.CurrentSeat(ctx, tx, app.ProcessedUserID, isInMemberRoom)
 			if err != nil {
 				return fmt.Errorf("in app.CurrentSeat(): %w", err)
 			}
+			jstNow := app.currentTime()
 
 			realtimeSittingDurationMin := int(timeutil.NoNegativeDuration(jstNow.Sub(currentSeat.EnteredAt)).Minutes())
 			realtimeTotalStudyDurationOfSeat, err := utils.RealTimeTotalStudyDurationOfSeat(currentSeat, jstNow)
@@ -509,7 +509,6 @@ func maxSettableBreakDurationMin(seat repository.SeatDoc, now time.Time, minInpu
 }
 
 func (app *WorkspaceApp) Change(ctx context.Context, changeOption *utils.MinWorkOrderOption) error {
-	jstNow := app.currentTime()
 	replyMessage := ""
 	var result usecase.Result
 	txErr := app.RunTransaction(ctx, func(ctx context.Context, tx *firestore.Transaction) error {
@@ -517,7 +516,7 @@ func (app *WorkspaceApp) Change(ctx context.Context, changeOption *utils.MinWork
 		result = usecase.Result{}
 
 		// そのユーザーは入室中か？
-		isInMemberRoom, isInGeneralRoom, err := app.IsUserInRoom(ctx, app.ProcessedUserID)
+		isInMemberRoom, isInGeneralRoom, err := app.IsUserInRoom(ctx, tx, app.ProcessedUserID)
 		if err != nil {
 			return fmt.Errorf("failed IsUserInRoom: %w", err)
 		}
@@ -529,10 +528,11 @@ func (app *WorkspaceApp) Change(ctx context.Context, changeOption *utils.MinWork
 			return nil
 		}
 
-		currentSeat, err := app.CurrentSeat(ctx, app.ProcessedUserID, isInMemberRoom)
+		currentSeat, err := app.CurrentSeat(ctx, tx, app.ProcessedUserID, isInMemberRoom)
 		if err != nil {
 			return fmt.Errorf("failed app.CurrentSeat(): %w", err)
 		}
+		jstNow := app.currentTime()
 
 		// validation
 		if err := app.ValidateChange(*changeOption, currentSeat.State); err != nil {
@@ -658,10 +658,8 @@ func (app *WorkspaceApp) More(ctx context.Context, moreOption *utils.MoreOption)
 		result = usecase.Result{}
 		moreOption := *moreOption
 
-		jstNow := app.currentTime()
-
 		// 入室しているか？
-		isInMemberRoom, isInGeneralRoom, err := app.IsUserInRoom(ctx, app.ProcessedUserID)
+		isInMemberRoom, isInGeneralRoom, err := app.IsUserInRoom(ctx, tx, app.ProcessedUserID)
 		if err != nil {
 			return fmt.Errorf("failed IsUserInRoom: %w", err)
 		}
@@ -671,10 +669,11 @@ func (app *WorkspaceApp) More(ctx context.Context, moreOption *utils.MoreOption)
 			return nil
 		}
 
-		currentSeat, err := app.CurrentSeat(ctx, app.ProcessedUserID, isInMemberRoom)
+		currentSeat, err := app.CurrentSeat(ctx, tx, app.ProcessedUserID, isInMemberRoom)
 		if err != nil {
 			return fmt.Errorf("failed app.CurrentSeat(): %w", err)
 		}
+		jstNow := app.currentTime()
 
 		// 以降書き込みのみ
 		newSeat := &currentSeat
@@ -776,9 +775,8 @@ func (app *WorkspaceApp) Break(ctx context.Context, breakOption *utils.BreakOpti
 		result = usecase.Result{}
 		breakOption := *breakOption
 
-		jstNow := app.currentTime()
 		// 入室しているか？
-		isInMemberRoom, isInGeneralRoom, err := app.IsUserInRoom(ctx, app.ProcessedUserID)
+		isInMemberRoom, isInGeneralRoom, err := app.IsUserInRoom(ctx, tx, app.ProcessedUserID)
 		if err != nil {
 			return fmt.Errorf("failed IsUserInRoom: %w", err)
 		}
@@ -789,7 +787,7 @@ func (app *WorkspaceApp) Break(ctx context.Context, breakOption *utils.BreakOpti
 		}
 
 		// stateを確認
-		currentSeat, err := app.CurrentSeat(ctx, app.ProcessedUserID, isInMemberRoom)
+		currentSeat, err := app.CurrentSeat(ctx, tx, app.ProcessedUserID, isInMemberRoom)
 		if err != nil {
 			return fmt.Errorf("failed app.CurrentSeat(): %w", err)
 		}
@@ -797,6 +795,8 @@ func (app *WorkspaceApp) Break(ctx context.Context, breakOption *utils.BreakOpti
 			result.Add(usecase.BreakWorkOnly{})
 			return nil
 		}
+
+		jstNow := app.currentTime()
 
 		// 前回の入室または再開から、最低休憩間隔経っているか？
 		currentWorkedMin := int(timeutil.NoNegativeDuration(jstNow.Sub(currentSeat.CurrentStateStartedAt)).Minutes())
@@ -871,7 +871,7 @@ func (app *WorkspaceApp) Resume(ctx context.Context, resumeOption *utils.WorkNam
 		result = usecase.Result{}
 
 		// 入室しているか？
-		isInMemberRoom, isInGeneralRoom, err := app.IsUserInRoom(ctx, app.ProcessedUserID)
+		isInMemberRoom, isInGeneralRoom, err := app.IsUserInRoom(ctx, tx, app.ProcessedUserID)
 		if err != nil {
 			return fmt.Errorf("failed IsUserInRoom: %w", err)
 		}
@@ -882,7 +882,7 @@ func (app *WorkspaceApp) Resume(ctx context.Context, resumeOption *utils.WorkNam
 		}
 
 		// stateを確認
-		currentSeat, err := app.CurrentSeat(ctx, app.ProcessedUserID, isInMemberRoom)
+		currentSeat, err := app.CurrentSeat(ctx, tx, app.ProcessedUserID, isInMemberRoom)
 		if err != nil {
 			return fmt.Errorf("failed app.CurrentSeat(): %w", err)
 		}
@@ -962,10 +962,8 @@ func (app *WorkspaceApp) Order(ctx context.Context, orderOption *utils.OrderOpti
 		// リトライされても前の試行の結果を持ち越さない
 		result = usecase.Result{}
 
-		jstNow := app.currentTime()
-
 		// 入室しているか？
-		isInMemberRoom, isInGeneralRoom, err := app.IsUserInRoom(ctx, app.ProcessedUserID)
+		isInMemberRoom, isInGeneralRoom, err := app.IsUserInRoom(ctx, tx, app.ProcessedUserID)
 		if err != nil {
 			return fmt.Errorf("failed IsUserInRoom: %w", err)
 		}
@@ -974,6 +972,12 @@ func (app *WorkspaceApp) Order(ctx context.Context, orderOption *utils.OrderOpti
 			result.Add(usecase.OrderEnterOnly{})
 			return nil
 		}
+
+		currentSeat, err := app.CurrentSeat(ctx, tx, app.ProcessedUserID, isInMemberRoom)
+		if err != nil {
+			return fmt.Errorf("failed app.CurrentSeat(): %w", err)
+		}
+		jstNow := app.currentTime()
 
 		// メンバーでないなら本日の注文回数をチェック
 		todayOrderCount, err := app.Repository.CountUserOrdersOfTheDay(ctx, app.ProcessedUserID, jstNow)
@@ -987,11 +991,6 @@ func (app *WorkspaceApp) Order(ctx context.Context, orderOption *utils.OrderOpti
 				})
 				return nil
 			}
-		}
-
-		currentSeat, err := app.CurrentSeat(ctx, app.ProcessedUserID, isInMemberRoom)
-		if err != nil {
-			return fmt.Errorf("failed app.CurrentSeat(): %w", err)
 		}
 
 		// これ以降は書き込みのみ
@@ -1049,7 +1048,6 @@ func (app *WorkspaceApp) Order(ctx context.Context, orderOption *utils.OrderOpti
 }
 
 func (app *WorkspaceApp) Clear(ctx context.Context) error {
-	jstNow := app.currentTime()
 	replyMessage := ""
 	var result usecase.Result
 	txErr := app.RunTransaction(ctx, func(ctx context.Context, tx *firestore.Transaction) error {
@@ -1057,7 +1055,7 @@ func (app *WorkspaceApp) Clear(ctx context.Context) error {
 		result = usecase.Result{}
 
 		// 入室しているか？
-		isInMemberRoom, isInGeneralRoom, err := app.IsUserInRoom(ctx, app.ProcessedUserID)
+		isInMemberRoom, isInGeneralRoom, err := app.IsUserInRoom(ctx, tx, app.ProcessedUserID)
 		if err != nil {
 			return fmt.Errorf("failed IsUserInRoom: %w", err)
 		}
@@ -1067,10 +1065,11 @@ func (app *WorkspaceApp) Clear(ctx context.Context) error {
 			return nil
 		}
 
-		seat, err := app.CurrentSeat(ctx, app.ProcessedUserID, isInMemberRoom)
+		seat, err := app.CurrentSeat(ctx, tx, app.ProcessedUserID, isInMemberRoom)
 		if err != nil {
 			return fmt.Errorf("failed app.CurrentSeat(): %w", err)
 		}
+		jstNow := app.currentTime()
 
 		// これ以降は書き込みのみ
 

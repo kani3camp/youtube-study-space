@@ -168,8 +168,8 @@ func TestAdjustMemberSeats_FixedShrinkExitsUsersAsMembers(t *testing.T) {
 	mockDB.EXPECT().FirestoreClient().Return(newSingleAttemptDBClient(ctrl)).AnyTimes()
 	mockDB.EXPECT().ReadMemberSeats(gomock.Any()).Return([]repository.SeatDoc{seat}, nil)
 	mockDB.EXPECT().ReadUser(gomock.Any(), gomock.Any(), userID).Return(repository.UserDoc{}, nil)
-	mockDB.EXPECT().ReadSeatWithUserID(gomock.Any(), userID, true).Return(seat, nil).AnyTimes()
-	mockDB.EXPECT().ReadSeatWithUserID(gomock.Any(), userID, false).Return(repository.SeatDoc{}, status.Error(codes.NotFound, "")).AnyTimes()
+	mockDB.EXPECT().ReadSeatWithUserID(gomock.Any(), gomock.Any(), userID, true).Return(seat, nil).AnyTimes()
+	mockDB.EXPECT().ReadSeatWithUserID(gomock.Any(), gomock.Any(), userID, false).Return(repository.SeatDoc{}, status.Error(codes.NotFound, "")).AnyTimes()
 	mockDB.EXPECT().ReadWorkStateSegmentsBySessionID(gomock.Any(), gomock.Any()).Return(nil, nil)
 	mockDB.EXPECT().DeleteSeat(gomock.Any(), gomock.Any(), seat.SeatID, true).
 		DoAndReturn(func(context.Context, *firestore.Transaction, int, bool) error {

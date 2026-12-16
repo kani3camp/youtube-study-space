@@ -287,12 +287,6 @@ func TestSystem_In(t *testing.T) {
 	for _, tt := range inTestCases {
 		t.Run(tt.name, func(t *testing.T) {
 			mockDB := mock_repository.NewMockRepository(ctrl)
-			if tt.currentSeatOfUser != nil {
-				// トランザクション内の現在席再照合の期待。対象席の空席確認スタブより先に宣言し、
-				// 同じ席番号でも優先的にマッチさせる。
-				mockDB.EXPECT().ReadSeat(gomock.Any(), gomock.Any(), tt.currentSeatOfUser.SeatID, tt.currentSeatOfUserIsMemberSeat).
-					Return(*tt.currentSeatOfUser, nil).AnyTimes()
-			}
 			if tt.commandDetails.InOption.IsSeatIDSet {
 				var seatDoc repository.SeatDoc
 				var seatErr error
@@ -321,12 +315,12 @@ func TestSystem_In(t *testing.T) {
 					IsContinuousActive: false,
 				}, nil).AnyTimes()
 			if tt.currentSeatOfUser != nil {
-				mockDB.EXPECT().ReadSeatWithUserID(gomock.Any(), "test_user_id", tt.currentSeatOfUserIsMemberSeat).
+				mockDB.EXPECT().ReadSeatWithUserID(gomock.Any(), gomock.Any(), "test_user_id", tt.currentSeatOfUserIsMemberSeat).
 					Return(*tt.currentSeatOfUser, nil).AnyTimes()
-				mockDB.EXPECT().ReadSeatWithUserID(gomock.Any(), "test_user_id", !tt.currentSeatOfUserIsMemberSeat).
+				mockDB.EXPECT().ReadSeatWithUserID(gomock.Any(), gomock.Any(), "test_user_id", !tt.currentSeatOfUserIsMemberSeat).
 					Return(repository.SeatDoc{}, status.Errorf(codes.NotFound, "")).AnyTimes()
 			} else {
-				mockDB.EXPECT().ReadSeatWithUserID(gomock.Any(), "test_user_id", gomock.Any()).
+				mockDB.EXPECT().ReadSeatWithUserID(gomock.Any(), gomock.Any(), "test_user_id", gomock.Any()).
 					Return(repository.SeatDoc{}, status.Errorf(codes.NotFound, "")).AnyTimes()
 			}
 			mockDB.EXPECT().CreateSeat(gomock.Any(), gomock.Any(), gomock.Any()).
@@ -552,9 +546,8 @@ func TestSystem_In_RoomSwitchWithoutSeatID(t *testing.T) {
 			mockDB := mock_repository.NewMockRepository(ctrl)
 			mockDB.EXPECT().FirestoreClient().Return(newSingleAttemptDBClient(ctrl)).AnyTimes()
 			mockDB.EXPECT().ReadSystemConstantsConfig(gomock.Any(), gomock.Any()).Return(constants, nil).AnyTimes()
-			mockDB.EXPECT().ReadSeat(gomock.Any(), gomock.Any(), tt.currentSeat.SeatID, tt.currentIsMember).Return(tt.currentSeat, nil).AnyTimes()
-			mockDB.EXPECT().ReadSeatWithUserID(gomock.Any(), "test_user_id", tt.currentIsMember).Return(tt.currentSeat, nil).AnyTimes()
-			mockDB.EXPECT().ReadSeatWithUserID(gomock.Any(), "test_user_id", !tt.currentIsMember).Return(repository.SeatDoc{}, status.Error(codes.NotFound, "")).AnyTimes()
+			mockDB.EXPECT().ReadSeatWithUserID(gomock.Any(), gomock.Any(), "test_user_id", tt.currentIsMember).Return(tt.currentSeat, nil).AnyTimes()
+			mockDB.EXPECT().ReadSeatWithUserID(gomock.Any(), gomock.Any(), "test_user_id", !tt.currentIsMember).Return(repository.SeatDoc{}, status.Error(codes.NotFound, "")).AnyTimes()
 			if tt.targetIsMember {
 				mockDB.EXPECT().ReadMemberSeats(gomock.Any()).Return([]repository.SeatDoc{}, nil).Times(1)
 			} else {
@@ -717,9 +710,8 @@ func TestSystem_In_SameRoomWithoutSeatIDStaysAndRecordsCurrentSeatOrder(t *testi
 
 			mockDB := mock_repository.NewMockRepository(ctrl)
 			mockDB.EXPECT().FirestoreClient().Return(newSingleAttemptDBClient(ctrl)).AnyTimes()
-			mockDB.EXPECT().ReadSeat(gomock.Any(), gomock.Any(), tt.seatID, tt.isMemberSeat).Return(currentSeat, nil).AnyTimes()
-			mockDB.EXPECT().ReadSeatWithUserID(gomock.Any(), "test_user_id", tt.isMemberSeat).Return(currentSeat, nil).AnyTimes()
-			mockDB.EXPECT().ReadSeatWithUserID(gomock.Any(), "test_user_id", !tt.isMemberSeat).Return(repository.SeatDoc{}, status.Error(codes.NotFound, "")).AnyTimes()
+			mockDB.EXPECT().ReadSeatWithUserID(gomock.Any(), gomock.Any(), "test_user_id", tt.isMemberSeat).Return(currentSeat, nil).AnyTimes()
+			mockDB.EXPECT().ReadSeatWithUserID(gomock.Any(), gomock.Any(), "test_user_id", !tt.isMemberSeat).Return(repository.SeatDoc{}, status.Error(codes.NotFound, "")).AnyTimes()
 			mockDB.EXPECT().ReadUser(gomock.Any(), gomock.Any(), "test_user_id").Return(repository.UserDoc{DefaultStudyMin: 100}, nil).AnyTimes()
 			mockDB.EXPECT().CountUserOrdersOfTheDay(gomock.Any(), "test_user_id", fixedNow).Return(int64(0), nil).Times(1)
 			mockDB.EXPECT().CreateOrderHistoryDoc(gomock.Any(), gomock.Any(), gomock.Any()).
@@ -791,9 +783,8 @@ func TestSystem_In_RoomSwitchWithoutSeatID_MemberRoomFullKeepsCurrentSeat(t *tes
 
 	mockDB := mock_repository.NewMockRepository(ctrl)
 	mockDB.EXPECT().FirestoreClient().Return(newSingleAttemptDBClient(ctrl)).AnyTimes()
-	mockDB.EXPECT().ReadSeat(gomock.Any(), gomock.Any(), currentSeat.SeatID, false).Return(currentSeat, nil).AnyTimes()
-	mockDB.EXPECT().ReadSeatWithUserID(gomock.Any(), "test_user_id", false).Return(currentSeat, nil).AnyTimes()
-	mockDB.EXPECT().ReadSeatWithUserID(gomock.Any(), "test_user_id", true).Return(repository.SeatDoc{}, status.Error(codes.NotFound, "")).AnyTimes()
+	mockDB.EXPECT().ReadSeatWithUserID(gomock.Any(), gomock.Any(), "test_user_id", false).Return(currentSeat, nil).AnyTimes()
+	mockDB.EXPECT().ReadSeatWithUserID(gomock.Any(), gomock.Any(), "test_user_id", true).Return(repository.SeatDoc{}, status.Error(codes.NotFound, "")).AnyTimes()
 	mockDB.EXPECT().ReadMemberSeats(gomock.Any()).Return([]repository.SeatDoc{{SeatID: 1, UserID: "other_user"}}, nil).Times(1)
 	mockDB.EXPECT().ReadSystemConstantsConfig(gomock.Any(), gomock.Any()).Return(constants, nil).Times(1)
 
@@ -849,9 +840,8 @@ func TestSystem_In_RoomSwitchWithoutSeatID_RetriedTransactionReresolvesWithoutMu
 	mockDB := mock_repository.NewMockRepository(ctrl)
 	mockDB.EXPECT().FirestoreClient().Return(retryingDBClient(ctrl, 2, &attempt)).AnyTimes()
 	mockDB.EXPECT().ReadSystemConstantsConfig(gomock.Any(), gomock.Any()).Return(constants, nil).AnyTimes()
-	mockDB.EXPECT().ReadSeat(gomock.Any(), gomock.Any(), currentSeat.SeatID, false).Return(currentSeat, nil).AnyTimes()
-	mockDB.EXPECT().ReadSeatWithUserID(gomock.Any(), "test_user_id", false).Return(currentSeat, nil).AnyTimes()
-	mockDB.EXPECT().ReadSeatWithUserID(gomock.Any(), "test_user_id", true).Return(repository.SeatDoc{}, status.Error(codes.NotFound, "")).AnyTimes()
+	mockDB.EXPECT().ReadSeatWithUserID(gomock.Any(), gomock.Any(), "test_user_id", false).Return(currentSeat, nil).AnyTimes()
+	mockDB.EXPECT().ReadSeatWithUserID(gomock.Any(), gomock.Any(), "test_user_id", true).Return(repository.SeatDoc{}, status.Error(codes.NotFound, "")).AnyTimes()
 	// 1回目は VIP1 のみ空席、2回目は VIP1 が埋まり VIP2 のみ空席になる状況を模擬する。
 	mockDB.EXPECT().ReadMemberSeats(gomock.Any()).DoAndReturn(func(context.Context) ([]repository.SeatDoc, error) {
 		if attempt == 1 {
@@ -1050,9 +1040,8 @@ func TestSystem_In_SameRoomSameSeatIDStaysAndUpdates(t *testing.T) {
 
 			mockDB := mock_repository.NewMockRepository(ctrl)
 			mockDB.EXPECT().FirestoreClient().Return(newSingleAttemptDBClient(ctrl)).AnyTimes()
-			mockDB.EXPECT().ReadSeat(gomock.Any(), gomock.Any(), tt.seatID, tt.isMemberSeat).Return(currentSeat, nil).AnyTimes()
-			mockDB.EXPECT().ReadSeatWithUserID(gomock.Any(), "test_user_id", tt.isMemberSeat).Return(currentSeat, nil).AnyTimes()
-			mockDB.EXPECT().ReadSeatWithUserID(gomock.Any(), "test_user_id", !tt.isMemberSeat).Return(repository.SeatDoc{}, status.Error(codes.NotFound, "")).AnyTimes()
+			mockDB.EXPECT().ReadSeatWithUserID(gomock.Any(), gomock.Any(), "test_user_id", tt.isMemberSeat).Return(currentSeat, nil).AnyTimes()
+			mockDB.EXPECT().ReadSeatWithUserID(gomock.Any(), gomock.Any(), "test_user_id", !tt.isMemberSeat).Return(repository.SeatDoc{}, status.Error(codes.NotFound, "")).AnyTimes()
 			mockDB.EXPECT().ReadUser(gomock.Any(), gomock.Any(), "test_user_id").Return(repository.UserDoc{DefaultStudyMin: 100}, nil).AnyTimes()
 			if tt.workOrderOption.IsOrderSet {
 				mockDB.EXPECT().CountUserOrdersOfTheDay(gomock.Any(), "test_user_id", fixedNow).Return(int64(0), nil).Times(1)
@@ -1139,9 +1128,8 @@ func TestSystem_In_SameRoomOtherUserSeatIDRejected(t *testing.T) {
 
 			mockDB := mock_repository.NewMockRepository(ctrl)
 			mockDB.EXPECT().FirestoreClient().Return(newSingleAttemptDBClient(ctrl)).AnyTimes()
-			mockDB.EXPECT().ReadSeat(gomock.Any(), gomock.Any(), currentSeat.SeatID, tt.isMemberSeat).Return(currentSeat, nil).AnyTimes()
-			mockDB.EXPECT().ReadSeatWithUserID(gomock.Any(), "test_user_id", tt.isMemberSeat).Return(currentSeat, nil).AnyTimes()
-			mockDB.EXPECT().ReadSeatWithUserID(gomock.Any(), "test_user_id", !tt.isMemberSeat).Return(repository.SeatDoc{}, status.Error(codes.NotFound, "")).AnyTimes()
+			mockDB.EXPECT().ReadSeatWithUserID(gomock.Any(), gomock.Any(), "test_user_id", tt.isMemberSeat).Return(currentSeat, nil).AnyTimes()
+			mockDB.EXPECT().ReadSeatWithUserID(gomock.Any(), gomock.Any(), "test_user_id", !tt.isMemberSeat).Return(repository.SeatDoc{}, status.Error(codes.NotFound, "")).AnyTimes()
 			mockDB.EXPECT().ReadSeat(gomock.Any(), gomock.Any(), tt.seatID, tt.isMemberSeat).
 				Return(repository.SeatDoc{SeatID: tt.seatID, UserID: "other_user_id"}, nil).Times(1)
 
@@ -1249,9 +1237,8 @@ func TestSystem_In_DifferentSeatIDWhileSeatedMoves(t *testing.T) {
 
 			mockDB := mock_repository.NewMockRepository(ctrl)
 			mockDB.EXPECT().FirestoreClient().Return(newSingleAttemptDBClient(ctrl)).AnyTimes()
-			mockDB.EXPECT().ReadSeat(gomock.Any(), gomock.Any(), currentSeat.SeatID, tt.currentIsMember).Return(currentSeat, nil).AnyTimes()
-			mockDB.EXPECT().ReadSeatWithUserID(gomock.Any(), "test_user_id", tt.currentIsMember).Return(currentSeat, nil).AnyTimes()
-			mockDB.EXPECT().ReadSeatWithUserID(gomock.Any(), "test_user_id", !tt.currentIsMember).Return(repository.SeatDoc{}, status.Error(codes.NotFound, "")).AnyTimes()
+			mockDB.EXPECT().ReadSeatWithUserID(gomock.Any(), gomock.Any(), "test_user_id", tt.currentIsMember).Return(currentSeat, nil).AnyTimes()
+			mockDB.EXPECT().ReadSeatWithUserID(gomock.Any(), gomock.Any(), "test_user_id", !tt.currentIsMember).Return(repository.SeatDoc{}, status.Error(codes.NotFound, "")).AnyTimes()
 			mockDB.EXPECT().ReadSeat(gomock.Any(), gomock.Any(), tt.targetSeatID, tt.targetIsMember).
 				Return(repository.SeatDoc{}, status.Error(codes.NotFound, "")).AnyTimes()
 			mockDB.EXPECT().ReadSystemConstantsConfig(gomock.Any(), gomock.Any()).Return(constants, nil).AnyTimes()
@@ -1350,12 +1337,12 @@ func TestSystem_Out(t *testing.T) {
 				).AnyTimes()
 			mockDB.EXPECT().FirestoreClient().Return(mockFirestoreClient).AnyTimes()
 			mockDB.EXPECT().ReadUser(gomock.Any(), gomock.Any(), "test_user_id").Return(repository.UserDoc{}, nil).AnyTimes()
-			mockDB.EXPECT().ReadSeatWithUserID(gomock.Any(), "test_user_id", tt.userIsMember).Return(repository.SeatDoc{
+			mockDB.EXPECT().ReadSeatWithUserID(gomock.Any(), gomock.Any(), "test_user_id", tt.userIsMember).Return(repository.SeatDoc{
 				SeatID:                  1,
 				UserID:                  "test_user_id",
 				CurrentSegmentStartedAt: fixedNow.Add(-time.Hour), // 適当な値
 			}, nil).AnyTimes()
-			mockDB.EXPECT().ReadSeatWithUserID(gomock.Any(), "test_user_id", !tt.userIsMember).Return(repository.SeatDoc{}, status.Errorf(codes.NotFound, "")).AnyTimes()
+			mockDB.EXPECT().ReadSeatWithUserID(gomock.Any(), gomock.Any(), "test_user_id", !tt.userIsMember).Return(repository.SeatDoc{}, status.Errorf(codes.NotFound, "")).AnyTimes()
 			mockDB.EXPECT().ReadWorkStateSegmentsBySessionID(gomock.Any(), gomock.Any()).Return([]repository.WorkSegmentDoc{}, nil).Times(1)
 			mockDB.EXPECT().DeleteSeat(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Return(nil).Times(1)
 			mockDB.EXPECT().CreateUserActivityDoc(gomock.Any(), gomock.Any(), gomock.Any()).Return(nil).AnyTimes()
@@ -1522,11 +1509,11 @@ func TestSystem_ShowSeatInfo(t *testing.T) {
 			mockDB.EXPECT().ReadMemberSeats(gomock.Any()).Return(tt.memberSeats, nil).AnyTimes()
 			mockDB.EXPECT().ReadUser(gomock.Any(), gomock.Any(), "test_user_id").Return(repository.UserDoc{}, nil).AnyTimes()
 			if tt.currentSeatDoc != nil {
-				mockDB.EXPECT().ReadSeatWithUserID(gomock.Any(), "test_user_id", tt.userIsMember).Return(*tt.currentSeatDoc, nil).AnyTimes()
+				mockDB.EXPECT().ReadSeatWithUserID(gomock.Any(), gomock.Any(), "test_user_id", tt.userIsMember).Return(*tt.currentSeatDoc, nil).AnyTimes()
 			} else {
-				mockDB.EXPECT().ReadSeatWithUserID(gomock.Any(), "test_user_id", tt.userIsMember).Return(repository.SeatDoc{}, status.Errorf(codes.NotFound, "")).AnyTimes()
+				mockDB.EXPECT().ReadSeatWithUserID(gomock.Any(), gomock.Any(), "test_user_id", tt.userIsMember).Return(repository.SeatDoc{}, status.Errorf(codes.NotFound, "")).AnyTimes()
 			}
-			mockDB.EXPECT().ReadSeatWithUserID(gomock.Any(), "test_user_id", !tt.userIsMember).Return(repository.SeatDoc{}, status.Errorf(codes.NotFound, "")).AnyTimes()
+			mockDB.EXPECT().ReadSeatWithUserID(gomock.Any(), gomock.Any(), "test_user_id", !tt.userIsMember).Return(repository.SeatDoc{}, status.Errorf(codes.NotFound, "")).AnyTimes()
 			mockDB.EXPECT().CreateUserActivityDoc(gomock.Any(), gomock.Any(), gomock.Any()).Return(nil).AnyTimes()
 			mockDB.EXPECT().GetEnterRoomUserActivityDocIDsAfterDateForUserAndSeat(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
 				Return([]repository.UserActivityDoc{}, nil).AnyTimes()
@@ -1703,8 +1690,8 @@ func TestSystem_Change(t *testing.T) {
 				).AnyTimes()
 			mockDB.EXPECT().FirestoreClient().Return(mockFirestoreClient).AnyTimes()
 			mockDB.EXPECT().ReadUser(gomock.Any(), gomock.Any(), "test_user_id").Return(repository.UserDoc{}, nil).AnyTimes()
-			mockDB.EXPECT().ReadSeatWithUserID(gomock.Any(), "test_user_id", tt.userIsMember).Return(*tt.currentSeatDoc, nil).AnyTimes()
-			mockDB.EXPECT().ReadSeatWithUserID(gomock.Any(), "test_user_id", !tt.userIsMember).Return(repository.SeatDoc{}, status.Errorf(codes.NotFound, "")).AnyTimes()
+			mockDB.EXPECT().ReadSeatWithUserID(gomock.Any(), gomock.Any(), "test_user_id", tt.userIsMember).Return(*tt.currentSeatDoc, nil).AnyTimes()
+			mockDB.EXPECT().ReadSeatWithUserID(gomock.Any(), gomock.Any(), "test_user_id", !tt.userIsMember).Return(repository.SeatDoc{}, status.Errorf(codes.NotFound, "")).AnyTimes()
 			mockDB.EXPECT().UpdateSeat(gomock.Any(), gomock.Any(), gomock.Any(), tt.userIsMember).DoAndReturn(func(ctx context.Context, tx *firestore.Transaction, seat repository.SeatDoc, isMemberSeat bool) error {
 				assert.Equal(t, tt.currentSeatDoc.SeatID, seat.SeatID)
 				assert.Equal(t, tt.currentSeatDoc.UserID, seat.UserID)
@@ -1850,9 +1837,8 @@ func TestSystem_BreakDurationLimitedByAutoExit(t *testing.T) {
 		t.Helper()
 		mockDB := mock_repository.NewMockRepository(ctrl)
 		mockDB.EXPECT().FirestoreClient().Return(newSingleAttemptDBClient(ctrl)).AnyTimes()
-		mockDB.EXPECT().ReadSeatWithUserID(gomock.Any(), "test_user_id", false).Return(seat, nil).AnyTimes()
-		mockDB.EXPECT().ReadSeat(gomock.Any(), gomock.Any(), seat.SeatID, false).Return(seat, nil).AnyTimes()
-		mockDB.EXPECT().ReadSeatWithUserID(gomock.Any(), "test_user_id", true).Return(repository.SeatDoc{}, status.Error(codes.NotFound, "")).AnyTimes()
+		mockDB.EXPECT().ReadSeatWithUserID(gomock.Any(), gomock.Any(), "test_user_id", false).Return(seat, nil).AnyTimes()
+		mockDB.EXPECT().ReadSeatWithUserID(gomock.Any(), gomock.Any(), "test_user_id", true).Return(repository.SeatDoc{}, status.Error(codes.NotFound, "")).AnyTimes()
 		mockDB.EXPECT().ReadUser(gomock.Any(), gomock.Any(), "test_user_id").Return(repository.UserDoc{}, nil).AnyTimes()
 		mockDB.EXPECT().CreateWorkSegmentDoc(gomock.Any(), gomock.Any(), gomock.Any()).Return(nil).Times(1)
 		if wantMenuCode != "" {
@@ -2133,8 +2119,8 @@ func TestSystem_More(t *testing.T) {
 				).AnyTimes()
 			mockDB.EXPECT().FirestoreClient().Return(mockFirestoreClient).AnyTimes()
 			mockDB.EXPECT().ReadUser(gomock.Any(), gomock.Any(), "test_user_id").Return(repository.UserDoc{}, nil).AnyTimes()
-			mockDB.EXPECT().ReadSeatWithUserID(gomock.Any(), "test_user_id", tt.userIsMember).Return(*tt.currentSeatDoc, nil).AnyTimes()
-			mockDB.EXPECT().ReadSeatWithUserID(gomock.Any(), "test_user_id", !tt.userIsMember).Return(repository.SeatDoc{}, status.Errorf(codes.NotFound, "")).AnyTimes()
+			mockDB.EXPECT().ReadSeatWithUserID(gomock.Any(), gomock.Any(), "test_user_id", tt.userIsMember).Return(*tt.currentSeatDoc, nil).AnyTimes()
+			mockDB.EXPECT().ReadSeatWithUserID(gomock.Any(), gomock.Any(), "test_user_id", !tt.userIsMember).Return(repository.SeatDoc{}, status.Errorf(codes.NotFound, "")).AnyTimes()
 			mockDB.EXPECT().UpdateSeat(gomock.Any(), gomock.Any(), gomock.Any(), tt.userIsMember).DoAndReturn(func(ctx context.Context, tx *firestore.Transaction, seat repository.SeatDoc, isMemberSeat bool) error {
 				assert.Equal(t, tt.currentSeatDoc.SeatID, seat.SeatID)
 				assert.Equal(t, tt.currentSeatDoc.UserID, seat.UserID)
@@ -2292,8 +2278,8 @@ func TestSystem_Break(t *testing.T) {
 				).AnyTimes()
 			mockDB.EXPECT().FirestoreClient().Return(mockFirestoreClient).AnyTimes()
 			mockDB.EXPECT().ReadUser(gomock.Any(), gomock.Any(), "test_user_id").Return(repository.UserDoc{}, nil).AnyTimes()
-			mockDB.EXPECT().ReadSeatWithUserID(gomock.Any(), "test_user_id", tt.userIsMember).Return(*tt.currentSeatDoc, nil).AnyTimes()
-			mockDB.EXPECT().ReadSeatWithUserID(gomock.Any(), "test_user_id", !tt.userIsMember).Return(repository.SeatDoc{}, status.Errorf(codes.NotFound, "")).AnyTimes()
+			mockDB.EXPECT().ReadSeatWithUserID(gomock.Any(), gomock.Any(), "test_user_id", tt.userIsMember).Return(*tt.currentSeatDoc, nil).AnyTimes()
+			mockDB.EXPECT().ReadSeatWithUserID(gomock.Any(), gomock.Any(), "test_user_id", !tt.userIsMember).Return(repository.SeatDoc{}, status.Errorf(codes.NotFound, "")).AnyTimes()
 			mockDB.EXPECT().UpdateSeat(gomock.Any(), gomock.Any(), gomock.Any(), tt.userIsMember).DoAndReturn(func(ctx context.Context, tx *firestore.Transaction, seat repository.SeatDoc, isMemberSeat bool) error {
 				assert.Equal(t, tt.currentSeatDoc.SeatID, seat.SeatID)
 				assert.Equal(t, tt.currentSeatDoc.UserID, seat.UserID)
@@ -2507,8 +2493,8 @@ func TestSystem_Resume(t *testing.T) {
 				).AnyTimes()
 			mockDB.EXPECT().FirestoreClient().Return(mockFirestoreClient).AnyTimes()
 			mockDB.EXPECT().ReadUser(gomock.Any(), gomock.Any(), "test_user_id").Return(repository.UserDoc{}, nil).AnyTimes()
-			mockDB.EXPECT().ReadSeatWithUserID(gomock.Any(), "test_user_id", tt.userIsMember).Return(*tt.currentSeatDoc, nil).AnyTimes()
-			mockDB.EXPECT().ReadSeatWithUserID(gomock.Any(), "test_user_id", !tt.userIsMember).Return(repository.SeatDoc{}, status.Errorf(codes.NotFound, "")).AnyTimes()
+			mockDB.EXPECT().ReadSeatWithUserID(gomock.Any(), gomock.Any(), "test_user_id", tt.userIsMember).Return(*tt.currentSeatDoc, nil).AnyTimes()
+			mockDB.EXPECT().ReadSeatWithUserID(gomock.Any(), gomock.Any(), "test_user_id", !tt.userIsMember).Return(repository.SeatDoc{}, status.Errorf(codes.NotFound, "")).AnyTimes()
 			mockDB.EXPECT().UpdateSeat(gomock.Any(), gomock.Any(), gomock.Any(), tt.userIsMember).DoAndReturn(func(ctx context.Context, tx *firestore.Transaction, seat repository.SeatDoc, isMemberSeat bool) error {
 				assert.Equal(t, tt.currentSeatDoc.SeatID, seat.SeatID)
 				assert.Equal(t, tt.currentSeatDoc.UserID, seat.UserID)
@@ -2713,11 +2699,11 @@ func TestSystem_Order(t *testing.T) {
 			mockDB.EXPECT().ReadMemberSeats(gomock.Any()).Return([]repository.SeatDoc{}, nil).AnyTimes()
 
 			if tt.currentSeatDoc != nil {
-				mockDB.EXPECT().ReadSeatWithUserID(gomock.Any(), "test_user_id", tt.userIsMember).Return(*tt.currentSeatDoc, nil).AnyTimes()
+				mockDB.EXPECT().ReadSeatWithUserID(gomock.Any(), gomock.Any(), "test_user_id", tt.userIsMember).Return(*tt.currentSeatDoc, nil).AnyTimes()
 			} else {
-				mockDB.EXPECT().ReadSeatWithUserID(gomock.Any(), "test_user_id", tt.userIsMember).Return(repository.SeatDoc{}, status.Errorf(codes.NotFound, "")).AnyTimes()
+				mockDB.EXPECT().ReadSeatWithUserID(gomock.Any(), gomock.Any(), "test_user_id", tt.userIsMember).Return(repository.SeatDoc{}, status.Errorf(codes.NotFound, "")).AnyTimes()
 			}
-			mockDB.EXPECT().ReadSeatWithUserID(gomock.Any(), "test_user_id", !tt.userIsMember).Return(repository.SeatDoc{}, status.Errorf(codes.NotFound, "")).AnyTimes()
+			mockDB.EXPECT().ReadSeatWithUserID(gomock.Any(), gomock.Any(), "test_user_id", !tt.userIsMember).Return(repository.SeatDoc{}, status.Errorf(codes.NotFound, "")).AnyTimes()
 
 			mockDB.EXPECT().CreateUserActivityDoc(gomock.Any(), gomock.Any(), gomock.Any()).Return(nil).AnyTimes()
 			mockDB.EXPECT().ReadAllMenuDocsOrderByCode(gomock.Any()).Return(menuDocs, nil).AnyTimes()

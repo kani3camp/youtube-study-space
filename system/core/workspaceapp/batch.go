@@ -265,10 +265,14 @@ func (app *WorkspaceApp) OrganizeDBForceMove(ctx context.Context, seatsSnapshot 
 		}
 		if forcedMove { // 長時間入室制限による強制席移動。nested transactionとならないよう、RunTransactionの外側で実行
 			seatIDStr := presenter.SeatIDStr(seatSnapshot.SeatID, isMemberSeat)
-			app.MessageToLiveChat(ctx, i18nmsg.OthersForceMove(app.ProcessedUserDisplayName, seatIDStr))
-
-			inOption := systemSeatMoveInOption(seatSnapshot, isMemberSeat, app.currentTime())
-			if err := app.In(ctx, &inOption); err != nil {
+			move := systemSeatMove{
+				// 長時間入室制限の判定は、判定した席に同じセッションで座り続けている間だけ有効。
+				isTarget: func(currentSeat repository.SeatDoc, isInMemberSeat bool) bool {
+					return isInMemberSeat == isMemberSeat && currentSeat.SeatID == seatSnapshot.SeatID && currentSeat.SessionID == seatSnapshot.SessionID
+				},
+				announcement: i18nmsg.OthersForceMove(app.ProcessedUserDisplayName, seatIDStr),
+			}
+			if err := app.moveSeatBySystem(ctx, isMemberSeat, move); err != nil {
 				return fmt.Errorf("%sさん（%s）の自動席移動処理中にエラーが発生しました: %w", app.ProcessedUserDisplayName, app.ProcessedUserID, err)
 			}
 		}
