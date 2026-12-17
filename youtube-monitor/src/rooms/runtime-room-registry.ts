@@ -9,6 +9,7 @@ export const runtimeRoomIds = [
 	'freepik8',
 	'moonNight1',
 	'moonNight2',
+	'cafeWinterNight',
 	'chabio1',
 	'freepik3',
 	'freepik5',

@@ -6,9 +6,9 @@ import {
 
 describe('monitor fixtures', () => {
 	test('the crowded sample opens every production room and fills the displayed one', () => {
-		const { pages, currentPageIndex, seats } = createCrowdedPages(21)
-		expect(pages).toHaveLength(28)
-		expect(pages.filter((page) => !page.memberOnly)).toHaveLength(16)
+		const { pages, currentPageIndex, seats } = createCrowdedPages(22)
+		expect(pages).toHaveLength(29)
+		expect(pages.filter((page) => !page.memberOnly)).toHaveLength(17)
 		expect(pages[currentPageIndex].memberOnly).toBe(true)
 		expect(pages[currentPageIndex].usedSeats).toHaveLength(
 			pages[currentPageIndex].roomLayout.seats.length,

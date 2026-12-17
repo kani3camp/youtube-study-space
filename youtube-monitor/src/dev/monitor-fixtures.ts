@@ -247,9 +247,39 @@ export const fixtureRooms = {
 			{ id: 11, color: '#FF9580', name: 'ほたる', work: 'プレゼン資料作成' },
 		],
 	},
+	/** 冬の夜カフェ。作業中・休憩中・メニュー・長い文字が、空席をはさんで混ざった状態。 */
+	cafeWinterNight: {
+		pageIndex: 7,
+		seats: [
+			{ id: 1, color: '#FFC880', name: 'さくら', work: '英単語', menu: true },
+			{
+				id: 2,
+				color: '#80D0FF',
+				name: 'ながいなまえのひとです',
+				work: 'データベーススペシャリスト試験の午後問題',
+				rank: 8,
+			},
+			{ id: 4, color: '#9DFF7F', name: 'そら', work: '数学の過去問' },
+			{
+				id: 5,
+				color: '#FFFB7F',
+				name: 'たぬき',
+				work: 'ひと休み',
+				isBreak: true,
+			},
+			{ id: 6, color: '#FF7FFF', name: 'れもん', work: '', stars: 2 },
+			{ id: 7, color: '#C880FF', name: 'みかん', work: '読書', menu: true },
+			{ id: 8, color: '#80FFFB', name: 'かえで', work: '日記' },
+			{ id: 9, color: '#FFD4CC', name: 'こむぎ', work: 'レポート作成' },
+			{ id: 10, color: '#D0FF80', name: 'ゆず', work: 'TOEICリスニング' },
+			{ id: 12, color: '#FF9580', name: 'ほたる', work: 'プレゼン資料作成' },
+			{ id: 14, color: '#809EFF', name: 'ペンギン', work: '資格試験の勉強' },
+			{ id: 15, color: '#FFFFFF', name: 'くじら', work: '読書' },
+		],
+	},
 	/** 書斎（メンバー） */
 	bookOffice: {
-		pageIndex: 7,
+		pageIndex: 8,
 		seats: [
 			{
 				id: 1,

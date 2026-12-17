@@ -26,6 +26,7 @@ export const roomConfigs = {
 			'freepik8',
 			'moonNight1',
 			'moonNight2',
+			'cafeWinterNight',
 		],
 		generalTemporaryRooms: [
 			'camp',
