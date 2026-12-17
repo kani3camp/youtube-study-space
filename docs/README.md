@@ -12,5 +12,6 @@
 | MyPage の配備・公開条件・復旧 | [配備手順](mypage/release/README.md) |
 | MyPage の個人データ削除 | [削除手順](mypage/support-delete.md)・[対象と確認事項](mypage/support-delete-inventory.md) |
 | 元チャット保存の廃止 | [現行仕様と再出現時の確認手順](privacy/raw-live-chat-archive-retirement-runbook.md) |
+| 案内が必要な発言の判定（OpenAI へ本文を送る・件数だけ数える試験） | [現行仕様と有効にする条件](privacy/chat-hint-judge-count-mode.md) |
 
 ここには継続して使う仕様・手順・検証入力を置きます。作業途中のメモ、依頼文案、日付ごとの試験・配備報告、生成できる試算表は追加せず、対応する Issue / PR / Actions に記録します。配備状態は対象リリースの証跡で確認し、仕様や合成テストから推測しません。

@@ -22,6 +22,7 @@
 - `core/serviceaccess/`, `core/supportdelete/`: サービスアクセス制限管理・サポート削除エンジン
 - `core/repository/`: Firestore データアクセス
 - `core/youtubebot/`: YouTube Live Chat API
+- `core/hintjudge/`: 案内が必要な発言を OpenAI の Decisions API で判定し、返信せず件数だけ数える試験機能（仕様は [`../docs/privacy/chat-hint-judge-count-mode.md`](../docs/privacy/chat-hint-judge-count-mode.md)）
 - `core/guardians/`: ライブ監視
 - `core/moderatorbot/`: Discord/モデレーション
 - `core/mybigquery/`, `core/mystorage/`: BigQuery / Cloud Storage
