@@ -46,7 +46,7 @@ function mondayOf(date: string) {
 }
 
 const OFFLINE_NOTE = 'オフラインです。通信が戻ると自動で更新します。'
-const RATE_LIMITED_NOTE = '更新が集中しています。少し待ってからお試しください。'
+const RATE_LIMITED_NOTE = 'いまは更新できません。少し待ってからお試しください。'
 
 function subscribeOnline(notify: () => void) {
 	window.addEventListener('online', notify)
@@ -56,23 +56,25 @@ function subscribeOnline(notify: () => void) {
 		window.removeEventListener('offline', notify)
 	}
 }
-// 更新が押せない理由。429の待ち時間が終わった時点で再描画して解除する。
-function useRefreshBlock(retryUntil: () => number) {
+// 更新が押せない理由。429の待機の残りは、描画のたびと、タイマーの発火時に取り直す。
+// 発火時にまだ残っていれば（端末の時計が動いたとき）、残りに合わせて設定し直す。
+function useRefreshBlock(retryWait: () => number) {
 	const online = useSyncExternalStore(
 		subscribeOnline,
 		() => navigator.onLine,
 		() => true,
 	)
-	const until = retryUntil()
-	const [, tick] = useState(0)
+	const waiting = retryWait() > 0
+	const [round, tick] = useState(0)
+	// biome-ignore lint/correctness/useExhaustiveDependencies: retryWaitは毎回作られる関数で、roundは再設定のための合図
 	useEffect(() => {
-		const rest = until - Date.now()
+		const rest = retryWait()
 		if (rest <= 0) return
 		const timer = setTimeout(() => tick((count) => count + 1), rest + 50)
 		return () => clearTimeout(timer)
-	}, [until])
+	}, [waiting, round])
 	if (!online) return OFFLINE_NOTE
-	return until > Date.now() ? RATE_LIMITED_NOTE : null
+	return waiting ? RATE_LIMITED_NOTE : null
 }
 
 function timestamp(value: string | null) {
@@ -126,7 +128,7 @@ function StaleNote({
 	if (value.reason === 'METADATA_TOO_OLD')
 		return (
 			<p className="stale-note" role="status">
-				チャンネル名やアイコンを表示できません。少し待ってから「更新」を押してください（チャンネルが非公開の場合は表示されません）。
+				チャンネル名やアイコンを表示できません。この画面を閉じて、少し待ってから右上の「更新」を押してください（チャンネルが非公開の場合は表示されません）。
 			</p>
 		)
 	if (value.data === null) {
@@ -305,9 +307,14 @@ function CurrentCard({
 					<p className="muted">
 						入室・休憩・退室は、YouTubeライブチャットで操作します。
 						{current.state === 'unregistered'
-							? '「!in」と送ると、ここに作業時間が記録されます。使っているのに表示されないときは、別のチャンネルでログインしていないか確認してください。'
+							? '「!in」で入室すると、作業時間がここに記録されます。'
 							: '入室すると、ここに現在の作業が表示されます。'}
 					</p>
+					{current.state === 'unregistered' && (
+						<p className="muted">
+							使っているのに表示されないときは、右上のアイコンから、ログイン中のチャンネルを確認してください。
+						</p>
+					)}
 					{currentAsOf}
 				</>
 			)}
@@ -359,20 +366,27 @@ function SummaryCard({
 	asOf,
 	refresh,
 	blocked,
+	retained,
 }: {
 	data: ViewData | null
 	busy: boolean
 	asOf: string | null
 	refresh: () => void
 	blocked: string | null
+	// 更新の失敗やオフラインで、前回の値を残している間。
+	retained: boolean
 }) {
 	const labels = { today: '今日', week: '今週', lifetime: '累計' }
 	// 入室状況だけが5分ごとに進むため、集計の時刻がずれたときだけ集計側に示す。
 	const statsTime = asOf ? timestamp(asOf) : null
+	// 集計が入室状況より古いときだけ。集計のほうが新しいときは更新で改善しない。
+	const currentMs = Date.parse(data?.current.asOf ?? '')
 	const lagging =
 		statsTime !== null &&
-		!!data?.current.asOf &&
-		statsTime !== timestamp(data.current.asOf)
+		asOf !== null &&
+		Number.isFinite(currentMs) &&
+		Date.parse(asOf) < currentMs &&
+		statsTime !== timestamp(data?.current.asOf ?? null)
 	return (
 		<section
 			className="card summary-card"
@@ -388,23 +402,20 @@ function SummaryCard({
 						const value = data?.summary[key]
 						const originalDate = value?.asOf ? jstDate(value.asOf) : null
 						const currentDate = viewDate(data)
+						// 残した値は、画面の基準日が端末の時計や最後の成功で止まっていても
+						// 間違えないよう、値自身の日付で呼ぶ。
+						const dated =
+							!!originalDate && (retained || originalDate !== currentDate)
 						return (
 							<div className={`metric metric-${key}`} key={key}>
 								<dt>
 									<Icon name={key === 'lifetime' ? 'history' : 'calendar'} />
-									{key === 'today' &&
-									originalDate &&
-									originalDate !== currentDate
+									{key === 'today' && originalDate && dated
 										? `${shortDate(originalDate)}の作業時間`
-										: key === 'week' &&
-												originalDate &&
-												originalDate !== currentDate
+										: key === 'week' && originalDate && dated
 											? `${shortDate(mondayOf(originalDate))}（月）からの週`
 											: labels[key]}
-									{key === 'week' &&
-										!(originalDate && originalDate !== currentDate) && (
-											<span>（月曜から）</span>
-										)}
+									{key === 'week' && !dated && <span>（月曜から）</span>}
 								</dt>
 								<dd>
 									<DurationValue seconds={value?.data ?? null} />
@@ -442,10 +453,12 @@ function RecentCard({
 	data,
 	busy,
 	asOf,
+	retained,
 }: {
 	data: ViewData | null
 	busy: boolean
 	asOf: string | null
+	retained: boolean
 }) {
 	const [selectedDate, setSelectedDate] = useState<string | null>(null)
 	const days = (data?.recent ?? []).map((item) => ({
@@ -455,7 +468,8 @@ function RecentCard({
 	const selected =
 		days.find((item) => item.date === selectedDate) ?? days.at(-1)
 	const maxMinutes = Math.max(1, ...days.map((item) => item.minutes ?? 0))
-	const today = viewDate(data)
+	// 残した値の間は、画面の基準日が古いかもしれないので「今日」を示さない。
+	const today = retained ? null : viewDate(data)
 	return (
 		<section
 			className="card recent-card"
@@ -632,18 +646,19 @@ export function MyPageView({
 	logout,
 	cookieSettings,
 	liveURL,
-	retryUntil = () => 0,
+	retryWait = () => 0,
 }: {
 	state: MemoryState
 	refresh: () => void
 	logout: () => void
 	cookieSettings: () => void
 	liveURL: string | null
-	// 更新を受け付けない429の待機期限（エポックミリ秒）。待機がなければ0。
-	retryUntil?: () => number
+	// 更新を受け付けない429の待機の残り（ミリ秒）。待機がなければ0以下。
+	retryWait?: () => number
 }) {
 	const [panelOpen, setPanelOpen] = useState(false)
-	const blocked = useRefreshBlock(retryUntil)
+	const blocked = useRefreshBlock(retryWait)
+	const retained = !!state.error || !!blocked
 	const avatar = useRef<HTMLButtonElement>(null)
 	const privateVisible = state.phase === 'authenticated'
 	const data = privateVisible ? state.data : null
@@ -724,8 +739,14 @@ export function MyPageView({
 										asOf={statsAsOf}
 										refresh={refresh}
 										blocked={blocked}
+										retained={retained}
 									/>
-									<RecentCard data={data} busy={state.busy} asOf={statsAsOf} />
+									<RecentCard
+										data={data}
+										busy={state.busy}
+										asOf={statsAsOf}
+										retained={retained}
+									/>
 								</>
 							)}
 						</div>

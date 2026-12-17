@@ -39,7 +39,7 @@ function loaded(error: string | null = null): MemoryState {
 		receivedAt: null,
 	}
 }
-function show(state: MemoryState, retryUntil?: () => number) {
+function show(state: MemoryState, retryWait?: () => number) {
 	const router = createRouter({
 		routeTree: createRootRoute(),
 		history: createMemoryHistory(),
@@ -56,7 +56,7 @@ function show(state: MemoryState, retryUntil?: () => number) {
 					logout={() => {}}
 					cookieSettings={() => {}}
 					liveURL={null}
-					retryUntil={retryUntil}
+					retryWait={retryWait}
 				/>
 			</RouterContextProvider>,
 		)
@@ -85,9 +85,9 @@ describe('refresh while it cannot run', () => {
 	it('explains the rate-limit wait on every refresh control and lifts it when the wait ends', () => {
 		vi.useFakeTimers()
 		const until = Date.now() + 60_000
-		show(loaded('RATE_LIMITED'), () => until)
+		show(loaded('RATE_LIMITED'), () => until - Date.now())
 		expect(document.body.textContent).toContain(
-			'更新が集中しています。少し待ってからお試しください。',
+			'いまは更新できません。少し待ってからお試しください。',
 		)
 		expect(refreshButton()?.disabled).toBe(true)
 		const retry = [...document.querySelectorAll('button')].find(
@@ -97,8 +97,36 @@ describe('refresh while it cannot run', () => {
 		act(() => {
 			vi.advanceTimersByTime(60_100)
 		})
-		expect(document.body.textContent).not.toContain('更新が集中しています')
+		expect(document.body.textContent).not.toContain('いまは更新できません')
 		expect(refreshButton()?.disabled).toBe(false)
+	})
+
+	it('re-reads the remaining wait when the timer fires, so a changed device clock cannot keep refresh disabled', () => {
+		vi.useFakeTimers()
+		// 待機の残りは外から与える。最初は60秒、タイマーの発火時にはまだ30秒残っている想定。
+		let rest = 60_000
+		show(loaded('RATE_LIMITED'), () => rest)
+		expect(refreshButton()?.disabled).toBe(true)
+		rest = 30_000
+		act(() => {
+			vi.advanceTimersByTime(60_100)
+		})
+		expect(refreshButton()?.disabled).toBe(true)
+		rest = 0
+		act(() => {
+			vi.advanceTimersByTime(30_100)
+		})
+		expect(refreshButton()?.disabled).toBe(false)
+	})
+
+	it('stops calling retained values today or this week while offline', () => {
+		vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false)
+		show(loaded())
+		const text = document.body.textContent ?? ''
+		expect(text).toContain('10/6の作業時間')
+		expect(text).toContain('10/5（月）からの週')
+		expect(text).not.toContain('・今日')
+		expect(text).not.toContain('今週')
 	})
 
 	it('shows the reason instead of an enabled reload button after a failed first load', () => {
@@ -138,7 +166,9 @@ describe('account panel while the first load is running', () => {
 		})
 		const text = document.querySelector('dialog')?.textContent
 		expect(text).toContain('チャンネル名やアイコンを表示できません。')
-		expect(text).toContain('「更新」を押してください')
+		expect(text).toContain(
+			'この画面を閉じて、少し待ってから右上の「更新」を押してください',
+		)
 		expect(text).toContain('チャンネルが非公開の場合は表示されません')
 	})
 })

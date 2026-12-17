@@ -75,7 +75,7 @@ function message(error: unknown) {
 	)
 		return '最新のプライバシーポリシーと利用規約を確認し、もう一度ログインしてください。'
 	if (code === 'SUPPORT_CHANNEL_MISMATCH')
-		return '依頼の対象チャンネルと一致しません。届いた本人確認リンクを使って、対象のチャンネルを確認してください。'
+		return '依頼の対象チャンネルと一致しません。窓口から案内された本人確認リンクを使って、対象のチャンネルを確認してください。'
 	if (code === 'SUPPORT_CHALLENGE_INVALID')
 		return '本人確認リンクが無効か、有効期限が切れています。お問い合わせから新しいリンクをご依頼ください。'
 	if (code === 'RATE_LIMITED')
@@ -124,7 +124,7 @@ export function createApp(
 					</h1>
 					<p>
 						{unknown
-							? '通信状態を確認して、もう一度お試しください。'
+							? '通信状況を確認して、もう一度お試しください。'
 							: '確認が終わるまで、この画面でお待ちください。'}
 					</p>
 					{unknown && (
@@ -539,13 +539,13 @@ export function createApp(
 					</h1>
 					<p>
 						{supportMode
-							? 'ご依頼の本人確認のため、対象のYouTubeチャンネルをGoogleの認証手続きで確認します。確認が終わりましたら、ご依頼に対応します。'
+							? 'ご依頼の本人確認のため、対象のYouTubeチャンネルをGoogleの認証手続きで確認します。確認が終わりましたら、窓口でご依頼に対応します。'
 							: 'YouTubeチャンネルを確認して、自分の作業記録を表示します。Googleアカウントのメールアドレスではなく、確認したYouTubeチャンネルが作業部屋のアカウントになります。'}
 					</p>
 					{supportMode && (
 						<p>
 							Google連携を解除済みなどでログインや本人確認を利用できない場合は、まず
-							<Link to="/contact">お問い合わせ</Link>
+							<Link to="/contact">お問い合わせ窓口</Link>
 							へご連絡ください。個別の確認方法をご案内します。
 						</p>
 					)}
@@ -933,7 +933,7 @@ export function createApp(
 				logout={() => void runtime.memory.logout()}
 				cookieSettings={openCookieSettings}
 				liveURL={liveURL}
-				retryUntil={() => runtime.memory.manualRetryAt}
+				retryWait={() => runtime.memory.manualRetryWait}
 			/>
 		)
 	}
@@ -1036,7 +1036,7 @@ export function createApp(
 					</h1>
 					<p>
 						{unknown
-							? '通信状態を確認して、もう一度お試しください。'
+							? '通信状況を確認して、もう一度お試しください。'
 							: checking
 								? '確認が終わるまで、この画面でお待ちください。'
 								: '詳しくはお知らせをご確認ください。'}

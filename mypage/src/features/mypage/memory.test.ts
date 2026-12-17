@@ -508,6 +508,27 @@ describe('private MyPage memory', () => {
 		memory.dispose()
 	})
 
+	it('ends a Retry-After wait by elapsed time even if the device clock is set back', async () => {
+		const load = vi
+			.fn()
+			.mockRejectedValueOnce(new RequestError(429, 'RATE_LIMITED', 120))
+			.mockResolvedValue(sample())
+		const memory = new MyPageMemory(load, async () => {})
+		memory.setIdentity('sample')
+		await settle()
+		expect(memory.manualRetryWait).toBeGreaterThan(100_000)
+		vi.setSystemTime(Date.now() - 3_600_000)
+		await vi.advanceTimersByTimeAsync(119_000)
+		expect(memory.manualRetryWait).toBeGreaterThan(0)
+		await memory.refresh(true)
+		expect(load).toHaveBeenCalledTimes(1)
+		await vi.advanceTimersByTimeAsync(2_000)
+		expect(memory.manualRetryWait).toBeLessThanOrEqual(0)
+		await memory.refresh(true)
+		expect(load).toHaveBeenCalledTimes(2)
+		memory.dispose()
+	})
+
 	it('discards an old uid response even if abort is ignored', async () => {
 		const old = deferred<MyPage>()
 		const next = deferred<MyPage>()

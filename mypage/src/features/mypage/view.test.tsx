@@ -31,12 +31,12 @@ function markup(state: MemoryState, liveURL: string | null = null) {
 		</RouterContextProvider>,
 	)
 }
-function state(): MemoryState {
+function state(overrides: Partial<MemoryState> = {}): MemoryState {
 	return {
 		phase: 'authenticated',
 		data: mergeResponse(null, structuredClone(fixture) as MyPage),
 		busy: false,
-		error: null,
+		error: overrides.error ?? null,
 		receivedAt: null,
 	}
 }
@@ -353,8 +353,12 @@ describe('MyPage observable display', () => {
 		const html = markup(s)
 		expect(html).toContain('記録なし')
 		expect(html).not.toContain('未登録')
-		expect(html).toContain('「!in」と送ると')
-		expect(html).toContain('別のチャンネルでログインしていないか')
+		expect(html).toContain(
+			'「!in」で入室すると、作業時間がここに記録されます。',
+		)
+		expect(html).toContain(
+			'右上のアイコンから、ログイン中のチャンネルを確認してください。',
+		)
 	})
 	it('names the auto-exit time for work and the break end for a break', () => {
 		const s = state()
@@ -365,6 +369,26 @@ describe('MyPage observable display', () => {
 		const html = markup(s)
 		expect(html).toContain('休憩終了予定')
 		expect(html).not.toContain('自動退室予定')
+	})
+	it('does not offer a refresh for statistics that are newer than current work', () => {
+		const s = state()
+		if (!s.data) throw new Error('synthetic data missing')
+		s.data.current.asOf = '2026-10-06T02:55:00Z'
+		const html = markup(s)
+		expect(html).not.toContain('最新にする')
+		expect(html).not.toContain('集計は')
+		expect(html).toContain('<p class="jst-note stats-as-of">10/6 12:00時点</p>')
+	})
+	it('calls retained values by their own date, never today or this week, while an update has failed', () => {
+		const s = state({ error: 'TEMPORARY_UNAVAILABLE' })
+		const html = markup(s)
+		// 取得は10/6（火）。基準日が最後の成功で止まっていても、今日・今週とは呼ばない。
+		expect(html).toContain('10/6の作業時間')
+		expect(html).toContain('10/5（月）からの週')
+		expect(html).not.toMatch(/今日<\/dt>|今週/)
+		expect(html).not.toContain('・今日')
+		expect(html).not.toContain('is-today')
+		expect(markup(state())).toContain('・今日')
 	})
 	it('renders footer navigation as fixed in-app routes without external link attributes', () => {
 		const html = markup(state())
