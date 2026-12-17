@@ -707,7 +707,7 @@ describe('app interactive flows', () => {
 				await flush(20)
 				expect(request.mock.calls).toHaveLength(requested)
 				expect(note?.textContent).toBe(
-					'少し待ってから、もう一度お試しください。',
+					'まだ確認できません。少し待ってから、もう一度お試しください。',
 				)
 				expect(note?.isConnected).toBe(true)
 				await act(async () => {

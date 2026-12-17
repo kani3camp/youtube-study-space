@@ -55,7 +55,7 @@ const loginErrorMessages = new Map([
 	],
 	[
 		'oauth_scope_insufficient',
-		'YouTubeチャンネルを確認する許可がオフになっていました。もう一度ログインし、Googleの画面で許可してください。',
+		'YouTubeチャンネルを確認する許可がオフになっていました。もう一度やり直し、Googleの画面で許可してください。',
 	],
 	[
 		'channel_unavailable',
@@ -239,7 +239,9 @@ export function createApp(
 							aria-disabled={state.busy}
 							onClick={() => {
 								if (!runtime.retrySession())
-									setNote('少し待ってから、もう一度お試しください。')
+									setNote(
+										'まだ確認できません。少し待ってから、もう一度お試しください。',
+									)
 							}}
 						>
 							再試行
