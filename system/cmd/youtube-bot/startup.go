@@ -93,7 +93,7 @@ func confirmProject(projectID string, options launchOptions, in io.Reader, out i
 
 	if options.unattended() {
 		if projectID != options.expectProject {
-			return configError(fmt.Errorf("project ID mismatch: expected %q (--expect-project) but the credentials are for %q", options.expectProject, projectID))
+			return configError(fmt.Errorf("プロジェクト ID が一致しません。--expect-project は %q ですが、認証情報のプロジェクトは %q です", options.expectProject, projectID))
 		}
 		return nil
 	}
@@ -101,10 +101,10 @@ func confirmProject(projectID string, options launchOptions, in io.Reader, out i
 	writeLine(out, "Is this the correct project ID? (yes/no)")
 	var s string
 	if _, err := fmt.Fscanln(in, &s); err != nil {
-		return configError(fmt.Errorf("failed to read project confirmation (to start without input, pass --expect-project <project ID>): %w", err))
+		return configError(fmt.Errorf("プロジェクト ID の確認の入力を読み取れませんでした（入力なしで起動するには --expect-project <プロジェクトID> を渡してください）: %w", err))
 	}
 	if s != "yes" {
-		return configError(errors.New("aborted"))
+		return configError(errors.New("プロジェクト ID の確認で yes 以外が入力されたため、起動を中止しました"))
 	}
 	return nil
 }

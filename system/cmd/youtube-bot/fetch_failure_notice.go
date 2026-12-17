@@ -42,9 +42,9 @@ func (n *fetchFailureNotice) failed(ctx context.Context, err error) {
 	case n.count < minimumFailuresToNotify:
 		return
 	case n.count == minimumFailuresToNotify:
-		message = fmt.Sprintf("%sに失敗しました（%d回目）。再試行を続けます。失敗が続く間は約%d分ごとに、直ったら1回知らせます。最新のエラー", n.name, n.count, int(failureSummaryInterval.Minutes()))
+		message = fmt.Sprintf("%sに%d回続けて失敗しました。自動で再試行を続けます。失敗が続く間は約%d分ごとに、復旧したら1回お知らせします。最新のエラー", n.name, n.count, int(failureSummaryInterval.Minutes()))
 	case now.Sub(n.lastNotified) >= failureSummaryInterval:
-		message = fmt.Sprintf("%sの失敗が%s続いています（%d回目・%sから）。最新のエラー", n.name, failureDuration(now.Sub(n.since)), n.count, formatJST(n.since))
+		message = fmt.Sprintf("%sに失敗し続けています（%s経過・連続%d回・%sから）。最新のエラー", n.name, failureDuration(now.Sub(n.since)), n.count, formatJST(n.since))
 	default:
 		return
 	}

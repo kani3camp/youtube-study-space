@@ -37,7 +37,7 @@ func LoadEnv(relativeEnvPath string) {
 var ErrEnvFileNotFound = errors.New(".env がありません")
 
 // ErrEnvFileUnreadable は、.env を読めない（書き方の誤りなど）ことを表す。
-var ErrEnvFileUnreadable = errors.New(".env を読めません（書き方の誤り、または読み取れない）")
+var ErrEnvFileUnreadable = errors.New(".env を読み込めません（書式の誤り、またはファイルのアクセス権限を確認してください）")
 
 // TryLoadEnv は、.env を読み込む。読めなければログを出してエラーを返す。呼び出し側が終了コードなどで失敗を伝えたいときに使う。
 // すでに設定されている環境変数は上書きしない。

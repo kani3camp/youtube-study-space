@@ -84,7 +84,7 @@ func replyKindOfCommand(commandType utils.CommandType) string {
 
 // replyFailureNotice は、チャットへの返信の送信の連続失敗を数え、オーナーへの通知を初報・間隔をあけたまとめ・復旧だけに絞る。
 // 通知には、何の処理の返信か・返信の文字数・エラーの種類だけを書く。返信の文（視聴者の表示名や作業名を含む）と、
-// 提供元のエラー本文は書かない。ゼロ値で使える。複数の goroutine から呼んでよい。
+// 外部サービスが返したエラーの詳細は書かない。ゼロ値で使える。複数の goroutine から呼んでよい。
 type replyFailureNotice struct {
 	mu           sync.Mutex
 	count        int // 連続して失敗した返信の数
@@ -106,7 +106,7 @@ func (n *replyFailureNotice) currentTime() time.Time {
 }
 
 // failed は返信の送信の失敗を記録し、オーナーへ送る通知文を返す。送らないときは空文字を返す。
-// errSummary は logging.ErrorSummary の値で、提供元のエラー本文を含まない。
+// errSummary は logging.ErrorSummary の値で、外部サービスが返したエラーの詳細を含まない。
 func (n *replyFailureNotice) failed(kind string, replyLength int, errSummary string) string {
 	n.mu.Lock()
 	defer n.mu.Unlock()
@@ -121,11 +121,11 @@ func (n *replyFailureNotice) failed(kind string, replyLength int, errSummary str
 		n.since = now
 		n.lastNotified = now
 		n.errorSummaries = []string{errSummary}
-		return fmt.Sprintf("チャットへの返信の送信に失敗しました（%s・%d文字）。失敗が続く間は約%d分ごとに、直ったら1回知らせます。\nエラー: %s",
+		return fmt.Sprintf("チャットへの返信を送れませんでした（%s・%d文字）。Bot は動いたままです。失敗が続く間は約%d分ごとに、復旧したら1回お知らせします。\nエラー詳細: %s",
 			kind, replyLength, int(replyFailureSummaryInterval.Minutes()), errSummary)
 	case now.Sub(n.lastNotified) >= replyFailureSummaryInterval:
 		n.lastNotified = now
-		message := fmt.Sprintf("チャットへの返信の送信の失敗が%s続いています（%d回目・%sから）。最新の失敗は%s・%d文字です。\nエラー: %s",
+		message := fmt.Sprintf("チャットへの返信を送れない状態が%s続いています（連続%d件・%sから）。直近の失敗は %s（%d文字）です。\nエラー詳細: %s",
 			replyFailureDuration(now.Sub(n.since)), n.count, formatReplyFailureTime(n.since), kind, replyLength, errSummary)
 		if len(n.errorSummaries) > 1 {
 			message += "\nこの間に出たエラーの種類: " + strings.Join(n.errorSummaries, " / ")
@@ -146,7 +146,7 @@ func (n *replyFailureNotice) succeeded() string {
 		return ""
 	}
 	now := n.currentTime()
-	message := fmt.Sprintf("チャットへの返信の送信が復旧しました。失敗していた時間は%sです（%sから%sまで、%d回）。",
+	message := fmt.Sprintf("チャットへの返信が復旧しました。失敗していた時間は%sです（%s〜%s、計%d件）。",
 		replyFailureDuration(now.Sub(n.since)), formatReplyFailureTime(n.since), formatReplyFailureTime(now), n.count)
 	n.count = 0
 	return message

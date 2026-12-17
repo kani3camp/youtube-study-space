@@ -20,7 +20,7 @@ func TestChatLoopLimitsFetchFailureNotices(t *testing.T) {
 		name   string
 		inject func(app *fakeChatApp, fetch func() error)
 	}{
-		"取得位置の読み取り": {"取得位置の読み取り", func(app *fakeChatApp, fetch func() error) { app.getToken = fetch }},
+		"チャットの取得位置の読み取り": {"チャットの取得位置の読み取り", func(app *fakeChatApp, fetch func() error) { app.getToken = fetch }},
 		"チャットの取得": {"チャットの取得", func(app *fakeChatApp, fetch func() error) {
 			app.list = func() ([]*youtube.LiveChatMessage, error) { return nil, fetch() }
 		}},
@@ -45,9 +45,9 @@ func TestChatLoopLimitsFetchFailureNotices(t *testing.T) {
 				newTestLoop(app).run(context.WithoutCancel(stopCtx), stopCtx)
 
 				assert.Equal(t, []string{
-					target.name + "に失敗しました（2回目）。再試行を続けます。失敗が続く間は約30分ごとに、直ったら1回知らせます。最新のエラー",
-					target.name + "の失敗が33分続いています（33回目・1/1 09:00から）。最新のエラー",
-					target.name + "の失敗が1時間3分続いています（39回目・1/1 09:00から）。最新のエラー",
+					target.name + "に2回続けて失敗しました。自動で再試行を続けます。失敗が続く間は約30分ごとに、復旧したら1回お知らせします。最新のエラー",
+					target.name + "に失敗し続けています（33分経過・連続33回・1/1 09:00から）。最新のエラー",
+					target.name + "に失敗し続けています（1時間3分経過・連続39回・1/1 09:00から）。最新のエラー",
 				}, app.ownerWithErr)
 				assert.Equal(t, []string{
 					target.name + "が復旧しました。失敗していた時間は1時間13分です（1/1 09:00から1/1 10:13まで、40回）。",
@@ -111,7 +111,7 @@ func TestChatLoopCountsAlternatingFetchFailuresSeparately(t *testing.T) {
 		newTestLoop(app).run(context.WithoutCancel(stopCtx), stopCtx)
 
 		if assert.Len(t, app.ownerWithErr, 1) {
-			assert.Contains(t, app.ownerWithErr[0], "チャットの取得に失敗しました（2回目）")
+			assert.Contains(t, app.ownerWithErr[0], "チャットの取得に2回続けて失敗しました")
 		}
 		if assert.Len(t, app.owner, 1) {
 			assert.Contains(t, app.owner[0], "チャットの取得が復旧しました")

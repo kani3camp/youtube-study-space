@@ -491,8 +491,8 @@ func (app *WorkspaceApp) ProcessMessage(
 		isChatMember = false
 	}
 	app.SetProcessedUser(userID, userDisplayName, userProfileImageURL, isChatModerator, isChatOwner, isChatMember)
-	// コマンドの実行前の返信（入力の誤りの案内など）の種類。コマンドの返信は executeCommand が種類を上書きする。
-	ctx = withReplyKind(ctx, "コマンド以外の発言への返信")
+	// コマンドの種類が分かる前の返信の種類。種類が分かった時点で、その種類へ設定し直す。
+	ctx = withReplyKind(ctx, "発言の処理中のエラーの案内")
 
 	// check if an unwanted word included
 	// ngWordFlagged は、確認が正常に終わらなかった、または通知だけの NG ワードに一致した発言。
@@ -536,7 +536,7 @@ func (app *WorkspaceApp) ProcessMessage(
 		MyPageEnabled: app.myPageEntryURL != "",
 	})
 	if message != "" { // システム内部のエラーではなく入力コマンド不正のため、nilを返す
-		app.MessageToLiveChat(ctx, i18nmsg.CommonSir(app.ProcessedUserDisplayName)+message)
+		app.MessageToLiveChat(withReplyKind(ctx, "コマンドの書き方の案内"), i18nmsg.CommonSir(app.ProcessedUserDisplayName)+message)
 		return nil
 	}
 
@@ -548,7 +548,7 @@ func (app *WorkspaceApp) ProcessMessage(
 	}
 
 	if message = app.ValidateCommand(*commandDetails); message != "" {
-		app.MessageToLiveChat(ctx, i18nmsg.CommonSir(app.ProcessedUserDisplayName)+message)
+		app.MessageToLiveChat(withReplyKind(ctx, replyKindOfCommand(commandDetails.CommandType)), i18nmsg.CommonSir(app.ProcessedUserDisplayName)+message)
 		return nil
 	}
 

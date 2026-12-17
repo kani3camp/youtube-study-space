@@ -138,7 +138,7 @@ func TestConfirmProjectInteractive(t *testing.T) {
 
 		require.Error(t, err)
 		assert.Equal(t, exitCodeConfig, exitCodeOf(err))
-		assert.Contains(t, err.Error(), "aborted")
+		assert.Contains(t, err.Error(), "中止")
 	})
 	t.Run("empty_stdin_fails_with_hint_instead_of_waiting", func(t *testing.T) {
 		err := confirmProject("prod-project", launchOptions{}, strings.NewReader(""), io.Discard)
@@ -254,7 +254,7 @@ func TestRunDoesNotPrintEnvFileContents(t *testing.T) {
 			assert.Equal(t, exitCodeConfig, code)
 			assert.NotContains(t, out.String(), secret)
 			assert.NotContains(t, errOut.String(), secret)
-			assert.Contains(t, errOut.String(), ".env を読めません")
+			assert.Contains(t, errOut.String(), ".env を読み込めません")
 		})
 	}
 }
@@ -372,7 +372,7 @@ func TestRunBotNGWordFailure(t *testing.T) {
 
 	require.Error(t, err)
 	assert.Equal(t, exitCodeTemporary, exitCodeOf(err))
-	assert.Equal(t, []string{"newApp", "prepare", "loadNGWords", "report:failed loadNGWordConfig()", "closeApp"}, fake.calls)
+	assert.Equal(t, []string{"newApp", "prepare", "loadNGWords", "report:NG ワードの読み込みに失敗したため、Bot を起動できませんでした。最新のエラー", "closeApp"}, fake.calls)
 }
 
 // 起動後の失敗（居座り防止の初期化の失敗など）で serve が返したエラーは、終了コードを変えずに返し、終了時にアプリを閉じる。
@@ -554,6 +554,35 @@ func TestCheckLongTimeSittingStoppedDuringInitIsNotFailure(t *testing.T) {
 	})
 }
 
+// 初期化が成功したときにはすでに停止を頼まれていたら、起動も復旧も知らせず、居座りチェックを始めない。
+func TestCheckLongTimeSittingStoppedBeforeInitSucceedsNotifiesNothing(t *testing.T) {
+	for name, failuresBeforeSuccess := range map[string]int{"最初の試行で成功": 0, "失敗が続いたあとに成功": sittingInitAttempts + 2} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) { // 失敗のログは待たずに出すため、テストの外へ漏らさない
+				stopCtx, requestStop := context.WithCancel(t.Context())
+				app := &fakeSittingApp{}
+				owner := &fakeOwner{}
+				attempts := 0
+
+				err := CheckLongTimeSitting(stopCtx, func(context.Context) (sittingApp, error) {
+					attempts++
+					if attempts <= failuresBeforeSuccess {
+						return nil, errors.New("firestore unavailable")
+					}
+					requestStop() // 成功を返す直前に、停止を頼まれる
+					return app, nil
+				}, sittingOptions{keepRetrying: true, owner: owner, retryWait: noWait})
+
+				require.NoError(t, err)
+				assert.Empty(t, owner.messages, "復旧の通知は送らない")
+				assert.Empty(t, app.owner, "起動の通知は送らない")
+				assert.Zero(t, app.started)
+				assert.Equal(t, 1, app.closed, "作った接続は閉じる")
+			})
+		})
+	}
+}
+
 // 引数なし（手で起動）の運用では、居座り防止を起動できなくても失敗にしない。
 // オーナーへは諦めたときと直ったときに1回ずつ知らせ、直ったら居座りチェックを始める。
 func TestCheckLongTimeSittingKeepsRetryingWhenAttended(t *testing.T) {
@@ -578,7 +607,7 @@ func TestCheckLongTimeSittingKeepsRetryingWhenAttended(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, failures+1, attempts)
 		require.Len(t, owner.errors, 1, "諦めたことは1回だけ知らせる")
-		assert.Equal(t, "居座り防止の起動に失敗しました（3回目）。チャットの処理は続けます。最長10分の間隔で起動を試し続け、直ったら1回知らせます。最新のエラー: firestore unavailable", owner.errors[0])
+		assert.Equal(t, "居座り防止の起動に3回続けて失敗しました。チャットの処理は続けます。最長10分の間隔で自動で試し続け、起動できたら1回お知らせします。最新のエラー: firestore unavailable", owner.errors[0])
 		assert.Equal(t, []string{"居座り防止が起動しました。起動に失敗していた時間は1分未満です（8回）。"}, owner.messages, "直ったことを1回知らせる")
 		assert.Equal(t, 1, app.started)
 		assert.Empty(t, app.owner, "復旧のときは、通常の起動の通知を重ねない")

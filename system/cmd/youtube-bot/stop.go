@@ -45,8 +45,8 @@ func watchStopSignals(done <-chan struct{}, signals <-chan os.Signal, requestSto
 		go slog.Info("停止の合図を受けました。取得済みの発言を処理してから終了します。すぐに終了するには、もう一度 Ctrl+C を押してください。",
 			"signal", sig.String(), "timeout", drainTimeout)
 	} else {
-		go slog.Info("失敗のため、取得済みの発言を処理してから終了します。すぐに終了するには、Ctrl+C を2回押してください。",
-			"reason", sig.String(), "timeout", drainTimeout)
+		go slog.Info(sig.String()+"のため、取得済みの発言を処理してから終了します。すぐに終了するには、Ctrl+C を2回押してください。",
+			"timeout", drainTimeout)
 	}
 
 	for {
@@ -74,7 +74,7 @@ func logDrainTimeout() {
 	logged := make(chan struct{})
 	go func() {
 		defer close(logged)
-		slog.Error("処理が時間内に終わらないため、処理中の発言を待たずに終了します。", "timeout", drainTimeout)
+		slog.Error("時間内に終了できなかったため、残りの処理を待たずに強制終了します。", "timeout", drainTimeout)
 	}()
 	select {
 	case <-logged:

@@ -42,7 +42,7 @@ func ErrorAttrs(err error) []any {
 
 // ErrorSummary は ErrorAttrs と同じ安全な診断項目を、オーナー向け通知に書ける1行の文字列にする。
 // 例: "kind=http status=403 code=quotaExceeded type=*googleapi.Error"
-// err.Error() は使わないため、提供元のエラー本文や、そこに混ざり得る個人情報は含まれない。
+// err.Error() は使わないため、外部サービスが返したエラーの詳細や、そこに混ざり得る個人情報は含まれない。
 func ErrorSummary(err error) string {
 	if err == nil {
 		return ""

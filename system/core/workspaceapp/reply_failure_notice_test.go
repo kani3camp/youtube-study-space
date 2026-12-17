@@ -119,7 +119,7 @@ func TestMessageToLiveChatFailureNoticeIsFirstSummaryRecovery(t *testing.T) {
 	// 初報
 	app.MessageToLiveChat(context.Background(), "reply 1")
 	require.Len(t, owner.messages, 1)
-	assert.Contains(t, owner.messages[0], "送信に失敗しました")
+	assert.Contains(t, owner.messages[0], "返信を送れませんでした")
 	assert.Contains(t, owner.messages[0], replyKindUnspecified)
 
 	// 失敗が続いても、間隔の前は送らない
@@ -134,7 +134,7 @@ func TestMessageToLiveChatFailureNoticeIsFirstSummaryRecovery(t *testing.T) {
 	app.MessageToLiveChat(context.Background(), "reply")
 	require.Len(t, owner.messages, 2)
 	assert.Contains(t, owner.messages[1], "続いています")
-	assert.Contains(t, owner.messages[1], "7回目")
+	assert.Contains(t, owner.messages[1], "連続7件")
 	assert.Contains(t, owner.messages[1], "35分")
 	assert.NotContains(t, owner.messages[1], privateProviderMsg)
 
@@ -145,7 +145,7 @@ func TestMessageToLiveChatFailureNoticeIsFirstSummaryRecovery(t *testing.T) {
 	require.Len(t, owner.messages, 3)
 	assert.Contains(t, owner.messages[2], "復旧しました")
 	assert.Contains(t, owner.messages[2], "36分")
-	assert.Contains(t, owner.messages[2], "7回")
+	assert.Contains(t, owner.messages[2], "計7件")
 	app.MessageToLiveChat(context.Background(), "reply")
 	assert.Len(t, owner.messages, 3)
 
@@ -153,7 +153,7 @@ func TestMessageToLiveChatFailureNoticeIsFirstSummaryRecovery(t *testing.T) {
 	chatBot.err = errors.New("again")
 	app.MessageToLiveChat(context.Background(), "reply")
 	require.Len(t, owner.messages, 4)
-	assert.Contains(t, owner.messages[3], "送信に失敗しました")
+	assert.Contains(t, owner.messages[3], "返信を送れませんでした")
 }
 
 func TestMessageToLiveChatSkippedPostIsNotRecovery(t *testing.T) {
@@ -174,7 +174,7 @@ func TestMessageToLiveChatSkippedPostIsNotRecovery(t *testing.T) {
 	app.MessageToLiveChat(context.Background(), "reply")
 	require.Len(t, owner.messages, 2)
 	assert.Contains(t, owner.messages[1], "復旧しました")
-	assert.Contains(t, owner.messages[1], "1回")
+	assert.Contains(t, owner.messages[1], "計1件")
 }
 
 func TestMessageToLiveChatSummaryListsDistinctErrorKinds(t *testing.T) {
@@ -241,9 +241,35 @@ func TestReportModeratorFailureNoticeDoesNotRepeatReportText(t *testing.T) {
 	assert.Contains(t, owner.messages[0], reportText)
 	assert.Empty(t, owner.messagesWithError)
 	failure := owner.messages[1]
-	assert.Contains(t, failure, "通報の送信に失敗")
+	assert.Contains(t, failure, "通報をモデレーターへ送れませんでした")
 	assert.Contains(t, failure, "kind=unknown")
 	for _, private := range []string{reportText, privateDisplayName, privateProviderMsg} {
 		assert.NotContains(t, failure, private)
+	}
+}
+
+// 入力の誤りの案内を返せなかったときの通知には、「コマンド以外の発言」ではなく、実態に合う返信の種類を書く。
+func TestProcessMessage_ReplyFailureNoticeNamesTheKindOfInputErrorReply(t *testing.T) {
+	tests := []struct {
+		name     string
+		message  string
+		wantKind string
+	}{
+		{name: "コマンドの書き方の誤り", message: "!in min=abc", wantKind: "コマンドの書き方の案内"},
+		{name: "検証エラー", message: "!in min=5", wantKind: "!in"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			h := newMissingPrefixHintHarness(t)
+			owner := &spyMessageBot{}
+			h.app.alertOwnerBot = owner
+			h.app.LiveChatBot = &scriptedLiveChatBot{err: errors.New("post failed")}
+
+			h.send(t, "user", tt.message)
+
+			require.Len(t, owner.messages, 1)
+			assert.Contains(t, owner.messages[0], "（"+tt.wantKind+"・")
+			assert.NotContains(t, owner.messages[0], "コマンド以外")
+		})
 	}
 }

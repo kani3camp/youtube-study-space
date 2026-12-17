@@ -99,7 +99,7 @@ func CheckLongTimeSitting(stopCtx context.Context, newApp func(ctx context.Conte
 		}
 		since := time.Now()
 		failures := sittingInitAttempts
-		options.owner.MessageToOwnerWithError(ctx, fmt.Sprintf("居座り防止の起動に失敗しました（%d回目）。チャットの処理は続けます。最長%d分の間隔で起動を試し続け、直ったら1回知らせます。最新のエラー", failures, int(sittingInitMaxWait.Minutes())), err)
+		options.owner.MessageToOwnerWithError(ctx, fmt.Sprintf("居座り防止の起動に%d回続けて失敗しました。チャットの処理は続けます。最長%d分の間隔で自動で試し続け、起動できたら1回お知らせします。最新のエラー", failures, int(sittingInitMaxWait.Minutes())), err)
 		// 待ち時間は、最初の試行の続きから延ばしていく。
 		waitOrStop(stopCtx, options.retryWait(sittingInitAttempts))
 		app, err = retryInit(stopCtx, 0, func(n int) time.Duration {
@@ -112,6 +112,11 @@ func CheckLongTimeSitting(stopCtx context.Context, newApp func(ctx context.Conte
 		recoveredAfter = fmt.Sprintf("居座り防止が起動しました。起動に失敗していた時間は%sです（%d回）。", failureDuration(time.Since(since)), failures)
 	}
 	defer app.CloseFirestoreClient()
+
+	// 初期化の途中で停止を頼まれていたら、起動したとも復旧したとも知らせず、居座りチェックも始めない。
+	if stopCtx.Err() != nil {
+		return nil
+	}
 
 	if recoveredAfter != "" {
 		options.owner.MessageToOwner(ctx, recoveredAfter)
@@ -178,7 +183,7 @@ func runBot(ctx context.Context, steps botSteps) error {
 
 	ngWordConfig, err := steps.loadNGWords(ctx, app)
 	if err != nil {
-		steps.reportInitFailure(ctx, app, "failed loadNGWordConfig()", err)
+		steps.reportInitFailure(ctx, app, "NG ワードの読み込みに失敗したため、Bot を起動できませんでした。最新のエラー", err)
 		return temporaryError(fmt.Errorf("load NG word config: %w", err))
 	}
 
@@ -211,7 +216,7 @@ func serveBot(ctx context.Context, config bootConfig, unattended bool, app *work
 		if err := CheckLongTimeSitting(stopCtx, newSittingApp, options); err != nil {
 			sittingErr = err
 			stopOnSittingFailure(func() { requestStopByFailure(signals, "居座り防止の起動の失敗") }, func() {
-				app.MessageToOwnerWithError(ctx, fmt.Sprintf("居座り防止の起動に失敗しました（%d回目）。Bot を終了します。最新のエラー", sittingInitAttempts), err)
+				app.MessageToOwnerWithError(ctx, fmt.Sprintf("居座り防止の起動に%d回続けて失敗したため、Bot を終了します。自動再起動の設定があれば、しばらくして再起動します。繰り返す場合はエラーの内容を確認してください。最新のエラー", sittingInitAttempts), err)
 			})
 		}
 	})
@@ -292,7 +297,7 @@ func (l *chatLoop) run(ctx, stopCtx context.Context) {
 
 	lastCheckedDesiredMaxSeats := timeutil.JstNow()
 
-	pageTokenNotice := fetchFailureNotice{app: l.app, name: "取得位置の読み取り"}
+	pageTokenNotice := fetchFailureNotice{app: l.app, name: "チャットの取得位置の読み取り"}
 	chatNotice := fetchFailureNotice{app: l.app, name: "チャットの取得"}
 
 	for stopCtx.Err() == nil {
@@ -382,11 +387,19 @@ func pollLiveChatPage(ctx context.Context, app chatApp, ngWordConfig workspaceap
 	return lastChatFetched, pollingIntervalMillis, nil
 }
 
+// ngWordLoadTimeout は、起動時の NG ワードの読み取り全体の期限。要求 3 回分（wordsreader の要求ごとの期限 10 秒）の長さにする。
+const ngWordLoadTimeout = 30 * time.Second
+
 func loadNGWordConfig(
 	ctx context.Context,
 	clientOption option.ClientOption,
 	spreadsheetID string,
 ) (workspaceapp.NGWordConfig, error) {
+	// NOTE: ctx は、認証トークンの更新を含むスプレッドシートの通信すべてに使われる。要求ごとの期限（wordsreader）に加えて、
+	// 読み取り全体にも期限を付け、トークンの更新の応答が止まったときも起動が止まり続けないようにする。
+	ctx, cancel := context.WithTimeout(ctx, ngWordLoadTimeout)
+	defer cancel()
+
 	slog.InfoContext(ctx, "initializing spreadsheet reader...")
 
 	wordsReader, err := wordsreader.NewSpreadsheetReader(ctx, clientOption, spreadsheetID, "01", "02")

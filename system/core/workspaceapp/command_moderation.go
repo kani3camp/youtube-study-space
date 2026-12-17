@@ -30,7 +30,7 @@ func (app *WorkspaceApp) Report(ctx context.Context, reportOption *utils.ReportO
 	messageForModerators := i18nmsg.CommandReportModerators(utils.ReportCommand, app.ProcessedUserDisplayName, reportOption.Message)
 	if err := app.MessageToModerators(ctx, messageForModerators); err != nil {
 		// モデレーターへ送ろうとした通報の文（表示名・本文）と、Discord の応答本文は、オーナーへ重ねて送らない。
-		app.MessageToOwner(ctx, fmt.Sprintf("モデレーターへの通報の送信に失敗しました（%d文字）。エラー: %s",
+		app.MessageToOwner(ctx, fmt.Sprintf("直前の通報をモデレーターへ送れませんでした（%d文字）。必要ならモデレーターへ共有してください。エラー詳細: %s",
 			utf8.RuneCountInString(messageForModerators), logging.ErrorSummary(err)))
 	}
 
