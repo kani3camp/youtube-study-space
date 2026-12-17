@@ -330,7 +330,7 @@ describe('BottomBar room status', () => {
 	test('shows the number of people and a dot for each room', () => {
 		render(bar(trendOf(), { currentPageIndex: 1 }))
 		expect(screen.getByText('25').parentElement).toHaveTextContent(
-			'25人が作業中',
+			'25人が着席中',
 		)
 		expect(screen.getByText('ルーム2')).toBeInTheDocument()
 		expect(screen.queryByText('メンバー限定')).not.toBeInTheDocument()
