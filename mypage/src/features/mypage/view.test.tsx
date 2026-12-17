@@ -160,7 +160,7 @@ describe('MyPage observable display', () => {
 		const s = state()
 		if (!s.data) throw new Error('synthetic data missing')
 		const same = markup(s)
-		expect(same).toContain('日本時間（JST） · 休憩を除く · 10/6 12:00時点')
+		expect(same).toContain('<p class="jst-note stats-as-of">10/6 12:00時点</p>')
 		expect(same).not.toContain('集計は')
 		expect(same).not.toContain('最新にする')
 		s.data.current.asOf = '2026-10-06T03:05:00Z'
@@ -168,7 +168,6 @@ describe('MyPage observable display', () => {
 		expect(html).toContain('10/6 12:05時点')
 		expect(html).toContain('集計は10/6 12:00時点')
 		expect(html).toContain('最新にする')
-		expect(html).toContain('日本時間（JST） · 休憩を除く</p>')
 		expect(html).not.toContain('入室状況')
 		expect(html).not.toContain('作業集計')
 	})
@@ -320,7 +319,7 @@ describe('MyPage observable display', () => {
 		expect(html).toContain('1時間 0分')
 		expect(html).toContain('更新できませんでした')
 		expect(html).toContain('更新できませんでした · 10/5 12:00時点')
-		expect(html).toContain('日本時間（JST） · 休憩を除く · 10/6 12:00時点')
+		expect(html).toContain('<p class="jst-note stats-as-of">10/6 12:00時点</p>')
 	})
 	it('labels a retained weekly total by the Monday it started and the day by the same date style', () => {
 		const s = state()

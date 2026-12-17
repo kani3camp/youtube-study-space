@@ -639,7 +639,8 @@ h2 {
 }
 .unknown-mark {
 	color: var(--color-muted);
-	font-size: 16px;
+	font-size: 24px;
+	font-weight: 700;
 	line-height: 1;
 }
 .text-button {
@@ -1250,6 +1251,10 @@ summary {
 .contact-destination {
 	margin-top: auto;
 	padding-top: 16px;
+}
+.contact-page > .contact-destination {
+	margin: 0 0 24px;
+	padding-top: 0;
 }
 .contact-destination .button {
 	width: 100%;

@@ -418,19 +418,20 @@ function SummaryCard({
 			<p className="jst-note summary-timezone">
 				<Icon name="clock" />
 				日本時間（JST） · 休憩を除く
-				{statsTime && !lagging && ` · ${statsTime}時点`}
 			</p>
-			{statsTime && lagging && (
+			{statsTime && (
 				<p className="jst-note stats-as-of">
-					集計は{statsTime}時点
-					<button
-						className="text-button"
-						type="button"
-						onClick={refresh}
-						disabled={busy || !!blocked}
-					>
-						最新にする
-					</button>
+					{lagging ? `集計は${statsTime}時点` : `${statsTime}時点`}
+					{lagging && (
+						<button
+							className="text-button"
+							type="button"
+							onClick={refresh}
+							disabled={busy || !!blocked}
+						>
+							最新にする
+						</button>
+					)}
 				</p>
 			)}
 		</section>
