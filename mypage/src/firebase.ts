@@ -12,6 +12,7 @@ import {
 	signOut,
 } from 'firebase/auth'
 import { RequestError } from './features/mypage/memory'
+import { isEndedSessionError } from './lib/auth-error'
 import { POLICY_VERSIONS } from './public-policy-config'
 import { BrowserRuntime, type BrowserSession } from './runtime'
 
@@ -41,7 +42,14 @@ export function initializeRuntime() {
 			idToken: async (uid, force) => {
 				if (!auth.currentUser || auth.currentUser.uid !== uid)
 					throw new RequestError(401, 'AUTH_REQUIRED')
-				return auth.currentUser.getIdToken(force)
+				try {
+					return await auth.currentUser.getIdToken(force)
+				} catch (error) {
+					// 通信の失敗と区別し、失効したログインを再試行で待たせない。
+					if (isEndedSessionError(error))
+						throw new RequestError(401, 'AUTH_REQUIRED')
+					throw error
+				}
 			},
 			appCheck: async (force) => {
 				try {

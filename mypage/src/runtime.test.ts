@@ -629,35 +629,252 @@ describe('browser authentication runtime', () => {
 		dispose()
 		disposeMaintenance()
 	})
-	it('restored auth retries transient completion at most three times then signs out without fetching data', async () => {
-		vi.useFakeTimers()
-		vi.stubGlobal('window', new EventTarget())
-		vi.stubGlobal(
-			'document',
-			Object.assign(new EventTarget(), { visibilityState: 'visible' }),
-		)
-		const { session, setUID } = sessionFixture()
-		setUID('interrupted-synthetic')
-		const request = vi.fn<typeof fetch>(async () =>
+	describe('保存済みセッションの確認が一時的に失敗したとき', () => {
+		const completePath = '/api/auth/session/complete'
+		const temporary = () =>
 			Response.json(
 				{ error: { code: 'TEMPORARY_UNAVAILABLE' } },
 				{ status: 503 },
-			),
+			)
+		function restoring(complete: () => Response | Promise<Response>) {
+			vi.useFakeTimers()
+			const { windowTarget, documentTarget } = browserFixture()
+			vi.stubGlobal('navigator', { onLine: true })
+			const { session, setUID } = sessionFixture()
+			setUID('synthetic')
+			const request = vi.fn<typeof fetch>(async (path) =>
+				path === completePath ? complete() : Response.json(fixture),
+			)
+			const runtime = new BrowserRuntime(
+				session,
+				{ privacy: 'p1', terms: 't1' },
+				request,
+			)
+			const completions = () =>
+				request.mock.calls.filter(([path]) => path === completePath).length
+			return {
+				session,
+				setUID,
+				runtime,
+				request,
+				completions,
+				windowTarget,
+				documentTarget,
+				dispose: runtime.mount(),
+			}
+		}
+		const held = {
+			phase: 'bootstrapping',
+			data: null,
+			busy: false,
+			error: 'SESSION_UNCONFIRMED',
+		}
+
+		it.each([
+			{ failure: '5xx', complete: temporary },
+			{
+				failure: '通信の失敗',
+				complete: () => Promise.reject(new TypeError('synthetic offline')),
+			},
+			{
+				failure: '回数制限',
+				complete: () =>
+					Response.json({ error: { code: 'RATE_LIMITED' } }, { status: 429 }),
+			},
+			{
+				failure: 'App Check の取得失敗',
+				complete: () =>
+					Response.json(
+						{ error: { code: 'APP_CHECK_REQUIRED' } },
+						{ status: 403 },
+					),
+			},
+		])(
+			'$failure ではログアウトせず、個人データを出さないまま、自動の再試行を上限で止める',
+			async ({ complete }) => {
+				const t = restoring(complete)
+				await vi.advanceTimersByTimeAsync(5_000)
+				expect(t.runtime.memory.getSnapshot()).toMatchObject(held)
+				const initial = t.completions()
+				expect(initial).toBeLessThanOrEqual(3)
+				await vi.advanceTimersByTimeAsync(24 * 60 * 60_000)
+				expect(t.completions()).toBe(initial + 4)
+				expect(t.session.signOut).not.toHaveBeenCalled()
+				expect(t.session.currentUID()).toBe('synthetic')
+				expect(t.runtime.memory.getSnapshot()).toMatchObject(held)
+				expect(
+					t.request.mock.calls.every(([path]) => path === completePath),
+				).toBe(true)
+				t.dispose()
+			},
 		)
-		const runtime = new BrowserRuntime(
-			session,
-			{ privacy: 'p1', terms: 't1' },
-			request,
+
+		it('自動の再試行の間隔を広げ、確認できたら個人データを取得する', async () => {
+			let available = false
+			const t = restoring(() =>
+				available ? new Response(null, { status: 204 }) : temporary(),
+			)
+			await vi.advanceTimersByTimeAsync(1_500)
+			expect(t.completions()).toBe(3)
+			await vi.advanceTimersByTimeAsync(9_999)
+			expect(t.completions()).toBe(3)
+			await vi.advanceTimersByTimeAsync(1)
+			expect(t.completions()).toBe(4)
+			await vi.advanceTimersByTimeAsync(29_999)
+			expect(t.completions()).toBe(4)
+			available = true
+			await vi.advanceTimersByTimeAsync(1)
+			expect(t.completions()).toBe(5)
+			expect(t.runtime.memory.getSnapshot()).toMatchObject({
+				phase: 'authenticated',
+				error: null,
+			})
+			expect(t.runtime.memory.getSnapshot().data).not.toBeNull()
+			await vi.advanceTimersByTimeAsync(4 * 60_000)
+			expect(t.completions()).toBe(5)
+			t.dispose()
+		})
+
+		it('手動の再試行は1回だけ確認し、確認中と直後の連打では通信を増やさない', async () => {
+			let release: (response: Response) => void = () => {}
+			let hold = false
+			const t = restoring(() =>
+				hold
+					? new Promise<Response>((resolve) => {
+							release = resolve
+						})
+					: temporary(),
+			)
+			await vi.advanceTimersByTimeAsync(5_000)
+			hold = true
+			t.runtime.retrySession()
+			t.runtime.retrySession()
+			await settle()
+			expect(t.completions()).toBe(4)
+			expect(t.runtime.memory.getSnapshot()).toMatchObject({
+				...held,
+				busy: true,
+			})
+			hold = false
+			release(temporary())
+			await settle()
+			expect(t.runtime.memory.getSnapshot()).toMatchObject(held)
+			t.runtime.retrySession()
+			await settle()
+			expect(t.completions()).toBe(4)
+			await vi.advanceTimersByTimeAsync(2_000)
+			t.runtime.retrySession()
+			await settle()
+			expect(t.completions()).toBe(5)
+			t.dispose()
+		})
+
+		it('サーバーの Retry-After より早くは、手動でも自動でも確認しない', async () => {
+			const t = restoring(() =>
+				Response.json(
+					{ error: { code: 'RATE_LIMITED' } },
+					{ status: 429, headers: { 'Retry-After': '90' } },
+				),
+			)
+			await settle()
+			expect(t.completions()).toBe(1)
+			await vi.advanceTimersByTimeAsync(89_999)
+			t.runtime.retrySession()
+			await settle()
+			expect(t.completions()).toBe(1)
+			await vi.advanceTimersByTimeAsync(1)
+			expect(t.completions()).toBe(2)
+			t.dispose()
+		})
+
+		it('画面が隠れている間とオフラインの間は、自動の再試行を進めない', async () => {
+			const t = restoring(temporary)
+			await vi.advanceTimersByTimeAsync(1_500)
+			expect(t.completions()).toBe(3)
+			t.documentTarget.visibilityState = 'hidden'
+			t.documentTarget.dispatchEvent(new Event('visibilitychange'))
+			await vi.advanceTimersByTimeAsync(600_000)
+			expect(t.completions()).toBe(3)
+			vi.stubGlobal('navigator', { onLine: false })
+			t.windowTarget.dispatchEvent(new Event('offline'))
+			t.documentTarget.visibilityState = 'visible'
+			t.documentTarget.dispatchEvent(new Event('visibilitychange'))
+			await vi.advanceTimersByTimeAsync(600_000)
+			expect(t.completions()).toBe(3)
+			vi.stubGlobal('navigator', { onLine: true })
+			t.windowTarget.dispatchEvent(new Event('online'))
+			await vi.advanceTimersByTimeAsync(0)
+			expect(t.completions()).toBe(4)
+			t.dispose()
+		})
+
+		it.each([
+			{ code: 'WEB_ACCOUNT_REQUIRED', status: 409 },
+			{ code: 'PRIVACY_RECONSENT_REQUIRED', status: 403 },
+			{ code: 'AUTH_REQUIRED', status: 401 },
+		])(
+			'再試行で $code が返ったら、理由を残してログアウトする',
+			async ({ code, status }) => {
+				let rejected = false
+				const t = restoring(() =>
+					rejected
+						? Response.json({ error: { code } }, { status })
+						: temporary(),
+				)
+				await vi.advanceTimersByTimeAsync(5_000)
+				expect(t.session.signOut).not.toHaveBeenCalled()
+				rejected = true
+				t.runtime.retrySession()
+				await vi.advanceTimersByTimeAsync(0)
+				expect(t.session.signOut).toHaveBeenCalledOnce()
+				expect(t.runtime.memory.getSnapshot()).toMatchObject({
+					phase: 'anonymous',
+					data: null,
+					error: code,
+				})
+				const count = t.completions()
+				await vi.advanceTimersByTimeAsync(600_000)
+				expect(t.completions()).toBe(count)
+				t.dispose()
+			},
 		)
-		const dispose = runtime.mount()
-		await vi.runAllTimersAsync()
-		expect(request.mock.calls.map(([path]) => path)).toEqual(
-			Array(3).fill('/api/auth/session/complete'),
-		)
-		expect(session.signOut).toHaveBeenCalledTimes(1)
-		expect(runtime.memory.getSnapshot().data).toBeNull()
-		expect(runtime.memory.getSnapshot().phase).toBe('anonymous')
-		dispose()
+
+		it('確認できないままログアウトに失敗しても、再試行がその案内を上書きしない', async () => {
+			const t = restoring(temporary)
+			t.session.signOut = vi.fn(async () => {
+				throw new Error('synthetic failure')
+			})
+			await vi.advanceTimersByTimeAsync(5_000)
+			const count = t.completions()
+			await t.runtime.memory.logout()
+			await vi.advanceTimersByTimeAsync(600_000)
+			expect(t.completions()).toBe(count)
+			expect(t.runtime.memory.getSnapshot()).toMatchObject({
+				phase: 'anonymous',
+				data: null,
+				error: 'LOGOUT_FAILED',
+			})
+			t.dispose()
+		})
+
+		it('pagehide と本人の切替では、前の本人の再試行を引き継がない', async () => {
+			const t = restoring(temporary)
+			await vi.advanceTimersByTimeAsync(5_000)
+			t.windowTarget.dispatchEvent(new Event('pagehide'))
+			expect(t.runtime.memory.getSnapshot().error).toBeNull()
+			const count = t.completions()
+			await vi.advanceTimersByTimeAsync(600_000)
+			expect(t.completions()).toBe(count)
+			t.setUID(null)
+			t.windowTarget.dispatchEvent(new Event('pageshow'))
+			await vi.advanceTimersByTimeAsync(600_000)
+			expect(t.completions()).toBe(count)
+			expect(t.runtime.memory.getSnapshot()).toMatchObject({
+				phase: 'anonymous',
+				error: null,
+			})
+			t.dispose()
+		})
 	})
 	it('rejects unsupported channel purposes and never treats support proof as a login token', async () => {
 		const { session } = sessionFixture()

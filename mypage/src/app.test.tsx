@@ -645,6 +645,102 @@ describe('app interactive flows', () => {
 		},
 	)
 
+	it.each(['/mypage', '/login', '/mypage/account'])(
+		'keeps the saved login when its check fails temporarily at %s and recovers with the retry button',
+		async (entry) => {
+			vi.useFakeTimers()
+			try {
+				const { session, setUID } = sessionFixture()
+				setUID('synthetic')
+				const { services } = consentFixture()
+				let available = false
+				const request = vi.fn<typeof fetch>(async (path) => {
+					if (path === '/api/public/mypage-status') return status(false)
+					if (path === '/api/auth/session/complete') {
+						if (!available) throw new TypeError('synthetic offline')
+						return new Response(null, { status: 204 })
+					}
+					if (String(path).startsWith('/api/mypage'))
+						return Response.json(fixture)
+					throw new Error(`unexpected request: ${String(path)}`)
+				})
+				const runtime = makeRuntime(session, request)
+				const router = await renderApp({ entry, runtime, services })
+				await act(async () => {
+					await vi.advanceTimersByTimeAsync(5_000)
+				})
+				expect(session.signOut).not.toHaveBeenCalled()
+				expect(router.state.location.pathname).toBe(entry)
+				expect(document.querySelector('main h1')?.textContent).toBe(
+					'ログイン状態を確認できませんでした',
+				)
+				expect(document.body.textContent).not.toContain('読書')
+				expect(button('ログアウト')).toBeTruthy()
+				available = true
+				await act(async () => {
+					button('再試行')?.click()
+				})
+				await flush(20)
+				expect(document.body.textContent).not.toContain(
+					'ログイン状態を確認できませんでした',
+				)
+				expect(router.state.location.pathname).toBe(
+					entry === '/mypage/account' ? entry : '/mypage',
+				)
+			} finally {
+				vi.useRealTimers()
+			}
+		},
+	)
+
+	it.each([
+		{ code: 'AUTH_REQUIRED', httpStatus: 401 },
+		{ code: 'WEB_ACCOUNT_REQUIRED', httpStatus: 409 },
+	])(
+		'explains on the login page why $code ended the saved login',
+		async ({ code, httpStatus }) => {
+			const { session, setUID } = sessionFixture()
+			setUID('synthetic')
+			const { services } = consentFixture()
+			const request = vi.fn<typeof fetch>(async (path) => {
+				if (path === '/api/public/mypage-status') return status(false)
+				if (path === '/api/auth/session/complete')
+					return Response.json({ error: { code } }, { status: httpStatus })
+				throw new Error(`unexpected request: ${String(path)}`)
+			})
+			const runtime = makeRuntime(session, request)
+			const router = await renderApp({ entry: '/mypage', runtime, services })
+			await flush(20)
+			expect(session.signOut).toHaveBeenCalledOnce()
+			expect(router.state.location.pathname).toBe('/login')
+			expect(document.querySelector('main [role="alert"]')?.textContent).toBe(
+				'ログインの有効期限が切れたか、ログイン状態が解除されました。もう一度ログインしてください。',
+			)
+		},
+	)
+
+	it.each([
+		['oauth_denied', 'Googleでの確認がキャンセルされました。'],
+		['oauth_scope_insufficient', '許可がオフになっていました。'],
+		['channel_unavailable', 'YouTubeチャンネルを確認できませんでした。'],
+		['channel_ambiguous', 'YouTubeチャンネルを1つに特定できませんでした。'],
+		['oauth_transaction_expired', '手続きの有効期限が切れました。'],
+		['oauth_state_invalid', '別の画面でやり直されています。'],
+		['oauth_failed', 'ログインを完了できませんでした。'],
+		['constructor', 'ログインを完了できませんでした。'],
+	])('explains the login failure %s without its code', async (code, text) => {
+		const { session } = sessionFixture()
+		const { services } = consentFixture()
+		const runtime = makeRuntime(session, async () => status(false))
+		await renderApp({ entry: `/login?error=${code}`, runtime, services })
+		await flush()
+		const alerts = [...document.querySelectorAll('main [role="alert"]')]
+		expect(alerts).toHaveLength(1)
+		expect(alerts[0]?.textContent).toContain(text)
+		expect(document.body.textContent).not.toContain(code)
+		expect(button('YouTubeでログイン')).toBeTruthy()
+	})
+
 	it('keeps keyboard focus on the login heading after the maintenance check replaces the pending page', async () => {
 		const { session } = sessionFixture()
 		const { services } = consentFixture()

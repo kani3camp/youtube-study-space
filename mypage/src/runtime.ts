@@ -4,6 +4,7 @@ import {
 	type TokenSource,
 } from './features/mypage/client'
 import {
+	isTemporaryFailure,
 	MyPageMemory,
 	RequestError,
 	restrictionFrom,
@@ -31,6 +32,10 @@ export type ChannelConfirmation = (
 	confirmationRef: string
 }
 
+// 保存済みのログインを一時的に確認できないときの、自動の再試行の間隔。使い切ったら手動だけにする。
+const SESSION_RETRY_DELAYS_MS = [10_000, 30_000, 60_000, 120_000]
+const SESSION_RETRY_MIN_INTERVAL_MS = 2_000
+
 export class BrowserRuntime {
 	readonly memory: MyPageMemory
 	readonly maintenance: MaintenanceMonitor
@@ -52,6 +57,17 @@ export class BrowserRuntime {
 		auth: number
 		confirmation: number
 	} | null = null
+	// 一時的に確認できず、ログアウトせずに再試行を待っているログイン。
+	private heldSession: {
+		uid: string
+		auth: number
+		confirmation: number
+		memory: number
+		automaticRetries: number
+		manualAt: number
+		automaticAt: number | null
+	} | null = null
+	private sessionRetryTimer: ReturnType<typeof setTimeout> | null = null
 	private supportController: AbortController | null = null
 	private lifecycleGeneration = 0
 
@@ -118,8 +134,9 @@ export class BrowserRuntime {
 		uid: string,
 		signal: AbortSignal,
 		ownsSession: () => boolean,
+		attempts = 3,
 	) {
-		for (let attempt = 0; attempt < 3; attempt++) {
+		for (let attempt = 0; attempt < attempts; attempt++) {
 			if (signal.aborted || !ownsSession())
 				throw new RequestError(401, 'AUTH_REQUIRED')
 			try {
@@ -144,7 +161,7 @@ export class BrowserRuntime {
 				if (
 					!(error instanceof RequestError) ||
 					error.status < 500 ||
-					attempt === 2 ||
+					attempt === attempts - 1 ||
 					signal.aborted ||
 					!ownsSession()
 				)
@@ -154,6 +171,81 @@ export class BrowserRuntime {
 				)
 			}
 		}
+	}
+
+	// 本人の切替・ログアウト・メンテナンス・pagehideの後は、待っていた再試行を無効にする。
+	private currentHeldSession() {
+		const held = this.heldSession
+		return held &&
+			this.active &&
+			!this.completingSession &&
+			held.auth === this.authGeneration &&
+			held.confirmation === this.confirmationGeneration &&
+			held.memory === this.memory.generation &&
+			this.session?.currentUID() === held.uid
+			? held
+			: null
+	}
+
+	private clearHeldSession() {
+		this.heldSession = null
+		this.scheduleSessionRetry()
+	}
+
+	private holdSession(
+		uid: string,
+		automaticRetries: number,
+		retryAfter: number,
+	) {
+		this.memory.holdSession()
+		const now = Date.now()
+		const cooldown = retryAfter * 1000
+		const delay = SESSION_RETRY_DELAYS_MS[automaticRetries]
+		this.heldSession = {
+			uid,
+			auth: this.authGeneration,
+			confirmation: this.confirmationGeneration,
+			memory: this.memory.generation,
+			automaticRetries,
+			manualAt: now + Math.max(SESSION_RETRY_MIN_INTERVAL_MS, cooldown),
+			automaticAt: delay === undefined ? null : now + Math.max(delay, cooldown),
+		}
+		this.scheduleSessionRetry()
+	}
+
+	private scheduleSessionRetry() {
+		if (this.sessionRetryTimer !== null) clearTimeout(this.sessionRetryTimer)
+		this.sessionRetryTimer = null
+		const held = this.currentHeldSession()
+		if (
+			!held ||
+			held.automaticAt === null ||
+			this.restoringController ||
+			document.visibilityState !== 'visible' ||
+			navigator.onLine === false
+		)
+			return
+		this.sessionRetryTimer = setTimeout(
+			() => {
+				this.sessionRetryTimer = null
+				const current = this.currentHeldSession()
+				if (current && !this.restoringController)
+					this.checkSession(current.uid, 1, current.automaticRetries + 1)
+			},
+			Math.max(0, held.automaticAt - Date.now()),
+		)
+	}
+
+	// 画面の「再試行」から呼ぶ。確認中と、直前の失敗の直後は何もしない。
+	retrySession() {
+		const held = this.currentHeldSession()
+		if (!held) {
+			if (this.memory.holdingSession)
+				this.restoreIdentity(this.session?.currentUID() ?? null)
+			return
+		}
+		if (this.restoringController || Date.now() < held.manualAt) return
+		this.checkSession(held.uid, 1, held.automaticRetries)
 	}
 
 	private restoreIdentity(uid: string | null) {
@@ -181,9 +273,12 @@ export class BrowserRuntime {
 			pending.confirmation === this.confirmationGeneration
 		)
 			return
+		// 同じ本人の通知が重なっても、再試行の間隔と上限を最初からやり直さない。
+		if (uid && this.currentHeldSession()?.uid === uid) return
 		this.restoringController?.abort()
 		this.restoringController = null
 		this.restoringIdentity = null
+		this.clearHeldSession()
 		if (!this.active || this.completingSession) return
 		if (this.memory.isRestricted(uid)) return
 		if (!uid) {
@@ -195,8 +290,19 @@ export class BrowserRuntime {
 			return
 		}
 		this.memory.suspend()
+		this.checkSession(uid, 3, 0)
+	}
+
+	private checkSession(
+		uid: string,
+		attempts: number,
+		automaticRetries: number,
+	) {
 		const controller = new AbortController()
 		this.restoringController = controller
+		this.scheduleSessionRetry()
+		this.memory.markSessionChecking()
+		const memoryGeneration = this.memory.generation
 		const identityGeneration = this.authGeneration
 		const operation = this.confirmationGeneration
 		this.restoringIdentity = {
@@ -209,7 +315,7 @@ export class BrowserRuntime {
 			identityGeneration === this.authGeneration &&
 			operation === this.confirmationGeneration &&
 			this.session?.currentUID() === uid
-		void this.completeSession(uid, controller.signal, ownsSession)
+		void this.completeSession(uid, controller.signal, ownsSession, attempts)
 			.then(() => {
 				if (!this.active || controller.signal.aborted || !ownsSession()) return
 				this.reconciledGeneration = identityGeneration
@@ -224,12 +330,16 @@ export class BrowserRuntime {
 						error.code === 'MAINTENANCE_ACTIVE'
 					) {
 						// 共通のリクエスト処理で、個人データは既に消去済みである。
+					} else if (isTemporaryFailure(error)) {
+						// ここに含まれない失敗は、失効としてログアウトする。
+						this.restoringController = null
+						this.restoringIdentity = null
+						// 確認中にログアウト等へ進んでいたら、その表示を上書きしない。
+						if (memoryGeneration === this.memory.generation)
+							this.holdSession(uid, automaticRetries, error.retryAfter)
 					} else
 						await this.memory.logout(
-							error instanceof RequestError &&
-								error.code === 'PRIVACY_RECONSENT_REQUIRED'
-								? error.code
-								: undefined,
+							error instanceof RequestError ? error.code : undefined,
 						)
 				}
 			})
@@ -277,9 +387,14 @@ export class BrowserRuntime {
 		let active = true
 		this.active = true
 		let generation = 0
-		const visible = () =>
+		const visible = () => {
 			this.memory.setVisible(document.visibilityState === 'visible')
-		const network = () => this.memory.setOnline(navigator.onLine !== false)
+			this.scheduleSessionRetry()
+		}
+		const network = () => {
+			this.memory.setOnline(navigator.onLine !== false)
+			this.scheduleSessionRetry()
+		}
 		network()
 		visible()
 		const unsubscribe = session.subscribe((uid) => {
@@ -294,6 +409,7 @@ export class BrowserRuntime {
 			active = false
 			this.active = false
 			this.restoringController?.abort()
+			this.clearHeldSession()
 			generation++
 			this.memory.suspend()
 		}
@@ -330,6 +446,7 @@ export class BrowserRuntime {
 			active = false
 			this.active = false
 			this.restoringController?.abort()
+			this.clearHeldSession()
 			generation++
 			unsubscribe()
 			document.removeEventListener('visibilitychange', visible)
