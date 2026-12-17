@@ -64,7 +64,7 @@ const walkFiles = async (directory, shouldIgnoreDirectory = () => false) => {
 const sceneDirectory = path.join('rooms', 'scenes')
 
 /**
- * 3Dで描いた絵の定義のうち、同じ名前の部屋の定義がまだ使っていない物。
+ * 3Dで描いた部屋のシーン定義（src/rooms/scenes/）のうち、同じ名前の部屋の定義が使っていない物。
  * 見本だけで使うため、配信するPCに画像がなくてもよい。
  */
 const isUnusedScene = async (srcDir, filePath) => {

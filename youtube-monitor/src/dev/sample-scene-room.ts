@@ -9,7 +9,7 @@ const svg = (width: number, height: number, content: string): string =>
 		`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}">${content}</svg>`,
 	)}`
 
-/** 席ごとの机の左上。札は机の手前に置く。 */
+/** 席ごとの机の左上。席札は机の手前に置く。 */
 const desks = [250, 890].flatMap((x) => [80, 540].map((y) => ({ x, y })))
 
 /** 壁と床と机だけの、架空の部屋 */

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import {
 	access,
@@ -6,7 +7,9 @@ import {
 	mkdtemp,
 	readdir,
 	readFile,
+	rename,
 	rm,
+	symlink,
 	writeFile,
 } from 'node:fs/promises'
 import os from 'node:os'
@@ -53,20 +56,20 @@ const imageFiles = [
 	'warm-02.avif',
 ]
 
-const withFixture = async (run) => {
+const withFixture = async (run, layoutName = 'test-room') => {
 	const rootDir = await mkdtemp(path.join(os.tmpdir(), 'import-room-scene-'))
 	const exportDir = path.join(rootDir, 'export')
 	const sourceDir = path.join(exportDir, 'assets')
 	const hoursDir = path.join(exportDir, 'hours')
-	const imageDir = path.join(rootDir, 'public/images/rooms/test-room')
-	const scenePath = path.join(rootDir, 'src/rooms/scenes/test-room.ts')
+	const imageDir = path.join(rootDir, 'public/images/rooms', layoutName)
+	const scenePath = path.join(rootDir, 'src/rooms/scenes', `${layoutName}.ts`)
 	try {
 		await mkdir(sourceDir, { recursive: true })
 		await mkdir(hoursDir, { recursive: true })
 		await writeFile(path.join(hoursDir, 'hour-1715.avif'), 'sunset')
 		await mkdir(path.join(rootDir, 'src/rooms/layouts'), { recursive: true })
 		await writeFile(
-			path.join(rootDir, 'src/rooms/layouts/test-room.ts'),
+			path.join(rootDir, 'src/rooms/layouts', `${layoutName}.ts`),
 			`export const TestRoom = {
 				room_shape: { width: 1520, height: 1000 },
 				seat_shape: { width: 140, height: 100 },
@@ -76,7 +79,7 @@ const withFixture = async (run) => {
 		// 席がまったく同じ、別の部屋も登録しておく。
 		await writeFile(
 			path.join(rootDir, 'src/rooms/room-registry.ts'),
-			`import { TestRoom } from './layouts/test-room'
+			`import { TestRoom } from './layouts/${layoutName}'
 			export const roomRegistry = {
 				testRoom: { layout: TestRoom },
 				twinRoom: { layout: { ...TestRoom } },
@@ -86,11 +89,24 @@ const withFixture = async (run) => {
 			await writeFile(path.join(sourceDir, file), `image of ${file}`)
 		}
 		await run({
+			rootDir,
+			exportDir,
 			imageDir,
 			scenePath,
 			writeSource: (file, content) =>
 				writeFile(path.join(sourceDir, file), content),
-			importRoom: async ({ lights = lightsJson, hours = hoursJson } = {}) => {
+			/** 書き出しのファイルを、フォルダーの外にある同じ内容のファイルへのリンクに替える。 */
+			linkOutside: async (file) => {
+				const filePath = path.join(exportDir, file)
+				const outsidePath = path.join(rootDir, 'outside')
+				await rename(filePath, outsidePath)
+				await symlink(outsidePath, filePath)
+			},
+			importRoom: async ({
+				lights = lightsJson,
+				hours = hoursJson,
+				beforeImport = () => undefined,
+			} = {}) => {
 				await writeFile(
 					path.join(sourceDir, 'lights.json'),
 					JSON.stringify(lights),
@@ -99,7 +115,8 @@ const withFixture = async (run) => {
 					path.join(hoursDir, 'hours.json'),
 					JSON.stringify(hours),
 				)
-				return importRoomScene({ layoutName: 'test-room', exportDir, rootDir })
+				await beforeImport()
+				return importRoomScene({ layoutName, exportDir, rootDir })
 			},
 		})
 	} finally {
@@ -200,6 +217,65 @@ test('keeps the previous definition and leaves no partial file when an image can
 	)
 })
 
+test('writes a definition in the format of the repository even for a long room name', async () => {
+	await withFixture(async ({ scenePath, importRoom }) => {
+		await importRoom()
+		const written = await readFile(scenePath, 'utf8')
+		const { stdout } = spawnSync(
+			'node_modules/.bin/biome',
+			['format', '--stdin-file-path=src/rooms/scenes/long-room.ts'],
+			{
+				cwd: path.resolve(import.meta.dirname, '..'),
+				input: written,
+				encoding: 'utf8',
+			},
+		)
+		assert.equal(written, stdout)
+	}, 'member-illustrated-room-with-a-long-name')
+})
+
+for (const file of [
+	'assets/lights.json',
+	'assets/light-01.avif',
+	'hours/hours.json',
+	'hours/hour-1715.avif',
+]) {
+	test(`writes nothing when ${file} is a link to the outside of the export`, async () => {
+		await withFixture(
+			async ({ imageDir, scenePath, linkOutside, importRoom }) => {
+				await assert.rejects(
+					importRoom({ beforeImport: () => linkOutside(file) }),
+					/フォルダーの外を指すリンクは取り込めません/,
+				)
+				await assert.rejects(access(imageDir))
+				await assert.rejects(access(scenePath))
+			},
+		)
+	})
+}
+
+test('accepts an export folder that is itself opened through a link', async () => {
+	await withFixture(async ({ exportDir, rootDir, importRoom }) => {
+		await importRoom()
+		const linkPath = path.join(rootDir, 'link-to-export')
+		await symlink(exportDir, linkPath)
+		await importRoomScene({
+			layoutName: 'test-room',
+			exportDir: linkPath,
+			rootDir,
+		})
+	})
+})
+
+test('tells to leave out the extension of the room file', async () => {
+	await withFixture(async ({ exportDir, rootDir }) => {
+		await assert.rejects(
+			importRoomScene({ layoutName: 'test-room.ts', exportDir, rootDir }),
+			/拡張子 \.ts を除いたファイル名を指定してください: test-room$/,
+		)
+	})
+})
+
 const rejected = [
 	{
 		name: 'the images belong to another room with the same seats',
@@ -220,7 +296,7 @@ const rejected = [
 				1: [lightsJson.lights[1][0], lightsJson.lights[1][0]],
 			},
 		},
-		message: /同じ種類の灯りが重なっています: 席 1/,
+		message: /同じ種類の灯りが2つ以上あります: 席 1（light, light）/,
 	},
 	{
 		name: 'a seat is missing',
@@ -235,7 +311,7 @@ const rejected = [
 	{
 		name: 'the seat cards have another size',
 		source: { ...lightsJson, card: [230, 150] },
-		message: /札の大きさが違います/,
+		message: /席札の大きさが違います/,
 	},
 	{
 		name: 'the room has another size',
@@ -267,6 +343,22 @@ const rejected = [
 		name: 'the blend mode is not supported',
 		source: { ...lightsJson, blend: 'lighten' },
 		message: /対応していない重ね方です/,
+	},
+	{
+		name: 'the lights fade at another speed',
+		source: {
+			...lightsJson,
+			fade: { ...lightsJson.fade, warm: { on: [0, 2], off: [2.5, 3.5] } },
+		},
+		message: /灯りの速さ（fade\.warm）が配信画面と違います/,
+	},
+	{
+		name: 'a light belongs to no seat',
+		source: {
+			...lightsJson,
+			lights: { ...lightsJson.lights, 3: lightsJson.lights[1] },
+		},
+		message: /灯りに対応する席がありません: 3/,
 	},
 	{
 		name: 'a light sticks out of the room',
@@ -308,7 +400,7 @@ const rejectedHours = [
 	{
 		name: 'the lamp times are missing',
 		hours: { frames: hoursJson.frames },
-		message: /席の灯りの時刻/,
+		message: /席の灯りの時刻.*なし\n\[点灯開始, 完全点灯, 消灯開始, 完全消灯\]/,
 	},
 	{
 		name: 'the seat lights stay on by day',
@@ -365,7 +457,7 @@ const rejectedHours = [
 					: frame,
 			),
 		},
-		message: /入れ替わっています: 10:30/,
+		message: /06:30〜17:00 には昼の絵.*10:30 に夜の絵/,
 	},
 	{
 		name: 'an image through the day does not exist',

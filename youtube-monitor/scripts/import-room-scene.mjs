@@ -1,17 +1,20 @@
+import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import {
 	mkdir,
 	readdir,
 	readFile,
+	realpath,
 	rename,
 	rm,
 	writeFile,
 } from 'node:fs/promises'
-import { registerHooks } from 'node:module'
+import { createRequire, registerHooks } from 'node:module'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { seatLightFade } from '../src/lib/seat-light-fade.ts'
 
-const USAGE = `使い方: node scripts/import-room-scene.mjs <部屋の定義のファイル名> <書き出しのフォルダー>
+const USAGE = `使い方: node scripts/import-room-scene.mjs <部屋の定義のファイル名（.ts を除く）> <書き出しのフォルダー>
 例: node scripts/import-room-scene.mjs example-room ~/exports/example
 
 書き出しのフォルダーには assets/lights.json（席の灯り）と hours/hours.json（時刻ごとの絵）、そこに書かれた画像が必要です。`
@@ -21,11 +24,10 @@ const imageNamePattern = /^([A-Za-z0-9_-]+)\.(avif|webp|png|jpg)$/
 const clockTimePattern = /^(?:[01]\d|2[0-3]):[0-5]\d$/
 const lightKinds = ['warm', 'light']
 
-/** 灯りがつく・消えるときの [待ち, 長さ]（秒）。src/styles/RoomScene.styles.ts と合わせる。 */
-const supportedFade = {
-	warm: { on: [0, 1], off: [2.5, 3.5] },
-	light: { on: [0.35, 2.65], off: [0, 5] },
-}
+const monitorDir = path.resolve(
+	path.dirname(fileURLToPath(import.meta.url)),
+	'..',
+)
 
 const assert = (condition, message) => {
 	if (!condition) {
@@ -90,14 +92,14 @@ const readLayout = async (rootDir, layoutName, roomId) => {
 }
 
 /**
- * 絵の席を、部屋の定義の席と番号で対応させる。位置は、机の上に札が載るよう絵に合わせる。
+ * 絵の席を、部屋の定義の席と番号で対応させる。位置は、机の上に席札が載るよう絵に合わせる。
  * 席の数と番号は席数の制御に使うため、絵に合わせて変えない。
  */
 const collectSeats = (source, layout) => {
 	const { room_shape, seat_shape } = layout
 	for (const [name, actual, expected] of [
 		['部屋', source.size, room_shape],
-		['札', source.card, seat_shape],
+		['席札', source.card, seat_shape],
 	]) {
 		assert(
 			actual?.[0] === expected.width && actual?.[1] === expected.height,
@@ -136,8 +138,8 @@ const assertSupportedComposition = (source) => {
 	for (const kind of lightKinds) {
 		assert(
 			JSON.stringify(source.fade?.[kind]) ===
-				JSON.stringify(supportedFade[kind]),
-			`灯りの速さ（fade.${kind}）が配信画面と違います。src/styles/RoomScene.styles.ts と、このスクリプトの supportedFade を見直してください。`,
+				JSON.stringify(seatLightFade[kind]),
+			`灯りの速さ（fade.${kind}）が配信画面と違います。絵を描き出す側か、src/lib/seat-light-fade.ts を見直してください。`,
 		)
 	}
 }
@@ -149,7 +151,7 @@ const collectSeatLights = (source) => {
 		assert(kinds.length > 0, `灯りのない席があります: ${seatId}`)
 		assert(
 			new Set(kinds).size === kinds.length,
-			`同じ種類の灯りが重なっています: 席 ${seatId}（${kinds.join(', ')}）`,
+			`1つの席に、同じ種類の灯りが2つ以上あります: 席 ${seatId}（${kinds.join(', ')}）`,
 		)
 	}
 	return Object.entries(source.lights ?? {})
@@ -160,7 +162,7 @@ const collectSeatLights = (source) => {
 			const { seatId, kind, file, x, y, w, h } = light
 			assert(
 				Object.hasOwn(source.seats, seatId),
-				`灯りの席がありません: ${seatId}`,
+				`灯りに対応する席がありません: ${seatId}`,
 			)
 			assert(lightKinds.includes(kind), `灯りの種類が違います: ${kind}`)
 			assert(
@@ -187,12 +189,19 @@ const collectSeatLights = (source) => {
  * 席の灯りと同じ書き出しの昼と夜の絵（lights.json の day と night）をつなぐ物だけを認め、
  * 別の部屋や前の版との取り違えを防ぐ。hours.json には部屋のIDがない。
  */
-const readHours = async (hoursDir, { dayPath, nightPath }) => {
+const readHours = async (exportDir, { dayPath, nightPath }) => {
+	const hoursDir = path.join(exportDir, 'hours')
 	const {
 		frames,
 		lamps,
 		lamp_day = 0,
-	} = JSON.parse(await readFile(path.join(hoursDir, 'hours.json'), 'utf8'))
+	} = JSON.parse(
+		await readExportedFile(
+			exportDir,
+			path.join(hoursDir, 'hours.json'),
+			'utf8',
+		),
+	)
 	assert(
 		Array.isArray(frames) && frames.length >= 2,
 		'時刻ごとの絵が2枚以上ありません。',
@@ -212,7 +221,8 @@ const readHours = async (hoursDir, { dayPath, nightPath }) => {
 			offStart < offEnd &&
 			offEnd < onStart &&
 			onStart < onEnd,
-		`席の灯りの時刻（lamps）が正しくありません: ${lamps?.join(', ')}`,
+		`席の灯りの時刻（lamps）が正しくありません: ${lamps?.join(', ') ?? 'なし'}
+[点灯開始, 完全点灯, 消灯開始, 完全消灯] の順に HH:MM で書き、同じ日の中で 消灯開始 < 完全消灯 < 点灯開始 < 完全点灯 にしてください。`,
 	)
 	assert(
 		lamp_day === 0,
@@ -229,7 +239,7 @@ const readHours = async (hoursDir, { dayPath, nightPath }) => {
 		const isDaytime = offEnd <= at && at <= onStart
 		assert(
 			!isDayOrNight || (filePath === dayPath) === isDaytime,
-			`昼と夜の絵が入れ替わっています: ${at} ${file}`,
+			`灯りが消えている ${offEnd}〜${onStart} には昼の絵、それ以外の時刻には夜の絵を使ってください: ${at} に${isDaytime ? '夜' : '昼'}の絵（${file}）があります`,
 		)
 		return { at, filePath }
 	})
@@ -247,6 +257,31 @@ const readHours = async (hoursDir, { dayPath, nightPath }) => {
 		lamps: { on: [onStart, onEnd], off: [offStart, offEnd] },
 	}
 }
+
+/**
+ * 書き出しのファイルを読む。フォルダーの外の非公開のファイルを公開用の画像として
+ * 取り込まないよう、外を指すシンボリックリンクは拒否する。
+ */
+const readExportedFile = async (exportDir, filePath, encoding) => {
+	const realPath = await realpath(filePath)
+	assert(
+		realPath.startsWith(`${await realpath(exportDir)}${path.sep}`),
+		`書き出しのフォルダーの外を指すリンクは取り込めません: ${filePath}`,
+	)
+	return readFile(realPath, encoding)
+}
+
+/** 取り込んだ後の pnpm check が通るよう、リポジトリの設定で整形する。 */
+const formatSource = (source) =>
+	execFileSync(
+		process.execPath,
+		[
+			createRequire(import.meta.url).resolve('@biomejs/biome/bin/biome'),
+			'format',
+			'--stdin-file-path=src/rooms/scenes/scene.ts',
+		],
+		{ cwd: monitorDir, input: source, encoding: 'utf8' },
+	)
 
 /** 書きかけのファイルが正しい名前で残らないよう、別の名前で書き終えてから置き換える。 */
 const replaceFile = async (filePath, content) => {
@@ -302,17 +337,25 @@ ${seats.map(({ id, x, y, rotate }) => `		{ id: ${id}, x: ${x}, y: ${y}, rotate: 
 `
 
 /**
- * 書き出した絵を public/images/rooms/<定義のファイル名>/ へ置き、定義から読み込む値を
+ * 書き出した絵を public/images/rooms/<定義のファイル名>/ へ置き、シーン定義を
  * src/rooms/scenes/<定義のファイル名>.ts へ書く。画像名には内容のハッシュを付ける。
  */
 export const importRoomScene = async ({ layoutName, exportDir, rootDir }) => {
+	assert(
+		!layoutName.endsWith('.ts'),
+		`拡張子 .ts を除いたファイル名を指定してください: ${path.parse(layoutName).name}`,
+	)
 	assert(
 		layoutNamePattern.test(layoutName),
 		`部屋の定義のファイル名が正しくありません: ${layoutName}`,
 	)
 	const assetsDir = path.join(exportDir, 'assets')
 	const source = JSON.parse(
-		await readFile(path.join(assetsDir, 'lights.json'), 'utf8'),
+		await readExportedFile(
+			exportDir,
+			path.join(assetsDir, 'lights.json'),
+			'utf8',
+		),
 	)
 	assertSupportedComposition(source)
 	const seats = collectSeats(
@@ -328,7 +371,7 @@ export const importRoomScene = async ({ layoutName, exportDir, rootDir }) => {
 		...light,
 		filePath: inAssetsDir(light.file),
 	}))
-	const { frames, lamps } = await readHours(path.join(exportDir, 'hours'), {
+	const { frames, lamps } = await readHours(exportDir, {
 		dayPath: inAssetsDir(source.day),
 		nightPath: inAssetsDir(source.night),
 	})
@@ -339,27 +382,17 @@ export const importRoomScene = async ({ layoutName, exportDir, rootDir }) => {
 		const file = path.basename(filePath)
 		const match = imageNamePattern.exec(file)
 		assert(match, `画像の名前が正しくありません: ${file}`)
-		const content = await readFile(filePath)
+		const content = await readExportedFile(exportDir, filePath)
 		assert(content.length > 0, `画像が空です: ${file}`)
 		const hash = createHash('sha256').update(content).digest('hex').slice(0, 8)
 		images.set(filePath, { name: `${match[1]}-${hash}.${match[2]}`, content })
-	}
-
-	const imageDir = path.join(rootDir, 'public/images/rooms', layoutName)
-	await mkdir(imageDir, { recursive: true })
-	for (const { name, content } of images.values()) {
-		await replaceFile(path.join(imageDir, name), content)
 	}
 
 	const withUrl = (item) => ({
 		...item,
 		image: `/images/rooms/${layoutName}/${images.get(item.filePath).name}`,
 	})
-	const scenePath = path.join(rootDir, 'src/rooms/scenes', `${layoutName}.ts`)
-	await mkdir(path.dirname(scenePath), { recursive: true })
-	// 定義は最後に置き換え、まだ置いていない画像を指さないようにする。
-	await replaceFile(
-		scenePath,
+	const sceneSource = formatSource(
 		renderScene({
 			frames: frames.map(withUrl),
 			lamps,
@@ -367,6 +400,17 @@ export const importRoomScene = async ({ layoutName, exportDir, rootDir }) => {
 			seats,
 		}),
 	)
+
+	const imageDir = path.join(rootDir, 'public/images/rooms', layoutName)
+	await mkdir(imageDir, { recursive: true })
+	for (const { name, content } of images.values()) {
+		await replaceFile(path.join(imageDir, name), content)
+	}
+
+	const scenePath = path.join(rootDir, 'src/rooms/scenes', `${layoutName}.ts`)
+	await mkdir(path.dirname(scenePath), { recursive: true })
+	// シーン定義は最後に置き換え、まだ置いていない画像を指さないようにする。
+	await replaceFile(scenePath, sceneSource)
 
 	const currentNames = new Set([...images.values()].map(({ name }) => name))
 	const unusedImages = (await readdir(imageDir))
@@ -382,17 +426,17 @@ const main = async () => {
 		process.exitCode = 1
 		return
 	}
-	const rootDir = path.resolve(
-		path.dirname(fileURLToPath(import.meta.url)),
-		'..',
-	)
-	const result = await importRoomScene({ layoutName, exportDir, rootDir })
+	const result = await importRoomScene({
+		layoutName,
+		exportDir,
+		rootDir: monitorDir,
+	})
 	console.log(`画像 ${result.numImages}枚: ${result.imageDir}`)
-	console.log(`定義の値: ${result.scenePath}`)
+	console.log(`シーン定義: ${result.scenePath}`)
 	if (result.unusedImages.length > 0) {
 		// 動いている配信画面が前の画像を使っていることがあるため、ここでは消さない。
 		console.log(
-			`今の定義では使わない画像（配信画面を更新した後に消せます）:\n${result.unusedImages.map((name) => `  ${name}`).join('\n')}`,
+			`取り込んだシーン定義では使わない画像（配信画面を更新した後に消せます）:\n${result.unusedImages.map((name) => `  ${name}`).join('\n')}`,
 		)
 	}
 }

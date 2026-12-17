@@ -1,4 +1,5 @@
 import { css } from '@emotion/react'
+import { seatLightFade } from '../lib/seat-light-fade'
 import { steppedEasing } from '../lib/stepped-easing'
 import { monitorColor, monitorColorProperty } from './MonitorPalette.styles'
 
@@ -51,8 +52,7 @@ export const dimmedLamps = css`
 const LIGHT_STEPS_PER_SECOND = 15
 
 const lightTransition = (
-	seconds: number,
-	delaySeconds: number,
+	[delaySeconds, seconds]: readonly [delaySeconds: number, seconds: number],
 	curve: Parameters<typeof steppedEasing>[0],
 ): string =>
 	`opacity ${seconds}s ${steppedEasing(curve, Math.round(seconds * LIGHT_STEPS_PER_SECOND))} ${delaySeconds}s`
@@ -60,7 +60,6 @@ const lightTransition = (
 /**
  * 1席ぶんの灯り。約3秒でつき、light は5秒、warm は6秒で消える。つくときは warm を
  * 先に、消えるときは warm を最後に動かす。light だけが先に見えると、かさが灰色に見える。
- * 時間を変えるときは、scripts/import-room-scene.mjs の supportedFade も合わせる。
  *
  * will-change は付けない。付けると消えている席の分まで合成用の面を持ち続ける。
  * 付けなければ、変化が終わるたびに1枚の絵へまとまる。
@@ -74,19 +73,19 @@ export const seatLight = css`
 	max-width: none;
 	mix-blend-mode: screen;
 	opacity: 0;
-	transition: ${lightTransition(5, 0, [0.3, 0, 0.5, 1])};
+	transition: ${lightTransition(seatLightFade.light.off, [0.3, 0, 0.5, 1])};
 
 	&[data-kind="warm"] {
-		transition: ${lightTransition(3.5, 2.5, [0.4, 0, 0.6, 1])};
+		transition: ${lightTransition(seatLightFade.warm.off, [0.4, 0, 0.6, 1])};
 	}
 
 	&[data-lit="true"] {
 		opacity: 1;
-		transition: ${lightTransition(2.65, 0.35, [0.35, 0, 0.4, 1])};
+		transition: ${lightTransition(seatLightFade.light.on, [0.35, 0, 0.4, 1])};
 	}
 
 	&[data-kind="warm"][data-lit="true"] {
-		transition: ${lightTransition(1, 0, [0.3, 0, 0.4, 1])};
+		transition: ${lightTransition(seatLightFade.warm.on, [0.3, 0, 0.4, 1])};
 	}
 
 	&[data-kind][data-lit][data-animated="false"] {
