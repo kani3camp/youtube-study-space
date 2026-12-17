@@ -25,6 +25,14 @@ pnpm build
 
 Inspect [`package.json`](./package.json) before assuming whether a command modifies files. The current `lint` and `check` scripts are non-writing; `format` and `check:fix` include `--write` and modify the working tree.
 
+## トップページ（`/`）
+
+初めて来た人に、どんな場所かと入り方を見せるページです。本体は`src/pages/index.tsx`と`src/home/`にあります。
+
+- **チャットに書き込める人の案内**（「チャンネル登録者だけ」）は、配信のチャットの設定に合わせた文です。設定を変えたら`homepage.subscribersOnly`を直します（日本語は`src/home/HowToJoin.tsx`、ほかの言語は`i18n/<言語>/code.json`）。ほかの場所には同じことを書きません。
+- **配信画面の絵**は`static/img/readme-hero.webp`（リポジトリのREADMEと共用）です。実在の利用者の名前を含まない見本の画面だけを使います。手順の絵（2と3）は、この絵から1つの席を`src/home/HowToJoin.module.css`のCSSで切り出し、元の札の真上に札を重ねています。絵を差し替えるときは、1200×675で150KB以下にし、`--seat-x`・`--seat-y`（絵の中の札の中心）を測り直し、札と近くの席が重ならないか確かめ、`HowToJoin.tsx`の`SEAT_NUMBER`を合わせます。大きさと容量は`pnpm test`が検査します。
+- 文を足したら、`i18n/`の3言語にも同じキーを足します。`pnpm test`が、訳の抜けと使われていない訳を検査します。
+
 ## Publication path
 
 The only publication path is GitHub Actions, defined in [`../.github/workflows/deploy-docs.yml`](../.github/workflows/deploy-docs.yml). The site is served by GitHub Pages with **Source = GitHub Actions** (Settings → Pages → Build and deployment); the `gh-pages` branch is no longer used.

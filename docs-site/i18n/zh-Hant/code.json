@@ -290,21 +290,88 @@
 		"message": "YouTube 線上學習空間指令",
 		"description": "The title of the homepage"
 	},
-	"homepage.tagline": {
-		"message": "在直播聊天中輸入",
-		"description": "The tagline of the homepage"
+	"homepage.heading": {
+		"message": "在聊天室留言就能入座的線上自習室",
+		"description": "The main heading of the homepage"
+	},
+	"homepage.lead": {
+		"message": "YouTube 直播 24 小時開放。念書、工作、閱讀、創作、做家事都歡迎。",
+		"description": "What the place is, under the main heading"
+	},
+	"homepage.enterYouTube": {
+		"message": "前往 YouTube 直播入座",
+		"description": "Enter YouTube button text"
 	},
 	"homepage.commandList": {
 		"message": "指令列表",
 		"description": "Command list button text"
 	},
+	"homepage.noCamera": {
+		"message": "免下載 App、免開鏡頭與麥克風"
+	},
+	"homepage.comeAndGo": {
+		"message": "隨時進出"
+	},
+	"homepage.justWatching": {
+		"message": "只看直播也歡迎"
+	},
+	"homepage.screenLanguage": {
+		"message": "畫面與機器人回覆為日文"
+	},
+	"homepage.screenAlt": {
+		"message": "直播畫面範例。窗外下著雨的房間裡擺著桌椅，使用中的座位有寫著號碼與工作名稱的牌子，空位則是寫著「!」與座位號碼的牌子。右側有時鐘與工作計時器，下方顯示入座人數。"
+	},
+	"homepage.screenCaption": {
+		"message": "直播畫面範例（範例資料）"
+	},
 	"homepage.description": {
-		"message": "解釋 YouTube 線上學習空間指令的網站。",
+		"message": "只要在 YouTube 直播聊天室輸入「!in」，就能在畫面中入座的 24 小時線上自習室・工作空間。免下載 App、免開鏡頭與麥克風，隨時進出。這裡介紹入座方式與所有指令。",
 		"description": "The description of the homepage"
 	},
-	"homepage.enterYouTube": {
-		"message": "通過 YouTube 直播進入",
-		"description": "Enter YouTube button text"
+	"homepage.moreCommands": {
+		"message": "選擇座位等其他指令"
+	},
+	"homepage.howToJoin": {
+		"message": "入座方式"
+	},
+	"homepage.step1": {
+		"message": "打開直播"
+	},
+	"homepage.openLive": {
+		"message": "YouTube 直播"
+	},
+	"homepage.subscribersOnly": {
+		"message": "為防止洗版，聊天室僅限訂閱者留言。"
+	},
+	"homepage.step2": {
+		"message": "在聊天室輸入即可入座"
+	},
+	"homepage.exampleTask": {
+		"message": "閱讀"
+	},
+	"homepage.you": {
+		"message": "你"
+	},
+	"homepage.withTask": {
+		"message": "也可以加上工作名稱，例如 {command}。座位上會顯示你的 YouTube 名稱。"
+	},
+	"homepage.step3": {
+		"message": "結束時離座"
+	},
+	"homepage.copy": {
+		"message": "複製"
+	},
+	"homepage.copied": {
+		"message": "已複製"
+	},
+	"homepage.copyFailed": {
+		"message": "無法複製"
+	},
+	"homepage.copyFailedStatus": {
+		"message": "無法複製。請直接在聊天室輸入 {command}。"
+	},
+	"homepage.copiedStatus": {
+		"message": "已複製。請貼到聊天室送出。"
 	},
 	"site.title": {
 		"message": "YouTube 線上學習空間",
