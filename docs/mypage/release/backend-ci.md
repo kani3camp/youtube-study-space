@@ -78,9 +78,9 @@ flowchart TD
 
 - 初回作成時と作成後の分担
   - Cloud Run Service の既存 bootstrap イメージは Terraform 入力として残りますが、通常リリースでは更新しません。
-  - Maintenance Job を DEV で初めて作成するときだけは、Job が未存在であることを読み取り専用で確認したうえで、実ビルド済み・operator バイナリ含有を確認済みの固定 SHA タグを Artifact Registry から digest へ解決し、その Plan/Apply 専用の非公開入力として使います（GitHub Environment の設定 JSON へ maintenance 専用 digest/source SHA は保存しません）。
-  - 作成後は Service・Job ともにコンテナのイメージだけを `lifecycle.ignore_changes` で CI/CD へ委譲します（`ignore_changes` をテンプレート全体には広げません）。CPU・メモリ・concurrency・環境変数・Secret バージョン・SA・ingress・traffic・IAM などは引き続き Terraform 管理です。
-- 旧設定キーの扱い: 旧 Environment secret に残る `maintenance_operator_enabled` / `maintenance_operator_image_digest` / `maintenance_operator_image_source_sha` / `history_coverage_json` は読み込み時に除外し、その他の未知キーは拒否します。
+  - 3 つの Cloud Run Job（maintenance・メタデータ削除・メタデータ監視）は、作成時だけ runtime settings の API イメージ（`runtime_settings.image_digest`）を使います。API イメージには Operator のバイナリが無いため、`Deploy Maintenance Operator` で 3 つの Job を Operator イメージへそろえるまで実行できません（[Maintenance Operator の配備](#maintenance-operatorの配備)）。
+  - 作成後は Service・3 つの Job ともにコンテナのイメージだけを `lifecycle.ignore_changes` で CI/CD へ委譲します（`ignore_changes` をテンプレート全体には広げません）。CPU・メモリ・concurrency・環境変数・Secret バージョン・SA・ingress・traffic・IAM などは引き続き Terraform 管理です。
+- 旧設定キーの扱い: 旧 Environment secret に残る `maintenance_operator_enabled` / `maintenance_operator_image_digest` / `maintenance_operator_image_source_sha` / `history_coverage_json` / `privacy_version` / `terms_version` は読み込み時に除外し、その他の未知キーは拒否します。
 - 次回インフラ Plan 時の互換性: 前回の State と現在の Cloud Run の間に、イメージだけを更新した正当なリビジョンが複数あっても、他の設定が不変なら通常の State refresh として受け入れます。一方で Registry 以外のイメージ、env・Secret・権限・scale・traffic 変更や予期しない update/replace/delete は引き続き停止します。
 - 権限の相互分離: リリース用 actor に Terraform State / AWS backend の権限を付けず、Terraform の Plan/Apply actor にもアプリのイメージ更新権限を追加しません。
 - 競合の抑止: 各環境の通常インフラ操作と Backend / Operator リリースは同じ concurrency group（`mypage-<dev|prod>-cloud-run`）で競合を防ぎます。Hosting リリースとの競合は各実行での Hosting 版・HEAD 照合と運用上の停止調整で対処します（クラウド間の完全な原子性は保証しません）。
@@ -117,7 +117,6 @@ DEV は [backend_identity.py](../../../infra/mypage-platform/scripts/backend_ide
   - `mypage-api` Service の `run.services.get` / `run.services.update`
   - API ランタイム SA へのリソース単位の `roles/iam.serviceAccountUser`（`actAs`）
   - DEV Artifact Registry の reader、Hosting viewer、quota 用最小権限
-  - （※過去に Terraform で付与していた `mypage-maintenance-operator` Job の `run.jobs.get` / `run.jobs.update` と maintenance runtime SA への `actAs` の 2 binding は、DEV での初回 Maintenance Operator 配備確認後、2026-11-01 の [run 41260474728](https://github.com/kani3camp/youtube-study-space/actions/runs/41260474728) で削除済みです。読み戻しで `mypageMaintenanceImageRelease` と `roles/iam.serviceAccountUser` のメンバーが `mypage-operator-deploy` のみになったことを確認しました。今後の MyPage Terraform 削除は [Plan 承認手順](../../development/ci-cd-workflows.md#32-terraform-plan--apply) を使います。）
 - 権限の補足: `run.services.update` と `actAs` の組み合わせは IAM の仕様上イメージ以外のフィールドも更新し得るため、イメージ固定・コミット/digest 照合・v1 `resourceVersion`・前後全設定比較・CI 保護・手動運用を組み合わせて安全性を担保しています。Secret 本文・IAM setter・Cloud Run 作成/削除・Production 権限は付与しません。
 
 ---

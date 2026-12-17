@@ -18,6 +18,12 @@ var (
 
 // ParseCommand コマンドを解析
 func ParseCommand(fullString string, isMember bool) (*CommandDetails, string) {
+	return ParseCommandWithOptions(fullString, isMember, ParseOptions{})
+}
+
+// ParseCommandWithOptions は ParseCommand に、環境によって有効にするコマンドの切り替えを加えたもの。
+// opts がゼロ値のときの結果は ParseCommand と同じ。
+func ParseCommandWithOptions(fullString string, isMember bool, opts ParseOptions) (*CommandDetails, string) {
 	// コマンド解析前に文字列を整形
 	fullString = FormatStringToParse(fullString)
 
@@ -40,7 +46,11 @@ func ParseCommand(fullString string, isMember bool) (*CommandDetails, string) {
 		// 引数は入力どおりの先頭トークン境界で切り出し、作業名などの表記を保つ。
 		commandToken := slice[0]
 		argStr := strings.TrimPrefix(fullString, commandToken)
-		switch toLowerASCII(commandToken) {
+		commandName := toLowerASCII(commandToken)
+		if opts.MyPageEnabled && isMyPageCommandName(commandName) {
+			return &CommandDetails{CommandType: MyPage}, ""
+		}
+		switch commandName {
 		case MemberInCommand:
 			return ParseIn(argStr, true, false, 0)
 		case InCommand:
@@ -56,6 +66,9 @@ func ParseCommand(fullString string, isMember bool) (*CommandDetails, string) {
 		case InfoCommand:
 			return ParseInfo(argStr)
 		case MyCommand:
+			if opts.MyPageEnabled && isMyPageMyOption(argStr) {
+				return &CommandDetails{CommandType: MyPage}, ""
+			}
 			return ParseMy(argStr)
 		case ChangeCommand:
 			return ParseChange(argStr)

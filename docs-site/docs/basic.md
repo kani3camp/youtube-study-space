@@ -1,6 +1,7 @@
 ---
 
 title: 基本コマンド
+description: "入室中によく使うコマンドです。作業時間の確認（!info）、座席の確認（!seat）、作業名の変更（!change）、自動退室の延長（!more）、メニューの注文（!order）を説明します。"
 sidebar_position: 2
 ---
 

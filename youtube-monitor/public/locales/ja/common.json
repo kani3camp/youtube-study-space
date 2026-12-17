@@ -25,7 +25,7 @@
 	"part_type.early_morning": "早朝",
 	"message.room": "ルーム{{index}}",
 	"member": "メンバー限定",
-	"message.num_studying_people": "{{value}}人が作業中",
+	"message.num_studying_people": "{{value}}人が着席中",
 	"work_name_trend.title": "作業トレンド",
 	"work_name_trend.updating": "集計中です",
 	"work_name_trend.count": "{{value}}人"

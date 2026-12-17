@@ -113,6 +113,10 @@
 "ordered" = "@{0} さん、{1}の注文を受け付けました🍽（本日{2}回目）" # 0: userName, 1: menuName, 2: count
 "cleared" = "@{0} さん、食器を下げました🍽️" # 0: userName
 
+[command-my-page]
+"entry" = "@{0} さん、マイページはこちらです📊 {1}" # 0: userName, 1: url
+"entry-anonymous" = "マイページはこちらです📊 {0}" # 0: url
+
 [others]
 "force-move" = "@{0} さんが{1}番席での入室時間の一時上限に達したため、席を移動します💨"   # 0: userName, 1:  seatID
 "clear-work" = "@{0} さん、作業内容をリセットしました🧹（{1}番席）"

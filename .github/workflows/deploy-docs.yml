@@ -4,7 +4,6 @@ on:
   push:
     branches:
       - main
-      - release
     paths:
       - "docs-site/**"
       - ".github/workflows/deploy-docs.yml"
@@ -14,25 +13,33 @@ concurrency:
   group: deploy-docs-${{ github.ref }}
   cancel-in-progress: false
 
+# NOTE: 依存パッケージの導入とビルドは、リポジトリへ書き込めない build ジョブだけで行う。
+# 公開を行う deploy ジョブは、Pages への公開（pages: write）と OIDC トークンの取得
+# （id-token: write）だけを持ち、checkout・依存導入・ビルドをしない。contents: write は
+# どのジョブにも付けない（gh-pages ブランチへ push しない）。
 permissions:
-  contents: write
+  contents: read
 
 jobs:
-  deploy:
-    name: Deploy to GitHub Pages
+  build:
+    name: Build docs site
     runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
     defaults:
       run:
         working-directory: docs-site
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+          persist-credentials: false
       - name: Install pnpm
-        uses: pnpm/action-setup@v6
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
           package_json_file: docs-site/package.json
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: .node-version
           cache: "pnpm"
@@ -43,8 +50,31 @@ jobs:
       - name: Build website
         run: pnpm build
 
-      - name: Deploy to GitHub Pages
-        uses: peaceiris/actions-gh-pages@v4
+      # NOTE: upload-pages-artifact は隠しファイル（Docusaurus が各言語の直下に出す
+      # .nojekyll など）を既定で除外する。Actions からの公開は Jekyll を通さないため
+      # .nojekyll 自体は不要だが、dotfile の黙った欠落を避けるため含める。
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         with:
-          github_token: ${{ secrets.GITHUB_TOKEN }}
-          publish_dir: ./docs-site/build
+          path: docs-site/build
+          include-hidden-files: true
+          retention-days: 1
+
+  deploy:
+    name: Deploy to GitHub Pages
+    needs: build
+    # NOTE: Environment `github-pages` の許可ブランチも main だけにする。ここは手動実行を
+    # 他ブランチから始めたときに、環境の拒否ではなく skipped にして分かりやすくする補助。
+    if: ${{ github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

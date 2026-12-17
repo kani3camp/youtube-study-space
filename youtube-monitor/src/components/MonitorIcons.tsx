@@ -117,7 +117,7 @@ export const MusicIcon: FC<MonitorIconProps> = ({ width = 38 }) => (
 	</IconSvg>
 )
 
-/** 作業中の人数 */
+/** 着席中の人数 */
 export const PeopleIcon: FC<MonitorIconProps> = ({ width = 44 }) => (
 	<IconSvg viewWidth={44} viewHeight={37} width={width}>
 		<g fill={secondary}>
