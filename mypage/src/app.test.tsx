@@ -554,6 +554,10 @@ describe('app interactive flows', () => {
 				([path]) => path === '/api/auth/youtube/channel',
 			).length
 		expect(channelRequests()).toBe(1)
+		const announced = document.querySelector('main [role="alert"]')
+		const progress = document.querySelector('main [role="status"]')
+		expect(announced?.textContent).toContain('もう一度お試しください')
+		expect(progress?.textContent).toBe('')
 		// 用途はまだ分からないので、ログインと依頼の両方の道を残す。
 		expect(document.querySelector('main a[href="/contact"]')).toBeTruthy()
 		expect(link('ログインからやり直す')).toBeTruthy()
@@ -563,6 +567,10 @@ describe('app interactive flows', () => {
 		await flush()
 		expect(channelRequests()).toBe(2)
 		expect(button('再試行')).toBeTruthy()
+		// 再失敗も読み上げられるよう、同じ通知用の要素に文を入れ直す。
+		expect(document.querySelector('main [role="alert"]')).toBe(announced)
+		expect(document.querySelector('main [role="status"]')).toBe(progress)
+		expect(announced?.textContent).toContain('もう一度お試しください')
 		available = true
 		await act(async () => {
 			button('再試行')?.click()
@@ -604,6 +612,7 @@ describe('app interactive flows', () => {
 		{ code: 'OAUTH_TRANSACTION_CHANGED', httpStatus: 409 },
 		{ code: 'PRIVACY_RECONSENT_REQUIRED', httpStatus: 403 },
 		{ code: 'POLICY_VERSION_OUTDATED', httpStatus: 409 },
+		{ code: 'RATE_LIMITED', httpStatus: 429 },
 		{ code: 'TEMPORARY_UNAVAILABLE', httpStatus: 503 },
 	])(
 		'sends a support confirmation that failed with $code back to the request link, not to the login',

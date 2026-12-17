@@ -84,8 +84,8 @@ function supportMessage(error: unknown) {
 		code === 'POLICY_VERSION_OUTDATED'
 	)
 		return `プライバシーポリシーと利用規約が更新されています。${supportRestart}`
-	if (code.startsWith('SUPPORT_') || code === 'RATE_LIMITED')
-		return message(error)
+	if (code.startsWith('SUPPORT_')) return message(error)
+	if (code === 'RATE_LIMITED') return `少し待ってから、${supportRestart}`
 	return `本人確認を完了できませんでした。${supportRestart}`
 }
 
@@ -97,9 +97,9 @@ function message(error: unknown) {
 	)
 		return '最新のプライバシーポリシーと利用規約を確認し、もう一度ログインしてください。'
 	if (code === 'SUPPORT_CHANNEL_MISMATCH')
-		return '依頼の対象チャンネルと一致しません。窓口から案内された本人確認リンクを使って、対象のチャンネルを確認してください。'
+		return '依頼の対象チャンネルと一致しません。届いた本人確認リンクを使って、対象のチャンネルを確認してください。'
 	if (code === 'SUPPORT_CHALLENGE_INVALID')
-		return '本人確認リンクが無効か、有効期限が切れています。受付窓口へ新しいリンクをご依頼ください。'
+		return '本人確認リンクが無効か、有効期限が切れています。お問い合わせから新しいリンクをご依頼ください。'
 	if (code === 'RATE_LIMITED')
 		return 'しばらく待ってから、もう一度お試しください。'
 	if (code.startsWith('OAUTH_TRANSACTION_'))
@@ -567,13 +567,13 @@ export function createApp(
 					</h1>
 					<p>
 						{supportMode
-							? 'ご依頼の本人確認のため、対象のYouTubeチャンネルをGoogleの認証手続きで確認します。確認が終わりましたら、窓口でご依頼に対応します。'
+							? 'ご依頼の本人確認のため、対象のYouTubeチャンネルをGoogleの認証手続きで確認します。確認が終わりましたら、ご依頼に対応します。'
 							: 'YouTubeチャンネルを確認して、自分の作業記録を表示します。Googleアカウントのメールアドレスではなく、確認したYouTubeチャンネルが作業部屋のアカウントになります。'}
 					</p>
 					{supportMode && (
 						<p>
 							Google連携を解除済みなどでログインや本人確認を利用できない場合は、まず
-							<Link to="/contact">お問い合わせ窓口</Link>
+							<Link to="/contact">お問い合わせ</Link>
 							へご連絡ください。個別の確認方法をご案内します。
 						</p>
 					)}
@@ -622,8 +622,8 @@ export function createApp(
 									search.error === 'oauth_transaction_expired') && (
 									<p>
 										ご依頼の本人確認の途中だった場合は、届いた本人確認リンクをもう一度開いてください。開けない場合は、
-										<Link to="/contact">お問い合わせ窓口</Link>
-										へご連絡ください。
+										<Link to="/contact">お問い合わせ</Link>
+										からご連絡ください。
 									</p>
 								)}
 							{supportMode && (
@@ -633,7 +633,7 @@ export function createApp(
 							)}
 							{search.supportInvalid && (
 								<p role="alert">
-									本人確認リンクが無効です。受付窓口へ新しいリンクをご依頼ください。
+									本人確認リンクが無効です。お問い合わせから新しいリンクをご依頼ください。
 								</p>
 							)}
 							<label className="consent-label">
@@ -686,6 +686,7 @@ export function createApp(
 		const state = useMemory()
 		const maintenance = useMaintenance()
 		const [flow, setFlow] = useState<'unknown' | 'login' | 'support'>('unknown')
+		const supportFlow = flow === 'support'
 		const [retry, setRetry] = useState<'ready' | 'checking' | null>(null)
 		const reload = useRef<() => void>(() => {})
 		const receipt = useContext(SupportReceipt)
@@ -910,7 +911,7 @@ export function createApp(
 											{supportPurposeLabel[channel.supportPurpose]}
 										</p>
 										<p>
-											このチャンネルの依頼について、本人確認だけを完了します。依頼の実行状況は受付窓口からご案内します。
+											このチャンネルの依頼について、本人確認だけを完了します。依頼の実行状況はお問い合わせの返信でご案内します。
 										</p>
 									</>
 								) : (
@@ -940,9 +941,9 @@ export function createApp(
 							</>
 						) : (
 							<>
-								<p role={error ? 'alert' : 'status'}>
-									{error ?? 'チャンネルを確認しています…'}
-								</p>
+								{/* 読み上げが落ちないよう、roleを切り替えず要素を分けて残す。 */}
+								<p role="status">{!error && 'チャンネルを確認しています…'}</p>
+								<p role="alert">{error}</p>
 								{retry && (
 									<button
 										className="button primary full-width"
@@ -957,12 +958,12 @@ export function createApp(
 						)}
 						{flow === 'unknown' && error && (
 							<Link className="manage-link" to="/contact">
-								ご依頼の本人確認の場合は、受付窓口へ
+								ご依頼の本人確認の場合は、お問い合わせへ
 							</Link>
 						)}
-						{flow === 'support' ? (
+						{supportFlow ? (
 							<Link className="manage-link" to="/contact">
-								受付窓口へ戻る
+								お問い合わせへ戻る
 							</Link>
 						) : (
 							<Link
