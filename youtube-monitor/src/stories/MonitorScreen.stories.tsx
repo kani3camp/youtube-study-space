@@ -161,6 +161,11 @@ export const Midnight: Story = {
 	},
 }
 
+export const BreakMenus: Story = {
+	name: '注文した人の休憩',
+	args: { room: 'cafeRainyBreakMenus' },
+}
+
 export const MemberRoom: Story = {
 	name: 'メンバー限定ルーム',
 	args: { room: 'bookOffice' },

@@ -20,6 +20,8 @@ export const memberSeatMetrics = {
 	avatarSize: 52,
 	avatarGap: 10,
 	nameSize: 20,
-	workNameSizes: { oneLine: 30, twoLines: 25, min: 20 },
+	// 作業名が2行のとき、作業名2行と名前の高さが、番号札・バッジの下から進み具合の線までの
+	// 余白に収まる大きさまでにする。これより大きいと名前の下端が線に触れる。
+	workNameSizes: { oneLine: 30, twoLines: 22, min: 20 },
 	nameOnlySize: 28,
 } as const

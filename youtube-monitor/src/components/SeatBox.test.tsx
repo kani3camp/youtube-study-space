@@ -135,6 +135,20 @@ describe('SeatBox text fitting', () => {
 		expect(workName.style.fontSize).toBe('calc(26px * var(--seat-scale))')
 	})
 
+	test('keeps a two-line work name on a member seat small enough to clear the progress bar', () => {
+		vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({
+			font: '',
+			measureText: (text: string) => ({ width: text.length * 100 }),
+		} as unknown as null)
+
+		renderSeat({ work_name: 'aaaaaaa bbbbbbb' }, memberSeat)
+
+		// 文字数が少なく、上限の大きさでも2行に収まる作業名。名前の下端が進み具合の線に近づかない大きさまで。
+		expect(screen.getByTestId('seat-work-name').style.fontSize).toBe(
+			'calc(22px * var(--seat-scale))',
+		)
+	})
+
 	test('stops measuring after the person leaves', () => {
 		const fonts = new EventTarget()
 		Object.defineProperty(document, 'fonts', {
@@ -221,16 +235,29 @@ describe('SeatBox break', () => {
 		expect(screen.getByText('R10')).toBeInTheDocument()
 	})
 
-	test.each([false, true])('hides the menu item (member: %s)', (memberOnly) => {
-		const menuImageMap = new Map([['coffee', '/images/menu_default.svg']])
-		const props = { ...(memberOnly ? memberSeat : {}), menuImageMap }
-		const { unmount } = renderSeat({ menu_code: 'coffee' }, props)
-		expect(screen.getByLabelText('menu item')).toBeInTheDocument()
-		unmount()
+	test.each([false, true])(
+		'keeps the ordered menu item on a break (member: %s)',
+		(memberOnly) => {
+			const menuImageMap = new Map([['coffee', '/images/menu_default.svg']])
+			const props = { ...(memberOnly ? memberSeat : {}), menuImageMap }
+			const { unmount } = renderSeat({ menu_code: 'coffee' }, props)
+			expect(screen.getByLabelText('menu item')).toBeInTheDocument()
+			unmount()
 
-		renderSeat({ menu_code: 'coffee', state: 'break' }, props)
-		expect(screen.queryByLabelText('menu item')).not.toBeInTheDocument()
-	})
+			renderSeat({ menu_code: 'coffee', state: 'break' }, props)
+			expect(screen.getByLabelText('menu item')).toBeInTheDocument()
+		},
+	)
+
+	test.each([false, true])(
+		'shows no menu item when nothing is ordered, even on a break (member: %s)',
+		(memberOnly) => {
+			const menuImageMap = new Map([['coffee', '/images/menu_default.svg']])
+			const props = { ...(memberOnly ? memberSeat : {}), menuImageMap }
+			renderSeat({ menu_code: '', state: 'break' }, props)
+			expect(screen.queryByLabelText('menu item')).not.toBeInTheDocument()
+		},
+	)
 })
 
 describe('SeatBox member time', () => {
