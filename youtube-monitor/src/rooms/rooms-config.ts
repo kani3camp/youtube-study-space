@@ -57,8 +57,8 @@ export const roomConfigs = {
 		],
 	},
 	DEV: {
-		generalBasicRooms: ['moonNight1', 'moonNight2'],
-		generalTemporaryRooms: ['moonNight1', 'moonNight2'],
+		generalBasicRooms: ['cafeWinterNight', 'moonNight2'],
+		generalTemporaryRooms: ['cafeWinterNight', 'moonNight2'],
 		// DEV ではメンバー限定ルームに入室できないため、基本ルームは 1 部屋だけにする。
 		// 0 部屋にはしない: メンバーシップが有効な間、/set_desired_max_seats は 1 席以上を求める。
 		memberBasicRooms: ['bookOffice'],
