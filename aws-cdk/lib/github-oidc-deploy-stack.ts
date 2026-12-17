@@ -246,6 +246,12 @@ export class GitHubOidcDeployStack extends cdk.Stack {
 									Condition: nameCondition(['gha-*']),
 								},
 								{
+									// 実行前に、実行ロールの適用済みポリシーがテンプレートに足りるかを確かめるための読み取り。
+									Effect: 'Allow',
+									Resource: execution,
+									Action: 'iam:GetRolePolicy',
+								},
+								{
 									Effect: 'Allow',
 									Resource: execution,
 									Action: 'iam:PassRole',
@@ -404,6 +410,12 @@ export class GitHubOidcDeployStack extends cdk.Stack {
 									Resource: stack,
 									Action: 'cloudformation:DeleteChangeSet',
 									Condition: nameCondition(['cdk-diff-change-set-*']),
+								},
+								{
+									// 実行前に、実行ロールの適用済みポリシーがテンプレートに足りるかを確かめるための読み取り。
+									Effect: 'Allow',
+									Resource: execution,
+									Action: 'iam:GetRolePolicy',
 								},
 								{
 									Effect: 'Allow',

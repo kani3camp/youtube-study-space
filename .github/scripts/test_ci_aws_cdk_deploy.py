@@ -413,6 +413,7 @@ class AwsCdkDeployGuardTest(unittest.TestCase):
     ALLOWED_LINES = {
         'NO_CHANGES', 'CHANGES_PRESENT', 'CHANGES UNKNOWN', 'SECURITY_CHANGES', 'RESULT ok', 'RESULT failed',
         'FAILURE security-approval-required', 'FAILURE disallowed-production-change',
+        'FAILURE execution-role-unverified',
         'FAILURE unexpected-prompt', 'FAILURE prompt-declined',
         'FAILURE synth-failed', 'FAILURE authentication-failed', 'FAILURE bootstrap-required',
         'FAILURE change-set-creation-failed', 'FAILURE asset-build-failed', 'FAILURE asset-publish-failed',

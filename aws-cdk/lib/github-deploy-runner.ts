@@ -29,7 +29,10 @@ import {
 import {
 	ALLOWED_PRODUCTION_LAMBDA_IDS,
 	ALLOWED_PRODUCTION_SFN_POLICY_IDS,
+	assertExecutionRoleReady,
 	PRODUCTION_BATCH_TASK_DEFINITION,
+	PRODUCTION_EXECUTION_POLICY_NAME,
+	type StackResourceSummary,
 } from './github-production-execution'
 
 // GitHub Actions から AwsCdkStack を diff / deploy する。公開ログに出してよいのは次の固定コードだけで、
@@ -39,6 +42,7 @@ import {
 export const FAILURE_CODES = [
 	'security-approval-required',
 	'disallowed-production-change',
+	'execution-role-unverified',
 	'unexpected-prompt',
 	'prompt-declined',
 	'synth-failed',
@@ -1201,6 +1205,54 @@ export const readDeployedStackParameters = (
 	return result
 }
 
+// 本番の実行ロールが、合成したテンプレートのイメージ更新を最後まで実行できることを、変更セットの実行前に確かめる。
+// 実際の物理名と適用済みのポリシーを読み、CI と同じ比較（assertExecutionRoleReady）をする。
+// 読めないときも確かめられていないので、同じ固定コードで止める。
+export const verifyProductionExecutionRole = (
+	config: GitHubDeployTargets,
+	target: GitHubDeployTarget,
+	stackRoleArn: string,
+	runId: string,
+	synthesizedTemplate: unknown,
+	bootstrapQualifier: string,
+): void => {
+	const env = assumeRoleForCloudFormation(stackRoleArn, target.region, `aws-cdk-exec-role-${runId}`)
+	const aws = (...args: string[]): Record<string, unknown> =>
+		JSON.parse(
+			execFileSync('aws', [...args, '--region', target.region, '--output', 'json'], {
+				encoding: 'utf8',
+				env,
+				stdio: ['ignore', 'pipe', 'ignore'],
+				maxBuffer: 16 * 1024 * 1024,
+			}),
+		)
+	try {
+		// NextToken は AWS CLI がたどる。残っていれば一覧が途中で切れている。
+		const listed = aws('cloudformation', 'list-stack-resources', '--stack-name', config.stackName)
+		if (listed.NextToken != null || !Array.isArray(listed.StackResourceSummaries)) {
+			throw new Error('Incomplete inventory response')
+		}
+		const { PolicyDocument: appliedPolicy } = aws(
+			'iam',
+			'get-role-policy',
+			'--role-name',
+			target.executionRoleName!,
+			'--policy-name',
+			PRODUCTION_EXECUTION_POLICY_NAME,
+		)
+		assertExecutionRoleReady(
+			config,
+			synthesizedTemplate,
+			listed.StackResourceSummaries as StackResourceSummary[],
+			appliedPolicy,
+			bootstrapQualifier,
+		)
+	} catch {
+		// 原因には ARN や物理名が入りうるため、cause にも残さない。
+		throw new ToolkitError('ExecutionRoleUnverified', 'production execution role is not ready')
+	}
+}
+
 // 本番専用 stack ロールを引き受け、デプロイ済みテンプレート/パラメータ取得、変更セット本体のテンプレート取得、
 // 既存 gha-* 変更セットの事前掃除、および拒否済み変更セットの削除を行う。
 export const createAwsCliProductionCfnClient = (
@@ -1529,6 +1581,7 @@ const FAILURE_BY_ERROR_NAME: Readonly<Record<string, FailureCode>> = {
 	AmbiguousStackSelection: 'synth-failed',
 	ChangeSetCreationFailed: 'change-set-creation-failed',
 	DisallowedProductionChange: 'disallowed-production-change',
+	ExecutionRoleUnverified: 'execution-role-unverified',
 	AssetBuildFailed: 'asset-build-failed',
 	AssetPublishFailed: 'asset-publish-failed',
 	DeploymentError: 'stack-deployment-failed',
@@ -1660,8 +1713,17 @@ export const execute = async (
 	changeSetName: string,
 	diffMethod: DiffMethod = changeSetDiffMethod(target),
 	productionCfnClient?: ProductionCfnClient,
+	verifyExecutionRole?: () => void,
 ): Promise<string[]> => {
 	const stacks = stackSelector(config.stackName)
+	const production = !isDevelopmentTarget(config, target)
+	const requireExecutionRole = (): void => {
+		if (verifyExecutionRole === undefined) {
+			throw new ToolkitError('ExecutionRoleUnverified', 'missing execution role verification')
+		}
+		verifyExecutionRole()
+	}
+	let diffLines: string[] = []
 	// deploy で確認が求められたら、変更セットに変更があった。確認なしで成功しても、何も変えなかったとは
 	// 確定できない。toolkit-lib（1.46.2）は変更セットが空かどうかを判定する前に削除保護（termination
 	// protection）を更新し、アセットも公開する。それを示す構造化された通知はなく（debug の文字列だけ）、
@@ -1677,12 +1739,11 @@ export const execute = async (
 	try {
 		if (mode === 'diff') {
 			const diffs = await toolkit.diff(cx, { stacks, method: diffMethod })
-			return [
-				...classifyDiff(host.diffReports, diffs, config.stackName),
-				'RESULT ok',
-			]
+			diffLines = classifyDiff(host.diffReports, diffs, config.stackName)
+			// 差分の結果は残したまま、deploy が途中で権限不足になる状態を失敗として伝える。
+			if (production) requireExecutionRole()
+			return [...diffLines, 'RESULT ok']
 		}
-		const production = !isDevelopmentTarget(config, target)
 		if (production) {
 			const templates = host.productionTemplates
 			if (
@@ -1695,6 +1756,7 @@ export const execute = async (
 					'missing production verification context',
 				)
 			}
+			requireExecutionRole()
 			// 管理者ロール等で過去に作成された gha-* 変更セットが残っていないように、作成前に一掃する。
 			await productionCfnClient.purgeExistingGhaChangeSets()
 		}
@@ -1750,7 +1812,7 @@ export const execute = async (
 		return [...deployChanges(true), 'RESULT ok']
 	} catch (error) {
 		return [
-			...(mode === 'deploy' ? deployChanges(false) : []),
+			...(mode === 'deploy' ? deployChanges(false) : diffLines),
 			`FAILURE ${classifyFailure(error, host)}`,
 			'RESULT failed',
 		]
@@ -1859,10 +1921,10 @@ export const runFromEnvironment = async (
 			// 本番の作成・実行で同じ合成結果を使い、Transform / Fn::Transform やネストスタックがないことも確かめる。
 			// NOTE: Toolkit.synth() は使わない。表示のためにキャッシュ中のテンプレートから Rules.CheckBootstrapVersion を
 			// 取り除くため、CloudFormation へ送るテンプレートと異なるものを比較・確認に使うことになる。
-			await using assembly = productionDeploy ? new CachedCloudAssembly(await cx.produce()) : undefined
+			await using assembly = production ? new CachedCloudAssembly(await cx.produce()) : undefined
+			const synthesizedTemplate = assembly?.cloudAssembly.getStackByName(args.config.stackName).template
 			let activeToolkit = synthToolkit
-			if (assembly !== undefined && productionCfnClient !== undefined) {
-				const synthesizedTemplate = assembly.cloudAssembly.getStackByName(args.config.stackName).template
+			if (productionCfnClient !== undefined) {
 				assertProductionTemplateStructure(synthesizedTemplate)
 				const [deployedTemplate, deployedParameters] = await Promise.all([
 					productionCfnClient.getDeployedTemplate(),
@@ -1909,6 +1971,17 @@ export const runFromEnvironment = async (
 				changeSetName,
 				changeSetDiffMethod(target, deployedDiffParameters),
 				productionCfnClient,
+				production
+					? () =>
+							verifyProductionExecutionRole(
+								args.config,
+								target,
+								productionRoles(target)[args.mode === 'diff' ? 'diffStack' : 'stack'],
+								env.GITHUB_RUN_ID ?? '0',
+								synthesizedTemplate,
+								bootstrapQualifier,
+							)
+					: undefined,
 			)
 		} catch (error) {
 			lines = [`FAILURE ${classifyFailure(error, host)}`, 'RESULT failed']

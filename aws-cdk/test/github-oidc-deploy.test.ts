@@ -20,12 +20,14 @@ import {
 	executionStack,
 	PRODUCTION_BATCH_CLUSTER,
 	PRODUCTION_BATCH_TASK_DEFINITION,
+	PRODUCTION_EVENT_RULES,
 	PRODUCTION_EXECUTION_STACK_NAME,
 	PRODUCTION_LAMBDA_TARGETS,
 	PRODUCTION_SFN_POLICIES,
 	PRODUCTION_SFN_TOPICS,
 	type StackResourceSummary,
 } from '../lib/github-production-execution'
+import { sampleInventory } from './support/production-inventory'
 
 const config = loadGitHubDeployTargets()
 const dev = config.targets.development
@@ -58,86 +60,6 @@ const synthTrust = (target: GitHubDeployTarget) => {
 		Outputs?: Record<string, { Value: unknown }>
 	}
 }
-
-const sampleInventory = (): StackResourceSummary[] => [
-	...PRODUCTION_LAMBDA_TARGETS.flatMap(({ logicalId, functionName, serviceRoleLogicalId }, idx) => [
-		{
-			LogicalResourceId: logicalId,
-			ResourceType: 'AWS::Lambda::Function',
-			PhysicalResourceId: functionName,
-			ResourceStatus: 'UPDATE_COMPLETE',
-		},
-		{
-			LogicalResourceId: serviceRoleLogicalId,
-			ResourceType: 'AWS::IAM::Role',
-			PhysicalResourceId: `AwsCdkStack-lambdaRole${idx}-ABC123`,
-			ResourceStatus: 'CREATE_COMPLETE',
-		},
-	]),
-	{
-		LogicalResourceId: PRODUCTION_BATCH_CLUSTER.logicalId,
-		ResourceType: 'AWS::ECS::Cluster',
-		PhysicalResourceId: 'AwsCdkStack-BatchCluster-ABC123',
-		ResourceStatus: 'UPDATE_COMPLETE',
-	},
-	{
-		LogicalResourceId: PRODUCTION_BATCH_TASK_DEFINITION.logicalId,
-		ResourceType: 'AWS::ECS::TaskDefinition',
-		PhysicalResourceId: `arn:aws:ecs:${REGION}:${PROD_ACCOUNT}:task-definition/${PRODUCTION_BATCH_TASK_DEFINITION.family}:12`,
-		ResourceStatus: 'UPDATE_COMPLETE',
-	},
-	{
-		LogicalResourceId: PRODUCTION_BATCH_TASK_DEFINITION.executionRoleLogicalId,
-		ResourceType: 'AWS::IAM::Role',
-		PhysicalResourceId: 'AwsCdkStack-DailyBatchExecRole-EX123',
-		ResourceStatus: 'CREATE_COMPLETE',
-	},
-	{
-		LogicalResourceId: PRODUCTION_BATCH_TASK_DEFINITION.taskRoleLogicalId,
-		ResourceType: 'AWS::IAM::Role',
-		PhysicalResourceId: 'AwsCdkStack-DailyBatchTaskRole-TK123',
-		ResourceStatus: 'CREATE_COMPLETE',
-	},
-	...PRODUCTION_SFN_POLICIES.flatMap(({ policyLogicalId, roleLogicalId }, idx) => [
-		{
-			LogicalResourceId: policyLogicalId,
-			ResourceType: 'AWS::IAM::Policy',
-			PhysicalResourceId: `AwsCd-sfnpo-POL${idx}`,
-			ResourceStatus: 'UPDATE_COMPLETE',
-		},
-		{
-			LogicalResourceId: roleLogicalId,
-			ResourceType: 'AWS::IAM::Role',
-			PhysicalResourceId: `AwsCdkStack-sfnRole${idx}-SFN123`,
-			ResourceStatus: 'CREATE_COMPLETE',
-		},
-	]),
-	{
-		LogicalResourceId: PRODUCTION_SFN_TOPICS[0],
-		ResourceType: 'AWS::SNS::Topic',
-		PhysicalResourceId: `arn:aws:sns:${REGION}:${PROD_ACCOUNT}:AwsCdkStack-AlarmsTopic-ALM123`,
-		ResourceStatus: 'CREATE_COMPLETE',
-	},
-	{
-		LogicalResourceId: PRODUCTION_SFN_TOPICS[1],
-		ResourceType: 'AWS::SNS::Topic',
-		PhysicalResourceId: `arn:aws:sns:${REGION}:${PROD_ACCOUNT}:AwsCdkStack-BatchCompletionTopic-CMP123`,
-		ResourceStatus: 'CREATE_COMPLETE',
-	},
-	// Custom Resource Lambda や無関係なロールがインベントリにあっても取り込まれないことを確かめる。
-	{
-		LogicalResourceId: 'LogRetentionaae0aa3c5b4d4f87b02d85b201efdd8aFD4BFC8A',
-		ResourceType: 'AWS::Lambda::Function',
-		PhysicalResourceId: 'AwsCdkStack-LogRetention-XYZ',
-		ResourceStatus: 'CREATE_COMPLETE',
-	},
-	{
-		LogicalResourceId: 'CustomVpcRestrictDefaultSGCustomResourceProviderRole26592FE0',
-		ResourceType: 'AWS::IAM::Role',
-		PhysicalResourceId: 'AwsCdkStack-CustomVpcRole-XYZ',
-		ResourceStatus: 'CREATE_COMPLETE',
-	},
-]
 
 describe('GitHubOidcDeployStack (development)', () => {
 	const template = synthTrust(dev)
@@ -451,6 +373,21 @@ describe('GitHubOidcDeployStack (production)', () => {
 		expect(s3Get.Resource).toBe(`${assetsBucketArn}/cdk-diff/*.json`)
 	})
 
+	test('both stack roles may read the inline policy of the execution role and nothing else in IAM', () => {
+		for (const id of ['ProductionStackRole', 'ProductionDiffStackRole']) {
+			const statements = resources[id].Properties.Policies[0].PolicyDocument.Statement as any[]
+			expect(statements.filter((s) => JSON.stringify(s.Action).includes('iam:'))).toEqual([
+				{ Effect: 'Allow', Resource: productionRoles(prod).execution, Action: 'iam:GetRolePolicy' },
+				{
+					Effect: 'Allow',
+					Resource: productionRoles(prod).execution,
+					Action: 'iam:PassRole',
+					Condition: { StringEquals: { 'iam:PassedToService': 'cloudformation.amazonaws.com' } },
+				},
+			])
+		}
+	})
+
 	test('production deploy stack role scopes gha-* change sets, TemplateUrl, denies IMPORT and cdk-diff/*, and pins RoleArn', () => {
 		const [trust] = stackRole.AssumeRolePolicyDocument.Statement
 		expect(trust).toEqual({
@@ -758,9 +695,37 @@ describe('AwsCdkGitHubExecutionProd (least-privilege execution role and SFN perm
 			...PRODUCTION_LAMBDA_TARGETS.map(
 				(_, idx) => `arn:aws:iam::${PROD_ACCOUNT}:role/AwsCdkStack-lambdaRole${idx}-ABC123`,
 			),
+			`arn:aws:iam::${PROD_ACCOUNT}:role/AwsCdkStack-DailyBatchSchedulerRole-SCH123`,
 		])
-		expect(getRole[0].Resource).toHaveLength(9)
+		expect(getRole[0].Resource).toHaveLength(10)
 		expect(JSON.stringify(getRole)).not.toContain('*')
+
+		expect(statements.filter((s) => JSON.stringify(s.Action).includes('events:'))).toEqual([
+			{
+				Effect: 'Allow',
+				Action: ['events:DescribeRule', 'events:ListTargetsByRule', 'events:ListTagsForResource'],
+				Resource: PRODUCTION_EVENT_RULES.map(
+					(_, idx) => `arn:aws:events:${REGION}:${PROD_ACCOUNT}:rule/AwsCdkStack-rule${idx}-EVT123`,
+				),
+			},
+		])
+		expect(statements.filter((s) => JSON.stringify(s.Action).includes('logs:'))).toEqual([
+			{
+				Effect: 'Allow',
+				Action: ['logs:DescribeSubscriptionFilters', 'logs:PutSubscriptionFilter'],
+				Resource: [
+					'sns_notify_discord',
+					'start_daily_batch',
+					'set_desired_max_seats',
+					'youtube_organize_database',
+					'check_live_stream_status',
+					'update_work_name_trend',
+				].flatMap((name) => {
+					const arn = `arn:aws:logs:${REGION}:${PROD_ACCOUNT}:log-group:/aws/lambda/${name}`
+					return [arn, `${arn}:*`]
+				}),
+			},
+		])
 
 		// UpdateFunctionConfiguration の多層防御: Layer / VPC / Subnet / SecurityGroup はキーごとに別 Deny で拒否する。
 		for (const key of ['lambda:Layer', 'lambda:VpcIds', 'lambda:SubnetIds', 'lambda:SecurityGroupIds']) {
@@ -819,6 +784,11 @@ describe('AwsCdkGitHubExecutionProd (least-privilege execution role and SFN perm
 			'lambda:CreateFunction',
 			'lambda:DeleteFunction',
 			'lambda:AddPermission',
+			'lambda:RemovePermission',
+			'events:Put',
+			'events:RemoveTargets',
+			'logs:DeleteSubscriptionFilter',
+			'sns:',
 			'secretsmanager:',
 			'apigateway:',
 			'scheduler:',
