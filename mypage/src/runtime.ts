@@ -66,6 +66,7 @@ export class BrowserRuntime {
 		automaticRetries: number
 		manualAt: number
 		automaticAt: number | null
+		forceAppCheck: boolean
 	} | null = null
 	private sessionRetryTimer: ReturnType<typeof setTimeout> | null = null
 	private supportController: AbortController | null = null
@@ -135,7 +136,9 @@ export class BrowserRuntime {
 		signal: AbortSignal,
 		ownsSession: () => boolean,
 		attempts = 3,
+		forceAppCheck = false,
 	) {
+		let forced = forceAppCheck
 		for (let attempt = 0; attempt < attempts; attempt++) {
 			if (signal.aborted || !ownsSession())
 				throw new RequestError(401, 'AUTH_REQUIRED')
@@ -146,6 +149,7 @@ export class BrowserRuntime {
 					undefined,
 					signal,
 					uid,
+					forced,
 				)
 				if (response !== null)
 					throw new RequestError(503, 'TEMPORARY_UNAVAILABLE')
@@ -158,9 +162,15 @@ export class BrowserRuntime {
 					error.code === 'MAINTENANCE_ACTIVE'
 				)
 					throw error
+				// データ取得と同じく、App Checkの拒否ではトークンを取り直してから確認する。
+				const renewAppCheck =
+					error instanceof RequestError &&
+					error.code === 'APP_CHECK_REQUIRED' &&
+					!forced
+				if (renewAppCheck) forced = true
 				if (
 					!(error instanceof RequestError) ||
-					error.status < 500 ||
+					(error.status < 500 && !renewAppCheck) ||
 					attempt === attempts - 1 ||
 					signal.aborted ||
 					!ownsSession()
@@ -195,11 +205,11 @@ export class BrowserRuntime {
 	private holdSession(
 		uid: string,
 		automaticRetries: number,
-		retryAfter: number,
+		error: RequestError,
 	) {
 		this.memory.holdSession()
 		const now = Date.now()
-		const cooldown = retryAfter * 1000
+		const cooldown = error.retryAfter * 1000
 		const delay = SESSION_RETRY_DELAYS_MS[automaticRetries]
 		this.heldSession = {
 			uid,
@@ -209,6 +219,7 @@ export class BrowserRuntime {
 			automaticRetries,
 			manualAt: now + Math.max(SESSION_RETRY_MIN_INTERVAL_MS, cooldown),
 			automaticAt: delay === undefined ? null : now + Math.max(delay, cooldown),
+			forceAppCheck: error.code === 'APP_CHECK_REQUIRED',
 		}
 		this.scheduleSessionRetry()
 	}
@@ -230,22 +241,29 @@ export class BrowserRuntime {
 				this.sessionRetryTimer = null
 				const current = this.currentHeldSession()
 				if (current && !this.restoringController)
-					this.checkSession(current.uid, 1, current.automaticRetries + 1)
+					this.checkSession(
+						current.uid,
+						1,
+						current.automaticRetries + 1,
+						current.forceAppCheck,
+					)
 			},
 			Math.max(0, held.automaticAt - Date.now()),
 		)
 	}
 
-	// 画面の「再試行」から呼ぶ。確認中と、直前の失敗の直後は何もしない。
+	// 画面の「再試行」から呼ぶ。まだ確認を始められない待ち時間の間はfalseを返す。
 	retrySession() {
 		const held = this.currentHeldSession()
 		if (!held) {
 			if (this.memory.holdingSession)
 				this.restoreIdentity(this.session?.currentUID() ?? null)
-			return
+			return true
 		}
-		if (this.restoringController || Date.now() < held.manualAt) return
-		this.checkSession(held.uid, 1, held.automaticRetries)
+		if (this.restoringController) return true
+		if (Date.now() < held.manualAt) return false
+		this.checkSession(held.uid, 1, held.automaticRetries, held.forceAppCheck)
+		return true
 	}
 
 	private restoreIdentity(uid: string | null) {
@@ -297,6 +315,7 @@ export class BrowserRuntime {
 		uid: string,
 		attempts: number,
 		automaticRetries: number,
+		forceAppCheck = false,
 	) {
 		const controller = new AbortController()
 		this.restoringController = controller
@@ -315,7 +334,13 @@ export class BrowserRuntime {
 			identityGeneration === this.authGeneration &&
 			operation === this.confirmationGeneration &&
 			this.session?.currentUID() === uid
-		void this.completeSession(uid, controller.signal, ownsSession, attempts)
+		void this.completeSession(
+			uid,
+			controller.signal,
+			ownsSession,
+			attempts,
+			forceAppCheck,
+		)
 			.then(() => {
 				if (!this.active || controller.signal.aborted || !ownsSession()) return
 				this.reconciledGeneration = identityGeneration
@@ -336,7 +361,7 @@ export class BrowserRuntime {
 						this.restoringIdentity = null
 						// 確認中にログアウト等へ進んでいたら、その表示を上書きしない。
 						if (memoryGeneration === this.memory.generation)
-							this.holdSession(uid, automaticRetries, error.retryAfter)
+							this.holdSession(uid, automaticRetries, error)
 					} else
 						await this.memory.logout(
 							error instanceof RequestError ? error.code : undefined,
@@ -464,6 +489,7 @@ export class BrowserRuntime {
 		body: unknown,
 		signal: AbortSignal,
 		uid?: string,
+		forceAppCheck = false,
 	) {
 		const session = this.session
 		if (!session) throw new RequestError(503, 'TEMPORARY_UNAVAILABLE')
@@ -476,7 +502,7 @@ export class BrowserRuntime {
 		})
 		const work = async () => {
 			const headers: Record<string, string> = {
-				'X-Firebase-AppCheck': await session.appCheck(false),
+				'X-Firebase-AppCheck': await session.appCheck(forceAppCheck),
 			}
 			if (uid)
 				headers.Authorization = `Bearer ${await session.idToken(uid, false)}`

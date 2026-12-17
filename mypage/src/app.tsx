@@ -213,6 +213,12 @@ export function createApp(
 	// 保存済みのログインを一時的に確認できないときの案内。個人データは出さない。
 	function SessionUnconfirmed() {
 		const state = useMemory()
+		const [note, setNote] = useState('')
+		const wasBusy = useRef(false)
+		useEffect(() => {
+			if (wasBusy.current && !state.busy) setNote('まだ確認できませんでした。')
+			wasBusy.current = state.busy
+		}, [state.busy])
 		return (
 			<main className="main-content public-page">
 				<section
@@ -223,16 +229,19 @@ export function createApp(
 						ログイン状態を確認できませんでした
 					</h1>
 					<p role="alert">
-						ログインは解除されていません。通信状況を確認して、もう一度お試しください。
+						ログインは解除されていません。通信状況を確認するか、少し待ってからもう一度お試しください。
 					</p>
 					<div className="hero-links">
 						<button
 							className="button primary"
 							type="button"
 							disabled={state.busy}
-							onClick={() => runtime.retrySession()}
+							onClick={() => {
+								if (!runtime.retrySession())
+									setNote('少し待ってから、もう一度お試しください。')
+							}}
 						>
-							{state.busy ? '確認しています…' : '再試行'}
+							再試行
 						</button>
 						<button
 							className="button"
@@ -242,6 +251,8 @@ export function createApp(
 							ログアウト
 						</button>
 					</div>
+					{/* 押した結果を必ず画面と読み上げで伝える。文が変わるたびに読まれるよう、要素は残す。 */}
+					<p role="status">{state.busy ? '確認しています…' : note}</p>
 				</section>
 			</main>
 		)

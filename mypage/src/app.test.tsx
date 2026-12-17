@@ -676,6 +676,27 @@ describe('app interactive flows', () => {
 				)
 				expect(document.body.textContent).not.toContain('読書')
 				expect(button('ログアウト')).toBeTruthy()
+				// 再失敗と、待ち時間中に押したときの案内を、同じ通知用の要素で伝える。
+				const note = document.querySelector('main section [role="status"]')
+				expect(note?.textContent).toBe('')
+				await act(async () => {
+					button('再試行')?.click()
+				})
+				await flush(20)
+				expect(note?.textContent).toBe('まだ確認できませんでした。')
+				const requested = request.mock.calls.length
+				await act(async () => {
+					button('再試行')?.click()
+				})
+				await flush(20)
+				expect(request.mock.calls).toHaveLength(requested)
+				expect(note?.textContent).toBe(
+					'少し待ってから、もう一度お試しください。',
+				)
+				expect(note?.isConnected).toBe(true)
+				await act(async () => {
+					await vi.advanceTimersByTimeAsync(2_000)
+				})
 				available = true
 				await act(async () => {
 					button('再試行')?.click()

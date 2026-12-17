@@ -759,13 +759,31 @@ describe('browser authentication runtime', () => {
 			release(temporary())
 			await settle()
 			expect(t.runtime.memory.getSnapshot()).toMatchObject(held)
-			t.runtime.retrySession()
+			expect(t.runtime.retrySession()).toBe(false)
 			await settle()
 			expect(t.completions()).toBe(4)
 			await vi.advanceTimersByTimeAsync(2_000)
-			t.runtime.retrySession()
+			expect(t.runtime.retrySession()).toBe(true)
 			await settle()
 			expect(t.completions()).toBe(5)
+			t.dispose()
+		})
+
+		it('App Check が拒否されたら、トークンを取り直して確認する', async () => {
+			let rejections = 1
+			const t = restoring(() =>
+				rejections-- > 0
+					? Response.json(
+							{ error: { code: 'APP_CHECK_REQUIRED' } },
+							{ status: 403 },
+						)
+					: new Response(null, { status: 204 }),
+			)
+			const appCheck = vi.spyOn(t.session, 'appCheck')
+			await vi.advanceTimersByTimeAsync(5_000)
+			expect(t.completions()).toBe(2)
+			expect(appCheck.mock.calls.map(([force]) => force)).toContain(true)
+			expect(t.runtime.memory.getSnapshot().phase).toBe('authenticated')
 			t.dispose()
 		})
 
