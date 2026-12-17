@@ -23,9 +23,14 @@
 "no-seat" = "@{0} 님, 해당 번호의 좌석은 현재 사용 불가합니다. 다른 빈 좌석을 선택하거나 「{1}」 명령어로 좌석을 지정하지 않고 입장해주세요🪑"
 "no-availability" = "@{0} 님, 해당 번호의 좌석은 제한 시간으로 인해 현재 사용할 수 없습니다. 다른 빈 좌석을 선택하거나 「{1}」 명령어로 좌석을 지정하지 않고 입장해주세요⏳"
 "already-seat" = "@{0} 님은 {1}번 좌석에 앉아 있습니다🪑"
-# 0: Username, 1: CurrentSeat, 2: NewSeat, 3: time, 4: earn, 5: Until Exit
-"seat-move" = "@{0} 님이 좌석을 이동하였습니다🚶（작업 내용: \"{1}\"）（{2}→{3}번 좌석）（+ {4}분）{5}（{6}분 후 자동 퇴장）"
-"start" = "@{0} 님이 작업을 시작했습니다🔥（작업 내용: \"{1}\"、최대 {2}분, {3}번 좌석）" # 0: Username, 1: workName, 2: Until Exit, 3: Seat
+# seat-move: 0: Username, 1: workName, 2: CurrentSeat, 3: NewSeat, 4: time, 5: earn, 6: Until Exit
+# seat-move-no-work（작업 이름 없음）: 0: Username, 1: CurrentSeat, 2: NewSeat, 3: time, 4: earn, 5: Until Exit
+"seat-move" = "@{0} 님이 좌석을 이동하였습니다🚶 {2}→{3}번 좌석 \"{1}\" +{4}분{5}（{6}분 후 자동 퇴장）"
+"seat-move-no-work" = "@{0} 님이 좌석을 이동하였습니다🚶 {1}→{2}번 좌석 +{3}분{4}（{5}분 후 자동 퇴장）"
+# start: 0: Username, 1: workName, 2: Until Exit, 3: Seat
+# start-no-work（작업 이름 없음）: 0: Username, 1: Until Exit, 2: Seat
+"start" = "@{0} 님이 작업을 시작했습니다🔥（작업 내용: \"{1}\"、최대 {2}분, {3}번 좌석）"
+"start-no-work" = "@{0} 님이 작업을 시작했습니다🔥（최대 {1}분, {2}번 좌석）"
 "member-seat-forbidden" = "@{0} 님, 멤버 전용 좌석에 앉으려면 멤버 등록이 필요합니다🍀"
 "membership-disabled" = "@{0} 님, 멤버십 기능은 사용할 수 없습니다."
 "ordered" = "{0}의 주문을 접수했습니다🍽（오늘 {1}회째）" # 0: menuName, 1: orderNum
@@ -81,6 +86,8 @@
 "work-duration-after" = "자동 퇴장 시간은 현재 시점에서 {0}분 후까지 설정할 수 있습니다. 현재 {1}분 입장 중, 자동 퇴장까지 {2}분 남았습니다⏱️"
 "work-duration" = "입장 시간을 {0}분으로 변경했습니다. 현재 {1}분 입장 중, 자동 퇴장까지 {2}분 남았습니다⏱️"
 "break-duration-before" = "이미 {0}분 이상 휴식 중입니다. 현재 {1}분 휴식 중, 작업 재개까지 {2}분 남았습니다☕"
+"break-duration-after" = "휴식 종료 예정 시각이 자동 퇴장 예정 시각을 넘어서 변경할 수 없습니다. 이번 휴식은 최대 {0}분까지 지정할 수 있습니다. 자동 퇴장까지 {1}분 남았습니다☕"
+"break-duration-exit-near" = "자동 퇴장 예정 시각이 가까워 휴식 시간을 변경할 수 없습니다. 자동 퇴장까지 {0}분 남았습니다☕"
 "break-duration" = "휴식 시간을 {0}분으로 변경했습니다. 현재 {1}분 휴식 중, 작업 재개까지 {2}분 남았습니다☕"
 
 [command-more]
@@ -97,6 +104,8 @@
 
 [command-resume]
 "break-only" = "@{0} 님, 휴식 중에만 사용할 수 있는 명령어입니다🙏"
+# 0: Username, 1: InCommand
+"exit-due" = "@{0} 님, 자동 퇴실 시각이 지나 작업을 재개할 수 없습니다🙏 계속하려면 자동 퇴실 후 「{1}」 명령어로 다시 입장해주세요"
 "work" = "@{0} 님이 작업을 재개합니다🔥（{1}번 좌석, 자동 퇴실까지 {2}분 남았습니다）"
 
 [command-order]
@@ -107,6 +116,10 @@
 [others]
 "force-move" = "@{0} 님이 {1}번 좌석의 사용 가능 시간 한도에 도달하여 좌석을 이동합니다💨"   # 0: userName, 1: seatID
 "clear-work" = "@{0} 님, 작업 내용을 리셋했습니다🧹({1}번 좌석)"
+
+[hint]
+"add-prefix" = "「{0}」처럼 「!」로 시작해서 입력해주세요✍️" # 0: Example
+"in-seat-number" = "좌석을 직접 고르려면 「{0}」, 좌석을 자동으로 배정받으려면 「{1}」를 입력해주세요🪑" # 0: SeatCommand, 1: InCommand
 
 [parse]
 "isolated-!" = "느낌표는 옆 문자와 붙여서 사용하세요 ✍️"

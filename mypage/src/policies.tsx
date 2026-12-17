@@ -1,5 +1,5 @@
 import { Link } from '@tanstack/react-router'
-import { ExternalLink } from './features/mypage/view'
+import { ExternalLink } from './components/links'
 import {
 	type PublicPolicyConfig,
 	publicPolicyConfig,
@@ -29,11 +29,11 @@ export function PublicPolicyContact({
 	)
 }
 
-function EffectiveDate({ value }: { value?: string }) {
+function PolicyDate({ label, value }: { label: string; value?: string }) {
 	if (!value) return null
 	return (
 		<p>
-			施行日：
+			{`${label}：`}
 			<time dateTime={value}>{value}</time>
 		</p>
 	)
@@ -79,7 +79,7 @@ export function PrivacyPolicy({
 					<li>累計作業時間など、本サービスで管理する情報</li>
 				</ul>
 				<p>
-					作業名などは、利用者がYouTubeのライブチャットに本サービスへの指示として入力した内容から取得することがあります。ライブチャットのメッセージは指示の解析などに利用します。メッセージやそのバックアップが保存される場合があります。
+					作業名などは、利用者がYouTubeのライブチャットに本サービスへの指示として入力した内容から取得することがあります。ライブチャットのメッセージは指示の解析や、使い方の案内が必要かどうかの判定などに利用します。メッセージやそのバックアップが保存される場合があります。
 				</p>
 				<h3>2.3 マイページの利用・ログインに関する情報</h3>
 				<ul>
@@ -111,6 +111,10 @@ export function PrivacyPolicy({
 						YouTubeチャンネルIDに対応する作業履歴、現在の利用状況、統計などを表示するため
 					</li>
 					<li>
+						利用者が入力した作業名を集計し、どのような作業が多いかの傾向を配信画面などに表示するため
+					</li>
+					<li>使い方に困っている利用者へ、ライブチャットで案内を返すため</li>
+					<li>
 						本サービスを提供・維持し、障害への対応や不正利用の防止を行うため
 					</li>
 					<li>問い合わせ、データの削除、開示などの請求に対応するため</li>
@@ -130,6 +134,13 @@ export function PrivacyPolicy({
 				</p>
 				<p>
 					このログイン手続きで、YouTubeに動画やコメントを投稿したり、編集したり、削除したりすることはありません。
+				</p>
+				<p>
+					Google APIから受け取った情報は、Limited Use（利用の制限）の要件を含む
+					<ExternalLink href="https://developers.google.com/terms/api-services-user-data-policy">
+						Google API Services User Data Policy
+					</ExternalLink>
+					に従って利用します。
 				</p>
 				<p>
 					YouTube API Servicesの利用には、
@@ -196,6 +207,22 @@ export function PrivacyPolicy({
 					アクセス解析を行う場合は、あらかじめ送信対象に定めた画面の種類、ログインなどの操作、定められた流入元の情報をGoogleに送り、画面やページ間の移動の改善、利用状況の分析に使います。任意のURLクエリパラメータ、認証コードや照合用の値、認証エラーの詳細、依頼時の本人確認情報、利用者ごとのAPIの応答内容は送りません。広告配信、広告のパーソナライズ、Google
 					シグナル、利用者を識別するGA4のUser-IDは利用しません。
 				</p>
+				<h3 id="ai-processing">AIサービスへの送信</h3>
+				<p>
+					本サービスは、次の目的のために、OpenAIが提供するAPIへ情報を送信することがあります。この送信は、任意のアクセス解析を許可しない場合も行われます。
+				</p>
+				<ul>
+					<li>作業の傾向の集計：入室中の利用者が入力した作業名</li>
+					<li>
+						使い方の案内が必要かどうかの判定：ライブチャットのメッセージの本文
+					</li>
+				</ul>
+				<p>
+					送信する情報に、表示名、ハンドル、チャンネルID、プロフィール画像を付け加えることはありません。ただし、作業名やメッセージの本文に個人情報が書かれている場合は、その内容も送信されます。
+				</p>
+				<p>
+					本サービスは、OpenAI側に応答が保存されない方法で送信します。また、送信した情報をAIモデルの学習に使うことを許可しません。ただし、不正利用の監視のため、OpenAIのシステムに原則として最長30日間保存される場合があります。
+				</p>
 				<h2>第9節 利用する外部サービス</h2>
 				<p>
 					機能の提供、ログイン、サイトの公開、データの保存、アクセス解析などのため、次の外部サービスを利用する場合があります。
@@ -205,6 +232,7 @@ export function PrivacyPolicy({
 					<li>Firebase Authentication</li>
 					<li>Google Cloud</li>
 					<li>Google アナリティクス 4</li>
+					<li>OpenAI（OpenAI API）</li>
 					<li>その他、本サービスの運営に必要なシステム基盤</li>
 				</ul>
 				<p>
@@ -231,6 +259,11 @@ export function PrivacyPolicy({
 					</li>
 					<li>
 						アクセス解析データは、GA4の設定とGoogleの仕様に従って保存します。
+					</li>
+					<li>
+						OpenAIへ送信した情報の保存については、
+						<a href="#ai-processing">第8節の「AIサービスへの送信」</a>
+						をご覧ください。
 					</li>
 					<li>動作記録は、安全管理や障害調査に必要な期間保存します。</li>
 				</ul>
@@ -286,6 +319,11 @@ export function PrivacyPolicy({
 				</p>
 				<p>
 					本サービスでの削除の対象は、本サービスが保存する情報です。YouTube上のチャンネル、動画、コメントなど、YouTubeが保有する情報を削除する場合は、YouTube側の機能を利用してください。
+				</p>
+				<p>
+					OpenAIへ送信する情報には、利用者を識別する情報を付け加えていません。そのため、不正利用の監視のためにOpenAIが一時的に保存する情報（
+					<a href="#ai-processing">第8節</a>
+					）を、本サービスから個別に削除することはできません。
 				</p>
 				<h2>第13節 YouTubeチャンネルの譲渡・所有者の変更</h2>
 				<p>
@@ -346,7 +384,8 @@ export function PrivacyPolicy({
 					YouTube
 					APIから取得する情報や利用目的などについて、従来の同意の範囲を超える重要な変更を行う場合は、必要に応じて改めて同意を求めます。重要な変更は、本サービス上その他の適切な方法でお知らせします。
 				</p>
-				<EffectiveDate value={config.effectiveDate} />
+				<PolicyDate label="施行日" value={config.effectiveDate} />
+				<PolicyDate label="最終改定日" value={config.privacyRevisedDate} />
 			</article>
 		</main>
 	)
@@ -618,7 +657,7 @@ export function TermsOfUse({
 					</Link>
 					をご確認ください。
 				</p>
-				<EffectiveDate value={config.effectiveDate} />
+				<PolicyDate label="施行日" value={config.effectiveDate} />
 			</article>
 		</main>
 	)

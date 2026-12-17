@@ -58,6 +58,32 @@ func newSeatDoc(seatID int, userID string, sessionID string) repository.SeatDoc 
 	}
 }
 
+// UpdateDesiredSeats は希望席数の2項目だけを更新し、config/constants の他の項目は変えない。
+func TestFirestoreRepository_UpdateDesiredSeatsWritesBothFieldsOnly(t *testing.T) {
+	integrationtest.RequireFirestoreEmulator(t)
+	integrationtest.ResetFirestore(t)
+	controller := newTestRepository(t)
+	ctx := context.Background()
+	_, err := controller.FirestoreClient().Collection(repository.CONFIG).Doc(repository.SystemConstantsConfigDocName).Set(ctx, repository.ConstantsConfigDoc{
+		MaxSeats:              20,
+		MemberMaxSeats:        8,
+		DesiredMaxSeats:       20,
+		DesiredMemberMaxSeats: 8,
+		MaxWorkTimeMin:        300,
+	})
+	require.NoError(t, err)
+
+	require.NoError(t, controller.UpdateDesiredSeats(ctx, nil, 25, 12))
+
+	got, err := controller.ReadSystemConstantsConfig(ctx, nil)
+	require.NoError(t, err)
+	assert.Equal(t, 25, got.DesiredMaxSeats)
+	assert.Equal(t, 12, got.DesiredMemberMaxSeats)
+	assert.Equal(t, 20, got.MaxSeats)
+	assert.Equal(t, 8, got.MemberMaxSeats)
+	assert.Equal(t, 300, got.MaxWorkTimeMin)
+}
+
 func TestFirestoreRepository_SeatCreateAndRead(t *testing.T) {
 	integrationtest.ResetFirestore(t)
 	controller := newTestRepository(t)
@@ -244,7 +270,6 @@ func TestFirestoreRepository_UserCreateAndRead(t *testing.T) {
 		DailyTotalStudySec:          7200,
 		TotalStudySec:               86400,
 		RegistrationDate:            time.Date(2026, 7, 1, 9, 0, 0, 0, jst),
-		StatusMessage:               "集中中",
 		LastEntered:                 time.Date(2026, 8, 2, 8, 30, 0, 0, jst),
 		LastExited:                  time.Date(2026, 8, 1, 18, 0, 0, 0, jst),
 		RankVisible:                 true,
@@ -263,7 +288,6 @@ func TestFirestoreRepository_UserCreateAndRead(t *testing.T) {
 
 	assert.Equal(t, want.DailyTotalStudySec, got.DailyTotalStudySec)
 	assert.Equal(t, want.TotalStudySec, got.TotalStudySec)
-	assert.Equal(t, want.StatusMessage, got.StatusMessage)
 	assert.Equal(t, want.RankVisible, got.RankVisible)
 	assert.Equal(t, want.DefaultStudyMin, got.DefaultStudyMin)
 	assert.Equal(t, want.RankPoint, got.RankPoint)
@@ -285,7 +309,6 @@ func TestFirestoreRepository_UserUpdates(t *testing.T) {
 		DailyTotalStudySec:          100,
 		TotalStudySec:               1000,
 		RegistrationDate:            time.Date(2026, 7, 1, 0, 0, 0, 0, time.UTC),
-		StatusMessage:               "維持する設定",
 		LastEntered:                 time.Date(2026, 8, 1, 0, 0, 0, 0, time.UTC),
 		LastExited:                  time.Date(2026, 7, 31, 0, 0, 0, 0, time.UTC),
 		RankVisible:                 false,
@@ -330,7 +353,6 @@ func TestFirestoreRepository_UserUpdates(t *testing.T) {
 	assert.Equal(t, 45, got.DefaultStudyMin)
 	assert.Equal(t, 99, got.RankPoint)
 	assert.Equal(t, original.RegistrationDate, got.RegistrationDate)
-	assert.Equal(t, original.StatusMessage, got.StatusMessage)
 	assert.Equal(t, original.LastRPProcessed, got.LastRPProcessed)
 	assert.Equal(t, original.LastPenaltyImposedDays, got.LastPenaltyImposedDays)
 	assert.Equal(t, original.IsContinuousActive, got.IsContinuousActive)
@@ -583,4 +605,42 @@ func TestFirestoreRepository_CountUserOrdersOfTheDayUsesJSTCalendarDay(t *testin
 	count, err := controller.CountUserOrdersOfTheDay(ctx, userID, date)
 	require.NoError(t, err)
 	assert.Equal(t, int64(3), count)
+}
+
+// トランザクション内の ReadSeatWithUserID は、席が見つからなかった結果も競合検知の対象にする。
+// 「席がない」と読んだトランザクションが確定するまでに、同じ利用者の席が別に作られることはない。
+func TestFirestoreRepository_ReadSeatWithUserIDInTransactionDetectsNewSeat(t *testing.T) {
+	integrationtest.RequireFirestoreEmulator(t)
+	for _, isMemberSeat := range []bool{false, true} {
+		integrationtest.ResetFirestore(t)
+		controller := newTestRepository(t)
+		const userID = "synthetic-phantom-user"
+		attempts := 0
+
+		runTransaction(t, controller, func(ctx context.Context, tx *firestore.Transaction) error {
+			attempts++
+			_, err := controller.ReadSeatWithUserID(ctx, tx, userID, isMemberSeat)
+			if err == nil {
+				return nil // 並行して作られた席を検知し、やり直した試行
+			}
+			if status.Code(err) != codes.NotFound {
+				return err
+			}
+			if attempts == 1 {
+				// 独立したトランザクションが同じ利用者の席を作る。ロック方式ではここで拒否され、
+				// 楽観的競合検知では確定し、外側のトランザクションがやり直しになる。
+				concurrentErr := controller.FirestoreClient().RunTransaction(context.Background(), func(_ context.Context, concurrentTx *firestore.Transaction) error {
+					return controller.CreateSeat(concurrentTx, newSeatDoc(2, userID, "concurrent-session"), isMemberSeat)
+				}, firestore.MaxAttempts(1))
+				if concurrentErr != nil {
+					assert.Equal(t, codes.Aborted, status.Code(concurrentErr))
+				}
+			}
+			return controller.CreateSeat(tx, newSeatDoc(1, userID, "own-session"), isMemberSeat)
+		})
+
+		// 2席になっていれば ReadSeatWithUserID はエラーを返す。
+		_, err := controller.ReadSeatWithUserID(context.Background(), nil, userID, isMemberSeat)
+		require.NoError(t, err)
+	}
 }

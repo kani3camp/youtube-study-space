@@ -1,4 +1,7 @@
-import { type ReactNode, useEffect, useRef, useState } from 'react'
+import { Link } from '@tanstack/react-router'
+import { useEffect, useRef, useState } from 'react'
+import { AccountAvatar } from '../../components/avatar'
+import { ExternalLink, guideURL } from '../../components/links'
 import { Icon, SiteHeader } from '../../components/site-header'
 import { formatWorkSeconds } from '../../lib/format'
 import type { Account, Current, ReasonCode } from './contract'
@@ -8,9 +11,6 @@ import {
 	type Retained,
 	type ViewData,
 } from './memory'
-
-export const guideURL =
-	'https://kani3camp.github.io/youtube-study-space/docs/essential'
 
 const dateTime = new Intl.DateTimeFormat('ja-JP', {
 	timeZone: 'Asia/Tokyo',
@@ -50,32 +50,6 @@ function time(value: string | null) {
 		: '—'
 }
 
-export function AccountAvatar({ url }: { url: string | null }) {
-	const [imageFailed, setImageFailed] = useState(false)
-	useEffect(() => setImageFailed(!url), [url])
-	if (url?.startsWith('https://') && !imageFailed)
-		return (
-			<img
-				src={url}
-				alt=""
-				referrerPolicy="no-referrer"
-				onError={() => setImageFailed(true)}
-			/>
-		)
-	return (
-		<svg
-			viewBox="0 0 24 24"
-			fill="none"
-			stroke="currentColor"
-			strokeWidth="1.6"
-			aria-hidden="true"
-		>
-			<circle cx="12" cy="8" r="3.5" />
-			<path d="M5 21v-2a7 7 0 0 1 14 0v2" />
-		</svg>
-	)
-}
-
 function DurationValue({ seconds }: { seconds: number | null }) {
 	const text = formatWorkSeconds(seconds)
 	const parts = /^(\d+)時間 (\d+)分$/.exec(text)
@@ -102,29 +76,6 @@ function Skeleton({ area }: { area: 'current' | 'summary' | 'recent' }) {
 			<span />
 			<span />
 		</div>
-	)
-}
-
-export function ExternalLink({
-	href,
-	children,
-	primary = false,
-}: {
-	href: string
-	children: ReactNode
-	primary?: boolean
-}) {
-	return (
-		<a
-			className={primary ? 'button primary' : 'external-link'}
-			href={href}
-			target="_blank"
-			rel="noopener noreferrer"
-		>
-			{children}
-			<span aria-hidden="true"> ↗</span>
-			<span className="sr-only">（別タブで開く）</span>
-		</a>
 	)
 }
 
@@ -584,10 +535,10 @@ function AccountPanel({
 				<Icon name="logout" />
 				ログアウト
 			</button>
-			<a className="manage-link account-manage-link" href="/mypage/account">
+			<Link className="manage-link account-manage-link" to="/mypage/account">
 				<Icon name="settings" />
 				アカウント管理
-			</a>
+			</Link>
 		</dialog>
 	)
 }
@@ -707,12 +658,12 @@ export function MyPageView({
 			</main>
 			<footer className="site-footer">
 				<ExternalLink href={guideURL}>使い方</ExternalLink>
-				<a href="/privacy">プライバシー</a>
-				<a href="/terms">利用規約</a>
+				<Link to="/privacy">プライバシー</Link>
+				<Link to="/terms">利用規約</Link>
 				<button type="button" onClick={cookieSettings}>
 					Cookie設定
 				</button>
-				<a href="/contact">お問い合わせ</a>
+				<Link to="/contact">お問い合わせ</Link>
 			</footer>
 			{panelOpen && privateVisible && (
 				<AccountPanel

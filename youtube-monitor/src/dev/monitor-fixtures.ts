@@ -428,6 +428,19 @@ export const longNameTrend: WorkNameTrend = {
 	ranked_at: Timestamp.fromMillis(0),
 }
 
+/** ジャンル名が長く、作業例も長いときの見本。 */
+export const longestGenreTrend: WorkNameTrend = {
+	ranking: [
+		{
+			rank: 1,
+			genre: '資格試験・国家試験・検定対策の勉強',
+			count: 128,
+			examples: ['簿記2級の仕訳問題集', '宅地建物取引士の過去問'],
+		},
+	],
+	ranked_at: Timestamp.fromMillis(0),
+}
+
 export const emptyTrend: WorkNameTrend = {
 	ranking: [],
 	ranked_at: Timestamp.fromMillis(0),

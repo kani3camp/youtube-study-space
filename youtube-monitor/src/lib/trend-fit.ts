@@ -1,52 +1,51 @@
 import type { MeasureEm } from './seat-text-fit'
 
-/** 下部バーの作業トレンドの寸法（px） */
+/**
+ * 下部バーの作業トレンドの寸法（px）。
+ * width は、部屋の表示（人数・部屋の点・部屋名）が最も広くなる場合（3桁の人数、28部屋、
+ * メンバー限定の部屋）でも、バーの余白と RoomStatus との間隔を
+ * 残して収まる幅（ROOM_STATUS_TREND_GAP_PX は BottomBar.styles）。部屋の表示を広げるときは、これを狭める必要がないか確かめる。
+ */
 export const trendMetrics = {
-	width: 702,
-	iconWidth: 34,
-	iconGap: 9,
+	width: 728,
+	/** 絵と見出しの間隔 */
+	iconGap: 10,
 	labelSize: 20,
+	/** 見出しと、ジャンル名・作業例の間隔 */
 	labelGap: 22,
-	genreSize: 26,
-	countGap: 9,
-	countSize: 22,
-	examplesGap: 20,
-	examplesSize: 20,
+	genreSize: 27,
+	countGap: 10,
+	countSize: 21,
+	/** ジャンル名の行と作業例の行の間隔 */
+	rowGap: 5,
 } as const
 
-export const TREND_EXAMPLE_SEPARATOR = '・'
+/** 作業例のチップの寸法（px）。幅は文字幅に左右の余白を足したもの。 */
+export const chipMetrics = {
+	height: 27,
+	paddingX: 12,
+	gap: 8,
+	textSize: 17,
+} as const
 
-/** 計測と描画の端数の差で、ジャンル名が「…」にならないようにする余裕（px） */
+/** 計測と描画の端数の差で、チップがはみ出さないようにする余裕（px） */
 const FIT_MARGIN_PX = 1
 
-type TrendTexts = {
-	label: string
-	genre: string
-	count: string
-	examples: string[]
-}
-
 /**
- * 途中で切れずに表示できる作業例の数。先頭から順に数え、
- * 入らない例があればそこで止める。ジャンル名だけは太い文字で測る。
+ * 作業例の行（rowWidthPx）に、先頭から順に全体が入るチップの数。
+ * 入らないチップが出た時点で止めるため、途中で切れたチップは出さない。
+ * 先頭すら入らないときは 0（行を出さない）。ジャンル名や人数の長さには影響されない。
  */
-export const countFittingExamples = (
-	{ label, genre, count, examples }: TrendTexts,
+export const countFittingChips = (
+	examples: string[],
+	rowWidthPx: number,
 	measureEm: MeasureEm,
-	measureGenreEm: MeasureEm = measureEm,
 ): number => {
-	const m = trendMetrics
-	let remaining =
-		m.width -
-		FIT_MARGIN_PX -
-		(m.iconWidth + m.iconGap + measureEm(label) * m.labelSize + m.labelGap) -
-		measureGenreEm(genre) * m.genreSize -
-		(m.countGap + measureEm(count) * m.countSize) -
-		m.examplesGap
+	const { paddingX, gap, textSize } = chipMetrics
+	let remaining = rowWidthPx - FIT_MARGIN_PX
 	for (const [index, example] of examples.entries()) {
 		remaining -=
-			measureEm((index > 0 ? TREND_EXAMPLE_SEPARATOR : '') + example) *
-			m.examplesSize
+			(index > 0 ? gap : 0) + measureEm(example) * textSize + paddingX * 2
 		if (remaining < 0) {
 			return index
 		}

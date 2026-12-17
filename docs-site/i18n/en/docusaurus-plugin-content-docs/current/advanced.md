@@ -104,6 +104,17 @@ You can specify break time in minutes with the `min` option.
 !break min 20
 ```
 
+You can also omit `min` and give just the number. The following two are equivalent.
+
+```text title="Example: Both take a 20-minute break."
+!break 20
+!break min 20
+```
+
+:::info
+Adding an option that cannot be used with a break, such as `!break 20 work walk`, or specifying the time twice, such as `!break 20 min 30`, results in an error.
+:::
+
 ## !resume
 
 ### Resume work

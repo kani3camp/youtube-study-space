@@ -85,6 +85,58 @@ func TestMinAvailableSeatIDForUser_UsesRoomSpecificMaxSeats(t *testing.T) {
 	}
 }
 
+// ランダム空席探索の上限も、一般席では max_seats、メンバー席では member_max_seats とする。
+func TestRandomAvailableSeatIDForUser_UsesRoomSpecificMaxSeats(t *testing.T) {
+	const userID = "seat-random-search-user"
+	constants := repository.ConstantsConfigDoc{MaxSeats: 5, MemberMaxSeats: 2}
+	tests := []struct {
+		name         string
+		isMemberSeat bool
+		usedSeatIDs  []int
+		wantSeatID   int
+		wantErr      error
+	}{
+		{name: "一般席は max_seats 内の空席を返す", isMemberSeat: false, usedSeatIDs: []int{1, 2, 3, 5}, wantSeatID: 4},
+		{name: "メンバー席は member_max_seats 内の空席を返す", isMemberSeat: true, usedSeatIDs: []int{1}, wantSeatID: 2},
+		{name: "メンバー席は member_max_seats を超える席を返さない", isMemberSeat: true, usedSeatIDs: []int{1, 2}, wantErr: studyspaceerror.ErrNoSeatAvailable},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ctrl := gomock.NewController(t)
+			mockDB := mock_repository.NewMockRepository(ctrl)
+			var seats []repository.SeatDoc
+			for _, id := range tt.usedSeatIDs {
+				seats = append(seats, repository.SeatDoc{SeatID: id, UserID: "other-user"})
+			}
+			if tt.isMemberSeat {
+				mockDB.EXPECT().ReadMemberSeats(gomock.Any()).Return(seats, nil)
+			} else {
+				mockDB.EXPECT().ReadGeneralSeats(gomock.Any()).Return(seats, nil)
+			}
+			mockDB.EXPECT().ReadSystemConstantsConfig(gomock.Any(), gomock.Any()).Return(constants, nil)
+			mockDB.EXPECT().ReadSeatLimitsWHITEListWithSeatIDAndUserID(gomock.Any(), gomock.Any(), userID, tt.isMemberSeat).Return(nil, nil).AnyTimes()
+			mockDB.EXPECT().ReadSeatLimitsBLACKListWithSeatIDAndUserID(gomock.Any(), gomock.Any(), userID, tt.isMemberSeat).Return(nil, nil).AnyTimes()
+			mockDB.EXPECT().GetEnterRoomUserActivityDocIDsAfterDateForUserAndSeat(gomock.Any(), gomock.Any(), userID, gomock.Any(), tt.isMemberSeat).Return(nil, nil).AnyTimes()
+			mockDB.EXPECT().GetExitRoomUserActivityDocIDsAfterDateForUserAndSeat(gomock.Any(), gomock.Any(), userID, gomock.Any(), tt.isMemberSeat).Return(nil, nil).AnyTimes()
+
+			fixedNow := time.Date(2026, time.January, 1, 10, 0, 0, 0, timeutil.JapanLocation())
+			app := WorkspaceApp{
+				Configs:    &Configs{Constants: constants},
+				Repository: mockDB,
+				nowFunc:    func() time.Time { return fixedNow },
+			}
+
+			seatID, err := app.RandomAvailableSeatIDForUser(context.Background(), nil, userID, tt.isMemberSeat)
+			if tt.wantErr != nil {
+				require.ErrorIs(t, err, tt.wantErr)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, tt.wantSeatID, seatID)
+		})
+	}
+}
+
 // 座席数固定でメンバー席を減らすとき、消える席のユーザーはメンバーとして退室処理される。
 func TestAdjustMemberSeats_FixedShrinkExitsUsersAsMembers(t *testing.T) {
 	require.NoError(t, i18n.LoadLocaleFolderFS())
@@ -116,8 +168,8 @@ func TestAdjustMemberSeats_FixedShrinkExitsUsersAsMembers(t *testing.T) {
 	mockDB.EXPECT().FirestoreClient().Return(newSingleAttemptDBClient(ctrl)).AnyTimes()
 	mockDB.EXPECT().ReadMemberSeats(gomock.Any()).Return([]repository.SeatDoc{seat}, nil)
 	mockDB.EXPECT().ReadUser(gomock.Any(), gomock.Any(), userID).Return(repository.UserDoc{}, nil)
-	mockDB.EXPECT().ReadSeatWithUserID(gomock.Any(), userID, true).Return(seat, nil).AnyTimes()
-	mockDB.EXPECT().ReadSeatWithUserID(gomock.Any(), userID, false).Return(repository.SeatDoc{}, status.Error(codes.NotFound, "")).AnyTimes()
+	mockDB.EXPECT().ReadSeatWithUserID(gomock.Any(), gomock.Any(), userID, true).Return(seat, nil).AnyTimes()
+	mockDB.EXPECT().ReadSeatWithUserID(gomock.Any(), gomock.Any(), userID, false).Return(repository.SeatDoc{}, status.Error(codes.NotFound, "")).AnyTimes()
 	mockDB.EXPECT().ReadWorkStateSegmentsBySessionID(gomock.Any(), gomock.Any()).Return(nil, nil)
 	mockDB.EXPECT().DeleteSeat(gomock.Any(), gomock.Any(), seat.SeatID, true).
 		DoAndReturn(func(context.Context, *firestore.Transaction, int, bool) error {

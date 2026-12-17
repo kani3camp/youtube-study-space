@@ -45,8 +45,8 @@ func TestClearDuringBreakClearsRegularWorkName(t *testing.T) {
 		},
 	).Times(1)
 	mockDB.EXPECT().FirestoreClient().Return(mockFirestoreClient).AnyTimes()
-	mockDB.EXPECT().ReadSeatWithUserID(gomock.Any(), "test_user_id", false).Return(seat, nil).AnyTimes()
-	mockDB.EXPECT().ReadSeatWithUserID(gomock.Any(), "test_user_id", true).Return(repository.SeatDoc{}, status.Errorf(codes.NotFound, "")).AnyTimes()
+	mockDB.EXPECT().ReadSeatWithUserID(gomock.Any(), gomock.Any(), "test_user_id", false).Return(seat, nil).AnyTimes()
+	mockDB.EXPECT().ReadSeatWithUserID(gomock.Any(), gomock.Any(), "test_user_id", true).Return(repository.SeatDoc{}, status.Errorf(codes.NotFound, "")).AnyTimes()
 	mockDB.EXPECT().CreateWorkSegmentDoc(gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(
 		func(_ context.Context, _ *firestore.Transaction, segment repository.WorkSegmentDoc) error {
 			assert.Equal(t, repository.BreakState, segment.SegmentType)

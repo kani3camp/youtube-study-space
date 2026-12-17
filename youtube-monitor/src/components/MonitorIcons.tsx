@@ -149,16 +149,18 @@ export const RoomIcon: FC<MonitorIconProps> = ({ width = 33 }) => (
 	</IconSvg>
 )
 
-/** 作業トレンド */
-export const BookIcon: FC<MonitorIconProps> = ({ width = 34 }) => (
-	<IconSvg viewWidth={34} viewHeight={28} width={width}>
-		<path
-			fill={primary}
-			d="M16 5C12.5 2.5 8.3 1.7 4 1.8A2.3 2.3 0 0 0 1.7 4.1v16.6A2.3 2.3 0 0 0 4 23c4.3 0 8.4.8 12 3.3z"
-		/>
-		<path
-			fill={secondary}
-			d="M18 5c3.5-2.5 7.7-3.3 12-3.2a2.3 2.3 0 0 1 2.3 2.3v16.6A2.3 2.3 0 0 1 30 23c-4.3 0-8.4.8-12 3.3z"
-		/>
+/** 作業トレンド。上向きの矢印 */
+export const TrendIcon: FC<MonitorIconProps> = ({ width = 35 }) => (
+	<IconSvg viewWidth={32} viewHeight={32} width={width}>
+		<g
+			fill="none"
+			stroke={primary}
+			strokeWidth="4.6"
+			strokeLinecap="round"
+			strokeLinejoin="round"
+		>
+			<path d="M3 24.5L12 15L18.5 20.5L28 9.5" />
+			<path d="M19.5 7.5H29.5V17.5" />
+		</g>
 	</IconSvg>
 )

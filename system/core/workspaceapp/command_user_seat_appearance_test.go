@@ -55,9 +55,9 @@ func TestSystem_RankRecomputesCanonicalV2SeatAppearance(t *testing.T) {
 		},
 	)
 	mockDB.EXPECT().FirestoreClient().Return(mockFirestoreClient)
-	mockDB.EXPECT().ReadSeatWithUserID(gomock.Any(), "test_user_id", true).
+	mockDB.EXPECT().ReadSeatWithUserID(gomock.Any(), gomock.Any(), "test_user_id", true).
 		Return(repository.SeatDoc{}, status.Error(codes.NotFound, "")).AnyTimes()
-	mockDB.EXPECT().ReadSeatWithUserID(gomock.Any(), "test_user_id", false).
+	mockDB.EXPECT().ReadSeatWithUserID(gomock.Any(), gomock.Any(), "test_user_id", false).
 		Return(seat, nil).AnyTimes()
 	mockDB.EXPECT().ReadUser(gomock.Any(), gomock.Any(), "test_user_id").Return(user, nil).AnyTimes()
 	mockDB.EXPECT().UpdateUserRankVisible(gomock.Any(), "test_user_id", true).Return(nil)
@@ -121,11 +121,10 @@ func TestSystem_MyFavoriteColorRecomputesCanonicalV2SeatAppearance(t *testing.T)
 		},
 	)
 	mockDB.EXPECT().FirestoreClient().Return(mockFirestoreClient)
-	mockDB.EXPECT().ReadSeatWithUserID(gomock.Any(), "test_user_id", true).
+	mockDB.EXPECT().ReadSeatWithUserID(gomock.Any(), gomock.Any(), "test_user_id", true).
 		Return(repository.SeatDoc{}, status.Error(codes.NotFound, "")).AnyTimes()
-	mockDB.EXPECT().ReadSeatWithUserID(gomock.Any(), "test_user_id", false).
+	mockDB.EXPECT().ReadSeatWithUserID(gomock.Any(), gomock.Any(), "test_user_id", false).
 		Return(seat, nil).AnyTimes()
-	mockDB.EXPECT().ReadGeneralSeats(gomock.Any()).Return([]repository.SeatDoc{seat}, nil)
 	mockDB.EXPECT().ReadUser(gomock.Any(), gomock.Any(), "test_user_id").Return(user, nil).AnyTimes()
 	mockDB.EXPECT().UpdateUserFavoriteColor(gomock.Any(), "test_user_id", utils.ColorHours700To1000).Return(nil)
 	mockDB.EXPECT().UpdateSeat(gomock.Any(), gomock.Any(), gomock.Any(), false).
@@ -242,8 +241,8 @@ func TestSystem_My(t *testing.T) {
 			mockDB.EXPECT().ReadGeneralSeats(gomock.Any()).Return([]repository.SeatDoc{}, nil).AnyTimes()
 			mockDB.EXPECT().ReadMemberSeats(gomock.Any()).Return([]repository.SeatDoc{}, nil).AnyTimes()
 			mockDB.EXPECT().ReadUser(gomock.Any(), gomock.Any(), "test_user_id").Return(tt.currentUserDoc, nil).AnyTimes()
-			mockDB.EXPECT().ReadSeatWithUserID(gomock.Any(), "test_user_id", tt.userIsMember).Return(repository.SeatDoc{}, status.Errorf(codes.NotFound, "")).AnyTimes()
-			mockDB.EXPECT().ReadSeatWithUserID(gomock.Any(), "test_user_id", !tt.userIsMember).Return(repository.SeatDoc{}, status.Errorf(codes.NotFound, "")).AnyTimes()
+			mockDB.EXPECT().ReadSeatWithUserID(gomock.Any(), gomock.Any(), "test_user_id", tt.userIsMember).Return(repository.SeatDoc{}, status.Errorf(codes.NotFound, "")).AnyTimes()
+			mockDB.EXPECT().ReadSeatWithUserID(gomock.Any(), gomock.Any(), "test_user_id", !tt.userIsMember).Return(repository.SeatDoc{}, status.Errorf(codes.NotFound, "")).AnyTimes()
 			mockDB.EXPECT().UpdateUserRankVisible(gomock.Any(), "test_user_id", gomock.Any()).Return(nil).AnyTimes()
 			mockDB.EXPECT().CreateUserActivityDoc(gomock.Any(), gomock.Any(), gomock.Any()).Return(nil).AnyTimes()
 			mockDB.EXPECT().UpdateUserDefaultStudyMin(gomock.Any(), gomock.Any(), gomock.Any()).Return(nil).MaxTimes(1)

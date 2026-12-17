@@ -75,6 +75,22 @@ describe('Sidebar', () => {
 			'退室は !out',
 		)
 	})
+
+	test('draws the leave command as a chip in the command color', () => {
+		renderAt(new Date(2026, 11, 12, 10, 27, 20))
+		// jsdom は var() を含む枠線を読み取れないため、反映されたスタイル規則の文字列で確かめる
+		const chip = screen.getByText('!out')
+		expect(chip).toHaveStyle({ display: 'inline-block' })
+		const rules = [...document.styleSheets]
+			.flatMap((sheet) => [...sheet.cssRules])
+			.map((rule) => rule.cssText)
+			.filter((text) =>
+				[...chip.classList].some((name) => text.includes(`.${name}`)),
+			)
+			.join('')
+		expect(rules).toContain('border: 2px solid var(--monitor-command)')
+		expect(rules).toContain('background-color: var(--monitor-surface)')
+	})
 })
 
 test('color bar labels sit on the left edge of the color that starts there', () => {

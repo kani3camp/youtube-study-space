@@ -1,6 +1,13 @@
 import { act, render, screen } from '@testing-library/react'
+import type { QueryDocumentSnapshot } from 'firebase/firestore'
 import type { ReactNode } from 'react'
+import { MONITOR_FIRESTORE_RETRY_MAX_DELAY_MS } from '../hooks/use-monitor-firestore-data'
+import { firestoreConstantsConverter } from '../lib/firestore'
 import { Monitor } from '../pages/index'
+import {
+	numSeatsInGeneralAllBasicRooms,
+	numSeatsInMemberAllBasicRooms,
+} from '../rooms/rooms-config'
 
 const firestoreMocks = vi.hoisted(() => ({
 	subscriptions: new Map<
@@ -23,6 +30,7 @@ vi.mock('firebase/firestore', async (importOriginal) => ({
 	onSnapshot: vi.fn(
 		(
 			{ path }: { path: string },
+			_options: unknown,
 			next: (snapshot: unknown) => void,
 			fail: (error?: unknown) => void,
 		) => {
@@ -61,13 +69,33 @@ vi.mock('../hooks/use-time-theme', () => ({
 		contrastBridge: false,
 	}),
 }))
-vi.mock('../lib/firestore', () => ({
-	firestoreConstantsConverter: {},
-	firestoreMenuConverter: {},
-	firestoreSeatConverter: {},
-	firestoreWorkNameTrendConverter: {},
+vi.mock('../lib/firestore', async (importOriginal) => ({
+	...(await importOriginal<typeof import('../lib/firestore')>()),
 	getFirebaseApp: vi.fn(() => ({})),
 }))
+
+/** 変更差分のあるサーバー応答として届ける。 */
+const emitDocs = (path: string, docs: { data: () => unknown }[]) =>
+	firestoreMocks.subscriptions.get(path)?.next({
+		metadata: { fromCache: false },
+		docs,
+		docChanges: () => docs,
+	})
+
+/** Firestore に保存された形の文書を、実際の変換処理を通して届ける。 */
+const emitConstantsDocument = (
+	document: Record<string, unknown>,
+	fromCache = false,
+) =>
+	firestoreMocks.subscriptions.get('config/constants')?.next({
+		metadata: { fromCache },
+		exists: () => true,
+		data: () =>
+			firestoreConstantsConverter.fromFirestore(
+				{ data: () => document } as unknown as QueryDocumentSnapshot,
+				{},
+			),
+	})
 
 describe('Monitor Firestore failure boundary', () => {
 	beforeEach(() => {
@@ -132,6 +160,42 @@ describe('Monitor Firestore failure boundary', () => {
 		}
 	})
 
+	test('automatically restores the monitor after all subscriptions recover from a transient failure', () => {
+		vi.useFakeTimers()
+		try {
+			render(<Monitor />)
+			act(() => {
+				firestoreMocks.subscriptions.get('menu')?.fail({ code: 'unavailable' })
+			})
+			expect(screen.getByText('配信画面を表示できません')).toBeInTheDocument()
+
+			act(() => {
+				vi.advanceTimersByTime(1_000)
+			})
+			act(() => {
+				for (const path of readPaths) {
+					if (path === 'config/constants') {
+						emitConstantsDocument({
+							'max-seats': 10,
+							'member-max-seats': 5,
+							'min-vacancy-rate': 0.2,
+							'youtube-membership-enabled': false,
+							'fixed-max-seats-enabled': true,
+						})
+					} else {
+						emitDocs(path, [])
+					}
+				}
+			})
+
+			expect(
+				screen.queryByText('配信画面を表示できません'),
+			).not.toBeInTheDocument()
+		} finally {
+			vi.useRealTimers()
+		}
+	})
+
 	test('stops all Firestore listeners when the monitor unmounts', () => {
 		const view = render(<Monitor />)
 		view.unmount()
@@ -146,15 +210,13 @@ describe('Monitor Firestore failure boundary', () => {
 		vi.spyOn(console, 'error').mockImplementation(() => undefined)
 		render(<Monitor />)
 		act(() =>
-			firestoreMocks.subscriptions.get('seats')?.next({
-				docs: [
-					{
-						data: () => {
-							throw new Error('unsupported seat schema')
-						},
+			emitDocs('seats', [
+				{
+					data: () => {
+						throw new Error('unsupported seat schema')
 					},
-				],
-			}),
+				},
+			]),
 		)
 		expect(screen.getByText('配信画面を表示できません')).toBeInTheDocument()
 		expect(fetch).toHaveBeenCalledExactlyOnceWith(
@@ -173,15 +235,12 @@ describe('Monitor Firestore failure boundary', () => {
 		vi.stubEnv('NEXT_PUBLIC_API_KEY', undefined)
 		render(<Monitor />)
 		await act(async () =>
-			firestoreMocks.subscriptions.get('config/constants')?.next({
-				exists: () => true,
-				data: () => ({
-					max_seats: 1,
-					member_max_seats: 1,
-					min_vacancy_rate: 0.2,
-					youtube_membership_enabled: true,
-					fixed_max_seats_enabled: false,
-				}),
+			emitConstantsDocument({
+				'max-seats': 1,
+				'member-max-seats': 1,
+				'min-vacancy-rate': 0.2,
+				'youtube-membership-enabled': true,
+				'fixed-max-seats-enabled': false,
 			}),
 		)
 		expect(consoleError).toHaveBeenCalledWith(
@@ -203,18 +262,171 @@ describe('Monitor Firestore failure boundary', () => {
 		vi.stubEnv('NEXT_PUBLIC_ROOM_CONFIG', 'INVALID')
 		render(<Monitor />)
 		await act(async () =>
-			firestoreMocks.subscriptions.get('config/constants')?.next({
-				exists: () => true,
-				data: () => ({
-					max_seats: 10,
-					member_max_seats: 5,
-					min_vacancy_rate: 0.2,
-					youtube_membership_enabled: true,
-					fixed_max_seats_enabled: false,
-				}),
+			emitConstantsDocument({
+				'max-seats': 10,
+				'member-max-seats': 5,
+				'min-vacancy-rate': 0.2,
+				'youtube-membership-enabled': true,
+				'fixed-max-seats-enabled': false,
 			}),
 		)
 		expect(screen.getByText('配信画面を表示できません')).toBeInTheDocument()
 		vi.unstubAllEnvs()
+	})
+})
+
+describe('max seats control from config/constants', () => {
+	const basicRoomSeats = () => ({
+		desired_max_seats: numSeatsInGeneralAllBasicRooms(),
+		desired_member_max_seats: numSeatsInMemberAllBasicRooms(),
+	})
+	const constantsDocument = (overrides: Record<string, unknown> = {}) => ({
+		'max-seats': basicRoomSeats().desired_max_seats,
+		'member-max-seats': basicRoomSeats().desired_member_max_seats,
+		'min-vacancy-rate': 0.2,
+		'youtube-membership-enabled': true,
+		'fixed-max-seats-enabled': true,
+		...overrides,
+	})
+	const maxSeatsRequests = () =>
+		vi
+			.mocked(fetch)
+			.mock.calls.filter(([url]) =>
+				String(url).endsWith('/set_desired_max_seats'),
+			)
+			.map(([, init]) => JSON.parse(String(init?.body)))
+
+	beforeEach(() => {
+		firestoreMocks.subscriptions.clear()
+		vi.useFakeTimers()
+		vi.stubEnv('NEXT_PUBLIC_ROOM_CONFIG', 'DEV')
+		vi.stubEnv('NEXT_PUBLIC_API_KEY', 'ci-dummy-api-key')
+		vi.stubGlobal(
+			'fetch',
+			vi.fn().mockResolvedValue({ ok: true, json: async () => ({}) }),
+		)
+		vi.spyOn(console, 'log').mockImplementation(() => undefined)
+		vi.spyOn(console, 'error').mockImplementation(() => undefined)
+	})
+	afterEach(() => {
+		vi.useRealTimers()
+		vi.restoreAllMocks()
+		vi.unstubAllGlobals()
+		vi.unstubAllEnvs()
+	})
+
+	test.each([
+		['max-seats', undefined],
+		['member-max-seats', undefined],
+		['min-vacancy-rate', undefined],
+		['youtube-membership-enabled', undefined],
+		['fixed-max-seats-enabled', undefined],
+		['fixed-max-seats-enabled', 'true'],
+	])(
+		'stops without retrying or requesting seats when %s is %j',
+		async (field, value) => {
+			render(<Monitor />)
+			const subscriptions = [...firestoreMocks.subscriptions.values()]
+
+			// 検証がなければ希望席数の送信が起きるよう、現在の席数をずらしておく。
+			await act(async () => {
+				emitConstantsDocument(
+					constantsDocument({
+						'max-seats': 1,
+						'member-max-seats': 1,
+						[field]: value,
+					}),
+				)
+			})
+			await act(async () => {
+				vi.advanceTimersByTime(MONITOR_FIRESTORE_RETRY_MAX_DELAY_MS * 2)
+			})
+
+			expect(screen.getByText('配信画面を表示できません')).toBeInTheDocument()
+			expect(maxSeatsRequests()).toEqual([])
+			for (const { unsubscribe } of subscriptions) {
+				expect(unsubscribe).toHaveBeenCalledOnce()
+			}
+			expect([...firestoreMocks.subscriptions.values()]).toEqual(subscriptions)
+		},
+	)
+
+	test.each([
+		['general', 'fixed', { 'max-seats': 1 }],
+		['member', 'fixed', { 'member-max-seats': 1 }],
+		[
+			'general',
+			'variable',
+			{ 'max-seats': 1, 'fixed-max-seats-enabled': false },
+		],
+		[
+			'member',
+			'variable',
+			{ 'member-max-seats': 1, 'fixed-max-seats-enabled': false },
+		],
+	])(
+		'requests %s seats once in %s mode even after the API writes desired-*',
+		async (_seatType, _mode, overrides) => {
+			render(<Monitor />)
+			await act(async () => {
+				emitConstantsDocument(constantsDocument(overrides))
+			})
+			expect(maxSeatsRequests()).toEqual([basicRoomSeats()])
+
+			await act(async () => {
+				emitConstantsDocument(
+					constantsDocument({ ...overrides, 'desired-max-seats': 1 }),
+				)
+			})
+			await act(async () => {
+				emitConstantsDocument(
+					constantsDocument({
+						...overrides,
+						'desired-max-seats': 1,
+						'desired-member-max-seats': 1,
+					}),
+				)
+			})
+			expect(maxSeatsRequests()).toHaveLength(1)
+
+			await act(async () => {
+				emitConstantsDocument(
+					constantsDocument({
+						...overrides,
+						'max-seats': 2,
+						'member-max-seats': 2,
+					}),
+				)
+			})
+			expect(maxSeatsRequests()).toHaveLength(2)
+		},
+	)
+
+	test('does not request seats from cached data while recovering', async () => {
+		render(<Monitor />)
+		act(() => {
+			firestoreMocks.subscriptions.get('seats')?.fail({ code: 'unavailable' })
+		})
+		act(() => {
+			vi.advanceTimersByTime(1_000)
+		})
+
+		const staleDocument = constantsDocument({ 'max-seats': 1 })
+		await act(async () => {
+			for (const path of ['menu', 'seats', 'member-seats', 'work-name-trend']) {
+				emitDocs(path, [])
+			}
+			emitConstantsDocument(staleDocument, true)
+		})
+		expect(screen.getByText('配信画面を表示できません')).toBeInTheDocument()
+		expect(maxSeatsRequests()).toEqual([])
+
+		await act(async () => {
+			emitConstantsDocument(constantsDocument())
+		})
+		expect(
+			screen.queryByText('配信画面を表示できません'),
+		).not.toBeInTheDocument()
+		expect(maxSeatsRequests()).toEqual([])
 	})
 })

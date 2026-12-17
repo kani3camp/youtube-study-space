@@ -1,4 +1,4 @@
-import type { Timestamp } from 'firebase/firestore'
+import { Timestamp } from 'firebase/firestore'
 import type { Seat, WorkNameTrend } from '../types/api'
 import type { SystemConstants } from './firestore'
 import { classifyMonitorFirestoreError } from './monitor-firestore-access'
@@ -7,6 +7,7 @@ import {
 	handleSeatsSnapshot,
 	handleWorkNameTrendSnapshot,
 } from './snapshot-handlers'
+import { InvalidWorkNameTrendError } from './work-name-trend'
 
 const constants: SystemConstants = {
 	max_seats: 10,
@@ -18,7 +19,7 @@ const constants: SystemConstants = {
 
 const trend = (): WorkNameTrend => ({
 	ranking: [],
-	ranked_at: {} as Timestamp,
+	ranked_at: Timestamp.fromMillis(0),
 })
 
 describe('handleConstantsSnapshot', () => {
@@ -57,6 +58,38 @@ describe('handleConstantsSnapshot', () => {
 		expect(onConstants).toHaveBeenCalledWith(constants)
 		expect(onReadError).not.toHaveBeenCalled()
 		expect(data).toHaveBeenCalledTimes(1)
+	})
+
+	test.each([
+		['max_seats', undefined],
+		['max_seats', '10'],
+		['max_seats', 10.5],
+		['member_max_seats', undefined],
+		['member_max_seats', null],
+		['min_vacancy_rate', undefined],
+		['min_vacancy_rate', Number.NaN],
+		['youtube_membership_enabled', undefined],
+		['youtube_membership_enabled', 'true'],
+		['fixed_max_seats_enabled', undefined],
+		['fixed_max_seats_enabled', 0],
+	])('reports %s of %j as a read error naming the field', (field, value) => {
+		const onConstants = vi.fn()
+		const onReadError = vi.fn()
+
+		handleConstantsSnapshot(
+			{
+				exists: () => true,
+				data: () => ({ ...constants, [field]: value }),
+			},
+			onConstants,
+			onReadError,
+		)
+
+		expect(onConstants).not.toHaveBeenCalled()
+		expect(onReadError).toHaveBeenCalledOnce()
+		expect(onReadError.mock.calls[0][0].message).toMatch(
+			new RegExp(`fields: ${field}$`),
+		)
 	})
 })
 
@@ -106,6 +139,72 @@ describe('handleWorkNameTrendSnapshot', () => {
 		expect(onWorkNameTrend).not.toHaveBeenCalled()
 		expect(onReadError).not.toHaveBeenCalled()
 	})
+
+	test('ignores a malformed document error without overwriting state or triggering a fatal read error', () => {
+		const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+		const onWorkNameTrend = vi.fn()
+		const onReadError = vi.fn()
+
+		expect(() =>
+			handleWorkNameTrendSnapshot(
+				{
+					docs: [
+						{
+							data: () => {
+								throw new InvalidWorkNameTrendError('invalid_examples')
+							},
+						},
+					],
+				},
+				onWorkNameTrend,
+				onReadError,
+			),
+		).not.toThrow()
+
+		expect(onWorkNameTrend).not.toHaveBeenCalled()
+		expect(onReadError).not.toHaveBeenCalled()
+		expect(warn).toHaveBeenCalledWith(
+			'Ignored malformed work-name-trend snapshot (invalid_examples)',
+		)
+	})
+
+	test.each([
+		['ranking null', { ranking: null, ranked_at: Timestamp.fromMillis(0) }],
+		[
+			'examples null',
+			{
+				ranking: [{ rank: 1, genre: '語学', count: 2, examples: null }],
+				ranked_at: Timestamp.fromMillis(0),
+			},
+		],
+		[
+			'missing ranked_at',
+			{
+				ranking: [{ rank: 1, genre: '語学', count: 2, examples: ['英単語'] }],
+			},
+		],
+	])(
+		'ignores malformed snapshot payload (%s) without overwriting state or calling onReadError',
+		(_name, malformed) => {
+			const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+			const onWorkNameTrend = vi.fn()
+			const onReadError = vi.fn()
+
+			expect(() =>
+				handleWorkNameTrendSnapshot(
+					{
+						docs: [{ data: () => malformed as unknown as WorkNameTrend }],
+					},
+					onWorkNameTrend,
+					onReadError,
+				),
+			).not.toThrow()
+
+			expect(onWorkNameTrend).not.toHaveBeenCalled()
+			expect(onReadError).not.toHaveBeenCalled()
+			expect(warn).toHaveBeenCalledOnce()
+		},
+	)
 })
 
 describe('handleSeatsSnapshot', () => {

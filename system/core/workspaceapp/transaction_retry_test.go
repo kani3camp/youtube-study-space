@@ -105,8 +105,8 @@ func TestChange_RetriedTransactionRepliesOnceWithoutDuplicatedMessage(t *testing
 		ctrl := gomock.NewController(t)
 		mockDB := mock_repository.NewMockRepository(ctrl)
 		mockDB.EXPECT().FirestoreClient().Return(retryingDBClient(ctrl, attempts, nil)).AnyTimes()
-		mockDB.EXPECT().ReadSeatWithUserID(gomock.Any(), userID, false).Return(seat, nil).AnyTimes()
-		mockDB.EXPECT().ReadSeatWithUserID(gomock.Any(), userID, true).Return(repository.SeatDoc{}, status.Error(codes.NotFound, "")).AnyTimes()
+		mockDB.EXPECT().ReadSeatWithUserID(gomock.Any(), gomock.Any(), userID, false).Return(seat, nil).AnyTimes()
+		mockDB.EXPECT().ReadSeatWithUserID(gomock.Any(), gomock.Any(), userID, true).Return(repository.SeatDoc{}, status.Error(codes.NotFound, "")).AnyTimes()
 		mockDB.EXPECT().CreateWorkSegmentDoc(gomock.Any(), gomock.Any(), gomock.Any()).Return(nil).Times(attempts)
 		mockDB.EXPECT().UpdateSeat(gomock.Any(), gomock.Any(), gomock.Any(), false).Return(nil).Times(attempts)
 		var replies []string
@@ -170,7 +170,7 @@ func TestIn_RetriedTransactionReresolvesAutoSeatAndRegistersSeatLimitOnce(t *tes
 	mockDB.EXPECT().GetEnterRoomUserActivityDocIDsAfterDateForUserAndSeat(gomock.Any(), gomock.Any(), userID, gomock.Any(), false).Return(nil, nil).AnyTimes()
 	mockDB.EXPECT().GetExitRoomUserActivityDocIDsAfterDateForUserAndSeat(gomock.Any(), gomock.Any(), userID, gomock.Any(), false).Return(nil, nil).AnyTimes()
 	mockDB.EXPECT().ReadUser(gomock.Any(), gomock.Any(), userID).Return(repository.UserDoc{IsContinuousActive: true}, nil).AnyTimes()
-	mockDB.EXPECT().ReadSeatWithUserID(gomock.Any(), userID, gomock.Any()).Return(repository.SeatDoc{}, status.Error(codes.NotFound, "")).AnyTimes()
+	mockDB.EXPECT().ReadSeatWithUserID(gomock.Any(), gomock.Any(), userID, gomock.Any()).Return(repository.SeatDoc{}, status.Error(codes.NotFound, "")).AnyTimes()
 	var createdSeatIDs []int
 	mockDB.EXPECT().CreateSeat(gomock.Any(), gomock.Any(), false).DoAndReturn(func(_ *firestore.Transaction, seat repository.SeatDoc, _ bool) error {
 		createdSeatIDs = append(createdSeatIDs, seat.SeatID)
@@ -239,7 +239,7 @@ func TestIn_NoSeatAvailableBecauseOfSeatLimitStillSavesBlackList(t *testing.T) {
 		{ActivityType: repository.ExitRoomActivity, UserID: userID, SeatID: 1, TakenAt: fixedNow.Add(-10 * time.Minute)},
 	}, nil).AnyTimes()
 	mockDB.EXPECT().ReadUser(gomock.Any(), gomock.Any(), userID).Return(repository.UserDoc{IsContinuousActive: true}, nil).AnyTimes()
-	mockDB.EXPECT().ReadSeatWithUserID(gomock.Any(), userID, gomock.Any()).Return(repository.SeatDoc{}, status.Error(codes.NotFound, "")).AnyTimes()
+	mockDB.EXPECT().ReadSeatWithUserID(gomock.Any(), gomock.Any(), userID, gomock.Any()).Return(repository.SeatDoc{}, status.Error(codes.NotFound, "")).AnyTimes()
 	mockDB.EXPECT().CreateSeatLimitInBLACKList(gomock.Any(), 1, userID, gomock.Any(), gomock.Any(), false).Return(nil).Times(1)
 
 	bot := mock_youtubebot.NewMockLiveChatBot(ctrl)

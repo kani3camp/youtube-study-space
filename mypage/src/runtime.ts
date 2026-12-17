@@ -8,6 +8,7 @@ import {
 	RequestError,
 	restrictionFrom,
 } from './features/mypage/memory'
+import { isOpaqueReference } from './lib/opaque-reference'
 import { MaintenanceMonitor } from './maintenance'
 
 export type BrowserSession = TokenSource & {
@@ -223,7 +224,13 @@ export class BrowserRuntime {
 						error.code === 'MAINTENANCE_ACTIVE'
 					) {
 						// 共通のリクエスト処理で、個人データは既に消去済みである。
-					} else await this.memory.logout()
+					} else
+						await this.memory.logout(
+							error instanceof RequestError &&
+								error.code === 'PRIVACY_RECONSENT_REQUIRED'
+								? error.code
+								: undefined,
+						)
 				}
 			})
 			.finally(() => {
@@ -387,10 +394,7 @@ export class BrowserRuntime {
 	}
 
 	async start(signal: AbortSignal, supportChallenge?: string) {
-		if (
-			supportChallenge !== undefined &&
-			!/^[a-f0-9]{64}$/.test(supportChallenge)
-		)
+		if (supportChallenge !== undefined && !isOpaqueReference(supportChallenge))
 			throw new RequestError(400, 'SUPPORT_CHALLENGE_INVALID')
 		const normalOAuthGeneration = this.normalOAuthGeneration
 		const result = await this.call(
@@ -474,7 +478,7 @@ export class BrowserRuntime {
 			) ||
 			!('confirmationRef' in result) ||
 			typeof result.confirmationRef !== 'string' ||
-			!/^[a-f0-9]{64}$/.test(result.confirmationRef) ||
+			!isOpaqueReference(result.confirmationRef) ||
 			!('displayName' in result) ||
 			typeof result.displayName !== 'string' ||
 			result.displayName === '' ||
@@ -546,7 +550,7 @@ export class BrowserRuntime {
 				? ++this.confirmationGeneration
 				: this.confirmationGeneration
 		if (purpose === 'login') this.restoringController?.abort()
-		if (!/^[a-f0-9]{64}$/.test(confirmationRef))
+		if (!isOpaqueReference(confirmationRef))
 			throw new RequestError(400, 'INVALID_REQUEST')
 		const ownsConfirmation = () =>
 			!signal.aborted &&
@@ -589,10 +593,10 @@ export class BrowserRuntime {
 				result.purpose !== 'support' ||
 				!('requestRef' in result) ||
 				typeof result.requestRef !== 'string' ||
-				!/^[a-f0-9]{64}$/.test(result.requestRef) ||
+				!isOpaqueReference(result.requestRef) ||
 				('supportRequestRef' in result &&
 					(typeof result.supportRequestRef !== 'string' ||
-						!/^[a-f0-9]{64}$/.test(result.supportRequestRef) ||
+						!isOpaqueReference(result.supportRequestRef) ||
 						result.supportRequestRef === result.requestRef)) ||
 				'customToken' in result
 			)

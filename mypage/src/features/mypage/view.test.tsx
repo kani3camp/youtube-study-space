@@ -1,3 +1,9 @@
+import {
+	createMemoryHistory,
+	createRootRoute,
+	createRouter,
+	RouterContextProvider,
+} from '@tanstack/react-router'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 import fixture from '../../../../docs/mypage/fixtures/available.json'
@@ -7,14 +13,22 @@ import { type MemoryState, mergeResponse } from './memory'
 import { MyPageView } from './view'
 
 function markup(state: MemoryState, liveURL: string | null = null) {
+	// MyPageView の内部遷移は TanStack Router の Link を使うため、
+	// 静的描画でもルーターの文脈だけ用意する。
+	const router = createRouter({
+		routeTree: createRootRoute(),
+		history: createMemoryHistory(),
+	})
 	return renderToStaticMarkup(
-		<MyPageView
-			state={state}
-			refresh={() => {}}
-			logout={() => {}}
-			cookieSettings={() => {}}
-			liveURL={liveURL}
-		/>,
+		<RouterContextProvider router={router}>
+			<MyPageView
+				state={state}
+				refresh={() => {}}
+				logout={() => {}}
+				cookieSettings={() => {}}
+				liveURL={liveURL}
+			/>
+		</RouterContextProvider>,
 	)
 }
 function state(): MemoryState {
@@ -294,5 +308,14 @@ describe('MyPage observable display', () => {
 		expect(html).toContain('更新できませんでした')
 		expect(html).toContain('更新できませんでした · 10/5 12:00時点')
 		expect(html).toContain('作業集計（直近7日を含む） · 10/6 12:00時点')
+	})
+	it('renders footer navigation as fixed in-app routes without external link attributes', () => {
+		const html = markup(state())
+		expect(html).toContain('href="/privacy">プライバシー</a>')
+		expect(html).toContain('href="/terms">利用規約</a>')
+		expect(html).toContain('href="/contact">お問い合わせ</a>')
+		// 外部リンクの安全属性は内部遷移に付与しない。
+		expect(html).not.toContain('href="/privacy" target=')
+		expect(html).not.toContain('href="/terms" target=')
 	})
 })

@@ -31,9 +31,15 @@ func copyInOption(src *utils.InOption) utils.InOption {
 }
 
 func (app *WorkspaceApp) In(ctx context.Context, inOption *utils.InOption) error {
-	jstNow := app.currentTime()
+	return app.enterOrMoveSeat(ctx, inOption, nil)
+}
+
+// enterOrMoveSeat は入室・席移動・同一席でのオプション更新を行い、結果をライブチャットへ返信する。
+// systemMove はシステム都合の席移動のときだけ指定する。移動の対象でなくなっていた場合は、何も変更せず、返信もしない。
+func (app *WorkspaceApp) enterOrMoveSeat(ctx context.Context, inOption *utils.InOption, systemMove *systemSeatMove) error {
 	var replyMessage string
 	result := usecase.Result{}
+	systemMoveSkipped := false
 	isTargetMemberSeat := inOption.IsMemberSeat
 
 	if isTargetMemberSeat && !app.ProcessedUserIsMember {
@@ -49,50 +55,84 @@ func (app *WorkspaceApp) In(ctx context.Context, inOption *utils.InOption) error
 		// リトライされても前の試行の結果を持ち越さず、呼び出し元のオプションも書き換えない
 		replyMessage = ""
 		result = usecase.Result{}
+		systemMoveSkipped = false
 		option := copyInOption(inOption)
 
-		// 席が指定されているか？
-		if option.IsSeatIDSet {
-			// 0番席だったら最小番号の空席に決定
-			if option.SeatID == 0 {
-				seatID, err := app.MinAvailableSeatIDForUser(ctx, tx, app.ProcessedUserID, isTargetMemberSeat)
+		// 入室しているか？
+		isInMemberRoom, isInGeneralRoom, err := app.IsUserInRoom(ctx, tx, app.ProcessedUserID)
+		if err != nil {
+			return fmt.Errorf("in IsUserInRoom(): %w", err)
+		}
+		isInRoom := isInGeneralRoom || isInMemberRoom
+		var currentSeat repository.SeatDoc
+		if isInRoom { // 現在座っている席を取得
+			currentSeat, err = app.CurrentSeat(ctx, tx, app.ProcessedUserID, isInMemberRoom)
+			if err != nil {
+				return fmt.Errorf("in CurrentSeat(): %w", err)
+			}
+		}
+
+		if systemMove != nil && (!isInRoom || !systemMove.isTarget(currentSeat, isInMemberRoom)) {
+			systemMoveSkipped = true
+			return nil
+		}
+
+		// 判定と書き込みに使う時刻は、現在席を確認した後に試行ごとに取得する。
+		// 確認より前の時刻だと、並行して確定した自動退室・休憩復帰より過去の時刻で
+		// 作業区間を記録し、区間の重複や逆転を生む。
+		jstNow := app.currentTime()
+
+		// 入室中に席番号を指定したか、現在と異なるルーム種別を指定した場合は席移動として扱う。
+		// ただし現在座っている席と同じルーム種別・同じ席番号を指定した場合は席移動せず、
+		// 同一席に留まって指定されたオプションのみ更新する。
+		staysInCurrentSeat := isInRoom && option.IsSeatIDSet && isInMemberRoom == isTargetMemberSeat && option.SeatID == currentSeat.SeatID
+		shouldMoveSeat := isInRoom && !staysInCurrentSeat && (option.IsSeatIDSet || isInMemberRoom != isTargetMemberSeat)
+
+		// 新規入室または席移動のときだけ移動先の席を決定する
+		if !isInRoom || shouldMoveSeat {
+			// 席が指定されているか？
+			if option.IsSeatIDSet {
+				// 0番席だったら最小番号の空席に決定
+				if option.SeatID == 0 {
+					seatID, err := app.MinAvailableSeatIDForUser(ctx, tx, app.ProcessedUserID, isTargetMemberSeat)
+					if err != nil {
+						return fmt.Errorf("in app.MinAvailableSeatIDForUser(): %w", err)
+					}
+					option.SeatID = seatID
+				} else {
+					// その席が空いているか？
+					{
+						isVacant, err := app.IfSeatVacant(ctx, tx, option.SeatID, isTargetMemberSeat)
+						if err != nil {
+							return fmt.Errorf("in app.IfSeatVacant(): %w", err)
+						}
+						if !isVacant {
+							replyMessage = i18nmsg.CommandInNoSeat(app.ProcessedUserDisplayName, utils.InCommand)
+							return nil
+						}
+					}
+					// ユーザーはその席に対して入室制限を受けてないか？
+					{
+						isTooMuch, err := app.CheckIfUserSittingTooMuchForSeat(ctx, app.ProcessedUserID, option.SeatID, isTargetMemberSeat)
+						if err != nil {
+							return fmt.Errorf("in app.CheckIfUserSittingTooMuchForSeat(): %w", err)
+						}
+						if isTooMuch {
+							replyMessage = i18nmsg.CommandInNoAvailability(app.ProcessedUserDisplayName, utils.InCommand)
+							return nil
+						}
+					}
+				}
+			} else { // 席の指定なし
+				seatID, err := app.RandomAvailableSeatIDForUser(ctx, tx, app.ProcessedUserID, isTargetMemberSeat)
 				if err != nil {
-					return fmt.Errorf("in app.MinAvailableSeatIDForUser(): %w", err)
+					if errors.Is(err, studyspaceerror.ErrNoSeatAvailable) {
+						return fmt.Errorf("席数がmax seatに達していて、ユーザーが入室できない事象が発生: %w", err)
+					}
+					return err
 				}
 				option.SeatID = seatID
-			} else {
-				// その席が空いているか？
-				{
-					isVacant, err := app.IfSeatVacant(ctx, tx, option.SeatID, isTargetMemberSeat)
-					if err != nil {
-						return fmt.Errorf("in app.IfSeatVacant(): %w", err)
-					}
-					if !isVacant {
-						replyMessage = i18nmsg.CommandInNoSeat(app.ProcessedUserDisplayName, utils.InCommand)
-						return nil
-					}
-				}
-				// ユーザーはその席に対して入室制限を受けてないか？
-				{
-					isTooMuch, err := app.CheckIfUserSittingTooMuchForSeat(ctx, app.ProcessedUserID, option.SeatID, isTargetMemberSeat)
-					if err != nil {
-						return fmt.Errorf("in app.CheckIfUserSittingTooMuchForSeat(): %w", err)
-					}
-					if isTooMuch {
-						replyMessage = i18nmsg.CommandInNoAvailability(app.ProcessedUserDisplayName, utils.InCommand)
-						return nil
-					}
-				}
 			}
-		} else { // 席の指定なし
-			seatID, err := app.RandomAvailableSeatIDForUser(ctx, tx, app.ProcessedUserID, isTargetMemberSeat)
-			if err != nil {
-				if errors.Is(err, studyspaceerror.ErrNoSeatAvailable) {
-					return fmt.Errorf("席数がmax seatに達していて、ユーザーが入室できない事象が発生: %w", err)
-				}
-				return err
-			}
-			option.SeatID = seatID
 		}
 
 		userDoc, err := app.Repository.ReadUser(ctx, tx, app.ProcessedUserID)
@@ -100,33 +140,23 @@ func (app *WorkspaceApp) In(ctx context.Context, inOption *utils.InOption) error
 			return fmt.Errorf("in ReadUser(): %w", err)
 		}
 
-		// 作業時間が指定されているか？
-		if !option.MinWorkOrderOption.IsDurationMinSet {
-			if userDoc.DefaultStudyMin == 0 {
-				option.MinWorkOrderOption.DurationMin = app.Configs.Constants.DefaultWorkTimeMin
-			} else {
-				option.MinWorkOrderOption.DurationMin = userDoc.DefaultStudyMin
+		// 新規入室のときだけ、作業時間の既定値と席の色を決める。
+		// 席移動では移動元の席と退室後の累計から moveSeat が決め、同じ席に留まる場合はどちらも変えない。
+		var seatAppearance repository.SeatAppearance
+		if !isInRoom {
+			// 作業時間が指定されているか？
+			if !option.MinWorkOrderOption.IsDurationMinSet {
+				if userDoc.DefaultStudyMin == 0 {
+					option.MinWorkOrderOption.DurationMin = app.Configs.Constants.DefaultWorkTimeMin
+				} else {
+					option.MinWorkOrderOption.DurationMin = userDoc.DefaultStudyMin
+				}
 			}
-		}
 
-		// ランクから席の色を決定
-		seatAppearance, err := app.GetUserRealtimeSeatAppearance(ctx, tx, app.ProcessedUserID)
-		if err != nil {
-			return fmt.Errorf("in GetUserRealtimeSeatAppearance(): %w", err)
-		}
-
-		// 入室しているか？
-		isInMemberRoom, isInGeneralRoom, err := app.IsUserInRoom(ctx, app.ProcessedUserID)
-		if err != nil {
-			return fmt.Errorf("in IsUserInRoom(): %w", err)
-		}
-		isInRoom := isInGeneralRoom || isInMemberRoom
-		var currentSeat repository.SeatDoc
-		if isInRoom { // 現在座っている席を取得
-			var err error
-			currentSeat, err = app.CurrentSeat(ctx, app.ProcessedUserID, isInMemberRoom)
+			// ランクから席の色を決定
+			seatAppearance, err = app.GetUserRealtimeSeatAppearance(ctx, tx, app.ProcessedUserID)
 			if err != nil {
-				return fmt.Errorf("in CurrentSeat(): %w", err)
+				return fmt.Errorf("in GetUserRealtimeSeatAppearance(): %w", err)
 			}
 		}
 
@@ -146,14 +176,11 @@ func (app *WorkspaceApp) In(ctx context.Context, inOption *utils.InOption) error
 				if err != nil {
 					return fmt.Errorf("in GetMenuItemByNumber(): %w", err)
 				}
-				if isInRoom {
-					currentSeat.SetMenuCode(targetMenuItem.Code)
-				}
 			}
 		}
 
 		var workSegments []repository.WorkSegmentDoc
-		if isInRoom && option.IsSeatIDSet {
+		if shouldMoveSeat {
 			workSegments, err = app.Repository.ReadWorkStateSegmentsBySessionID(ctx, currentSeat.SessionID)
 			if err != nil {
 				return fmt.Errorf("in ReadWorkStateSegmentsBySessionID(): %w", err)
@@ -171,12 +198,19 @@ func (app *WorkspaceApp) In(ctx context.Context, inOption *utils.InOption) error
 					currentSeat.SetMenuCode(targetMenuItem.Code)
 				}
 
+				orderSeatID := option.SeatID
+				orderIsMemberSeat := isTargetMemberSeat
+				if isInRoom && !shouldMoveSeat {
+					orderSeatID = currentSeat.SeatID
+					orderIsMemberSeat = isInMemberRoom
+				}
+
 				// 注文履歴を作成
 				orderHistoryDoc := repository.OrderHistoryDoc{
 					UserID:       app.ProcessedUserID,
 					MenuCode:     targetMenuItem.Code,
-					SeatID:       option.SeatID,
-					IsMemberSeat: isTargetMemberSeat,
+					SeatID:       orderSeatID,
+					IsMemberSeat: orderIsMemberSeat,
 					OrderedAt:    jstNow,
 				}
 				if err := app.Repository.CreateOrderHistoryDoc(ctx, tx, orderHistoryDoc); err != nil {
@@ -187,7 +221,7 @@ func (app *WorkspaceApp) In(ctx context.Context, inOption *utils.InOption) error
 			}
 		}
 
-		if isInRoom && option.IsSeatIDSet { // 入室中で、席指定があれば、席移動処理
+		if shouldMoveSeat { // 入室中で、席指定またはルーム種別の切り替えがあれば、席移動処理
 			workedTimeSec, addedRP, untilExitMin, err := app.moveSeat(
 				ctx,
 				tx,
@@ -220,7 +254,7 @@ func (app *WorkspaceApp) In(ctx context.Context, inOption *utils.InOption) error
 				RankVisible:      userDoc.RankVisible,
 				UntilExitMin:     untilExitMin,
 			})
-		} else if isInRoom && !option.IsSeatIDSet { // 入室中で、席指定がない場合は、指定があったオプションのみ更新処理（席移動なし）
+		} else if isInRoom { // 入室中で、同一ルーム種別かつ席指定なし、または現在と同一の席を指定した場合は、指定があったオプションのみ更新処理（席移動なし）
 			seatIDStr := presenter.SeatIDStr(currentSeat.SeatID, isInMemberRoom)
 			replyMessage += i18nmsg.CommandInAlreadySeat(app.ProcessedUserDisplayName, seatIDStr)
 
@@ -270,8 +304,18 @@ func (app *WorkspaceApp) In(ctx context.Context, inOption *utils.InOption) error
 						// もし現在時刻が指定時間を経過していたら却下
 						remainingBreakDuration := currentSeat.CurrentStateUntil.Sub(jstNow)
 						replyMessage += i18nmsg.CommandChangeBreakDurationBefore(option.MinWorkOrderOption.DurationMin, int(realtimeBreakDuration.Minutes()), int(remainingBreakDuration.Minutes()))
+					} else if requestedUntil.After(currentSeat.Until) {
+						// 休憩の終了予定は自動退室予定（Until）を超えられないため、休憩時間の変更だけを見送る。
+						// !in の時間指定は作業時間の範囲で検証される。
+						if maxBreakDurationMin, ok := maxSettableBreakDurationMin(currentSeat, jstNow, app.Configs.Constants.MinWorkTimeMin, app.Configs.Constants.MaxWorkTimeMin); ok {
+							replyMessage += i18nmsg.CommandChangeBreakDurationAfter(maxBreakDurationMin, currentSeat.RemainingWorkMin(jstNow))
+						} else {
+							replyMessage += i18nmsg.CommandChangeBreakDurationExitNear(currentSeat.RemainingWorkMin(jstNow))
+						}
 					} else { // それ以外ならuntilを変更
-						currentSeat.SetCurrentStateUntil(requestedUntil)
+						if err := currentSeat.SetBreakDuration(requestedUntil); err != nil {
+							return fmt.Errorf("in SetBreakDuration: %w", err)
+						}
 						remainingBreakDuration := requestedUntil.Sub(jstNow)
 						replyMessage += i18nmsg.CommandChangeBreakDuration(option.MinWorkOrderOption.DurationMin, int(realtimeBreakDuration.Minutes()), int(remainingBreakDuration.Minutes()))
 					}
@@ -311,6 +355,13 @@ func (app *WorkspaceApp) In(ctx context.Context, inOption *utils.InOption) error
 		}
 		return nil
 	})
+	if txErr == nil && systemMoveSkipped {
+		slog.InfoContext(ctx, "system seat move skipped", "reason", "seat_no_longer_targeted")
+		return nil
+	}
+	if txErr == nil && systemMove != nil && systemMove.announcement != "" {
+		app.MessageToLiveChat(ctx, systemMove.announcement)
+	}
 	if txErr != nil {
 		slog.Error("txErr in In()", "txErr", txErr)
 		replyMessage = i18nmsg.CommandError(app.ProcessedUserDisplayName)
@@ -332,7 +383,7 @@ func (app *WorkspaceApp) Out(ctx context.Context) error {
 			return fmt.Errorf("in ReadUser(): %w", err)
 		}
 
-		isInMemberRoom, isInGeneralRoom, err := app.IsUserInRoom(ctx, app.ProcessedUserID)
+		isInMemberRoom, isInGeneralRoom, err := app.IsUserInRoom(ctx, tx, app.ProcessedUserID)
 		if err != nil {
 			return fmt.Errorf("in IsUserInRoom(): %w", err)
 		}
@@ -348,7 +399,7 @@ func (app *WorkspaceApp) Out(ctx context.Context) error {
 		}
 
 		// 現在座っている席を特定
-		seat, err := app.CurrentSeat(ctx, app.ProcessedUserID, isInMemberRoom)
+		seat, err := app.CurrentSeat(ctx, tx, app.ProcessedUserID, isInMemberRoom)
 		if err != nil {
 			return fmt.Errorf("in CurrentSeat(): %w", err)
 		}
@@ -380,7 +431,6 @@ func (app *WorkspaceApp) Out(ctx context.Context) error {
 }
 
 func (app *WorkspaceApp) ShowSeatInfo(ctx context.Context, seatOption *utils.SeatOption) error {
-	jstNow := app.currentTime()
 	showDetails := seatOption.ShowDetails
 	var replyMessage string
 	txErr := app.RunTransaction(ctx, func(ctx context.Context, tx *firestore.Transaction) error {
@@ -388,16 +438,17 @@ func (app *WorkspaceApp) ShowSeatInfo(ctx context.Context, seatOption *utils.Sea
 		replyMessage = ""
 
 		// そのユーザーは入室しているか？
-		isInMemberRoom, isInGeneralRoom, err := app.IsUserInRoom(ctx, app.ProcessedUserID)
+		isInMemberRoom, isInGeneralRoom, err := app.IsUserInRoom(ctx, tx, app.ProcessedUserID)
 		if err != nil {
 			return fmt.Errorf("in IsUserInRoom(): %w", err)
 		}
 		isInRoom := isInMemberRoom || isInGeneralRoom
 		if isInRoom {
-			currentSeat, err := app.CurrentSeat(ctx, app.ProcessedUserID, isInMemberRoom)
+			currentSeat, err := app.CurrentSeat(ctx, tx, app.ProcessedUserID, isInMemberRoom)
 			if err != nil {
 				return fmt.Errorf("in app.CurrentSeat(): %w", err)
 			}
+			jstNow := app.currentTime()
 
 			realtimeSittingDurationMin := int(timeutil.NoNegativeDuration(jstNow.Sub(currentSeat.EnteredAt)).Minutes())
 			realtimeTotalStudyDurationOfSeat, err := utils.RealTimeTotalStudyDurationOfSeat(currentSeat, jstNow)
@@ -439,8 +490,30 @@ func (app *WorkspaceApp) ShowSeatInfo(ctx context.Context, seatOption *utils.Sea
 	return txErr
 }
 
+// maxSettableBreakDurationMin は、休憩中の席に対して指定し直せる休憩時間（分）の最大値を返す。
+// 次をすべて満たす整数分のうち最大のものが対象で、存在しなければ ok=false を返す。
+//   - 休憩の終了時刻（CurrentStateStartedAt + 分）が Until を超えない
+//   - 休憩の終了時刻が now より前にならない（過ぎた時刻として拒否されない）
+//   - minInputMin 以上 maxInputMin 以下（そのコマンドで入力できる範囲）
+func maxSettableBreakDurationMin(seat repository.SeatDoc, now time.Time, minInputMin, maxInputMin int) (maxMin int, ok bool) {
+	untilLimit := seat.Until.Sub(seat.CurrentStateStartedAt)
+	if untilLimit < 0 {
+		return 0, false
+	}
+	maxMin = min(int(untilLimit/time.Minute), maxInputMin)
+
+	elapsed := now.Sub(seat.CurrentStateStartedAt)
+	minMin := minInputMin
+	if elapsedMin := int((elapsed + time.Minute - 1) / time.Minute); elapsed > 0 && elapsedMin > minMin {
+		minMin = elapsedMin
+	}
+	if maxMin < minMin {
+		return 0, false
+	}
+	return maxMin, true
+}
+
 func (app *WorkspaceApp) Change(ctx context.Context, changeOption *utils.MinWorkOrderOption) error {
-	jstNow := app.currentTime()
 	replyMessage := ""
 	var result usecase.Result
 	txErr := app.RunTransaction(ctx, func(ctx context.Context, tx *firestore.Transaction) error {
@@ -448,7 +521,7 @@ func (app *WorkspaceApp) Change(ctx context.Context, changeOption *utils.MinWork
 		result = usecase.Result{}
 
 		// そのユーザーは入室中か？
-		isInMemberRoom, isInGeneralRoom, err := app.IsUserInRoom(ctx, app.ProcessedUserID)
+		isInMemberRoom, isInGeneralRoom, err := app.IsUserInRoom(ctx, tx, app.ProcessedUserID)
 		if err != nil {
 			return fmt.Errorf("failed IsUserInRoom: %w", err)
 		}
@@ -460,10 +533,11 @@ func (app *WorkspaceApp) Change(ctx context.Context, changeOption *utils.MinWork
 			return nil
 		}
 
-		currentSeat, err := app.CurrentSeat(ctx, app.ProcessedUserID, isInMemberRoom)
+		currentSeat, err := app.CurrentSeat(ctx, tx, app.ProcessedUserID, isInMemberRoom)
 		if err != nil {
 			return fmt.Errorf("failed app.CurrentSeat(): %w", err)
 		}
+		jstNow := app.currentTime()
 
 		// validation
 		if err := app.ValidateChange(*changeOption, currentSeat.State); err != nil {
@@ -538,8 +612,23 @@ func (app *WorkspaceApp) Change(ctx context.Context, changeOption *utils.MinWork
 						RealtimeBreakDurationMin: int(realtimeBreakDuration.Minutes()),
 						RemainingBreakMin:        int(remainingBreakDuration.Minutes()),
 					})
+				} else if requestedUntil.After(currentSeat.Until) {
+					// 休憩の終了予定は自動退室予定（Until）を超えられないため、休憩時間の変更だけを見送る
+					// !change の時間指定は休憩時間の範囲で検証される。
+					if maxBreakDurationMin, ok := maxSettableBreakDurationMin(currentSeat, jstNow, app.Configs.Constants.MinBreakDurationMin, app.Configs.Constants.MaxBreakDurationMin); ok {
+						result.Add(usecase.ChangeBreakDurationRejectedAfter{
+							MaxBreakDurationMin: maxBreakDurationMin,
+							RemainingWorkMin:    currentSeat.RemainingWorkMin(jstNow),
+						})
+					} else {
+						result.Add(usecase.ChangeBreakDurationRejectedExitNear{
+							RemainingWorkMin: currentSeat.RemainingWorkMin(jstNow),
+						})
+					}
 				} else { // それ以外ならuntilを変更
-					currentSeat.SetCurrentStateUntil(requestedUntil)
+					if err := currentSeat.SetBreakDuration(requestedUntil); err != nil {
+						return fmt.Errorf("in SetBreakDuration: %w", err)
+					}
 					remainingBreakDuration := requestedUntil.Sub(jstNow)
 					result.Add(usecase.ChangeBreakDurationUpdated{
 						RequestedMin:             changeOption.DurationMin,
@@ -574,10 +663,8 @@ func (app *WorkspaceApp) More(ctx context.Context, moreOption *utils.MoreOption)
 		result = usecase.Result{}
 		moreOption := *moreOption
 
-		jstNow := app.currentTime()
-
 		// 入室しているか？
-		isInMemberRoom, isInGeneralRoom, err := app.IsUserInRoom(ctx, app.ProcessedUserID)
+		isInMemberRoom, isInGeneralRoom, err := app.IsUserInRoom(ctx, tx, app.ProcessedUserID)
 		if err != nil {
 			return fmt.Errorf("failed IsUserInRoom: %w", err)
 		}
@@ -587,10 +674,11 @@ func (app *WorkspaceApp) More(ctx context.Context, moreOption *utils.MoreOption)
 			return nil
 		}
 
-		currentSeat, err := app.CurrentSeat(ctx, app.ProcessedUserID, isInMemberRoom)
+		currentSeat, err := app.CurrentSeat(ctx, tx, app.ProcessedUserID, isInMemberRoom)
 		if err != nil {
 			return fmt.Errorf("failed app.CurrentSeat(): %w", err)
 		}
+		jstNow := app.currentTime()
 
 		// 以降書き込みのみ
 		newSeat := &currentSeat
@@ -692,9 +780,8 @@ func (app *WorkspaceApp) Break(ctx context.Context, breakOption *utils.BreakOpti
 		result = usecase.Result{}
 		breakOption := *breakOption
 
-		jstNow := app.currentTime()
 		// 入室しているか？
-		isInMemberRoom, isInGeneralRoom, err := app.IsUserInRoom(ctx, app.ProcessedUserID)
+		isInMemberRoom, isInGeneralRoom, err := app.IsUserInRoom(ctx, tx, app.ProcessedUserID)
 		if err != nil {
 			return fmt.Errorf("failed IsUserInRoom: %w", err)
 		}
@@ -705,7 +792,7 @@ func (app *WorkspaceApp) Break(ctx context.Context, breakOption *utils.BreakOpti
 		}
 
 		// stateを確認
-		currentSeat, err := app.CurrentSeat(ctx, app.ProcessedUserID, isInMemberRoom)
+		currentSeat, err := app.CurrentSeat(ctx, tx, app.ProcessedUserID, isInMemberRoom)
 		if err != nil {
 			return fmt.Errorf("failed app.CurrentSeat(): %w", err)
 		}
@@ -713,6 +800,8 @@ func (app *WorkspaceApp) Break(ctx context.Context, breakOption *utils.BreakOpti
 			result.Add(usecase.BreakWorkOnly{})
 			return nil
 		}
+
+		jstNow := app.currentTime()
 
 		// 前回の入室または再開から、最低休憩間隔経っているか？
 		currentWorkedMin := int(timeutil.NoNegativeDuration(jstNow.Sub(currentSeat.CurrentStateStartedAt)).Minutes())
@@ -787,7 +876,7 @@ func (app *WorkspaceApp) Resume(ctx context.Context, resumeOption *utils.WorkNam
 		result = usecase.Result{}
 
 		// 入室しているか？
-		isInMemberRoom, isInGeneralRoom, err := app.IsUserInRoom(ctx, app.ProcessedUserID)
+		isInMemberRoom, isInGeneralRoom, err := app.IsUserInRoom(ctx, tx, app.ProcessedUserID)
 		if err != nil {
 			return fmt.Errorf("failed IsUserInRoom: %w", err)
 		}
@@ -798,7 +887,7 @@ func (app *WorkspaceApp) Resume(ctx context.Context, resumeOption *utils.WorkNam
 		}
 
 		// stateを確認
-		currentSeat, err := app.CurrentSeat(ctx, app.ProcessedUserID, isInMemberRoom)
+		currentSeat, err := app.CurrentSeat(ctx, tx, app.ProcessedUserID, isInMemberRoom)
 		if err != nil {
 			return fmt.Errorf("failed app.CurrentSeat(): %w", err)
 		}
@@ -807,9 +896,16 @@ func (app *WorkspaceApp) Resume(ctx context.Context, resumeOption *utils.WorkNam
 			return nil
 		}
 
-		// 再開処理
+		// 自動退室予定（Until）に達した席は再開させず、次の自動退室に任せる。
+		// 再開させると、Until から自動退室までの時間が作業時間に余分に加算される。
 		jstNow := app.currentTime()
 		until := currentSeat.Until
+		if !jstNow.Before(until) {
+			result.Add(usecase.ResumeExitDue{})
+			return nil
+		}
+
+		// 再開処理
 		{
 			// work segmentログ記録
 			breakSegment, err := currentSeat.GenerateWorkSegment(jstNow, isInMemberRoom)
@@ -878,10 +974,8 @@ func (app *WorkspaceApp) Order(ctx context.Context, orderOption *utils.OrderOpti
 		// リトライされても前の試行の結果を持ち越さない
 		result = usecase.Result{}
 
-		jstNow := app.currentTime()
-
 		// 入室しているか？
-		isInMemberRoom, isInGeneralRoom, err := app.IsUserInRoom(ctx, app.ProcessedUserID)
+		isInMemberRoom, isInGeneralRoom, err := app.IsUserInRoom(ctx, tx, app.ProcessedUserID)
 		if err != nil {
 			return fmt.Errorf("failed IsUserInRoom: %w", err)
 		}
@@ -890,6 +984,12 @@ func (app *WorkspaceApp) Order(ctx context.Context, orderOption *utils.OrderOpti
 			result.Add(usecase.OrderEnterOnly{})
 			return nil
 		}
+
+		currentSeat, err := app.CurrentSeat(ctx, tx, app.ProcessedUserID, isInMemberRoom)
+		if err != nil {
+			return fmt.Errorf("failed app.CurrentSeat(): %w", err)
+		}
+		jstNow := app.currentTime()
 
 		// メンバーでないなら本日の注文回数をチェック
 		todayOrderCount, err := app.Repository.CountUserOrdersOfTheDay(ctx, app.ProcessedUserID, jstNow)
@@ -903,11 +1003,6 @@ func (app *WorkspaceApp) Order(ctx context.Context, orderOption *utils.OrderOpti
 				})
 				return nil
 			}
-		}
-
-		currentSeat, err := app.CurrentSeat(ctx, app.ProcessedUserID, isInMemberRoom)
-		if err != nil {
-			return fmt.Errorf("failed app.CurrentSeat(): %w", err)
 		}
 
 		// これ以降は書き込みのみ
@@ -965,7 +1060,6 @@ func (app *WorkspaceApp) Order(ctx context.Context, orderOption *utils.OrderOpti
 }
 
 func (app *WorkspaceApp) Clear(ctx context.Context) error {
-	jstNow := app.currentTime()
 	replyMessage := ""
 	var result usecase.Result
 	txErr := app.RunTransaction(ctx, func(ctx context.Context, tx *firestore.Transaction) error {
@@ -973,7 +1067,7 @@ func (app *WorkspaceApp) Clear(ctx context.Context) error {
 		result = usecase.Result{}
 
 		// 入室しているか？
-		isInMemberRoom, isInGeneralRoom, err := app.IsUserInRoom(ctx, app.ProcessedUserID)
+		isInMemberRoom, isInGeneralRoom, err := app.IsUserInRoom(ctx, tx, app.ProcessedUserID)
 		if err != nil {
 			return fmt.Errorf("failed IsUserInRoom: %w", err)
 		}
@@ -983,10 +1077,11 @@ func (app *WorkspaceApp) Clear(ctx context.Context) error {
 			return nil
 		}
 
-		seat, err := app.CurrentSeat(ctx, app.ProcessedUserID, isInMemberRoom)
+		seat, err := app.CurrentSeat(ctx, tx, app.ProcessedUserID, isInMemberRoom)
 		if err != nil {
 			return fmt.Errorf("failed app.CurrentSeat(): %w", err)
 		}
+		jstNow := app.currentTime()
 
 		// これ以降は書き込みのみ
 

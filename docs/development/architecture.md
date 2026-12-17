@@ -34,7 +34,7 @@ flowchart TD
 | Value | Role | Primary source/consumer |
 | --- | --- | --- |
 | `max_seats` / `member_max_seats` | Current seat-count limit used by the system. | Firestore `config/constants`; backend reconciliation and monitor layout construction |
-| `desired_max_seats` / `desired_member_max_seats` | Requested target. The monitor writes these through the API; the Bot reconciles current limits toward them. | `set_desired_max_seats` Lambda, `WorkspaceApp.AdjustMaxSeats` |
+| `desired_max_seats` / `desired_member_max_seats` | Requested target. The monitor writes these through the API; the Bot reconciles current limits toward them. The Lambda skips the write when both values already match the latest stored values, and otherwise writes both in one update. | `set_desired_max_seats` Lambda, `WorkspaceApp.AdjustMaxSeats` |
 | Basic room seat count | Capacity explicitly represented by the normal room-layout definitions. In fixed mode this becomes the requested capacity. | `youtube-monitor/src/rooms/rooms-config.ts` |
 | Temporary rooms | Extra layouts used to cover variable capacity when more seats are required. | `youtube-monitor/src/rooms/rooms-config.ts`, layout builders |
 
@@ -79,6 +79,18 @@ Server-side Go repository tests and browser Client SDK security rules answer dif
 - Firestore Security Rules govern what browser/client SDK callers can read/write and require client-oriented rule validation when that boundary changes.
 
 See [`../../firebase/README.md`](../../firebase/README.md).
+
+## 座席を読んで書き込むトランザクション
+
+座席は、ライブチャットのコマンドと居座り防止処理・席数調整（Bot）、自動退室と休憩の自動復帰（Lambda）が、別々のトランザクションで更新します。座席ドキュメントは全体を上書きするため、古い座席を根拠に書き込むと、退室済みの席の復活や後任者の席の上書きが起きます。
+
+- 本人の現在席を根拠に書き込むときは、`ReadSeatWithUserID`（`IsUserInRoom` / `CurrentSeat`）にトランザクションを渡して検索します。検索条件に一致する席の集合（0件を含む）が競合検知の対象になり、確定までに席が変われば最新の状態で最初からやり直します。
+- 判定と書き込みに使う時刻は、現在席を読んだ後に試行ごとに取得します。
+- 長時間入室制限や席数の削減による席移動は `moveSeatBySystem` を使います。移動の条件は、席移動のトランザクション内で読んだ現在席に対して判定し直します。退室済みの利用者や、条件を満たさなくなった利用者には、入室・移動・返信のいずれも行いません。
+- 休憩の終了予定（`CurrentStateUntil`）は自動退室予定（`Until`）を超えません。席移動で `Until` が早まる場合は、`Until` を延ばさずに休憩の終了予定を合わせます。
+- 休憩からの復帰は、自動復帰も `!resume` も `Until` より前だけ行います。`Until` に達した休憩席は自動退室に任せ、`Until` より後の時間を作業時間に加算しません。
+
+Firestore Emulator は、トランザクション内クエリでコレクション全体をロックし、別の利用者の操作どうしも競合させます。ロック待ちは約2秒で `Aborted` になり、SDK が再試行します。競合テストは `runSeatRace`（`system/core/workspaceapp/seat_race_integration_test.go`）を使い、時間の経過ではなくトランザクションの試行の開始・終了で順序を固定してください。
 
 ## Formal specifications
 

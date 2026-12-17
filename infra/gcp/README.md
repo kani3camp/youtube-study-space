@@ -197,6 +197,50 @@ MyPage の公開メタデータを削除する 2 つの Cloud Run Job（`mypage-
 
 無効にするときは入力を `false` に戻します。5 件の `delete` になるため、同じ PR の `normal-operations.json` に各アドレスと `["delete"]` を記載します。
 
+## MyPage リクエスト URL のログ除外（S04）
+
+`mypage-api` のリクエストログから OAuth コールバック URL とクエリ付き `/api/` URL を除く既存の除外 `mypage-sensitive-request-url`（`_Default` sink）を、両 root の `module.mypage_request_log_exclusion` で定義しています。filter と不変条件は [モジュールの README](modules/mypage-request-log-exclusion/README.md) を参照してください。
+
+- 有効化は非秘密の入力 `mypage_request_log_exclusion_enabled`（既定 `false`）を、その環境の `normal.tfvars.json` に `true` で記載する通常変更です。既定のままなら、Plan は変わりません。
+- [Plan の検査](scripts/mypage_request_log_exclusion.py)は、この除外について、値を変えない初回の取り込みと、変更のない状態だけを通します。取り込みは、ほかの変更と同じ Plan に混ぜられません。
+- 追加する権限は、Plan 用・Apply 用ロールとも `logging.exclusions.get` だけです。除外の中身を変える必要が生じたら、そのときに書き込み権限の追加と検査の変更を別途レビューします。
+
+手順は両環境で同じです。DEV を終えてから本番へ進みます。**権限より先に有効にすると、その環境の Core の Plan（DEV では PR Plan も）がすべて失敗します。**
+
+1. 実物を読み、`filter` と `disabled`（`false` のときは表示されない）を、project を当てはめた [`main.tf`](modules/mypage-request-log-exclusion/main.tf) と比べます。違えば先へ進みません。
+
+   ```bash
+   PROJECT=test-youtube-study-space   # 本番は youtube-study-space
+   gcloud logging sinks describe _Default --project="$PROJECT" --format='json(exclusions)'
+   ```
+
+2. Plan 用・Apply 用ロールに権限を足します。bootstrap は再実行しません（DEV では WIF と GitHub Environment Secrets まで書き換え、本番では既存ロールの更新に対応しないため）。DEV の Plan 用ロールは [共通ロールへの移行](docs/plan-read-access.md) の前後で違うので、先に付与を読みます。`terraformNormalPlan` があれば移行前、`terraformDevPlanMetadataReadV1` だけなら移行後です。両方ある・どちらもない場合は、権限を足さずに止めて原因を調べます。移行前に足しても、後の移行は妨げません。
+
+   ```bash
+   # DEV だけ: Plan 用 SA に付いているロールを読む
+   gcloud projects get-iam-policy test-youtube-study-space --flatten='bindings[].members' \
+     --filter='bindings.members="serviceAccount:terraform-dev-normal-plan@test-youtube-study-space.iam.gserviceaccount.com"' \
+     --format='value(bindings.role)'
+
+   PLAN_ROLE=terraformNormalPlan   # DEV で移行後なら terraformDevPlanMetadataReadV1
+   for role in "$PLAN_ROLE" terraformNormalApply; do
+     gcloud iam roles update "$role" --project="$PROJECT" --add-permissions=logging.exclusions.get
+     # 追加後の権限を読み戻し、logging.exclusions.get があることを確かめる
+     gcloud iam roles describe "$role" --project="$PROJECT" --format='value(includedPermissions)' | tr ';' '\n' | grep -x logging.exclusions.get
+   done
+   ```
+
+3. 入力を `true` にする PR を作ります。DEV は PR Plan か手動の Plan、本番は `main` へ取り込んだ後の Plan（`component=core`）で、`GCP_NORMAL_IMPORTS: 1` と、`GCP_NORMAL_PLAN` の `changes` が空であることを確かめます。
+4. 同じ HEAD から `operation=apply` を実行し、事後 full-root no-op を確認します。
+5. 合成のコールバック URL とクエリ付きの API URL がログに残らず、クエリのない URL は残ることを確かめます。
+
+戻し方は次のとおりです。
+
+- **Apply の前に Plan が止まった**: 入力を `false` に戻し、手順 1 の照合をやり直します。クラウドの除外は変わっていません。
+- **Apply が途中で失敗した**: 取り込みが済んでいる場合があるので、入力も権限も戻さずに Plan をもう一度実行します。`GCP_NORMAL_IMPORTS` が出れば未取り込み、出ずに変更もなければ取り込み済みです。
+- **足した権限を外す**: 入力が `false` で、取り込みも済んでいないことを確かめ、同じロールに `--remove-permissions=logging.exclusions.get` を実行します。取り込み後は refresh に必要なので外しません。
+- **取り込み後に除外が Terraform の外で変わった・消えた**: Plan が停止します。説明文も含めて、元の内容に手で戻します。
+
 ## 完了済み移行経路の撤去
 
 既存資源の取り込みはDEV・PRODとも完了しています。[Issue #1191](https://github.com/kani3camp/youtube-study-space/issues/1191)に実行記録を残し、
@@ -207,7 +251,7 @@ MyPage の公開メタデータを削除する 2 つの Cloud Run Job（`mypage-
 
 通常Plan/Applyは既存の管理対象・private tfvarsを維持します。既存Secretのwire schema名と4field形式は互換性のため保持し、
 入力・JSON/圧縮処理、State読取とprovider schema検証は`terraform_runtime.py`を使います。
-新しいimportやStateの初期化が必要な場合は、通常Applyへ流さず、目的と権限を明示して別途設計します。通常経路で許可する取り込みは、型と条件を限定した例外（メール認証設定、[本番の主要メール通知先](docs/production-readiness.md#本番の主要メール通知先の採用と通知の修復)）だけです。
+新しいimportやStateの初期化が必要な場合は、通常Applyへ流さず、目的と権限を明示して別途設計します。通常経路で許可する取り込みは、型と条件を限定した例外（メール認証設定、[本番の主要メール通知先](docs/production-readiness.md#本番の主要メール通知先の採用と通知の修復)、[MyPage リクエスト URL のログ除外](#mypage-リクエスト-url-のログ除外s04)）だけです。
 
 ## ディレクトリと現行の責務
 
@@ -239,6 +283,7 @@ python3 -B infra/gcp/tests/test_terraform_normal_ops.py
 python3 -B infra/gcp/tests/test_terraform_normal_ops_native.py
 python3 -B infra/gcp/tests/test_primary_email_adoption.py
 python3 -B infra/gcp/tests/test_mypage_metadata_cleanup_alerts.py
+python3 -B infra/gcp/tests/test_mypage_request_log_exclusion.py
 terraform fmt -check -recursive infra/gcp
 for env in dev prod; do
   (cd "infra/gcp/environments/$env" && terraform init -backend=false -lockfile=readonly && terraform validate)

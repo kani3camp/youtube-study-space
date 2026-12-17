@@ -274,8 +274,20 @@ func (c *FirestoreControllerImplements) ReadSeat(ctx context.Context, tx *firest
 	return seatDoc, nil
 }
 
-func (c *FirestoreControllerImplements) ReadSeatWithUserID(ctx context.Context, userID string, isMemberSeat bool) (SeatDoc, error) {
-	docs, err := c.seatsCollection(isMemberSeat).Where(UserIDDocProperty, "==", userID).Documents(ctx).GetAll()
+// ReadSeatWithUserID は userID の利用者が座っている席を検索する。席がなければ codes.NotFound を返す。
+//
+// tx が nil でなければトランザクション内で検索し、検索条件に一致する席の集合（0件を含む）を競合検知の対象にする。
+// 検索からコミットまでに本人の席が追加・移動・更新・削除されると、トランザクションは Aborted になり最初から再試行される。
+// 検索結果を根拠に書き込む場合は、必ず tx を渡すこと。
+func (c *FirestoreControllerImplements) ReadSeatWithUserID(ctx context.Context, tx *firestore.Transaction, userID string, isMemberSeat bool) (SeatDoc, error) {
+	query := c.seatsCollection(isMemberSeat).Where(UserIDDocProperty, "==", userID)
+	var iter *firestore.DocumentIterator
+	if tx != nil {
+		iter = tx.Documents(query)
+	} else {
+		iter = query.Documents(ctx)
+	}
+	docs, err := iter.GetAll()
 	if err != nil {
 		return SeatDoc{}, fmt.Errorf("query seat by user ID: %w", err)
 	}
@@ -391,14 +403,6 @@ func (c *FirestoreControllerImplements) UpdateWorkNameTrend(ctx context.Context,
 	return c.set(ctx, tx, ref, workNameTrend)
 }
 
-func (c *FirestoreControllerImplements) GetAllUserDocRefs(ctx context.Context) ([]*firestore.DocumentRef, error) {
-	refs, err := c.usersCollection().DocumentRefs(ctx).GetAll()
-	if err != nil {
-		return nil, fmt.Errorf("get all user document references: %w", err)
-	}
-	return refs, nil
-}
-
 func (c *FirestoreControllerImplements) GetAllNonDailyZeroUserDocs(ctx context.Context) *firestore.DocumentIterator {
 	return c.usersCollection().Where(DailyTotalStudySecDocProperty, "!=", 0).Documents(ctx)
 }
@@ -420,17 +424,6 @@ func (c *FirestoreControllerImplements) UpdateLastResetDailyTotalStudyTime(ctx c
 	})
 	if err != nil {
 		return fmt.Errorf("update last daily reset time: %w", err)
-	}
-	return nil
-}
-
-func (c *FirestoreControllerImplements) UpdateLastLongTimeSittingChecked(ctx context.Context, timestamp time.Time) error {
-	ref := c.configCollection().Doc(SystemConstantsConfigDocName)
-	_, err := ref.Update(ctx, []firestore.Update{
-		{Path: LastLongTimeSittingCheckedDocProperty, Value: timestamp},
-	})
-	if err != nil {
-		return fmt.Errorf("update last long-sitting check time: %w", err)
 	}
 	return nil
 }
@@ -466,6 +459,17 @@ func (c *FirestoreControllerImplements) UpdateDesiredMemberMaxSeats(ctx context.
 	})
 }
 
+// UpdateDesiredSeats は一般席とメンバー席の希望席数を1回の書き込みで更新する。
+func (c *FirestoreControllerImplements) UpdateDesiredSeats(ctx context.Context, tx *firestore.Transaction,
+	desiredMaxSeats, desiredMemberMaxSeats int,
+) error {
+	ref := c.configCollection().Doc(SystemConstantsConfigDocName)
+	return c.update(ctx, tx, ref, []firestore.Update{
+		{Path: DesiredMaxSeatsDocProperty, Value: desiredMaxSeats},
+		{Path: DesiredMemberMaxSeatsDocProperty, Value: desiredMemberMaxSeats},
+	})
+}
+
 func (c *FirestoreControllerImplements) UpdateMaxSeats(ctx context.Context, tx *firestore.Transaction, maxSeats int) error {
 	ref := c.configCollection().Doc(SystemConstantsConfigDocName)
 	return c.update(ctx, tx, ref, []firestore.Update{
@@ -477,22 +481,6 @@ func (c *FirestoreControllerImplements) UpdateMemberMaxSeats(ctx context.Context
 	ref := c.configCollection().Doc(SystemConstantsConfigDocName)
 	return c.update(ctx, tx, ref, []firestore.Update{
 		{Path: MemberMaxSeatsDocProperty, Value: memberMaxSeats},
-	})
-}
-
-func (c *FirestoreControllerImplements) UpdateAccessTokenOfChannelCredential(ctx context.Context, tx *firestore.Transaction, accessToken string, expireDate time.Time) error {
-	ref := c.configCollection().Doc(CredentialsConfigDocName)
-	return c.update(ctx, tx, ref, []firestore.Update{
-		{Path: YoutubeChannelAccessTokenDocProperty, Value: accessToken},
-		{Path: YoutubeChannelExpirationDate, Value: expireDate},
-	})
-}
-
-func (c *FirestoreControllerImplements) UpdateAccessTokenOfBotCredential(ctx context.Context, tx *firestore.Transaction, accessToken string, expireDate time.Time) error {
-	ref := c.configCollection().Doc(CredentialsConfigDocName)
-	return c.update(ctx, tx, ref, []firestore.Update{
-		{Path: YoutubeBotAccessTokenDocProperty, Value: accessToken},
-		{Path: YoutubeBotExpirationDateDocProperty, Value: expireDate},
 	})
 }
 
@@ -536,21 +524,6 @@ func (c *FirestoreControllerImplements) Get500OrderHistoryDocIDsBeforeDate(ctx c
 ) *firestore.DocumentIterator {
 	return c.orderHistoryCollection().Where(OrderedAtDocProperty, "<",
 		date).Limit(FirestoreWritesLimitPerRequest).Documents(ctx)
-}
-
-func (c *FirestoreControllerImplements) GetAllUserActivityDocIDsAfterDate(ctx context.Context, date time.Time,
-) *firestore.DocumentIterator {
-	return c.userActivitiesCollection().Where(TakenAtDocProperty, ">=", date).Documents(ctx)
-}
-
-func (c *FirestoreControllerImplements) GetAllUserActivityDocIDsAfterDateForUserAndSeat(ctx context.Context,
-	date time.Time, userID string, seatID int, isMemberSeat bool,
-) ([]UserActivityDoc, error) {
-	iter := c.userActivitiesCollection().Where(TakenAtDocProperty, ">=",
-		date).Where(UserIDDocProperty, "==", userID).Where(SeatIDDocProperty, "==", seatID).
-		Where(IsMemberSeatDocProperty, "==", isMemberSeat).OrderBy(TakenAtDocProperty,
-		firestore.Asc).Documents(ctx)
-	return getDocDataFromIterator[UserActivityDoc](iter)
 }
 
 func (c *FirestoreControllerImplements) GetEnterRoomUserActivityDocIDsAfterDateForUserAndSeat(ctx context.Context,
@@ -606,16 +579,6 @@ func (c *FirestoreControllerImplements) UpdateUserLastPenaltyImposedDays(ctx con
 	ref := c.usersCollection().Doc(userID)
 	return c.update(ctx, tx, ref, []firestore.Update{
 		{Path: LastPenaltyImposedDaysDocProperty, Value: lastPenaltyImposedDays},
-	})
-}
-
-func (c *FirestoreControllerImplements) UpdateUserRPAndLastPenaltyImposedDays(ctx context.Context, tx *firestore.Transaction, userID string,
-	newRP int, newLastPenaltyImposedDays int,
-) error {
-	ref := c.usersCollection().Doc(userID)
-	return c.update(ctx, tx, ref, []firestore.Update{
-		{Path: RankPointDocProperty, Value: newRP},
-		{Path: LastPenaltyImposedDaysDocProperty, Value: newLastPenaltyImposedDays},
 	})
 }
 
@@ -691,28 +654,6 @@ func (c *FirestoreControllerImplements) Get500SeatLimitsAfterUntilInBLACKList(ct
 		collection = c.generalSeatLimitsBLACKListCollection()
 	}
 	return collection.Where(UntilDocProperty, "<", thresholdTime).Limit(FirestoreWritesLimitPerRequest).Documents(ctx)
-}
-
-func (c *FirestoreControllerImplements) DeleteSeatLimitInWHITEList(ctx context.Context, docID string, isMemberSeat bool) error {
-	var collection *firestore.CollectionRef
-	if isMemberSeat {
-		collection = c.memberSeatLimitsWHITEListCollection()
-	} else {
-		collection = c.generalSeatLimitsWHITEListCollection()
-	}
-	ref := collection.Doc(docID)
-	return c.delete(ctx, nil, ref)
-}
-
-func (c *FirestoreControllerImplements) DeleteSeatLimitInBLACKList(ctx context.Context, docID string, isMemberSeat bool) error {
-	var collection *firestore.CollectionRef
-	if isMemberSeat {
-		collection = c.memberSeatLimitsBLACKListCollection()
-	} else {
-		collection = c.generalSeatLimitsBLACKListCollection()
-	}
-	ref := collection.Doc(docID)
-	return c.delete(ctx, nil, ref)
 }
 
 func (c *FirestoreControllerImplements) ReadAllMenuDocsOrderByCode(ctx context.Context) ([]MenuDoc, error) {

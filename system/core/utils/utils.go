@@ -53,30 +53,12 @@ func DivideStringEqually(batchSize int, values []string) [][]string {
 	return batchList
 }
 
-func GetSeatByUserID(seats []repository.SeatDoc, userID string) (repository.SeatDoc, error) {
-	for _, seat := range seats {
-		if seat.UserID == userID {
-			return seat, nil
-		}
-	}
-	return repository.SeatDoc{}, errors.New("no seat found with userID = " + userID)
-}
-
 func GetGcpProjectID(ctx context.Context, clientOption option.ClientOption) (string, error) {
 	creds, err := transport.Creds(ctx, clientOption)
 	if err != nil {
 		return "", fmt.Errorf("load Google credentials: %w", err)
 	}
 	return creds.ProjectID, nil
-}
-
-func Contains[T comparable](s []T, e T) bool {
-	for _, a := range s {
-		if a == e {
-			return true
-		}
-	}
-	return false
 }
 
 func cachedRegex(pattern string) (*regexp.Regexp, error) {

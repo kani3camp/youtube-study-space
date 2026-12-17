@@ -113,6 +113,14 @@ class PlanAccessTest(unittest.TestCase):
         self.assertTrue(all(not change['remove_permissions'] for change in packet['changes'].values()))
         self.assertEqual(op.normalized(op.prepare(fixture(True))['project_policy']), op.normalized(fixture(True)['policy']))
 
+    def test_a_manifest_permission_added_to_a_legacy_role_does_not_block_the_migration(self):
+        snapshot = fixture()
+        legacy = f'projects/{op.PROJECT}/roles/terraformNormalPlan'
+        snapshot['roles'][legacy]['includedPermissions'].append('logging.exclusions.get')
+        change = op.prepare(snapshot)['changes']['terraform-dev-normal-plan']
+        self.assertNotIn('logging.exclusions.get', change['add_permissions'])
+        self.assertEqual(change['remove_permissions'], [])
+
     def test_unexpected_grants_unknown_permissions_parent_keys_and_partial_analysis_fail_closed(self):
         first = next(iter(op.TARGETS));role = next(iter(op.TARGETS[first]))
         mutations = [

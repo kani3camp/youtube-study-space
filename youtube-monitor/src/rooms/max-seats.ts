@@ -1,7 +1,5 @@
+import { numSeatsOfRoomLayouts } from '../lib/common'
 import type { RoomLayout } from '../types/room-layout'
-
-const numSeatsOfRoomLayouts = (layouts: RoomLayout[]): number =>
-	layouts.reduce((count, layout) => count + layout.seats.length, 0)
 
 export const expandSeatsWithTemporaryRooms = (
 	minSeats: number,

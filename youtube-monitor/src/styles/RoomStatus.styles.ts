@@ -2,6 +2,7 @@ import { css } from '@emotion/react'
 import { monitorColor } from './MonitorPalette.styles'
 
 export const roomStatus = css`
+	flex: none;
 	display: flex;
 	align-items: center;
 	gap: 36px;

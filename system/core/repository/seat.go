@@ -49,8 +49,35 @@ func (s *SeatDoc) SetCurrentSegmentStartedAt(now time.Time) {
 	s.CurrentSegmentStartedAt = now
 }
 
-func (s *SeatDoc) SetCurrentStateUntil(newUntil time.Time) {
-	s.CurrentStateUntil = newUntil
+// SetBreakDuration は休憩終了予定時刻（CurrentStateUntil）を変更する。
+// WorkState では Until と CurrentStateUntil の同期（WorkDeadlineMatchesExit）を守るため
+// このメソッドは BreakState のみ許可し、WorkState の変更は SetWorkDuration に限定する。
+// BreakState でも Until を超える休憩終了予定時刻は BreakEndsBeforeExit 違反のため拒否する。
+//
+// 引数:
+//   - newBreakUntil: 新しい休憩終了予定時刻
+//
+// 前提条件:
+//   - s.State == BreakState
+//   - newBreakUntil が s.CurrentStateStartedAt より前でないこと
+//   - newBreakUntil が s.Until を超えないこと
+//
+// 戻り値:
+//   - error: 前提条件を満たさない場合は非 nil。この場合 SeatDoc は変更しない。
+//     正常に更新した場合は nil。
+func (s *SeatDoc) SetBreakDuration(newBreakUntil time.Time) error {
+	if s.State != BreakState {
+		return fmt.Errorf("requires break state: seatID=%d userID=%s state=%s", s.SeatID, s.UserID, s.State)
+	}
+	if newBreakUntil.Before(s.CurrentStateStartedAt) {
+		return fmt.Errorf("break end must not be before break start: seatID=%d userID=%s currentStateStartedAt=%s newBreakUntil=%s", s.SeatID, s.UserID, s.CurrentStateStartedAt, newBreakUntil)
+	}
+	if newBreakUntil.After(s.Until) {
+		return fmt.Errorf("break end must not exceed auto-exit time: seatID=%d userID=%s until=%s newBreakUntil=%s", s.SeatID, s.UserID, s.Until, newBreakUntil)
+	}
+
+	s.CurrentStateUntil = newBreakUntil
+	return nil
 }
 
 func (s *SeatDoc) RealtimeEntryDurationMin(now time.Time) time.Duration {

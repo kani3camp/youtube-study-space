@@ -1,6 +1,13 @@
 import type { Seat, WorkNameTrend } from '../types/api'
-import type { SystemConstants } from './firestore'
+import {
+	findInvalidSystemConstantsFields,
+	type SystemConstants,
+} from './firestore'
 import { MonitorConfigMissingError } from './monitor-access-issues'
+import {
+	InvalidWorkNameTrendError,
+	isValidWorkNameTrend,
+} from './work-name-trend'
 
 type ConstantsSnapshotLike = {
 	exists: () => boolean
@@ -15,6 +22,7 @@ type WorkNameTrendSnapshotLike = {
  * `config/constants` のスナップショットを検証して通知する。
  * ドキュメントが存在しない場合は、不完全な値で最大席数を判断しないよう、
  * 'firestore-config-missing' に分類されるエラーを onReadError に通知する。原因は console にも出す。
+ * 必須項目の欠落や型の不一致も、可変席数モードなどの別の設定と取り違えないようエラーとして通知する。
  * data() は 1 回だけ読む。
  */
 export const handleConstantsSnapshot = (
@@ -31,12 +39,22 @@ export const handleConstantsSnapshot = (
 		onReadError(error)
 		return
 	}
+	const invalidFields = findInvalidSystemConstantsFields(constants)
+	if (invalidFields.length > 0) {
+		const error = new Error(
+			`Firestore document 'config/constants' has missing or malformed fields: ${invalidFields.join(', ')}`,
+		)
+		console.error(error.message)
+		onReadError(error)
+		return
+	}
 	onConstants(constants)
 }
 
 /**
  * `work-name-trend` コレクションのスナップショットを検証して通知する。
- * 0 件の場合は何もしない。複数件の場合は例外を投げず onReadError に通知する。
+ * 0 件または不正なドキュメントの場合は直前の正常な表示を維持するため通知せず無視する。
+ * 複数件の場合は例外を投げず onReadError に通知する。
  */
 export const handleWorkNameTrendSnapshot = (
 	snapshot: WorkNameTrendSnapshotLike,
@@ -54,7 +72,20 @@ export const handleWorkNameTrendSnapshot = (
 		onReadError(error)
 		return
 	}
-	onWorkNameTrend(snapshot.docs[0].data())
+	let workNameTrend: WorkNameTrend
+	try {
+		workNameTrend = snapshot.docs[0].data()
+	} catch (error) {
+		const reason =
+			error instanceof InvalidWorkNameTrendError ? error.reason : 'read_error'
+		console.warn(`Ignored malformed work-name-trend snapshot (${reason})`)
+		return
+	}
+	if (!isValidWorkNameTrend(workNameTrend)) {
+		console.warn('Ignored malformed work-name-trend snapshot (invalid_shape)')
+		return
+	}
+	onWorkNameTrend(workNameTrend)
 }
 
 type SeatsSnapshotLike = {

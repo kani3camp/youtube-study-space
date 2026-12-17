@@ -21,7 +21,9 @@ const Usage: FC = () => {
 				</div>
 				<div css={[sidebarStyles.note, styles.leave]}>
 					{beforeCommand}
-					<span css={sidebarStyles.command}>{LEAVE_COMMAND}</span>
+					<span css={[sidebarStyles.command, styles.leaveCommand]}>
+						{LEAVE_COMMAND}
+					</span>
 					{afterCommand}
 				</div>
 			</div>

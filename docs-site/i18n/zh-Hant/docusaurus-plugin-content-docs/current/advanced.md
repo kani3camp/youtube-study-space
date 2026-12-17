@@ -96,6 +96,17 @@ sidebar_position: 3
 !break min 20
 ```
 
+也可以省略 `min`，只輸入數字。以下兩者含義相同。
+
+```text title="例如：兩者都是休息20分鐘。"
+!break 20
+!break min 20
+```
+
+:::info
+如果加上休息時不能使用的選項（例如 `!break 20 work 散步`），或重複指定時間（例如 `!break 20 min 30`），將會出現錯誤。
+:::
+
 ## !resume
 
 ### 恢復工作

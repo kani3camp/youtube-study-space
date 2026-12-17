@@ -681,7 +681,10 @@ describe('production two-phase deploy and change-set inspection gate', () => {
 		},
 	})
 
-	const sfnPolicyDynamicChange = (policyLogicalId: string = PRODUCTION_SFN_POLICIES[0].policyLogicalId) => ({
+	const sfnPolicyDynamicChange = (
+		policyLogicalId: string = PRODUCTION_SFN_POLICIES[0].policyLogicalId,
+		evaluation: 'Dynamic' | 'Static' = 'Dynamic',
+	) => ({
 		Type: 'Resource',
 		ResourceChange: {
 			Action: 'Modify',
@@ -692,13 +695,155 @@ describe('production two-phase deploy and change-set inspection gate', () => {
 			Details: [
 				{
 					Target: { Attribute: 'Properties', Name: 'PolicyDocument' },
-					Evaluation: 'Dynamic',
+					Evaluation: evaluation,
 					ChangeSource: 'ResourceReference',
 					CausingEntity: PRODUCTION_BATCH_TASK_DEFINITION.logicalId,
 				},
 			],
 		},
 	})
+
+	const ARN_PROPAGATION_TARGET_NAMES: Record<string, string> = {
+		'AWS::Lambda::Permission': 'FunctionName',
+		'AWS::SNS::Subscription': 'Endpoint',
+		'AWS::Logs::SubscriptionFilter': 'DestinationArn',
+		'AWS::Scheduler::Schedule': 'Target',
+		'AWS::IAM::Policy': 'PolicyDocument',
+		'AWS::ApiGateway::Method': 'Integration',
+		'AWS::Events::Rule': 'Targets',
+	}
+
+	const arnPropagationDetail = (
+		causingEntity: string,
+		targetName: string,
+		requiresRecreation = 'Never',
+		overrides: Record<string, unknown> = {},
+	) => ({
+		Target: { Attribute: 'Properties', Name: targetName, RequiresRecreation: requiresRecreation },
+		Evaluation: 'Dynamic',
+		ChangeSource: 'ResourceAttribute',
+		CausingEntity: `${causingEntity}.Arn`,
+		...overrides,
+	})
+
+	const arnPropagationChange = (
+		logicalId: string,
+		resourceType: string,
+		causingEntity: string,
+		details: Record<string, unknown>[] = [
+			arnPropagationDetail(causingEntity, ARN_PROPAGATION_TARGET_NAMES[resourceType]),
+		],
+	) => ({
+		Type: 'Resource',
+		ResourceChange: {
+			Action: 'Modify',
+			LogicalResourceId: logicalId,
+			ResourceType: resourceType,
+			Replacement: 'False',
+			Scope: ['Properties'],
+			Details: details,
+		},
+	})
+
+	const withPropagationReplacement = (change: any, replacement: 'False' | 'Conditional') => {
+		change.ResourceChange.Replacement = replacement
+		for (const detail of change.ResourceChange.Details) {
+			detail.Target.RequiresRecreation = replacement === 'Conditional' ? 'Conditionally' : 'Never'
+		}
+		return change
+	}
+
+	const EXPECTED_LAMBDA_ARN_PROPAGATION = [
+		['snsnotifydiscordAllowInvokeAwsCdkStackAlarmsTopicB2B9E3CEEF84A8BA', 'snsnotifydiscordF72A1D21'],
+		['snsnotifydiscordAlarmsTopic4E887A91', 'snsnotifydiscordF72A1D21'],
+		['snsnotifydiscordAllowInvokeAwsCdkStackBatchCompletionTopic6498E581BABC9560', 'snsnotifydiscordF72A1D21'],
+		['snsnotifydiscordBatchCompletionTopic1B160C97', 'snsnotifydiscordF72A1D21'],
+		['DailyBatchSchedulerRoleDefaultPolicy18A5579B', 'startdailybatchA334E498'],
+		['DailyBatchScheduler', 'startdailybatchA334E498'],
+		['StartDailyBatchErrorLogSubscriptionCanInvokeLambdaA9383B08', 'errorlognotifydiscordD302659E'],
+		['StartDailyBatchErrorLogSubscription15F2CD16', 'errorlognotifydiscordD302659E'],
+		['SetDesiredMaxSeatsErrorLogSubscriptionCanInvokeLambdaB06A4477', 'errorlognotifydiscordD302659E'],
+		['SetDesiredMaxSeatsErrorLogSubscription05011480', 'errorlognotifydiscordD302659E'],
+		['YoutubeOrganizeDatabaseErrorLogSubscriptionCanInvokeLambda2FC5BB88', 'errorlognotifydiscordD302659E'],
+		['YoutubeOrganizeDatabaseErrorLogSubscription19E28B42', 'errorlognotifydiscordD302659E'],
+		['CheckLiveStreamStatusErrorLogSubscriptionCanInvokeLambdaFD97E787', 'errorlognotifydiscordD302659E'],
+		['CheckLiveStreamStatusErrorLogSubscription2F4EEC92', 'errorlognotifydiscordD302659E'],
+		['UpdateWorkNameTrendErrorLogSubscriptionCanInvokeLambda11B41E70', 'errorlognotifydiscordD302659E'],
+		['UpdateWorkNameTrendErrorLogSubscription6B0E81D4', 'errorlognotifydiscordD302659E'],
+		['SnsNotifyDiscordErrorLogSubscriptionCanInvokeLambda515C87CF', 'errorlognotifydiscordD302659E'],
+		['SnsNotifyDiscordErrorLogSubscriptionAA79DAD1', 'errorlognotifydiscordD302659E'],
+		['youtubestudyspacerestapisetdesiredmaxseatsPOSTApiPermissionAwsCdkStackyoutubestudyspacerestapi613F31FEPOSTsetdesiredmaxseats93B6EE8E', 'setdesiredmaxseats77D5E3F2'],
+		['youtubestudyspacerestapisetdesiredmaxseatsPOSTApiPermissionTestAwsCdkStackyoutubestudyspacerestapi613F31FEPOSTsetdesiredmaxseats88AB7566', 'setdesiredmaxseats77D5E3F2'],
+		['youtubestudyspacerestapisetdesiredmaxseatsPOST989C367D', 'setdesiredmaxseats77D5E3F2'],
+		['1minute85A956C2', 'youtubeorganizedatabase6FB356AB'],
+		['1minuteAllowEventRuleAwsCdkStackyoutubeorganizedatabase400362B75884F282', '1minute85A956C2'],
+		['1minuteAllowEventRuleAwsCdkStackchecklivestreamstatusC1FF66151E4C0CF2', '1minute85A956C2'],
+		['15minutesA7F8B756', 'updateworknametrend3D36A6F7'],
+		['15minutesAllowEventRuleAwsCdkStackupdateworknametrend6767A12275639045', '15minutesA7F8B756'],
+	] as const
+
+	let realSynthesizedTemplate: Record<string, any> | undefined
+	const makeRealImageTemplateSummary = () => {
+		if (realSynthesizedTemplate === undefined) {
+			const app = new cdk.App({
+				context: {
+					'aws:cdk:enable-path-metadata': true,
+					'aws:cdk:enable-asset-metadata': true,
+				},
+			})
+			new AwsCdkStack(app, 'AwsCdkStack')
+			realSynthesizedTemplate = app.synth().getStackByName('AwsCdkStack').template as Record<string, any>
+		}
+		const synthesized = structuredClone(realSynthesizedTemplate)
+		const deployed = structuredClone(synthesized)
+		for (const { logicalId } of PRODUCTION_LAMBDA_TARGETS) {
+			deployed.Resources[logicalId].Properties.Code.ImageUri = subImageUri(OLD_TAG)
+			deployed.Resources[logicalId].Metadata['aws:asset:path'] = `asset.${OLD_TAG}`
+		}
+		deployed.Resources[PRODUCTION_BATCH_TASK_DEFINITION.logicalId].Properties.ContainerDefinitions[0].Image =
+			subImageUri(OLD_TAG)
+		return {
+			deployed,
+			synthesized,
+			summary: compareProductionTemplates(deployed, synthesized, prodTarget),
+		}
+	}
+
+	const EVENT_PERMISSION_LAMBDA_ROOTS: Record<string, string> = {
+		'1minuteAllowEventRuleAwsCdkStackyoutubeorganizedatabase400362B75884F282': 'youtubeorganizedatabase6FB356AB',
+		'1minuteAllowEventRuleAwsCdkStackchecklivestreamstatusC1FF66151E4C0CF2': 'checklivestreamstatusEAC797E5',
+		'15minutesAllowEventRuleAwsCdkStackupdateworknametrend6767A12275639045': 'updateworknametrend3D36A6F7',
+	}
+	const makeObservedDownstreamChanges = (synthesized: Record<string, any>) =>
+		EXPECTED_LAMBDA_ARN_PROPAGATION.map(([logicalId, causingEntity]) => {
+			const resourceType = synthesized.Resources[logicalId].Type as string
+			const isConditional = resourceType === 'AWS::Lambda::Permission' || resourceType === 'AWS::SNS::Subscription'
+			const requiresRecreation = isConditional ? 'Conditionally' : 'Never'
+			const eventLambdaRoot = EVENT_PERMISSION_LAMBDA_ROOTS[logicalId]
+			const details = [
+				arnPropagationDetail(
+					causingEntity,
+					eventLambdaRoot === undefined ? ARN_PROPAGATION_TARGET_NAMES[resourceType] : 'SourceArn',
+					requiresRecreation,
+				),
+			]
+			if (eventLambdaRoot !== undefined) {
+				details.push(arnPropagationDetail(eventLambdaRoot, 'FunctionName', requiresRecreation))
+			}
+			if (logicalId === '1minute85A956C2') {
+				details.push(arnPropagationDetail('checklivestreamstatusEAC797E5', 'Targets'))
+			}
+			return withPropagationReplacement(
+				arnPropagationChange(logicalId, resourceType, causingEntity, details),
+				isConditional ? 'Conditional' : 'False',
+			)
+		})
+	const makeObservedProductionChanges = (synthesized: Record<string, any>) => [
+		...PRODUCTION_LAMBDA_TARGETS.map(({ logicalId }) => lambdaChange(logicalId)),
+		batchChange(),
+		...PRODUCTION_SFN_POLICIES.map(({ policyLogicalId }) => sfnPolicyDynamicChange(policyLogicalId, 'Static')),
+		...makeObservedDownstreamChanges(synthesized),
+	]
 
 	test('validates bootstrap ECR image URIs and rejects external images', () => {
 		expect(isAllowedBootstrapImageUri(subImageUri(NEW_TAG), prodTarget)).toBe(true)
@@ -718,20 +863,8 @@ describe('production two-phase deploy and change-set inspection gate', () => {
 		expect(isAllowedBootstrapImageUri({ 'Fn::Sub': 'not-bootstrap:latest' }, prodTarget)).toBe(false)
 	})
 
-	test('allows production Lambda + Batch image update with dynamic SFN policies and executes the verified ChangeSet ARN', async () => {
-		const app = new cdk.App({
-			context: {
-				'aws:cdk:enable-path-metadata': true,
-				'aws:cdk:enable-asset-metadata': true,
-			},
-		})
-		new AwsCdkStack(app, 'AwsCdkStack')
-		const synthesized = structuredClone(app.synth().getStackByName('AwsCdkStack').template) as Record<string, any>
-		const deployed = structuredClone(synthesized)
-		deployed.Resources[PRODUCTION_LAMBDA_TARGETS[0].logicalId].Properties.Code.ImageUri = subImageUri(OLD_TAG)
-		deployed.Resources[PRODUCTION_LAMBDA_TARGETS[0].logicalId].Metadata['aws:asset:path'] = `asset.${OLD_TAG}`
-		deployed.Resources[PRODUCTION_BATCH_TASK_DEFINITION.logicalId].Properties.ContainerDefinitions[0].Image =
-			subImageUri(OLD_TAG)
+	test('allows the observed 38-resource production change set through Toolkit and executes the verified ChangeSet ARN', async () => {
+		const { deployed, synthesized } = makeRealImageTemplateSummary()
 		// 既知の日本語→?化をデプロイ済み・変更セット読み戻しの両方に再現。
 		const mangleSfn = (tpl: Record<string, any>) => {
 			tpl.Resources.dailybatchsfn40EFB89E.Properties.DefinitionString['Fn::Join'][1] =
@@ -759,18 +892,11 @@ describe('production two-phase deploy and change-set inspection gate', () => {
 			templates: { deployed, synthesized, deployedParameters },
 		})
 		const templateDiffs = makeTemplateDiffs({
-			[PRODUCTION_LAMBDA_TARGETS[0].logicalId]: makeLambdaDiff(),
+			...Object.fromEntries(PRODUCTION_LAMBDA_TARGETS.map(({ logicalId }) => [logicalId, makeLambdaDiff()])),
 			[PRODUCTION_BATCH_TASK_DEFINITION.logicalId]: makeBatchDiff(),
 			dailybatchsfn40EFB89E: { isDifferent: true, propertyUpdates: { DefinitionString: {} } },
 		})
-		const changeSet = makeChangeSet(
-			[
-				lambdaChange(),
-				batchChange(),
-				...PRODUCTION_SFN_POLICIES.map((p) => sfnPolicyDynamicChange(p.policyLogicalId)),
-			],
-			{ Parameters: changeSetParams },
-		)
+		const changeSet = makeChangeSet(makeObservedProductionChanges(synthesized), { Parameters: changeSetParams })
 		const cfnClient: ProductionCfnClient = {
 			getDeployedTemplate: jest.fn(async () => deployed),
 			getDeployedParameters: jest.fn(async () => deployedParameters),
@@ -822,6 +948,197 @@ describe('production two-phase deploy and change-set inspection gate', () => {
 		expect(cfnClient.getChangeSetTemplate).toHaveBeenCalledWith(PROD_CHANGESET_ARN)
 		expect(deploy).toHaveBeenCalledTimes(2)
 		expectPublishable(lines)
+	})
+
+	test('accepts the real 38-resource change set including Static SFN references and 26 Lambda Arn downstream changes', () => {
+		const { synthesized, summary } = makeRealImageTemplateSummary()
+		expect(summary.valid).toBe(true)
+		expect(summary.validLambdaImageIds.size).toBe(PRODUCTION_LAMBDA_TARGETS.length)
+		expect(summary.validBatchImageChange).toBe(true)
+
+		const downstream = makeObservedDownstreamChanges(synthesized)
+		expect(downstream).toHaveLength(26)
+		const typeCounts = downstream.reduce<Record<string, number>>((counts, change) => {
+			const type = change.ResourceChange.ResourceType
+			counts[type] = (counts[type] ?? 0) + 1
+			return counts
+		}, {})
+		expect(typeCounts).toEqual({
+			'AWS::Events::Rule': 2,
+			'AWS::Lambda::Permission': 13,
+			'AWS::Logs::SubscriptionFilter': 6,
+			'AWS::Scheduler::Schedule': 1,
+			'AWS::IAM::Policy': 1,
+			'AWS::SNS::Subscription': 2,
+			'AWS::ApiGateway::Method': 1,
+		})
+		expect(
+			downstream.filter((change) =>
+				['1minuteAllowEventRuleAwsCdkStackyoutubeorganizedatabase400362B75884F282', '1minuteAllowEventRuleAwsCdkStackchecklivestreamstatusC1FF66151E4C0CF2', '15minutesAllowEventRuleAwsCdkStackupdateworknametrend6767A12275639045'].includes(
+					change.ResourceChange.LogicalResourceId,
+				),
+			),
+		).toHaveLength(3)
+
+		const conditional = downstream.filter((change) => change.ResourceChange.Replacement === 'Conditional')
+		expect(conditional).toHaveLength(15)
+		expect(conditional.every((change) => ['AWS::Lambda::Permission', 'AWS::SNS::Subscription'].includes(change.ResourceChange.ResourceType))).toBe(true)
+		expect(downstream.filter((change) => change.ResourceChange.Details.length > 1)).toHaveLength(4)
+		const changes = makeObservedProductionChanges(synthesized)
+		expect(changes).toHaveLength(38)
+		expect(() => validateProductionChangeSet(makeChangeSet(changes) as any, summary)).not.toThrow()
+	})
+
+	test('allows an omitted Replacement only for a template-identical direct Lambda Arn dependent', () => {
+		const { synthesized, summary } = makeRealImageTemplateSummary()
+		const logicalId = 'snsnotifydiscordAllowInvokeAwsCdkStackAlarmsTopicB2B9E3CEEF84A8BA'
+		const downstream: any = arnPropagationChange(
+			logicalId,
+			synthesized.Resources[logicalId].Type,
+			'snsnotifydiscordF72A1D21',
+		)
+		delete downstream.ResourceChange.Replacement
+		expect(() =>
+			validateProductionChangeSet(
+				makeChangeSet([lambdaChange('snsnotifydiscordF72A1D21'), downstream]) as any,
+				summary,
+			),
+		).not.toThrow()
+	})
+
+	test('rejects downstream Arn propagation unless every detail and Replacement stays fail-closed', () => {
+		const { synthesized, summary } = makeRealImageTemplateSummary()
+		const logicalId = 'snsnotifydiscordAllowInvokeAwsCdkStackAlarmsTopicB2B9E3CEEF84A8BA'
+		const root = 'snsnotifydiscordF72A1D21'
+		const detail = (overrides: Record<string, unknown> = {}) => ({
+			Target: { Attribute: 'Properties', Name: 'FunctionName', RequiresRecreation: 'Never' },
+			Evaluation: 'Dynamic',
+			ChangeSource: 'ResourceAttribute',
+			CausingEntity: `${root}.Arn`,
+			...overrides,
+		})
+		const cases: Array<[string, unknown[]]> = [
+			['no Lambda update', [arnPropagationChange(logicalId, synthesized.Resources[logicalId].Type, root)]],
+			...['True', 'Never'].map((replacement): [string, unknown[]] => {
+				const change: any = arnPropagationChange(logicalId, synthesized.Resources[logicalId].Type, root)
+				change.ResourceChange.Replacement = replacement
+				return [`Replacement ${replacement}`, [lambdaChange(root), change]]
+			}),
+			['empty Details', [lambdaChange(root), arnPropagationChange(logicalId, synthesized.Resources[logicalId].Type, root, [])]],
+			...[
+				{ Evaluation: 'Static' },
+				{ ChangeSource: 'DirectModification' },
+				{ ChangeSource: 'ResourceReference' },
+				{ ChangeSource: 'ParameterReference' },
+				{ CausingEntity: root },
+				{ CausingEntity: 'UnrelatedResource.Arn' },
+			].map((overrides): [string, unknown[]] => [
+				`invalid detail ${JSON.stringify(overrides)}`,
+				[
+					lambdaChange(root),
+					arnPropagationChange(logicalId, synthesized.Resources[logicalId].Type, root, [detail(overrides)]),
+				],
+			]),
+			[
+				'one Static detail mixed into valid details',
+				[
+					lambdaChange(root),
+					arnPropagationChange(logicalId, synthesized.Resources[logicalId].Type, root, [detail(), detail({ Evaluation: 'Static' })]),
+				],
+			],
+		]
+		for (const [_label, changes] of cases) {
+			expect(() => validateProductionChangeSet(makeChangeSet(changes) as any, summary)).toThrow(ToolkitError)
+		}
+	})
+
+	test('rejects Conditional outside exact observed types/properties and whenever an Arn source can be replaced', () => {
+		const { summary } = makeRealImageTemplateSummary()
+		const conditionalPermission = withPropagationReplacement(
+			arnPropagationChange(
+				'snsnotifydiscordAllowInvokeAwsCdkStackAlarmsTopicB2B9E3CEEF84A8BA',
+				'AWS::Lambda::Permission',
+				'snsnotifydiscordF72A1D21',
+				[arnPropagationDetail('snsnotifydiscordF72A1D21', 'Principal', 'Conditionally')],
+			),
+			'Conditional',
+		)
+		const conditionalScheduler = withPropagationReplacement(
+			arnPropagationChange('DailyBatchScheduler', 'AWS::Scheduler::Schedule', 'startdailybatchA334E498'),
+			'Conditional',
+		)
+		const conditionalPolicy = withPropagationReplacement(
+			arnPropagationChange(
+				'DailyBatchSchedulerRoleDefaultPolicy18A5579B',
+				'AWS::IAM::Policy',
+				'startdailybatchA334E498',
+			),
+			'Conditional',
+		)
+		const conditionalRule = withPropagationReplacement(
+			arnPropagationChange('1minute85A956C2', 'AWS::Events::Rule', 'youtubeorganizedatabase6FB356AB'),
+			'Conditional',
+		)
+		const conditionalEventPermission = withPropagationReplacement(
+			arnPropagationChange(
+				'1minuteAllowEventRuleAwsCdkStackyoutubeorganizedatabase400362B75884F282',
+				'AWS::Lambda::Permission',
+				'1minute85A956C2',
+				[
+					arnPropagationDetail('1minute85A956C2', 'SourceArn', 'Conditionally'),
+					arnPropagationDetail('youtubeorganizedatabase6FB356AB', 'FunctionName', 'Conditionally'),
+				],
+			),
+			'Conditional',
+		)
+		const cases = [
+			[lambdaChange('snsnotifydiscordF72A1D21'), conditionalPermission],
+			[lambdaChange('startdailybatchA334E498'), conditionalScheduler],
+			[lambdaChange('startdailybatchA334E498'), conditionalPolicy],
+			[lambdaChange('youtubeorganizedatabase6FB356AB'), conditionalRule],
+			[lambdaChange('youtubeorganizedatabase6FB356AB'), conditionalRule, conditionalEventPermission],
+		]
+		for (const changes of cases) {
+			expect(() => validateProductionChangeSet(makeChangeSet(changes) as any, summary)).toThrow(ToolkitError)
+		}
+	})
+
+	test('rejects unrelated resources, non-direct graph edges, and downstream roots without an actual Lambda update', () => {
+		const { synthesized, summary } = makeRealImageTemplateSummary()
+		const cases = [
+			[
+				lambdaChange('snsnotifydiscordF72A1D21'),
+				arnPropagationChange('AlarmsTopicEmailSubscription', 'AWS::SNS::Subscription', 'snsnotifydiscordF72A1D21'),
+			],
+			[
+				lambdaChange('youtubeorganizedatabase6FB356AB'),
+				arnPropagationChange('StartDailyBatchErrorLogSubscription15F2CD16', 'AWS::Logs::SubscriptionFilter', '1minute85A956C2'),
+			],
+			[
+				lambdaChange('snsnotifydiscordF72A1D21'),
+				arnPropagationChange('StartDailyBatchErrorLogSubscription15F2CD16', 'AWS::Logs::SubscriptionFilter', 'errorlognotifydiscordD302659E'),
+			],
+		]
+		for (const changes of cases) {
+			expect(() => validateProductionChangeSet(makeChangeSet(changes) as any, summary)).toThrow(ToolkitError)
+		}
+	})
+
+	test('rejects a statically tampered downstream IAM policy even with an otherwise valid Arn change entry', () => {
+		const { deployed, synthesized } = makeRealImageTemplateSummary()
+		synthesized.Resources.DailyBatchSchedulerRoleDefaultPolicy18A5579B.Properties.PolicyDocument.Statement[0].Action =
+			'lambda:InvokeFunction*'
+		const summary = compareProductionTemplates(deployed, synthesized, prodTarget)
+		expect(summary.valid).toBe(false)
+		const changes = [
+			lambdaChange('startdailybatchA334E498'),
+			arnPropagationChange(
+				'DailyBatchSchedulerRoleDefaultPolicy18A5579B',
+				'AWS::IAM::Policy',
+				'startdailybatchA334E498',
+			),
+		]
+		expect(() => validateProductionChangeSet(makeChangeSet(changes) as any, summary)).toThrow(ToolkitError)
 	})
 
 	test('skips execute-change-set when production prepared change set is a noOp', async () => {

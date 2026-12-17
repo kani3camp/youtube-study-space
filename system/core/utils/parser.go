@@ -36,80 +36,63 @@ func ParseCommand(fullString string, isMember bool) (*CommandDetails, string) {
 
 	if strings.HasPrefix(fullString, CommandPrefix) || strings.HasPrefix(fullString, MemberCommandPrefix) {
 		slice := strings.Split(fullString, HalfWidthSpace)
-		switch slice[0] {
+		// コマンド名だけを ASCII 英字の大文字・小文字を区別せずに比較する。
+		// 引数は入力どおりの先頭トークン境界で切り出し、作業名などの表記を保つ。
+		commandToken := slice[0]
+		argStr := strings.TrimPrefix(fullString, commandToken)
+		switch toLowerASCII(commandToken) {
 		case MemberInCommand:
-			argStr := strings.TrimPrefix(fullString, MemberInCommand)
 			return ParseIn(argStr, true, false, 0)
 		case InCommand:
-			argStr := strings.TrimPrefix(fullString, InCommand)
 			return ParseIn(argStr, false, false, 0)
 		case MemberWorkCommand:
-			argStr := strings.TrimPrefix(fullString, MemberWorkCommand)
 			return ParseIn(argStr, true, false, 0)
 		case WorkCommand:
-			argStr := strings.TrimPrefix(fullString, WorkCommand)
 			return ParseIn(argStr, false, false, 0)
 		case OutCommand:
 			return &CommandDetails{
 				CommandType: Out,
 			}, ""
 		case InfoCommand:
-			argStr := strings.TrimPrefix(fullString, InfoCommand)
 			return ParseInfo(argStr)
 		case MyCommand:
-			argStr := strings.TrimPrefix(fullString, MyCommand)
 			return ParseMy(argStr)
 		case ChangeCommand:
-			argStr := strings.TrimPrefix(fullString, ChangeCommand)
 			return ParseChange(argStr)
 		case SeatCommand:
-			argStr := strings.TrimPrefix(fullString, SeatCommand)
 			return ParseSeat(argStr)
 		case ReportCommand:
 			// NOTE: !reportの場合は全文を送信する。
 			return ParseReport(fullString)
 		case KickCommand:
-			argStr := strings.TrimPrefix(fullString, KickCommand)
 			return ParseKick(argStr, false)
 		case MemberKickCommand:
-			argStr := strings.TrimPrefix(fullString, MemberKickCommand)
 			return ParseKick(argStr, true)
 		case CheckCommand:
-			argStr := strings.TrimPrefix(fullString, CheckCommand)
 			return ParseCheck(argStr, false)
 		case MemberCheckCommand:
-			argStr := strings.TrimPrefix(fullString, MemberCheckCommand)
 			return ParseCheck(argStr, true)
 		case BlockCommand:
-			argStr := strings.TrimPrefix(fullString, BlockCommand)
 			return ParseBlock(argStr, false)
 		case MemberBlockCommand:
-			argStr := strings.TrimPrefix(fullString, MemberBlockCommand)
 			return ParseBlock(argStr, true)
 		case OkawariCommand:
-			argStr := strings.TrimPrefix(fullString, OkawariCommand)
 			return ParseMore(argStr)
 		case MoreCommand:
-			argStr := strings.TrimPrefix(fullString, MoreCommand)
 			return ParseMore(argStr)
 		case RestCommand:
-			argStr := strings.TrimPrefix(fullString, RestCommand)
 			return ParseBreak(argStr)
 		case ChillCommand:
-			argStr := strings.TrimPrefix(fullString, ChillCommand)
 			return ParseBreak(argStr)
 		case BreakCommand:
-			argStr := strings.TrimPrefix(fullString, BreakCommand)
 			return ParseBreak(argStr)
 		case ResumeCommand:
-			argStr := strings.TrimPrefix(fullString, ResumeCommand)
 			return ParseResume(argStr)
 		case RankCommand:
 			return &CommandDetails{
 				CommandType: Rank,
 			}, ""
 		case OrderCommand:
-			argStr := strings.TrimPrefix(fullString, OrderCommand)
 			return ParseOrder(argStr)
 		case ClearCommand, ClearShortCommand:
 			return &CommandDetails{
@@ -117,11 +100,9 @@ func ParseCommand(fullString string, isMember bool) (*CommandDetails, string) {
 			}, ""
 		default: // !席番号 or 間違いコマンド
 			// "!席番号" or "/席番号" かも
-			if num, err := strconv.Atoi(strings.TrimPrefix(slice[0], CommandPrefix)); err == nil {
-				argStr := strings.TrimPrefix(fullString, slice[0])
+			if num, err := strconv.Atoi(strings.TrimPrefix(commandToken, CommandPrefix)); err == nil {
 				return ParseSeatIn(num, argStr, false)
-			} else if num, err := strconv.Atoi(strings.TrimPrefix(slice[0], MemberCommandPrefix)); err == nil {
-				argStr := strings.TrimPrefix(fullString, slice[0])
+			} else if num, err := strconv.Atoi(strings.TrimPrefix(commandToken, MemberCommandPrefix)); err == nil {
 				return ParseSeatIn(num, argStr, true)
 			}
 
@@ -134,6 +115,19 @@ func ParseCommand(fullString string, isMember bool) (*CommandDetails, string) {
 	return &CommandDetails{
 		CommandType: NotCommand,
 	}, ""
+}
+
+// toLowerASCII は ASCII 英字 A-Z だけを小文字にする。
+// strings.ToLower / strings.EqualFold は Kelvin 記号（U+212A）などの非 ASCII 文字を
+// ASCII 英字へ畳み込むため、コマンド名の比較には使わない。
+func toLowerASCII(s string) string {
+	b := []byte(s)
+	for i, c := range b {
+		if 'A' <= c && c <= 'Z' {
+			b[i] = c + ('a' - 'A')
+		}
+	}
+	return string(b)
 }
 
 func ReplaceEmojiCommandToText(fullString string) (string, string) {
@@ -570,16 +564,27 @@ func ParseBreak(argStr string) (*CommandDetails, string) {
 		}, ""
 	}
 
-	if fields[0] != TimeOptionKey {
-		return nil, i18nmsg.ParseInvalidOption()
-	}
-	if len(fields) != 2 {
-		return nil, i18nmsg.ParseCheckOption(TimeOptionPrefix)
-	}
-
-	durationMin, err := strconv.Atoi(fields[1])
-	if err != nil {
-		return nil, i18nmsg.ParseCheckOption(TimeOptionPrefix)
+	var durationMin int
+	if fields[0] == TimeOptionKey {
+		if len(fields) != 2 {
+			return nil, i18nmsg.ParseCheckOption(TimeOptionPrefix)
+		}
+		value, err := strconv.Atoi(fields[1])
+		if err != nil {
+			return nil, i18nmsg.ParseCheckOption(TimeOptionPrefix)
+		}
+		durationMin = value
+	} else {
+		// NOTE: `!break 10` は `!break min=10` と同じ。数字のあとに別の語が続く場合は、
+		// どれが休憩時間か推測せずエラーにする（workなど休憩で使えないオプションもここで弾く）。
+		if len(fields) != 1 {
+			return nil, i18nmsg.ParseInvalidOption()
+		}
+		value, err := strconv.Atoi(fields[0])
+		if err != nil {
+			return nil, i18nmsg.ParseInvalidOption()
+		}
+		durationMin = value
 	}
 	option.IsDurationMinSet = true
 	option.DurationMin = durationMin

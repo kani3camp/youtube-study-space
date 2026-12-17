@@ -375,14 +375,9 @@ export class GitHubOidcDeployStack extends cdk.Stack {
 										'cloudformation:DescribeStacks',
 										'cloudformation:GetTemplate',
 										'cloudformation:DescribeStackEvents',
+										'cloudformation:DescribeChangeSet',
 										'cloudformation:ListStackResources',
 									],
-								},
-								{
-									Effect: 'Allow',
-									Resource: stack,
-									Action: 'cloudformation:DescribeChangeSet',
-									Condition: nameCondition(['cdk-diff-change-set-*']),
 								},
 								{
 									Effect: 'Allow',

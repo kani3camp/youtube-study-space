@@ -59,8 +59,7 @@ func (app *WorkspaceApp) OrganizeDBAutoExit(ctx context.Context, isMemberRoom bo
 	for _, seatSnapshot := range candidateSeatsSnapshot {
 		liveChatMessage := ""
 		txErr := app.RunTransaction(ctx, func(ctx context.Context, tx *firestore.Transaction) error {
-			liveChatMessage = ""        // リトライされても前の試行の結果を持ち越さない
-			jstNow := app.currentTime() // スナップショットごとに最新の時刻を取得
+			liveChatMessage = "" // リトライされても前の試行の結果を持ち越さない
 			app.SetProcessedUser(seatSnapshot.UserID, seatSnapshot.UserDisplayName, seatSnapshot.UserProfileImageURL, false, false, isMemberRoom)
 
 			// 現在も存在しているか
@@ -82,6 +81,8 @@ func (app *WorkspaceApp) OrganizeDBAutoExit(ctx context.Context, isMemberRoom bo
 				return fmt.Errorf("in ReadUser(): %w", err)
 			}
 
+			// 読み取りは競合で待たされうるため、期限の判定に使う時刻は読み取りの後に取得する。
+			jstNow := app.currentTime()
 			autoExit := seat.Until.Before(jstNow) // 自動退室時刻を過ぎていたら自動退室
 
 			// 以下書き込みのみ
@@ -128,8 +129,7 @@ func (app *WorkspaceApp) OrganizeDBResume(ctx context.Context, isMemberRoom bool
 	for _, seatSnapshot := range candidateSeatsSnapshot {
 		liveChatMessage := ""
 		txErr := app.RunTransaction(ctx, func(ctx context.Context, tx *firestore.Transaction) error {
-			liveChatMessage = ""        // リトライされても前の試行の結果を持ち越さない
-			jstNow := app.currentTime() // snapshotごとに最新の時刻を取得
+			liveChatMessage = "" // リトライされても前の試行の結果を持ち越さない
 			app.SetProcessedUser(seatSnapshot.UserID, seatSnapshot.UserDisplayName, seatSnapshot.UserProfileImageURL, false, false, isMemberRoom)
 
 			// 現在も存在しているか
@@ -146,7 +146,11 @@ func (app *WorkspaceApp) OrganizeDBResume(ctx context.Context, isMemberRoom bool
 				return nil
 			}
 
-			resume := seat.State == repository.BreakState && seat.CurrentStateUntil.Before(jstNow)
+			// 自動退室予定（Until）に達した席は復帰させず、次の自動退室に任せる。
+			// 復帰させると Until より後に作業が始まり、自動退室までの時間が作業時間に余分に加算される。
+			// 席の読み取りは競合で待たされうるため、判定に使う時刻は読み取りの後に取得する。
+			jstNow := app.currentTime()
+			resume := seat.State == repository.BreakState && seat.CurrentStateUntil.Before(jstNow) && jstNow.Before(seat.Until)
 
 			// 以下書き込みのみ
 
@@ -265,39 +269,19 @@ func (app *WorkspaceApp) OrganizeDBForceMove(ctx context.Context, seatsSnapshot 
 		}
 		if forcedMove { // 長時間入室制限による強制席移動。nested transactionとならないよう、RunTransactionの外側で実行
 			seatIDStr := presenter.SeatIDStr(seatSnapshot.SeatID, isMemberSeat)
-			app.MessageToLiveChat(ctx, i18nmsg.OthersForceMove(app.ProcessedUserDisplayName, seatIDStr))
-
-			inOption := systemSeatMoveInOption(seatSnapshot, isMemberSeat, app.currentTime())
-			if err := app.In(ctx, &inOption); err != nil {
+			move := systemSeatMove{
+				// 長時間入室制限の判定は、判定した席に同じセッションで座り続けている間だけ有効。
+				isTarget: func(currentSeat repository.SeatDoc, isInMemberSeat bool) bool {
+					return isInMemberSeat == isMemberSeat && currentSeat.SeatID == seatSnapshot.SeatID && currentSeat.SessionID == seatSnapshot.SessionID
+				},
+				announcement: i18nmsg.OthersForceMove(app.ProcessedUserDisplayName, seatIDStr),
+			}
+			if err := app.moveSeatBySystem(ctx, isMemberSeat, move); err != nil {
 				return fmt.Errorf("%sさん（%s）の自動席移動処理中にエラーが発生しました: %w", app.ProcessedUserDisplayName, app.ProcessedUserID, err)
 			}
 		}
 	}
 	return nil
-}
-
-func (app *WorkspaceApp) DailyOrganizeDB(ctx context.Context) ([]string, error) {
-	slog.Info(utils.NameOf(app.DailyOrganizeDB))
-	var ownerMessage string
-
-	slog.Info("一時的累計作業時間をリセット")
-	dailyResetCount, err := app.ResetDailyTotalStudyTime(ctx)
-	if err != nil {
-		return []string{}, fmt.Errorf("in ResetDailyTotalStudyTime(): %w", err)
-	}
-	ownerMessage += "\nsuccessfully reset daily total study time. (" + strconv.Itoa(dailyResetCount) + " users)"
-
-	slog.Info("RP関連の情報更新・ペナルティ処理を行うユーザーのIDのリストを取得")
-	userIDsToProcessRP, err := app.GetUserIDsToProcessRP(ctx)
-	if err != nil {
-		return []string{}, fmt.Errorf("in GetUserIDsToProcessRP(): %w", err)
-	}
-
-	ownerMessage += "\n過去31日以内に入室した人数（RP処理対象）: " + strconv.Itoa(len(userIDsToProcessRP))
-	ownerMessage += "\n本日のDailyOrganizeDB()処理が完了しました（RP更新処理以外）。"
-	app.MessageToOwner(ctx, ownerMessage)
-	slog.Info("finished " + utils.NameOf(app.DailyOrganizeDB))
-	return userIDsToProcessRP, nil
 }
 
 func (app *WorkspaceApp) ResetDailyTotalStudyTime(ctx context.Context) (int, error) {
@@ -331,36 +315,6 @@ func (app *WorkspaceApp) ResetDailyTotalStudyTime(ctx context.Context) (int, err
 		app.MessageToOwner(ctx, "all user's daily total study times are already reset today.")
 		return 0, nil
 	}
-}
-
-func (app *WorkspaceApp) UpdateUserRPBatch(ctx context.Context, userIDs []string, timeLimitSeconds int) []string {
-	startTime := app.currentTime()
-	var doneUserIDs []string
-	for _, userID := range userIDs {
-		// 時間チェック
-		now := app.currentTime()
-		duration := now.Sub(startTime)
-		if int(duration.Seconds()) > timeLimitSeconds {
-			return userIDs
-		}
-
-		// 処理
-		if err := app.UpdateUserRP(ctx, userID, now); err != nil {
-			app.MessageToOwnerWithError(ctx, "failed to UpdateUserRP, while processing "+userID, err)
-			// pass. mark user as done
-		}
-		doneUserIDs = append(doneUserIDs, userID)
-	}
-
-	var remainingUserIDs []string
-	for _, userID := range userIDs {
-		if utils.Contains(doneUserIDs, userID) {
-			continue
-		} else {
-			remainingUserIDs = append(remainingUserIDs, userID)
-		}
-	}
-	return remainingUserIDs
 }
 
 func (app *WorkspaceApp) UpdateUserRP(ctx context.Context, userID string, jstNow time.Time) error {

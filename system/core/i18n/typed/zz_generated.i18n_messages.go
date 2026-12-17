@@ -106,9 +106,19 @@ func CommandInSeatMove(username string, workName string, fromSeat string, toSeat
 	return engine.TranslateDefault("command-in:seat-move", username, workName, fromSeat, toSeat, workedMin, rpEarned, untilExitMin)
 }
 
+// CommandInSeatMoveNoWork: key "command-in:seat-move-no-work"
+func CommandInSeatMoveNoWork(username string, fromSeat string, toSeat string, workedMin int, rpEarned string, untilExitMin int) string {
+	return engine.TranslateDefault("command-in:seat-move-no-work", username, fromSeat, toSeat, workedMin, rpEarned, untilExitMin)
+}
+
 // CommandInStart: key "command-in:start"
 func CommandInStart(username string, workName string, untilExitMin int, seat string) string {
 	return engine.TranslateDefault("command-in:start", username, workName, untilExitMin, seat)
+}
+
+// CommandInStartNoWork: key "command-in:start-no-work"
+func CommandInStartNoWork(username string, untilExitMin int, seat string) string {
+	return engine.TranslateDefault("command-in:start-no-work", username, untilExitMin, seat)
 }
 
 // CommandInMemberSeatForbidden: key "command-in:member-seat-forbidden"
@@ -296,6 +306,16 @@ func CommandChangeBreakDurationBefore(requestedMin int, realtimeBreakDurationMin
 	return engine.TranslateDefault("command-change:break-duration-before", requestedMin, realtimeBreakDurationMin, remainingBreakMin)
 }
 
+// CommandChangeBreakDurationAfter: key "command-change:break-duration-after"
+func CommandChangeBreakDurationAfter(maxBreakDurationMin int, remainingWorkMin int) string {
+	return engine.TranslateDefault("command-change:break-duration-after", maxBreakDurationMin, remainingWorkMin)
+}
+
+// CommandChangeBreakDurationExitNear: key "command-change:break-duration-exit-near"
+func CommandChangeBreakDurationExitNear(remainingWorkMin int) string {
+	return engine.TranslateDefault("command-change:break-duration-exit-near", remainingWorkMin)
+}
+
 // CommandChangeBreakDuration: key "command-change:break-duration"
 func CommandChangeBreakDuration(requestedMin int, realtimeBreakDurationMin int, remainingBreakMin int) string {
 	return engine.TranslateDefault("command-change:break-duration", requestedMin, realtimeBreakDurationMin, remainingBreakMin)
@@ -346,6 +366,11 @@ func CommandResumeBreakOnly(username string) string {
 	return engine.TranslateDefault("command-resume:break-only", username)
 }
 
+// CommandResumeExitDue: key "command-resume:exit-due"
+func CommandResumeExitDue(username string, inCommand string) string {
+	return engine.TranslateDefault("command-resume:exit-due", username, inCommand)
+}
+
 // CommandResumeWork: key "command-resume:work"
 func CommandResumeWork(username string, seat string, untilExitMin int) string {
 	return engine.TranslateDefault("command-resume:work", username, seat, untilExitMin)
@@ -374,6 +399,16 @@ func OthersForceMove(username string, seat string) string {
 // OthersClearWork: key "others:clear-work"
 func OthersClearWork(username string, seat string) string {
 	return engine.TranslateDefault("others:clear-work", username, seat)
+}
+
+// HintAddPrefix: key "hint:add-prefix"
+func HintAddPrefix(example string) string {
+	return engine.TranslateDefault("hint:add-prefix", example)
+}
+
+// HintInSeatNumber: key "hint:in-seat-number"
+func HintInSeatNumber(seatCommand string, inCommand string) string {
+	return engine.TranslateDefault("hint:in-seat-number", seatCommand, inCommand)
 }
 
 // ParseInvalidSeatId: key "parse:invalid-seat-id"

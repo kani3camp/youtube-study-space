@@ -1,5 +1,11 @@
 // 開発サーバー専用の合成検証エントリーポイント。index.htmlと本番ビルド入力から除外する。
 // 製品ランタイムのモックモードは有効にしない。
+import {
+	createMemoryHistory,
+	createRootRoute,
+	createRouter,
+	RouterContextProvider,
+} from '@tanstack/react-router'
 import { useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import fixture from '../../docs/mypage/fixtures/available.json'
@@ -94,5 +100,17 @@ if (import.meta.env.DEV) {
 			reason: 'METADATA_TOO_OLD',
 		}
 	const root = document.getElementById('root')
-	if (root) createRoot(root).render(<VisualApp initial={state} />)
+	if (root)
+		createRoot(root).render(
+			// MyPageView の内部遷移は TanStack Router の Link を使うため、
+			// 表示確認でもルーターの文脈だけ用意する（遷移の検証は対象外）。
+			<RouterContextProvider
+				router={createRouter({
+					routeTree: createRootRoute(),
+					history: createMemoryHistory(),
+				})}
+			>
+				<VisualApp initial={state} />
+			</RouterContextProvider>,
+		)
 }

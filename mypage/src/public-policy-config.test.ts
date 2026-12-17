@@ -4,6 +4,7 @@ import {
 	isValidCalendarDate,
 	OPERATOR_NAME,
 	POLICY_EFFECTIVE_DATE,
+	POLICY_PRIVACY_REVISED_DATE,
 	POLICY_VERSIONS,
 	publicPolicyConfig,
 } from './public-policy-config'
@@ -36,6 +37,12 @@ describe('public policy constants', () => {
 		expect(isValidCalendarDate('2028-02-29')).toBe(true)
 		expect(isValidCalendarDate(20261120)).toBe(false)
 	})
+	it('keeps the privacy revision date a real date that is not before the effective date', () => {
+		if (POLICY_PRIVACY_REVISED_DATE === undefined) return
+		expect(isValidCalendarDate(POLICY_PRIVACY_REVISED_DATE)).toBe(true)
+		if (POLICY_EFFECTIVE_DATE !== undefined)
+			expect(POLICY_PRIVACY_REVISED_DATE >= POLICY_EFFECTIVE_DATE).toBe(true)
+	})
 	it.each([
 		[
 			'test-youtube-study-space',
@@ -51,6 +58,7 @@ describe('public policy constants', () => {
 			operatorName: OPERATOR_NAME,
 			contactURL: form,
 			effectiveDate: POLICY_EFFECTIVE_DATE,
+			privacyRevisedDate: POLICY_PRIVACY_REVISED_DATE,
 		})
 	})
 	it.each([undefined, '', 'synthetic-unknown-project'])(

@@ -8,6 +8,7 @@ import type {
 import type { Menu, Seat, SeatAppearance, WorkNameTrend } from '../types/api'
 import { getFirebaseConfig } from './firebase-config'
 import { seatAppearanceV2SchemaVersion } from './seat-appearance-schema'
+import { parseWorkNameTrendFromFirestore } from './work-name-trend'
 
 export { getFirebaseConfig } from './firebase-config'
 
@@ -22,6 +23,38 @@ export type SystemConstants = {
 	youtube_membership_enabled: boolean
 	fixed_max_seats_enabled: boolean
 }
+
+const isBoolean = (value: unknown): boolean => typeof value === 'boolean'
+
+/** 席数制御に使う項目はすべて必須。項目を増やすときは検証も必ず定義する。 */
+const systemConstantsValidators: Record<
+	keyof SystemConstants,
+	(value: unknown) => boolean
+> = {
+	max_seats: Number.isInteger,
+	member_max_seats: Number.isInteger,
+	min_vacancy_rate: Number.isFinite,
+	youtube_membership_enabled: isBoolean,
+	fixed_max_seats_enabled: isBoolean,
+}
+
+const systemConstantsFields = Object.keys(
+	systemConstantsValidators,
+) as (keyof SystemConstants)[]
+
+/** 欠けている項目と型が合わない項目の名前を返す。空なら席数制御に使える。 */
+export const findInvalidSystemConstantsFields = (
+	constants: SystemConstants,
+): (keyof SystemConstants)[] =>
+	systemConstantsFields.filter(
+		(field) => !systemConstantsValidators[field](constants[field]),
+	)
+
+/** 席数制御に使う項目の値がすべて同じか。 */
+export const isSameSystemConstants = (
+	a: SystemConstants,
+	b: SystemConstants,
+): boolean => systemConstantsFields.every((field) => a[field] === b[field])
 
 export const firestoreConstantsConverter: FirestoreDataConverter<SystemConstants> =
 	{
@@ -175,16 +208,6 @@ export const firestoreWorkNameTrendConverter: FirestoreDataConverter<WorkNameTre
 			snapshot: QueryDocumentSnapshot,
 			options: SnapshotOptions,
 		): WorkNameTrend {
-			const data = snapshot.data(options)
-			// バックエンドの空の配列は null として届く。
-			const ranking: WorkNameTrend['ranking'] = data.ranking ?? []
-			return {
-				ranking: ranking.map((item) => ({
-					...item,
-					genre: readText(item.genre),
-					examples: (item.examples ?? []).map(readText),
-				})),
-				ranked_at: data['ranked-at'],
-			}
+			return parseWorkNameTrendFromFirestore(snapshot.data(options))
 		},
 	}

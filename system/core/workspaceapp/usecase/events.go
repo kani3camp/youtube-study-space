@@ -95,6 +95,23 @@ type ChangeBreakDurationRejectedBefore struct {
 
 func (ChangeBreakDurationRejectedBefore) isEvent() {}
 
+// ChangeBreakDurationRejectedAfter は、休憩の終了予定が自動退室予定（Until）を超えるため
+// 休憩時間の変更だけを見送ったことを表す。
+type ChangeBreakDurationRejectedAfter struct {
+	MaxBreakDurationMin int
+	RemainingWorkMin    int
+}
+
+func (ChangeBreakDurationRejectedAfter) isEvent() {}
+
+// ChangeBreakDurationRejectedExitNear は、自動退室予定（Until）が近く、
+// 指定できる休憩時間がないため休憩時間の変更だけを見送ったことを表す。
+type ChangeBreakDurationRejectedExitNear struct {
+	RemainingWorkMin int
+}
+
+func (ChangeBreakDurationRejectedExitNear) isEvent() {}
+
 type ChangeBreakDurationUpdated struct {
 	RequestedMin             int
 	RealtimeBreakDurationMin int
@@ -183,6 +200,11 @@ func (ResumeEnterOnly) isEvent() {}
 type ResumeBreakOnly struct{}
 
 func (ResumeBreakOnly) isEvent() {}
+
+// ResumeExitDue は、自動退室予定に達しているため作業を再開しなかったことを表す。
+type ResumeExitDue struct{}
+
+func (ResumeExitDue) isEvent() {}
 
 type ResumeStarted struct {
 	SeatID                int

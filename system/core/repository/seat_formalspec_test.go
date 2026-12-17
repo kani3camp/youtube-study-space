@@ -21,12 +21,12 @@ const (
 var seatModelEpoch = time.Date(2026, 1, 1, 12, 0, 0, 0, time.FixedZone("JST", 9*60*60))
 
 type seatConformanceDocument struct {
-	SchemaVersion        string                  `json:"schema_version"`
-	KernelSchemaVersion  string                  `json:"kernel_schema_version"`
-	Result               string                  `json:"result"`
-	Spec                 string                  `json:"spec"`
-	States               []seatConformanceState  `json:"states"`
-	Vectors              []seatConformanceVector `json:"vectors"`
+	SchemaVersion       string                  `json:"schema_version"`
+	KernelSchemaVersion string                  `json:"kernel_schema_version"`
+	Result              string                  `json:"result"`
+	Spec                string                  `json:"spec"`
+	States              []seatConformanceState  `json:"states"`
+	Vectors             []seatConformanceVector `json:"vectors"`
 }
 
 type seatConformanceState struct {
@@ -117,12 +117,13 @@ func TestSeatFSLConformance(t *testing.T) {
 			beforeSeat := seat
 			beforeNow := logicalNow
 
-			err := applySeatConformanceAction(&seat, &logicalNow, vector.Action)
+			returns, err := applySeatConformanceAction(&seat, &logicalNow, vector.Action)
 			switch vector.Outcome.Kind {
 			case "ok":
 				if err != nil {
 					t.Fatalf("Go implementation rejected FSL-enabled action: %v", err)
 				}
+				assertSeatActionReturns(t, vector.Action.Name, input, vector.Outcome.State, returns)
 			case "requires_failed":
 				if err == nil {
 					t.Fatal("Go implementation accepted an FSL-disabled action")
@@ -160,6 +161,49 @@ func TestSeatFSLConformance(t *testing.T) {
 	}
 }
 
+// seatActionReturns は戻り値を持つ SeatSession アクション（延長系）の実装の戻り値（分）を格納する。
+// 戻り値を持たないアクションのベクターではゼロ値のまま返す。
+type seatActionReturns struct {
+	actualAddedMin           int
+	newRemainingMin          int // extend_work_duration: 延長後の自動退室までの残り時間
+	newRemainingBreakMin     int // extend_break_duration: 延長後の休憩残り時間
+	newRemainingUntilExitMin int // extend_break_duration: 延長後の自動退室までの残り時間
+}
+
+// assertSeatActionReturns は、戻り値を持つアクションについて実装の戻り値を
+// FSL の遷移前後のモデル状態から導出した期待値と突き合わせる。
+// 実装は負の時間を0にクランプするため、期待値にも同じクランプを適用する。
+func assertSeatActionReturns(t *testing.T, actionName string, input, outcome seatFSLState, returns seatActionReturns) {
+	t.Helper()
+
+	switch actionName {
+	case "extend_work_duration":
+		expected := seatActionReturns{
+			actualAddedMin:  seatClampNonNegative(outcome.Until - input.Until),
+			newRemainingMin: seatClampNonNegative(outcome.Until - input.Now),
+		}
+		if returns != expected {
+			t.Fatalf("ExtendWorkDuration returns mismatch\ninput:    %+v\nexpected: %+v\ngot:      %+v", input, expected, returns)
+		}
+	case "extend_break_duration":
+		expected := seatActionReturns{
+			actualAddedMin:           seatClampNonNegative(outcome.CurrentStateUntil - input.CurrentStateUntil),
+			newRemainingBreakMin:     seatClampNonNegative(outcome.CurrentStateUntil - input.Now),
+			newRemainingUntilExitMin: seatClampNonNegative(outcome.Until - input.Now),
+		}
+		if returns != expected {
+			t.Fatalf("ExtendBreakDuration returns mismatch\ninput:    %+v\nexpected: %+v\ngot:      %+v", input, expected, returns)
+		}
+	}
+}
+
+func seatClampNonNegative(value int) int {
+	if value < 0 {
+		return 0
+	}
+	return value
+}
+
 func seatDocFromFSLState(t *testing.T, state seatFSLState) (SeatDoc, int) {
 	t.Helper()
 
@@ -187,54 +231,61 @@ func seatDocFromFSLState(t *testing.T, state seatFSLState) (SeatDoc, int) {
 	}, state.Now
 }
 
-func applySeatConformanceAction(seat *SeatDoc, logicalNow *int, action seatConformanceAction) error {
+func applySeatConformanceAction(seat *SeatDoc, logicalNow *int, action seatConformanceAction) (seatActionReturns, error) {
 	now := seatModelTime(*logicalNow)
 
 	switch action.Name {
 	case "tick":
 		if *logicalNow >= seatModelClockMax {
-			return errors.New("model clock upper bound reached")
+			return seatActionReturns{}, errors.New("model clock upper bound reached")
 		}
 		(*logicalNow)++
-		return nil
+		return seatActionReturns{}, nil
 	case "start_break":
 		duration, err := seatConformanceParam(action, "duration")
 		if err != nil {
-			return err
+			return seatActionReturns{}, err
 		}
-		return seat.StartBreak(now, duration)
+		return seatActionReturns{}, seat.StartBreak(now, duration)
 	case "resume_work":
-		return seat.ResumeWork(now, "formalspec-work")
+		return seatActionReturns{}, seat.ResumeWork(now, "formalspec-work")
 	case "set_work_duration":
 		duration, err := seatConformanceParam(action, "duration")
 		if err != nil {
-			return err
+			return seatActionReturns{}, err
 		}
-		return seat.SetWorkDuration(now.Add(time.Duration(duration) * time.Minute))
+		return seatActionReturns{}, seat.SetWorkDuration(now.Add(time.Duration(duration) * time.Minute))
 	case "extend_work_duration":
 		add, err := seatConformanceParam(action, "add")
 		if err != nil {
-			return err
+			return seatActionReturns{}, err
 		}
 		maxRemaining, err := seatConformanceParam(action, "max_remaining")
 		if err != nil {
-			return err
+			return seatActionReturns{}, err
 		}
-		_, _, err = seat.ExtendWorkDuration(now, add, maxRemaining)
-		return err
+		actualAddedMin, newRemainingMin, err := seat.ExtendWorkDuration(now, add, maxRemaining)
+		return seatActionReturns{
+			actualAddedMin:  actualAddedMin,
+			newRemainingMin: newRemainingMin,
+		}, err
 	case "extend_break_duration":
 		add, err := seatConformanceParam(action, "add")
 		if err != nil {
-			return err
+			return seatActionReturns{}, err
 		}
 		maxBreakDuration, err := seatConformanceParam(action, "max_break_duration")
 		if err != nil {
-			return err
+			return seatActionReturns{}, err
 		}
-		_, _, _, err = seat.ExtendBreakDuration(now, add, maxBreakDuration)
-		return err
+		actualAddedMin, newRemainingBreakMin, newRemainingUntilExitMin, err := seat.ExtendBreakDuration(now, add, maxBreakDuration)
+		return seatActionReturns{
+			actualAddedMin:           actualAddedMin,
+			newRemainingBreakMin:     newRemainingBreakMin,
+			newRemainingUntilExitMin: newRemainingUntilExitMin,
+		}, err
 	default:
-		return fmt.Errorf("unsupported SeatSession action: %s", action.Name)
+		return seatActionReturns{}, fmt.Errorf("unsupported SeatSession action: %s", action.Name)
 	}
 }
 
