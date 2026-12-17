@@ -7,7 +7,7 @@
 <link rel="preconnect" href="https://www.googletagmanager.com">
 <script async src="https://www.googletagmanager.com/gtag/js?id=G-7CHFZXDRCT"></script>
 <script>function gtag(){dataLayer.push(arguments)}window.dataLayer=window.dataLayer||[],gtag("js",new Date),gtag("config","G-7CHFZXDRCT",{})</script><link rel="stylesheet" href="/youtube-study-space/assets/css/styles.ab42f767.css">
-<script src="/youtube-study-space/assets/js/runtime~main.2fdf9011.js" defer="defer"></script>
+<script src="/youtube-study-space/assets/js/runtime~main.97f1ffc2.js" defer="defer"></script>
 <script src="/youtube-study-space/assets/js/main.67077ef6.js" defer="defer"></script>
 </head>
 <body>
@@ -56,6 +56,9 @@
 <h3 class="anchor anchorTargetStickyNavbar_qo3s" id="追加オプション-min">追加オプション <code>min</code><a href="#追加オプション-min" class="hash-link" aria-label="追加オプション-min への直接リンク" title="追加オプション-min への直接リンク" translate="no">​</a></h3>
 <p><code>min</code>オプションで休憩時間を分単位で指定できます。</p>
 <div class="language-text codeBlockContainer_VZWu theme-code-block" style="--prism-color:#F8F8F2;--prism-background-color:#282A36"><div class="codeBlockTitle_UHbD">例：20分間休憩します。20分経つと自動で休憩モードが終了し、作業を再開します。</div><div class="codeBlockContent_MMdv"><pre tabindex="0" class="prism-code language-text codeBlock_GF6T thin-scrollbar" style="color:#F8F8F2;background-color:#282A36"><code class="codeBlockLines_QJ9Q"><div class="token-line" style="color:#F8F8F2"><span class="token plain">!break min 20</span><br></div></code></pre></div></div>
+<p><code>min</code>は省略して、数字だけでも指定できます。次の2つは同じ意味です。</p>
+<div class="language-text codeBlockContainer_VZWu theme-code-block" style="--prism-color:#F8F8F2;--prism-background-color:#282A36"><div class="codeBlockTitle_UHbD">例：どちらも20分間休憩します。</div><div class="codeBlockContent_MMdv"><pre tabindex="0" class="prism-code language-text codeBlock_GF6T thin-scrollbar" style="color:#F8F8F2;background-color:#282A36"><code class="codeBlockLines_QJ9Q"><div class="token-line" style="color:#F8F8F2"><span class="token plain">!break 20</span><br></div><div class="token-line" style="color:#F8F8F2"><span class="token plain">!break min 20</span><br></div></code></pre></div></div>
+<div class="theme-admonition theme-admonition-info admonition_zec6 alert alert--info"><div class="admonitionHeading_NMib"><span class="admonitionIcon_Jfad"><svg viewBox="0 0 14 16"><path fill-rule="evenodd" d="M7 2.3c3.14 0 5.7 2.56 5.7 5.7s-2.56 5.7-5.7 5.7A5.71 5.71 0 0 1 1.3 8c0-3.14 2.56-5.7 5.7-5.7zM7 1C3.14 1 0 4.14 0 8s3.14 7 7 7 7-3.14 7-7-3.14-7-7-7zm1 3H6v5h2V4zm0 6H6v2h2v-2z"></path></svg></span>備考</div><div class="admonitionContent_oDrg"><p><code>!break 20 work 散歩</code>のように休憩で使えないオプションを足したり、<code>!break 20 min 30</code>のように時間を2回指定したりするとエラーになります。</p></div></div>
 <h2 class="anchor anchorTargetStickyNavbar_qo3s" id="resume">!resume<a href="#resume" class="hash-link" aria-label="!resume への直接リンク" title="!resume への直接リンク" translate="no">​</a></h2>
 <h3 class="anchor anchorTargetStickyNavbar_qo3s" id="作業を再開する">作業を再開する<a href="#作業を再開する" class="hash-link" aria-label="作業を再開する への直接リンク" title="作業を再開する への直接リンク" translate="no">​</a></h3>
 <div class="language-text codeBlockContainer_VZWu theme-code-block" style="--prism-color:#F8F8F2;--prism-background-color:#282A36"><div class="codeBlockContent_MMdv"><pre tabindex="0" class="prism-code language-text codeBlock_GF6T thin-scrollbar" style="color:#F8F8F2;background-color:#282A36"><code class="codeBlockLines_QJ9Q"><div class="token-line" style="color:#F8F8F2"><span class="token plain">!resume</span><br></div></code></pre></div></div>
