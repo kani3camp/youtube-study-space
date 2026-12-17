@@ -61,13 +61,32 @@ const walkFiles = async (directory, shouldIgnoreDirectory = () => false) => {
 	return files
 }
 
+const sceneDirectory = path.join('rooms', 'scenes')
+
+/**
+ * 3Dで描いた絵の定義のうち、同じ名前の部屋の定義がまだ使っていない物。
+ * 見本だけで使うため、配信するPCに画像がなくてもよい。
+ */
+const isUnusedScene = async (srcDir, filePath) => {
+	const relativePath = path.relative(srcDir, filePath)
+	if (path.dirname(relativePath) !== sceneDirectory) {
+		return false
+	}
+	const fileName = path.basename(filePath)
+	const layout = await readFile(
+		path.join(srcDir, 'rooms/layouts', fileName),
+		'utf8',
+	)
+	return !layout.includes(`'../scenes/${path.parse(fileName).name}'`)
+}
+
 export const collectReferencedRuntimeAssets = async (srcDir) => {
 	const assets = new Set()
 	const shouldIgnoreSourceDirectory = (directory) =>
 		ignoredSourceDirectories.has(path.relative(srcDir, directory))
 
 	for (const filePath of await walkFiles(srcDir, shouldIgnoreSourceDirectory)) {
-		if (!isSourceFile(filePath)) {
+		if (!isSourceFile(filePath) || (await isUnusedScene(srcDir, filePath))) {
 			continue
 		}
 		const source = await readFile(filePath, 'utf8')
