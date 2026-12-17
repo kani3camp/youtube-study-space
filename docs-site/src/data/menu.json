@@ -1,0 +1,54 @@
+{
+	"schemaVersion": 1,
+	"dataset": "sample",
+	"items": [
+		{
+			"number": 1,
+			"code": "sample-cake",
+			"names": {
+				"ja": "見本のケーキ",
+				"en": "Sample Cake",
+				"ko": "샘플 케이크",
+				"zh-Hant": "範例蛋糕"
+			},
+			"image": "img/menu/sample-cake.png"
+		},
+		{
+			"number": 2,
+			"code": "sample-icecream",
+			"names": {
+				"ja": "見本のアイスクリームソーダ・おおもり",
+				"en": "Sample Ice Cream Soda, Extra Large"
+			},
+			"image": "img/menu/sample-icecream.png"
+		},
+		{
+			"number": 3,
+			"code": "sample-soup",
+			"names": {
+				"ja": "見本のスープ"
+			},
+			"image": "img/menu/sample-soup.png"
+		},
+		{
+			"number": 4,
+			"code": "sample-tea",
+			"names": {
+				"ja": "見本の紅茶",
+				"en": "Sample Tea",
+				"ko": "샘플 홍차",
+				"zh-Hant": "範例紅茶"
+			},
+			"image": "img/menu/sample-tea.png"
+		},
+		{
+			"number": 5,
+			"code": "sample-toast",
+			"names": {
+				"ja": "見本のトースト",
+				"ko": "샘플 토스트"
+			},
+			"image": "img/menu/sample-toast.png"
+		}
+	]
+}

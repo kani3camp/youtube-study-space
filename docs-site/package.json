@@ -6,9 +6,10 @@
 	"scripts": {
 		"docusaurus": "docusaurus",
 		"start": "docusaurus start",
-		"build": "docusaurus build",
+		"build": "pnpm test && pnpm check:menu && docusaurus build",
+		"check:menu": "node --no-warnings scripts/check-menu-data.ts",
+		"test": "node --no-warnings --test src/menu/*.test.ts",
 		"swizzle": "docusaurus swizzle",
-		"deploy": "docusaurus deploy",
 		"clear": "docusaurus clear",
 		"serve": "docusaurus serve",
 		"write-translations": "docusaurus write-translations",
@@ -35,6 +36,7 @@
 		"@docusaurus/module-type-aliases": "3.10.2",
 		"@docusaurus/tsconfig": "3.10.2",
 		"@docusaurus/types": "3.10.2",
+		"@types/react": "^19.3.3",
 		"typescript": "~6.0.3"
 	},
 	"browserslist": {

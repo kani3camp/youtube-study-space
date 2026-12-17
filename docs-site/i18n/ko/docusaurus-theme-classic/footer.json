@@ -15,6 +15,10 @@
 		"message": "명령어 목록",
 		"description": "The label of footer link with label=コマンド一覧 linking to /docs/essential"
 	},
+	"link.item.label.メニュー": {
+		"message": "메뉴",
+		"description": "The label of footer link with label=メニュー linking to /menu"
+	},
 	"link.item.label.公開資料": {
 		"message": "공개 자료",
 		"description": "The label of footer link with label=公開資料 linking to https://youtube-study-space.notion.site/5021213988a34747a7513f1067deb76d"
