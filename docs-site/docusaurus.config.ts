@@ -15,7 +15,6 @@ const siteTitle = siteTitles[process.env.DOCUSAURUS_CURRENT_LOCALE ?? 'ja'] ?? s
 
 const config: Config = {
 	title: siteTitle,
-	tagline: 'ライブチャットに書き込もう',
 	favicon: 'img/favicon.ico',
 
 	// Set the production url of your site here

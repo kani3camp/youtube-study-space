@@ -325,7 +325,7 @@
 		"message": "直播畫面範例（範例資料）"
 	},
 	"homepage.description": {
-		"message": "只要在 YouTube 直播聊天室輸入「!in」，就能在畫面中入座的 24 小時線上自習室・工作空間。免下載 App、免開鏡頭與麥克風，隨時進出。這裡介紹入座方式與所有指令。",
+		"message": "在 YouTube 直播聊天室輸入「!in」就能在畫面中入座的 24 小時線上自習室／工作空間。免下載 App、免開鏡頭與麥克風，隨時進出。查看入座方式與指令。",
 		"description": "The description of the homepage"
 	},
 	"homepage.moreCommands": {

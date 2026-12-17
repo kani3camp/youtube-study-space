@@ -325,7 +325,7 @@
 		"message": "Example of the stream screen (sample data)"
 	},
 	"homepage.description": {
-		"message": "Type \"!in\" in the YouTube Live chat to take a seat on screen in a 24/7 online study & work room. No app, camera, or mic needed. See how to join and all the commands.",
+		"message": "Type \"!in\" in YouTube Live chat to take a seat on screen in a 24/7 online study & work room. No app, camera, or mic needed. See how to join and all commands.",
 		"description": "The description of the homepage"
 	},
 	"homepage.moreCommands": {
