@@ -411,6 +411,20 @@ func (mr *MockRepositoryMockRecorder) GetUsersActiveAfterDate(ctx, date any) *go
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetUsersActiveAfterDate", reflect.TypeOf((*MockRepository)(nil).GetUsersActiveAfterDate), ctx, date)
 }
 
+// GetUsersExitedAfterDate mocks base method.
+func (m *MockRepository) GetUsersExitedAfterDate(ctx context.Context, date time.Time) *firestore.DocumentIterator {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "GetUsersExitedAfterDate", ctx, date)
+	ret0, _ := ret[0].(*firestore.DocumentIterator)
+	return ret0
+}
+
+// GetUsersExitedAfterDate indicates an expected call of GetUsersExitedAfterDate.
+func (mr *MockRepositoryMockRecorder) GetUsersExitedAfterDate(ctx, date any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetUsersExitedAfterDate", reflect.TypeOf((*MockRepository)(nil).GetUsersExitedAfterDate), ctx, date)
+}
+
 // ReadActiveWorkNameSeats mocks base method.
 func (m *MockRepository) ReadActiveWorkNameSeats(ctx context.Context, isMemberSeat bool) ([]repository.SeatDoc, error) {
 	m.ctrl.T.Helper()

@@ -334,53 +334,57 @@ func (app *WorkspaceApp) CheckLiveStreamStatus(ctx context.Context) error {
 	return nil
 }
 
-// rpTargetMaxStayMargin は、設定の最大入室時間（MaxWorkTimeMin）が小さく設定されていても確保する、
-// 最長の入室時間の下限。
-const rpTargetMaxStayMargin = 24 * time.Hour
-
 // rpTargetSkippedBatchDays は、日次処理が何日か動かなかったあとに追いついて実行されても、
 // 30日目の減点が抜けないようにするための余裕（日）。
 const rpTargetSkippedBatchDays = 3
 
-// rpTargetLookback は、日次処理の対象者を「最終入室がこの期間より新しいユーザー」として選ぶ期間を返す。
-//
-// 減点は最終**退室**からの休み日数で数えるが、クエリは最終**入室**でしか絞れない。
-// 最終退室は最終入室より最大でも入室時間の上限だけ後なので、30日目に達する日まで対象に残すには
-//
-//	30日（最後の段） + 最長の入室時間 + 日次処理が抜けた場合の余裕
-//
-// が要る。最長の入室時間は設定の MaxWorkTimeMin（下限は rpTargetMaxStayMargin）を使う。
-// 期間を広げた分だけ読む件数は増えるが、増えるのは「最終入室がその追加の数日に当たるユーザー」だけで、
-// 毎日の新規の最終入室者数 × 追加日数が上限になる（それ以前の人は従来どおり読まれない）。
-func (app *WorkspaceApp) rpTargetLookback() time.Duration {
-	maxStay := time.Duration(app.Configs.Constants.MaxWorkTimeMin) * time.Minute
-	if maxStay < rpTargetMaxStayMargin {
-		maxStay = rpTargetMaxStayMargin
-	}
-	return time.Duration(utils.RPPenaltyFinalInactiveDays)*24*time.Hour +
-		maxStay + time.Duration(rpTargetSkippedBatchDays)*24*time.Hour
+// rpTargetLookback は、日次のRP更新の対象者を選ぶ期間を返す。
+// 30日（最後の段）に達する日まで対象に残し、そこに日次処理が抜けた場合の余裕を足した長さ。
+func rpTargetLookback() time.Duration {
+	return time.Duration(utils.RPPenaltyFinalInactiveDays+rpTargetSkippedBatchDays) * 24 * time.Hour
 }
 
-// GetUserIDsToProcessRP は日次のRP更新の対象ユーザーを返す。期間の考え方は rpTargetLookback を参照。
+// GetUserIDsToProcessRP は日次のRP更新の対象ユーザーを返す。
+//
+// 減点は最終退室（入室中なら現在）からの休み日数で数える。最終入室と最終退室は別のフィールドで、
+// Firestore のクエリは OR を持たないため、対象は次の2つの問い合わせの和集合（ユーザーIDで重複なし）にする。
+//
+//   - 最終入室が rpTargetLookback より新しい人（入室中の人を含む）
+//   - 最終退室が rpTargetLookback より新しい人
+//
+// 最終退室から30日目に達する人は2つ目で必ず拾えるため、入室時間の上限（延長で何度でも伸びる）に頼らない。
+// どちらも単一フィールドの範囲条件で、複合インデックスは要らない。
+// 最終入室と最終退室が両方とも期間内の人は2つの問い合わせで読まれるが、重複は除いて1回だけ処理する。
 func (app *WorkspaceApp) GetUserIDsToProcessRP(ctx context.Context) ([]string, error) {
 	slog.Info(utils.NameOf(app.GetUserIDsToProcessRP))
-	jstNow := app.currentTime()
-	// 最終入室が期間内のユーザーをクエリ（本当は退室したことのある人も取得したいが、クエリはORに対応してないため最終入室で絞る）
-	lookbackStart := jstNow.Add(-app.rpTargetLookback())
-	iter := app.Repository.GetUsersActiveAfterDate(ctx, lookbackStart)
-	defer iter.Stop()
+	lookbackStart := app.currentTime().Add(-rpTargetLookback())
 
+	seen := make(map[string]struct{})
 	var userIDs []string
-	for {
-		doc, err := iter.Next()
-		if errors.Is(err, iterator.Done) {
-			break
+	for _, query := range []func(context.Context, time.Time) *firestore.DocumentIterator{
+		app.Repository.GetUsersActiveAfterDate,
+		app.Repository.GetUsersExitedAfterDate,
+	} {
+		if err := func() error {
+			iter := query(ctx, lookbackStart)
+			defer iter.Stop()
+			for {
+				doc, err := iter.Next()
+				if errors.Is(err, iterator.Done) {
+					return nil
+				}
+				if err != nil {
+					return fmt.Errorf("in iter.Next(): %w", err)
+				}
+				if _, ok := seen[doc.Ref.ID]; ok {
+					continue
+				}
+				seen[doc.Ref.ID] = struct{}{}
+				userIDs = append(userIDs, doc.Ref.ID)
+			}
+		}(); err != nil {
+			return []string{}, err
 		}
-		if err != nil {
-			return []string{}, fmt.Errorf("in iter.Next(): %w", err)
-		}
-		userID := doc.Ref.ID
-		userIDs = append(userIDs, userID)
 	}
 	return userIDs, nil
 }

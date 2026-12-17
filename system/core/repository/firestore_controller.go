@@ -599,6 +599,11 @@ func (c *FirestoreControllerImplements) GetUsersActiveAfterDate(ctx context.Cont
 	return c.usersCollection().Where(LastEnteredDocProperty, ">=", date).Documents(ctx)
 }
 
+// GetUsersExitedAfterDate date以後に退室したことのあるuserを全て取得
+func (c *FirestoreControllerImplements) GetUsersExitedAfterDate(ctx context.Context, date time.Time) *firestore.DocumentIterator {
+	return c.usersCollection().Where(LastExitedDocProperty, ">=", date).Documents(ctx)
+}
+
 func (c *FirestoreControllerImplements) CreateWorkSegmentDoc(ctx context.Context, tx *firestore.Transaction, workSegment WorkSegmentDoc) error {
 	ref := c.workSegmentsCollection().NewDoc()
 	return c.create(ctx, tx, ref, workSegment)

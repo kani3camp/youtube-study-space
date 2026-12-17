@@ -16,3 +16,13 @@ test('deploys the composite index required by the MyPage snapshot query', () => 
   assert.ok(read('./firestore.indexes.json').indexes.some((index) =>
     isDeepStrictEqual(normalize(index), required)));
 });
+
+test('keeps single-field indexes on the users fields the daily RP batch queries', () => {
+  // 日次のRP更新は users を last-entered と last-exited の単一フィールド範囲条件で別々に問い合わせる。
+  // 自動の単一フィールドインデックスが無効化されると、本番だけ問い合わせが失敗する。
+  const overrides = read('./firestore.indexes.json').fieldOverrides ?? [];
+  const disabled = overrides.filter((override) =>
+    override.collectionGroup === 'users' &&
+    ['last-entered', 'last-exited'].includes(override.fieldPath.replaceAll('`', '')));
+  assert.deepEqual(disabled, []);
+});

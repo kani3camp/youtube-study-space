@@ -66,6 +66,7 @@ type Repository interface {
 	GetEnterRoomUserActivityDocIDsAfterDateForUserAndSeat(ctx context.Context, date time.Time, userID string, seatID int, isMemberSeat bool) ([]UserActivityDoc, error)
 	GetExitRoomUserActivityDocIDsAfterDateForUserAndSeat(ctx context.Context, date time.Time, userID string, seatID int, isMemberSeat bool) ([]UserActivityDoc, error)
 	GetUsersActiveAfterDate(ctx context.Context, date time.Time) *firestore.DocumentIterator
+	GetUsersExitedAfterDate(ctx context.Context, date time.Time) *firestore.DocumentIterator
 
 	// Work Segment Operations
 	CreateWorkSegmentDoc(ctx context.Context, tx *firestore.Transaction, workSegment WorkSegmentDoc) error

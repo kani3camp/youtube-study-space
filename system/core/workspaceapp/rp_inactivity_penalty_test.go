@@ -114,23 +114,3 @@ func TestUpdateUserRP_InactivityPenaltyOncePerTier(t *testing.T) {
 		assert.Equal(t, 4, doc.LastPenaltyImposedDays)
 	})
 }
-
-// 対象者を選ぶ期間は、30日の段に達する日まで、最長の入室時間と日次処理の抜けの余裕を含めて対象に残す長さにする。
-func TestRPTargetLookbackCoversFinalPenaltyWithLongestStay(t *testing.T) {
-	const day = 24 * time.Hour
-	tests := []struct {
-		name           string
-		maxWorkTimeMin int
-		want           time.Duration
-	}{
-		{name: "設定が未設定でも入室時間は24時間以上を見込む", maxWorkTimeMin: 0, want: 30*day + 24*time.Hour + 3*day},
-		{name: "最大入室時間が24時間より短い設定でも24時間を見込む", maxWorkTimeMin: 300, want: 30*day + 24*time.Hour + 3*day},
-		{name: "最大入室時間が24時間より長い設定ならその長さを見込む", maxWorkTimeMin: 36 * 60, want: 30*day + 36*time.Hour + 3*day},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			app := &WorkspaceApp{Configs: &Configs{Constants: repository.ConstantsConfigDoc{MaxWorkTimeMin: tt.maxWorkTimeMin}}}
-			assert.Equal(t, tt.want, app.rpTargetLookback())
-		})
-	}
-}
