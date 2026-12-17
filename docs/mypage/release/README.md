@@ -3,7 +3,7 @@
 この文書は MyPage の設定事前検査・CI 配備・公開前の確認条件を案内します。メンテナンスモードの初期化・開始・解除や利用拒否からの復旧は [メンテナンスモード v1 の手順書](../maintenance-mode.md) を参照してください（通常リリース・Terraform apply・Hosting 公開とは独立した手動操作であり、同手順書にあるワークフロー以外から Firestore 状態を直接変更しません）。
 
 > [!IMPORTANT]
-> 設定検査やローカルの合成 QA、設計決定を実経路の合格や公開承認とはみなしません。実装仕様は [MyPage 実装仕様](../README.md)、API は [OpenAPI](../openapi.yaml)、受入項目と復旧試験は [E2E 手順](e2e.md)、最新の統合状況は [PR #1236](https://github.com/kani3camp/youtube-study-space/pull/1236)、未完の公開受入は [Issue #1133](https://github.com/kani3camp/youtube-study-space/issues/1133) を参照してください。
+> 設定検査やローカルの合成 QA、設計決定を実経路の合格や公開承認とはみなしません。実装仕様は [MyPage 実装仕様](../README.md)、API は [OpenAPI](../openapi.yaml)、受入項目と復旧試験は [E2E 手順](e2e.md)、未完の公開受入と最新の状況は [Issue #1133](https://github.com/kani3camp/youtube-study-space/issues/1133) を参照してください。
 
 プロダクト方針は Current Canon の [04 認証](https://app.notion.com/p/3ec357a8d0ce812f8520f787fedcc6bd)、[05 Privacy](https://app.notion.com/p/3ed357a8d0ce81e7b7d2cc85ec8ab4cf)、[06 Security](https://app.notion.com/p/3ee357a8d0ce81038e27d0ad4c7eb634)、[09 判断記録](https://app.notion.com/p/3f0357a8d0ce81a5b0e4e108231bda0f) を参照します。
 
