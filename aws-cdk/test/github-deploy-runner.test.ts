@@ -604,20 +604,31 @@ const appliedExecutionPolicy = () =>
 		productionRoles(prodTarget).sfnBoundary,
 	)
 
-const executionRoleResponse = (args: string[], applied: unknown = appliedExecutionPolicy()): string => {
+const executionRoleResponse = (
+	args: string[],
+	applied: unknown = appliedExecutionPolicy(),
+	attachedPolicies: unknown[] = [],
+): string => {
 	if (args[1] === 'list-stack-resources') {
 		expect(args[args.indexOf('--stack-name') + 1]).toBe(config.stackName)
 		return JSON.stringify({ StackResourceSummaries: sampleInventory() })
 	}
-	expect(args.slice(0, 6)).toEqual([
-		'iam',
-		'get-role-policy',
-		'--role-name',
-		prodTarget.executionRoleName,
-		'--policy-name',
-		'UpdateLambdaAndBatchImagesOnly',
-	])
-	return JSON.stringify({ PolicyDocument: applied })
+	expect([args[0], ...args.slice(2, 4)]).toEqual(['iam', '--role-name', prodTarget.executionRoleName])
+	switch (args[1]) {
+		case 'get-role':
+			return JSON.stringify({ Role: { RoleName: prodTarget.executionRoleName } })
+		case 'list-role-policies':
+			return JSON.stringify({ PolicyNames: ['UpdateLambdaAndBatchImagesOnly'] })
+		case 'list-attached-role-policies':
+			return JSON.stringify({ AttachedPolicies: attachedPolicies })
+		default:
+			expect([args[1], ...args.slice(4, 6)]).toEqual([
+				'get-role-policy',
+				'--policy-name',
+				'UpdateLambdaAndBatchImagesOnly',
+			])
+			return JSON.stringify({ PolicyDocument: applied })
+	}
 }
 
 describe('production execution role is verified before anything is executed', () => {
@@ -706,6 +717,9 @@ describe('production execution role is verified before anything is executed', ()
 			expect(calls.map((args) => args.slice(0, 2).join(' '))).toEqual([
 				'sts assume-role',
 				'cloudformation list-stack-resources',
+				'iam get-role',
+				'iam list-role-policies',
+				'iam list-attached-role-policies',
 				'iam get-role-policy',
 			])
 			expect(calls[0]).toContain(roleArn)
@@ -713,6 +727,7 @@ describe('production execution role is verified before anything is executed', ()
 
 		test.each([
 			['an outdated policy', (args: string[]) => executionRoleResponse(args, { Version: '2012-10-17', Statement: [] })],
+			['an attached managed policy', (args: string[]) => executionRoleResponse(args, undefined, [{ PolicyName: SECRET }])],
 			['a truncated resource list', () => JSON.stringify({ StackResourceSummaries: sampleInventory(), NextToken: 'n' })],
 			['an unreadable policy', (args: string[]) => {
 				if (args[1] === 'get-role-policy') throw new Error(SECRET)
@@ -1262,6 +1277,9 @@ describe('production two-phase deploy and change-set inspection gate', () => {
 					case 'describe-stacks':
 						return JSON.stringify({ Stacks: [{ StackId: PROD_STACK_ARN, Parameters: parameters }] })
 					case 'list-stack-resources':
+					case 'get-role':
+					case 'list-role-policies':
+					case 'list-attached-role-policies':
 					case 'get-role-policy':
 						return executionRoleResponse(args)
 					case 'list-change-sets':
@@ -1375,6 +1393,9 @@ describe('production two-phase deploy and change-set inspection gate', () => {
 					case 'describe-stacks':
 						return JSON.stringify({ Stacks: [{ StackId: PROD_STACK_ARN, Parameters: [] }] })
 					case 'list-stack-resources':
+					case 'get-role':
+					case 'list-role-policies':
+					case 'list-attached-role-policies':
 					case 'get-role-policy':
 						return executionRoleResponse(args, applied)
 					default:

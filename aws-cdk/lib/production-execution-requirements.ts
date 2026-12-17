@@ -66,28 +66,36 @@ const referencesIn = (node: unknown): Reference[] => {
 	})
 }
 
+const isIntrinsic = (key: string): boolean => key === 'Ref' || key.startsWith('Fn::')
+
+// 値そのものが 1 つの Ref / Fn::GetAtt のときだけ、その参照を返す。Fn::If や Fn::Join で組み立てた値は対象を決められない。
+const directReference = (value: unknown): Reference | undefined => {
+	const keys = isRecord(value) ? Object.keys(value) : []
+	return keys.length === 1 && ['Ref', 'Fn::GetAtt'].includes(keys[0]) ? referencesIn(value)[0] : undefined
+}
+
 // プロパティが参照するロール。
 const rolesIn =
 	(...properties: string[]): Target =>
-	(logicalId, resource, resources) => {
-		const roles = properties
-			.flatMap((property) => referencesIn(resource.Properties?.[property]))
-			.map((reference) => reference.logicalId)
-			.filter((id) => resources[id]?.Type === 'AWS::IAM::Role')
-		if (roles.length === 0) {
-			throw new Error(`Unresolved role reference in ${logicalId}`)
-		}
-		return roles
-	}
+	(logicalId, resource, resources) =>
+		properties.flatMap((property) =>
+			[resource.Properties?.[property]].flat().map((value) => {
+				const role = directReference(value)?.logicalId
+				if (role === undefined || resources[role]?.Type !== 'AWS::IAM::Role') {
+					throw new Error(`Unresolved role reference in ${logicalId}`)
+				}
+				return role
+			}),
+		)
 
 // 購読の対象は、LogRetention を経由した Lambda の標準のロググループ（/aws/lambda/<関数名>）だけを認める。
 const subscribedLogGroup: Target = (logicalId, resource, resources) => {
-	const [retention, ...others] = referencesIn(resource.Properties?.LogGroupName)
+	const retention = directReference(resource.Properties?.LogGroupName)
 	const name = retention && resources[retention.logicalId]?.Properties?.LogGroupName
 	const [fn] = referencesIn(name)
 	if (
-		others.length > 0 ||
-		resources[retention?.logicalId]?.Type !== 'Custom::LogRetention' ||
+		retention?.attribute !== 'LogGroupName' ||
+		resources[retention.logicalId]?.Type !== 'Custom::LogRetention' ||
 		fn === undefined ||
 		JSON.stringify(name) !== JSON.stringify({ 'Fn::Join': ['', ['/aws/lambda/', { Ref: fn.logicalId }]] })
 	) {
@@ -242,17 +250,23 @@ export const GRANTS_BEYOND_SCHEMA: Readonly<Record<string, { sameTargetsAs: stri
 	},
 }
 
+// 途中に組み込み関数（Fn::If など）があると、中身の有無を決められない。推測せずに例外で止める。
 const hasPath = (node: unknown, [key, ...rest]: readonly string[]): boolean => {
 	if (key === undefined) return true
 	const name = key.replace(/\[\]$/, '')
-	if (!isRecord(node) || !(name in node)) return false
+	if (!isRecord(node) || Object.keys(node).some(isIntrinsic)) {
+		throw new Error(`Unsupported property shape around ${name}`)
+	}
+	if (!(name in node)) return false
 	const value = node[name]
 	if (name === key) return hasPath(value, rest)
-	// 配列でなければ（組み込み関数など）中身を判定できないので、あるものとして扱う。
-	return !Array.isArray(value) || value.some((item) => hasPath(item, rest))
+	if (!Array.isArray(value)) {
+		throw new Error(`Unsupported property shape in ${name}`)
+	}
+	return value.map((item) => hasPath(item, rest)).includes(true)
 }
 const hasProperty = (resource: TemplateResource, dotted: string): boolean =>
-	hasPath(resource.Properties, dotted.split('.'))
+	hasPath(resource.Properties ?? {}, dotted.split('.'))
 
 // `<action> <対象のキー>` の集合。
 export const requiredExecutionPermissions = (template: unknown): ReadonlySet<string> => {

@@ -373,11 +373,15 @@ describe('GitHubOidcDeployStack (production)', () => {
 		expect(s3Get.Resource).toBe(`${assetsBucketArn}/cdk-diff/*.json`)
 	})
 
-	test('both stack roles may read the inline policy of the execution role and nothing else in IAM', () => {
+	test('both stack roles may read only the execution role in IAM', () => {
 		for (const id of ['ProductionStackRole', 'ProductionDiffStackRole']) {
 			const statements = resources[id].Properties.Policies[0].PolicyDocument.Statement as any[]
 			expect(statements.filter((s) => JSON.stringify(s.Action).includes('iam:'))).toEqual([
-				{ Effect: 'Allow', Resource: productionRoles(prod).execution, Action: 'iam:GetRolePolicy' },
+				{
+					Effect: 'Allow',
+					Resource: productionRoles(prod).execution,
+					Action: ['iam:GetRole', 'iam:ListRolePolicies', 'iam:ListAttachedRolePolicies', 'iam:GetRolePolicy'],
+				},
 				{
 					Effect: 'Allow',
 					Resource: productionRoles(prod).execution,

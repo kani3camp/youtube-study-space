@@ -7,9 +7,11 @@ import { Template } from 'aws-cdk-lib/assertions'
 import { AwsCdkStack } from '../lib/aws-cdk-stack'
 import { loadGitHubDeployTargets, productionRoles } from '../lib/github-deploy-targets'
 import {
+	type AppliedExecutionRole,
 	assertExecutionRoleReady,
 	executionPolicyDocument,
 	PRODUCTION_BATCH_TASK_DEFINITION,
+	PRODUCTION_EXECUTION_POLICY_NAME,
 	PRODUCTION_LAMBDA_TARGETS,
 	PRODUCTION_SCHEDULER_ROLE,
 	resolveExecutionTargets,
@@ -25,10 +27,17 @@ import {
 } from '../lib/production-execution-requirements'
 import { sampleInventory } from './support/production-inventory'
 
-const config = loadGitHubDeployTargets()
+// 失敗時の出力は公開の CI ログに出る。ARN に実在のアカウント番号が入らないよう、架空の番号に差し替える。
+const ACCOUNT = '000000000000'
+const actual = loadGitHubDeployTargets()
+const config = {
+	...actual,
+	targets: { ...actual.targets, production: { ...actual.targets.production, account: ACCOUNT } },
+}
+const inventory = () => sampleInventory(ACCOUNT)
 const QUALIFIER = cdk.DefaultStackSynthesizer.DEFAULT_QUALIFIER
 const LAMBDA_ID = PRODUCTION_LAMBDA_TARGETS[0].logicalId
-const ACCOUNT_ARN = `${config.targets.production.region}:${config.targets.production.account}`
+const ACCOUNT_ARN = `${config.targets.production.region}:${ACCOUNT}`
 
 const synthesized = Template.fromStack(new AwsCdkStack(new cdk.App(), config.stackName)).toJSON() as {
 	Resources: Record<string, { Type: string; Properties: Record<string, any> }>
@@ -36,7 +45,7 @@ const synthesized = Template.fromStack(new AwsCdkStack(new cdk.App(), config.sta
 	Parameters: Record<string, unknown>
 }
 const template = () => structuredClone(synthesized)
-const targets = resolveExecutionTargets(config, sampleInventory(), QUALIFIER)
+const targets = resolveExecutionTargets(config, inventory(), QUALIFIER)
 const policy = (): PolicyDocument =>
 	structuredClone(
 		executionPolicyDocument(config, targets, productionRoles(config.targets.production).sfnBoundary),
@@ -113,6 +122,38 @@ describe('production execution role against the synthesized AwsCdkStack', () => 
 				}
 			}
 		})
+	})
+
+	// Allow の過不足の比較は Deny と Condition を見ない。どちらも実効権限を変えるため、全体をここで固定する。
+	test('has exactly the reviewed denies and conditions', () => {
+		const statements = policy().Statement
+		const inRegion = { StringEquals: { 'aws:RequestedRegion': 'ap-northeast-1' } }
+		const passedTo = (service: string) => ({ StringEquals: { 'iam:PassedToService': service } })
+		expect(
+			statements
+				.filter(({ Effect, Condition }) => Effect === 'Allow' && Condition !== undefined)
+				.map(({ Action, Condition }) => [Action, Condition]),
+		).toEqual([
+			['iam:PassRole', passedTo('lambda.amazonaws.com')],
+			['ec2:DescribeSecurityGroups', inRegion],
+			['ecs:TagResource', { StringEquals: { 'ecs:CreateAction': 'RegisterTaskDefinition' } }],
+			[['ecs:DescribeTaskDefinition', 'ecs:DeregisterTaskDefinition'], inRegion],
+			['iam:PassRole', passedTo('ecs-tasks.amazonaws.com')],
+			[
+				'iam:PutRolePolicy',
+				{ ArnEquals: { 'iam:PermissionsBoundary': productionRoles(config.targets.production).sfnBoundary } },
+			],
+		])
+		expect(statements.filter(({ Effect }) => Effect !== 'Allow')).toEqual(
+			['lambda:Layer', 'lambda:VpcIds', 'lambda:SubnetIds', 'lambda:SecurityGroupIds'].map((key) => ({
+				Effect: 'Deny',
+				Action: 'lambda:UpdateFunctionConfiguration',
+				Resource: '*',
+				Condition: { Null: { [key]: 'false' } },
+			})),
+		)
+		const keys = new Set(statements.flatMap((statement) => Object.keys(statement)))
+		expect([...keys].sort()).toEqual(['Action', 'Condition', 'Effect', 'Resource'])
 	})
 
 	test.each([
@@ -199,11 +240,44 @@ describe('template changes that need a permission review', () => {
 	test.each([
 		['the rule itself', (rule: Record<string, any>) => (rule.RoleArn = 'role')],
 		['a later target', (rule: Record<string, any>) => rule.Targets.push({ Arn: 'bus', Id: 'T', RoleArn: 'role' })],
-		['targets that cannot be inspected', (rule: Record<string, any>) => (rule.Targets = { 'Fn::If': [] })],
 	])('a role on %s makes iam:PassRole required for the event rule', (_label, change) => {
 		const changed = template()
 		change(changed.Resources['1minute85A956C2'].Properties)
 		expect(compare(policy(), changed).missing).toEqual(['iam:PassRole 1minute85A956C2'])
+	})
+
+	// 中身や対象を決められない書き方は、必要な権限を見逃さないように止める。
+	const either = (a: unknown, b: unknown) => ({ 'Fn::If': ['Condition', a, b] })
+	const RULE = '1minute85A956C2'
+	const SUBSCRIPTION = 'SnsNotifyDiscordErrorLogSubscriptionAA79DAD1'
+	const TASK = PRODUCTION_BATCH_TASK_DEFINITION.logicalId
+	test.each<[string, string, (properties: Record<string, any>) => void, string]>([
+		['a conditional target list', RULE, (p) => (p.Targets = either(p.Targets, [])), 'Unsupported property shape'],
+		[
+			'a conditional target with a role on one side',
+			RULE,
+			(p) => p.Targets.push(either({ Arn: 'bus', Id: 'T', RoleArn: 'role' }, { Ref: 'AWS::NoValue' })),
+			'Unsupported property shape',
+		],
+		['conditional Lambda code', LAMBDA_ID, (p) => (p.Code = either(p.Code, {})), 'Unsupported property shape'],
+		[
+			'a joined log group name',
+			SUBSCRIPTION,
+			(p) => (p.LogGroupName = { 'Fn::Join': ['', [p.LogGroupName, '-other']] }),
+			'Unsupported log group reference',
+		],
+		[
+			'a conditional log group name',
+			SUBSCRIPTION,
+			(p) => (p.LogGroupName = either(p.LogGroupName, '/other')),
+			'Unsupported log group reference',
+		],
+		['a conditional Lambda role', LAMBDA_ID, (p) => (p.Role = either(p.Role, 'role')), 'Unresolved role reference'],
+		['a literal task role', TASK, (p) => (p.TaskRoleArn = 'role'), 'Unresolved role reference'],
+	])('%s stops instead of being missed', (_label, logicalId, change, message) => {
+		const changed = template()
+		change(changed.Resources[logicalId].Properties)
+		expect(() => requiredExecutionPermissions(changed)).toThrow(message)
 	})
 
 	test('another SSM-backed template parameter is reported as missing', () => {
@@ -242,8 +316,53 @@ describe('template changes that need a permission review', () => {
 })
 
 describe('assertExecutionRoleReady', () => {
-	const ready = (applied: unknown, inventory = sampleInventory(), source: unknown = synthesized) => () =>
-		assertExecutionRoleReady(config, source, inventory, applied, QUALIFIER)
+	const ready =
+		(
+			PolicyDocument: unknown,
+			resources = inventory(),
+			source: unknown = synthesized,
+			overrides: Partial<AppliedExecutionRole> = {},
+		) =>
+		() =>
+			assertExecutionRoleReady(
+				config,
+				source,
+				resources,
+				{
+					role: { Role: { RoleName: config.targets.production.executionRoleName } },
+					inlinePolicies: { PolicyNames: [PRODUCTION_EXECUTION_POLICY_NAME] },
+					attachedPolicies: { AttachedPolicies: [] },
+					policy: { PolicyDocument },
+					...overrides,
+				},
+				QUALIFIER,
+			)
+
+	test.each<[string, Partial<AppliedExecutionRole>]>([
+		['an attached managed policy', { attachedPolicies: { AttachedPolicies: [{ PolicyName: 'Extra' }] } }],
+		['another inline policy', { inlinePolicies: { PolicyNames: [PRODUCTION_EXECUTION_POLICY_NAME, 'Extra'] } }],
+		['a renamed inline policy', { inlinePolicies: { PolicyNames: ['Extra'] } }],
+		[
+			'more inline policies to list',
+			{ inlinePolicies: { PolicyNames: [PRODUCTION_EXECUTION_POLICY_NAME], IsTruncated: true, Marker: 'm' } },
+		],
+		['more attached policies to list', { attachedPolicies: { AttachedPolicies: [], NextToken: 'n' } }],
+		['an unreadable attachment list', { attachedPolicies: {} }],
+		[
+			'a permissions boundary',
+			{
+				role: {
+					Role: {
+						RoleName: config.targets.production.executionRoleName,
+						PermissionsBoundary: { PermissionsBoundaryType: 'Policy' },
+					},
+				},
+			},
+		],
+		['an unreadable role', { role: {} }],
+	])('rejects %s even when the expected policy is applied', (_label, overrides) => {
+		expect(ready(policy(), inventory(), synthesized, overrides)).toThrow('Unexpected policy on the execution role')
+	})
 
 	test('accepts the applied policy regardless of key order', () => {
 		const reordered = JSON.parse(
@@ -265,16 +384,16 @@ describe('assertExecutionRoleReady', () => {
 	test('rejects a template that needs more than the policy, and an unexpected inventory', () => {
 		const changed = template()
 		changed.Resources[LAMBDA_ID].Properties.VpcConfig = {}
-		expect(ready(policy(), sampleInventory(), changed)).toThrow('Execution policy does not match the template')
+		expect(ready(policy(), inventory(), changed)).toThrow('Execution policy does not match the template')
 		expect(
-			ready(policy(), sampleInventory().filter((entry) => entry.LogicalResourceId !== PRODUCTION_SCHEDULER_ROLE)),
+			ready(policy(), inventory().filter((entry) => entry.LogicalResourceId !== PRODUCTION_SCHEDULER_ROLE)),
 		).toThrow('Unexpected inventory')
 	})
 })
 
 test('the inline policy stays within the IAM role quota even with the longest generated names', () => {
 	// ロールのインラインポリシーの合計の上限（空白を除く 10,240 文字）。超えると適用時に初めて失敗する。
-	const longest = sampleInventory().map((entry) =>
+	const longest = inventory().map((entry) =>
 		['AWS::IAM::Role', 'AWS::Events::Rule'].includes(entry.ResourceType)
 			? { ...entry, PhysicalResourceId: entry.PhysicalResourceId.padEnd(64, 'X') }
 			: entry,

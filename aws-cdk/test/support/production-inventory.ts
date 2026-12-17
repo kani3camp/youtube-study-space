@@ -14,7 +14,7 @@ import {
 const { account: PROD_ACCOUNT, region: REGION } = loadGitHubDeployTargets().targets.production
 
 // list-stack-resources の応答の見本。物理名はすべて架空の値。
-export const sampleInventory = (): StackResourceSummary[] => [
+export const sampleInventory = (account: string = PROD_ACCOUNT): StackResourceSummary[] => [
 	...PRODUCTION_LAMBDA_TARGETS.flatMap(({ logicalId, functionName, serviceRoleLogicalId }, idx) => [
 		{
 			LogicalResourceId: logicalId,
@@ -38,7 +38,7 @@ export const sampleInventory = (): StackResourceSummary[] => [
 	{
 		LogicalResourceId: PRODUCTION_BATCH_TASK_DEFINITION.logicalId,
 		ResourceType: 'AWS::ECS::TaskDefinition',
-		PhysicalResourceId: `arn:aws:ecs:${REGION}:${PROD_ACCOUNT}:task-definition/${PRODUCTION_BATCH_TASK_DEFINITION.family}:12`,
+		PhysicalResourceId: `arn:aws:ecs:${REGION}:${account}:task-definition/${PRODUCTION_BATCH_TASK_DEFINITION.family}:12`,
 		ResourceStatus: 'UPDATE_COMPLETE',
 	},
 	{
@@ -70,13 +70,13 @@ export const sampleInventory = (): StackResourceSummary[] => [
 	{
 		LogicalResourceId: PRODUCTION_SFN_TOPICS[0],
 		ResourceType: 'AWS::SNS::Topic',
-		PhysicalResourceId: `arn:aws:sns:${REGION}:${PROD_ACCOUNT}:AwsCdkStack-AlarmsTopic-ALM123`,
+		PhysicalResourceId: `arn:aws:sns:${REGION}:${account}:AwsCdkStack-AlarmsTopic-ALM123`,
 		ResourceStatus: 'CREATE_COMPLETE',
 	},
 	{
 		LogicalResourceId: PRODUCTION_SFN_TOPICS[1],
 		ResourceType: 'AWS::SNS::Topic',
-		PhysicalResourceId: `arn:aws:sns:${REGION}:${PROD_ACCOUNT}:AwsCdkStack-BatchCompletionTopic-CMP123`,
+		PhysicalResourceId: `arn:aws:sns:${REGION}:${account}:AwsCdkStack-BatchCompletionTopic-CMP123`,
 		ResourceStatus: 'CREATE_COMPLETE',
 	},
 	...PRODUCTION_EVENT_RULES.map((logicalId, idx) => ({

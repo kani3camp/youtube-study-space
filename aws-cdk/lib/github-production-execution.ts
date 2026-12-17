@@ -17,6 +17,14 @@ import {
 export const PRODUCTION_EXECUTION_STACK_NAME = 'AwsCdkGitHubExecutionProd'
 export const PRODUCTION_EXECUTION_POLICY_NAME = 'UpdateLambdaAndBatchImagesOnly'
 
+// 適用済みの実行ロールを確かめるために、deploy / diff の stack ロールが実行ロール 1 つだけに対して使う読み取り。
+export const EXECUTION_ROLE_READ_ACTIONS = [
+	'iam:GetRole',
+	'iam:ListRolePolicies',
+	'iam:ListAttachedRolePolicies',
+	'iam:GetRolePolicy',
+]
+
 // 既存の画像 Lambda 7 本とその実行ロール。Custom Resource の provider とその実行ロールは含めない。
 export const PRODUCTION_LAMBDA_TARGETS = [
 	{
@@ -500,15 +508,49 @@ export const executionPolicyDocument = (
 	}
 }
 
+// AWS CLI の応答をそのまま入れる。
+export type AppliedExecutionRole = {
+	role: Record<string, unknown>
+	inlinePolicies: Record<string, unknown>
+	attachedPolicies: Record<string, unknown>
+	policy: Record<string, unknown>
+}
+
+// 続きのページがあれば、想定外のポリシーを見落としうる。
+const isCompleteList = (response: Record<string, unknown>): boolean =>
+	!response.IsTruncated && response.Marker == null && response.NextToken == null
+
+// 実行ロールに付くのがコードのインラインポリシー 1 つだけで、Permissions Boundary もないことを確かめる。
+// ほかのポリシーがあると、余分な許可や拒否で、ポリシーの比較の結果と実効権限がずれる。
+const assertOnlyExpectedPolicy = ({ role, inlinePolicies, attachedPolicies }: AppliedExecutionRole, roleName: string) => {
+	const { RoleName, PermissionsBoundary } = (role.Role ?? {}) as Record<string, unknown>
+	const names = inlinePolicies.PolicyNames
+	const attached = attachedPolicies.AttachedPolicies
+	if (
+		RoleName !== roleName ||
+		PermissionsBoundary != null ||
+		!isCompleteList(inlinePolicies) ||
+		!isCompleteList(attachedPolicies) ||
+		!Array.isArray(names) ||
+		names.length !== 1 ||
+		names[0] !== PRODUCTION_EXECUTION_POLICY_NAME ||
+		!Array.isArray(attached) ||
+		attached.length !== 0
+	) {
+		throw new Error('Unexpected policy on the execution role')
+	}
+}
+
 // テンプレートが必要とする権限・コードのポリシー・適用済みのポリシーの 3 つが一致することを確かめる。
 // 例外には ARN や差の中身を含めない（公開ログの方針は github-deploy-runner.ts）。
 export const assertExecutionRoleReady = (
 	config: GitHubDeployTargets,
 	synthesizedTemplate: unknown,
 	resources: readonly StackResourceSummary[],
-	appliedPolicy: unknown,
+	applied: AppliedExecutionRole,
 	bootstrapQualifier: string,
 ): void => {
+	assertOnlyExpectedPolicy(applied, config.targets.production.executionRoleName!)
 	const targets = resolveExecutionTargets(config, resources, bootstrapQualifier)
 	const policy = executionPolicyDocument(
 		config,
@@ -523,7 +565,7 @@ export const assertExecutionRoleReady = (
 	if (missing.length > 0 || excess.length > 0) {
 		throw new Error('Execution policy does not match the template')
 	}
-	if (!samePolicyDocument(policy, appliedPolicy)) {
+	if (!samePolicyDocument(policy, applied.policy.PolicyDocument)) {
 		throw new Error('Applied execution policy is out of date')
 	}
 }

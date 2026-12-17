@@ -1232,19 +1232,18 @@ export const verifyProductionExecutionRole = (
 		if (listed.NextToken != null || !Array.isArray(listed.StackResourceSummaries)) {
 			throw new Error('Incomplete inventory response')
 		}
-		const { PolicyDocument: appliedPolicy } = aws(
-			'iam',
-			'get-role-policy',
-			'--role-name',
-			target.executionRoleName!,
-			'--policy-name',
-			PRODUCTION_EXECUTION_POLICY_NAME,
-		)
+		const readRole = (command: string, ...args: string[]) =>
+			aws('iam', command, '--role-name', target.executionRoleName!, ...args)
 		assertExecutionRoleReady(
 			config,
 			synthesizedTemplate,
 			listed.StackResourceSummaries as StackResourceSummary[],
-			appliedPolicy,
+			{
+				role: readRole('get-role'),
+				inlinePolicies: readRole('list-role-policies'),
+				attachedPolicies: readRole('list-attached-role-policies'),
+				policy: readRole('get-role-policy', '--policy-name', PRODUCTION_EXECUTION_POLICY_NAME),
+			},
 			bootstrapQualifier,
 		)
 	} catch {
