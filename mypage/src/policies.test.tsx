@@ -172,6 +172,15 @@ describe('public policy rendering', () => {
 			'保存データ全体の削除をご希望の場合は、<a href="#data-deletion">第12節</a>の方法でご依頼ください。',
 		)
 	})
+	it('declares adherence to the Google API Limited Use requirements with a link', () => {
+		const html = markup(<PrivacyPolicy />)
+		expect(html).toContain(
+			'Google APIから受け取った情報は、Limited Use（利用の制限）の要件を含む',
+		)
+		expect(html).toContain(
+			'href="https://developers.google.com/terms/api-services-user-data-policy"',
+		)
+	})
 	it('explains how to request action after a Google disconnect', () => {
 		const html = markup(<PrivacyPolicy config={unset} />)
 		expect(html).toContain(
@@ -342,7 +351,7 @@ describe('public policy rendering', () => {
 			'表示名、ハンドル、チャンネルID、プロフィール画像を付け加えることはありません。ただし、作業名やメッセージの本文に個人情報が書かれている場合は、その内容も送信されます。',
 		)
 		expect(sending).toContain(
-			'本サービスは、OpenAI側に応答を保存しない設定で送信します。また、送信した情報をAIモデルの学習に使うことを許可しません。ただし、不正利用の監視のため、OpenAIのシステムに原則として最長30日間保存される場合があります。',
+			'本サービスは、OpenAI側に応答が保存されない方法で送信します。また、送信した情報をAIモデルの学習に使うことを許可しません。ただし、不正利用の監視のため、OpenAIのシステムに原則として最長30日間保存される場合があります。',
 		)
 		const services = html.split('<h2>第9節')[1]?.split('<h2>第10節')[0]
 		expect(services).toContain(

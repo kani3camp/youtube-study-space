@@ -78,6 +78,8 @@ func Bot(ctx context.Context, clientOption option.ClientOption) {
 	}
 	defer app.CloseFirestoreClient()
 
+	app.ConfigureMyPageEntryURL(ctx, os.Getenv(utils.MyPageEntryURLEnv))
+
 	utils.LogSeatAppearanceWriterCapability(ctx)
 
 	ngWordConfig, err := loadNGWordConfig(ctx, clientOption, app.Configs.Constants.BotConfigSpreadsheetID)

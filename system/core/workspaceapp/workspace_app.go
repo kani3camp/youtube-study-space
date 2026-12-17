@@ -50,6 +50,10 @@ type WorkspaceApp struct {
 	// chatHintJudgeBaseURL は案内の判定の接続先を差し替えるテスト用の注入点。空のときは公式のエンドポイントを使う。
 	chatHintJudgeBaseURL string
 
+	// myPageEntryURL はマイページの入口 URL（UTM 付き）。空のときはマイページのコマンドを無効にし、
+	// `!app` などの発言にも何も返さない。ConfigureMyPageEntryURL だけが設定する。
+	myPageEntryURL string
+
 	// transferCollectionHistoryFunc は日次バッチの前日分 BigQuery 転送を差し替えるテスト用の注入点。
 	// nil のときは transferYesterdayCollectionHistoryToBigquery を使う。
 	transferCollectionHistoryFunc func(ctx context.Context, clientOption option.ClientOption) error
@@ -413,7 +417,9 @@ func (app *WorkspaceApp) ProcessMessage(
 	}
 
 	// コマンドの解析
-	commandDetails, message := utils.ParseCommand(commandString, isChatMember)
+	commandDetails, message := utils.ParseCommandWithOptions(commandString, isChatMember, utils.ParseOptions{
+		MyPageEnabled: app.myPageEntryURL != "",
+	})
 	if message != "" { // システム内部のエラーではなく入力コマンド不正のため、nilを返す
 		app.MessageToLiveChat(ctx, i18nmsg.CommonSir(app.ProcessedUserDisplayName)+message)
 		return nil
@@ -475,6 +481,9 @@ func (app *WorkspaceApp) executeCommand(ctx context.Context, commandDetails *uti
 		return app.Order(ctx, &commandDetails.OrderOption)
 	case utils.Clear:
 		return app.Clear(ctx)
+	case utils.MyPage:
+		app.ReplyMyPageEntry(ctx)
+		return nil
 	default:
 		return errors.New("Unknown command: " + commandString)
 	}

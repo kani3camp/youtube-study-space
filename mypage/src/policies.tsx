@@ -136,6 +136,13 @@ export function PrivacyPolicy({
 					このログイン手続きで、YouTubeに動画やコメントを投稿したり、編集したり、削除したりすることはありません。
 				</p>
 				<p>
+					Google APIから受け取った情報は、Limited Use（利用の制限）の要件を含む
+					<ExternalLink href="https://developers.google.com/terms/api-services-user-data-policy">
+						Google API Services User Data Policy
+					</ExternalLink>
+					に従って利用します。
+				</p>
+				<p>
 					YouTube API Servicesの利用には、
 					<ExternalLink href="https://developers.google.com/youtube/terms/api-services-terms-of-service">
 						YouTube API Servicesの利用規約
@@ -214,7 +221,7 @@ export function PrivacyPolicy({
 					送信する情報に、表示名、ハンドル、チャンネルID、プロフィール画像を付け加えることはありません。ただし、作業名やメッセージの本文に個人情報が書かれている場合は、その内容も送信されます。
 				</p>
 				<p>
-					本サービスは、OpenAI側に応答を保存しない設定で送信します。また、送信した情報をAIモデルの学習に使うことを許可しません。ただし、不正利用の監視のため、OpenAIのシステムに原則として最長30日間保存される場合があります。
+					本サービスは、OpenAI側に応答が保存されない方法で送信します。また、送信した情報をAIモデルの学習に使うことを許可しません。ただし、不正利用の監視のため、OpenAIのシステムに原則として最長30日間保存される場合があります。
 				</p>
 				<h2>第9節 利用する外部サービス</h2>
 				<p>

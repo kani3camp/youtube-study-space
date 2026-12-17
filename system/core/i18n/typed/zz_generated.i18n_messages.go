@@ -391,6 +391,16 @@ func CommandOrderCleared(username string) string {
 	return engine.TranslateDefault("command-order:cleared", username)
 }
 
+// CommandMyPageEntry: key "command-my-page:entry"
+func CommandMyPageEntry(username string, url string) string {
+	return engine.TranslateDefault("command-my-page:entry", username, url)
+}
+
+// CommandMyPageEntryAnonymous: key "command-my-page:entry-anonymous"
+func CommandMyPageEntryAnonymous(url string) string {
+	return engine.TranslateDefault("command-my-page:entry-anonymous", url)
+}
+
 // OthersForceMove: key "others:force-move"
 func OthersForceMove(username string, seat string) string {
 	return engine.TranslateDefault("others:force-move", username, seat)

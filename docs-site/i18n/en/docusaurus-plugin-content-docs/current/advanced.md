@@ -1,6 +1,7 @@
 ---
 
 title: Advanced Commands
+description: "Take a break (!break), get back to work (!resume), toggle rank display (!rank) and set your favorite work time or color (!my)."
 sidebar_position: 3
 ---
 
@@ -67,6 +68,14 @@ You can set your [favorite color](https://youtube-study-space.notion.site/3fc22e
 ```text title="Example: Reset favorite color."
 !my color
 ```
+
+:::info
+Color names must be entered in Japanese, exactly as they appear in the list (for example, `アクアマリン`).
+:::
+
+:::info
+Your favorite color is applied to your seat color only once your total work time reaches 1000 hours. If you set it before then, your choice is still saved.
+:::
 
 ## !break
 

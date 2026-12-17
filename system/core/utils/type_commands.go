@@ -38,6 +38,7 @@ const (
 	Resume // !resume
 	Order
 	Clear
+	MyPage // !app, !mypage, !page, !my page（MYPAGE_PUBLIC_ENTRY_URL が有効なときだけ解析する）
 )
 
 type InfoOption struct {
