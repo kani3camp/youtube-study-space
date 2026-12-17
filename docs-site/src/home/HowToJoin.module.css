@@ -1,0 +1,299 @@
+.section:lang(ja) {
+	word-break: auto-phrase;
+}
+
+.title {
+	margin-bottom: 1.25rem;
+	font-size: 1.5rem;
+}
+
+.steps {
+	display: grid;
+	grid-template-columns: repeat(3, minmax(0, 1fr));
+	gap: 2rem;
+	margin: 0;
+	padding: 0;
+	counter-reset: step;
+	list-style: none;
+}
+
+.step {
+	display: flex;
+	flex-direction: column;
+	align-items: flex-start;
+	position: relative;
+	margin: 0;
+	counter-increment: step;
+}
+
+/* 手順の絵。明暗で同じ絵を使うので、色も固定する。 */
+.picture {
+	position: relative;
+	width: 100%;
+	height: 208px;
+	overflow: hidden;
+	border-radius: 0.75rem;
+	background-color: #3a2f3f;
+}
+
+/*
+ * 配信画面の絵（1200×675）から席1つを切り出し、元の札の真上に .seat を重ねる。
+ * --seat-x / --seat-y は、絵の中の札の中心（絵の px）。絵を差し替えたら、この2つを測り直す。
+ * --s は絵の拡大率、--seat-d は札の中心から絵の下端までの距離で、札を絵の同じ位置に置くための値。
+ * 札と周りの席が重ならないよう、札の上は絵の30px以内（--s を掛けた分）だけを見せる。
+ */
+.picture[data-scene="seat"] {
+	--seat-x: 233;
+	--seat-y: 506.5;
+	--seat-d: 141px;
+	--s: 1.3;
+	background-image: var(--screen);
+	background-position: calc(50% + (600 - var(--seat-x)) * var(--s) * 1px)
+		calc(100% + (675 - var(--seat-y)) * var(--s) * 1px - var(--seat-d));
+	background-repeat: no-repeat;
+	background-size: calc(1200px * var(--s)) auto;
+}
+
+.picture[data-scene="live"] {
+	display: flex;
+	align-items: center;
+	gap: 0.5rem;
+	padding: 0.75rem;
+	background: #ece4f6;
+}
+
+.video {
+	position: relative;
+	flex: 1;
+	aspect-ratio: 16 / 9;
+	border-radius: 0.375rem;
+	background: var(--screen) center / cover;
+}
+
+.live {
+	position: absolute;
+	top: 0.375rem;
+	left: 0.375rem;
+	padding: 0 0.375rem;
+	border-radius: 0.25rem;
+	background: #c93600;
+	color: #fff;
+	font-size: 0.6875rem;
+	font-weight: 700;
+	line-height: 1.5;
+}
+
+.chat {
+	display: flex;
+	flex: 0 0 26%;
+	flex-direction: column;
+	align-self: stretch;
+	justify-content: flex-end;
+	gap: 0.5rem;
+	padding: 0.5rem;
+	border-radius: 0.375rem;
+	background: #fff;
+}
+
+.chat i {
+	height: 0.375rem;
+	border-radius: 999px;
+	background: #e3dbee;
+}
+
+.chat i:nth-child(even) {
+	width: 65%;
+}
+
+.chat b {
+	padding: 0 0.5rem;
+	border: 2px solid #8a2be2;
+	border-radius: 0.375rem;
+	color: #24317e;
+	font-size: 0.8125rem;
+}
+
+/* 配信画面の札（使用中・空席）と同じ配色と並び。元の札（88×63）を少し覆う大きさにする。 */
+.seat {
+	position: absolute;
+	bottom: calc(var(--seat-d) - 32.5px * var(--s));
+	left: 50%;
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	justify-content: center;
+	width: calc(90px * var(--s));
+	height: calc(65px * var(--s));
+	border-top: calc(3px * var(--s)) solid #d3fb90;
+	background: #fffdf8;
+	color: #3a2c3c;
+	font-size: calc(10px * var(--s));
+	font-weight: 700;
+	line-height: 1.3;
+	transform: translateX(-50%);
+}
+
+.seat small {
+	position: absolute;
+	top: 0;
+	left: 0;
+	padding: 0 calc(6px * var(--s)) 0 calc(5px * var(--s));
+	border-radius: 0 0 calc(8px * var(--s)) 0;
+	background: #d3fb90;
+	color: #2b2a22;
+	font-size: calc(10px * var(--s));
+	font-weight: 700;
+}
+
+.seat b {
+	margin-top: calc(4px * var(--s));
+	color: #1c3a8c;
+	font-size: calc(15px * var(--s));
+}
+
+/* 空いた席は、配信画面と同じく、座るためのコマンドだけを出す。 */
+.seat[data-vacant="true"] {
+	border-top: 0;
+	background: #ddcbf3;
+	color: #502576;
+	font-size: calc(24px * var(--s));
+}
+
+.stepTitle {
+	display: flex;
+	align-items: center;
+	gap: 0.5rem;
+	margin: 0.875rem 0 0.75rem;
+	font-size: 1.125rem;
+	text-wrap: balance;
+}
+
+.stepTitle::before {
+	display: grid;
+	flex: none;
+	place-items: center;
+	width: 1.75rem;
+	height: 1.75rem;
+	border-radius: 50%;
+	background: #8a2be2;
+	color: #fff;
+	font-size: 1rem;
+	content: counter(step);
+}
+
+.command {
+	display: inline-flex;
+	align-items: center;
+	gap: 0.75rem;
+	min-height: 2.75rem;
+	padding: 0.25rem 1rem;
+	border: 2px solid #9153cb;
+	border-radius: 0.625rem;
+	background: var(--ifm-background-surface-color);
+	color: var(--ifm-font-color-base);
+	font: inherit;
+	font-weight: 700;
+	cursor: pointer;
+}
+
+.command code {
+	padding: 0;
+	border: 0;
+	background: transparent;
+	font-size: 1.25rem;
+}
+
+.commandLabel {
+	color: var(--ifm-color-primary);
+	font-size: 0.875rem;
+}
+
+.command:hover {
+	border-color: var(--ifm-color-primary);
+	color: var(--ifm-font-color-base);
+	text-decoration: none;
+}
+
+.command:focus-visible {
+	outline: 3px solid var(--ifm-color-primary);
+	outline-offset: 2px;
+}
+
+.note {
+	margin: 0.75rem 0 0;
+	font-size: 0.9375rem;
+	line-height: 1.6;
+}
+
+.note code {
+	white-space: nowrap;
+}
+
+.visuallyHidden {
+	position: absolute;
+	width: 1px;
+	height: 1px;
+	overflow: hidden;
+	clip-path: inset(50%);
+	white-space: nowrap;
+}
+
+/* 狭い画面では絵を左、文を右に置き、3つの手順を続けて見渡せるようにする。 */
+@media (max-width: 768px) {
+	.steps {
+		grid-template-columns: minmax(0, 1fr);
+		gap: 1.25rem;
+	}
+
+	.step {
+		display: grid;
+		grid-template-rows: auto auto 1fr;
+		grid-template-columns: 9rem minmax(0, 1fr);
+		column-gap: 1rem;
+		justify-items: start;
+	}
+
+	.picture {
+		grid-row: 1 / span 3;
+		height: 162px;
+	}
+
+	.picture[data-scene="seat"] {
+		--seat-d: 108px;
+		--s: 1;
+	}
+
+	/* スマホの YouTube と同じく、映像の下にチャットを置く。 */
+	.picture[data-scene="live"] {
+		flex-direction: column;
+		align-items: stretch;
+		padding: 0.5rem;
+	}
+
+	.video {
+		flex: none;
+	}
+
+	.chat {
+		flex: 1;
+	}
+
+	.chat i:nth-of-type(n + 3) {
+		display: none;
+	}
+
+	.stepTitle {
+		align-items: flex-start;
+		margin-top: 0;
+		font-size: 1rem;
+		line-height: 1.75rem;
+	}
+
+	.command {
+		align-self: start;
+	}
+
+	.note {
+		font-size: 0.875rem;
+	}
+}

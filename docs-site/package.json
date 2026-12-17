@@ -6,7 +6,8 @@
 	"scripts": {
 		"docusaurus": "docusaurus",
 		"start": "docusaurus start",
-		"build": "docusaurus build",
+		"build": "pnpm test && docusaurus build",
+		"test": "node --no-warnings --test \"src/**/*.test.ts\"",
 		"swizzle": "docusaurus swizzle",
 		"clear": "docusaurus clear",
 		"serve": "docusaurus serve",
@@ -34,6 +35,7 @@
 		"@docusaurus/module-type-aliases": "3.10.2",
 		"@docusaurus/tsconfig": "3.10.2",
 		"@docusaurus/types": "3.10.2",
+		"@types/react": "^19.3.3",
 		"typescript": "~6.0.3"
 	},
 	"browserslist": {
