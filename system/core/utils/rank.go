@@ -89,6 +89,13 @@ func DailyUpdateRankPoint(
 }
 
 // CalcNewRPContinuousInactivity 利用しない日が続くとRPを減らす。
+//
+// ペナルティは段（3日・7日・30日）ごとに一度だけかける。lastPenaltyImposedDays には最後にかけた段の日数
+// （0・3・7・30）を保存し、いまの休み日数が属する段がそれ以下であれば適用済みとして何もしない。
+// 休み日数そのものとの一致では判定しない。段の間の日（4・5・6日目など）に毎日かかってしまうため。
+//
+// 日次処理が段をまたいで動かなかった場合（例: 2日目の次に7日目で動いた）は、飛ばした段（3日）を
+// さかのぼって重ねず、いまの段（7日）の倍率だけをかける。戻り値の2つ目は新しい lastPenaltyImposedDays。
 func CalcNewRPContinuousInactivity(previousRP int, lastActiveAt time.Time, lastPenaltyImposedDays int) (int, int, error) {
 	inactiveDays, err := CalcContinuousInactiveDays(lastActiveAt)
 	if err != nil {
@@ -96,12 +103,13 @@ func CalcNewRPContinuousInactivity(previousRP int, lastActiveAt time.Time, lastP
 	}
 	if lastPenaltyImposedDays > inactiveDays {
 		return 0, 0, errors.New("lastPenaltyImposedDays > inactiveDays")
-	} else if lastPenaltyImposedDays == inactiveDays {
-		// 今日すでにペナルティ処理が完了しているためRPをそのまま返す
-		return previousRP, inactiveDays, nil
 	}
-	magnification, newPenaltyImposedDays := PenaltyMagnificationByInactiveDays(inactiveDays)
-	return ApplyRPRange(int(float64(previousRP) * magnification)), newPenaltyImposedDays, nil
+	magnification, tierDays := PenaltyMagnificationByInactiveDays(inactiveDays)
+	if lastPenaltyImposedDays >= tierDays {
+		// いまの段のペナルティは適用済み（または段に達していない）ためRPと保存値をそのまま返す
+		return previousRP, lastPenaltyImposedDays, nil
+	}
+	return ApplyRPRange(int(float64(previousRP) * magnification)), tierDays, nil
 }
 
 // CalcContinuousInactiveDays 連続非アクティブn日のとき、nを返す。

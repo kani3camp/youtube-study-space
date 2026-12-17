@@ -788,3 +788,107 @@ func TestCalcNewRPContinuousInactivity(t *testing.T) {
 		})
 	}
 }
+
+// 休みが続く間、段（3日・7日・30日）ごとに一度だけ減る。段の間の日（4〜6日目など）では減らない。
+func TestCalcNewRPContinuousInactivity_AppliesOncePerTierWhenRunDaily(t *testing.T) {
+	const initialRP = 1000
+	rp, lastPenaltyImposedDays := initialRP, 0
+	var gotRP, gotStored []int
+	for inactiveDays := 0; inactiveDays <= 35; inactiveDays++ {
+		lastActiveAt := timeutil.JstNow().AddDate(0, 0, -inactiveDays)
+		var err error
+		rp, lastPenaltyImposedDays, err = CalcNewRPContinuousInactivity(rp, lastActiveAt, lastPenaltyImposedDays)
+		assert.NoError(t, err, "inactiveDays=%d", inactiveDays)
+		gotRP = append(gotRP, rp)
+		gotStored = append(gotStored, lastPenaltyImposedDays)
+	}
+
+	wantRP := make([]int, 0, 36)
+	wantStored := make([]int, 0, 36)
+	for inactiveDays := 0; inactiveDays <= 35; inactiveDays++ {
+		switch {
+		case inactiveDays >= 30:
+			wantRP, wantStored = append(wantRP, 0), append(wantStored, 30)
+		case inactiveDays >= 7:
+			wantRP, wantStored = append(wantRP, 400), append(wantStored, 7) // 1000 * 0.8 * 0.5
+		case inactiveDays >= 3:
+			wantRP, wantStored = append(wantRP, 800), append(wantStored, 3) // 1000 * 0.8
+		default:
+			wantRP, wantStored = append(wantRP, 1000), append(wantStored, 0)
+		}
+	}
+	assert.Equal(t, wantRP, gotRP)
+	assert.Equal(t, wantStored, gotStored)
+}
+
+func TestCalcNewRPContinuousInactivity_Idempotent(t *testing.T) {
+	tests := []struct {
+		name                   string
+		inactiveDays           int
+		previousRP             int
+		lastPenaltyImposedDays int
+		wantRP                 int
+		wantStored             int
+	}{
+		{name: "同じ日に2回動いても3日目の倍率は一度だけ", inactiveDays: 3, previousRP: 800, lastPenaltyImposedDays: 3, wantRP: 800, wantStored: 3},
+		{name: "段の間の日（4日目）は適用済みの段のまま", inactiveDays: 4, previousRP: 800, lastPenaltyImposedDays: 3, wantRP: 800, wantStored: 3},
+		{name: "段の間の日（29日目）は適用済みの段のまま", inactiveDays: 29, previousRP: 400, lastPenaltyImposedDays: 7, wantRP: 400, wantStored: 7},
+		{name: "30日を超えても0のまま", inactiveDays: 100, previousRP: 0, lastPenaltyImposedDays: 30, wantRP: 0, wantStored: 30},
+		// 日次処理が止まっていて、2日目の次に7日目で動いた場合。飛ばした3日目の段（0.8倍）はさかのぼらず、
+		// いまの段（7日目の0.5倍）だけをかける。
+		{name: "2日目の次に7日目で動いたら7日目の倍率だけをかける", inactiveDays: 7, previousRP: 100, lastPenaltyImposedDays: 0, wantRP: 50, wantStored: 7},
+		{name: "3日目の次に30日目で動いたら30日目の倍率をかける", inactiveDays: 30, previousRP: 800, lastPenaltyImposedDays: 3, wantRP: 0, wantStored: 30},
+		// 反映前に保存された、段の間の値が残っていても二重にかけず、次の段には進める。
+		{name: "段の間の古い保存値（5）でも5日目は減らさない", inactiveDays: 5, previousRP: 800, lastPenaltyImposedDays: 5, wantRP: 800, wantStored: 5},
+		{name: "段の間の古い保存値（5）から7日目で次の段に進む", inactiveDays: 7, previousRP: 800, lastPenaltyImposedDays: 5, wantRP: 400, wantStored: 7},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			lastActiveAt := timeutil.JstNow().AddDate(0, 0, -tt.inactiveDays)
+			rp, stored, err := CalcNewRPContinuousInactivity(tt.previousRP, lastActiveAt, tt.lastPenaltyImposedDays)
+			assert.NoError(t, err)
+			assert.Equal(t, tt.wantRP, rp)
+			assert.Equal(t, tt.wantStored, stored)
+		})
+	}
+}
+
+// 日次処理（DailyUpdateRankPoint）を通しても、休みの間は段ごとに一度だけ減り、
+// 途中で入室して戻ったあと再び休むと、新しい休みとして段が最初から数えられる。
+func TestDailyUpdateRankPoint_PenaltyOncePerTierAndResetOnReturn(t *testing.T) {
+	jstNow := timeutil.JstNow()
+	// lastExited を基準に、offsetDays 日後の日次処理を1回流す。
+	run := func(rp, stored int, isActive bool, started, lastExited time.Time, daysSinceExit int) (int, int, bool, time.Time) {
+		storedOut, active, startedOut, rpOut, err := DailyUpdateRankPoint(
+			stored, isActive, started, rp, lastExited.Add(-time.Hour), lastExited, jstNow)
+		assert.NoError(t, err, "daysSinceExit=%d", daysSinceExit)
+		return rpOut, storedOut, active, startedOut
+	}
+
+	rp, stored, active := 1000, 0, true
+	started := jstNow.AddDate(0, 0, -10)
+	var got []int
+	for d := 1; d <= 10; d++ {
+		lastExited := jstNow.AddDate(0, 0, -d)
+		rp, stored, active, started = run(rp, stored, active, started, lastExited, d)
+		got = append(got, rp)
+	}
+	assert.Equal(t, []int{1000, 1000, 800, 800, 800, 800, 400, 400, 400, 400}, got)
+	assert.False(t, active)
+	assert.Equal(t, 7, stored)
+
+	// 10日目に入室して戻る: 入室時に保存値は 0 へ戻り、active になる。
+	stored, active = 0, true
+	started = jstNow.AddDate(0, 0, -1)
+	rp, stored, active, started = run(rp, stored, active, started, jstNow.AddDate(0, 0, -1), 1)
+	assert.Equal(t, 400, rp)
+	assert.Equal(t, 0, stored)
+	assert.True(t, active)
+
+	// また3日休むと、3日目の倍率が新しい休みとして一度だけかかる。同じ状態で重ねて流しても変わらない。
+	for range 2 {
+		rp, stored, active, started = run(rp, stored, active, started, jstNow.AddDate(0, 0, -3), 3)
+	}
+	assert.Equal(t, 320, rp) // 400 * 0.8
+	assert.Equal(t, 3, stored)
+}
