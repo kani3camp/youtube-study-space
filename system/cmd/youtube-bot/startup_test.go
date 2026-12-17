@@ -297,6 +297,9 @@ func TestExitCodeOf(t *testing.T) {
 type fakeBotSteps struct {
 	newAppErr, ngErr, serveErr error
 	calls                      []string
+	reportCtxErr               error // 通知を送る時点の ctx の状態
+	reportDeadline             time.Time
+	reportHasDeadline          bool
 }
 
 func (f *fakeBotSteps) steps() botSteps {
@@ -315,8 +318,10 @@ func (f *fakeBotSteps) steps() botSteps {
 			f.calls = append(f.calls, "loadNGWords")
 			return workspaceapp.NGWordConfig{}, f.ngErr
 		},
-		reportInitFailure: func(_ context.Context, _ *workspaceapp.WorkspaceApp, message string, err error) {
+		reportInitFailure: func(ctx context.Context, _ *workspaceapp.WorkspaceApp, message string, err error) {
 			f.calls = append(f.calls, "report:"+message)
+			f.reportCtxErr = ctx.Err()
+			f.reportDeadline, f.reportHasDeadline = ctx.Deadline()
 		},
 		serve: func(context.Context, *workspaceapp.WorkspaceApp, workspaceapp.NGWordConfig) error {
 			f.calls = append(f.calls, "serve")
@@ -373,6 +378,19 @@ func TestRunBotNGWordFailure(t *testing.T) {
 	require.Error(t, err)
 	assert.Equal(t, exitCodeTemporary, exitCodeOf(err))
 	assert.Equal(t, []string{"newApp", "prepare", "loadNGWords", "report:NG ワードの読み込みに失敗したため、Bot を起動できませんでした。最新のエラー", "closeApp"}, fake.calls)
+}
+
+// 起動の失敗の通知は、元の ctx が期限切れ・取り消し済みでも送れ、Discord が応答しなくても止まらないよう、通知専用の期限つきの ctx で送る。
+func TestRunBotReportsInitFailureWithItsOwnShortDeadline(t *testing.T) {
+	fake := &fakeBotSteps{ngErr: context.DeadlineExceeded}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+
+	require.Error(t, runBot(ctx, fake.steps()))
+
+	assert.NoError(t, fake.reportCtxErr, "元の ctx が終わっていても、通知の ctx は生きている")
+	require.True(t, fake.reportHasDeadline)
+	assert.LessOrEqual(t, time.Until(fake.reportDeadline), startupNoticeTimeout)
 }
 
 // 起動後の失敗（居座り防止の初期化の失敗など）で serve が返したエラーは、終了コードを変えずに返し、終了時にアプリを閉じる。

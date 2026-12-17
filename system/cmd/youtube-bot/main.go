@@ -99,7 +99,9 @@ func CheckLongTimeSitting(stopCtx context.Context, newApp func(ctx context.Conte
 		}
 		since := time.Now()
 		failures := sittingInitAttempts
-		options.owner.MessageToOwnerWithError(ctx, fmt.Sprintf("居座り防止の起動に%d回続けて失敗しました。チャットの処理は続けます。最長%d分の間隔で自動で試し続け、起動できたら1回お知らせします。最新のエラー", failures, int(sittingInitMaxWait.Minutes())), err)
+		noticeCtx, cancelNotice := startupNoticeContext(ctx)
+		options.owner.MessageToOwnerWithError(noticeCtx, fmt.Sprintf("居座り防止の起動に%d回続けて失敗しました。チャットの処理は続けます。最長%d分の間隔で自動で試し続け、起動できたら1回お知らせします。最新のエラー", failures, int(sittingInitMaxWait.Minutes())), err)
+		cancelNotice()
 		// 待ち時間は、最初の試行の続きから延ばしていく。
 		waitOrStop(stopCtx, options.retryWait(sittingInitAttempts))
 		app, err = retryInit(stopCtx, 0, func(n int) time.Duration {
@@ -118,10 +120,12 @@ func CheckLongTimeSitting(stopCtx context.Context, newApp func(ctx context.Conte
 		return nil
 	}
 
+	noticeCtx, cancelNotice := startupNoticeContext(ctx)
+	defer cancelNotice()
 	if recoveredAfter != "" {
-		options.owner.MessageToOwner(ctx, recoveredAfter)
+		options.owner.MessageToOwner(noticeCtx, recoveredAfter)
 	} else {
-		app.MessageToOwner(ctx, "居座り防止プログラムが起動しました。")
+		app.MessageToOwner(noticeCtx, "居座り防止プログラムが起動しました。")
 	}
 
 	app.GoroutineCheckLongTimeSitting(stopCtx)
@@ -183,7 +187,9 @@ func runBot(ctx context.Context, steps botSteps) error {
 
 	ngWordConfig, err := steps.loadNGWords(ctx, app)
 	if err != nil {
-		steps.reportInitFailure(ctx, app, "NG ワードの読み込みに失敗したため、Bot を起動できませんでした。最新のエラー", err)
+		noticeCtx, cancelNotice := startupNoticeContext(ctx)
+		steps.reportInitFailure(noticeCtx, app, "NG ワードの読み込みに失敗したため、Bot を起動できませんでした。最新のエラー", err)
+		cancelNotice()
 		return temporaryError(fmt.Errorf("load NG word config: %w", err))
 	}
 
@@ -192,7 +198,9 @@ func runBot(ctx context.Context, steps botSteps) error {
 
 // serveBot は、起動を通知してから、停止の合図を受けるまでチャットを処理する。
 func serveBot(ctx context.Context, config bootConfig, unattended bool, app *workspaceapp.WorkspaceApp, ngWordConfig workspaceapp.NGWordConfig) error {
-	app.MessageToOwner(ctx, fmt.Sprintf("Botが起動しました。\n全規制ワード数: %d", ngWordConfig.Count()))
+	noticeCtx, cancelNotice := startupNoticeContext(ctx)
+	app.MessageToOwner(noticeCtx, fmt.Sprintf("Botが起動しました。\n全規制ワード数: %d", ngWordConfig.Count()))
+	cancelNotice()
 
 	// ここより前の停止の合図では、OS の既定の動きですぐ終わる。処理中の発言がなく、起動時の入力待ちも止められるようにするためである。
 	stopCtx, requestStop := context.WithCancel(ctx)
@@ -215,8 +223,10 @@ func serveBot(ctx context.Context, config bootConfig, unattended bool, app *work
 		options := sittingOptions{keepRetrying: !unattended, owner: app, retryWait: sittingInitRetryWait}
 		if err := CheckLongTimeSitting(stopCtx, newSittingApp, options); err != nil {
 			sittingErr = err
-			stopOnSittingFailure(func() { requestStopByFailure(signals, "居座り防止の起動の失敗") }, func() {
-				app.MessageToOwnerWithError(ctx, fmt.Sprintf("居座り防止の起動に%d回続けて失敗したため、Bot を終了します。自動再起動の設定があれば、しばらくして再起動します。繰り返す場合はエラーの内容を確認してください。最新のエラー", sittingInitAttempts), err)
+			stopOnSittingFailure(func() { requestStopByFailure(signals, "居座り防止を起動できなかった") }, func() {
+				noticeCtx, cancelNotice := startupNoticeContext(ctx)
+				defer cancelNotice()
+				app.MessageToOwnerWithError(noticeCtx, fmt.Sprintf("居座り防止の起動に%d回続けて失敗したため、Bot を終了します。自動再起動の設定があれば、しばらくして再起動します。繰り返す場合はエラーの内容を確認してください。最新のエラー", sittingInitAttempts), err)
 			})
 		}
 	})

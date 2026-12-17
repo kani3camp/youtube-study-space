@@ -183,3 +183,13 @@ func retryInit[T any](stopCtx context.Context, attempts int, wait func(failures 
 	}
 	return zero, err
 }
+
+// startupNoticeTimeout は、起動・起動の失敗に関するオーナーへの通知 1 回あたりの期限。
+// Discord の応答が止まっても、終了コードを返す前や起動の途中で止まり続けないようにする。
+const startupNoticeTimeout = 10 * time.Second
+
+// startupNoticeContext は、起動に関する通知用の、期限つきの ctx を返す。
+// 読み取りなどで期限切れになった ctx でも通知を送れるよう、元の ctx のキャンセルや期限は引き継がない。
+func startupNoticeContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.WithoutCancel(ctx), startupNoticeTimeout)
+}
