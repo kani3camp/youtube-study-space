@@ -1,6 +1,7 @@
 ---
 
 title: 必須指令
+description: "說明在 YouTube 直播聊天室用 !in 進入房間、用 !out 退出房間的方法，也介紹指定座位、工作名稱、最大工作時間和菜單訂購。"
 sidebar_position: 1
 ---
 
