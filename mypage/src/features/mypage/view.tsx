@@ -1,5 +1,5 @@
 import { Link } from '@tanstack/react-router'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { AccountAvatar } from '../../components/avatar'
 import { ExternalLink, guideURL } from '../../components/links'
 import { Icon, SiteHeader } from '../../components/site-header'
@@ -37,6 +37,42 @@ function dateLabel(date: string, today?: string | null) {
 }
 function shortDate(date: string) {
 	return `${Number(date.slice(5, 7))}/${Number(date.slice(8))}`
+}
+// 日付（JST）が属する週の月曜日。日付だけの計算なので、UTCの0時で曜日を求める。
+function mondayOf(date: string) {
+	const day = new Date(`${date}T00:00:00Z`)
+	day.setUTCDate(day.getUTCDate() - ((day.getUTCDay() + 6) % 7))
+	return day.toISOString().slice(0, 10)
+}
+
+const OFFLINE_NOTE = 'オフラインです。通信が戻ると自動で更新します。'
+const RATE_LIMITED_NOTE = '更新が集中しています。少し待ってからお試しください。'
+
+function subscribeOnline(notify: () => void) {
+	window.addEventListener('online', notify)
+	window.addEventListener('offline', notify)
+	return () => {
+		window.removeEventListener('online', notify)
+		window.removeEventListener('offline', notify)
+	}
+}
+// 更新が押せない理由。429の待ち時間が終わった時点で再描画して解除する。
+function useRefreshBlock(retryUntil: () => number) {
+	const online = useSyncExternalStore(
+		subscribeOnline,
+		() => navigator.onLine,
+		() => true,
+	)
+	const until = retryUntil()
+	const [, tick] = useState(0)
+	useEffect(() => {
+		const rest = until - Date.now()
+		if (rest <= 0) return
+		const timer = setTimeout(() => tick((count) => count + 1), rest + 50)
+		return () => clearTimeout(timer)
+	}, [until])
+	if (!online) return OFFLINE_NOTE
+	return until > Date.now() ? RATE_LIMITED_NOTE : null
 }
 
 function timestamp(value: string | null) {
@@ -90,16 +126,23 @@ function StaleNote({
 	if (value.reason === 'METADATA_TOO_OLD')
 		return (
 			<p className="stale-note" role="status">
-				チャンネル情報が古くなったため、表示できません。再取得されるまでお待ちください。
+				チャンネル名やアイコンを表示できません。少し待ってから「更新」を押してください（チャンネルが非公開の場合は表示されません）。
 			</p>
 		)
 	if (value.data === null) {
 		const explanations: Partial<Record<ReasonCode, string>> = {
-			HISTORY_LIMIT_EXCEEDED: '記録が多いため集計できません。',
-			DATA_INCONSISTENT: '記録の整合性を確認できません。',
+			HISTORY_LIMIT_EXCEEDED: '記録が多すぎて集計できませんでした。',
+			DATA_INCONSISTENT: '記録を正しく集計できませんでした。続く場合は',
 		}
 		const explanation = value.reason ? explanations[value.reason] : undefined
-		if (explanation) return <p className="stale-note">{explanation}</p>
+		if (explanation)
+			return (
+				<p className="stale-note">
+					{explanation}
+					<Link to="/contact">お問い合わせ</Link>
+					からご連絡ください。
+				</p>
+			)
 	}
 	return (
 		<p className="stale-note">
@@ -117,11 +160,13 @@ function CurrentCard({
 	value,
 	busy,
 	retry,
+	blocked,
 	liveURL,
 }: {
 	value?: Retained<Current>
 	busy: boolean
 	retry: () => void
+	blocked: string | null
 	liveURL: string | null
 }) {
 	const current = value?.data
@@ -145,9 +190,15 @@ function CurrentCard({
 				) : (
 					<>
 						<p className="muted" role="alert">
-							記録が消えたわけではありません。少し待ってからお試しください。
+							{blocked ??
+								'記録が消えたわけではありません。少し待ってからお試しください。'}
 						</p>
-						<button className="button primary" type="button" onClick={retry}>
+						<button
+							className="button primary"
+							type="button"
+							onClick={retry}
+							disabled={!!blocked}
+						>
 							再読み込み
 						</button>
 					</>
@@ -170,7 +221,7 @@ function CurrentCard({
 		: 0
 	const timelinePosition = `calc(6px + (100% - 12px) * ${progress / 100})`
 	const currentAsOf = value?.asOf && (
-		<p className="jst-note">入室状況 · {timestamp(value.asOf)}時点</p>
+		<p className="jst-note">{timestamp(value.asOf)}時点</p>
 	)
 	return (
 		<section
@@ -213,7 +264,7 @@ function CurrentCard({
 								<strong>{time(current.stateStartedAt)}</strong>
 							</div>
 							<div>
-								<p>{resting ? '休憩終了予定' : '終了予定'}</p>
+								<p>{resting ? '休憩終了予定' : '自動退室予定'}</p>
 								<strong>{time(current.expectedEndAt)}</strong>
 							</div>
 						</div>
@@ -229,7 +280,11 @@ function CurrentCard({
 									/>
 								</div>
 								{asOf > end && (
-									<p className="overdue-note">終了予定を過ぎています</p>
+									<p className="overdue-note">
+										{resting
+											? '休憩の終了予定を過ぎています'
+											: '自動退室予定を過ぎています'}
+									</p>
 								)}
 							</>
 						)}
@@ -240,7 +295,7 @@ function CurrentCard({
 				<>
 					<p className="state-badge empty-badge">
 						<span className="state-dot" aria-hidden="true" />
-						{current.state === 'unregistered' ? '未登録' : '未入室'}
+						{current.state === 'unregistered' ? '記録なし' : '未入室'}
 					</p>
 					<p className="empty-title">
 						{current.state === 'unregistered'
@@ -250,7 +305,7 @@ function CurrentCard({
 					<p className="muted">
 						入室・休憩・退室は、YouTubeライブチャットで操作します。
 						{current.state === 'unregistered'
-							? '参加すると、ここに作業時間が記録されます。'
+							? '「!in」と送ると、ここに作業時間が記録されます。使っているのに表示されないときは、別のチャンネルでログインしていないか確認してください。'
 							: '入室すると、ここに現在の作業が表示されます。'}
 					</p>
 					{currentAsOf}
@@ -302,12 +357,22 @@ function SummaryCard({
 	data,
 	busy,
 	asOf,
+	refresh,
+	blocked,
 }: {
 	data: ViewData | null
 	busy: boolean
 	asOf: string | null
+	refresh: () => void
+	blocked: string | null
 }) {
 	const labels = { today: '今日', week: '今週', lifetime: '累計' }
+	// 入室状況だけが5分ごとに進むため、集計の時刻がずれたときだけ集計側に示す。
+	const statsTime = asOf ? timestamp(asOf) : null
+	const lagging =
+		statsTime !== null &&
+		!!data?.current.asOf &&
+		statsTime !== timestamp(data.current.asOf)
 	return (
 		<section
 			className="card summary-card"
@@ -330,13 +395,16 @@ function SummaryCard({
 									{key === 'today' &&
 									originalDate &&
 									originalDate !== currentDate
-										? `${originalDate.slice(5).replace('-', '/')}の作業時間`
+										? `${shortDate(originalDate)}の作業時間`
 										: key === 'week' &&
 												originalDate &&
 												originalDate !== currentDate
-											? '週の作業時間'
+											? `${shortDate(mondayOf(originalDate))}（月）からの週`
 											: labels[key]}
-									{key === 'week' && <span>（月曜から）</span>}
+									{key === 'week' &&
+										!(originalDate && originalDate !== currentDate) && (
+											<span>（月曜から）</span>
+										)}
 								</dt>
 								<dd>
 									<DurationValue seconds={value?.data ?? null} />
@@ -350,10 +418,19 @@ function SummaryCard({
 			<p className="jst-note summary-timezone">
 				<Icon name="clock" />
 				日本時間（JST） · 休憩を除く
+				{statsTime && !lagging && ` · ${statsTime}時点`}
 			</p>
-			{asOf && (
+			{statsTime && lagging && (
 				<p className="jst-note stats-as-of">
-					作業集計（直近7日を含む） · {timestamp(asOf)}時点
+					集計は{statsTime}時点
+					<button
+						className="text-button"
+						type="button"
+						onClick={refresh}
+						disabled={busy || !!blocked}
+					>
+						最新にする
+					</button>
 				</p>
 			)}
 		</section>
@@ -419,7 +496,7 @@ function RecentCard({
 							>
 								<span className="bar-track" aria-hidden="true">
 									{item.minutes === null ? (
-										<span className="bar unknown-bar" />
+										<span className="unknown-mark">—</span>
 									) : (
 										<span
 											className="bar"
@@ -461,10 +538,12 @@ function RecentCard({
 
 function AccountPanel({
 	value,
+	busy,
 	close,
 	logout,
 }: {
 	value: Retained<Account> | undefined
+	busy: boolean
 	close: () => void
 	logout: () => void
 }) {
@@ -510,7 +589,10 @@ function AccountPanel({
 				</div>
 				<div className="account-identity-text">
 					<p className="account-name">
-						{account?.displayName ?? 'チャンネル情報を取得できませんでした'}
+						{account?.displayName ??
+							(busy && !value
+								? '読み込み中…'
+								: 'チャンネル情報を取得できませんでした')}
 					</p>
 					{account?.handle && <p className="muted">{account.handle}</p>}
 				</div>
@@ -549,14 +631,18 @@ export function MyPageView({
 	logout,
 	cookieSettings,
 	liveURL,
+	retryUntil = () => 0,
 }: {
 	state: MemoryState
 	refresh: () => void
 	logout: () => void
 	cookieSettings: () => void
 	liveURL: string | null
+	// 更新を受け付けない429の待機期限（エポックミリ秒）。待機がなければ0。
+	retryUntil?: () => number
 }) {
 	const [panelOpen, setPanelOpen] = useState(false)
+	const blocked = useRefreshBlock(retryUntil)
 	const avatar = useRef<HTMLButtonElement>(null)
 	const privateVisible = state.phase === 'authenticated'
 	const data = privateVisible ? state.data : null
@@ -581,7 +667,7 @@ export function MyPageView({
 						className="refresh-button"
 						type="button"
 						onClick={refresh}
-						disabled={state.busy}
+						disabled={state.busy || !!blocked}
 						aria-label="最新の情報に更新"
 					>
 						<Icon name="refresh" />
@@ -604,17 +690,19 @@ export function MyPageView({
 				{privateVisible ? (
 					<>
 						<p className="greeting">おかえりなさい。</p>
-						{state.error && data && (
+						{data && (state.error || blocked) && (
 							<div className="notice" role="status">
-								<p>最新の情報に更新できませんでした。</p>
-								<button
-									className="button"
-									type="button"
-									onClick={refresh}
-									disabled={state.busy}
-								>
-									再試行
-								</button>
+								<p>{blocked ?? '最新の情報に更新できませんでした。'}</p>
+								{state.error && (
+									<button
+										className="button"
+										type="button"
+										onClick={refresh}
+										disabled={state.busy || !!blocked}
+									>
+										再試行
+									</button>
+								)}
 							</div>
 						)}
 						<div
@@ -624,11 +712,18 @@ export function MyPageView({
 								value={data?.current}
 								busy={state.busy}
 								retry={refresh}
+								blocked={blocked}
 								liveURL={liveURL}
 							/>
 							{!initialFailure && (
 								<>
-									<SummaryCard data={data} busy={state.busy} asOf={statsAsOf} />
+									<SummaryCard
+										data={data}
+										busy={state.busy}
+										asOf={statsAsOf}
+										refresh={refresh}
+										blocked={blocked}
+									/>
 									<RecentCard data={data} busy={state.busy} asOf={statsAsOf} />
 								</>
 							)}
@@ -668,6 +763,7 @@ export function MyPageView({
 			{panelOpen && privateVisible && (
 				<AccountPanel
 					value={data?.account}
+					busy={state.busy}
 					close={closePanel}
 					logout={logout}
 				/>

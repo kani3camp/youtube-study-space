@@ -75,9 +75,9 @@ function message(error: unknown) {
 	)
 		return '最新のプライバシーポリシーと利用規約を確認し、もう一度ログインしてください。'
 	if (code === 'SUPPORT_CHANNEL_MISMATCH')
-		return '依頼の対象チャンネルと一致しません。窓口から案内された本人確認リンクを使って、対象のチャンネルを確認してください。'
+		return '依頼の対象チャンネルと一致しません。届いた本人確認リンクを使って、対象のチャンネルを確認してください。'
 	if (code === 'SUPPORT_CHALLENGE_INVALID')
-		return '本人確認リンクが無効か、有効期限が切れています。受付窓口へ新しいリンクをご依頼ください。'
+		return '本人確認リンクが無効か、有効期限が切れています。お問い合わせから新しいリンクをご依頼ください。'
 	if (code === 'RATE_LIMITED')
 		return 'しばらく待ってから、もう一度お試しください。'
 	if (code.startsWith('OAUTH_TRANSACTION_'))
@@ -124,7 +124,7 @@ export function createApp(
 					</h1>
 					<p>
 						{unknown
-							? '安全のため、状態を確認できるまでログイン情報やマイページの内容は表示しません。'
+							? '通信状態を確認して、もう一度お試しください。'
 							: '確認が終わるまで、この画面でお待ちください。'}
 					</p>
 					{unknown && (
@@ -154,8 +154,8 @@ export function createApp(
 				</h1>
 				<p role="alert">
 					{code === 'DATA_DELETION_IN_PROGRESS'
-						? '削除手続きが進行しているため、マイページを利用できません。手続きについては受付窓口へお問い合わせください。'
-						: 'このチャンネルではマイページを利用できません。利用制限については受付窓口へお問い合わせください。'}
+						? '削除手続きが進行しているため、マイページを利用できません。手続きについては、お問い合わせからご連絡ください。'
+						: 'このチャンネルではマイページを利用できません。利用制限については、お問い合わせからご連絡ください。'}
 				</p>
 				<div className="hero-links">
 					<Link className="button" to="/">
@@ -165,7 +165,7 @@ export function createApp(
 						お問い合わせ
 					</Link>
 					<Link className="button" to="/login" search={{ logout: true }}>
-						新しくログインする
+						別のチャンネルでログイン
 					</Link>
 					{runtime.session?.currentUID() && (
 						<button
@@ -539,13 +539,13 @@ export function createApp(
 					</h1>
 					<p>
 						{supportMode
-							? 'ご依頼の本人確認のため、対象のYouTubeチャンネルをGoogleの認証手続きで確認します。確認が終わりましたら、窓口でご依頼に対応します。'
+							? 'ご依頼の本人確認のため、対象のYouTubeチャンネルをGoogleの認証手続きで確認します。確認が終わりましたら、ご依頼に対応します。'
 							: 'YouTubeチャンネルを確認して、自分の作業記録を表示します。Googleアカウントのメールアドレスではなく、確認したYouTubeチャンネルが作業部屋のアカウントになります。'}
 					</p>
 					{supportMode && (
 						<p>
 							Google連携を解除済みなどでログインや本人確認を利用できない場合は、まず
-							<Link to="/contact">お問い合わせ窓口</Link>
+							<Link to="/contact">お問い合わせ</Link>
 							へご連絡ください。個別の確認方法をご案内します。
 						</p>
 					)}
@@ -594,7 +594,7 @@ export function createApp(
 							)}
 							{search.supportInvalid && (
 								<p role="alert">
-									本人確認リンクが無効です。受付窓口へ新しいリンクをご依頼ください。
+									本人確認リンクが無効です。お問い合わせから新しいリンクをご依頼ください。
 								</p>
 							)}
 							<label className="consent-label">
@@ -860,7 +860,7 @@ export function createApp(
 											{supportPurposeLabel[channel.supportPurpose]}
 										</p>
 										<p>
-											このチャンネルの依頼について、本人確認だけを完了します。依頼の実行状況は受付窓口からご案内します。
+											このチャンネルの依頼について、本人確認だけを完了します。依頼の実行状況はお問い合わせの返信でご案内します。
 										</p>
 									</>
 								) : (
@@ -895,7 +895,7 @@ export function createApp(
 						)}
 						{supportFlow ? (
 							<Link className="manage-link" to="/contact">
-								受付窓口へ戻る
+								お問い合わせへ戻る
 							</Link>
 						) : (
 							<Link
@@ -933,6 +933,7 @@ export function createApp(
 				logout={() => void runtime.memory.logout()}
 				cookieSettings={openCookieSettings}
 				liveURL={liveURL}
+				retryUntil={() => runtime.memory.manualRetryAt}
 			/>
 		)
 	}
@@ -973,11 +974,11 @@ export function createApp(
 					<details>
 						<summary>Google側のアクセス許可</summary>
 						<p>
-							Googleの許可を取り消しても、マイページのログイン状態がすぐには終了しない場合があります。
+							Googleの許可を取り消しても、マイページのログイン状態は自動では終了しません。この端末は上の「ログアウト」で終了できます。
 						</p>
 						<p>
-							連携解除後のログイン状態の解除や保存データの削除をご希望の場合は、
-							<Link to="/contact">お問い合わせ窓口</Link>へご連絡ください。
+							ほかの端末のログインの解除や保存データの削除は、
+							<Link to="/contact">お問い合わせ</Link>からご連絡ください。
 						</p>
 						<ExternalLink href="https://myaccount.google.com/connections">
 							Googleアカウントの接続設定
@@ -986,10 +987,10 @@ export function createApp(
 					<details>
 						<summary>保存データについて</summary>
 						<p>
-							ログアウトやGoogle側の許可の取り消しだけでは、保存済みの作業記録は削除されません。削除をご希望の場合は、まず窓口へご連絡ください。
+							ログアウトやGoogle側の許可の取り消しだけでは、保存済みの作業記録は削除されません。削除をご希望の場合は、まずお問い合わせからご連絡ください。
 						</p>
 						<p>
-							ご依頼を受け付けた後、原則として、通常のログインとは別にGoogleの認証手続きで対象のYouTubeチャンネルを確認します。認証手続きを利用できない場合は、窓口で個別の確認方法をご案内します。
+							ご依頼を受け付けた後、原則として、通常のログインとは別にGoogleの認証手続きで対象のYouTubeチャンネルを確認します。認証手続きを利用できない場合は、個別の確認方法をご案内します。
 						</p>
 						<Link to="/contact">保存データの削除について問い合わせる</Link>
 					</details>
@@ -1035,7 +1036,7 @@ export function createApp(
 					</h1>
 					<p>
 						{unknown
-							? '安全のため、状態を確認できるまでログイン情報やマイページの内容は表示しません。'
+							? '通信状態を確認して、もう一度お試しください。'
 							: checking
 								? '確認が終わるまで、この画面でお待ちください。'
 								: '詳しくはお知らせをご確認ください。'}

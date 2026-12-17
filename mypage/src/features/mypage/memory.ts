@@ -217,6 +217,10 @@ export class MyPageMemory {
 	}
 
 	getSnapshot = () => this.state
+	// 429の待機期限（エポックミリ秒）。この時刻までは手動更新も受け付けない。待機がなければ過去の値。
+	get manualRetryAt() {
+		return this.retryAt
+	}
 	get generation() {
 		return this.epoch
 	}

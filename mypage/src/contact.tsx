@@ -30,24 +30,24 @@ export function ContactPage({
 				<h1>お問い合わせ</h1>
 				<p>
 					ご質問やお困りごと、保存データに関するご依頼はこちらから。
-					マイページにログインできない場合も利用できる窓口をご案内します。
+					マイページにログインできない場合も、ご利用いただけます。
 				</p>
 			</header>
 			{supportError && (
 				<p className="notice" role="alert">
-					YouTubeでの本人確認を完了できませんでした。お手数ですが、受付窓口からもう一度お手続きください。
+					YouTubeでの本人確認を完了できませんでした。届いた本人確認リンクをもう一度開いてください。開けない場合は、下のお問い合わせフォームからご連絡ください。
 				</p>
 			)}
 			{proofRef && (
 				<section className="card" aria-labelledby="support-complete">
 					<h2 id="support-complete">依頼の本人確認が完了しました</h2>
 					<p>
-						受付窓口で依頼内容と照合して対応します。データの削除やログインの解除は、この画面では実行していません。
+						依頼内容と照合して対応します。データの削除やログインの解除は、この画面では実行していません。
 					</p>
 					<p>確認結果の参照番号</p>
 					<p className="proof-reference">{proofRef}</p>
 					<p>
-						この番号は、画面を離れるか再読み込みすると表示されなくなります。確認結果は受付窓口からご案内します。
+						この番号は、画面を離れるか再読み込みすると表示されなくなります。確認結果はお問い合わせの返信でご案内します。
 					</p>
 				</section>
 			)}
@@ -68,7 +68,6 @@ export function ContactPage({
 					<p className="muted">
 						画像を添付する場合は、個人情報や他の方の情報が写らないようにしてください。
 					</p>
-					<ContactDestination href={config.contactURL} />
 				</section>
 				<section
 					className="card contact-option"
@@ -86,11 +85,11 @@ export function ContactPage({
 						<li>分かる場合は、対象のYouTubeチャンネルのURL</li>
 					</ul>
 					<p className="muted">
-						使い方の確認やマイページへのログインを、ご依頼の条件にはしません。
+						マイページにログインしていなくてもご依頼いただけます。
 					</p>
-					<ContactDestination href={config.contactURL} />
 				</section>
 			</div>
+			<ContactDestination href={config.contactURL} />
 			<section
 				className="card contact-process"
 				aria-labelledby="contact-process"
@@ -98,13 +97,13 @@ export function ContactPage({
 				<h2 id="contact-process">データに関するご依頼の流れ</h2>
 				<ol>
 					<li>
-						<strong>お問い合わせ窓口へ連絡</strong>
+						<strong>お問い合わせフォームから連絡</strong>
 						<p>ご依頼を受け付けた後、必要な手続きを返信でご案内します。</p>
 					</li>
 					<li>
 						<strong>依頼の対象チャンネルの本人確認</strong>
 						<p>
-							ご依頼の受付後は、原則として通常のログインとは別のGoogle認証手続きで、対象のYouTubeチャンネルを確認します。Google連携を解除済みなどで認証手続きを利用できない場合も、まずはお問い合わせ窓口へご連絡ください。個別の確認方法をご案内します。
+							ご依頼の受付後は、原則として通常のログインとは別のGoogle認証手続きで、対象のYouTubeチャンネルを確認します。Google連携を解除済みなどで認証手続きを利用できない場合も、まずはお問い合わせからご連絡ください。個別の確認方法をご案内します。
 						</p>
 					</li>
 					<li>
