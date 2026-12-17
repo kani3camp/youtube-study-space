@@ -950,6 +950,166 @@ describe('production two-phase deploy and change-set inspection gate', () => {
 		expectPublishable(lines)
 	})
 
+	// 合成（cdk.json の app）・比較・確認・実行までを本物の Toolkit で通す。AWS CLI と Deployments だけを偽物にする。
+	describe.each([
+		['the deployed Rules match', () => {}, true],
+		[
+			'the deployed template lacks CheckBootstrapVersion',
+			(deployed: Record<string, any>) => {
+				delete deployed.Rules.CheckBootstrapVersion
+			},
+			false,
+		],
+		[
+			'the deployed CheckBootstrapVersion is altered',
+			(deployed: Record<string, any>) => {
+				deployed.Rules.CheckBootstrapVersion.Assertions[0].AssertDescription = 'altered'
+			},
+			false,
+		],
+	] as [string, (deployed: Record<string, any>) => void, boolean][])('runFromEnvironment when %s', (_name, alterDeployed, executes) => {
+		const AWS_ENV = {
+			AWS_CONFIG_FILE: os.devNull,
+			AWS_SHARED_CREDENTIALS_FILE: os.devNull,
+			AWS_EC2_METADATA_DISABLED: 'true',
+		}
+		const savedEnv = { ...process.env }
+		let dir: string
+
+		beforeEach(() => {
+			dir = fs.mkdtempSync(path.join(os.tmpdir(), 'github-deploy-e2e-'))
+			// 実行者の AWS 設定や資格情報を読まない。
+			for (const key of Object.keys(process.env)) {
+				if (key.startsWith('AWS_')) delete process.env[key]
+			}
+			Object.assign(process.env, AWS_ENV)
+		})
+		afterEach(() => {
+			jest.restoreAllMocks()
+			for (const key of Object.keys(process.env)) {
+				if (!(key in savedEnv)) delete process.env[key]
+			}
+			Object.assign(process.env, savedEnv)
+			fs.rmSync(dir, { recursive: true, force: true })
+		})
+
+		test(executes ? 'executes the verified change set' : 'rejects before executing', async () => {
+			const outdir = path.join(dir, 'cdk.out')
+			const resultFile = path.join(dir, 'result')
+			const readLocks = () => fs.readdirSync(outdir).filter((name) => name.endsWith('.lock'))
+			// CloudFormation へ送られるのは cdk.out のファイルなので、期待値も Toolkit のオブジェクトではなくファイルから作る。
+			const templateOnDisk = (): Record<string, any> =>
+				JSON.parse(fs.readFileSync(path.join(outdir, 'AwsCdkStack.template.json'), 'utf8'))
+			const mangled = (template: Record<string, any>): Record<string, any> =>
+				JSON.parse(JSON.stringify(template).replace(/[^\x00-\x7F]/g, '?'))
+			const deployedTemplate = () => {
+				const deployed = mangled(templateOnDisk())
+				for (const { logicalId } of PRODUCTION_LAMBDA_TARGETS) {
+					deployed.Resources[logicalId].Properties.Code.ImageUri = subImageUri(OLD_TAG)
+					deployed.Resources[logicalId].Metadata['aws:asset:path'] = `asset.${OLD_TAG}`
+				}
+				deployed.Resources[PRODUCTION_BATCH_TASK_DEFINITION.logicalId].Properties.ContainerDefinitions[0].Image =
+					subImageUri(OLD_TAG)
+				alterDeployed(deployed)
+				return deployed
+			}
+			const parameters = Object.entries({
+				...prodTarget.parameters,
+				AlarmEmail: '',
+				BootstrapVersion: '/cdk-bootstrap/hnb659fds/version',
+			}).map(([ParameterKey, ParameterValue]) => ({ ParameterKey, ParameterValue }))
+
+			// eslint-disable-next-line @typescript-eslint/no-require-imports
+			jest.spyOn(require('node:child_process'), 'execFileSync').mockImplementation(((file: string, args: string[]) => {
+				expect(file).toBe('aws')
+				switch (args[1]) {
+					case 'assume-role':
+						return JSON.stringify({ Credentials: { AccessKeyId: 'x', SecretAccessKey: 'x', SessionToken: 'x' } })
+					case 'describe-stacks':
+						return JSON.stringify({ Stacks: [{ StackId: PROD_STACK_ARN, Parameters: parameters }] })
+					case 'list-change-sets':
+						return JSON.stringify({ Summaries: [] })
+					case 'get-template':
+						return JSON.stringify({
+							TemplateBody: args.includes('--change-set-name') ? mangled(templateOnDisk()) : deployedTemplate(),
+						})
+					default:
+						throw new Error(`unexpected aws call: ${args[1]}`)
+				}
+			}) as never)
+
+			const toolkitDir = path.dirname(require.resolve('@aws-cdk/toolkit-lib/package.json'))
+			// toolkit-lib の内部パスを参照しているため、@aws-cdk/toolkit-lib の更新時に追随が必要。
+			// eslint-disable-next-line @typescript-eslint/no-require-imports
+			const { Deployments } = require(path.join(toolkitDir, 'lib/api/deployments/index.js'))
+			const stub = (method: string, implementation: (...args: any[]) => unknown) =>
+				jest.spyOn(Deployments.prototype, method).mockImplementation(implementation as never)
+			stub('resolveEnvironment', async () => ({ account: prodTarget.account, region: prodTarget.region, name: 'prod' }))
+			stub('isSingleAssetPublished', async () => true)
+			stub('readCurrentTemplateWithNestedStacks', async () => ({
+				deployedRootTemplate: deployedTemplate(),
+				nestedStacks: {},
+			}))
+			const changeSet = () =>
+				makeChangeSet(makeObservedProductionChanges(templateOnDisk()), { Parameters: parameters })
+			stub('describeChangeSet', async () => ({ changeSet: changeSet() }))
+			const cleanupChangeSet = stub('cleanupChangeSet', async () => {})
+			const methods: unknown[] = []
+			const templates: unknown[] = []
+			const locksInUse: number[] = []
+			stub('deployStack', async ({ stack, deploymentMethod }) => {
+				methods.push(deploymentMethod)
+				templates.push(structuredClone(stack.template))
+				locksInUse.push(readLocks().length)
+				return {
+					type: 'did-deploy-stack',
+					noOp: false,
+					outputs: {},
+					stackArn: PROD_STACK_ARN,
+					deleteFailures: [],
+					stabilizingResources: [],
+					...(deploymentMethod.method === 'change-set' && { changeSet: changeSet() }),
+				}
+			})
+
+			const code = await runFromEnvironment(
+				{
+					config,
+					targetName: 'production',
+					mode: 'deploy',
+					resultFile,
+					outdir,
+					appDirectory: path.resolve(__dirname, '..'),
+				},
+				{
+					AWS_CDK_MODE: 'deploy',
+					AWS_CDK_APPROVED_SHA: SHA,
+					GITHUB_SHA: SHA,
+					GITHUB_RUN_ID: '123',
+					GITHUB_RUN_ATTEMPT: '1',
+				},
+			)
+
+			const prepare = { method: 'change-set', changeSetName: CHANGE_SET_NAME, execute: false }
+			const result = fs.readFileSync(resultFile, 'utf8')
+			if (executes) {
+				expect(result).toBe('CHANGES_PRESENT\nRESULT ok\n')
+				expect(code).toBe(0)
+				expect(methods).toEqual([prepare, { method: 'execute-change-set', changeSetName: PROD_CHANGESET_ARN }])
+				expect(cleanupChangeSet).not.toHaveBeenCalled()
+			} else {
+				expect(result).toBe('CHANGES_PRESENT\nFAILURE disallowed-production-change\nRESULT failed\n')
+				expect(code).toBe(1)
+				expect(methods).toEqual([prepare])
+				expect(cleanupChangeSet).toHaveBeenCalledTimes(1)
+			}
+			expect(templates).toEqual(methods.map(() => templateOnDisk()))
+			// 使い終わるまで cdk.out のロックを保ち、終了後は残さない（cdk.out 自体は呼び出し側が消す）。
+			expect(locksInUse.every((count) => count > 0)).toBe(true)
+			expect(readLocks()).toEqual([])
+		}, 120_000)
+	})
+
 	test('accepts the real 38-resource change set including Static SFN references and 26 Lambda Arn downstream changes', () => {
 		const { synthesized, summary } = makeRealImageTemplateSummary()
 		expect(summary.valid).toBe(true)
