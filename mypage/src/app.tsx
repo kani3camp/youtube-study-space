@@ -85,7 +85,8 @@ function supportMessage(error: unknown) {
 	)
 		return `プライバシーポリシーと利用規約が更新されています。${supportRestart}`
 	if (code.startsWith('SUPPORT_')) return message(error)
-	if (code === 'RATE_LIMITED') return `少し待ってから、${supportRestart}`
+	if (code === 'RATE_LIMITED')
+		return `確認できませんでした。少し待ってから、${supportRestart}`
 	return `本人確認を完了できませんでした。${supportRestart}`
 }
 
@@ -97,7 +98,7 @@ function message(error: unknown) {
 	)
 		return '最新のプライバシーポリシーと利用規約を確認し、もう一度ログインしてください。'
 	if (code === 'SUPPORT_CHANNEL_MISMATCH')
-		return '依頼の対象チャンネルと一致しません。届いた本人確認リンクを使って、対象のチャンネルを確認してください。'
+		return '依頼の対象チャンネルと一致しません。届いた本人確認リンクをもう一度開き、対象のチャンネルを選び直してください。'
 	if (code === 'SUPPORT_CHALLENGE_INVALID')
 		return '本人確認リンクが無効か、有効期限が切れています。お問い合わせから新しいリンクをご依頼ください。'
 	if (code === 'RATE_LIMITED')
@@ -574,7 +575,7 @@ export function createApp(
 						<p>
 							Google連携を解除済みなどでログインや本人確認を利用できない場合は、まず
 							<Link to="/contact">お問い合わせ</Link>
-							へご連絡ください。個別の確認方法をご案内します。
+							からご連絡ください。個別の確認方法をご案内します。
 						</p>
 					)}
 					{state.phase === 'restricted' && !supportMode && (
