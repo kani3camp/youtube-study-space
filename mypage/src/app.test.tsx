@@ -534,12 +534,15 @@ describe('app interactive flows', () => {
 		const { session } = sessionFixture()
 		const { services } = consentFixture()
 		let available = false
+		let checking: Promise<void> | null = null
 		const request = vi.fn<typeof fetch>(async (path) => {
 			if (path === '/api/public/mypage-status') return status(false)
-			if (path === '/api/auth/youtube/channel')
+			if (path === '/api/auth/youtube/channel') {
+				await checking
 				return available
 					? Response.json(supportChannel)
 					: failure('TEMPORARY_UNAVAILABLE', 503)
+			}
 			throw new Error(`unexpected request: ${String(path)}`)
 		})
 		const runtime = makeRuntime(session, request)
@@ -561,17 +564,35 @@ describe('app interactive flows', () => {
 		// 用途はまだ分からないので、ログインと依頼の両方の道を残す。
 		expect(document.querySelector('main a[href="/contact"]')).toBeTruthy()
 		expect(link('ログインからやり直す')).toBeTruthy()
-		await act(async () => {
-			button('再試行')?.click()
+		// 自動の読み込みが失敗しただけでは、フォーカスを動かさない。
+		expect(document.activeElement).toBe(document.body)
+		let release = () => {}
+		checking = new Promise((resolve) => {
+			release = resolve
 		})
+		const retry = button('再試行')
+		retry?.focus()
+		await act(async () => {
+			retry?.click()
+		})
+		expect(retry?.getAttribute('aria-disabled')).toBe('true')
+		// ブラウザは、disabledになったボタンからフォーカスを外す。
+		expect(retry?.disabled).toBe(false)
+		await act(async () => {
+			retry?.click()
+		})
+		release()
 		await flush()
 		expect(channelRequests()).toBe(2)
-		expect(button('再試行')).toBeTruthy()
+		expect(button('再試行')).toBe(retry)
+		expect(document.activeElement).toBe(retry)
 		// 再失敗も読み上げられるよう、同じ通知用の要素に文を入れ直す。
 		expect(document.querySelector('main [role="alert"]')).toBe(announced)
 		expect(document.querySelector('main [role="status"]')).toBe(progress)
 		expect(announced?.textContent).toContain('もう一度お試しください')
 		available = true
+		const heading = document.querySelector<HTMLElement>('main h1')
+		const focus = vi.spyOn(heading as HTMLElement, 'focus')
 		await act(async () => {
 			button('再試行')?.click()
 		})
@@ -581,10 +602,60 @@ describe('app interactive flows', () => {
 		expect(mainText()).toContain('保存データの削除依頼')
 		expect(button('この依頼の本人確認を完了する')).toBeTruthy()
 		expect(button('再試行')).toBeNull()
+		// 完了ボタンへフォーカスが移ると、続けて押したキーで完了してしまう。
+		expect(retry?.isConnected).toBe(false)
+		expect(focus).toHaveBeenCalledOnce()
+		expect(focus).toHaveBeenCalledWith({ preventScroll: true })
+		expect(document.activeElement).toBe(document.querySelector('main h1'))
 		expect(link('ログインからやり直す')).toBeNull()
 		expect(request.mock.calls.map(([path]) => path)).not.toContain(
 			'/api/auth/youtube/confirm',
 		)
+	})
+
+	it('does not move focus when the channel loads on its own or the user has already moved on', async () => {
+		const { session } = sessionFixture()
+		const { services } = consentFixture()
+		let available = true
+		let checking: Promise<void> | null = null
+		const request = vi.fn<typeof fetch>(async (path) => {
+			if (path === '/api/public/mypage-status') return status(false)
+			await checking
+			return available
+				? Response.json(supportChannel)
+				: failure('TEMPORARY_UNAVAILABLE', 503)
+		})
+		const open = async () => {
+			await renderApp({
+				entry: '/login/channel-confirm',
+				runtime: makeRuntime(session, request),
+				services,
+			})
+			await flush()
+		}
+		await open()
+		expect(button('この依頼の本人確認を完了する')).toBeTruthy()
+		expect(document.activeElement).toBe(document.body)
+		act(() => activeRoot?.unmount())
+		activeContainer?.remove()
+
+		available = false
+		await open()
+		let release = () => {}
+		checking = new Promise((resolve) => {
+			release = resolve
+		})
+		available = true
+		await act(async () => {
+			button('再試行')?.click()
+		})
+		const elsewhere = document.querySelector<HTMLElement>('footer a')
+		elsewhere?.focus()
+		release()
+		await flush()
+		expect(button('この依頼の本人確認を完了する')).toBeTruthy()
+		expect(elsewhere).toBeTruthy()
+		expect(document.activeElement).toBe(elsewhere)
 	})
 
 	it('does not offer an in-place retry after the confirmation page was interrupted', async () => {

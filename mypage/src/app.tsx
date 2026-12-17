@@ -689,6 +689,24 @@ export function createApp(
 		const supportFlow = flow === 'support'
 		const [retry, setRetry] = useState<'ready' | 'checking' | null>(null)
 		const reload = useRef<() => void>(() => {})
+		const main = useRef<HTMLElement>(null)
+		const retried = useRef(false)
+		// 利用者が押した「再試行」が結果の表示で消えたら、見出しから読み進められるようにする。
+		// 別の場所へ移ったフォーカスは動かさず、スクロールもしない。
+		useLayoutEffect(() => {
+			if (retry === 'checking') return
+			const heading = main.current?.querySelector('h1')
+			if (
+				retried.current &&
+				retry === null &&
+				heading &&
+				document.activeElement === document.body
+			) {
+				heading.tabIndex = -1
+				heading.focus({ preventScroll: true })
+			}
+			retried.current = false
+		}, [retry])
 		const receipt = useContext(SupportReceipt)
 		const [channel, setChannel] = useState<ChannelConfirmation | null>(null)
 		const [error, setError] = useState<string | null>(null)
@@ -895,7 +913,10 @@ export function createApp(
 		if (maintenance.phase !== 'normal' && channel?.purpose !== 'support')
 			return <MaintenanceGatePending />
 		return (
-			<main className="main-content public-page channel-confirm-page">
+			<main
+				ref={main}
+				className="main-content public-page channel-confirm-page"
+			>
 				{activeRestriction ? (
 					<RestrictionNotice code={activeRestriction} />
 				) : (
@@ -946,10 +967,17 @@ export function createApp(
 								<p role="alert">{error}</p>
 								{retry && (
 									<button
+										// 要素が完了ボタンに使い回されると、フォーカスごと移り、続けて押した
+										// キーで本人確認を完了してしまう。keyで別の要素にする。
+										key="retry"
 										className="button primary full-width"
 										type="button"
-										disabled={retry === 'checking'}
-										onClick={() => reload.current()}
+										// disabledにするとフォーカスが外れる。確認中の二重送信はloadが防ぐ。
+										aria-disabled={retry === 'checking'}
+										onClick={() => {
+											retried.current = true
+											reload.current()
+										}}
 									>
 										{retry === 'checking' ? '確認しています…' : '再試行'}
 									</button>
