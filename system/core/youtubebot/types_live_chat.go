@@ -2,6 +2,7 @@ package youtubebot
 
 import (
 	"context"
+	"sync"
 
 	"google.golang.org/api/youtube/v3"
 
@@ -15,7 +16,9 @@ type LiveChatBot interface {
 }
 
 type YoutubeLiveChatBot struct {
+	// LiveChatID は、更新と読み取りが別の goroutine になりうるので、currentLiveChatID / setLiveChatID を通して扱う。
 	LiveChatID            string
+	liveChatIDMu          sync.RWMutex
 	ChannelYoutubeService *youtube.Service
 	BotYoutubeService     *youtube.Service
 	FirestoreController   repository.Repository

@@ -83,7 +83,7 @@ func NewYoutubeLiveChatBot(liveChatID string, controller repository.Repository, 
 
 func (b *YoutubeLiveChatBot) ListMessages(ctx context.Context, nextPageToken string) ([]*youtube.LiveChatMessage, string, int, error) {
 	// 1回目の試行
-	response, err := b.tryListMessages(ctx, nextPageToken, b.LiveChatID)
+	response, err := b.tryListMessages(ctx, nextPageToken, b.currentLiveChatID())
 	if err == nil {
 		return response.Items, response.NextPageToken, int(response.PollingIntervalMillis), nil
 	}
@@ -114,7 +114,7 @@ func (b *YoutubeLiveChatBot) ListMessages(ctx context.Context, nextPageToken str
 
 	// 2回目の試行（更新されたLiveChatIDで）
 	slog.Info("trying second call in ListMessages()...")
-	response, err = b.tryListMessages(ctx, nextPageToken, b.LiveChatID)
+	response, err = b.tryListMessages(ctx, nextPageToken, b.currentLiveChatID())
 	if err != nil {
 		slog.Error("second call failed in tryListMessages()")
 		return nil, "", 0, err
@@ -181,13 +181,14 @@ func (b *YoutubeLiveChatBot) postMessage(ctx context.Context, message string) er
 	}
 
 	// メッセージ送信を試行
-	err := b.tryPostMessage(ctx, message, b.LiveChatID)
+	usedID := b.currentLiveChatID()
+	err := b.tryPostMessage(ctx, message, usedID)
 	if err == nil {
 		return nil
 	}
 
-	if handleLiveChatEndedPostFailure(err) {
-		return nil
+	if isLiveChatEndedError(err) {
+		return b.postAfterLiveChatEnded(ctx, message, usedID, err)
 	}
 	// ctx がキャンセル・期限切れなら再試行しても失敗するだけなので、そのまま返す。
 	if ctx.Err() != nil {
@@ -196,14 +197,15 @@ func (b *YoutubeLiveChatBot) postMessage(ctx context.Context, message string) er
 
 	// 2回目の試行
 	slog.Warn("first post failed; retrying", "err", err)
-	err = b.tryPostMessage(ctx, message, b.LiveChatID)
+	usedID = b.currentLiveChatID()
+	err = b.tryPostMessage(ctx, message, usedID)
 	if err == nil {
 		slog.Info("second post succeeded!")
 		return nil
 	}
 
-	if handleLiveChatEndedPostFailure(err) {
-		return nil
+	if isLiveChatEndedError(err) {
+		return b.postAfterLiveChatEnded(ctx, message, usedID, err)
 	}
 	if ctx.Err() != nil {
 		return fmt.Errorf("post live chat message: %w", err)
@@ -217,10 +219,11 @@ func (b *YoutubeLiveChatBot) postMessage(ctx context.Context, message string) er
 	}
 
 	// 3回目の試行（更新されたLiveChatIDで）
-	err = b.tryPostMessage(ctx, message, b.LiveChatID)
+	usedID = b.currentLiveChatID()
+	err = b.tryPostMessage(ctx, message, usedID)
 	if err != nil {
-		if handleLiveChatEndedPostFailure(err) {
-			return nil
+		if isLiveChatEndedError(err) {
+			return b.postAfterLiveChatEnded(ctx, message, usedID, err)
 		}
 		slog.Error("third post failed", "err", err)
 		return err
@@ -228,6 +231,62 @@ func (b *YoutubeLiveChatBot) postMessage(ctx context.Context, message string) er
 
 	slog.Info("third post succeeded!")
 	return nil
+}
+
+// currentLiveChatID は、いま使っている live chat id を返す。ID を更新する goroutine と読む goroutine が
+// 別になりうる（居座り防止など、同じ配信に投稿する Bot が複数ある）ため、必ずこれを通して読む。
+func (b *YoutubeLiveChatBot) currentLiveChatID() string {
+	b.liveChatIDMu.RLock()
+	defer b.liveChatIDMu.RUnlock()
+	return b.LiveChatID
+}
+
+func (b *YoutubeLiveChatBot) setLiveChatID(id string) {
+	b.liveChatIDMu.Lock()
+	defer b.liveChatIDMu.Unlock()
+	b.LiveChatID = id
+}
+
+// postAfterLiveChatEnded は、usedID への投稿が「チャットは終了している」と断られたときの扱い。
+//
+// 保存されている live chat id（ほかの Bot が配信の切り替えで更新したもの）が usedID と違うときは、
+// こちらの ID が古いだけなので、保存されている ID に入れ替えて1回だけ投稿し直す。
+// 同じ、または読めないときは、配信が本当に終わっているので、これまでどおり黙って諦める
+// （YouTube の API は呼ばず、通知もしない）。
+func (b *YoutubeLiveChatBot) postAfterLiveChatEnded(ctx context.Context, message string, usedID string, endedErr error) error {
+	storedID, ok := b.storedLiveChatIDOtherThan(ctx, usedID)
+	if !ok {
+		handleLiveChatEndedPostFailure(endedErr)
+		return nil
+	}
+
+	slog.Warn("live chat id was stale; retrying with the stored one", "err", endedErr)
+	b.setLiveChatID(storedID)
+	err := b.tryPostMessage(ctx, message, storedID)
+	if err == nil {
+		slog.Info("post succeeded with the stored live chat id")
+		return nil
+	}
+	if handleLiveChatEndedPostFailure(err) {
+		return nil
+	}
+	return fmt.Errorf("post live chat message with the stored live chat id: %w", err)
+}
+
+// storedLiveChatIDOtherThan は、保存されている live chat id が usedID と違う（空でない）ときだけ、それを返す。
+func (b *YoutubeLiveChatBot) storedLiveChatIDOtherThan(ctx context.Context, usedID string) (string, bool) {
+	if b.FirestoreController == nil || ctx.Err() != nil {
+		return "", false
+	}
+	storedID, err := b.FirestoreController.ReadLiveChatID(ctx, nil)
+	if err != nil {
+		slog.Warn("failed to read the stored live chat id", "err", err)
+		return "", false
+	}
+	if storedID == "" || storedID == usedID {
+		return "", false
+	}
+	return storedID, true
 }
 
 func handleLiveChatEndedPostFailure(err error) bool {
@@ -321,14 +380,14 @@ func (b *YoutubeLiveChatBot) updateLiveChatID(ctx context.Context, newLiveChatID
 	if err := b.FirestoreController.UpdateLiveChatID(ctx, nil, newLiveChatID); err != nil {
 		return fmt.Errorf("persist live chat ID: %w", err)
 	}
-	b.LiveChatID = newLiveChatID
+	b.setLiveChatID(newLiveChatID)
 	return nil
 }
 
 // BanUser 指定したユーザー（Youtubeチャンネル）をブロックする。
 func (b *YoutubeLiveChatBot) BanUser(ctx context.Context, userID string) error {
 	// 1回目の試行
-	err := b.tryBanUser(ctx, userID, b.LiveChatID)
+	err := b.tryBanUser(ctx, userID, b.currentLiveChatID())
 	if err == nil {
 		return nil
 	}
@@ -345,7 +404,7 @@ func (b *YoutubeLiveChatBot) BanUser(ctx context.Context, userID string) error {
 	}
 
 	// 2回目の試行（更新されたLiveChatIDで）
-	if err := b.tryBanUser(ctx, userID, b.LiveChatID); err != nil {
+	if err := b.tryBanUser(ctx, userID, b.currentLiveChatID()); err != nil {
 		slog.Error("second ban request failed", "err", err)
 		return err
 	}
