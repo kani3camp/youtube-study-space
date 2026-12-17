@@ -20,7 +20,7 @@ const SeatLights: FC<SeatLightsProps> = ({
 	seatLights,
 	roomShape,
 	occupiedSeatIds,
-	images: { isReady, results, onSettle },
+	images: { isReady, results, failures, onSettle },
 }) =>
 	seatLights.map(({ seat_id, kind, image, x, y, width, height }) => {
 		const isLoaded = results.get(image) === 'loaded'
@@ -33,6 +33,7 @@ const SeatLights: FC<SeatLightsProps> = ({
 				height={height}
 				// 部屋を出すために待つ灯りを、空席の灯りより先に読み込む。
 				fetchPriority={occupiedSeatIds.has(seat_id) ? 'high' : 'low'}
+				failures={failures}
 				onSettle={onSettle}
 				data-testid={`seat-light-${seat_id}`}
 				data-kind={kind}

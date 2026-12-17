@@ -5,6 +5,15 @@ import type { SeatLight } from '../types/room-layout'
 export type ImageResult = 'loaded' | 'failed'
 
 /**
+ * 読み込めなかった画像ごとの、続けて失敗した回数と、次に読み込んでよい時刻
+ * （performance.now()）。読み込めた画像は除く。
+ */
+export type ImageFailures = Map<
+	string,
+	{ numFailures: number; retryAt: number }
+>
+
+/**
  * 着席している席の灯りを待つ上限。過ぎたら、読み込めた分だけで部屋を出す。
  * 部屋の表示時間（最短5秒）より短くし、次のページは表示する前に待ち終わるようにする。
  */
@@ -53,6 +62,9 @@ export const useSceneImages = (
 	const key = scene?.key ?? ''
 	const [storedState, setState] = useState(() => initialState(key))
 	let state = storedState.key === key ? storedState : initialState(key)
+	// ページが一周するたびに読み込み直しの間隔が最初へ戻らないよう、画像が対象から
+	// 外れても残す。描画には使わない。
+	const [failures] = useState<ImageFailures>(() => new Map())
 
 	// 使い終えた絵の結果は捨てる。次に使うときは、読み込み直しを待つ。
 	const images = new Set([
@@ -123,6 +135,7 @@ export const useSceneImages = (
 		hasFailed,
 		isLightWaitOver,
 		results: state.results,
+		failures,
 		onSettle,
 	}
 }
@@ -130,5 +143,5 @@ export const useSceneImages = (
 /** 部屋の絵を描く部品へ渡す、読み込みの状態 */
 export type SceneImagesState = Pick<
 	ReturnType<typeof useSceneImages>,
-	'isReady' | 'results' | 'onSettle'
+	'isReady' | 'results' | 'failures' | 'onSettle'
 >

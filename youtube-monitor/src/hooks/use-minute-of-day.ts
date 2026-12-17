@@ -13,15 +13,17 @@ const UPDATE_INTERVAL_MS = 30_000
 
 /**
  * 部屋の絵の時刻（日本時間の0時からの分数）。最初に時刻を調べるまでは undefined。
- * 時計は3Dで描いた部屋の中だけで動かし、ほかの部屋と画面を描き直させない。
+ * 時刻を更新するタイマーは、3Dで描いた部屋が表示中か次のページの間だけ動かし、
+ * ほかの部屋と画面を描き直させない。止めている間も undefined に戻し、使い始めに
+ * 前の時刻の絵を読み込ませない。
  */
-export const useMinuteOfDay = (): number | undefined => {
+export const useMinuteOfDay = (isActive: boolean): number | undefined => {
 	const fixed = useContext(FixedMinuteOfDayContext)
 	const { timeTheme, textTone } = useRouter()?.query ?? {}
 	const [minuteOfDay, setMinuteOfDay] = useState<number>()
 
 	useEffect(() => {
-		if (fixed !== undefined) {
+		if (!isActive || fixed !== undefined) {
 			return
 		}
 		const update = () =>
@@ -30,8 +32,11 @@ export const useMinuteOfDay = (): number | undefined => {
 			)
 		update()
 		const intervalId = window.setInterval(update, UPDATE_INTERVAL_MS)
-		return () => window.clearInterval(intervalId)
-	}, [fixed, timeTheme, textTone])
+		return () => {
+			window.clearInterval(intervalId)
+			setMinuteOfDay(undefined)
+		}
+	}, [isActive, fixed, timeTheme, textTone])
 
 	return fixed ?? minuteOfDay
 }

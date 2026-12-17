@@ -33,10 +33,11 @@ const SceneRoom: FC<SceneRoomProps> = ({
 	style,
 	children,
 }) => {
+	// 絵は大きいため、表示中と次のページの分だけを持つ。
+	const isUsed = display || preload
 	const { view, frames, seatLights, images } = useRoomScene(
-		// 絵は大きいため、表示中と次のページの分だけを持つ。
-		display || preload ? scene : undefined,
-		useMinuteOfDay(),
+		isUsed ? scene : undefined,
+		useMinuteOfDay(isUsed),
 		display,
 		occupiedSeatIds,
 	)
@@ -67,6 +68,7 @@ const SceneRoom: FC<SceneRoomProps> = ({
 						width={roomShape.width}
 						height={roomShape.height}
 						fetchPriority="high"
+						failures={images.failures}
 						onSettle={images.onSettle}
 						style={{ opacity: opacityOf(image) }}
 					/>

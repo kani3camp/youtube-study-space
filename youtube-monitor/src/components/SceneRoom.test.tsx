@@ -36,7 +36,7 @@ const light = (seatId: number, kind: 'warm' | 'light', room: string) => ({
 
 const url = (name: string, room = 'a') => `/images/rooms/${room}/${name}.avif`
 
-/** 今の絵の部屋 */
+/** 従来の1枚絵（floor_image）だけの部屋 */
 const createPlainRoom = (name: string): RoomLayout => ({
 	floor_image: url('floor', name),
 	font_size_ratio: 1,
@@ -97,8 +97,8 @@ const seat = (seatId: number, state: Seat['state'] = 'work'): Seat => ({
 })
 
 type ScreenOptions = {
-	/** 日本時間の「HH:MM」 */
-	time?: ClockTime
+	/** 日本時間の「HH:MM」。now は時刻を固定せず、本番と同じ時計を使う。 */
+	time?: ClockTime | 'now'
 	rooms?: RoomLayout[]
 	currentPageIndex?: number
 	seats?: Seat[]
@@ -128,7 +128,9 @@ const monitor = ({
 		}
 	})
 	return (
-		<FixedMinuteOfDayContext.Provider value={toMinuteOfDay(time)}>
+		<FixedMinuteOfDayContext.Provider
+			value={time === 'now' ? undefined : toMinuteOfDay(time)}
+		>
 			<RoomPages
 				pages={pages}
 				currentPageIndex={currentPageIndex}
@@ -192,7 +194,7 @@ const visibleBackgrounds = () => {
 		: []
 }
 
-/** 今の絵に時間帯の色を重ねる要素の数 */
+/** 従来の1枚絵に時間帯の色を重ねる要素の数 */
 const countRoomShades = (container: HTMLElement) =>
 	[...container.querySelectorAll('div')].filter(
 		(element) =>
@@ -424,10 +426,73 @@ describe('seat lights and loading', () => {
 		expect(vi.getTimerCount()).toBe(0)
 	})
 
+	test('starts the retries over only after the image is loaded, not when the pages go around', async () => {
+		vi.useFakeTimers()
+		const rooms = ['a', 'b', 'c'].map(createRoom)
+		const { container, rerender } = render(monitor({ rooms }))
+		const show = (currentPageIndex: number) =>
+			rerender(monitor({ rooms, currentPageIndex }))
+		const isOpen = () => images(container).includes(NIGHT_OFF)
+
+		fireEvent.error(image(container, NIGHT_OFF))
+		await advance(IMAGE_RETRY_DELAY_MS)
+		// 2回目の失敗。次に読み込んでよいのは、最初の間隔の2倍が過ぎてから。
+		fireEvent.error(image(container, NIGHT_OFF))
+		show(1)
+		await advance(IMAGE_RETRY_DELAY_MS)
+		show(0)
+		expect(isOpen()).toBe(false)
+		// 待っている間も、読み込めないと分かっているので代わりの絵を開く。
+		expect(images(container)).toContain(url('1815'))
+		await advance(IMAGE_RETRY_DELAY_MS - 1)
+		expect(isOpen()).toBe(false)
+		await advance(1)
+		expect(isOpen()).toBe(true)
+
+		// 3回目の失敗。見えていない間に間隔が過ぎたら、戻ったときにすぐ読み込む。
+		fireEvent.error(image(container, NIGHT_OFF))
+		show(1)
+		await advance(IMAGE_RETRY_DELAY_MS * 4)
+		show(0)
+		expect(isOpen()).toBe(true)
+
+		await load(container, NIGHT_OFF)
+		show(1)
+		show(0)
+		fireEvent.error(image(container, NIGHT_OFF))
+		await advance(IMAGE_RETRY_DELAY_MS)
+		expect(isOpen()).toBe(true)
+	})
+
+	test('runs the clock only in the displayed room and the next one', async () => {
+		vi.useFakeTimers()
+		// 日本時間の12:00
+		vi.setSystemTime(new Date('2026-08-01T03:00:00Z'))
+		const rooms = ['a', 'b', 'c'].map(createRoom)
+		const { container, rerender } = render(monitor({ rooms, time: 'now' }))
+		await advance(LIGHT_WAIT_LIMIT_MS)
+		expect(vi.getTimerCount()).toBe(2)
+
+		// 日本時間の22:00。止まっていた部屋も、先読みが始まると今の時刻の絵を使う。
+		vi.setSystemTime(new Date('2026-08-01T13:00:00Z'))
+		rerender(monitor({ rooms, time: 'now', currentPageIndex: 1 }))
+		expect(images(container).filter((src) => src.includes('/c/'))).toEqual([
+			url('night-off', 'c'),
+			url('light-1', 'c'),
+			url('warm-2', 'c'),
+			url('light-2', 'c'),
+		])
+	})
+
 	test('adds nothing to rooms without a scene', () => {
 		vi.useFakeTimers()
+		// 時計がどの部品へ移っても気づけるよう、時刻は固定しない。
 		const { container } = render(
-			monitor({ rooms: [createPlainRoom('a')], seats: [seat(1)] }),
+			monitor({
+				rooms: [createPlainRoom('a')],
+				seats: [seat(1)],
+				time: 'now',
+			}),
 		)
 		expect(images(container)).toHaveLength(1)
 		expect(images(container)[0]).toContain(encodeURIComponent(url('floor')))
