@@ -90,6 +90,11 @@ a {
 a:hover {
 	color: var(--color-link-hover);
 }
+/* 文章中のリンクは色だけで見分けさせない（本文との明度差が小さいため下線を付ける）。
+   ボタン型・単独で並ぶリンクの見た目は変えない。 */
+:where(main p a, main li a, main label a, main dd a):not(.button) {
+	text-decoration: underline;
+}
 :focus-visible {
 	outline: 3px solid var(--color-focus);
 	outline-offset: 3px;
@@ -351,10 +356,13 @@ h2 {
 }
 .time-row {
 	display: flex;
+	flex-wrap: wrap;
 	justify-content: space-between;
-	gap: 12px;
+	gap: 6px 12px;
 }
 .time-row > div:last-child {
+	/* 折り返して1行に1つになっても、右端にそろえて見出しと時刻の右端も合わせる。 */
+	margin-left: auto;
 	text-align: right;
 }
 .time-row p {
@@ -756,6 +764,9 @@ h2 {
 	position: fixed;
 	top: -100px;
 	left: 12px;
+	display: inline-flex;
+	align-items: center;
+	min-height: 44px;
 	padding: 8px;
 	z-index: 10;
 	background: var(--color-surface);
@@ -1042,6 +1053,8 @@ h2 {
 	margin-top: 5px;
 	width: 18px;
 	height: 18px;
+	/* 狭い画面で長い文が折り返しても、チェックボックスが潰れないようにする。 */
+	flex-shrink: 0;
 }
 details {
 	border-top: 1px solid var(--color-line);
