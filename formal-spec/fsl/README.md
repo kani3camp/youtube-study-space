@@ -2,11 +2,36 @@
 
 YouTube Study Space の形式仕様を FSL で検証するための隔離されたツール層です。
 
-## バージョン固定
+## バージョン固定と出自
 
-`VERSION` に FSL の Release tag、`SHA256SUMS` に公式 Release asset の SHA-256 を固定しています。CI は `latest` を追従せず、固定バージョンの native `fslc` を取得してハッシュを検証します。
+`fslc` は、上流 FSL（[gitlab.com/fsl-lang/fsl](https://gitlab.com/fsl-lang/fsl)）の**固定したコミット**のソースから [`scripts/install.sh`](scripts/install.sh) で組み立てます。公開済みのバイナリは使いません（上流の GitLab では v4.2.0 のバイナリを公開していません）。上流の `install.sh`（`curl | bash`）も使いません。
 
-FSL の更新は通常の依存更新として、バージョン・checksum・全仕様の検証結果を同じ PR で確認してください。
+| ファイル | 内容 |
+| --- | --- |
+| `VERSION` | 組み立てる FSL の版（タグ名）。組み立てた `fslc --version` が一致しなければ失敗します |
+| `SOURCE_COMMIT` | 取得するコミットの SHA。タグ名ではなくこの SHA で取得し、取得後の `HEAD` が一致しなければ失敗します |
+| `RUST_TOOLCHAIN` | 組み立てに使う Rust の版（完全な版番号）。上流のリリース workflow と同じ版です |
+
+`SOURCE_COMMIT` は `VERSION` のタグが指すコミットです。出自は次で確かめられます（GitHub の web-flow 鍵 `968479A1AFF927E37D1A566BB5690EEEBB952194` による署名が検証できます）。
+
+```bash
+commit="$(cat formal-spec/fsl/SOURCE_COMMIT)"
+git ls-remote https://gitlab.com/fsl-lang/fsl.git "refs/tags/$(cat formal-spec/fsl/VERSION)^{}"   # SOURCE_COMMIT と一致する
+git init verify-fsl && cd verify-fsl
+git fetch --depth 1 https://gitlab.com/fsl-lang/fsl.git "$commit"
+curl -fsSL https://github.com/web-flow.gpg | gpg --import
+git verify-commit "$commit"   # Primary key fingerprint が上記と一致する
+```
+
+### 固定できているもの・できていないもの
+
+- 固定している: ソース（コミット SHA）、依存 crate（上流の `Cargo.lock` のチェックサムを `--locked` で強制）、Z3（`z3-src` crate が同梱するソースを crate のチェックサムで検証してビルドし、ビルド中に Z3 を別途ダウンロードしない）、Rust のコンパイラ（完全な版番号）。
+- 固定していない: C/C++ コンパイラと `cmake`（実行環境のもの。CI では `ubuntu-24.04` の runner image）、rustup が取得する Rust ツールチェーンのハッシュ（rustup が HTTPS で取得するマニフェストで検証する）、`gitlab.com` と crates.io の可用性、git のコミット ID が SHA-1 であること。
+- 組み立ては再現可能ではなく、同じコミットからでもバイナリのバイト列は環境で変わり得ます。そのため実行ファイル単位のチェックサム（`SHA256SUMS`）は持たず、コミットと依存の固定で代えています。出自の根拠は「署名を確認したコミットから、ロックされた依存だけで組み立てた」ことです。
+- 組み立ての内容を変え得る環境変数と cargo の設定は切り離します。`Z3_SRC_SOURCE_DIR`（設定されていると `--locked` でも別の Z3 ソースが使われる）、`Z3_SYS_*`、`RUSTFLAGS` 系、`RUSTC_WRAPPER` 系、`CARGO_PROFILE_*` / `CARGO_TARGET_*` / `CARGO_PATCH_*` / `CARGO_SOURCE_*`、`CARGO_BUILD_TARGET` は組み立て中だけ無効にし、`CARGO_HOME` も組み立てごとの空のものにして利用者の `config.toml` や認証情報を読みません。作業ディレクトリはリポジトリ外の一時領域（`TMPDIR`）に作り、親ディレクトリの `.cargo/config.toml` も拾いません。`CC` / `CXX` / `CFLAGS` などコンパイラの選択と `CARGO_BUILD_JOBS` は利用者の指定を尊重します。
+- 組み立てでは上流のビルドスクリプトと依存 crate のコードが実行されます。固定したコミットと `Cargo.lock` の範囲に限られますが、更新するときはその差分を信頼できる範囲で確認してください。
+
+FSL の更新は通常の依存更新として、`VERSION`・`SOURCE_COMMIT`・必要なら `RUST_TOOLCHAIN`（上流の `.github/workflows/release.yml` と同じ版）と、全仕様の検証結果を同じ PR で確認してください。
 
 ## ローカル検証
 
@@ -29,12 +54,13 @@ bash formal-spec/fsl/scripts/report.sh seat_session
 bash formal-spec/fsl/scripts/report.sh seat_allocation
 ```
 
-対応している FSL 開発環境は Linux x86_64 / arm64 と macOS Apple Silicon です。`fslc` は `formal-spec/fsl/.tools/` にキャッシュされ、生成した conformance JSON / HTML は `formal-spec/fsl/generated/` に置かれ、どちらもコミットされません。
+対応している FSL 開発環境は Linux x86_64 / arm64 と macOS Apple Silicon です。組み立てには `git`、`rustup`、`cmake`、C++ コンパイラが必要で、初回は同梱の Z3 のコンパイルを含めて数十分かかることがあります。CPU やメモリを抑えたいときは `CARGO_BUILD_JOBS=4 nice -n 19 bash formal-spec/fsl/scripts/install.sh` のように実行します。`fslc` は `formal-spec/fsl/.tools/<コミット SHA>-rust<Rust の版>/fslc` に置かれ、固定コミット・Rust の版のものがあり `--version` が成功して版が一致すれば再利用されます（`FSL_TOOL_DIR` は相対パスでも動き、実行ファイルのパスは絶対パスで返ります）。`rustup` は `RUST_TOOLCHAIN` の版を `RUSTUP_HOME` へ入れます（既定のツールチェーンが未設定のときだけ、それを既定にします）。生成した conformance JSON / HTML は `formal-spec/fsl/generated/` に置かれ、どちらもコミットされません。
 
 環境変数:
 
 - `FSLC`: 既存の `fslc` 実行ファイルを明示する
-- `FSL_TOOL_DIR`: ダウンロード先を変更する
+- `FSL_TOOL_DIR`: 組み立てた `fslc` の置き場所を変更する
+- `CARGO_BUILD_JOBS` / `CARGO_HOME` / `RUSTUP_HOME`: 組み立ての並列数と、Rust ツールチェーン・依存 crate の置き場所（既定ではホスト全体の `~/.cargo` / `~/.rustup`）
 - `FSL_VERIFY_DEPTH`: BMCの検証深度を変更する（既定8）
 - `FSL_CONFORMANCE_DEPTH`: SeatSession conformance vector の探索 depth を変更する（既定 4）
 - `FSL_REPORT_DEPTH`: HTMLレポートの検証深度を変更する（既定8）
@@ -62,17 +88,13 @@ SeatSession: Go conformance adapter (build tag: formalspec)
 
 Go adapter は FSL の `conformance.v1` JSON を読み、各 reachable state / action instance について `SeatDoc` の実装結果を照合します。`requires_failed` の vector では Go 側も error を返し、`SeatDoc` が変更されないことまで確認します。仕様で新しい outcome が現れた場合は自動で skip せず、分類を要求して失敗します。
 
-### 上流ブロック中の一時回避
+### CI での `fslc` の組み立てとキャッシュ
 
-固定版 `fslc` の取得元である `ymm-oss/fsl` は GitHub によりブロックされており、Release asset の代わりに HTML が返るためチェックサム検証が失敗します（[#1737](https://github.com/kani3camp/youtube-study-space/issues/1737)）。その間、CI の `Formal Spec (FSL)` job は [`fsl_upstream_guard.py`](../../.github/scripts/fsl_upstream_guard.py) を経由して実行します。
+`Formal Spec (FSL)` job と `Formal Spec Report` workflow は、どちらも [`setup-fslc`](../../.github/actions/setup-fslc/action.yml) で `fslc` を用意します。組み立てた `fslc` は Actions のキャッシュに保存します。キーは OS・アーキテクチャ・コミット SHA・Rust の版・`install.sh` のハッシュで、保存するのは `.tools/<コミット SHA>-rust<Rust の版>` だけです。キーのどれかが変わると組み立て直します。キャッシュがあれば組み立てを省き、版の表示だけ確かめて使います。
 
-- `GET /repos/ymm-oss/fsl` が `Repository access blocked` を返し、かつ固定版 `fslc` を取得できないときだけ、検証を省略して warning と job summary に「FSL の検証は上流ブロックのため実行していない」と表示します。この job の成功は形式仕様の検証結果ではありません。省略するときは取得に失敗した `.tools` を消し、空のキャッシュを保存しません（`actions/cache` は同じキーを上書きしないため、保存すると上流の復活後も本物の `fslc` がキャッシュされません）。
-- 上流が復活した場合、ブロックされていないのに取得・チェックサム検証に失敗した場合、上流の状態を判定できない場合、仕様の検証が失敗した場合は job が失敗します。
-- `Formal Spec Report` workflow も同じガード（`report` サブコマンド）を経由します。省略したときは warning と summary に「FSL の HTML レポートは上流ブロックのため生成していません」と表示し、artifact `fsl-spec-reports` はアップロードしません。
-- path routing に左右されないよう、`Formal Spec Upstream Watch` workflow が毎日上流の状態を確認し、復活していれば失敗します。
-- 固定チェックサムと取得元は変えていません。ローカルの `run-formal-spec-tests.sh` も従来どおりです。
-
-削除条件: 上流 `ymm-oss/fsl` が復活するか、信頼できる取得元に切り替えたら、ガードとそのテスト、`formal-spec-upstream-watch.yml`、この節を削除し、`Formal Spec (FSL)` job を `run-formal-spec-tests.sh` の直接実行に、`formal-spec-report.yml` を `report.sh` の直接実行に戻します（`paths` のガードと Upload の `if` も外します）。`formal-spec-upstream-watch.yml` は Actions ポリシー「Block unregistered workflows」の除外リストに登録して起動しているため、削除するときは除外リストからも外します（[CI / Deploy workflow 設計](../../docs/development/ci-cd-workflows.md) の「3.6 Actions の実行保護」）。
+- PR の実行で保存したキャッシュは、その PR の ref からしか読めません。信頼できない PR が保存した `fslc` が `dev` / `main` の実行に渡ることはありません。`dev` で保存したキャッシュは PR から読めます。
+- `dev` のキャッシュは `workflow_dispatch` で CI を `dev` に対して実行すると保存されます（この repository の CI は `push` では動きません）。キャッシュは 7 日間使われないと破棄され、その間に `dev` のキャッシュがないと、各 PR の初回の実行が組み立てから始まります。
+- 復元した実行ファイルの内容は検証しません。キャッシュへ書き込めるのは信頼できる実行だけという前提です。
 
 ## Review report
 
