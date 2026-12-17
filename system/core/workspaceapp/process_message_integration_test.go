@@ -3,9 +3,11 @@
 package workspaceapp
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -79,12 +81,15 @@ func newChatRoom(t *testing.T) *chatRoom {
 	constants := raceConstants
 	constants.MinWorkTimeMin, constants.MinBreakDurationMin, constants.MinBreakIntervalMin = 5, 5, 10
 	constants.RecentThresholdMin = 150
+	// RP の連続日数による倍率だけは、注入した時計ではなく実際の今日の日付で決まる。
+	// 100日以上前の日付にして上限の2倍に固定し、実行する日によって RP が変わらないようにする。
+	now := time.Date(2025, 10, 24, 12, 0, 0, 0, timeutil.JapanLocation())
 	r := &chatRoom{
 		t:    t,
 		repo: &hookedRepository{FirestoreControllerImplements: integrationtest.NewFirestoreController(t)},
 		chat: &failingChatBot{},
 		logs: &failingLogBot{},
-		now:  time.Date(2026, 10, 24, 12, 0, 0, 0, timeutil.JapanLocation()),
+		now:  now,
 	}
 	_, err := r.repo.FirestoreClient().Collection(repository.CONFIG).Doc(repository.SystemConstantsConfigDocName).Set(context.Background(), constants)
 	require.NoError(t, err)
@@ -123,7 +128,12 @@ func (r *chatRoom) seatOf(user chatUser) string {
 		hhmm(s.EnteredAt), hhmm(s.Until), hhmm(s.CurrentStateStartedAt), hhmm(s.CurrentStateUntil))
 }
 
-func hhmm(at time.Time) string { return at.In(timeutil.JapanLocation()).Format("15:04") }
+func hhmm(at time.Time) string {
+	if at.IsZero() {
+		return "なし"
+	}
+	return at.In(timeutil.JapanLocation()).Format("15:04")
+}
 
 func readAll[T any](r *chatRoom, collection, orderBy string) []T {
 	r.t.Helper()
@@ -161,6 +171,46 @@ func (r *chatRoom) user(user chatUser) repository.UserDoc {
 	return doc
 }
 
+// historyOf は、user の作業区間・入退室と休憩・注文の記録を、それぞれ古い順に返す。
+func (r *chatRoom) historyOf(user chatUser) (segments, activities, orders []string) {
+	r.t.Helper()
+	for _, s := range readAll[repository.WorkSegmentDoc](r, repository.WorkSegments, "started-at") {
+		if s.UserID == user.id {
+			segments = append(segments, fmt.Sprintf("%d番 %s「%s」%s-%s %d秒", s.SeatID, s.SegmentType, s.WorkName, hhmm(s.StartedAt), hhmm(s.EndedAt), s.DurationSec))
+		}
+	}
+	for _, a := range readAll[repository.UserActivityDoc](r, repository.UserActivities, repository.TakenAtDocProperty) {
+		if a.UserID == user.id {
+			activities = append(activities, fmt.Sprintf("%d番 %s %s", a.SeatID, a.ActivityType, hhmm(a.TakenAt)))
+		}
+	}
+	for _, o := range readAll[repository.OrderHistoryDoc](r, repository.OrderHistory, repository.OrderedAtDocProperty) {
+		if o.UserID == user.id {
+			orders = append(orders, fmt.Sprintf("%d番 %s %s", o.SeatID, o.MenuCode, hhmm(o.OrderedAt)))
+		}
+	}
+	return segments, activities, orders
+}
+
+// savedOf は、user について保存されている席・記録・利用者の情報をまとめて返す。
+func (r *chatRoom) savedOf(user chatUser) string {
+	r.t.Helper()
+	segments, activities, orders := r.historyOf(user)
+	slices.Sort(activities) // 席移動の退室と入室は同じ時刻で、読み出す順が決まらない
+	doc := r.user(user)
+	seat := r.seatOf(user)
+	for _, s := range seatsOfUser(r.t, r.repo.FirestoreControllerImplements, user.id) {
+		seat += fmt.Sprintf(" ランク表示%t", s.Appearance.RankVisible)
+	}
+	parts := []string{seat, strings.Join(segments, "、"), strings.Join(activities, "、"), strings.Join(orders, "、")}
+	for i := range parts {
+		parts[i] = cmp.Or(parts[i], "なし")
+	}
+	parts = append(parts, fmt.Sprintf("累計%d秒 本日%d秒 %dRP 既定%d分 色%s ランク表示%t 入室%s 退室%s", doc.TotalStudySec, doc.DailyTotalStudySec, doc.RankPoint,
+		doc.DefaultStudyMin, cmp.Or(doc.FavoriteColor, "なし"), doc.RankVisible, hhmm(doc.LastEntered), hhmm(doc.LastExited)))
+	return strings.Join(parts, " | ")
+}
+
 // 1人の利用者が入室から退室までに使うコマンドの、返信・席の内容・残る記録を、発言の文字列から通して固定する。
 func TestProcessMessageSessionFromEnterToExit(t *testing.T) {
 	r := newChatRoom(t)
@@ -179,10 +229,10 @@ func TestProcessMessageSessionFromEnterToExit(t *testing.T) {
 		{46, "!order 1", "@花 さん、紅茶の注文を受け付けました🍽（本日2回目）", "2番 work「国語」black-tea 入室12:00 退室14:00 状態12:40-14:00"},
 		{46, "!my rank on min 40", "@花 さん、ランク表示をオンにしました🎯デフォルト作業時間を40分に設定しました⏱️", "2番 work「国語」black-tea 入室12:00 退室14:00 状態12:40-14:00"},
 		{50, "!seat", "@花 さんは2番席で作業中です💪現在50分入室中、作業時間は40分、自動退室まで残り70分です📊", "2番 work「国語」black-tea 入室12:00 退室14:00 状態12:40-14:00"},
-		{50, "!3", "@花 さんが席を移動しました🚶 2→3番席「国語」+40分（+ 67 RP✨）（あと70分で自動退室）", "3番 work「国語」black-tea 入室12:50 退室14:00 状態12:50-14:00"},
+		{50, "!3", "@花 さんが席を移動しました🚶 2→3番席「国語」+40分（+ 88 RP✨）（あと70分で自動退室）", "3番 work「国語」black-tea 入室12:50 退室14:00 状態12:50-14:00"},
 		{60, "!clear", "@花 さん、作業内容をリセットしました🧹（3番席）", "3番 work「」black-tea 入室12:50 退室14:00 状態12:50-14:00"},
-		{70, "!info", "@花 さん ［⏱️本日の作業時間：1時間0分］ ［📊累計作業時間：1時間0分］［🎯ランクポイント：67 RP］", "3番 work「」black-tea 入室12:50 退室14:00 状態12:50-14:00"},
-		{70, "!out", "@花 さんが退室しました🚪 （+ 20分、3番席）（+ 30 RP✨）", ""},
+		{70, "!info", "@花 さん ［⏱️本日の作業時間：1時間0分］ ［📊累計作業時間：1時間0分］［🎯ランクポイント：88 RP］", "3番 work「」black-tea 入室12:50 退室14:00 状態12:50-14:00"},
+		{70, "!out", "@花 さんが退室しました🚪 （+ 20分、3番席）（+ 40 RP✨）", ""},
 		{75, "!out", "@花 さん、すでに退室しています（前回の退室時刻：13時10分）⏰", ""},
 		{80, "!more", "@花 さん、入室中のみ使えるコマンドです🚪", ""},
 	} {
@@ -191,11 +241,7 @@ func TestProcessMessageSessionFromEnterToExit(t *testing.T) {
 		assert.Equal(t, step.seat, r.seatOf(chatViewer), step.message)
 	}
 
-	var segments, activities, orders []string
-	for _, s := range readAll[repository.WorkSegmentDoc](r, repository.WorkSegments, "started-at") {
-		assert.Equal(t, chatViewer.id, s.UserID)
-		segments = append(segments, fmt.Sprintf("%d番 %s「%s」%s-%s %d秒", s.SeatID, s.SegmentType, s.WorkName, hhmm(s.StartedAt), hhmm(s.EndedAt), s.DurationSec))
-	}
+	segments, activities, orders := r.historyOf(chatViewer)
 	assert.Equal(t, []string{
 		"2番 work「数学」12:00-12:20 1200秒",
 		"2番 work「英語」12:20-12:30 600秒",
@@ -204,24 +250,17 @@ func TestProcessMessageSessionFromEnterToExit(t *testing.T) {
 		"3番 work「国語」12:50-13:00 600秒",
 		"3番 work「」13:00-13:10 600秒",
 	}, segments)
-	for _, a := range readAll[repository.UserActivityDoc](r, repository.UserActivities, repository.TakenAtDocProperty) {
-		assert.Equal(t, chatViewer.id, a.UserID)
-		activities = append(activities, fmt.Sprintf("%d番 %s %s", a.SeatID, a.ActivityType, hhmm(a.TakenAt)))
-	}
 	// 席移動の退室と入室は同じ時刻なので、並び順は問わない。
 	assert.ElementsMatch(t, []string{
 		"2番 enter-room 12:00", "2番 start-break 12:30", "2番 end-break 12:40", "2番 exit-room 12:50",
 		"3番 enter-room 12:50", "3番 exit-room 13:10",
 	}, activities)
-	for _, o := range readAll[repository.OrderHistoryDoc](r, repository.OrderHistory, repository.OrderedAtDocProperty) {
-		assert.Equal(t, chatViewer.id, o.UserID)
-		orders = append(orders, fmt.Sprintf("%d番 %s %s", o.SeatID, o.MenuCode, hhmm(o.OrderedAt)))
-	}
 	assert.Equal(t, []string{"2番 black-tea 12:00", "2番 black-tea 12:46"}, orders)
 
 	user := r.user(chatViewer)
 	assert.Equal(t, 60*60, user.TotalStudySec)
 	assert.Equal(t, 60*60, user.DailyTotalStudySec)
+	assert.Equal(t, 88+40, user.RankPoint)
 	assert.Equal(t, 40, user.DefaultStudyMin)
 	assert.True(t, user.RankVisible)
 	assert.True(t, user.RegistrationDate.Equal(start))
@@ -378,8 +417,50 @@ func TestProcessMessageKeepsExitWhenDeliveryFailsAfterCommit(t *testing.T) {
 	}
 }
 
+// commitFailingRepository は、target の書き込みを含むトランザクションだけを、処理をすべて終えた後の確定で失敗させる。
+// 順番や回数では選ばないので、前後に別のトランザクションが増えても、狙ったコマンドの書き込みで失敗する。
+type commitFailingRepository struct {
+	*hookedRepository
+	target  string
+	written bool
+}
+
+func newCommitFailingRepository(repo *hookedRepository, target string, commitErr error) *commitFailingRepository {
+	r := &commitFailingRepository{hookedRepository: repo, target: target}
+	repo.beforeAttempt = func(int) { r.written = false }
+	repo.afterAttempt = func(err error) error {
+		if err == nil && r.written {
+			return commitErr
+		}
+		return err
+	}
+	return r
+}
+
+func (r *commitFailingRepository) mark(write string) { r.written = r.written || write == r.target }
+
+func (r *commitFailingRepository) CreateUser(ctx context.Context, tx *firestore.Transaction, userID string, user repository.UserDoc) error {
+	r.mark("CreateUser")
+	return r.hookedRepository.CreateUser(ctx, tx, userID, user) //nolint:wrapcheck // 本番と同じエラーを返す。
+}
+
+func (r *commitFailingRepository) CreateSeat(tx *firestore.Transaction, seat repository.SeatDoc, isMemberSeat bool) error {
+	r.mark("CreateSeat")
+	return r.hookedRepository.CreateSeat(tx, seat, isMemberSeat) //nolint:wrapcheck // 本番と同じエラーを返す。
+}
+
+func (r *commitFailingRepository) UpdateSeat(ctx context.Context, tx *firestore.Transaction, seat repository.SeatDoc, isMemberSeat bool) error {
+	r.mark("UpdateSeat")
+	return r.hookedRepository.UpdateSeat(ctx, tx, seat, isMemberSeat) //nolint:wrapcheck // 本番と同じエラーを返す。
+}
+
+func (r *commitFailingRepository) DeleteSeat(ctx context.Context, tx *firestore.Transaction, seatID int, isMemberSeat bool) error {
+	r.mark("DeleteSeat")
+	return r.hookedRepository.DeleteSeat(ctx, tx, seatID, isMemberSeat) //nolint:wrapcheck // 本番と同じエラーを返す。
+}
+
 // 確定（コミット）に失敗したコマンドは、Firestore に何も残さず、ブロックも記録の送信もせず、エラーを1回だけ返信する。
-// 返信の案内どおりに同じ発言をもう一度送ると、成功する。
+// 返信の案内どおりに同じ発言をもう一度送ると、失敗がなかったときと同じ返信と保存結果になる。
 func TestProcessMessageFailedCommitLeavesNothingAndCanBeRetried(t *testing.T) {
 	errCommit := errors.New("synthetic commit failure")
 	viewerSeated := func(r *chatRoom) { r.mustSay(chatViewer, "!2 作業 order 1") }
@@ -390,48 +471,117 @@ func TestProcessMessageFailedCommitLeavesNothingAndCanBeRetried(t *testing.T) {
 	}
 	registered := func(r *chatRoom) { r.mustSay(chatViewer, "!info") }
 	for _, tc := range []struct {
-		message string
-		user    chatUser
-		prepare func(r *chatRoom)
+		message, failingWrite string
+		user, target          chatUser // target は、保存結果を確かめる人
+		prepare               func(r *chatRoom)
+		reply, saved          string // 再送の返信と、その後に保存されている内容（席 | 作業区間 | 入退室 | 注文 | 利用者）
+		banned                []string
+		logs                  int
 	}{
-		{"!1 登録に失敗", chatViewer, func(*chatRoom) {}},
-		{"!2 作業 order 1", chatViewer, registered},
-		{"!4 order 1", chatViewer, viewerSeated},
-		{"!in 別の作業 min 200", chatViewer, viewerSeated},
-		{"!out", chatViewer, viewerSeated},
-		{"!change w 別の作業 m 200", chatViewer, viewerSeated},
-		{"!more 30", chatViewer, viewerSeated},
-		{"!break", chatViewer, viewerSeated},
-		{"!resume 別の作業", chatViewer, viewerOnBreak},
-		{"!order 1", chatViewer, viewerSeated},
-		{"!order -", chatViewer, viewerSeated},
-		{"!clear", chatViewer, viewerSeated},
-		{"!my rank on min 40 color 白", chatViewer, viewerSeated},
-		{"!rank", chatViewer, viewerSeated},
-		{"!kick 1", chatModerator, (*chatRoom).enterTargets},
-		{"/block 1", chatModerator, (*chatRoom).enterTargets},
+		{
+			"!1 登録に失敗", "CreateUser", chatViewer, chatViewer, func(*chatRoom) {},
+			`@花 さんが作業を始めました🔥（作業内容："登録に失敗"、最大120分、1番席）`,
+			"1番 work「登録に失敗」 入室12:15 退室14:15 状態12:15-14:15 ランク表示false | なし | 1番 enter-room 12:15 | なし | 累計0秒 本日0秒 0RP 既定0分 色なし ランク表示false 入室12:15 退室なし",
+			nil, 0,
+		},
+		{
+			"!2 作業 order 1", "CreateSeat", chatViewer, chatViewer, registered,
+			`@花 さんが作業を始めました🔥（作業内容："作業"、最大120分、2番席）紅茶の注文を受け付けました🍽（本日1回目）`,
+			"2番 work「作業」black-tea 入室12:15 退室14:15 状態12:15-14:15 ランク表示false | なし | 2番 enter-room 12:15 | 2番 black-tea 12:15 | 累計0秒 本日0秒 0RP 既定0分 色なし ランク表示false 入室12:15 退室なし",
+			nil, 0,
+		},
+		{
+			"!4 order 1", "CreateSeat", chatViewer, chatViewer, viewerSeated,
+			"@花 さんが席を移動しました🚶 2→4番席「作業」+15分（あと105分で自動退室）紅茶の注文を受け付けました🍽（本日2回目）",
+			"4番 work「作業」black-tea 入室12:15 退室14:00 状態12:15-14:00 ランク表示false | 2番 work「作業」12:00-12:15 900秒 | 2番 enter-room 12:00、2番 exit-room 12:15、4番 enter-room 12:15 | 2番 black-tea 12:00、4番 black-tea 12:15 | 累計900秒 本日900秒 33RP 既定0分 色なし ランク表示false 入室12:15 退室12:15",
+			nil, 0,
+		},
+		{
+			"!in 別の作業 min 200", "UpdateSeat", chatViewer, chatViewer, viewerSeated,
+			`@花 さんは2番席に座っています🪑作業内容を"別の作業"に更新しました✍️（2番席）入室時間を200分に変更しました。現在15分入室中、自動退室まで残り185分です⏱️`,
+			"2番 work「別の作業」black-tea 入室12:00 退室15:20 状態12:00-15:20 ランク表示false | 2番 work「作業」12:00-12:15 900秒 | 2番 enter-room 12:00 | 2番 black-tea 12:00 | 累計0秒 本日0秒 0RP 既定0分 色なし ランク表示false 入室12:00 退室なし",
+			nil, 0,
+		},
+		{
+			"!out", "DeleteSeat", chatViewer, chatViewer, viewerSeated,
+			"@花 さんが退室しました🚪 （+ 15分、2番席）",
+			"なし | 2番 work「作業」12:00-12:15 900秒 | 2番 enter-room 12:00、2番 exit-room 12:15 | 2番 black-tea 12:00 | 累計900秒 本日900秒 33RP 既定0分 色なし ランク表示false 入室12:00 退室12:15",
+			nil, 0,
+		},
+		{
+			"!change w 別の作業 m 200", "UpdateSeat", chatViewer, chatViewer, viewerSeated,
+			`@花 さん、作業内容を"別の作業"に更新しました✍️（2番席）入室時間を200分に変更しました。現在15分入室中、自動退室まで残り185分です⏱️`,
+			"2番 work「別の作業」black-tea 入室12:00 退室15:20 状態12:00-15:20 ランク表示false | 2番 work「作業」12:00-12:15 900秒 | 2番 enter-room 12:00 | 2番 black-tea 12:00 | 累計0秒 本日0秒 0RP 既定0分 色なし ランク表示false 入室12:00 退室なし",
+			nil, 0,
+		},
+		{
+			"!more 30", "UpdateSeat", chatViewer, chatViewer, viewerSeated,
+			"@花 さん、自動退室までの時間を30分延長しました⏱️現在15分入室中、自動退室まで残り135分です⏳",
+			"2番 work「作業」black-tea 入室12:00 退室14:30 状態12:00-14:30 ランク表示false | なし | 2番 enter-room 12:00 | 2番 black-tea 12:00 | 累計0秒 本日0秒 0RP 既定0分 色なし ランク表示false 入室12:00 退室なし",
+			nil, 0,
+		},
+		{
+			"!break", "UpdateSeat", chatViewer, chatViewer, viewerSeated,
+			"@花 さんが休憩します☕（最大10分、2番席）",
+			"2番 break「作業」black-tea 入室12:00 退室14:00 状態12:15-12:25 ランク表示false | 2番 work「作業」12:00-12:15 900秒 | 2番 enter-room 12:00、2番 start-break 12:15 | 2番 black-tea 12:00 | 累計0秒 本日0秒 0RP 既定0分 色なし ランク表示false 入室12:00 退室なし",
+			nil, 0,
+		},
+		{
+			"!resume 別の作業", "UpdateSeat", chatViewer, chatViewer, viewerOnBreak,
+			"@花 さんが作業を再開します🔥（2番席、自動退室まで90分）",
+			"2番 work「別の作業」black-tea 入室12:00 退室14:00 状態12:30-14:00 ランク表示false | 2番 work「作業」12:00-12:15 900秒、2番 break「作業」12:15-12:30 900秒 | 2番 end-break 12:30、2番 enter-room 12:00、2番 start-break 12:15 | 2番 black-tea 12:00 | 累計0秒 本日0秒 0RP 既定0分 色なし ランク表示false 入室12:00 退室なし",
+			nil, 0,
+		},
+		{
+			"!order 1", "UpdateSeat", chatViewer, chatViewer, viewerSeated,
+			"@花 さん、紅茶の注文を受け付けました🍽（本日2回目）",
+			"2番 work「作業」black-tea 入室12:00 退室14:00 状態12:00-14:00 ランク表示false | なし | 2番 enter-room 12:00 | 2番 black-tea 12:00、2番 black-tea 12:15 | 累計0秒 本日0秒 0RP 既定0分 色なし ランク表示false 入室12:00 退室なし",
+			nil, 0,
+		},
+		{
+			"!order -", "UpdateSeat", chatViewer, chatViewer, viewerSeated,
+			"@花 さん、食器を下げました🍽️",
+			"2番 work「作業」 入室12:00 退室14:00 状態12:00-14:00 ランク表示false | なし | 2番 enter-room 12:00 | 2番 black-tea 12:00 | 累計0秒 本日0秒 0RP 既定0分 色なし ランク表示false 入室12:00 退室なし",
+			nil, 0,
+		},
+		{
+			"!clear", "UpdateSeat", chatViewer, chatViewer, viewerSeated,
+			"@花 さん、作業内容をリセットしました🧹（2番席）",
+			"2番 work「」black-tea 入室12:00 退室14:00 状態12:00-14:00 ランク表示false | 2番 work「作業」12:00-12:15 900秒 | 2番 enter-room 12:00 | 2番 black-tea 12:00 | 累計0秒 本日0秒 0RP 既定0分 色なし ランク表示false 入室12:00 退室なし",
+			nil, 0,
+		},
+		{
+			"!my rank on min 40 color 白", "UpdateSeat", chatViewer, chatViewer, viewerSeated,
+			"@花 さん、ランク表示をオンにしました🎯デフォルト作業時間を40分に設定しました⏱️お気に入りカラーを更新しました🎨（累計作業時間が1000時間を超えるとお気に入りカラーが使えるようになります）",
+			"2番 work「作業」black-tea 入室12:00 退室14:00 状態12:00-14:00 ランク表示true | なし | 2番 enter-room 12:00 | 2番 black-tea 12:00 | 累計0秒 本日0秒 0RP 既定40分 色#FFF ランク表示true 入室12:00 退室なし",
+			nil, 0,
+		},
+		{
+			"!rank", "UpdateSeat", chatViewer, chatViewer, viewerSeated,
+			"@花 さんのランク表示をオンにしました🎯",
+			"2番 work「作業」black-tea 入室12:00 退室14:00 状態12:00-14:00 ランク表示true | なし | 2番 enter-room 12:00 | 2番 black-tea 12:00 | 累計0秒 本日0秒 0RP 既定0分 色なし ランク表示true 入室12:00 退室なし",
+			nil, 0,
+		},
+		{
+			"!kick 1", "DeleteSeat", chatModerator, chatGeneral, (*chatRoom).enterTargets,
+			"@司会 さん、1番席の一般席の人さんを退室させます。@一般席の人 さんが退室しました🚪 （+ 25分、1番席）",
+			"なし | 1番 work「一般の作業」12:00-12:25 1500秒 | 1番 enter-room 12:00、1番 exit-room 12:25 | なし | 累計5100秒 本日1500秒 55RP 既定0分 色なし ランク表示false 入室12:00 退室12:25",
+			nil, 1,
+		},
+		{
+			"/block 1", "DeleteSeat", chatModerator, chatMember, (*chatRoom).enterTargets,
+			"@司会 さん、VIP1番席のメンバー席の人さんをブロックします。@メンバー席の人 さんが退室しました🚪 （+ 25分、VIP1番席）",
+			"なし | 1番 work「メンバーの作業」12:00-12:25 1500秒 | 1番 enter-room 12:00、1番 exit-room 12:25 | なし | 累計3300秒 本日1500秒 55RP 既定0分 色なし ランク表示false 入室12:00 退室12:25",
+			[]string{chatMember.id},
+			1,
+		},
 	} {
 		t.Run(tc.message, func(t *testing.T) {
 			r := newChatRoom(t)
 			tc.prepare(r)
 			r.now = r.now.Add(15 * time.Minute)
 			before := r.snapshot()
-			// 1つ目のトランザクションは利用者の登録で、2つ目がコマンド本体。登録済みなら本体だけを、書き込みをすべて終えた後で失敗させる。
-			transactions, failing := 0, 2
-			if len(before) == 1 { // 席数の設定だけで、利用者はまだいない
-				failing = 1
-			}
-			r.repo.beforeAttempt = func(attempt int) {
-				if attempt == 1 {
-					transactions++
-				}
-			}
-			r.repo.afterAttempt = func(err error) error {
-				if err == nil && transactions == failing {
-					return errCommit
-				}
-				return err
-			}
+			r.app.Repository = newCommitFailingRepository(r.repo, tc.failingWrite, errCommit)
 
 			replies, err := r.say(tc.user, tc.message)
 
@@ -442,8 +592,11 @@ func TestProcessMessageFailedCommitLeavesNothingAndCanBeRetried(t *testing.T) {
 			assert.Empty(t, r.logs.Alerts())
 
 			r.repo.beforeAttempt, r.repo.afterAttempt = nil, nil
-			assert.NotContains(t, r.mustSay(tc.user, tc.message), "エラーが発生しました")
-			assert.NotEqual(t, before, r.snapshot())
+			r.app.Repository = r.repo
+			assert.Equal(t, tc.reply, r.mustSay(tc.user, tc.message))
+			assert.Equal(t, tc.saved, r.savedOf(tc.target))
+			assert.Equal(t, tc.banned, r.chat.banned)
+			assert.Len(t, r.logs.Alerts(), tc.logs)
 		})
 	}
 }
