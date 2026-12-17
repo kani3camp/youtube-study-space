@@ -235,7 +235,8 @@ export function createApp(
 						<button
 							className="button primary"
 							type="button"
-							disabled={state.busy}
+							// disabledにするとフォーカスが外れる。確認中の二重送信はruntimeが防ぐ。
+							aria-disabled={state.busy}
 							onClick={() => {
 								if (!runtime.retrySession())
 									setNote('少し待ってから、もう一度お試しください。')

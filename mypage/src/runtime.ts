@@ -58,6 +58,8 @@ export class BrowserRuntime {
 		confirmation: number
 	} | null = null
 	// 一時的に確認できず、ログアウトせずに再試行を待っているログイン。
+	// pagehideやメンテナンス確認で画面を閉じても残し、同じログインの復帰では
+	// 待機期限と回数を引き継ぐ。本人が変わるかログアウトを始めたら捨てる。
 	private heldSession: {
 		uid: string
 		auth: number
@@ -116,6 +118,7 @@ export class BrowserRuntime {
 						throw new RequestError(503, 'TEMPORARY_UNAVAILABLE')
 					},
 			async () => {
+				this.heldSession = null
 				await session?.signOut()
 			},
 			Date.now,
@@ -183,7 +186,7 @@ export class BrowserRuntime {
 		}
 	}
 
-	// 本人の切替・ログアウト・メンテナンス・pagehideの後は、待っていた再試行を無効にする。
+	// 本人の切替・ログアウト・メンテナンス・pagehideの後は、待っていた再試行を動かさない。
 	private currentHeldSession() {
 		const held = this.heldSession
 		return held &&
@@ -197,19 +200,14 @@ export class BrowserRuntime {
 			: null
 	}
 
-	private clearHeldSession() {
-		this.heldSession = null
-		this.scheduleSessionRetry()
-	}
-
-	private holdSession(
+	private recordHeldSession(
 		uid: string,
 		automaticRetries: number,
-		error: RequestError,
+		retryAfter: number,
+		forceAppCheck: boolean,
 	) {
-		this.memory.holdSession()
 		const now = Date.now()
-		const cooldown = error.retryAfter * 1000
+		const cooldown = retryAfter * 1000
 		const delay = SESSION_RETRY_DELAYS_MS[automaticRetries]
 		this.heldSession = {
 			uid,
@@ -219,9 +217,23 @@ export class BrowserRuntime {
 			automaticRetries,
 			manualAt: now + Math.max(SESSION_RETRY_MIN_INTERVAL_MS, cooldown),
 			automaticAt: delay === undefined ? null : now + Math.max(delay, cooldown),
-			forceAppCheck: error.code === 'APP_CHECK_REQUIRED',
+			forceAppCheck,
 		}
 		this.scheduleSessionRetry()
+	}
+
+	private holdSession(
+		uid: string,
+		automaticRetries: number,
+		error: RequestError,
+	) {
+		this.memory.holdSession()
+		this.recordHeldSession(
+			uid,
+			automaticRetries,
+			error.retryAfter,
+			error.code === 'APP_CHECK_REQUIRED',
+		)
 	}
 
 	private scheduleSessionRetry() {
@@ -296,7 +308,12 @@ export class BrowserRuntime {
 		this.restoringController?.abort()
 		this.restoringController = null
 		this.restoringIdentity = null
-		this.clearHeldSession()
+		if (
+			this.heldSession?.uid !== uid ||
+			this.heldSession.auth !== this.authGeneration
+		)
+			this.heldSession = null
+		this.scheduleSessionRetry()
 		if (!this.active || this.completingSession) return
 		if (this.memory.isRestricted(uid)) return
 		if (!uid) {
@@ -304,7 +321,18 @@ export class BrowserRuntime {
 			return
 		}
 		if (this.reconciledGeneration === this.authGeneration) {
+			this.heldSession = null
 			this.memory.setIdentity(uid)
+			return
+		}
+		if (this.heldSession) {
+			this.memory.holdSession()
+			this.heldSession = {
+				...this.heldSession,
+				confirmation: this.confirmationGeneration,
+				memory: this.memory.generation,
+			}
+			this.scheduleSessionRetry()
 			return
 		}
 		this.memory.suspend()
@@ -319,6 +347,9 @@ export class BrowserRuntime {
 	) {
 		const controller = new AbortController()
 		this.restoringController = controller
+		// 結果を受け取る前にpagehideなどで中断されても、この確認を1回に数える。
+		if (this.currentHeldSession())
+			this.recordHeldSession(uid, automaticRetries, 0, forceAppCheck)
 		this.scheduleSessionRetry()
 		this.memory.markSessionChecking()
 		const memoryGeneration = this.memory.generation
@@ -329,8 +360,10 @@ export class BrowserRuntime {
 			auth: identityGeneration,
 			confirmation: operation,
 		}
+		// 確認中にログアウト等へ進んでいたら、遅れて届いた結果でその表示を上書きしない。
 		const ownsSession = () =>
 			this.restoringController === controller &&
+			memoryGeneration === this.memory.generation &&
 			identityGeneration === this.authGeneration &&
 			operation === this.confirmationGeneration &&
 			this.session?.currentUID() === uid
@@ -344,6 +377,7 @@ export class BrowserRuntime {
 			.then(() => {
 				if (!this.active || controller.signal.aborted || !ownsSession()) return
 				this.reconciledGeneration = identityGeneration
+				this.heldSession = null
 				this.memory.setIdentity(uid)
 			})
 			.catch(async (error) => {
@@ -359,9 +393,7 @@ export class BrowserRuntime {
 						// ここに含まれない失敗は、失効としてログアウトする。
 						this.restoringController = null
 						this.restoringIdentity = null
-						// 確認中にログアウト等へ進んでいたら、その表示を上書きしない。
-						if (memoryGeneration === this.memory.generation)
-							this.holdSession(uid, automaticRetries, error)
+						this.holdSession(uid, automaticRetries, error)
 					} else
 						await this.memory.logout(
 							error instanceof RequestError ? error.code : undefined,
@@ -434,7 +466,7 @@ export class BrowserRuntime {
 			active = false
 			this.active = false
 			this.restoringController?.abort()
-			this.clearHeldSession()
+			this.scheduleSessionRetry()
 			generation++
 			this.memory.suspend()
 		}
@@ -471,7 +503,8 @@ export class BrowserRuntime {
 			active = false
 			this.active = false
 			this.restoringController?.abort()
-			this.clearHeldSession()
+			this.heldSession = null
+			this.scheduleSessionRetry()
 			generation++
 			unsubscribe()
 			document.removeEventListener('visibilitychange', visible)

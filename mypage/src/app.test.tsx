@@ -654,9 +654,11 @@ describe('app interactive flows', () => {
 				setUID('synthetic')
 				const { services } = consentFixture()
 				let available = false
+				let checking: Promise<void> | null = null
 				const request = vi.fn<typeof fetch>(async (path) => {
 					if (path === '/api/public/mypage-status') return status(false)
 					if (path === '/api/auth/session/complete') {
+						await checking
 						if (!available) throw new TypeError('synthetic offline')
 						return new Response(null, { status: 204 })
 					}
@@ -679,10 +681,24 @@ describe('app interactive flows', () => {
 				// 再失敗と、待ち時間中に押したときの案内を、同じ通知用の要素で伝える。
 				const note = document.querySelector('main section [role="status"]')
 				expect(note?.textContent).toBe('')
-				await act(async () => {
-					button('再試行')?.click()
+				// 確認中も失敗した後も、操作していたボタンにフォーカスを残す。
+				let release = () => {}
+				checking = new Promise((resolve) => {
+					release = resolve
 				})
+				const retry = button('再試行')
+				retry?.focus()
+				await act(async () => {
+					retry?.click()
+				})
+				expect(note?.textContent).toBe('確認しています…')
+				expect(retry?.getAttribute('aria-disabled')).toBe('true')
+				// ブラウザは、disabledになったボタンからフォーカスを外す。
+				expect(retry?.disabled).toBe(false)
+				release()
 				await flush(20)
+				expect(document.activeElement).toBe(retry)
+				expect(retry?.getAttribute('aria-disabled')).toBe('false')
 				expect(note?.textContent).toBe('まだ確認できませんでした。')
 				const requested = request.mock.calls.length
 				await act(async () => {

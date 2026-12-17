@@ -643,7 +643,11 @@ describe('browser authentication runtime', () => {
 			const { session, setUID } = sessionFixture()
 			setUID('synthetic')
 			const request = vi.fn<typeof fetch>(async (path) =>
-				path === completePath ? complete() : Response.json(fixture),
+				path === completePath
+					? complete()
+					: path === '/api/public/mypage-status'
+						? Response.json({ maintenanceEnabled: false })
+						: Response.json(fixture),
 			)
 			const runtime = new BrowserRuntime(
 				session,
@@ -874,6 +878,156 @@ describe('browser authentication runtime', () => {
 			})
 			t.dispose()
 		})
+
+		const rateLimited = () =>
+			Response.json(
+				{ error: { code: 'RATE_LIMITED' } },
+				{ status: 429, headers: { 'Retry-After': '90' } },
+			)
+		type Restoring = ReturnType<typeof restoring>
+		const returning = {
+			'ブラウザの「戻る」': async (t: Restoring) => {
+				t.windowTarget.dispatchEvent(new Event('pagehide'))
+				expect(t.runtime.memory.getSnapshot()).toMatchObject({
+					data: null,
+					error: null,
+				})
+				t.windowTarget.dispatchEvent(new Event('pageshow'))
+				await settle()
+			},
+			保護ルートへの入り直し: async (t: Restoring) => {
+				t.runtime.maintenance.setRouteActive(false)
+				t.runtime.maintenance.setRouteActive(true)
+				await settle()
+				t.runtime.resumeAfterMaintenance()
+				await settle()
+			},
+		}
+
+		it.each(Object.entries(returning))(
+			'%sで同じログインのまま復帰しても、Retry-After の期限を縮めない',
+			async (_, comeBack) => {
+				const t = restoring(rateLimited)
+				await settle()
+				expect(t.completions()).toBe(1)
+				await vi.advanceTimersByTimeAsync(30_000)
+				for (let i = 0; i < 3; i++) await comeBack(t)
+				await vi.advanceTimersByTimeAsync(59_999)
+				expect(t.runtime.retrySession()).toBe(false)
+				expect(t.completions()).toBe(1)
+				expect(t.runtime.memory.getSnapshot()).toMatchObject(held)
+				await vi.advanceTimersByTimeAsync(1)
+				expect(t.completions()).toBe(2)
+				t.dispose()
+			},
+		)
+
+		it.each(Object.entries(returning))(
+			'%sで復帰しても、自動の再試行の回数を数え直さない',
+			async (_, comeBack) => {
+				const t = restoring(temporary)
+				await vi.advanceTimersByTimeAsync(1_500)
+				const initial = t.completions()
+				for (const delay of [10_000, 30_000, 60_000, 120_000]) {
+					await comeBack(t)
+					await vi.advanceTimersByTimeAsync(delay)
+				}
+				expect(t.completions()).toBe(initial + 4)
+				await comeBack(t)
+				await vi.advanceTimersByTimeAsync(24 * 60 * 60_000)
+				expect(t.completions()).toBe(initial + 4)
+				expect(t.runtime.memory.getSnapshot()).toMatchObject(held)
+				expect(t.runtime.retrySession()).toBe(true)
+				await settle()
+				expect(t.completions()).toBe(initial + 5)
+				t.dispose()
+			},
+		)
+
+		it('確認中に pagehide で中断された再試行も1回に数え、復帰した直後には送らない', async () => {
+			let hang = false
+			const t = restoring(() =>
+				hang ? new Promise<Response>(() => {}) : temporary(),
+			)
+			await vi.advanceTimersByTimeAsync(1_500)
+			hang = true
+			await vi.advanceTimersByTimeAsync(10_000)
+			expect(t.completions()).toBe(4)
+			await returning['ブラウザの「戻る」'](t)
+			await vi.advanceTimersByTimeAsync(29_999)
+			expect(t.completions()).toBe(4)
+			await vi.advanceTimersByTimeAsync(1)
+			expect(t.completions()).toBe(5)
+			t.dispose()
+		})
+
+		it('隠れている間に本人が変わったら、前の本人の待機期限を捨てて確認する', async () => {
+			const t = restoring(rateLimited)
+			await settle()
+			expect(t.completions()).toBe(1)
+			t.windowTarget.dispatchEvent(new Event('pagehide'))
+			t.setUID('another')
+			t.windowTarget.dispatchEvent(new Event('pageshow'))
+			await settle()
+			expect(t.completions()).toBe(2)
+			t.dispose()
+		})
+
+		it.each([
+			{
+				result: '成功',
+				respond: () => new Response(null, { status: 204 }),
+			},
+			{
+				result: '利用制限',
+				respond: () =>
+					Response.json(
+						{ error: { code: 'DATA_DELETION_IN_PROGRESS' } },
+						{ status: 403 },
+					),
+			},
+			{
+				result: '失効',
+				respond: () =>
+					Response.json({ error: { code: 'AUTH_REQUIRED' } }, { status: 401 }),
+			},
+			{ result: '一時的な失敗', respond: temporary },
+		])(
+			'ログアウトに失敗した後で再試行の結果（$result）が届いても、その案内を上書きしない',
+			async ({ respond }) => {
+				let release: (response: Response) => void = () => {}
+				let hold = false
+				const t = restoring(() =>
+					hold
+						? new Promise<Response>((resolve) => {
+								release = resolve
+							})
+						: temporary(),
+				)
+				t.session.signOut = vi.fn(async () => {
+					throw new Error('synthetic failure')
+				})
+				await vi.advanceTimersByTimeAsync(5_000)
+				hold = true
+				expect(t.runtime.retrySession()).toBe(true)
+				await settle()
+				await t.runtime.memory.logout()
+				const states: unknown[] = []
+				t.runtime.memory.subscribe(() =>
+					states.push(t.runtime.memory.getSnapshot()),
+				)
+				release(respond())
+				await vi.advanceTimersByTimeAsync(600_000)
+				expect(states).toEqual([])
+				expect(t.session.signOut).toHaveBeenCalledOnce()
+				expect(t.runtime.memory.getSnapshot()).toMatchObject({
+					phase: 'anonymous',
+					data: null,
+					error: 'LOGOUT_FAILED',
+				})
+				t.dispose()
+			},
+		)
 
 		it('pagehide と本人の切替では、前の本人の再試行を引き継がない', async () => {
 			const t = restoring(temporary)
