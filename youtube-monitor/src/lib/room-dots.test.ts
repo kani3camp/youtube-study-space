@@ -15,7 +15,7 @@ const totalWidth = (dots: ReturnType<typeof layoutRoomDots>) =>
 test.each([
 	[1, 0],
 	[7, 6],
-	[16, 12],
+	[17, 12],
 	[30, 20],
 ])('%i general and %i member rooms fit in the width', (general, member) => {
 	const pages = rooms(general, member)
