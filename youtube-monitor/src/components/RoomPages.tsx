@@ -23,18 +23,19 @@ const RoomPages: FC<RoomPagesProps> = ({
 }) => {
 	const layoutPages = useMemo(
 		() =>
-			pages.map((page) => (
+			pages.map((page, index) => (
 				<SeatsPage
 					key={`${page.memberOnly ? 'member' : 'general'}-${page.firstSeatId}`}
 					firstSeatId={page.firstSeatId}
 					roomLayout={page.roomLayout}
 					usedSeats={page.usedSeats}
 					display={page.display}
+					preload={index === (currentPageIndex + 1) % pages.length}
 					memberOnly={page.memberOnly}
 					menuImageMap={menuImageMap}
 				/>
 			)),
-		[pages, menuImageMap],
+		[pages, currentPageIndex, menuImageMap],
 	)
 
 	const memberOnlyPages = useMemo(

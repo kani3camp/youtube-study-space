@@ -13,6 +13,7 @@ export const monitorSurfaceNames = [
 	'card',
 	'breakCard',
 	'vacantCard',
+	'sceneVacantCard',
 	'sky',
 	'haze',
 	'cloud',
@@ -42,6 +43,7 @@ export const monitorInkNames = [
 	'name',
 	'breakInk',
 	'vacantInk',
+	'sceneVacantInk',
 ] as const
 export type MonitorInkName = (typeof monitorInkNames)[number]
 
@@ -73,6 +75,7 @@ export const monitorPalettes: Readonly<Record<MonitorLook, MonitorPalette>> = {
 			card: '#FDFDFC',
 			breakCard: '#E1F0E2',
 			vacantCard: '#DCCBF4',
+			sceneVacantCard: '#DCCBF4',
 			sky: '#CFE3F6',
 			haze: '#F8D9D6',
 			cloud: '#FBEAE7',
@@ -97,6 +100,7 @@ export const monitorPalettes: Readonly<Record<MonitorLook, MonitorPalette>> = {
 			name: '#464650',
 			breakInk: '#1F5230',
 			vacantInk: '#5A1FA8',
+			sceneVacantInk: '#5A1FA8',
 		},
 	},
 	day: {
@@ -107,6 +111,7 @@ export const monitorPalettes: Readonly<Record<MonitorLook, MonitorPalette>> = {
 			card: '#FFFCF7',
 			breakCard: '#E3F0DD',
 			vacantCard: '#DCCBF4',
+			sceneVacantCard: '#DCCBF4',
 			sky: '#EAE0F8',
 			haze: '#E1D4F3',
 			cloud: '#EFE7F9',
@@ -131,6 +136,7 @@ export const monitorPalettes: Readonly<Record<MonitorLook, MonitorPalette>> = {
 			name: '#4A4338',
 			breakInk: '#1F5230',
 			vacantInk: '#5A1FA8',
+			sceneVacantInk: '#5A1FA8',
 		},
 	},
 	sunset: {
@@ -141,6 +147,7 @@ export const monitorPalettes: Readonly<Record<MonitorLook, MonitorPalette>> = {
 			card: '#FFF8EE',
 			breakCard: '#E6EED6',
 			vacantCard: '#DCCBF4',
+			sceneVacantCard: '#DCCBF4',
 			sky: '#FFE0BC',
 			haze: '#F5CCCD',
 			cloud: '#FAE0D6',
@@ -165,6 +172,7 @@ export const monitorPalettes: Readonly<Record<MonitorLook, MonitorPalette>> = {
 			name: '#4F4036',
 			breakInk: '#24532F',
 			vacantInk: '#5A1FA8',
+			sceneVacantInk: '#5A1FA8',
 		},
 	},
 	twilightDark: {
@@ -175,6 +183,7 @@ export const monitorPalettes: Readonly<Record<MonitorLook, MonitorPalette>> = {
 			card: '#FBF5F7',
 			breakCard: '#DFE9DA',
 			vacantCard: '#D0BCEC',
+			sceneVacantCard: '#D0BCEC',
 			sky: '#BDAFDD',
 			haze: '#EBBFCD',
 			cloud: '#E2CCE2',
@@ -199,6 +208,7 @@ export const monitorPalettes: Readonly<Record<MonitorLook, MonitorPalette>> = {
 			name: '#4B3D4A',
 			breakInk: '#204A2C',
 			vacantInk: '#4C1A92',
+			sceneVacantInk: '#4C1A92',
 		},
 	},
 	twilightLight: {
@@ -209,6 +219,7 @@ export const monitorPalettes: Readonly<Record<MonitorLook, MonitorPalette>> = {
 			card: '#453A67',
 			breakCard: '#33554D',
 			vacantCard: '#AD9ADA',
+			sceneVacantCard: '#5B4E86',
 			sky: '#40366F',
 			haze: '#855A92',
 			cloud: '#51407A',
@@ -233,6 +244,7 @@ export const monitorPalettes: Readonly<Record<MonitorLook, MonitorPalette>> = {
 			name: '#DCD1EC',
 			breakInk: '#D8F3DF',
 			vacantInk: '#23163F',
+			sceneVacantInk: '#F3ECFD',
 		},
 	},
 	night: {
@@ -243,6 +255,7 @@ export const monitorPalettes: Readonly<Record<MonitorLook, MonitorPalette>> = {
 			card: '#332B50',
 			breakCard: '#27443D',
 			vacantCard: '#A292D0',
+			sceneVacantCard: '#4C4272',
 			sky: '#2A2450',
 			haze: '#3A3366',
 			cloud: '#2C264C',
@@ -267,6 +280,7 @@ export const monitorPalettes: Readonly<Record<MonitorLook, MonitorPalette>> = {
 			name: '#CFC5E2',
 			breakInk: '#CDEDD6',
 			vacantInk: '#1E1438',
+			sceneVacantInk: '#D9CDF2',
 		},
 	},
 	midnight: {
@@ -277,6 +291,7 @@ export const monitorPalettes: Readonly<Record<MonitorLook, MonitorPalette>> = {
 			card: '#26273A',
 			breakCard: '#233A33',
 			vacantCard: '#8B7FB2',
+			sceneVacantCard: '#3A3954',
 			sky: '#171827',
 			haze: '#26283E',
 			cloud: '#1D1E2F',
@@ -301,6 +316,7 @@ export const monitorPalettes: Readonly<Record<MonitorLook, MonitorPalette>> = {
 			name: '#B6B6C9',
 			breakInk: '#BCDAC6',
 			vacantInk: '#14101F',
+			sceneVacantInk: '#BDB8D2',
 		},
 	},
 }
@@ -309,6 +325,7 @@ export const monitorPalettes: Readonly<Record<MonitorLook, MonitorPalette>> = {
  * 文字の明暗が反転する間だけ使う、文字の載る面の色。
  * ほぼ黒とほぼ白のどちらの文字でも 4.5:1 以上になる明るさにそろえる。
  * 空席はどの時間帯も明るい面に濃い文字なので、ここには含めない。
+ * 3Dで描いた部屋の空席は、ほかの面と一緒に明暗が反転するため含める。
  */
 export const bridgeSurfaces = {
 	ground: '#757386',
@@ -316,6 +333,7 @@ export const bridgeSurfaces = {
 	tint: '#747486',
 	card: '#787385',
 	breakCard: '#637A6F',
+	sceneVacantCard: '#787385',
 	sky: '#747486',
 	haze: '#7A7184',
 } as const satisfies Partial<MonitorSurfaces>
@@ -337,6 +355,7 @@ export const bridgeInks: Readonly<Record<TextTone, MonitorInks>> = {
 		name: '#040006',
 		breakInk: '#040006',
 		vacantInk: '#040006',
+		sceneVacantInk: '#040006',
 	},
 	light: {
 		ink: '#FFFFFF',
@@ -351,6 +370,7 @@ export const bridgeInks: Readonly<Record<TextTone, MonitorInks>> = {
 		breakInk: '#FFFFFF',
 		// 空席の面はどの時間帯も明るいため、白い文字にはしない。
 		vacantInk: '#040006',
+		sceneVacantInk: '#FFFFFF',
 	},
 }
 

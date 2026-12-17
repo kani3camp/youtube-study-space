@@ -104,3 +104,26 @@ test('ignores top-level src/dev and src/stories directories only', async () => {
 		assert.deepEqual(result.referencedAssets, ['/images/nested-runtime.png'])
 	})
 })
+
+test('requires the images of a 3D room scene only when its room uses the scene', async () => {
+	await withFixture(async (rootDir) => {
+		for (const name of ['used-room', 'unused-room']) {
+			await writeFixtureFile(
+				rootDir,
+				`src/rooms/scenes/${name}.ts`,
+				`export const scene = { floor_image: '/images/rooms/${name}/day.avif' }\n`,
+			)
+		}
+		await writeFixtureFile(
+			rootDir,
+			'src/rooms/layouts/used-room.ts',
+			"import { scene } from '../scenes/used-room'\n",
+		)
+		await writeFixtureFile(rootDir, 'src/rooms/layouts/unused-room.ts')
+
+		const result = await inspectRuntimeAssets(rootDir)
+		assert.deepEqual(result.referencedAssets, [
+			'/images/rooms/used-room/day.avif',
+		])
+	})
+})

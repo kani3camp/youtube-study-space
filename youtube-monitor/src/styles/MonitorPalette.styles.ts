@@ -18,19 +18,20 @@ type MonitorColorName = MonitorSurfaceName | MonitorInkName
 const toKebabCase = (name: string): string =>
 	name.replace(/[A-Z]/g, (char) => `-${char.toLowerCase()}`)
 
-const propertyName = (name: MonitorColorName): string =>
+export const monitorColorProperty = (name: MonitorColorName): string =>
 	`--monitor-${toKebabCase(name)}`
 
 /** 配信画面の色を参照する CSS の値。色は monitorPaletteRoot を付けた要素の中で決まる。 */
 export const monitorColor = (name: MonitorColorName): string =>
-	`var(${propertyName(name)})`
+	`var(${monitorColorProperty(name)})`
 
 const declarations = (
 	colors: Partial<MonitorSurfaces> | Partial<MonitorInks>,
 ): string =>
 	Object.entries(colors)
 		.map(
-			([name, value]) => `${propertyName(name as MonitorColorName)}: ${value};`,
+			([name, value]) =>
+				`${monitorColorProperty(name as MonitorColorName)}: ${value};`,
 		)
 		.join('\n')
 
@@ -43,7 +44,7 @@ const paletteDeclarations = ({ surfaces, inks }: MonitorPalette): string =>
  */
 export const monitorColorRegistrations: string = monitorSurfaceNames
 	.map(
-		(name) => `@property ${propertyName(name)} {
+		(name) => `@property ${monitorColorProperty(name)} {
 	syntax: '<color>';
 	inherits: true;
 	initial-value: ${monitorPalettes.day.surfaces[name]};
@@ -92,7 +93,7 @@ export const monitorPaletteRoot = css`
 	transition: ${monitorSurfaceNames
 		.map(
 			(name) =>
-				`${propertyName(name)} var(--monitor-transition-duration) linear`,
+				`${monitorColorProperty(name)} var(--monitor-transition-duration) linear`,
 		)
 		.join(', ')};
 
