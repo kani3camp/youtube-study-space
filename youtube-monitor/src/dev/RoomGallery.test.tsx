@@ -80,7 +80,7 @@ test('switches config and updates enabled room badges', async () => {
 	})
 	expect(within(updatedChabioCard).getByText('Disabled')).toBeVisible()
 	expect(
-		screen.getByRole('button', { name: 'Moon Night 1 (moonNight1)' }),
+		screen.getByRole('button', { name: 'Cafe Winter Night (cafeWinterNight)' }),
 	).toHaveAttribute('aria-pressed', 'true')
 })
 
