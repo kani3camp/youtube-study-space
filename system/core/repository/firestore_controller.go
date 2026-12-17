@@ -309,6 +309,54 @@ func (c *FirestoreControllerImplements) ReadActiveWorkNameSeats(ctx context.Cont
 	return getDocDataFromIterator[SeatDoc](iter)
 }
 
+// ReadSeatControlSnapshot は、席数の設定と使用中の席数を読む。席の文書は取得せず、件数だけを集計する。
+// 設定と件数は別々の読み取りなので、読む間の変更で数秒分ずれることがある。
+// モニターは必要な項目が欠けるか型が合わないと席数を計算しないため、その場合は ErrInvalidSeatControlConstants を返す。
+func (c *FirestoreControllerImplements) ReadSeatControlSnapshot(ctx context.Context) (SeatControlSnapshot, error) {
+	doc, err := c.get(ctx, nil, c.configCollection().Doc(SystemConstantsConfigDocName))
+	if err != nil {
+		return SeatControlSnapshot{}, fmt.Errorf("read seat control constants: %w", err)
+	}
+	var constants struct {
+		MaxSeats                 *int     `firestore:"max-seats"`
+		MemberMaxSeats           *int     `firestore:"member-max-seats"`
+		DesiredMaxSeats          *int     `firestore:"desired-max-seats"`
+		DesiredMemberMaxSeats    *int     `firestore:"desired-member-max-seats"`
+		MinVacancyRate           *float64 `firestore:"min-vacancy-rate"`
+		YoutubeMembershipEnabled *bool    `firestore:"youtube-membership-enabled"`
+		FixedMaxSeatsEnabled     *bool    `firestore:"fixed-max-seats-enabled"`
+	}
+	if err := doc.DataTo(&constants); err != nil {
+		return SeatControlSnapshot{}, fmt.Errorf("decode seat control constants: %w: %w", ErrInvalidSeatControlConstants, err)
+	}
+	if constants.MaxSeats == nil || constants.MemberMaxSeats == nil ||
+		constants.DesiredMaxSeats == nil || constants.DesiredMemberMaxSeats == nil ||
+		constants.MinVacancyRate == nil || constants.YoutubeMembershipEnabled == nil || constants.FixedMaxSeatsEnabled == nil {
+		return SeatControlSnapshot{}, fmt.Errorf("missing fields: %w", ErrInvalidSeatControlConstants)
+	}
+
+	numGeneralSeats, err := countDocuments(ctx, c.generalSeatsCollection().Query)
+	if err != nil {
+		return SeatControlSnapshot{}, fmt.Errorf("count general seats: %w", err)
+	}
+	numMemberSeats, err := countDocuments(ctx, c.memberSeatsCollection().Query)
+	if err != nil {
+		return SeatControlSnapshot{}, fmt.Errorf("count member seats: %w", err)
+	}
+
+	return SeatControlSnapshot{
+		MaxSeats:                 *constants.MaxSeats,
+		MemberMaxSeats:           *constants.MemberMaxSeats,
+		DesiredMaxSeats:          *constants.DesiredMaxSeats,
+		DesiredMemberMaxSeats:    *constants.DesiredMemberMaxSeats,
+		MinVacancyRate:           *constants.MinVacancyRate,
+		YoutubeMembershipEnabled: *constants.YoutubeMembershipEnabled,
+		FixedMaxSeatsEnabled:     *constants.FixedMaxSeatsEnabled,
+		NumGeneralSeats:          int(numGeneralSeats),
+		NumMemberSeats:           int(numMemberSeats),
+	}, nil
+}
+
 func (c *FirestoreControllerImplements) UpdateUserLastEnteredDate(tx *firestore.Transaction, userID string, enteredDate time.Time) error {
 	ref := c.usersCollection().Doc(userID)
 	return updateInTransaction(tx, ref, []firestore.Update{
@@ -672,10 +720,18 @@ func (c *FirestoreControllerImplements) CountUserOrdersOfTheDay(ctx context.Cont
 		Where(UserIDDocProperty, "==", userID).
 		Where(OrderedAtDocProperty, ">=", start).
 		Where(OrderedAtDocProperty, "<", end)
-	aggregationQuery := query.NewAggregationQuery().WithCount("all")
-	results, err := aggregationQuery.Get(ctx)
+	count, err := countDocuments(ctx, query)
 	if err != nil {
 		return -1, fmt.Errorf("count user orders for day: %w", err)
+	}
+	return count, nil
+}
+
+// countDocuments は、文書を取得せずに件数だけを集計する。
+func countDocuments(ctx context.Context, query firestore.Query) (int64, error) {
+	results, err := query.NewAggregationQuery().WithCount("all").Get(ctx)
+	if err != nil {
+		return -1, fmt.Errorf("run count aggregation: %w", err)
 	}
 
 	count, ok := results["all"]

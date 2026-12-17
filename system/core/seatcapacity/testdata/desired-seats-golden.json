@@ -1,0 +1,631 @@
+[
+  {
+    "name": "可変: 誰もいなければ基本の席数",
+    "rooms": {
+      "general": {
+        "basicSeats": 10,
+        "temporaryRoomSeats": [
+          3,
+          4
+        ]
+      },
+      "member": {
+        "basicSeats": 6,
+        "temporaryRoomSeats": [
+          2,
+          5
+        ]
+      }
+    },
+    "fixedMaxSeatsEnabled": false,
+    "youtubeMembershipEnabled": true,
+    "minVacancyRate": 0.2,
+    "numGeneralSeats": 0,
+    "numMemberSeats": 0,
+    "want": {
+      "general": 10,
+      "member": 6
+    }
+  },
+  {
+    "name": "可変: 必要な席数が基本の席数とちょうど同じなら広げない",
+    "rooms": {
+      "general": {
+        "basicSeats": 10,
+        "temporaryRoomSeats": [
+          3,
+          4
+        ]
+      },
+      "member": {
+        "basicSeats": 6,
+        "temporaryRoomSeats": [
+          2,
+          5
+        ]
+      }
+    },
+    "fixedMaxSeatsEnabled": false,
+    "youtubeMembershipEnabled": true,
+    "minVacancyRate": 0.2,
+    "numGeneralSeats": 8,
+    "numMemberSeats": 4,
+    "want": {
+      "general": 10,
+      "member": 6
+    }
+  },
+  {
+    "name": "可変: 必要な席数を1席超えたら臨時の部屋を1つ足す",
+    "rooms": {
+      "general": {
+        "basicSeats": 10,
+        "temporaryRoomSeats": [
+          3,
+          4
+        ]
+      },
+      "member": {
+        "basicSeats": 6,
+        "temporaryRoomSeats": [
+          2,
+          5
+        ]
+      }
+    },
+    "fixedMaxSeatsEnabled": false,
+    "youtubeMembershipEnabled": true,
+    "minVacancyRate": 0.2,
+    "numGeneralSeats": 9,
+    "numMemberSeats": 5,
+    "want": {
+      "general": 13,
+      "member": 8
+    }
+  },
+  {
+    "name": "可変: 端数は切り上げる（11/0.8=13.75→14）",
+    "rooms": {
+      "general": {
+        "basicSeats": 10,
+        "temporaryRoomSeats": [
+          3,
+          4
+        ]
+      },
+      "member": {
+        "basicSeats": 6,
+        "temporaryRoomSeats": [
+          2,
+          5
+        ]
+      }
+    },
+    "fixedMaxSeatsEnabled": false,
+    "youtubeMembershipEnabled": true,
+    "minVacancyRate": 0.2,
+    "numGeneralSeats": 11,
+    "numMemberSeats": 0,
+    "want": {
+      "general": 17,
+      "member": 6
+    }
+  },
+  {
+    "name": "可変: 臨時の部屋を最後まで使ったら先頭に戻る",
+    "rooms": {
+      "general": {
+        "basicSeats": 10,
+        "temporaryRoomSeats": [
+          3,
+          4
+        ]
+      },
+      "member": {
+        "basicSeats": 6,
+        "temporaryRoomSeats": [
+          2,
+          5
+        ]
+      }
+    },
+    "fixedMaxSeatsEnabled": false,
+    "youtubeMembershipEnabled": true,
+    "minVacancyRate": 0.2,
+    "numGeneralSeats": 14,
+    "numMemberSeats": 11,
+    "want": {
+      "general": 20,
+      "member": 15
+    }
+  },
+  {
+    "name": "可変: 臨時の部屋を何周もする",
+    "rooms": {
+      "general": {
+        "basicSeats": 10,
+        "temporaryRoomSeats": [
+          3,
+          4
+        ]
+      },
+      "member": {
+        "basicSeats": 6,
+        "temporaryRoomSeats": [
+          2,
+          5
+        ]
+      }
+    },
+    "fixedMaxSeatsEnabled": false,
+    "youtubeMembershipEnabled": true,
+    "minVacancyRate": 0.2,
+    "numGeneralSeats": 80,
+    "numMemberSeats": 40,
+    "want": {
+      "general": 101,
+      "member": 50
+    }
+  },
+  {
+    "name": "可変: 一般席だけ広げる",
+    "rooms": {
+      "general": {
+        "basicSeats": 10,
+        "temporaryRoomSeats": [
+          3,
+          4
+        ]
+      },
+      "member": {
+        "basicSeats": 6,
+        "temporaryRoomSeats": [
+          2,
+          5
+        ]
+      }
+    },
+    "fixedMaxSeatsEnabled": false,
+    "youtubeMembershipEnabled": true,
+    "minVacancyRate": 0.2,
+    "numGeneralSeats": 9,
+    "numMemberSeats": 0,
+    "want": {
+      "general": 13,
+      "member": 6
+    }
+  },
+  {
+    "name": "可変: メンバー席だけ広げる",
+    "rooms": {
+      "general": {
+        "basicSeats": 10,
+        "temporaryRoomSeats": [
+          3,
+          4
+        ]
+      },
+      "member": {
+        "basicSeats": 6,
+        "temporaryRoomSeats": [
+          2,
+          5
+        ]
+      }
+    },
+    "fixedMaxSeatsEnabled": false,
+    "youtubeMembershipEnabled": true,
+    "minVacancyRate": 0.2,
+    "numGeneralSeats": 0,
+    "numMemberSeats": 5,
+    "want": {
+      "general": 10,
+      "member": 8
+    }
+  },
+  {
+    "name": "可変: 割り切れる空席率を倍精度で計算し、余分に切り上げない",
+    "rooms": {
+      "general": {
+        "basicSeats": 30,
+        "temporaryRoomSeats": [
+          7
+        ]
+      },
+      "member": {
+        "basicSeats": 6,
+        "temporaryRoomSeats": [
+          2
+        ]
+      }
+    },
+    "fixedMaxSeatsEnabled": false,
+    "youtubeMembershipEnabled": true,
+    "minVacancyRate": 0.2,
+    "numGeneralSeats": 24,
+    "numMemberSeats": 0,
+    "want": {
+      "general": 30,
+      "member": 6
+    }
+  },
+  {
+    "name": "可変: 倍精度の誤差で1席多く切り上がる場合も同じ（21/(1-0.3)=30.000000000000004→31）",
+    "rooms": {
+      "general": {
+        "basicSeats": 10,
+        "temporaryRoomSeats": [
+          5
+        ]
+      },
+      "member": {
+        "basicSeats": 30,
+        "temporaryRoomSeats": [
+          5
+        ]
+      }
+    },
+    "fixedMaxSeatsEnabled": false,
+    "youtubeMembershipEnabled": true,
+    "minVacancyRate": 0.3,
+    "numGeneralSeats": 7,
+    "numMemberSeats": 21,
+    "want": {
+      "general": 10,
+      "member": 35
+    }
+  },
+  {
+    "name": "可変: 空席率0は使用中の席数だけ確保する",
+    "rooms": {
+      "general": {
+        "basicSeats": 10,
+        "temporaryRoomSeats": [
+          3,
+          4
+        ]
+      },
+      "member": {
+        "basicSeats": 6,
+        "temporaryRoomSeats": [
+          2,
+          5
+        ]
+      }
+    },
+    "fixedMaxSeatsEnabled": false,
+    "youtubeMembershipEnabled": true,
+    "minVacancyRate": 0,
+    "numGeneralSeats": 10,
+    "numMemberSeats": 7,
+    "want": {
+      "general": 10,
+      "member": 8
+    }
+  },
+  {
+    "name": "可変: 負の空席率は0として扱う",
+    "rooms": {
+      "general": {
+        "basicSeats": 10,
+        "temporaryRoomSeats": [
+          3,
+          4
+        ]
+      },
+      "member": {
+        "basicSeats": 6,
+        "temporaryRoomSeats": [
+          2,
+          5
+        ]
+      }
+    },
+    "fixedMaxSeatsEnabled": false,
+    "youtubeMembershipEnabled": true,
+    "minVacancyRate": -0.5,
+    "numGeneralSeats": 11,
+    "numMemberSeats": 6,
+    "want": {
+      "general": 13,
+      "member": 6
+    }
+  },
+  {
+    "name": "可変: 空席率1なら基本の席数",
+    "rooms": {
+      "general": {
+        "basicSeats": 10,
+        "temporaryRoomSeats": [
+          3,
+          4
+        ]
+      },
+      "member": {
+        "basicSeats": 6,
+        "temporaryRoomSeats": [
+          2,
+          5
+        ]
+      }
+    },
+    "fixedMaxSeatsEnabled": false,
+    "youtubeMembershipEnabled": true,
+    "minVacancyRate": 1,
+    "numGeneralSeats": 50,
+    "numMemberSeats": 50,
+    "want": {
+      "general": 10,
+      "member": 6
+    }
+  },
+  {
+    "name": "可変: 空席率が1を超えても基本の席数",
+    "rooms": {
+      "general": {
+        "basicSeats": 10,
+        "temporaryRoomSeats": [
+          3,
+          4
+        ]
+      },
+      "member": {
+        "basicSeats": 6,
+        "temporaryRoomSeats": [
+          2,
+          5
+        ]
+      }
+    },
+    "fixedMaxSeatsEnabled": false,
+    "youtubeMembershipEnabled": true,
+    "minVacancyRate": 1.5,
+    "numGeneralSeats": 50,
+    "numMemberSeats": 50,
+    "want": {
+      "general": 10,
+      "member": 6
+    }
+  },
+  {
+    "name": "可変: 空席率が1に近ければ大きく広げる",
+    "rooms": {
+      "general": {
+        "basicSeats": 10,
+        "temporaryRoomSeats": [
+          10
+        ]
+      },
+      "member": {
+        "basicSeats": 6,
+        "temporaryRoomSeats": [
+          2
+        ]
+      }
+    },
+    "fixedMaxSeatsEnabled": false,
+    "youtubeMembershipEnabled": true,
+    "minVacancyRate": 0.999,
+    "numGeneralSeats": 1,
+    "numMemberSeats": 0,
+    "want": {
+      "general": 1000,
+      "member": 6
+    }
+  },
+  {
+    "name": "可変: 臨時の部屋がなければ基本の席数",
+    "rooms": {
+      "general": {
+        "basicSeats": 10,
+        "temporaryRoomSeats": []
+      },
+      "member": {
+        "basicSeats": 6,
+        "temporaryRoomSeats": []
+      }
+    },
+    "fixedMaxSeatsEnabled": false,
+    "youtubeMembershipEnabled": true,
+    "minVacancyRate": 0.2,
+    "numGeneralSeats": 50,
+    "numMemberSeats": 50,
+    "want": {
+      "general": 10,
+      "member": 6
+    }
+  },
+  {
+    "name": "可変: 臨時の部屋に席がなければ基本の席数",
+    "rooms": {
+      "general": {
+        "basicSeats": 10,
+        "temporaryRoomSeats": [
+          0,
+          0
+        ]
+      },
+      "member": {
+        "basicSeats": 6,
+        "temporaryRoomSeats": [
+          0
+        ]
+      }
+    },
+    "fixedMaxSeatsEnabled": false,
+    "youtubeMembershipEnabled": true,
+    "minVacancyRate": 0.2,
+    "numGeneralSeats": 50,
+    "numMemberSeats": 50,
+    "want": {
+      "general": 10,
+      "member": 6
+    }
+  },
+  {
+    "name": "可変: 席のない臨時の部屋は飛ばす",
+    "rooms": {
+      "general": {
+        "basicSeats": 10,
+        "temporaryRoomSeats": [
+          0,
+          3
+        ]
+      },
+      "member": {
+        "basicSeats": 6,
+        "temporaryRoomSeats": [
+          0,
+          2
+        ]
+      }
+    },
+    "fixedMaxSeatsEnabled": false,
+    "youtubeMembershipEnabled": true,
+    "minVacancyRate": 0.2,
+    "numGeneralSeats": 9,
+    "numMemberSeats": 5,
+    "want": {
+      "general": 13,
+      "member": 8
+    }
+  },
+  {
+    "name": "可変: 基本の部屋がなくても臨時の部屋で広げる",
+    "rooms": {
+      "general": {
+        "basicSeats": 0,
+        "temporaryRoomSeats": [
+          3
+        ]
+      },
+      "member": {
+        "basicSeats": 0,
+        "temporaryRoomSeats": [
+          2
+        ]
+      }
+    },
+    "fixedMaxSeatsEnabled": false,
+    "youtubeMembershipEnabled": true,
+    "minVacancyRate": 0.2,
+    "numGeneralSeats": 1,
+    "numMemberSeats": 1,
+    "want": {
+      "general": 3,
+      "member": 2
+    }
+  },
+  {
+    "name": "固定: 使用中の席数に関係なく基本の席数",
+    "rooms": {
+      "general": {
+        "basicSeats": 10,
+        "temporaryRoomSeats": [
+          3,
+          4
+        ]
+      },
+      "member": {
+        "basicSeats": 6,
+        "temporaryRoomSeats": [
+          2,
+          5
+        ]
+      }
+    },
+    "fixedMaxSeatsEnabled": true,
+    "youtubeMembershipEnabled": true,
+    "minVacancyRate": 0.2,
+    "numGeneralSeats": 50,
+    "numMemberSeats": 50,
+    "want": {
+      "general": 10,
+      "member": 6
+    }
+  },
+  {
+    "name": "固定: 空席率に関係なく基本の席数",
+    "rooms": {
+      "general": {
+        "basicSeats": 10,
+        "temporaryRoomSeats": [
+          3,
+          4
+        ]
+      },
+      "member": {
+        "basicSeats": 6,
+        "temporaryRoomSeats": [
+          2,
+          5
+        ]
+      }
+    },
+    "fixedMaxSeatsEnabled": true,
+    "youtubeMembershipEnabled": true,
+    "minVacancyRate": 0.9,
+    "numGeneralSeats": 9,
+    "numMemberSeats": 5,
+    "want": {
+      "general": 10,
+      "member": 6
+    }
+  },
+  {
+    "name": "メンバーシップ無効・可変: メンバー席は0",
+    "rooms": {
+      "general": {
+        "basicSeats": 10,
+        "temporaryRoomSeats": [
+          3,
+          4
+        ]
+      },
+      "member": {
+        "basicSeats": 6,
+        "temporaryRoomSeats": [
+          2,
+          5
+        ]
+      }
+    },
+    "fixedMaxSeatsEnabled": false,
+    "youtubeMembershipEnabled": false,
+    "minVacancyRate": 0.2,
+    "numGeneralSeats": 9,
+    "numMemberSeats": 5,
+    "want": {
+      "general": 13,
+      "member": 0
+    }
+  },
+  {
+    "name": "メンバーシップ無効・固定: メンバー席は0",
+    "rooms": {
+      "general": {
+        "basicSeats": 10,
+        "temporaryRoomSeats": [
+          3,
+          4
+        ]
+      },
+      "member": {
+        "basicSeats": 6,
+        "temporaryRoomSeats": [
+          2,
+          5
+        ]
+      }
+    },
+    "fixedMaxSeatsEnabled": true,
+    "youtubeMembershipEnabled": false,
+    "minVacancyRate": 0.2,
+    "numGeneralSeats": 9,
+    "numMemberSeats": 5,
+    "want": {
+      "general": 10,
+      "member": 0
+    }
+  }
+]

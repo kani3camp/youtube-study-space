@@ -95,6 +95,8 @@ func Bot(ctx context.Context, clientOption option.ClientOption) {
 	}()
 
 	go CheckLongTimeSitting(ctx, clientOption) // 居座り防止処理を並行実行
+	// 希望席数の照合を並行実行（読み取りとログだけ）
+	go app.GoroutineCheckDesiredSeatsParity(ctx, os.Getenv(workspaceapp.SeatParityRoomConfigEnv))
 
 	// 案内が必要な発言かを判定して件数だけを数える試験機能。既定ではオフで、環境変数が count のときだけ動く。
 	stopChatHintJudge := app.StartChatHintJudge(ctx, os.Getenv)
