@@ -11,6 +11,10 @@ import (
 const (
 	RankPointLowerLimit = 0
 	RankPointUpperLimit = 99_999
+
+	// RPPenaltyFinalInactiveDays は最後のペナルティ段（RPが0になる休み日数）。
+	// 日次処理の対象者を選ぶ期間は、休みがこの日数に達するまで対象から外れないようにする。
+	RPPenaltyFinalInactiveDays = 30
 )
 
 // CalcNewRPExitRoom calculates the newly added rank points when a user leaves a room.
@@ -62,6 +66,10 @@ func DailyUpdateRankPoint(
 	// 前日0時〜24時に入室していたらactive、そうでなければinactive
 	yesterdayDate := jstNow.AddDate(0, 0, -1)
 	lastActiveAt := LastActiveAt(lastEntered, lastExited, jstNow)
+	// バッチの基準時刻より後に退室した人（処理中の退室）は、基準時刻の時点でactiveとして扱う。
+	if lastActiveAt.After(jstNow) {
+		lastActiveAt = jstNow
+	}
 	// 本日か昨日と同じ日付に入室していたらactive、そうでなければinactive
 	if timeutil.DateEqualJST(lastActiveAt, yesterdayDate) {
 		isContinuousActive = true
@@ -79,7 +87,7 @@ func DailyUpdateRankPoint(
 	// 最終active日時が一定日数以上前のユーザーはRPペナルティ処理
 	if !isContinuousActive {
 		var err error
-		rankPoint, lastPenaltyImposedDays, err = CalcNewRPContinuousInactivity(rankPoint, lastActiveAt, lastPenaltyImposedDays)
+		rankPoint, lastPenaltyImposedDays, err = CalcNewRPContinuousInactivity(rankPoint, lastActiveAt, jstNow, lastPenaltyImposedDays)
 		if err != nil {
 			return 0, false, time.Time{}, 0, fmt.Errorf("in CalcNewRPContinuousInactivity: %w", err)
 		}
@@ -94,10 +102,13 @@ func DailyUpdateRankPoint(
 // （0・3・7・30）を保存し、いまの休み日数が属する段がそれ以下であれば適用済みとして何もしない。
 // 休み日数そのものとの一致では判定しない。段の間の日（4・5・6日目など）に毎日かかってしまうため。
 //
+// 休み日数は呼び出し側が渡す基準時刻 jstNow で数える。日次バッチは全員に同じ基準時刻を渡すので、
+// 処理中に日付や72・168・720時間の境目を越えても、同じ実行の中で扱いが変わらない。
+//
 // 日次処理が段をまたいで動かなかった場合（例: 2日目の次に7日目で動いた）は、飛ばした段（3日）を
 // さかのぼって重ねず、いまの段（7日）の倍率だけをかける。戻り値の2つ目は新しい lastPenaltyImposedDays。
-func CalcNewRPContinuousInactivity(previousRP int, lastActiveAt time.Time, lastPenaltyImposedDays int) (int, int, error) {
-	inactiveDays, err := CalcContinuousInactiveDays(lastActiveAt)
+func CalcNewRPContinuousInactivity(previousRP int, lastActiveAt, jstNow time.Time, lastPenaltyImposedDays int) (int, int, error) {
+	inactiveDays, err := CalcContinuousInactiveDays(lastActiveAt, jstNow)
 	if err != nil {
 		return 0, 0, fmt.Errorf("in CalcContinuousInactiveDays: %w", err)
 	}
@@ -112,9 +123,8 @@ func CalcNewRPContinuousInactivity(previousRP int, lastActiveAt time.Time, lastP
 	return ApplyRPRange(int(float64(previousRP) * magnification)), tierDays, nil
 }
 
-// CalcContinuousInactiveDays 連続非アクティブn日のとき、nを返す。
-func CalcContinuousInactiveDays(lastActiveAt time.Time) (int, error) {
-	jstNow := timeutil.JstNow()
+// CalcContinuousInactiveDays 連続非アクティブn日のとき、nを返す。jstNow を基準に24時間ごとに数える。
+func CalcContinuousInactiveDays(lastActiveAt, jstNow time.Time) (int, error) {
 	if lastActiveAt.After(jstNow) {
 		return 0, errors.New("lastActiveAt is after jstNow")
 	}
@@ -181,10 +191,11 @@ func MagnificationByRP(rp int) float64 {
 	}
 }
 
-// PenaltyMagnificationByInactiveDays 連続非アクティブ日数によるペナルティRP調整倍率
+// PenaltyMagnificationByInactiveDays 連続非アクティブ日数によるペナルティRP調整倍率と、その段の日数（0・3・7・30）。
+// 倍率は段に入ったときに一度だけかける前提の表で、CalcNewRPContinuousInactivity が段ごとの適用済みを管理する。
 func PenaltyMagnificationByInactiveDays(inactiveDays int) (float64, int) {
-	if inactiveDays >= 30 {
-		return 0, 30
+	if inactiveDays >= RPPenaltyFinalInactiveDays {
+		return 0, RPPenaltyFinalInactiveDays
 	} else if inactiveDays >= 7 {
 		return 0.5, 7
 	} else if inactiveDays >= 3 {

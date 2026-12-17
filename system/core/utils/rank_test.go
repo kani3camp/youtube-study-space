@@ -364,6 +364,9 @@ func TestLastActiveAt(t *testing.T) {
 	}
 }
 
+// inactivityTestNow は休み日数のテストで使う固定の基準時刻。
+var inactivityTestNow = time.Date(2026, time.December, 18, 10, 0, 0, 0, timeutil.JapanLocation())
+
 func TestCalcContinuousInactiveDays(t *testing.T) {
 	tests := []struct {
 		name          string
@@ -373,31 +376,31 @@ func TestCalcContinuousInactiveDays(t *testing.T) {
 	}{
 		{
 			name:          "1日間非アクティブ",
-			lastActiveAt:  timeutil.JstNow().AddDate(0, 0, -1),
+			lastActiveAt:  inactivityTestNow.AddDate(0, 0, -1),
 			expectedDays:  1,
 			expectedError: false,
 		},
 		{
 			name:          "3日間非アクティブ",
-			lastActiveAt:  timeutil.JstNow().AddDate(0, 0, -3),
+			lastActiveAt:  inactivityTestNow.AddDate(0, 0, -3),
 			expectedDays:  3,
 			expectedError: false,
 		},
 		{
 			name:          "7日間非アクティブ",
-			lastActiveAt:  timeutil.JstNow().AddDate(0, 0, -7),
+			lastActiveAt:  inactivityTestNow.AddDate(0, 0, -7),
 			expectedDays:  7,
 			expectedError: false,
 		},
 		{
 			name:          "30日間非アクティブ",
-			lastActiveAt:  timeutil.JstNow().AddDate(0, 0, -30),
+			lastActiveAt:  inactivityTestNow.AddDate(0, 0, -30),
 			expectedDays:  30,
 			expectedError: false,
 		},
 		{
 			name:          "未来の日付（エラーケース）",
-			lastActiveAt:  timeutil.JstNow().AddDate(0, 0, 1),
+			lastActiveAt:  inactivityTestNow.AddDate(0, 0, 1),
 			expectedDays:  0,
 			expectedError: true,
 		},
@@ -405,7 +408,7 @@ func TestCalcContinuousInactiveDays(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			days, err := CalcContinuousInactiveDays(tt.lastActiveAt)
+			days, err := CalcContinuousInactiveDays(tt.lastActiveAt, inactivityTestNow)
 
 			if tt.expectedError {
 				assert.Error(t, err)
@@ -720,7 +723,7 @@ func TestCalcNewRPContinuousInactivity(t *testing.T) {
 		{
 			name:                   "ペナルティ不要 - 同日",
 			previousRP:             100,
-			lastActiveAt:           timeutil.JstNow(),
+			lastActiveAt:           inactivityTestNow,
 			lastPenaltyImposedDays: 0,
 			expectedRP:             100,
 			expectedDays:           0,
@@ -729,7 +732,7 @@ func TestCalcNewRPContinuousInactivity(t *testing.T) {
 		{
 			name:                   "ペナルティ不要 - 既に適用済み",
 			previousRP:             100,
-			lastActiveAt:           timeutil.JstNow().AddDate(0, 0, -3),
+			lastActiveAt:           inactivityTestNow.AddDate(0, 0, -3),
 			lastPenaltyImposedDays: 3,
 			expectedRP:             100,
 			expectedDays:           3,
@@ -738,7 +741,7 @@ func TestCalcNewRPContinuousInactivity(t *testing.T) {
 		{
 			name:                   "3日間ペナルティ",
 			previousRP:             100,
-			lastActiveAt:           timeutil.JstNow().AddDate(0, 0, -3),
+			lastActiveAt:           inactivityTestNow.AddDate(0, 0, -3),
 			lastPenaltyImposedDays: 0,
 			expectedRP:             80, // 100 * 0.8
 			expectedDays:           3,
@@ -747,7 +750,7 @@ func TestCalcNewRPContinuousInactivity(t *testing.T) {
 		{
 			name:                   "7日間ペナルティ",
 			previousRP:             100,
-			lastActiveAt:           timeutil.JstNow().AddDate(0, 0, -7),
+			lastActiveAt:           inactivityTestNow.AddDate(0, 0, -7),
 			lastPenaltyImposedDays: 0,
 			expectedRP:             50, // 100 * 0.5
 			expectedDays:           7,
@@ -756,7 +759,7 @@ func TestCalcNewRPContinuousInactivity(t *testing.T) {
 		{
 			name:                   "30日間ペナルティ",
 			previousRP:             100,
-			lastActiveAt:           timeutil.JstNow().AddDate(0, 0, -30),
+			lastActiveAt:           inactivityTestNow.AddDate(0, 0, -30),
 			lastPenaltyImposedDays: 0,
 			expectedRP:             0, // 100 * 0.0
 			expectedDays:           30,
@@ -765,7 +768,7 @@ func TestCalcNewRPContinuousInactivity(t *testing.T) {
 		{
 			name:                   "エラーケース - lastPenaltyImposedDays > inactiveDays",
 			previousRP:             100,
-			lastActiveAt:           timeutil.JstNow().AddDate(0, 0, -3),
+			lastActiveAt:           inactivityTestNow.AddDate(0, 0, -3),
 			lastPenaltyImposedDays: 5,
 			expectedRP:             0,
 			expectedDays:           0,
@@ -775,7 +778,7 @@ func TestCalcNewRPContinuousInactivity(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			rp, days, err := CalcNewRPContinuousInactivity(tt.previousRP, tt.lastActiveAt, tt.lastPenaltyImposedDays)
+			rp, days, err := CalcNewRPContinuousInactivity(tt.previousRP, tt.lastActiveAt, inactivityTestNow, tt.lastPenaltyImposedDays)
 
 			if tt.expectedError {
 				assert.Error(t, err)
@@ -795,9 +798,9 @@ func TestCalcNewRPContinuousInactivity_AppliesOncePerTierWhenRunDaily(t *testing
 	rp, lastPenaltyImposedDays := initialRP, 0
 	var gotRP, gotStored []int
 	for inactiveDays := 0; inactiveDays <= 35; inactiveDays++ {
-		lastActiveAt := timeutil.JstNow().AddDate(0, 0, -inactiveDays)
+		lastActiveAt := inactivityTestNow.AddDate(0, 0, -inactiveDays)
 		var err error
-		rp, lastPenaltyImposedDays, err = CalcNewRPContinuousInactivity(rp, lastActiveAt, lastPenaltyImposedDays)
+		rp, lastPenaltyImposedDays, err = CalcNewRPContinuousInactivity(rp, lastActiveAt, inactivityTestNow, lastPenaltyImposedDays)
 		assert.NoError(t, err, "inactiveDays=%d", inactiveDays)
 		gotRP = append(gotRP, rp)
 		gotStored = append(gotStored, lastPenaltyImposedDays)
@@ -844,8 +847,8 @@ func TestCalcNewRPContinuousInactivity_Idempotent(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			lastActiveAt := timeutil.JstNow().AddDate(0, 0, -tt.inactiveDays)
-			rp, stored, err := CalcNewRPContinuousInactivity(tt.previousRP, lastActiveAt, tt.lastPenaltyImposedDays)
+			lastActiveAt := inactivityTestNow.AddDate(0, 0, -tt.inactiveDays)
+			rp, stored, err := CalcNewRPContinuousInactivity(tt.previousRP, lastActiveAt, inactivityTestNow, tt.lastPenaltyImposedDays)
 			assert.NoError(t, err)
 			assert.Equal(t, tt.wantRP, rp)
 			assert.Equal(t, tt.wantStored, stored)
@@ -891,4 +894,41 @@ func TestDailyUpdateRankPoint_PenaltyOncePerTierAndResetOnReturn(t *testing.T) {
 	}
 	assert.Equal(t, 320, rp) // 400 * 0.8
 	assert.Equal(t, 3, stored)
+}
+
+// 休み日数は渡した基準時刻から数える。72・168・720時間の境目は、1ナノ秒前と丁度で分かれる。
+func TestCalcNewRPContinuousInactivity_BoundaryAtFixedNow(t *testing.T) {
+	tests := []struct {
+		name       string
+		inactive   time.Duration
+		previousRP int
+		stored     int
+		wantRP     int
+		wantStored int
+	}{
+		{name: "72時間の1ナノ秒前は減らさない", inactive: 72*time.Hour - time.Nanosecond, previousRP: 1000, stored: 0, wantRP: 1000, wantStored: 0},
+		{name: "72時間丁度で0.8倍", inactive: 72 * time.Hour, previousRP: 1000, stored: 0, wantRP: 800, wantStored: 3},
+		{name: "168時間の1ナノ秒前は3日目の段のまま", inactive: 168*time.Hour - time.Nanosecond, previousRP: 800, stored: 3, wantRP: 800, wantStored: 3},
+		{name: "168時間丁度で7日目の段（0.5倍）", inactive: 168 * time.Hour, previousRP: 800, stored: 3, wantRP: 400, wantStored: 7},
+		{name: "720時間の1ナノ秒前は7日目の段のまま", inactive: 720*time.Hour - time.Nanosecond, previousRP: 400, stored: 7, wantRP: 400, wantStored: 7},
+		{name: "720時間丁度で0", inactive: 720 * time.Hour, previousRP: 400, stored: 7, wantRP: 0, wantStored: 30},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			rp, stored, err := CalcNewRPContinuousInactivity(tt.previousRP, inactivityTestNow.Add(-tt.inactive), inactivityTestNow, tt.stored)
+			assert.NoError(t, err)
+			assert.Equal(t, tt.wantRP, rp)
+			assert.Equal(t, tt.wantStored, stored)
+		})
+	}
+}
+
+// バッチの基準時刻より後に退室した人（処理中の退室）は、エラーにせずactiveとして扱う。
+func TestDailyUpdateRankPoint_ExitAfterBatchNowIsActive(t *testing.T) {
+	stored, active, _, rp, err := DailyUpdateRankPoint(3, false, time.Time{}, 800,
+		inactivityTestNow.Add(-time.Hour), inactivityTestNow.Add(time.Minute), inactivityTestNow)
+	assert.NoError(t, err)
+	assert.True(t, active)
+	assert.Equal(t, 0, stored)
+	assert.Equal(t, 800, rp)
 }

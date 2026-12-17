@@ -334,12 +334,40 @@ func (app *WorkspaceApp) CheckLiveStreamStatus(ctx context.Context) error {
 	return nil
 }
 
+// rpTargetMaxStayMargin は、設定の最大入室時間（MaxWorkTimeMin）が小さく設定されていても確保する、
+// 最長の入室時間の下限。
+const rpTargetMaxStayMargin = 24 * time.Hour
+
+// rpTargetSkippedBatchDays は、日次処理が何日か動かなかったあとに追いついて実行されても、
+// 30日目の減点が抜けないようにするための余裕（日）。
+const rpTargetSkippedBatchDays = 3
+
+// rpTargetLookback は、日次処理の対象者を「最終入室がこの期間より新しいユーザー」として選ぶ期間を返す。
+//
+// 減点は最終**退室**からの休み日数で数えるが、クエリは最終**入室**でしか絞れない。
+// 最終退室は最終入室より最大でも入室時間の上限だけ後なので、30日目に達する日まで対象に残すには
+//
+//	30日（最後の段） + 最長の入室時間 + 日次処理が抜けた場合の余裕
+//
+// が要る。最長の入室時間は設定の MaxWorkTimeMin（下限は rpTargetMaxStayMargin）を使う。
+// 期間を広げた分だけ読む件数は増えるが、増えるのは「最終入室がその追加の数日に当たるユーザー」だけで、
+// 毎日の新規の最終入室者数 × 追加日数が上限になる（それ以前の人は従来どおり読まれない）。
+func (app *WorkspaceApp) rpTargetLookback() time.Duration {
+	maxStay := time.Duration(app.Configs.Constants.MaxWorkTimeMin) * time.Minute
+	if maxStay < rpTargetMaxStayMargin {
+		maxStay = rpTargetMaxStayMargin
+	}
+	return time.Duration(utils.RPPenaltyFinalInactiveDays)*24*time.Hour +
+		maxStay + time.Duration(rpTargetSkippedBatchDays)*24*time.Hour
+}
+
+// GetUserIDsToProcessRP は日次のRP更新の対象ユーザーを返す。期間の考え方は rpTargetLookback を参照。
 func (app *WorkspaceApp) GetUserIDsToProcessRP(ctx context.Context) ([]string, error) {
 	slog.Info(utils.NameOf(app.GetUserIDsToProcessRP))
 	jstNow := app.currentTime()
-	// 過去31日以内に入室したことのあるユーザーをクエリ（本当は退室したことのある人も取得したいが、クエリはORに対応してないため無視）
-	_31daysAgo := jstNow.AddDate(0, 0, -31)
-	iter := app.Repository.GetUsersActiveAfterDate(ctx, _31daysAgo)
+	// 最終入室が期間内のユーザーをクエリ（本当は退室したことのある人も取得したいが、クエリはORに対応してないため最終入室で絞る）
+	lookbackStart := jstNow.Add(-app.rpTargetLookback())
+	iter := app.Repository.GetUsersActiveAfterDate(ctx, lookbackStart)
 	defer iter.Stop()
 
 	var userIDs []string
