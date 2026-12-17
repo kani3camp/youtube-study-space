@@ -7,6 +7,7 @@ import { CafeWinterNightRoom } from './layouts/cafe-winter-night-room'
 import { CampRoom } from './layouts/camp-room'
 import { Chabio1Room } from './layouts/chabio1-room'
 import { Chabio2Room } from './layouts/chabio2-room'
+import { ChristmasTrainRoom } from './layouts/christmas-train-room'
 import { circleRoom } from './layouts/circle-room'
 import { CityNightViewRoom } from './layouts/city-night-view-room'
 import { classRoom } from './layouts/classroom'
@@ -73,6 +74,10 @@ export const roomRegistry = {
 	cafeWinterNight: {
 		displayName: 'Cafe Winter Night',
 		layout: CafeWinterNightRoom,
+	},
+	christmasTrain: {
+		displayName: 'Christmas Train',
+		layout: ChristmasTrainRoom,
 	},
 	cityNightView: { displayName: 'City Night View', layout: CityNightViewRoom },
 	freepik1: { displayName: 'Freepik 1', layout: Freepik1Room },

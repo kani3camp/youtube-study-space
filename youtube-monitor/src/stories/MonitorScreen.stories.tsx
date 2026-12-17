@@ -188,6 +188,33 @@ export const WinterCafeFull: Story = {
 	},
 }
 
+export const ChristmasTrain: Story = {
+	name: 'クリスマスの列車',
+	args: { room: 'christmasTrain' },
+}
+
+export const ChristmasTrainNight: Story = {
+	name: 'クリスマスの列車・夜',
+	args: {
+		timeTheme: 'night',
+		textTone: 'light',
+		startsAt: '2026-12-12T20:37:20',
+		room: 'christmasTrain',
+	},
+}
+
+export const ChristmasTrainFull: Story = {
+	name: 'クリスマスの列車・全席着席',
+	args: {
+		timeTheme: 'night',
+		textTone: 'light',
+		startsAt: '2026-12-12T20:37:20',
+		crowdedPageIndex: 4,
+		trend: 'long',
+		longText: true,
+	},
+}
+
 export const BreakMenus: Story = {
 	name: '注文した人の休憩',
 	args: { room: 'cafeRainyBreakMenus' },
