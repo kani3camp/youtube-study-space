@@ -151,9 +151,13 @@ classify_path() {
 			mypage=true
 			matched=true
 			;;
+		# 各パッケージの biome.json が "extends": "//" で継承する共通設定。
 		biome.json)
 			youtube_monitor=true
 			mypage=true
+			docs_site=true
+			menu_image_generator=true
+			video_maker_simulator=true
 			matched=true
 			;;
 		docs-site/*)
