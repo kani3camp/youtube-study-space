@@ -1143,6 +1143,38 @@ summary {
 	margin-top: 32px;
 	font-size: 20px;
 }
+/* プライバシーポリシーと利用規約の本文だけを対象にする。
+   Tailwind の preflight が消す箇条書きの記号・番号と、h3 の見出しらしさを戻す。
+   h2（節・条）より小さく、本文より強い階層にして、番号つきの項を目で追いやすくする。 */
+.policy-page h3 {
+	margin-block: 24px 8px;
+	padding-left: 10px;
+	border-left: 3px solid var(--color-accent-line);
+	color: var(--color-accent-ink);
+	font-size: 16px;
+	font-weight: 800;
+	line-height: 1.5;
+}
+.policy-page ul,
+.policy-page ol {
+	margin-block: 14px;
+	padding-left: 1.75em;
+}
+.policy-page ul {
+	list-style: disc;
+}
+.policy-page ol {
+	list-style: decimal;
+}
+.policy-page li {
+	margin-block: 8px;
+	padding-left: 2px;
+	overflow-wrap: break-word;
+}
+.policy-page li::marker {
+	color: var(--color-accent-ink);
+	font-weight: 700;
+}
 
 .contact-back {
 	display: inline-flex;
