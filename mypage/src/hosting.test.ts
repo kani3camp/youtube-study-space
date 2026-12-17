@@ -31,6 +31,7 @@ describe('Hosting candidate without deployment', () => {
 	it('caches only exact known public hash assets and keeps SPA/API/unknown paths no-store', () => {
 		const paths = [
 			'index.html',
+			'app.html',
 			'privacy.html',
 			'terms.html',
 			'assets/index-BRqipLeI.js',
@@ -83,7 +84,7 @@ describe('Hosting candidate without deployment', () => {
 			},
 			{ source: '/privacy{,/}', destination: '/privacy.html' },
 			{ source: '/terms{,/}', destination: '/terms.html' },
-			{ source: '**', destination: '/index.html' },
+			{ source: '**', destination: '/app.html' },
 		])
 		const headers = result.firebase.hosting.headers[0]?.headers
 		expect(headers).toContainEqual({ key: 'Cache-Control', value: 'no-store' })
@@ -167,7 +168,7 @@ describe('Hosting candidate without deployment', () => {
 		expect(() => hostingCandidate(input)).toThrow()
 		input.inventory.analyticsApproved = true
 		expect(() => hostingCandidate(input)).not.toThrow()
-		const pages = ['index.html', 'privacy.html', 'terms.html']
+		const pages = ['index.html', 'app.html', 'privacy.html', 'terms.html']
 		validateHostingAssets([
 			...pages,
 			'assets/synthetic.js',

@@ -17,3 +17,8 @@ export function youtubeChannelURLsForProject(projectID: unknown) {
 	if (projectID === 'youtube-study-space') return youtubeChannelURLs.production
 	return null
 }
+
+// トップページの「YouTubeライブを開く」の宛先。アプリ本体と静的HTMLの生成で同じ規則を使う。
+export function liveURLForProject(projectID: unknown) {
+	return youtubeChannelURLsForProject(projectID)?.live ?? null
+}

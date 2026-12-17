@@ -33,7 +33,7 @@ def hosting():
         'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer'}}],
         'redirects': h.POLICY_REDIRECTS,
             'rewrites': [{'glob': '/api/**', 'run': {'serviceId': 'mypage-api', 'region': 'asia-southeast2'}},
-                     *h.POLICY_REWRITES, {'glob': '**', 'path': '/index.html'}]}
+                     *h.POLICY_REWRITES, {'glob': '**', 'path': '/app.html'}]}
 
 
 class ReleaseTest(unittest.TestCase):
@@ -55,7 +55,8 @@ class ReleaseTest(unittest.TestCase):
     def make_dist(self, base):
         dist = base / 'dist'
         (dist / 'assets').mkdir(parents=True)
-        for name, data in [('index.html', b'<!doctype html>'), ('assets/index-12345678.js', b'console.log(1)'),
+        for name, data in [('index.html', b'<!doctype html><div id="static-home"><main>home</main></div><div id="root"></div>'),
+                           (h.APP_SHELL, b'<!doctype html><div id="root"></div>'), ('assets/index-12345678.js', b'console.log(1)'),
                            ('assets/index-12345678.css', b'body{}')]:
             (dist / name).write_bytes(data)
         for filename in h.POLICY_PAGES.values():
@@ -118,7 +119,7 @@ class ReleaseTest(unittest.TestCase):
     def test_only_policy_routes_can_change_between_hosting_releases(self):
         candidate = hosting()
         current = {k: v for k, v in candidate.items() if k != 'redirects'}
-        current['rewrites'] = [current['rewrites'][0], current['rewrites'][-1]]
+        current['rewrites'] = [current['rewrites'][0], {'glob': '**', 'path': '/index.html'}]
         self.assertTrue(h.hosting_settings_match(current, candidate))
         self.assertTrue(h.hosting_settings_match(candidate, candidate))
         current['rewrites'].insert(1, {'glob': '/custom', 'path': '/index.html'})
@@ -137,6 +138,43 @@ class ReleaseTest(unittest.TestCase):
         self.assertEqual(config['hosting']['inventory']['script'], ['https://www.google.com/recaptcha/', h.GA4_TAG])
         self.assertTrue(config['hosting']['inventory']['analyticsApproved'])
         self.assertEqual(config['hosting']['inventory']['frame'], ['https://frame.example'])
+
+    def test_fallback_switches_from_index_to_app_shell_only_through_the_transition_rule(self):
+        candidate = hosting()
+        before = copy.deepcopy(candidate)
+        before['rewrites'][-1] = {'glob': '**', 'path': '/index.html'}
+        self.assertTrue(h.hosting_settings_match(before, candidate))
+        # 規約ルール追加前の設定（旧フォールバック）も、初回の公開では受け入れる。
+        legacy = {k: v for k, v in before.items() if k != 'redirects'}
+        legacy['rewrites'] = [before['rewrites'][0], before['rewrites'][-1]]
+        self.assertTrue(h.hosting_settings_match(legacy, candidate))
+        # 規約ルールなしで/app.htmlの版は公開されたことがないため、受け入れない。
+        never_published = {k: v for k, v in candidate.items() if k != 'redirects'}
+        never_published['rewrites'] = [candidate['rewrites'][0], candidate['rewrites'][-1]]
+        self.assertFalse(h.hosting_settings_match(never_published, candidate))
+        arbitrary = copy.deepcopy(candidate)
+        arbitrary['rewrites'][-1] = {'glob': '**', 'path': '/privacy.html'}
+        self.assertFalse(h.hosting_settings_match(arbitrary, candidate))
+        # 候補側が「/」と同じindex.htmlへ戻るのは受け付けない。
+        regress = copy.deepcopy(candidate)
+        regress['rewrites'][-1] = {'glob': '**', 'path': '/index.html'}
+        with self.assertRaises(ValueError):
+            h.hosting_settings_match(candidate, regress)
+
+    def test_inventory_requires_the_top_page_and_the_empty_app_shell_to_be_split(self):
+        with tempfile.TemporaryDirectory() as temp:
+            dist = self.make_dist(Path(temp))
+            h.inventory(dist)
+            (dist / h.APP_SHELL).write_bytes((dist / 'index.html').read_bytes())
+            with self.assertRaisesRegex(ValueError, 'app-shell-split'):
+                h.inventory(dist)
+            (dist / h.APP_SHELL).write_bytes(b'<!doctype html><div id="root"></div>')
+            (dist / 'index.html').write_bytes(b'<!doctype html><div id="root"></div>')
+            with self.assertRaisesRegex(ValueError, 'app-shell-split'):
+                h.inventory(dist)
+            (dist / 'index.html').unlink()
+            with self.assertRaises(ValueError):
+                h.inventory(dist)
 
     def test_existing_dev_manifest_drops_only_retired_policy_settings(self):
         manifest = json.loads((h.ROOT / 'docs/mypage/release/public-config.example.json').read_text())
@@ -184,7 +222,7 @@ class ReleaseTest(unittest.TestCase):
                 h.backend('synthetic-token')
 
     def publication(self, package, *, moved=False, upload_foreign=False, upload_failure=False, smoke_failure=False, lost_ack=False,
-                    first_publish=False):
+                    first_publish=False, old_type='DEPLOY', old_fallback='/index.html', real_current=False, expect=None):
         env = environment() | {'RUNNER_TEMP': str(package.parent), 'MYPAGE_HOSTING_PACKAGE_DIGEST': 'b' * 64}
         rest = hosting()
         csp = rest['headers'][0]['headers']
@@ -198,11 +236,12 @@ class ReleaseTest(unittest.TestCase):
                    {'name': 'MYPAGE_PRIVACY_VERSION', 'value': 'retired-p'},
                    {'name': 'MYPAGE_TERMS_VERSION', 'value': 'retired-t'},
                    {'name': 'MYPAGE_PUBLIC_ORIGIN', 'value': h.ORIGIN}]}]}}
-        old = {'name': 'sites/' + h.SITE + '/releases/old', 'version': {'name': 'sites/' + h.SITE + '/versions/old'}}
+        old = {'name': 'sites/' + h.SITE + '/releases/old', 'version': {'name': 'sites/' + h.SITE + '/versions/old'},
+               'type': old_type}
         name = 'sites/' + h.SITE + '/versions/new'
         calls = []
         state = {'current': None if first_publish else old, 'reads': 0}
-        def current(token):
+        def current(token, types=None):
             state['reads'] += 1
             if moved and state['reads'] == 2:
                 return old | {'name': 'sites/' + h.SITE + '/releases/foreign'}
@@ -213,7 +252,7 @@ class ReleaseTest(unittest.TestCase):
                 return {'name': 'projects/' + h.PROJECT + '/sites/' + h.SITE, 'defaultUrl': h.ORIGIN}
             if url.endswith('/versions/old'):
                 legacy = {k: v for k, v in rest.items() if k != 'redirects'}
-                legacy['rewrites'] = [legacy['rewrites'][0], legacy['rewrites'][-1]]
+                legacy['rewrites'] = [legacy['rewrites'][0], {'glob': '**', 'path': old_fallback}]
                 return {'status': 'FINALIZED', 'config': legacy}
             if url.endswith('/versions'):
                 return {'name': name}
@@ -230,13 +269,24 @@ class ReleaseTest(unittest.TestCase):
                     raise ValueError('synthetic-lost-response')
                 return state['current']
             raise AssertionError('Unexpected fake cloud call')
+        def cloud(url, token, *, method='GET', body=None):
+            # 実際のcurrent()を通すため、リリース一覧の応答だけを加える。
+            if '/releases?pageSize=1' in url:
+                return {'releases': [state['current']]}
+            return request(url, token, method=method, body=body)
         def upload(*args, **kwargs):
             if upload_failure:
                 raise ValueError('cloud-http-503')
             return 200, {}, b''
         with patch.object(h, 'directory', return_value=package), patch.object(h, 'validate_package', return_value=(release, config, rest)), \
-             patch.object(h, 'verify_head'), patch.object(h, 'current', side_effect=current), \
-             patch.object(h, 'backend', return_value=api), patch.object(h, 'verify_public', side_effect=ValueError('smoke') if smoke_failure else None):
+             patch.object(h, 'verify_head'), patch.object(h, 'backend', return_value=api), \
+             patch.object(h, 'verify_public', side_effect=ValueError('smoke') if smoke_failure else None), \
+             patch.object(h, 'current', **({'wraps': h.current} if real_current else {'side_effect': current})), \
+             patch.object(h, 'cloud', side_effect=cloud if real_current else h.cloud):
+            if expect:
+                with self.assertRaisesRegex(ValueError, expect):
+                    h.deploy(env, request=request, transport=upload)
+                return calls, package.parent / 'mypage-hosting-release-record.json'
             try:
                 h.deploy(env, request=request, transport=upload)
             except ValueError:
@@ -271,10 +321,41 @@ class ReleaseTest(unittest.TestCase):
             with self.subTest(listing=listing), patch.object(h, 'cloud', return_value=listing):
                 self.assertIs(h.current('synthetic-token'), expected)
         for listing in ({'releases': [], 'nextPageToken': 'x'}, {'releases': 'x'},
-                        {'releases': [{'type': 'ROLLBACK'}]}):
+                        {'releases': [{'type': 'SITE_DISABLE', 'name': 'sites/' + h.SITE + '/releases/x'}]},
+                        {'releases': [{'type': 'SYNTHETIC_UNKNOWN', 'name': 'sites/' + h.SITE + '/releases/x',
+                                       'version': {'name': 'sites/' + h.SITE + '/versions/x'}}]},
+                        {'releases': [{'name': 'sites/' + h.SITE + '/releases/x',
+                                       'version': {'name': 'sites/' + h.SITE + '/versions/x'}}]}):
             with self.subTest(listing=listing), patch.object(h, 'cloud', return_value=listing), \
                     self.assertRaises(ValueError):
                 h.current('synthetic-token')
+
+    def test_rollback_release_is_live_but_only_deploy_confirms_our_own_release(self):
+        rollback = {'type': 'ROLLBACK', 'name': 'sites/' + h.SITE + '/releases/r',
+                    'version': {'name': 'sites/' + h.SITE + '/versions/v'}}
+        with patch.object(h, 'cloud', return_value={'releases': [rollback]}):
+            self.assertEqual(h.current('synthetic-token'), rollback)
+            with self.assertRaisesRegex(ValueError, 'current-release'):
+                h.current('synthetic-token', ('DEPLOY',))
+        # ロールバックのリリースでも版の名前の形式は同じ基準で検査する。
+        with patch.object(h, 'cloud', return_value={'releases': [rollback | {'version': {'name': 'x'}}]}), \
+                self.assertRaisesRegex(ValueError, 'version-name'):
+            h.current('synthetic-token')
+
+    def test_release_after_a_console_rollback_gets_the_same_settings_check_as_a_deploy(self):
+        for release_type in ('DEPLOY', 'ROLLBACK'):
+            with self.subTest(release_type=release_type, config='allowed'), tempfile.TemporaryDirectory() as temp:
+                package = Path(temp) / 'package'
+                self.make_dist(package)
+                calls, receipt = self.publication(package, old_type=release_type, real_current=True)
+                self.assertEqual(sum(method == 'POST' and '/releases?' in url for method, url in calls), 1)
+                self.assertEqual(json.loads(receipt.read_bytes())['publicReadback'], 'passed')
+            with self.subTest(release_type=release_type, config='not allowed'), tempfile.TemporaryDirectory() as temp:
+                package = Path(temp) / 'package'
+                self.make_dist(package)
+                calls, receipt = self.publication(package, old_type=release_type, old_fallback='/privacy.html',
+                                                  real_current=True, expect='hosting-settings-changed')
+                self.assertFalse(any(method == 'POST' for method, _ in calls))
 
     def test_moved_release_foreign_upload_or_failed_upload_cannot_publish(self):
         for option in ('moved', 'upload_foreign', 'upload_failure'):
@@ -316,8 +397,10 @@ class ReleaseTest(unittest.TestCase):
                 if name == 'privacy_policy':
                     return mode.get('redirect', 302), {'Location': '/privacy'}, b''
                 name = h.POLICY_PAGES.get('/' + name, name)
-                if name in ('', 'mypage'):
+                if name == '':
                     name = 'index.html'
+                if name in ('mypage', 'login'):
+                    name = h.APP_SHELL
                 headers = dict(rest['headers'][0]['headers'])
                 if name.endswith('.html'):
                     headers['Content-Type'] = 'text/html; charset=utf-8'
