@@ -6,7 +6,9 @@ import {
 	type FC,
 	type SyntheticEvent,
 	useCallback,
+	useLayoutEffect,
 	useMemo,
+	useRef,
 	useState,
 } from 'react'
 import { useMeasuredText } from '../hooks/use-measured-text'
@@ -14,7 +16,6 @@ import { validateString } from '../lib/common'
 import {
 	fitSingleLineSize,
 	fitWorkNameSize,
-	isWorkNameTruncated,
 	type MeasureEm,
 	withBreakOpportunities,
 } from '../lib/seat-text-fit'
@@ -126,18 +127,22 @@ const WorkName: FC<FittedTextProps> = ({ text, lineWidthPx, memberOnly }) => {
 		[text, lineWidthPx, workNameSizes],
 	)
 	const sizePx = useMeasuredText(seatStrongFontWeight, computeSize)
-	// 省略した3行目は2行目のすぐ下に隠れている。切り取る範囲を広げると、その上端が見える。
-	const computeDescenderSpace = useCallback(
-		(measureEm: MeasureEm) =>
-			Number(!isWorkNameTruncated(text, lineWidthPx, sizePx, measureEm)),
-		[text, lineWidthPx, sizePx],
-	)
-	const hasDescenderSpace =
-		useMeasuredText(seatStrongFontWeight, computeDescenderSpace) === 1
+	const ref = useRef<HTMLDivElement>(null)
+	const [isTruncated, setIsTruncated] = useState(false)
+	// 折り返しは文字の大きさのほか、フォントやページの表示でも変わるため、描画のたびに確かめる。
+	useLayoutEffect(() => {
+		const { scrollHeight = 0, clientHeight = 0 } = ref.current ?? {}
+		// 非表示のページでは測れない。省略がなくても、文字の高さの分だけ scrollHeight が少し大きい。
+		if (clientHeight > 0) {
+			setIsTruncated(scrollHeight > clientHeight * 1.25)
+		}
+	})
 	const breakableText = useMemo(() => withBreakOpportunities(text), [text])
 	return (
 		<div
-			css={[styles.workName, hasDescenderSpace && styles.descenderSpace]}
+			ref={ref}
+			// 省略した3行目は2行目のすぐ下に隠れている。切り取る範囲を広げると、その上端が見える。
+			css={[styles.workName, !isTruncated && styles.descenderSpace]}
 			data-testid="seat-work-name"
 			style={{ fontSize: styles.seatPx(sizePx) }}
 		>

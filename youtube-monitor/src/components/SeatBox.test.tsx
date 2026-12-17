@@ -155,6 +155,11 @@ describe('SeatBox text fitting', () => {
 	])(
 		'leaves room for the descenders on %s, without moving the texts or showing a hidden third line',
 		(_, seatProps) => {
+			// 2行に収まる作業名でも、scrollHeight は文字の高さの分だけ少し大きい。
+			const scrollHeight = vi
+				.spyOn(Element.prototype, 'scrollHeight', 'get')
+				.mockReturnValue(64)
+			vi.spyOn(Element.prototype, 'clientHeight', 'get').mockReturnValue(61)
 			const { unmount } = renderSeat(
 				{ user_display_name: 'gypqj', work_name: 'typing' },
 				seatProps,
@@ -169,6 +174,7 @@ describe('SeatBox text fitting', () => {
 			}
 			unmount()
 
+			scrollHeight.mockReturnValue(92)
 			renderSeat(
 				{ work_name: 'データベーススペシャリスト試験の午後問題' },
 				seatProps,
