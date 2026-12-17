@@ -25,7 +25,7 @@
 	"part_type.early_morning": "Early Morning Part",
 	"message.room": "Room {{index}}",
 	"member": "Members only",
-	"message.num_studying_people": "{{value}} working",
+	"message.num_studying_people": "{{value}} seated",
 	"work_name_trend.title": "Work trends",
 	"work_name_trend.updating": "Counting…",
 	"work_name_trend.count": "{{value}} people"

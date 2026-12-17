@@ -1,6 +1,7 @@
 ---
 
 title: 기본 명령어
+description: "입장한 뒤 자주 쓰는 명령어입니다. 작업 기록(!info), 좌석 정보(!seat), 작업명 변경(!change), 자동 퇴장 시간 연장(!more), 메뉴 주문(!order)을 설명합니다."
 sidebar_position: 2
 ---
 

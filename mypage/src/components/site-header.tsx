@@ -75,7 +75,8 @@ export function SiteHeader({
 			<a
 				className="brand-lockup"
 				href="/"
-				aria-label="オンライン作業部屋 トップへ"
+				// 音声操作で見えている文字（ロゴの文言）を呼べるよう、表示と同じ並びを名前の先頭に含める。
+				aria-label="オンライン作業部屋 マイページ トップへ"
 			>
 				<span className="brand-mark" aria-hidden="true">
 					作

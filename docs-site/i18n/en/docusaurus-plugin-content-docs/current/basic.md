@@ -1,6 +1,7 @@
 ---
 
 title: Basic Commands
+description: "Commands for while you are in the room: check your time (!info) and seat (!seat), change your task (!change), extend your stay (!more) and order (!order)."
 sidebar_position: 2
 ---
 

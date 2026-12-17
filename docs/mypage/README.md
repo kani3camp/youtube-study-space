@@ -3,7 +3,7 @@
 この文書は MyPage のバックエンド・フロントエンド・周辺 CLI に実装されている仕様と制約をまとめたものです。
 
 > [!IMPORTANT]
-> 本書はソースコード上の実装仕様を説明しており、実環境への配備状態や一般公開の承認を示すものではありません。最新の実装・配備・試験状況は [統合 PR #1236](https://github.com/kani3camp/youtube-study-space/pull/1236) を確認し、設定検査やローカルの合成 QA の結果を公開承認や実環境 E2E の証拠とみなさないでください。
+> 本書はソースコード上の実装仕様を説明しており、実環境への配備状態や一般公開の承認を示すものではありません。配備・公開受入の最新状況は [Issue #1133](https://github.com/kani3camp/youtube-study-space/issues/1133) と GitHub Actions の実行記録で確認し、設定検査やローカルの合成 QA の結果を公開承認や実環境 E2E の証拠とみなさないでください。
 
 ## 関連ドキュメント
 
@@ -85,10 +85,10 @@ RS256 署名・JWT type・標準 claim・JWKS キャッシュ/更新は公式 Fi
 
 ### サーバーと鍵を使わない SDK の組み立て
 
-- `NewMyPageServer` では固定の環境・プロジェクト・アプリ・オリジン、`FirebaseBoundary`、OAuth プロバイダー、Firestore の Auth/Support ストア、読み取り専用のスナップショット/BFF を 6 本のエンドポイントに接続します。コンストラクターはシークレットや認証情報の取得、外部通信、待ち受け、通知を行いません。
+- `NewMyPageServer` では固定の環境・プロジェクト・アプリ・オリジン、`FirebaseBoundary`、OAuth プロバイダー、Firestore の Auth/Support ストア、読み取り専用のスナップショット/BFF を、公開のメンテナンス状態 API を含む 7 本のエンドポイントに接続します。コンストラクターはシークレットや認証情報の取得、外部通信、待ち受け、通知を行いません。
 - `NewKeylessFirebaseClient` は既存 ADC の token source と明示した同一プロジェクトの署名者メールアドレスを受け取り、公式 SDK に `ServiceAccountID` を指定して IAM のリモート署名を使います（認証情報 JSON・鍵ファイル・Auth エミュレーター・プロジェクト不一致は拒否）。テストでは合成 IAM トランスポートで `signBlob` を RSA 署名して検証していますが、必要な `iam.serviceAccounts.signBlob` は別途インフラで確認する事項であり、権限付与コードは含めません。
 - `cmd/mypage-server` は Cloud Run 用の起動処理で、固定設定の検証と基盤準備条件を満たすまで ADC を取得しません（実サーバー初期化ではエミュレーターと認証情報ファイルを拒否）。設定値・シークレット・SDK エラー詳細はログに出さず、HTTP タイムアウト・ヘッダー制限と graceful shutdown を備えます（readiness フラグはレビューの代わりにならず、実起動や配備には別途承認が必要です）。
-- Cloud Run に設定するサーバー専用項目は、環境・リージョン・プロジェクト番号・Web App ID・公開オリジン・ポリシーバージョン・署名者メールアドレス・OAuth クライアント ID/シークレットです（OAuth 共通シークレットは Secret Manager から供給し、Vite に渡しません）。
+- Cloud Run に設定するサーバー専用項目は、環境・リージョン・プロジェクト番号・Web App ID・公開オリジン・署名者メールアドレス・OAuth クライアント ID/シークレット・Google Cloud プロジェクト ID（`GOOGLE_CLOUD_PROJECT`）と、任意のメタデータ取得用 API キー（`MYPAGE_YOUTUBE_API_KEY`）です。Hosting 経由の要求を受け付ける環境では、Hosting の転送先 Cloud Run ホスト名 `MYPAGE_HOSTING_BACKEND_HOST` も設定します（OAuth のシークレットと API キーは Secret Manager から供給し、Vite に渡しません。ポリシーバージョンはソースの定数で管理し、環境変数では渡しません）。
 
 ---
 
@@ -124,13 +124,13 @@ Bot は既存の座席遷移と原記録の保存を担当します。マイペ�
 
 ### エンドポイント境界と認可
 
-`HTTPHandler` は通常ログイン用の 6 本のエンドポイントを提供するライブラリです。
+`HTTPHandler` は通常ログイン用の 6 本と公開のメンテナンス状態 API（`GET /api/public/mypage-status`）を合わせた 7 本のエンドポイントを提供するライブラリです。
 
 - 統計へのアクセス前に App Check・Firebase custom provider・最新の ServiceAccessControl・`WebAccount` の存在と同意バージョンを検証します（キャッシュヒット時も毎回検証。旧 `accessBlocked` はデコード互換のためだけに残し、認可には使いません）。
 - 推測できない Cookie には `HttpOnly` / `Secure` / `Lax` / `Path=/` を指定し、`Domain` は指定しません。コールバックは固定パスへリダイレクトし、プロバイダーの元のエラーや依存先の詳細を公開しません。
 - OAuth トランザクションの文書がない場合は、TTL による削除・古い Cookie・存在しない ID を区別せず期限切れとも扱わずに、処理権確保の前に `/login?error=oauth_state_invalid` へ戻します。文書がないと目的を判別できないため、サポートフローでも受付画面ではなくログイン画面に戻ります。
 - JSON は未知・重複・大小文字違いのフィールド、余分なクエリや本文、4096 バイト超を拒否します。
-- 環境ごとに固定した HTTPS の `PublicOrigin` を必須とし、対象外の Host、別オリジンまたは Origin なしの POST、重複した Origin や `__session` は依存先検証や OAuth 状態変更の前に拒否します（コールバックの GET は Origin なしを許容しますが固定 Host 検証は省略しません）。クライアントの `X-Forwarded-Host` / `Proto` / `For` で許可先を変えず、`X-Forwarded-For` も判定に使いません（Hosting から届く実際の Host は配備時に確認）。
+- 環境ごとに固定した HTTPS の `PublicOrigin` を必須とし、対象外の Host、別オリジンまたは Origin なしの POST、重複した Origin や `__session` は依存先検証や OAuth 状態変更の前に拒否します（コールバックの GET は Origin なしを許容しますが固定 Host 検証は省略しません）。クライアントの `X-Forwarded-Host` / `Proto` / `For` で許可先を変えず、`X-Forwarded-For` も判定に使いません（`Host` が公開オリジンと異なる要求は、`Host` が設定済みの `MYPAGE_HOSTING_BACKEND_HOST` と一致し、`X-Forwarded-Host` が公開オリジンのホスト、`X-Forwarded-Proto` が `https` で、それぞれ 1 件だけの場合に限って受理します。転送ホストが未設定または不正な形式なら受理しません）。
 
 ### 集計キャッシュと singleflight
 
@@ -166,18 +166,18 @@ Bot は既存の座席遷移と原記録の保存を担当します。マイペ�
 
 - 通常ログインの `start` / `channel` / `confirm` / `session-complete`、Firebase custom sign-in、App Check と ID トークン付きの同一オリジン API、TanStack Router を接続します。対象 UID は Firebase から読み、クライアントから対象チャンネル ID を送りません。
 - `confirm` は自動再送せず、Custom Token もメモリやストレージに保存しません。`session-complete` の一時失敗だけ最大 3 回試し、失敗時はその UID を `signOut` します（旧セッションの遅延処理で新しい UID を `signOut` せず、完了前は個人画面のデータ取得を抑止）。
-- 公開 Firebase 設定とポリシーバージョンが揃わない場合はログイン不可とし、公開ページだけを表示します。Vite に OAuth シークレット・管理者認証情報・App Check デバッグトークンは設定せず、Firebase SDK による認証セッション永続化を除いて個人メタデータと作業データはメモリ内だけに置きます。
+- 公開 Firebase 設定（API キー・認証ドメイン・プロジェクト ID・アプリ ID）と App Check のサイトキーが揃わない場合はログイン不可とし、公開ページだけを表示します（同意する本文の版はソースの定数で固定し、ビルド設定では変えません）。Vite に OAuth シークレット・管理者認証情報・App Check デバッグトークンは設定せず、Firebase SDK による認証セッション永続化を除いて個人メタデータと作業データはメモリ内だけに置きます。
 - Router のスクロール位置復元は無効化し URL をキーにしません（現在のライブラリは `pagehide` 時に空の `{}` を `sessionStorage` へ書きますが URL・チャレンジ・メタデータは含みません）。Cookie 名は前後の空白を正規化し、同名 Cookie の重複を拒否します。
 - 認証とルートの合成 QA には [表示の受入条件](design/README.md) を使います（ランタイムが動くことと実環境での認証・公開受入完了は区別します）。
 
 > [!NOTE]
-> サポートの本人確認は準備中と明示し通常ログインへ進めず、privacy / terms / contact と Cookie 設定は未完成の草案 UI であり公開承認版ではありません（人間が決める運営者・窓口・公開 URL を推測で埋めません）。一般公開前には、実際の Google OAuth・Firebase App Check・Hosting 経由の E2E、承認済みランタイムとのピクセル一致、プライバシー/セキュリティ運用、D01 実装証拠・D02 規約適合性確認・D03 実値、基盤の準備完了確認が必要です（詳細は [配備手順](release/README.md) と [実経路 E2E](release/e2e.md)）。
+> 公開ポリシーと利用規約の本文は運営者が承認済みですが、承認は一般公開や実環境の合格を意味しません（運営者の表記・窓口 URL・施行日はソースの定数で管理し、推測で埋めません）。一般公開前には、実際の Google OAuth・Firebase App Check・Hosting 経由の E2E、承認済みランタイムとのピクセル一致、プライバシー/セキュリティ運用、D01 実装証拠・D02 規約適合性確認・D03 実値、基盤の準備完了確認が必要です（詳細は [配備手順](release/README.md) と [実経路 E2E](release/e2e.md)）。
 
 ### bfcache から確認画面への復帰
 
 チャンネル確認画面で `pagehide` や本人の変更が起きたら処理待ちの確認を中断し、旧チャンネルを消去して中断理由とやり直しの導線を表示します。bfcache でマウント済み画面へ戻っても待機表示を続けず、旧成功応答による受付情報の復活や遷移を抑止します（通常ログインはログインからやり直し、サポートは受付窓口へ戻ります）。
 
-実際の bfcache は HMR を含まない専用の静的ビルドで確認します（実行方法は [表示の受入条件](design/README.md)）。
+実際の bfcache 復帰は、開発サーバーの HMR ではなく実 Hosting 上の Chromium で確認します（[表示の受入条件](design/README.md#bfcache-と利用制限の確認)・[実環境 E2E 手順](release/e2e.md)）。
 
 ### 表示・合成検証
 
@@ -228,7 +228,7 @@ go run ./cmd/mypage-operator-dryrun < /path/to/private-synthetic-reference
 
 ## 任意のアクセス解析と同意
 
-### 同意とセキュリティ文面の草案
+### 同意とセキュリティ文面
 
 - 任意のアクセス解析の状態は `unset` / `granted` / `denied` とし、`unset` では操作を妨げない選択画面を出します（拒否・未選択でも主要操作を利用できます）。選択した `granted` / `denied` 文字列だけをファーストパーティーストレージに保存し UID・チャンネル・プロフィールと結び付けず、`storage` イベントで別タブの拒否を受け取った場合も即座に送信を停止します（保存失敗時は現在ページの選択を適用しつつ保存失敗を表示）。
 - `AnalyticsGate` は同意前に開始・送信せず過去イベントのキュー保存や再送もしません。固定ルート・タイトルと完全一致した公開 UTM の組み合わせだけを渡し、コールバック・`code`/`state`/`error`/`supportChallenge`・任意クエリ/フラグメント・`referrer`/`title` 入力・本人データを渡す API は持ちません（通常ログインの 4 イベントだけをパラメーターなしで扱います）。

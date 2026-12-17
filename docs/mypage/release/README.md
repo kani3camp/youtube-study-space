@@ -3,7 +3,7 @@
 この文書は MyPage の設定事前検査・CI 配備・公開前の確認条件を案内します。メンテナンスモードの初期化・開始・解除や利用拒否からの復旧は [メンテナンスモード v1 の手順書](../maintenance-mode.md) を参照してください（通常リリース・Terraform apply・Hosting 公開とは独立した手動操作であり、同手順書にあるワークフロー以外から Firestore 状態を直接変更しません）。
 
 > [!IMPORTANT]
-> 設定検査やローカルの合成 QA、設計決定を実経路の合格や公開承認とはみなしません。実装仕様は [MyPage 実装仕様](../README.md)、API は [OpenAPI](../openapi.yaml)、受入項目と復旧試験は [E2E 手順](e2e.md)、最新の統合状況は [PR #1236](https://github.com/kani3camp/youtube-study-space/pull/1236)、未完の公開受入は [Issue #1133](https://github.com/kani3camp/youtube-study-space/issues/1133) を参照してください。
+> 設定検査やローカルの合成 QA、設計決定を実経路の合格や公開承認とはみなしません。実装仕様は [MyPage 実装仕様](../README.md)、API は [OpenAPI](../openapi.yaml)、受入項目と復旧試験は [E2E 手順](e2e.md)、未完の公開受入と最新の状況は [Issue #1133](https://github.com/kani3camp/youtube-study-space/issues/1133) を参照してください。
 
 プロダクト方針は Current Canon の [04 認証](https://app.notion.com/p/3ec357a8d0ce812f8520f787fedcc6bd)、[05 Privacy](https://app.notion.com/p/3ed357a8d0ce81e7b7d2cc85ec8ab4cf)、[06 Security](https://app.notion.com/p/3ee357a8d0ce81038e27d0ad4c7eb634)、[09 判断記録](https://app.notion.com/p/3f0357a8d0ce81a5b0e4e108231bda0f) を参照します。
 
@@ -78,7 +78,7 @@ Hosting の画像接続先一覧（`img-src` 専用で `script` / `connect` / `f
 | 公開案内 | [`public-policy-config.ts`](../../../mypage/src/public-policy-config.ts) の `OPERATOR_NAME`・`POLICY_EFFECTIVE_DATE`・`POLICY_PRIVACY_REVISED_DATE` | 運営者の公開表記は `らいど開発`。施行日は両文書で共通とし、未設定の間は表示しない（本番公開向けの設定事前検査では `YYYY-MM-DD` の有効な日付を必須化）。管轄裁判所は特定せず、利用規約で法令の定めに従うと記載 |
 | お問い合わせ先 | [`public-policy-config.ts`](../../../mypage/src/public-policy-config.ts) の `contactForms` | 一般・プライバシーのお問い合わせで共通フォームを使用。`VITE_FIREBASE_PROJECT_ID` が `test-youtube-study-space` または `youtube-study-space` の場合だけ環境別固定 URL を表示し、未知・未設定プロジェクトではお問い合わせボタンを表示しない |
 | ライブ・メンテナンス告知 | [`youtube-channel.ts`](../../../mypage/src/youtube-channel.ts)（キーは `VITE_FIREBASE_PROJECT_ID`） | DEV は `UChBj4xZePvWyGmTKct5FBcg`、PROD は `UCXuD2XmPTdpVy7zmwbFVZWg` の `/live`・`/posts` を使用（公開トップとマイページで共通）。未知・未設定プロジェクトでは両導線を非表示にしフォールバックせず、変更にはソースレビューと再ビルドを必須化 |
-| Bot 設定案 | `MYPAGE_PUBLIC_ENTRY_URL`（runtime 未接続） | 承認済み public 入口のみ（user 固有 query/token 不可）。0A/0B は未設定、Phase 1 承認後に設定 |
+| Bot 設定 | `MYPAGE_PUBLIC_ENTRY_URL`（`system/cmd/youtube-bot` が起動時に読む。運用手順は [`system/README.md`](../../../system/README.md#マイページの入口-url-コマンド)） | 承認済み public 入口のみ（user 固有 query/token 不可）。未設定・不正な値ではコマンド（`!app` / `!mypage` / `!page` / `!my page`）を無効にし、利用者には存在を見せない。0A/0B は未設定、Phase 1 承認後に設定。コマンド一覧・利用者向け文書への掲載も Phase 1 の公開時に行う |
 
 ### お問い合わせ窓口の設定と受入
 

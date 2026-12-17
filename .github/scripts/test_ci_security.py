@@ -111,3 +111,25 @@ class SecurityPolicyTest(unittest.TestCase):
             with self.subTest(changes=changes):
                 self.assertNotEqual(run(**changes), 0)
 
+
+
+class DocsPublishBoundaryTest(unittest.TestCase):
+    """利用ガイドの公開: 第三者コードを動かす build は書き込めず、公開する deploy は何も動かさない。"""
+
+    def setUp(self):
+        self.workflow = load(ROOT / '.github/workflows/deploy-docs.yml')
+        self.jobs = self.workflow['jobs']
+
+    def test_build_cannot_write_and_leaves_no_credentials_while_deploy_runs_nothing_of_ours(self):
+        self.assertEqual(self.workflow['permissions'], {'contents': 'read'})
+        self.assertEqual(set(self.jobs), {'build', 'deploy'})
+        build, deploy = self.jobs['build'], self.jobs['deploy']
+        self.assertEqual(build['permissions'], {'contents': 'read'})
+        checkout = next(step for step in build['steps'] if step.get('uses', '').startswith('actions/checkout@'))
+        self.assertIs(checkout['with']['persist-credentials'], False)
+        self.assertEqual(deploy['needs'], 'build')
+        self.assertEqual(deploy['permissions'], {'pages': 'write', 'id-token': 'write'})
+        self.assertEqual(deploy['environment']['name'], 'github-pages')
+        self.assertEqual([step['uses'].split('@')[0] for step in deploy['steps']], ['actions/deploy-pages'])
+        for step in (step for job in self.jobs.values() for step in job['steps'] if 'uses' in step):
+            self.assertRegex(step['uses'], r'^[A-Za-z0-9_.-]+/[A-Za-z0-9_./-]+@[0-9a-f]{40}$')
