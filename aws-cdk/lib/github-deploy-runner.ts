@@ -117,6 +117,7 @@ export type ProductionCfnClient = {
 	getDeployedTemplate(): Promise<Record<string, unknown>>
 	getDeployedParameters(): Promise<Record<string, string>>
 	getChangeSetTemplate(changeSetId: string): Promise<Record<string, unknown>>
+	describeChangeSet(changeSetId: string): Promise<PreparedChangeSet['changeSet']>
 	purgeExistingGhaChangeSets(): Promise<void>
 	deleteChangeSet(changeSetIdOrName: string): Promise<void>
 }
@@ -796,6 +797,78 @@ export const assertProductionTemplateStructure = (template: unknown): void => {
 	}
 }
 
+// AWS CLI は値のない項目を null で返す。SDK と同じく項目なしにそろえる。配列の要素の null は欠落を隠すため拒否する。
+const omitNullFields = (node: unknown): unknown => {
+	if (Array.isArray(node)) {
+		return node.map((value) => {
+			if (value === null) {
+				throw new ToolkitError('DisallowedProductionChange', 'null entry in change set description')
+			}
+			return omitNullFields(value)
+		})
+	}
+	if (!isRecord(node)) return node
+	return Object.fromEntries(
+		Object.entries(node)
+			.filter(([, value]) => value !== null)
+			.map(([key, value]) => [key, omitNullFields(value)]),
+	)
+}
+
+const CHANGE_SET_HEADER_KEYS = [
+	'ChangeSetId',
+	'ChangeSetName',
+	'StackId',
+	'StackName',
+	'Status',
+	'ExecutionStatus',
+	'ParentChangeSetId',
+	'RootChangeSetId',
+] as const
+
+// DescribeChangeSet の全ページを 1 つにまとめる。途中で切れた応答や、ページ間で食い違う応答は全件として扱わない。
+export const mergeChangeSetPages = (pages: readonly unknown[]): PreparedChangeSet['changeSet'] => {
+	const reject = (reason: string): never => {
+		throw new ToolkitError('DisallowedProductionChange', reason)
+	}
+	const normalized = pages.map(omitNullFields).filter(isRecord)
+	if (normalized.length === 0 || normalized.length !== pages.length) {
+		reject('invalid change set description')
+	}
+	const [first] = normalized
+	const changes: unknown[] = []
+	normalized.forEach((page, index) => {
+		if ((page.NextToken !== undefined) !== index < normalized.length - 1) {
+			reject('incomplete change set description')
+		}
+		if (!CHANGE_SET_HEADER_KEYS.every((key) => util.isDeepStrictEqual(page[key], first[key]))) {
+			reject('inconsistent change set description')
+		}
+		if (!Array.isArray(page.Changes)) {
+			return reject('missing changes in change set description')
+		}
+		changes.push(...page.Changes)
+	})
+	return { ...withoutKey(first, 'NextToken'), Changes: changes } as PreparedChangeSet['changeSet']
+}
+
+// 読み直した変更セットが、Toolkit が作成し、これから実行するものと同一で、実行可能であることを確かめる。
+export const assertDescribesPreparedChangeSet = (
+	described: PreparedChangeSet['changeSet'],
+	prepared: PreparedChangeSet,
+): void => {
+	if (
+		described.ChangeSetId !== prepared.id ||
+		described.ChangeSetName !== prepared.changeSet.ChangeSetName ||
+		described.StackId !== prepared.changeSet.StackId ||
+		described.StackName !== prepared.changeSet.StackName ||
+		described.Status !== 'CREATE_COMPLETE' ||
+		described.ExecutionStatus !== 'AVAILABLE'
+	) {
+		throw new ToolkitError('DisallowedProductionChange', 'described change set is not the prepared one')
+	}
+}
+
 // 実行予定の変更セットの実パラメータが、正本パラメータおよび既存スタックのパラメータ値と一致することを検証する。
 // パラメータ値だけを変更する更新（AlarmEmail / WIF パラメータ等）は実行前に拒否する。
 export const validateProductionChangeSetParameters = (
@@ -1191,6 +1264,39 @@ export const createAwsCliProductionCfnClient = (
 		},
 		async getChangeSetTemplate(changeSetId: string): Promise<Record<string, unknown>> {
 			return getTemplate(['--change-set-name', changeSetId])
+		},
+		async describeChangeSet(changeSetId: string): Promise<PreparedChangeSet['changeSet']> {
+			const env = assumedEnv()
+			const pages: unknown[] = []
+			let nextToken: string | undefined
+			do {
+				if (pages.length >= 20) {
+					throw new ToolkitError('DisallowedProductionChange', 'too many change set description pages')
+				}
+				const raw = execFileSync(
+					'aws',
+					[
+						'cloudformation',
+						'describe-change-set',
+						'--stack-name',
+						config.stackName,
+						'--change-set-name',
+						changeSetId,
+						'--region',
+						target.region,
+						'--output',
+						'json',
+						// 自動のページ送りに頼らず NextToken を自分で確かめる。
+						'--no-paginate',
+						...(nextToken ? ['--next-token', nextToken] : []),
+					],
+					{ encoding: 'utf8', env, stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 16 * 1024 * 1024 },
+				)
+				const page = JSON.parse(raw) as { NextToken?: string | null }
+				pages.push(page)
+				nextToken = page?.NextToken ?? undefined
+			} while (nextToken)
+			return mergeChangeSetPages(pages)
 		},
 		async purgeExistingGhaChangeSets(): Promise<void> {
 			const env = assumedEnv()
@@ -1615,13 +1721,18 @@ export const execute = async (
 							'change set template does not match synthesized template',
 						)
 					}
+					// NOTE: 内容の検査には prepared.changeSet を使わない。Toolkit は IncludePropertyValues 付きの応答を
+					// 合成するが、その応答は実際には変わらないリソースも変更として含むことがある。
+					// プロパティ値なしで読み直した標準の一覧（全件）を正とする。
+					const changeSet = await client.describeChangeSet(prepared.id)
+					assertDescribesPreparedChangeSet(changeSet, prepared)
 					validateProductionChangeSetParameters(
-						prepared.changeSet,
+						changeSet,
 						target,
 						templates.deployedParameters!,
 						templates.synthesized,
 					)
-					validateProductionChangeSet(prepared.changeSet, host.productionTemplateDiff)
+					validateProductionChangeSet(changeSet, host.productionTemplateDiff)
 				} catch (validationError) {
 					try {
 						await client.deleteChangeSet(prepared.id)

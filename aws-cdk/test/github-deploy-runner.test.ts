@@ -17,12 +17,14 @@ import * as sns from 'aws-cdk-lib/aws-sns'
 import { configureApp } from '../lib/app'
 import { AwsCdkStack } from '../lib/aws-cdk-stack'
 import {
+	assertDescribesPreparedChangeSet,
 	assertProductionTemplateStructure,
 	changeSetDiffMethod,
 	classifyDiff,
 	classifyFailure,
 	compareProductionTemplates,
 	containsFnTransform,
+	createAwsCliProductionCfnClient,
 	deployChangeSetName,
 	diffParameters,
 	execute,
@@ -30,6 +32,7 @@ import {
 	isAllowedBootstrapImageUri,
 	isPublishableSummary,
 	matchesSynthesizedProductionTemplate,
+	mergeChangeSetPages,
 	PUBLISHED_LINES,
 	resolveBootstrapQualifier,
 	runFromEnvironment,
@@ -782,6 +785,31 @@ describe('production two-phase deploy and change-set inspection gate', () => {
 		['15minutesAllowEventRuleAwsCdkStackupdateworknametrend6767A12275639045', '15minutesA7F8B756'],
 	] as const
 
+	// IncludePropertyValues 付きの応答に現れる、実行しても変わらないリソースの形。
+	const phantomChange = (logicalId: string, resourceType: string) => ({
+		Type: 'Resource',
+		ResourceChange: {
+			Action: 'Modify',
+			LogicalResourceId: logicalId,
+			ResourceType: resourceType,
+			Replacement: 'True',
+			Scope: ['Properties'],
+			Details: [
+				{
+					Target: {
+						Attribute: 'Properties',
+						Name: 'Name',
+						RequiresRecreation: 'Always',
+						BeforeValue: 'before',
+						AfterValue: '{{changeSet:KNOWN_AFTER_APPLY}}',
+					},
+					Evaluation: 'Static',
+					ChangeSource: 'DirectModification',
+				},
+			],
+		},
+	})
+
 	let realSynthesizedTemplate: Record<string, any> | undefined
 	const makeRealImageTemplateSummary = () => {
 		if (realSynthesizedTemplate === undefined) {
@@ -901,6 +929,7 @@ describe('production two-phase deploy and change-set inspection gate', () => {
 			getDeployedTemplate: jest.fn(async () => deployed),
 			getDeployedParameters: jest.fn(async () => deployedParameters),
 			getChangeSetTemplate: jest.fn(async () => readbackMangled),
+			describeChangeSet: jest.fn(async () => changeSet as any),
 			purgeExistingGhaChangeSets: jest.fn(async () => {}),
 			deleteChangeSet: jest.fn(async () => {}),
 		}
@@ -951,27 +980,54 @@ describe('production two-phase deploy and change-set inspection gate', () => {
 	})
 
 	// 合成（cdk.json の app）・比較・確認・実行までを本物の Toolkit で通す。AWS CLI と Deployments だけを偽物にする。
-	describe.each([
-		['the deployed Rules match', () => {}, true],
-		[
-			'the deployed template lacks CheckBootstrapVersion',
-			(deployed: Record<string, any>) => {
+	// - executed: 変更セットを実行する
+	// - declined: Toolkit の確認で拒否し、Toolkit が変更セットを削除する
+	// - deleted: 作成後の検査で拒否し、ランナーが変更セットを削除する
+	type RunCase = {
+		name: string
+		outcome: 'executed' | 'declined' | 'deleted'
+		alterDeployed?: (deployed: Record<string, any>) => void
+		alterListed?: (listed: Record<string, any>) => void
+	}
+	describe.each<RunCase>([
+		{ name: 'the deployed Rules and the plain change list match', outcome: 'executed' },
+		{
+			name: 'the deployed template lacks CheckBootstrapVersion',
+			outcome: 'declined',
+			alterDeployed: (deployed) => {
 				delete deployed.Rules.CheckBootstrapVersion
 			},
-			false,
-		],
-		[
-			'the deployed CheckBootstrapVersion is altered',
-			(deployed: Record<string, any>) => {
+		},
+		{
+			name: 'the deployed CheckBootstrapVersion is altered',
+			outcome: 'declined',
+			alterDeployed: (deployed) => {
 				deployed.Rules.CheckBootstrapVersion.Assertions[0].AssertDescription = 'altered'
 			},
-			false,
-		],
-	] as [string, (deployed: Record<string, any>) => void, boolean][])('runFromEnvironment when %s', (_name, alterDeployed, executes) => {
-		const AWS_ENV = {
+		},
+		{
+			name: 'the plain change list has one resource outside the allowlist',
+			outcome: 'deleted',
+			alterListed: (listed) => {
+				listed.Changes.push(phantomChange('BatchSecurityGroup77EC865F', 'AWS::EC2::SecurityGroup'))
+			},
+		},
+		{
+			name: 'the described change set is a different one',
+			outcome: 'deleted',
+			alterListed: (listed) => {
+				listed.ChangeSetId = PROD_CHANGESET_ARN.replace('aaaaaaaa', 'bbbbbbbb')
+			},
+		},
+	])('runFromEnvironment when $name', ({ outcome, alterDeployed, alterListed }) => {
+		const executes = outcome === 'executed'
+		const TEST_ENV = {
 			AWS_CONFIG_FILE: os.devNull,
 			AWS_SHARED_CREDENTIALS_FILE: os.devNull,
 			AWS_EC2_METADATA_DISABLED: 'true',
+			// 型は tsc と ts-jest で検査済みなので、合成の子プロセスでは省いて時間を短くする。
+			TS_NODE_TRANSPILE_ONLY: 'true',
+			TS_NODE_COMPILER_OPTIONS: '{"rootDir":"."}',
 		}
 		const savedEnv = { ...process.env }
 		let dir: string
@@ -982,7 +1038,7 @@ describe('production two-phase deploy and change-set inspection gate', () => {
 			for (const key of Object.keys(process.env)) {
 				if (key.startsWith('AWS_')) delete process.env[key]
 			}
-			Object.assign(process.env, AWS_ENV)
+			Object.assign(process.env, TEST_ENV)
 		})
 		afterEach(() => {
 			jest.restoreAllMocks()
@@ -1010,7 +1066,7 @@ describe('production two-phase deploy and change-set inspection gate', () => {
 				}
 				deployed.Resources[PRODUCTION_BATCH_TASK_DEFINITION.logicalId].Properties.ContainerDefinitions[0].Image =
 					subImageUri(OLD_TAG)
-				alterDeployed(deployed)
+				alterDeployed?.(deployed)
 				return deployed
 			}
 			const parameters = Object.entries({
@@ -1018,6 +1074,31 @@ describe('production two-phase deploy and change-set inspection gate', () => {
 				AlarmEmail: '',
 				BootstrapVersion: '/cdk-bootstrap/hnb659fds/version',
 			}).map(([ParameterKey, ParameterValue]) => ({ ParameterKey, ParameterValue }))
+
+			// AWS CLI の応答（プロパティ値なし）。値のない項目は null になる。
+			const listedChangeSet = () => {
+				const listed = {
+					...makeChangeSet(makeObservedProductionChanges(templateOnDisk()), { Parameters: parameters }),
+					StatusReason: null,
+					ParentChangeSetId: null,
+					RootChangeSetId: null,
+				}
+				alterListed?.(listed)
+				return listed
+			}
+			// Toolkit が合成する応答（IncludePropertyValues 付き）。実際には変わらないリソースも含む。
+			const toolkitChangeSet = () => {
+				const template = templateOnDisk()
+				const changes = makeObservedProductionChanges(template)
+				const listedIds = new Set<string>(changes.map((change) => change.ResourceChange.LogicalResourceId))
+				const phantoms = Object.entries(template.Resources)
+					.filter(([logicalId]) => !listedIds.has(logicalId))
+					.slice(0, 20)
+					.map(([logicalId, resource]) => phantomChange(logicalId, (resource as { Type: string }).Type))
+				expect(phantoms).toHaveLength(20)
+				return makeChangeSet([...changes, ...phantoms], { Parameters: parameters })
+			}
+			const deletedByRunner: string[] = []
 
 			// eslint-disable-next-line @typescript-eslint/no-require-imports
 			jest.spyOn(require('node:child_process'), 'execFileSync').mockImplementation(((file: string, args: string[]) => {
@@ -1033,6 +1114,13 @@ describe('production two-phase deploy and change-set inspection gate', () => {
 						return JSON.stringify({
 							TemplateBody: args.includes('--change-set-name') ? mangled(templateOnDisk()) : deployedTemplate(),
 						})
+					case 'describe-change-set':
+						expect(args[args.indexOf('--change-set-name') + 1]).toBe(PROD_CHANGESET_ARN)
+						expect(args).not.toContain('--include-property-values')
+						return JSON.stringify(listedChangeSet())
+					case 'delete-change-set':
+						deletedByRunner.push(args[args.indexOf('--change-set-name') + 1])
+						return ''
 					default:
 						throw new Error(`unexpected aws call: ${args[1]}`)
 				}
@@ -1050,9 +1138,7 @@ describe('production two-phase deploy and change-set inspection gate', () => {
 				deployedRootTemplate: deployedTemplate(),
 				nestedStacks: {},
 			}))
-			const changeSet = () =>
-				makeChangeSet(makeObservedProductionChanges(templateOnDisk()), { Parameters: parameters })
-			stub('describeChangeSet', async () => ({ changeSet: changeSet() }))
+			stub('describeChangeSet', async () => ({ changeSet: toolkitChangeSet() }))
 			const cleanupChangeSet = stub('cleanupChangeSet', async () => {})
 			const methods: unknown[] = []
 			const templates: unknown[] = []
@@ -1068,7 +1154,7 @@ describe('production two-phase deploy and change-set inspection gate', () => {
 					stackArn: PROD_STACK_ARN,
 					deleteFailures: [],
 					stabilizingResources: [],
-					...(deploymentMethod.method === 'change-set' && { changeSet: changeSet() }),
+					...(deploymentMethod.method === 'change-set' && { changeSet: toolkitChangeSet() }),
 				}
 			})
 
@@ -1101,13 +1187,100 @@ describe('production two-phase deploy and change-set inspection gate', () => {
 				expect(result).toBe('CHANGES_PRESENT\nFAILURE disallowed-production-change\nRESULT failed\n')
 				expect(code).toBe(1)
 				expect(methods).toEqual([prepare])
-				expect(cleanupChangeSet).toHaveBeenCalledTimes(1)
+				expect(cleanupChangeSet).toHaveBeenCalledTimes(outcome === 'declined' ? 1 : 0)
 			}
+			expect(deletedByRunner).toEqual(outcome === 'deleted' ? [PROD_CHANGESET_ARN] : [])
 			expect(templates).toEqual(methods.map(() => templateOnDisk()))
 			// 使い終わるまで cdk.out のロックを保ち、終了後は残さない（cdk.out 自体は呼び出し側が消す）。
 			expect(locksInUse.every((count) => count > 0)).toBe(true)
 			expect(readLocks()).toEqual([])
 		}, 120_000)
+	})
+
+	describe('the plain change set description read by the guard', () => {
+		const page = (changes: unknown, extra: Record<string, unknown> = {}) =>
+			({ ...makeChangeSet([]), Changes: changes, ...extra })
+		const prepared = { id: PROD_CHANGESET_ARN, changeSet: makeChangeSet([]) } as any
+
+		test('reads every page of the given ARN without property values', async () => {
+			const calls: string[][] = []
+			// eslint-disable-next-line @typescript-eslint/no-require-imports
+			const spy = jest.spyOn(require('node:child_process'), 'execFileSync').mockImplementation(((_file: string, args: string[]) => {
+				if (args[1] === 'assume-role') {
+					return JSON.stringify({ Credentials: { AccessKeyId: 'x', SecretAccessKey: 'x', SessionToken: 'x' } })
+				}
+				calls.push(args)
+				return JSON.stringify(
+					args.includes('--next-token') ? page([batchChange()]) : page([lambdaChange()], { NextToken: 'page-2' }),
+				)
+			}) as never)
+			try {
+				const described = await createAwsCliProductionCfnClient(config, prodTarget, '123').describeChangeSet(PROD_CHANGESET_ARN)
+				expect(described.Changes).toEqual([lambdaChange(), batchChange()])
+				expect(described.NextToken).toBeUndefined()
+				expect(calls).toHaveLength(2)
+				for (const args of calls) {
+					expect(args[1]).toBe('describe-change-set')
+					expect(args[args.indexOf('--change-set-name') + 1]).toBe(PROD_CHANGESET_ARN)
+					expect(args).toContain('--no-paginate')
+					expect(args).not.toContain('--include-property-values')
+				}
+				expect(calls[1][calls[1].indexOf('--next-token') + 1]).toBe('page-2')
+			} finally {
+				spy.mockRestore()
+			}
+		})
+
+		test.each([
+			['no page', []],
+			['a truncated last page', [page([lambdaChange()], { NextToken: 'more' })]],
+			['pages of different change sets', [page([lambdaChange()], { NextToken: 'more' }), page([], { ChangeSetId: 'other' })]],
+			['null Changes', [page(null)]],
+			['a null change', [page([lambdaChange(), null])]],
+			['a null page', [null]],
+		])('rejects %s', (_label, pages) => {
+			expect(() => mergeChangeSetPages(pages)).toThrow(
+				expect.objectContaining({ name: 'DisallowedProductionChange' }),
+			)
+		})
+
+		test('treats null fields as absent but never as approval', () => {
+			const { summary } = makeRealImageTemplateSummary()
+			const validate = (change: any, extra: Record<string, unknown> = {}) => () =>
+				validateProductionChangeSet(mergeChangeSetPages([page([change], extra)]), summary)
+			const withNull = (change: any, key: string) => ({
+				...change,
+				ResourceChange: { ...change.ResourceChange, [key]: null },
+			})
+			const nulls = { NextToken: null, ParentChangeSetId: null, RootChangeSetId: null }
+			expect(validate(withNull(lambdaChange(), 'ChangeSetId'), nulls)).not.toThrow()
+			for (const key of ['Action', 'LogicalResourceId', 'ResourceType', 'Replacement', 'Scope', 'Details']) {
+				expect(validate(withNull(lambdaChange(), key), nulls)).toThrow(ToolkitError)
+			}
+			expect(validate({ Type: 'Resource', ResourceChange: null })).toThrow(ToolkitError)
+			expect(() =>
+				validateProductionChangeSetParameters(
+					mergeChangeSetPages([page([lambdaChange()], { Parameters: null })]),
+					prodTarget,
+					{},
+					{ Parameters: { AlarmEmail: {} } },
+				),
+			).toThrow(ToolkitError)
+		})
+
+		test.each([
+			['ChangeSetId', 'other'],
+			['ChangeSetName', 'gha-999-1'],
+			['StackId', 'other'],
+			['StackName', 'OtherStack'],
+			['Status', 'CREATE_IN_PROGRESS'],
+			['ExecutionStatus', 'UNAVAILABLE'],
+		])('rejects a description whose %s differs', (key, value) => {
+			expect(() => assertDescribesPreparedChangeSet(page([]) as any, prepared)).not.toThrow()
+			for (const bad of [value, undefined]) {
+				expect(() => assertDescribesPreparedChangeSet(page([], { [key]: bad }) as any, prepared)).toThrow(ToolkitError)
+			}
+		})
 	})
 
 	test('accepts the real 38-resource change set including Static SFN references and 26 Lambda Arn downstream changes', () => {
@@ -1317,6 +1490,7 @@ describe('production two-phase deploy and change-set inspection gate', () => {
 			getDeployedTemplate: jest.fn(async () => minimalTemplate),
 			getDeployedParameters: jest.fn(async () => deployedParameters),
 			getChangeSetTemplate: jest.fn(async () => minimalTemplate),
+			describeChangeSet: jest.fn(),
 			purgeExistingGhaChangeSets: jest.fn(async () => {}),
 			deleteChangeSet: jest.fn(async () => {}),
 		}
@@ -1354,6 +1528,7 @@ describe('production two-phase deploy and change-set inspection gate', () => {
 			getDeployedTemplate: jest.fn(),
 			getDeployedParameters: jest.fn(),
 			getChangeSetTemplate: jest.fn(),
+			describeChangeSet: jest.fn(),
 			purgeExistingGhaChangeSets: jest.fn(),
 			deleteChangeSet: jest.fn(),
 		}
@@ -1522,6 +1697,7 @@ describe('production two-phase deploy and change-set inspection gate', () => {
 				getDeployedTemplate: jest.fn(async () => deployed),
 				getDeployedParameters: jest.fn(async () => deployedParameters),
 				getChangeSetTemplate: jest.fn(async () => structuredClone(synthesized)),
+				describeChangeSet: jest.fn(async () => badChangeSet as any),
 				purgeExistingGhaChangeSets,
 				deleteChangeSet,
 			}
@@ -1585,6 +1761,7 @@ describe('production two-phase deploy and change-set inspection gate', () => {
 			getDeployedTemplate: jest.fn(async () => deployed),
 			getDeployedParameters: jest.fn(async () => deployedParameters),
 			getChangeSetTemplate: jest.fn(async () => tamperedS3Template),
+			describeChangeSet: jest.fn(),
 			purgeExistingGhaChangeSets: jest.fn(async () => {}),
 			deleteChangeSet: deleteOnTamper,
 		}
@@ -2017,6 +2194,7 @@ describe('production two-phase deploy and change-set inspection gate', () => {
 				getDeployedTemplate: jest.fn(async () => deployed),
 				getDeployedParameters: jest.fn(async () => deployedParameters),
 				getChangeSetTemplate: jest.fn(async () => readbackMangled),
+				describeChangeSet: jest.fn(async () => cs as any),
 				purgeExistingGhaChangeSets: jest.fn(async () => {}),
 				deleteChangeSet: jest.fn(async () => {}),
 			}
@@ -2146,6 +2324,7 @@ describe('production two-phase deploy and change-set inspection gate', () => {
 			getDeployedTemplate: jest.fn(async () => deployed),
 			getDeployedParameters: jest.fn(async () => deployedParameters),
 			getChangeSetTemplate: jest.fn(async () => structuredClone(synthesized)),
+			describeChangeSet: jest.fn(async () => changeSet as any),
 			purgeExistingGhaChangeSets: jest.fn(async () => {}),
 			deleteChangeSet: jest.fn(async () => {}),
 		}
