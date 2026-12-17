@@ -36,7 +36,7 @@ test('PROD general basic rooms keep their order and seat counts, and winter cafe
 		'camp',
 		'cafeRainy',
 		'anonymous1',
-		'freepik8',
+		'christmasTrain',
 		'moonNight1',
 		'moonNight2',
 	])
