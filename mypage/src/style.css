@@ -637,6 +637,9 @@ h2 {
 .is-today .bar {
 	background: var(--color-bar-today);
 }
+.current-card .muted + .muted {
+	margin-top: 8px;
+}
 .unknown-mark {
 	color: var(--color-muted);
 	font-size: 24px;
