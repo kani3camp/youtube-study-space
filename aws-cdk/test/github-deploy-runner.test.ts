@@ -687,12 +687,12 @@ describe('production execution role is verified before anything is executed', ()
 	describe('reading the applied state with the AWS CLI', () => {
 		const roleArn = productionRoles(prodTarget).diffStack
 		const synthesized = () => Template.fromStack(new AwsCdkStack(new cdk.App(), config.stackName)).toJSON()
-		const verify = (respond: (args: string[]) => string) => {
+		const credentials = () =>
+			JSON.stringify({ Credentials: { AccessKeyId: 'x', SecretAccessKey: 'x', SessionToken: 'x' } })
+		const verify = (respond: (args: string[]) => string, assumeRole: () => string = credentials) => {
 			// eslint-disable-next-line @typescript-eslint/no-require-imports
 			const spy = jest.spyOn(require('node:child_process'), 'execFileSync').mockImplementation(((_file: string, args: string[]) =>
-				args[1] === 'assume-role'
-					? JSON.stringify({ Credentials: { AccessKeyId: 'x', SecretAccessKey: 'x', SessionToken: 'x' } })
-					: respond(args)) as never)
+				args[1] === 'assume-role' ? assumeRole() : respond(args)) as never)
 			try {
 				verifyProductionExecutionRole(config, prodTarget, roleArn, '123', synthesized(), 'hnb659fds')
 				return spy.mock.calls.map(([, args]) => args as string[])
@@ -718,10 +718,13 @@ describe('production execution role is verified before anything is executed', ()
 				if (args[1] === 'get-role-policy') throw new Error(SECRET)
 				return executionRoleResponse(args)
 			}],
-		])('reports %s with a fixed error and no details', (_label, respond) => {
+			['a refused stack role', (args: string[]) => executionRoleResponse(args), () => {
+				throw new Error(`AccessDenied ${SECRET}`)
+			}],
+		] as [string, (args: string[]) => string, (() => string)?][])('reports %s with a fixed error and no details', (_label, respond, assumeRole) => {
 			let error: unknown
 			try {
-				verify(respond)
+				verify(respond, assumeRole)
 			} catch (caught) {
 				error = caught
 			}

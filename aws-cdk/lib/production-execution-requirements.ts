@@ -5,11 +5,12 @@
 // 1. 起点は、イメージ参照を持つ Lambda と ECS タスク定義。
 // 2. 起点を直接参照するリソースは再評価の対象になる（変更セットにも Dynamic として載る）。
 //    - タスク定義の Ref は置換で値が変わりうるので、参照側の更新ハンドラーの権限を必要とする。
-//    - Lambda の Arn は FunctionName を固定しているので値が変わらない。値が同じなら CloudFormation は更新ハンドラーを
-//      呼ばないため、REEVALUATED_ONLY の種類に更新の権限は要らない。例外は AWS::Logs::SubscriptionFilter で、
-//      値が同じでも更新ハンドラーが呼ばれる。
+//    - Lambda の Arn は FunctionName を固定しているので値が変わらない。ただし、値が同じなら更新ハンドラーが
+//      呼ばれないという AWS の保証はなく、AWS::Logs::SubscriptionFilter は値が同じでも呼ばれる。
+//      DEV の反映の記録で更新が出ないことを確かめた種類（REEVALUATED_ONLY）だけ、更新の権限を求めない。
 // 3. 起点・再評価の対象・Outputs にある Fn::GetAtt は、参照先の読み取り権限を必要とする。
 //    参照先そのものが変わらなくても、CloudFormation は実行ロールで読みに行く。
+// 4. SSM の値を使うテンプレートのパラメータは、変更セットの作成時に解決する権限を必要とする。
 // 分類していない種類が範囲に入ったら、推測せずに例外で止める。
 
 type TemplateResource = { Type: string; Properties?: Record<string, unknown> }
@@ -18,14 +19,16 @@ type TemplateResource = { Type: string; Properties?: Record<string, unknown> }
 export const ANY_RESOURCE = '*'
 export const ASSET_REPOSITORY = 'asset-repository'
 export const logGroupKey = (functionLogicalId: string): string => `log-group:${functionLogicalId}`
+export const ssmParameterKey = (name: string): string => `ssm-parameter:${name}`
 
 type Target = (logicalId: string, resource: TemplateResource, resources: Record<string, TemplateResource>) => string[]
 type HandlerContract = {
 	// 公式のリソーススキーマ（handlers.<名前>.permissions）のうち、この操作で使うもの。
 	handlers: readonly string[]
 	required: ReadonlyArray<readonly [action: string, target: Target]>
-	// スキーマにはあるが、この構成では使わないもの。absent のプロパティが現れたら、理由が崩れるので必須として扱う。
-	unused: Readonly<Record<string, { absent: string } | { reason: string }>>
+	// スキーマにはあるが、この構成では使わないもの。absent のプロパティが 1 つでも現れたら、理由が崩れるので必須として扱う。
+	// 配列の各要素は `Targets[].RoleArn` のように書く。
+	unused: Readonly<Record<string, { absent: string | readonly string[] } | { reason: string }>>
 }
 
 const self: Target = (logicalId) => [logicalId]
@@ -176,7 +179,9 @@ export const UPDATE_CONTRACTS: Readonly<Record<string, HandlerContract>> = {
 	},
 }
 
-// Lambda の Arn を参照していても、値が変わらないため更新ハンドラーが呼ばれない種類。
+// Lambda の Arn を参照しているが、7 本すべてのイメージを更新した DEV の反映の記録で、更新が 1 件も出なかった種類。
+// AWS の保証ではなく観測した事実なので、確かめていない種類は足さない。更新が呼ばれるようになると、その種類の更新権限が
+// ないため反映が失敗する。DEV か本番の反映のイベントで更新が出たら、UPDATE_CONTRACTS へ移して権限を足す。
 export const REEVALUATED_ONLY: ReadonlySet<string> = new Set([
 	'AWS::ApiGateway::Method',
 	'AWS::Events::Rule',
@@ -209,7 +214,7 @@ export const ATTRIBUTE_CONTRACTS: Readonly<Record<string, HandlerContract>> = {
 			['events:ListTargetsByRule', self],
 			['events:ListTagsForResource', self],
 		],
-		unused: { 'iam:PassRole': { absent: 'RoleArn' } },
+		unused: { 'iam:PassRole': { absent: ['RoleArn', 'Targets[].RoleArn'] } },
 	},
 	'AWS::ECS::Cluster': {
 		handlers: ['read'],
@@ -225,21 +230,29 @@ export const ATTRIBUTE_CONTRACTS: Readonly<Record<string, HandlerContract>> = {
 	'Custom::LogRetention': { handlers: [], required: [], unused: {} },
 }
 
-// テンプレートからは導けないが、実行ロールに残している読み取り。
-export const GRANTS_BEYOND_TEMPLATE: Readonly<Record<string, string>> = {
-	'ssm:GetParameters': 'BootstrapVersion パラメータを変更セットの作成時に解決する',
-	'lambda:GetFunctionConfiguration': '関数の更新完了の確認に使う読み取り。リソーススキーマには載っていない',
-	'iam:GetRolePolicy': 'SFN ポリシーの書き込み後の読み取り。リソーススキーマでは create にだけ載っている',
+// 更新ハンドラーのスキーマには載っていないが、実行ロールに残している読み取り。対象は、組になる更新の操作と同じにする。
+export const GRANTS_BEYOND_SCHEMA: Readonly<Record<string, { sameTargetsAs: string; reason: string }>> = {
+	'lambda:GetFunctionConfiguration': {
+		sameTargetsAs: 'lambda:UpdateFunctionCode',
+		reason: '関数の更新完了の確認に使う読み取り。リソーススキーマには載っていない',
+	},
+	'iam:GetRolePolicy': {
+		sameTargetsAs: 'iam:PutRolePolicy',
+		reason: 'SFN ポリシーの書き込み後の読み取り。リソーススキーマでは create にだけ載っている',
+	},
 }
 
-const hasProperty = (resource: TemplateResource, dotted: string): boolean => {
-	let node: unknown = resource.Properties
-	for (const key of dotted.split('.')) {
-		if (!isRecord(node) || !(key in node)) return false
-		node = node[key]
-	}
-	return true
+const hasPath = (node: unknown, [key, ...rest]: readonly string[]): boolean => {
+	if (key === undefined) return true
+	const name = key.replace(/\[\]$/, '')
+	if (!isRecord(node) || !(name in node)) return false
+	const value = node[name]
+	if (name === key) return hasPath(value, rest)
+	// 配列でなければ（組み込み関数など）中身を判定できないので、あるものとして扱う。
+	return !Array.isArray(value) || value.some((item) => hasPath(item, rest))
 }
+const hasProperty = (resource: TemplateResource, dotted: string): boolean =>
+	hasPath(resource.Properties, dotted.split('.'))
 
 // `<action> <対象のキー>` の集合。
 export const requiredExecutionPermissions = (template: unknown): ReadonlySet<string> => {
@@ -256,7 +269,9 @@ export const requiredExecutionPermissions = (template: unknown): ReadonlySet<str
 			for (const key of target(logicalId, resource, resources)) required.add(`${action} ${key}`)
 		}
 		for (const [action, unused] of Object.entries(contract.unused)) {
-			if ('absent' in unused && hasProperty(resource, unused.absent)) required.add(`${action} ${logicalId}`)
+			if ('absent' in unused && [unused.absent].flat().some((property) => hasProperty(resource, property))) {
+				required.add(`${action} ${logicalId}`)
+			}
 		}
 	}
 	const addAttributes = (node: unknown): void => {
@@ -292,7 +307,7 @@ export const requiredExecutionPermissions = (template: unknown): ReadonlySet<str
 		if (changed || followsTaskDefinition || !REEVALUATED_ONLY.has(resource.Type)) {
 			addContract(contractFor(UPDATE_CONTRACTS, logicalId), logicalId)
 		}
-		// 「値が変わらない」は、関数名の固定と Arn だけの参照が前提。
+		// 参照の値が変わらないのは、関数名を固定し、Arn だけを参照しているとき。
 		for (const { logicalId: source, attribute } of followedLambdas) {
 			if (attribute !== 'Arn' || typeof resources[source].Properties?.FunctionName !== 'string') {
 				throw new Error(`Unstable Lambda reference from ${logicalId} to ${source}`)
@@ -301,6 +316,17 @@ export const requiredExecutionPermissions = (template: unknown): ReadonlySet<str
 	}
 	addAttributes(template.Outputs)
 	for (const source of attributeSources) addContract(contractFor(ATTRIBUTE_CONTRACTS, source), source)
+	for (const parameter of Object.values(isRecord(template.Parameters) ? template.Parameters : {})) {
+		if (isRecord(parameter) && String(parameter.Type).startsWith('AWS::SSM::Parameter::')) {
+			required.add(`ssm:GetParameters ${ssmParameterKey(String(parameter.Default))}`)
+		}
+	}
+	for (const [action, { sameTargetsAs }] of Object.entries(GRANTS_BEYOND_SCHEMA)) {
+		for (const permission of [...required]) {
+			const [paired, key] = permission.split(' ')
+			if (paired === sameTargetsAs) required.add(`${action} ${key}`)
+		}
+	}
 	return required
 }
 
@@ -340,9 +366,7 @@ export const comparePermissions = (
 	)
 	return {
 		missing: [...needed].filter(([resolved]) => !granted.has(resolved)).map(([, permission]) => permission).sort(),
-		excess: [...granted]
-			.filter((grant) => !needed.has(grant) && !(grant.split(' ')[0] in GRANTS_BEYOND_TEMPLATE))
-			.sort(),
+		excess: [...granted].filter((grant) => !needed.has(grant)).sort(),
 	}
 }
 

@@ -1216,17 +1216,17 @@ export const verifyProductionExecutionRole = (
 	synthesizedTemplate: unknown,
 	bootstrapQualifier: string,
 ): void => {
-	const env = assumeRoleForCloudFormation(stackRoleArn, target.region, `aws-cdk-exec-role-${runId}`)
-	const aws = (...args: string[]): Record<string, unknown> =>
-		JSON.parse(
-			execFileSync('aws', [...args, '--region', target.region, '--output', 'json'], {
-				encoding: 'utf8',
-				env,
-				stdio: ['ignore', 'pipe', 'ignore'],
-				maxBuffer: 16 * 1024 * 1024,
-			}),
-		)
 	try {
+		const env = assumeRoleForCloudFormation(stackRoleArn, target.region, `aws-cdk-exec-role-${runId}`)
+		const aws = (...args: string[]): Record<string, unknown> =>
+			JSON.parse(
+				execFileSync('aws', [...args, '--region', target.region, '--output', 'json'], {
+					encoding: 'utf8',
+					env,
+					stdio: ['ignore', 'pipe', 'ignore'],
+					maxBuffer: 16 * 1024 * 1024,
+				}),
+			)
 		// NextToken は AWS CLI がたどる。残っていれば一覧が途中で切れている。
 		const listed = aws('cloudformation', 'list-stack-resources', '--stack-name', config.stackName)
 		if (listed.NextToken != null || !Array.isArray(listed.StackResourceSummaries)) {

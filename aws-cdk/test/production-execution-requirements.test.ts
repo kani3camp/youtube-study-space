@@ -17,7 +17,6 @@ import {
 import {
 	ATTRIBUTE_CONTRACTS,
 	comparePermissions,
-	GRANTS_BEYOND_TEMPLATE,
 	logGroupKey,
 	type PolicyDocument,
 	REEVALUATED_ONLY,
@@ -34,6 +33,7 @@ const ACCOUNT_ARN = `${config.targets.production.region}:${config.targets.produc
 const synthesized = Template.fromStack(new AwsCdkStack(new cdk.App(), config.stackName)).toJSON() as {
 	Resources: Record<string, { Type: string; Properties: Record<string, any> }>
 	Outputs: Record<string, unknown>
+	Parameters: Record<string, unknown>
 }
 const template = () => structuredClone(synthesized)
 const targets = resolveExecutionTargets(config, sampleInventory(), QUALIFIER)
@@ -85,17 +85,16 @@ describe('production execution role against the synthesized AwsCdkStack', () => 
 		expect(required).toContain(`iam:GetRole ${PRODUCTION_SCHEDULER_ROLE}`)
 	})
 
-	// 値が変わらない再評価だけの種類に、書き込みの権限を求めない。
+	// 更新が出ないことを確かめた再評価だけの種類に、書き込みの権限を求めない。
 	test('does not ask for writes on resources that are only re-evaluated', () => {
 		const services = new Set([...requiredExecutionPermissions(synthesized)].map((entry) => entry.split(':')[0]))
-		expect([...services].sort()).toEqual(['ec2', 'ecr', 'ecs', 'events', 'iam', 'lambda', 'logs'])
+		expect([...services].sort()).toEqual(['ec2', 'ecr', 'ecs', 'events', 'iam', 'lambda', 'logs', 'ssm'])
 	})
 
 	test('every allowed action on every resource is individually needed', () => {
 		policy().Statement.forEach((statement, index) => {
 			if (statement.Effect !== 'Allow') return
 			for (const action of [statement.Action].flat()) {
-				if (action in GRANTS_BEYOND_TEMPLATE) continue
 				for (const resource of [statement.Resource].flat()) {
 					const reduced = policy()
 					const target = reduced.Statement[index]
@@ -125,6 +124,26 @@ describe('production execution role against the synthesized AwsCdkStack', () => 
 		const widened = policy()
 		widened.Statement.push({ Effect: 'Allow', Action, Resource })
 		expect(compare(widened)).toEqual({ missing: [], excess: [`${Action} ${Resource}`] })
+	})
+
+	// ハンドラーのスキーマに載っていない権限も、対象まで含めて比べる。
+	test.each([
+		['ssm:GetParameters', 1],
+		['lambda:GetFunctionConfiguration', 7],
+		['iam:GetRolePolicy', 4],
+	])('%s cannot be widened to every resource', (action, scopedTargets) => {
+		const added = policy()
+		added.Statement.push({ Effect: 'Allow', Action: action, Resource: '*' })
+		expect(compare(added)).toEqual({ missing: [], excess: [`${action} *`] })
+
+		const replaced = policy()
+		for (const statement of replaced.Statement) {
+			statement.Action = [statement.Action].flat().filter((entry) => entry !== action)
+		}
+		replaced.Statement.push({ Effect: 'Allow', Action: action, Resource: '*' })
+		const { missing, excess } = compare(replaced)
+		expect(missing).toHaveLength(scopedTargets)
+		expect(excess).toEqual([`${action} *`])
 	})
 
 	test('a scoped grant cannot be replaced by a wildcard', () => {
@@ -175,6 +194,22 @@ describe('template changes that need a permission review', () => {
 		const changed = template()
 		changed.Resources[logicalId].Properties[property] = {}
 		expect(compare(policy(), changed).missing).toContain(expected)
+	})
+
+	test.each([
+		['the rule itself', (rule: Record<string, any>) => (rule.RoleArn = 'role')],
+		['a later target', (rule: Record<string, any>) => rule.Targets.push({ Arn: 'bus', Id: 'T', RoleArn: 'role' })],
+		['targets that cannot be inspected', (rule: Record<string, any>) => (rule.Targets = { 'Fn::If': [] })],
+	])('a role on %s makes iam:PassRole required for the event rule', (_label, change) => {
+		const changed = template()
+		change(changed.Resources['1minute85A956C2'].Properties)
+		expect(compare(policy(), changed).missing).toEqual(['iam:PassRole 1minute85A956C2'])
+	})
+
+	test('another SSM-backed template parameter is reported as missing', () => {
+		const changed = template()
+		changed.Parameters.Extra = { Type: 'AWS::SSM::Parameter::Value<String>', Default: '/other' }
+		expect(compare(policy(), changed).missing).toEqual(['ssm:GetParameters ssm-parameter:/other'])
 	})
 
 	test.each([

@@ -11,6 +11,7 @@ import {
 	type PolicyDocument,
 	requiredExecutionPermissions,
 	samePolicyDocument,
+	ssmParameterKey,
 } from './production-execution-requirements'
 
 export const PRODUCTION_EXECUTION_STACK_NAME = 'AwsCdkGitHubExecutionProd'
@@ -287,11 +288,14 @@ export function resolveExecutionTargets(
 	)
 
 	const assetRepositoryArn = `arn:aws:ecr:${region}:${account}:repository/cdk-${bootstrapQualifier}-container-assets-${account}-${region}`
+	const bootstrapVersionName = `/cdk-bootstrap/${bootstrapQualifier}/version`
+	const bootstrapVersionArn = `arn:aws:ssm:${region}:${account}:parameter${bootstrapVersionName}`
 
 	// テンプレートから求めた必要な権限（論理 ID）を、ポリシーの Resource と比べるための対応表。
 	const arnByKey: ReadonlyMap<string, string> = new Map([
 		[ANY_RESOURCE, '*'],
 		[ASSET_REPOSITORY, assetRepositoryArn],
+		[ssmParameterKey(bootstrapVersionName), bootstrapVersionArn],
 		...PRODUCTION_LAMBDA_TARGETS.flatMap(({ logicalId, serviceRoleLogicalId }, index): [string, string][] => [
 			[logicalId, functionArns[index]],
 			[serviceRoleLogicalId, lambdaRoleArns[index]],
@@ -313,7 +317,7 @@ export function resolveExecutionTargets(
 	])
 
 	return {
-		bootstrapQualifier,
+		bootstrapVersionArn,
 		assetRepositoryArn,
 		functionArns,
 		lambdaRoleArns,
@@ -337,9 +341,9 @@ export const executionPolicyDocument = (
 	targets: ExecutionTargets,
 	sfnBoundaryArn: string,
 ): PolicyDocument => {
-	const { account, region } = config.targets.production
+	const { region } = config.targets.production
 	const {
-		bootstrapQualifier,
+		bootstrapVersionArn,
 		assetRepositoryArn,
 		functionArns,
 		lambdaRoleArns,
@@ -389,7 +393,7 @@ export const executionPolicyDocument = (
 				// 使うため、GetParameter（動的参照用）や広いリソースは許可しない。
 				Effect: 'Allow',
 				Action: 'ssm:GetParameters',
-				Resource: `arn:aws:ssm:${region}:${account}:parameter/cdk-bootstrap/${bootstrapQualifier}/version`,
+				Resource: bootstrapVersionArn,
 			},
 			{
 				// AWS::Lambda::Permission 3 件の SourceArn（Fn::GetAtt(ルール, Arn)）を評価するための読み取り。
