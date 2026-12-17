@@ -8,6 +8,7 @@ import {
 	fixtureMenuImageMap,
 	fixtureMenuItems,
 	fixtureTrend,
+	isMemberRoom,
 } from '../dev/monitor-fixtures'
 import { sampleSceneRoom } from '../dev/sample-scene-room'
 import { startStoryClock } from '../dev/story-clock'
@@ -27,16 +28,26 @@ const scenes = import.meta.glob<{ scene: RoomScene }>('../rooms/scenes/*.ts', {
  * 架空の見本と、絵を取り込んだ部屋。名前は定義のファイル名。
  * 取り込んだだけで、定義がまだ使っていない絵も確認できる。
  */
-const rooms = new Map<string, RoomLayout>([
-	['sample', sampleSceneRoom],
+const sampleRoom = { roomLayout: sampleSceneRoom, memberOnly: false }
+const rooms = new Map([
+	['sample', sampleRoom],
 	...Object.entries(scenes).map(([scenePath, { scene }]) => {
 		const layoutPath = scenePath.replace('/scenes/', '/layouts/')
 		const name = scenePath.replace(/^.*\/|\.ts$/g, '')
 		const layout = Object.values(layouts[layoutPath])[0]
-		// 定義がもう使っていれば、本番の部屋と同じ値をそのまま使う。
-		return [name, layout.scene ? layout : { ...layout, scene }] as const
+		return [
+			name,
+			{
+				roomLayout: { ...layout, scene },
+				memberOnly: isMemberRoom(layout),
+			},
+		] as const
 	}),
 ])
+
+const maxPeople = Math.max(
+	...[...rooms.values()].map(({ roomLayout }) => roomLayout.seats.length),
+)
 
 const times = [
 	'00:00',
@@ -69,10 +80,10 @@ type RoomSceneStoryProps = {
 
 const RoomSceneStory: FC<RoomSceneStoryProps> = ({ time, room, people }) => {
 	const date = new Date(`2026-12-12T${time}:00+09:00`)
-	const roomPages = useMemo(
-		() => createOccupancyPages(rooms.get(room) ?? sampleSceneRoom, people),
-		[room, people],
-	)
+	const roomPages = useMemo(() => {
+		const { roomLayout, memberOnly } = rooms.get(room) ?? sampleRoom
+		return createOccupancyPages(roomLayout, memberOnly, people)
+	}, [room, people])
 	return (
 		<MonitorScreen
 			presentation={{
@@ -102,7 +113,7 @@ const meta = {
 	argTypes: {
 		time: { control: 'select', options: times },
 		room: { control: 'select', options: [...rooms.keys()] },
-		people: { control: { type: 'number', min: 0, max: 9, step: 1 } },
+		people: { control: { type: 'number', min: 0, max: maxPeople, step: 1 } },
 	},
 	beforeEach: ({ args }) => startStoryClock(`2026-12-12T${args.time}:20`),
 } satisfies Meta<typeof RoomSceneStory>

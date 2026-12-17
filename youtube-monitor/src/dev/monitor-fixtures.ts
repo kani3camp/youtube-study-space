@@ -348,9 +348,17 @@ export const createRoomPages = (roomName: FixtureRoomName): FixturePages => {
 /** 席を選ぶ順。少人数のときも、部屋の奥と手前に離れて座らせる。 */
 const firstOccupiedSeatIds = [2, 3]
 
+/** 本番の構成で、メンバー限定ルームに使う部屋か。登録されている定義そのものを渡す。 */
+export const isMemberRoom = (roomLayout: RoomLayout): boolean =>
+	[
+		...productionRooms.memberBasicRooms,
+		...productionRooms.memberTemporaryRooms,
+	].includes(roomLayout)
+
 /** roomLayout だけを開き、numPeople 人がいる状態を作る。席数を超える人数を渡すと満席になる。 */
 export const createOccupancyPages = (
 	roomLayout: RoomLayout,
+	memberOnly: boolean,
 	numPeople: number,
 ): FixturePages => {
 	const seatIds = roomLayout.seats.map(({ id }) => id)
@@ -361,10 +369,7 @@ export const createOccupancyPages = (
 		.map((id, index) =>
 			createSeatFixture({ ...people[index % people.length], id }),
 		)
-	const [page] = toPages(
-		[roomLayout],
-		productionRooms.memberBasicRooms.includes(roomLayout),
-	)
+	const [page] = toPages([roomLayout], memberOnly)
 	return {
 		pages: [{ ...page, display: true, usedSeats: seats }],
 		currentPageIndex: 0,
