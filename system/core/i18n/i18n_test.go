@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"app.modules/core/i18n"
 	engine "app.modules/core/i18n/internal/engine"
@@ -159,4 +160,32 @@ func TestI18nEdgeCases(t *testing.T) {
 		result := engine.TranslateDefault("common:")
 		assert.Contains(t, result, "TRANSLATION DATA NOT FOUND", "Empty key should return error message")
 	})
+}
+
+// 翻訳の読み取り（チャットの応答）と、埋め込みデータの読み込み（NewWorkspaceApp が通る処理）が重なっても、
+// 翻訳データへの並行アクセスにならない。`go test -race` で確かめる。
+func TestLoadLocaleFolderFSWhileTranslating(t *testing.T) {
+	i18n.SetDefaultLanguage(i18n.LanguageJA)
+	i18n.SetDefaultFallback(i18n.LanguageJA)
+	require.NoError(t, i18n.LoadLocaleFolderFS())
+	want := engine.TranslateDefault("common:work")
+	require.NotEmpty(t, want)
+
+	var wg sync.WaitGroup
+	for range 4 {
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			for range 200 {
+				assert.NoError(t, i18n.LoadLocaleFolderFS())
+			}
+		}()
+		go func() {
+			defer wg.Done()
+			for range 2000 {
+				assert.Equal(t, want, engine.TranslateDefault("common:work"), "再読み込み中も訳が欠けない")
+			}
+		}()
+	}
+	wg.Wait()
 }

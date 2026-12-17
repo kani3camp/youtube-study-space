@@ -28,6 +28,6 @@ func (app *WorkspaceApp) replyMissingPrefixHint(ctx context.Context, commandStri
 	if !app.missingPrefixHints.TryAcquire(app.ProcessedUserID, app.currentTime()) {
 		return true
 	}
-	app.MessageToLiveChat(ctx, i18nmsg.CommonSir(app.ProcessedUserDisplayName)+text)
+	app.MessageToLiveChat(withReplyKind(ctx, "!の付け忘れの案内"), i18nmsg.CommonSir(app.ProcessedUserDisplayName)+text)
 	return true
 }

@@ -5,7 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"strconv"
+	"sync/atomic"
+	"time"
 	"unicode/utf8"
 
 	"cloud.google.com/go/firestore"
@@ -16,33 +19,99 @@ import (
 
 	"app.modules/core/repository"
 	"app.modules/core/utils"
+	"app.modules/internal/logging"
 )
 
 const MaxLiveChatMessageLength = 200
+
+type postSkipRecorderKey struct{}
+
+// PostSkipRecorder は、PostMessage が配信の終了のために投稿せずに nil を返したかを呼び出し元へ伝える。
+// PostMessage の戻り値（この場合は nil）を変えずに、「投稿できた」と「投稿しなかった」を区別するために使う。
+type PostSkipRecorder struct {
+	skipped atomic.Bool
+}
+
+// WithPostSkipRecorder は、この ctx で呼ぶ PostMessage の投稿の見送りを記録する recorder を返す。
+func WithPostSkipRecorder(ctx context.Context) (context.Context, *PostSkipRecorder) {
+	recorder := &PostSkipRecorder{}
+	return context.WithValue(ctx, postSkipRecorderKey{}, recorder), recorder
+}
+
+// RecordPostSkipped は、投稿を見送ったことを ctx の recorder へ記録する。recorder がなければ何もしない。
+// LiveChatBot の実装が、投稿せずに nil を返すときに呼ぶ。
+func RecordPostSkipped(ctx context.Context) {
+	if recorder, ok := ctx.Value(postSkipRecorderKey{}).(*PostSkipRecorder); ok {
+		recorder.skipped.Store(true)
+	}
+}
+
+// Skipped は、投稿を1つでも見送ったかを返す。
+func (r *PostSkipRecorder) Skipped() bool { return r.skipped.Load() }
+
+// defaultReadTimeout は、チャットの取得と配信の一覧取得 1 回あたりの期限。
+// どちらも通常は数秒以内に返るため、応答が止まったときに取得のループが黙って止まり続けない長さにする。
+// 期限切れは通信エラーと同じく呼び出し元へ返り、同じ取得位置からの再試行と失敗の通知に乗る。
+//
+// NOTE: 返信の送信（PostMessage）には付けていない。期限切れでも送信済みのことがあり、再試行で二重に投稿し得るため。
+const defaultReadTimeout = 30 * time.Second
+
+// initReadTimeout は、初期化で認証情報を読むときの期限。
+// 止まった読み取りが、Bot の停止の期限まで停止を遅らせたり、次の試行へ進めなくしたりしないようにする。
+const initReadTimeout = 10 * time.Second
+
+const googleTokenURL = "https://accounts.google.com/o/oauth2/token"
+
+// newOAuthConfig は、トークン更新の設定を返す。
+// 認証情報の送り方（AuthStyle）を明示するのは、自動判定だと、1 回目が失敗したときに方式を変えて同じ更新を再試行し、
+// 1 回の更新で通信が 2 回（期限の 2 倍）かかり得るため。Google のトークンの endpoint は、認証情報をリクエスト本文で受け付ける。
+func newOAuthConfig(clientID, clientSecret, tokenURL string) *oauth2.Config {
+	return &oauth2.Config{
+		ClientID:     clientID,
+		ClientSecret: clientSecret,
+		Endpoint: oauth2.Endpoint{
+			TokenURL:  tokenURL,
+			AuthStyle: oauth2.AuthStyleInParams,
+		},
+	}
+}
+
+// tokenSourceContext は、認証トークンの更新通信にも期限を付ける context を返す。
+// oauth2 のトークン更新は、API 呼び出しの context ではなく TokenSource を作った context の HTTP クライアントを使うため、
+// ここで期限つきのクライアントを渡さないと、トークン更新の応答が止まったときに API 呼び出しの期限が効かない。
+func tokenSourceContext(ctx context.Context, timeout time.Duration) context.Context {
+	return context.WithValue(ctx, oauth2.HTTPClient, &http.Client{Timeout: timeout})
+}
+
+// withReadTimeout は、取得系の呼び出し 1 回分の期限つき context を返す。
+func (b *YoutubeLiveChatBot) withReadTimeout(ctx context.Context) (context.Context, context.CancelFunc) {
+	timeout := b.readTimeout
+	if timeout <= 0 {
+		timeout = defaultReadTimeout
+	}
+	return context.WithTimeout(ctx, timeout)
+}
 
 func NewYoutubeLiveChatBot(liveChatID string, controller repository.Repository, ctx context.Context) (LiveChatBot, error) {
 	var channelYoutubeService *youtube.Service
 	var botYoutubeService *youtube.Service
 
-	txErr := controller.FirestoreClient().RunTransaction(ctx, func(ctx context.Context, tx *firestore.Transaction) error {
-		credentials, err := controller.ReadCredentialsConfig(ctx, tx)
+	// NOTE: ctx はこの関数が返った後もトークンの更新に使われ続けるため、期限は読み取りだけに付ける。
+	readCtx, cancel := context.WithTimeout(ctx, initReadTimeout)
+	defer cancel()
+	txErr := controller.FirestoreClient().RunTransaction(readCtx, func(txCtx context.Context, tx *firestore.Transaction) error {
+		credentials, err := controller.ReadCredentialsConfig(txCtx, tx)
 		if err != nil {
 			return fmt.Errorf("read YouTube credentials: %w", err)
 		}
 
 		// channel
-		channelConfig := &oauth2.Config{
-			ClientID:     credentials.YoutubeChannelClientID,
-			ClientSecret: credentials.YoutubeChannelClientSecret,
-			Endpoint: oauth2.Endpoint{
-				TokenURL: "https://accounts.google.com/o/oauth2/token",
-			},
-		}
+		channelConfig := newOAuthConfig(credentials.YoutubeChannelClientID, credentials.YoutubeChannelClientSecret, googleTokenURL)
 		channelToken := &oauth2.Token{
 			TokenType:    "Bearer",
 			RefreshToken: credentials.YoutubeChannelRefreshToken,
 		}
-		channelTokenSource := channelConfig.TokenSource(ctx, channelToken)
+		channelTokenSource := channelConfig.TokenSource(tokenSourceContext(ctx, defaultReadTimeout), channelToken)
 		channelClientOption := option.WithTokenSource(channelTokenSource)
 		channelYoutubeService, err = youtube.NewService(ctx, channelClientOption)
 		if err != nil {
@@ -50,18 +119,12 @@ func NewYoutubeLiveChatBot(liveChatID string, controller repository.Repository, 
 		}
 
 		// bot
-		botConfig := &oauth2.Config{
-			ClientID:     credentials.YoutubeBotClientID,
-			ClientSecret: credentials.YoutubeBotClientSecret,
-			Endpoint: oauth2.Endpoint{
-				TokenURL: "https://accounts.google.com/o/oauth2/token",
-			},
-		}
+		botConfig := newOAuthConfig(credentials.YoutubeBotClientID, credentials.YoutubeBotClientSecret, googleTokenURL)
 		botToken := &oauth2.Token{
 			TokenType:    "Bearer",
 			RefreshToken: credentials.YoutubeBotRefreshToken,
 		}
-		botTokenSource := botConfig.TokenSource(ctx, botToken)
+		botTokenSource := botConfig.TokenSource(tokenSourceContext(ctx, defaultReadTimeout), botToken)
 		botClientOption := option.WithTokenSource(botTokenSource)
 		botYoutubeService, err = youtube.NewService(ctx, botClientOption)
 		if err != nil {
@@ -88,7 +151,7 @@ func (b *YoutubeLiveChatBot) ListMessages(ctx context.Context, nextPageToken str
 		return response.Items, response.NextPageToken, int(response.PollingIntervalMillis), nil
 	}
 
-	slog.Error("first call failed in tryListMessages()", "err", err)
+	slog.Error("first call failed in tryListMessages()", logging.ErrorClassAttrs("list_failed", err)...)
 
 	// エラーコードを確認。APIのエラー応答でない（通信エラーやコンテキストのキャンセルなど）場合は、
 	// 呼び出し元が errors.Is / errors.As で判別できるよう元のエラーをそのまま返す。
@@ -136,6 +199,8 @@ func (b *YoutubeLiveChatBot) tryListMessages(ctx context.Context, nextPageToken 
 		listCall = listCall.PageToken(nextPageToken)
 	}
 
+	ctx, cancel := b.withReadTimeout(ctx)
+	defer cancel()
 	response, err := listCall.Context(ctx).Do()
 	if err != nil {
 		return nil, fmt.Errorf("list live chat messages: %w", err)
@@ -186,7 +251,7 @@ func (b *YoutubeLiveChatBot) postMessage(ctx context.Context, message string) er
 		return nil
 	}
 
-	if handleLiveChatEndedPostFailure(err) {
+	if handleLiveChatEndedPostFailure(ctx, err) {
 		return nil
 	}
 	// ctx がキャンセル・期限切れなら再試行しても失敗するだけなので、そのまま返す。
@@ -195,21 +260,21 @@ func (b *YoutubeLiveChatBot) postMessage(ctx context.Context, message string) er
 	}
 
 	// 2回目の試行
-	slog.Warn("first post failed; retrying", "err", err)
+	slog.Warn("first post failed; retrying", logging.ErrorClassAttrs("post_failed", err)...)
 	err = b.tryPostMessage(ctx, message, b.LiveChatID)
 	if err == nil {
 		slog.Info("second post succeeded!")
 		return nil
 	}
 
-	if handleLiveChatEndedPostFailure(err) {
+	if handleLiveChatEndedPostFailure(ctx, err) {
 		return nil
 	}
 	if ctx.Err() != nil {
 		return fmt.Errorf("post live chat message: %w", err)
 	}
 
-	slog.Warn("second post failed; refreshing live chat id", "err", err)
+	slog.Warn("second post failed; refreshing live chat id", logging.ErrorClassAttrs("post_failed", err)...)
 
 	// live chat idが変わっている可能性があるため、更新して再試行
 	if err := b.refreshLiveChatID(ctx); err != nil {
@@ -219,10 +284,11 @@ func (b *YoutubeLiveChatBot) postMessage(ctx context.Context, message string) er
 	// 3回目の試行（更新されたLiveChatIDで）
 	err = b.tryPostMessage(ctx, message, b.LiveChatID)
 	if err != nil {
-		if handleLiveChatEndedPostFailure(err) {
+		if handleLiveChatEndedPostFailure(ctx, err) {
 			return nil
 		}
-		slog.Error("third post failed", "err", err)
+		// 最終的な失敗の ERROR ログや知らせは、呼び出し元（MessageToLiveChat）が1件だけ出す。
+		slog.Warn("third post failed", logging.ErrorClassAttrs("post_failed", err)...)
 		return err
 	}
 
@@ -230,12 +296,13 @@ func (b *YoutubeLiveChatBot) postMessage(ctx context.Context, message string) er
 	return nil
 }
 
-func handleLiveChatEndedPostFailure(err error) bool {
+func handleLiveChatEndedPostFailure(ctx context.Context, err error) bool {
 	if !isLiveChatEndedError(err) {
 		return false
 	}
 
-	slog.Warn("post skipped because live chat ended", "err", err)
+	RecordPostSkipped(ctx)
+	slog.Warn("post skipped because live chat ended", logging.ErrorClassAttrs("live_chat_ended", err)...)
 	return true
 }
 
@@ -268,7 +335,7 @@ func (b *YoutubeLiveChatBot) refreshLiveChatID(ctx context.Context) error {
 	// 1回目の試行
 	response, err := b.fetchActiveBroadcasts(ctx)
 	if err != nil {
-		slog.Error("first attempt to fetch broadcasts failed", "err", err)
+		slog.Warn("first attempt to fetch broadcasts failed", logging.ErrorClassAttrs("fetch_broadcasts_failed", err)...)
 		return err
 	}
 
@@ -280,7 +347,7 @@ func (b *YoutubeLiveChatBot) refreshLiveChatID(ctx context.Context) error {
 		// 配信中にもかかわらずこの結果になる場合がある（未確認）ため、一度だけ再試行する。
 		response, err := b.fetchActiveBroadcasts(ctx)
 		if err != nil {
-			slog.Error("second attempt to fetch broadcasts failed", "err", err)
+			slog.Warn("second attempt to fetch broadcasts failed", logging.ErrorClassAttrs("fetch_broadcasts_failed", err)...)
 			return err
 		}
 
@@ -300,17 +367,26 @@ func (b *YoutubeLiveChatBot) refreshLiveChatID(ctx context.Context) error {
 func (b *YoutubeLiveChatBot) fetchActiveBroadcasts(ctx context.Context) (*youtube.LiveBroadcastListResponse, error) {
 	broadCastsService := youtube.NewLiveBroadcastsService(b.ChannelYoutubeService)
 	part := []string{"snippet"}
-	listCall := broadCastsService.List(part).BroadcastStatus("active")
-	response, err := listCall.Context(ctx).Do()
+	response, err := b.listActiveBroadcastsOnce(ctx, broadCastsService, part)
 	if err != nil && ctx.Err() == nil {
 		slog.Info("trying second call...")
 		// 失敗した場合は再試行
 		broadCastsService = youtube.NewLiveBroadcastsService(b.ChannelYoutubeService)
-		listCall = broadCastsService.List(part).BroadcastStatus("active")
-		response, err = listCall.Context(ctx).Do()
+		response, err = b.listActiveBroadcastsOnce(ctx, broadCastsService, part)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("list active broadcasts: %w", err)
+	}
+	return response, nil
+}
+
+// listActiveBroadcastsOnce は、アクティブな配信の一覧を 1 回だけ、期限つきで取得する。
+func (b *YoutubeLiveChatBot) listActiveBroadcastsOnce(ctx context.Context, service *youtube.LiveBroadcastsService, part []string) (*youtube.LiveBroadcastListResponse, error) {
+	ctx, cancel := b.withReadTimeout(ctx)
+	defer cancel()
+	response, err := service.List(part).BroadcastStatus("active").Context(ctx).Do()
+	if err != nil {
+		return nil, fmt.Errorf("list active broadcasts once: %w", err)
 	}
 	return response, nil
 }
@@ -333,7 +409,7 @@ func (b *YoutubeLiveChatBot) BanUser(ctx context.Context, userID string) error {
 		return nil
 	}
 
-	slog.Error("first ban request failed", "err", err)
+	slog.Error("first ban request failed", logging.ErrorClassAttrs("ban_failed", err)...)
 	// ctx がキャンセル・期限切れなら live chat id の更新・再試行はせず、そのまま返す。
 	if ctx.Err() != nil {
 		return fmt.Errorf("ban user: %w", err)
@@ -346,7 +422,7 @@ func (b *YoutubeLiveChatBot) BanUser(ctx context.Context, userID string) error {
 
 	// 2回目の試行（更新されたLiveChatIDで）
 	if err := b.tryBanUser(ctx, userID, b.LiveChatID); err != nil {
-		slog.Error("second ban request failed", "err", err)
+		slog.Error("second ban request failed", logging.ErrorClassAttrs("ban_failed", err)...)
 		return err
 	}
 

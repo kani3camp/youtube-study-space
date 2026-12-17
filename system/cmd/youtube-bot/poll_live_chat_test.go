@@ -94,7 +94,8 @@ func TestPollLiveChatPageResumesFromSavedTokenAfterHTTP500(t *testing.T) {
 	)
 	db := mockrepository.NewMockDBClient(ctrl)
 	store.EXPECT().FirestoreClient().Return(db).Times(2)
-	db.EXPECT().RunTransaction(ctx, gomock.Any()).DoAndReturn(
+	// 発言の処理は返信の種類を持つ ctx に差し替えるため、ctx の一致までは見ない。
+	db.EXPECT().RunTransaction(gomock.Any(), gomock.Any()).DoAndReturn(
 		func(ctx context.Context, f func(context.Context, *firestore.Transaction) error, _ ...firestore.TransactionOption) error {
 			return f(ctx, &firestore.Transaction{})
 		},

@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"reflect"
 	"strconv"
+	"strings"
 	"time"
 
 	"cloud.google.com/go/firestore"
@@ -212,6 +214,36 @@ func (c *FirestoreControllerImplements) ReadSystemConstantsConfig(ctx context.Co
 		return ConstantsConfigDoc{}, fmt.Errorf("in doc.DataTo: %w", err)
 	}
 	return constantsConfig, nil
+}
+
+// ReadSystemConstantsMissingBoolFields は、config/constants の文書に存在しない（または null の）bool 項目の名前を返す。
+// ReadSystemConstantsConfig の結果では、欄がないことと false は区別できないため、起動前の確認に使う。
+func (c *FirestoreControllerImplements) ReadSystemConstantsMissingBoolFields(ctx context.Context) ([]string, error) {
+	doc, err := c.get(ctx, nil, c.configCollection().Doc(SystemConstantsConfigDocName))
+	if err != nil {
+		return nil, err
+	}
+	return missingConstantsBoolFields(doc.Data()), nil
+}
+
+// missingConstantsBoolFields は、ConstantsConfigDoc の bool 項目のうち、data に値がないものの Go のフィールド名を返す。
+func missingConstantsBoolFields(data map[string]any) []string {
+	t := reflect.TypeFor[ConstantsConfigDoc]()
+	var missing []string
+	for i := range t.NumField() {
+		field := t.Field(i)
+		if field.Type.Kind() != reflect.Bool {
+			continue
+		}
+		name, _, _ := strings.Cut(field.Tag.Get("firestore"), ",")
+		if name == "" {
+			name = field.Name
+		}
+		if data[name] == nil {
+			missing = append(missing, field.Name)
+		}
+	}
+	return missing
 }
 
 func (c *FirestoreControllerImplements) ReadLiveChatID(ctx context.Context, tx *firestore.Transaction) (string, error) {

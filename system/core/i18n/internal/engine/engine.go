@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"path"
 	"strings"
+	"sync"
 
 	"github.com/BurntSushi/toml"
 )
@@ -22,6 +23,9 @@ const (
 type LocaleData map[string]map[string]string
 
 var (
+	// localeData は、言語ごとの翻訳データ。読み込み（Bot の居座り防止の再初期化など）と翻訳の読み取りが並行し得るため、
+	// 読み書きは localeMu を通す。
+	localeMu        sync.RWMutex
 	localeData      map[Language]LocaleData = make(map[Language]LocaleData)
 	defaultLanguage Language                = LanguageJA
 	defaultFallback Language                = LanguageJA
@@ -63,7 +67,9 @@ func LoadLocaleFileFS(f embed.FS, name string) error {
 	if _, err := toml.DecodeFS(f, name, &decoded); err != nil {
 		return fmt.Errorf("in toml.DecodeFS: %w", err)
 	}
+	localeMu.Lock()
 	localeData[lang] = decoded
+	localeMu.Unlock()
 	return nil
 }
 
@@ -105,11 +111,14 @@ func t(lang, fallback Language, namespace, key string, args ...interface{}) stri
 		namespace = splited[0]
 		key = splited[1]
 	}
-	if value := localeData[lang][namespace][key]; value != "" {
+	localeMu.RLock()
+	value, fallbackValue := localeData[lang][namespace][key], localeData[fallback][namespace][key]
+	localeMu.RUnlock()
+	if value != "" {
 		return formatText(value, args...)
 	}
-	if value := localeData[fallback][namespace][key]; value != "" {
-		return formatText(value, args...)
+	if fallbackValue != "" {
+		return formatText(fallbackValue, args...)
 	}
 	return fmt.Sprintf("TRANSLATION DATA NOT FOUND. [%s]: %s:%s", lang, namespace, key)
 }
