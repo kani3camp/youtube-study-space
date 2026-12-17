@@ -14,6 +14,7 @@ import { validateString } from '../lib/common'
 import {
 	fitSingleLineSize,
 	fitWorkNameSize,
+	isWorkNameTruncated,
 	type MeasureEm,
 	withBreakOpportunities,
 } from '../lib/seat-text-fit'
@@ -125,10 +126,18 @@ const WorkName: FC<FittedTextProps> = ({ text, lineWidthPx, memberOnly }) => {
 		[text, lineWidthPx, workNameSizes],
 	)
 	const sizePx = useMeasuredText(seatStrongFontWeight, computeSize)
+	// 省略した3行目は2行目のすぐ下に隠れている。切り取る範囲を広げると、その上端が見える。
+	const computeDescenderSpace = useCallback(
+		(measureEm: MeasureEm) =>
+			Number(!isWorkNameTruncated(text, lineWidthPx, sizePx, measureEm)),
+		[text, lineWidthPx, sizePx],
+	)
+	const hasDescenderSpace =
+		useMeasuredText(seatStrongFontWeight, computeDescenderSpace) === 1
 	const breakableText = useMemo(() => withBreakOpportunities(text), [text])
 	return (
 		<div
-			css={styles.workName}
+			css={[styles.workName, hasDescenderSpace && styles.descenderSpace]}
 			data-testid="seat-work-name"
 			style={{ fontSize: styles.seatPx(sizePx) }}
 		>

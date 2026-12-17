@@ -1,6 +1,7 @@
 import {
 	fitSingleLineSize,
 	fitWorkNameSize,
+	isWorkNameTruncated,
 	type MeasureEm,
 	splitAtBreaks,
 } from './seat-text-fit'
@@ -41,6 +42,18 @@ describe('splitAtBreaks', () => {
 			expect(splitAtBreaks(text).join('')).toBe(text)
 		},
 	)
+})
+
+describe('isWorkNameTruncated', () => {
+	test.each([
+		['typing', false],
+		['プレゼン資料作成', false],
+		['データベーススペシャリスト試験の午後問題', true],
+	])('%s: %s', (text, expected) => {
+		expect(isWorkNameTruncated(text, 130, fitGeneral(text), measureEm)).toBe(
+			expected,
+		)
+	})
 })
 
 describe('fitWorkNameSize', () => {

@@ -107,6 +107,18 @@ export const fitWorkNameSize = (
 	return Math.max(min, oneLineSize)
 }
 
+/** sizePx の大きさで、作業名が2行に収まらず「…」で省略されるか。 */
+export const isWorkNameTruncated = (
+	text: string,
+	lineWidthPx: number,
+	sizePx: number,
+	measureEm: MeasureEm,
+): boolean =>
+	countLines(
+		splitAtBreaks(text).map(measureEm),
+		(lineWidthPx * WIDTH_MARGIN) / sizePx,
+	) > 2
+
 /** 1行の文字を収める大きさ（px）。min より小さくはしない。 */
 export const fitSingleLineSize = (
 	text: string,

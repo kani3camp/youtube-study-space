@@ -149,6 +149,37 @@ describe('SeatBox text fitting', () => {
 		)
 	})
 
+	test.each([
+		['a general seat', {}],
+		['a member seat', memberSeat],
+	])(
+		'leaves room for the descenders on %s, without moving the texts or showing a hidden third line',
+		(_, seatProps) => {
+			const { unmount } = renderSeat(
+				{ user_display_name: 'gypqj', work_name: 'typing' },
+				seatProps,
+			)
+			for (const text of [
+				screen.getByText('gypqj'),
+				screen.getByTestId('seat-work-name'),
+			]) {
+				const { paddingBottom, marginBottom } = getComputedStyle(text)
+				expect(Number.parseFloat(paddingBottom)).toBeGreaterThan(0)
+				expect(marginBottom).toBe(`-${paddingBottom}`)
+			}
+			unmount()
+
+			renderSeat(
+				{ work_name: 'データベーススペシャリスト試験の午後問題' },
+				seatProps,
+			)
+			const { paddingBottom } = getComputedStyle(
+				screen.getByTestId('seat-work-name'),
+			)
+			expect(Number.parseFloat(paddingBottom)).toBe(0)
+		},
+	)
+
 	test('stops measuring after the person leaves', () => {
 		const fonts = new EventTarget()
 		Object.defineProperty(document, 'fonts', {
