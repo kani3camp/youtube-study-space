@@ -58,6 +58,17 @@ export function restrictionFrom(error: unknown): RestrictionCode | null {
 		: null
 }
 
+// 通信の失敗や混雑など、時間を置けば回復しうる失敗。認証の失効や利用制限は含めない。
+// APP_CHECK_REQUIREDは、通信できずにApp Checkのトークンを取れない場合も含む。
+export function isTemporaryFailure(error: unknown): error is RequestError {
+	return (
+		error instanceof RequestError &&
+		(error.status >= 500 ||
+			error.status === 429 ||
+			error.code === 'APP_CHECK_REQUIRED')
+	)
+}
+
 export type Loader = (
 	uid: string,
 	signal: AbortSignal,

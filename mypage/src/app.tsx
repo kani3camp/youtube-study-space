@@ -24,6 +24,7 @@ import { PublicFooter } from './components/public-footer'
 import { SiteHeader } from './components/site-header'
 import { ContactPage } from './contact'
 import {
+	isTemporaryFailure,
 	RequestError,
 	type RestrictionCode,
 	restrictionFrom,
@@ -66,6 +67,27 @@ const supportPurposeLabel = {
 	disclosure: '保存データの開示依頼',
 }
 const CookieSettings = createContext<() => void>(() => {})
+
+const supportRestart =
+	'届いた本人確認リンクをもう一度開いてください。開けない場合は、お問い合わせからご連絡ください。'
+
+// 依頼の本人確認では、通常のログインをやり直しても手続きが進まないため、依頼側のやり直し方を示す。
+// confirmは結果が分からない失敗でも送り直さず、リンクから新しく確認する。
+function supportMessage(error: unknown) {
+	const code = error instanceof RequestError ? error.code : ''
+	if (code === 'OAUTH_TRANSACTION_EXPIRED')
+		return `本人確認の有効期限が切れました。${supportRestart}`
+	if (code.startsWith('OAUTH_TRANSACTION_'))
+		return `本人確認の有効期限が切れたか、別の画面でやり直されています。${supportRestart}`
+	if (
+		code === 'PRIVACY_RECONSENT_REQUIRED' ||
+		code === 'POLICY_VERSION_OUTDATED'
+	)
+		return `プライバシーポリシーと利用規約が更新されています。${supportRestart}`
+	if (code.startsWith('SUPPORT_') || code === 'RATE_LIMITED')
+		return message(error)
+	return `本人確認を完了できませんでした。${supportRestart}`
+}
 
 function message(error: unknown) {
 	const code = error instanceof RequestError ? error.code : ''
@@ -523,7 +545,13 @@ export function createApp(
 				if (controller.current === current && !current.signal.aborted)
 					location.assign(url)
 			} catch (e) {
-				if (controller.current === current) setError(message(e))
+				if (controller.current === current)
+					// 開始前の一時的な失敗は、この画面のボタンからそのままやり直せる。
+					setError(
+						supportMode && !isTemporaryFailure(e)
+							? supportMessage(e)
+							: message(e),
+					)
 			} finally {
 				if (controller.current === current) {
 					controller.current = null
@@ -554,7 +582,8 @@ export function createApp(
 							現在のチャンネルではマイページを利用できません。新しくYouTubeチャンネルを確認してログインできます。
 						</p>
 					)}
-					{state.error === 'LOGOUT_FAILED' ? (
+					{/* 依頼の本人確認は既存のセッションを使わないため、ログアウトの失敗で止めない。 */}
+					{state.error === 'LOGOUT_FAILED' && !supportMode ? (
 						<>
 							<p role="alert">
 								ログアウトを完了できませんでした。もう一度お試しください。
@@ -587,6 +616,16 @@ export function createApp(
 										: '現在ログインをご利用いただけません。しばらくしてからお試しください。'}
 								</p>
 							)}
+							{/* 期限切れなどで手続きの用途が分からなくなると、依頼の本人確認からもここへ戻る。 */}
+							{!supportMode &&
+								(search.error === 'oauth_state_invalid' ||
+									search.error === 'oauth_transaction_expired') && (
+									<p>
+										ご依頼の本人確認の途中だった場合は、届いた本人確認リンクをもう一度開いてください。開けない場合は、
+										<Link to="/contact">お問い合わせ窓口</Link>
+										へご連絡ください。
+									</p>
+								)}
 							{supportMode && (
 								<p role="status">
 									この操作は依頼の本人確認です。保存データの削除やログインの解除は、この画面では実行しません。
@@ -646,7 +685,9 @@ export function createApp(
 	function ChannelConfirm() {
 		const state = useMemory()
 		const maintenance = useMaintenance()
-		const [supportFlow, setSupportFlow] = useState(false)
+		const [flow, setFlow] = useState<'unknown' | 'login' | 'support'>('unknown')
+		const [retry, setRetry] = useState<'ready' | 'checking' | null>(null)
+		const reload = useRef<() => void>(() => {})
 		const receipt = useContext(SupportReceipt)
 		const [channel, setChannel] = useState<ChannelConfirmation | null>(null)
 		const [error, setError] = useState<string | null>(null)
@@ -683,6 +724,7 @@ export function createApp(
 				hasChannel = false
 				setChannel(null)
 				setBusy(false)
+				setRetry(null)
 				confirming.current = false
 				if (markInterrupted)
 					setError(
@@ -701,6 +743,7 @@ export function createApp(
 				const c = new AbortController()
 				controller.current = c
 				setError(null)
+				setRetry((previous) => previous && 'checking')
 				void runtime
 					.channel(c.signal)
 					.then((data) => {
@@ -708,7 +751,8 @@ export function createApp(
 						channelGeneration.current = runtime.memory.generation
 						kind = data.purpose
 						supportConfirmation.current = data.purpose === 'support'
-						setSupportFlow(data.purpose === 'support')
+						setFlow(data.purpose)
+						setRetry(null)
 						if (data.purpose === 'support') {
 							hasChannel = true
 							setChannel(data)
@@ -729,6 +773,7 @@ export function createApp(
 					.catch((e) => {
 						if (disposed || c.signal.aborted || controller.current !== c) return
 						controller.current = null
+						setRetry(null)
 						if (
 							runtime.maintenance.getSnapshot().phase === 'active' ||
 							(e instanceof RequestError && e.code === 'MAINTENANCE_ACTIVE')
@@ -752,7 +797,8 @@ export function createApp(
 							})
 						} else {
 							if (e instanceof RequestError && e.code.startsWith('SUPPORT_'))
-								setSupportFlow(true)
+								setFlow('support')
+							if (isTemporaryFailure(e)) setRetry('ready')
 							setError(message(e))
 						}
 					})
@@ -783,6 +829,7 @@ export function createApp(
 			}
 			window.addEventListener('pagehide', pagehide)
 			window.addEventListener('pageshow', pageshow)
+			reload.current = load
 			load()
 			return () => {
 				disposed = true
@@ -833,7 +880,10 @@ export function createApp(
 					}
 					const restriction = restrictionFrom(e)
 					if (restriction) setRestriction(restriction)
-					else setError(message(e))
+					else
+						setError(
+							channel.purpose === 'support' ? supportMessage(e) : message(e),
+						)
 					setBusy(false)
 					confirming.current = false
 				}
@@ -889,11 +939,28 @@ export function createApp(
 								</button>
 							</>
 						) : (
-							<p role={error ? 'alert' : 'status'}>
-								{error ?? 'チャンネルを確認しています…'}
-							</p>
+							<>
+								<p role={error ? 'alert' : 'status'}>
+									{error ?? 'チャンネルを確認しています…'}
+								</p>
+								{retry && (
+									<button
+										className="button primary full-width"
+										type="button"
+										disabled={retry === 'checking'}
+										onClick={() => reload.current()}
+									>
+										{retry === 'checking' ? '確認しています…' : '再試行'}
+									</button>
+								)}
+							</>
 						)}
-						{supportFlow ? (
+						{flow === 'unknown' && error && (
+							<Link className="manage-link" to="/contact">
+								ご依頼の本人確認の場合は、受付窓口へ
+							</Link>
+						)}
+						{flow === 'support' ? (
 							<Link className="manage-link" to="/contact">
 								受付窓口へ戻る
 							</Link>
