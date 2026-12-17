@@ -4,6 +4,7 @@ import * as path from 'node:path'
 import * as util from 'node:util'
 import {
 	BaseCredentials,
+	CachedCloudAssembly,
 	DiffMethod,
 	ExpandStackSelection,
 	type ICloudAssemblySource,
@@ -1745,7 +1746,9 @@ export const runFromEnvironment = async (
 				env: production ? { CDK_GITHUB_PRODUCTION_MODE: args.mode } : {},
 			})
 			// 本番の作成・実行で同じ合成結果を使い、Transform / Fn::Transform やネストスタックがないことも確かめる。
-			await using assembly = productionDeploy ? await synthToolkit.synth(cx) : undefined
+			// NOTE: Toolkit.synth() は使わない。表示のためにキャッシュ中のテンプレートから Rules.CheckBootstrapVersion を
+			// 取り除くため、CloudFormation へ送るテンプレートと異なるものを比較・確認に使うことになる。
+			await using assembly = productionDeploy ? new CachedCloudAssembly(await cx.produce()) : undefined
 			let activeToolkit = synthToolkit
 			if (assembly !== undefined && productionCfnClient !== undefined) {
 				const synthesizedTemplate = assembly.cloudAssembly.getStackByName(args.config.stackName).template
