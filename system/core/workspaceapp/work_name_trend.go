@@ -8,6 +8,8 @@ import (
 	"io"
 	"log/slog"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"cloud.google.com/go/firestore"
 	"github.com/openai/openai-go/v2" // imported as openai
@@ -304,7 +306,8 @@ func newWorkNameTrendResponseParams(userInput string) responses.ResponseNewParam
 		Store: openai.Bool(false),
 		Instructions: openai.String(`作業内容の一覧を改行区切りで入力します。
 作業内容のトレンドのジャンルをランキング形式で上位5個を列挙してください。
-ランキングでは、そのジャンル名、代表的な作業項目（例）を含めるようにしてください。
+ランキングの各項目には、ジャンル名（genre）と、代表的な作業項目（examples）を別々に入れてください。
+genre は「語学」「プログラミング」のような短い分類名だけにしてください。「（例：英単語、TOEIC）」のような例やかっこ書きは genre に付けず、作業項目は examples にだけ入れてください。
 ただし、トレンドになっているとは言い難いものは、無理にランキングする必要はありません。
 絵文字だけの作業内容もありますが、絵文字から意味を推測してください。
 その他、作業内容の意味がわかりづらいものは集計では無視してください。
@@ -333,7 +336,7 @@ func newWorkNameTrendResponseParams(userInput string) responses.ResponseNewParam
 										},
 										"genre": map[string]interface{}{
 											"type":        "string",
-											"description": "ジャンル名",
+											"description": "ジャンル名。短い分類名だけを入れる。作業項目の例やかっこ書き（例：…）は含めず、例は examples に入れる",
 										},
 										"count": map[string]interface{}{
 											"type":        "integer",
@@ -342,7 +345,7 @@ func newWorkNameTrendResponseParams(userInput string) responses.ResponseNewParam
 										},
 										"examples": map[string]interface{}{
 											"type":        "array",
-											"description": "代表的な作業項目抽出例",
+											"description": "代表的な作業項目の例。ジャンル名には含めず、ここにだけ入れる",
 											"minItems":    1,
 											"maxItems":    5,
 											"items": map[string]interface{}{
@@ -504,9 +507,20 @@ func parseWorkNameTrendRankings(outputText string) ([]repository.WorkNameTrendRa
 			examples = append(examples, *example)
 		}
 
+		genre := *item.Genre
+		if stripped := stripTrailingExampleParentheticals(genre); stripped != genre {
+			if stripped == "" {
+				return nil, &WorkNameTrendResponseError{
+					FailureReason:  WorkNameTrendFailureSchemaMismatch,
+					ValidationCode: "genre_example_only",
+				}
+			}
+			genre = stripped
+		}
+
 		rankings = append(rankings, repository.WorkNameTrendRanking{
 			Rank:     rank,
-			Genre:    *item.Genre,
+			Genre:    genre,
 			Count:    *item.Count,
 			Examples: examples,
 		})
@@ -559,4 +573,88 @@ func normalizeWorkNameTrendRankings(rankings []repository.WorkNameTrendRanking) 
 		return []repository.WorkNameTrendRanking{}
 	}
 	return rankings
+}
+
+// stripTrailingExampleParentheticals は、ジャンル名の末尾に付いた「例を示すかっこ書き」だけを取り除く。
+// 例は examples に別で保存されるため、ジャンル名に重ねて持たない（AI が指示を守らなかった場合の最終防衛線）。
+//
+// 取り除く対象は、全角・半角どちらのかっこでも、かっこ内が例の印（「例」「例えば」「e.g.」「eg」「for example」）で
+// 始まるもの（例: 「語学（例：英単語、TOEIC）」「語学 (e.g. TOEIC)」「語学（例）」）。
+// 「C++（競プロ）」のように名前そのものに必要なかっこ書きは残す。
+// 取り除いた結果が空になる場合は空文字を返す。呼び出し側が不正な応答として扱う。
+func stripTrailingExampleParentheticals(genre string) string {
+	s := strings.TrimSpace(genre)
+	for {
+		open, ok := trailingParenthesisStart(s)
+		if !ok {
+			return s
+		}
+		inner := s[open:]
+		// inner は「(…)」全体。先頭と末尾の1文字（かっこ）を除く。
+		_, openSize := utf8.DecodeRuneInString(inner)
+		_, closeSize := utf8.DecodeLastRuneInString(inner)
+		if !isExampleMarkerContent(inner[openSize : len(inner)-closeSize]) {
+			return s
+		}
+		s = strings.TrimSpace(s[:open])
+	}
+}
+
+// trailingParenthesisStart は、末尾が閉じかっこのとき、対応する開きかっこのバイト位置を返す。
+// 全角・半角のかっこは同じ種類として数え、入れ子にも対応する。対応が取れない場合は false を返す。
+func trailingParenthesisStart(s string) (int, bool) {
+	last, _ := utf8.DecodeLastRuneInString(s)
+	if last != ')' && last != '）' {
+		return 0, false
+	}
+	depth := 0
+	for i := len(s); i > 0; {
+		r, size := utf8.DecodeLastRuneInString(s[:i])
+		i -= size
+		switch r {
+		case ')', '）':
+			depth++
+		case '(', '（':
+			depth--
+			if depth == 0 {
+				return i, true
+			}
+		}
+	}
+	return 0, false
+}
+
+// isExampleMarkerContent は、かっこの中身が「例の印」で始まるかを返す。
+func isExampleMarkerContent(inner string) bool {
+	inner = strings.TrimSpace(inner)
+	lower := strings.ToLower(inner)
+
+	for _, marker := range []string{"e.g.", "e.g", "for example"} {
+		if strings.HasPrefix(lower, marker) {
+			return true
+		}
+	}
+	// 英字の "eg" は "Egypt" などと区別するため、直後が英数字でないときだけ印とみなす。
+	if rest, ok := strings.CutPrefix(lower, "eg"); ok {
+		next, _ := utf8.DecodeRuneInString(rest)
+		return rest == "" || (!unicode.IsLetter(next) && !unicode.IsDigit(next))
+	}
+
+	// 「例えば」は名前そのものの語としてかっこの先頭に来ることがないため、区切りなしでも印とみなす。
+	if strings.HasPrefix(inner, "例えば") || strings.HasPrefix(inner, "たとえば") {
+		return true
+	}
+	if rest, ok := strings.CutPrefix(inner, "例"); ok {
+		if rest == "" {
+			return true
+		}
+		next, _ := utf8.DecodeRuneInString(rest)
+		if unicode.IsSpace(next) || strings.ContainsRune(":：、，,", next) {
+			return true
+		}
+		// 区切りなしの「（例英単語、TOEIC）」は、列挙の区切りを含むときだけ例とみなす。
+		// 「（例外処理）」「（例題集）」のような名前そのもののかっこは残す。
+		return strings.ContainsAny(rest, "、，,・/／")
+	}
+	return false
 }

@@ -944,3 +944,131 @@ func TestNormalizeWorkNameTrendRankings(t *testing.T) {
 		assert.Equal(t, input, rankings)
 	})
 }
+
+func TestStripTrailingExampleParentheticals(t *testing.T) {
+	cases := []struct {
+		name  string
+		input string
+		want  string
+	}{
+		{"全角かっこと全角コロン", "語学（例：英単語、TOEIC）", "語学"},
+		{"半角かっこと半角コロン", "語学(例: 英単語, TOEIC)", "語学"},
+		{"全角かっこに半角コロン", "語学（例: 英単語）", "語学"},
+		{"半角かっこに全角コロン", "語学(例：英単語)", "語学"},
+		{"コロンなしで空白区切り", "語学（例 英単語、TOEIC）", "語学"},
+		{"コロンも空白もなく列挙が続く", "語学（例英単語、TOEIC）", "語学"},
+		{"例えば", "語学（例えば英単語）", "語学"},
+		{"例のみ", "語学（例）", "語学"},
+		{"かっこの前後の空白", "  語学  （ 例 ： 英単語 ）  ", "語学"},
+		{"e.g.", "Study (e.g. TOEIC, math)", "Study"},
+		{"e.g. 大文字とコロン", "Study（E.G.: TOEIC）", "Study"},
+		{"eg", "Study (eg: TOEIC)", "Study"},
+		{"for example", "Study (for example: TOEIC)", "Study"},
+		{"例のかっこの中の入れ子", "プログラミング（例：Go（言語）、Rust）", "プログラミング"},
+		{"例のかっこが連続", "語学（例：英単語）（例：TOEIC）", "語学"},
+		{"名前のかっこの後ろに例", "C++（競プロ）（例：AtCoder）", "C++（競プロ）"},
+		{"かっこなし", "語学", "語学"},
+		{"名前そのもののかっこ", "C++（競プロ）", "C++（競プロ）"},
+		{"半角の名前のかっこ", "Python (data)", "Python (data)"},
+		{"例外で始まるかっこ", "実装（例外処理）", "実装（例外処理）"},
+		{"例題で始まるかっこ", "数学（例題集）", "数学（例題集）"},
+		{"egで始まる単語", "旅行（Egypt）", "旅行（Egypt）"},
+		{"exで始まるかっこ", "仕事（ex-Google）", "仕事（ex-Google）"},
+		{"例が先頭でも末尾でないかっこは残す", "（例：A）語学", "（例：A）語学"},
+		{"閉じかっこが対応しない", "語学 例：英単語）", "語学 例：英単語）"},
+		{"開きかっこだけ", "語学（例：英単語", "語学（例：英単語"},
+		{"例のかっこだけで空になる", "（例：英単語、TOEIC）", ""},
+		{"例のかっこだけ（半角）", "(e.g. TOEIC)", ""},
+		{"例のかっこが重なって空になる", "（例）（例：A）", ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.want, stripTrailingExampleParentheticals(tc.input))
+		})
+	}
+}
+
+func TestParseWorkNameTrendRankings_StripsExampleParentheticalFromGenre(t *testing.T) {
+	t.Run("ジャンル名の例のかっこを外し、examplesはそのまま残す", func(t *testing.T) {
+		rankings, err := parseWorkNameTrendRankings(`{"rankings":[` +
+			`{"rank":1,"genre":"語学（例：英単語、TOEIC）","count":3,"examples":["英単語","TOEIC"]},` +
+			`{"rank":2,"genre":"C++（競プロ）","count":2,"examples":["AtCoder"]},` +
+			`{"rank":3,"genre":"Study (e.g. math)","count":1,"examples":["math"]}` +
+			`]}`)
+
+		require.NoError(t, err)
+		assert.Equal(t, []repository.WorkNameTrendRanking{
+			{Rank: 1, Genre: "語学", Count: 3, Examples: []string{"英単語", "TOEIC"}},
+			{Rank: 2, Genre: "C++（競プロ）", Count: 2, Examples: []string{"AtCoder"}},
+			{Rank: 3, Genre: "Study", Count: 1, Examples: []string{"math"}},
+		}, rankings)
+	})
+
+	t.Run("examplesの作業項目名にあるかっこは変更しない", func(t *testing.T) {
+		rankings, err := parseWorkNameTrendRankings(`{"rankings":[{"rank":1,"genre":"語学","count":1,"examples":["英単語（例：unit1）"]}]}`)
+
+		require.NoError(t, err)
+		assert.Equal(t, []string{"英単語（例：unit1）"}, rankings[0].Examples)
+	})
+
+	t.Run("例のかっこだけのジャンル名は不正な応答として拒否する", func(t *testing.T) {
+		_, err := parseWorkNameTrendRankings(`{"rankings":[{"rank":1,"genre":"（例：英単語）","count":1,"examples":["英単語"]}]}`)
+
+		var respErr *WorkNameTrendResponseError
+		require.ErrorAs(t, err, &respErr)
+		assert.Equal(t, WorkNameTrendFailureSchemaMismatch, respErr.FailureReason)
+		assert.Equal(t, "genre_example_only", respErr.ValidationCode)
+	})
+}
+
+func TestUpdateWorkNameTrend_SavesGenreWithoutExampleParenthetical(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if err := json.NewEncoder(w).Encode(completedMessagePayload(
+			"resp_genre_with_example",
+			`{"rankings":[{"rank":1,"genre":"語学（例：英単語、リスニング）","count":2,"examples":["英単語","リスニング"]}]}`,
+		)); err != nil {
+			t.Errorf("write provider response: %v", err)
+		}
+	}))
+	defer server.Close()
+
+	fixedNow := time.Date(2026, time.May, 10, 12, 0, 0, 0, time.UTC)
+	mockDB := mock_myfirestore.NewMockRepository(ctrl)
+	mockFirestoreClient := mock_myfirestore.NewMockDBClient(ctrl)
+
+	mockDB.EXPECT().ReadActiveWorkNameSeats(gomock.Any(), true).Return([]repository.SeatDoc{{WorkName: "英単語"}}, nil).Times(1)
+	mockDB.EXPECT().ReadActiveWorkNameSeats(gomock.Any(), false).Return([]repository.SeatDoc{{WorkName: "リスニング"}}, nil).Times(1)
+	mockDB.EXPECT().FirestoreClient().Return(mockFirestoreClient).Times(1)
+
+	var saved *repository.WorkNameTrendDoc
+	mockDB.EXPECT().UpdateWorkNameTrend(gomock.Any(), gomock.Any(), gomock.Any()).
+		DoAndReturn(func(ctx context.Context, tx *firestore.Transaction, doc repository.WorkNameTrendDoc) error {
+			saved = &doc
+			return nil
+		}).
+		Times(1)
+	mockFirestoreClient.EXPECT().RunTransaction(gomock.Any(), gomock.Any()).
+		DoAndReturn(func(ctx context.Context, f func(context.Context, *firestore.Transaction) error, opts ...firestore.TransactionOption) error {
+			return f(ctx, &firestore.Transaction{})
+		}).
+		Times(1)
+
+	app := WorkspaceApp{
+		Repository:                 mockDB,
+		nowFunc:                    func() time.Time { return fixedNow },
+		workNameTrendOpenAIBaseURL: server.URL,
+	}
+
+	require.NoError(t, app.UpdateWorkNameTrend(context.Background(), "synthetic-test-key"))
+	require.NotNil(t, saved)
+	assert.Equal(t, repository.WorkNameTrendDoc{
+		Ranking: []repository.WorkNameTrendRanking{
+			{Rank: 1, Genre: "語学", Count: 2, Examples: []string{"英単語", "リスニング"}},
+		},
+		RankedAt: fixedNow,
+	}, *saved)
+}
