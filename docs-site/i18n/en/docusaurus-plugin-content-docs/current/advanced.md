@@ -1,44 +1,23 @@
 ---
 
 title: Advanced Commands
-description: "Take a break (!break), get back to work (!resume), toggle rank display (!rank) and set your favorite work time or color (!my)."
+description: "Take a break (!break), get back to work (!resume), and set your favorite work time or color (!my)."
 sidebar_position: 3
 ---
-
-## !rank
-
-### Toggle rank display mode
-
-```
-!rank
-```
-
-Toggle rank display mode on/off.
 
 ## !my
 
 You can set your favorite settings for each user.
 Currently supported settings are:
 
-- Rank display mode on/off
 - Change/reset your favorite work time (default work time)
 - Set/reset your favorite color
 
 You need to specify at least one option.
 
-### Set rank display mode on/off
-
-#### Turn rank display mode on.
-
-```
-!my rank on
-```
-
-#### Turn rank display mode off.
-
-```
-!my rank off
-```
+:::info
+Rank points (RP) and rank display (`!rank`, `!my rank on/off`) have ended. Your seat color still changes with your total work time, and you get one ★ for every 1000 hours.
+:::
 
 ### Set favorite work time
 
