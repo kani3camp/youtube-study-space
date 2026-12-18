@@ -199,13 +199,29 @@ describe('menu catalog: numbers must be written as integers like the bot require
 	})
 })
 
-// Go の encoding/json と同じく、欄の名前の大文字小文字を区別せず、同じ欄が複数あれば後ろを使う。
+// 欄は名前が完全に一致するものだけを読む。大文字・小文字だけが違う名前の欄があれば、Bot と同じく一覧ごと捨てる
+// （Go の encoding/json は大文字・小文字を区別せずに当てはめるため、読み方が食い違わないようにする）。
+// 同じ名前の欄が複数あれば、JSON.parse も Go も後ろを使う。
 describe('menu catalog: field matching follows the bot', () => {
-	test('matches field names without regard to ASCII case', () => {
+	test('rejects field names that differ from the read fields only in case', () => {
 		const body =
 			'{"SchemaVersion":1,"ITEMS":[{"Number":1,"CODE":"a","Names":{"JA":"あ"},"Image":"https://example.com/a.svg","ONSALE":true}]}'
-		const result = parseMenuCatalog(body)
-		expect(result.ok && result.catalog.items[0].name).toBe('あ')
+		expect(parseMenuCatalog(body).ok).toBe(false)
+	})
+
+	test('ignores unknown fields whose names do not fold to a read field', () => {
+		const result = parseMenuCatalog(
+			'{"schemaVersion":1,"items":[{"number":1,"code":"a","names":{"ja":"あ","JAPANESE":"x"},"image":"https://example.com/a.svg","onSale":true,"ıtems":1,"onSales":false}]}',
+		)
+		expect(result.ok && result.catalog.items[0].onSale).toBe(true)
+	})
+
+	test('does not treat a number as an object', () => {
+		expect(
+			parseMenuCatalog(
+				'{"schemaVersion":1,"items":[{"number":1,"code":"a","names":5,"image":"https://example.com/a.svg","onSale":true}]}',
+			).ok,
+		).toBe(false)
 	})
 
 	test('uses the last of repeated fields', () => {

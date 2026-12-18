@@ -76,22 +76,47 @@ const readInteger = (value: unknown): number | undefined => {
 }
 
 const isObject = (value: unknown): value is Record<string, unknown> =>
-	typeof value === 'object' && value !== null && !Array.isArray(value)
+	typeof value === 'object' &&
+	value !== null &&
+	!Array.isArray(value) &&
+	!(value instanceof RawNumber)
+
+/** 欄の値。名前が完全に一致する欄だけを読む（同じ欄が複数あれば、JSON.parse と Go のどちらも後ろのものを使う）。 */
+const field = (object: Record<string, unknown>, name: string): unknown =>
+	Object.hasOwn(object, name) ? object[name] : undefined
 
 /**
- * 欄の値。Go の encoding/json と同じく、欄の名前の英字の大文字小文字を区別せず、
- * 同じ欄が複数あれば後ろのものを使う。
+ * Go の strings.EqualFold（Unicode の単純な大文字小文字の対応）で、英字だけの名前 ascii と同じとみなされる文字列か。
+ * 英字に対応する ASCII 以外の文字は、ſ（U+017F）と K（U+212A、ケルビン記号）だけである。
  */
-const field = (object: Record<string, unknown>, name: string): unknown => {
-	const lower = name.toLowerCase()
-	let found: unknown
-	for (const key of Object.keys(object)) {
-		if (key === name || key.toLowerCase() === lower) {
-			found = object[key]
-		}
+const foldsToAscii = (key: string, ascii: string): boolean => {
+	const chars = Array.from(key)
+	if (chars.length !== ascii.length) {
+		return false
 	}
-	return found
+	return chars.every((char, index) => {
+		const folded =
+			char === '\u017f' ? 's' : char === '\u212a' ? 'k' : char.toLowerCase()
+		return folded.length === 1 && folded === ascii[index].toLowerCase()
+	})
 }
+
+/**
+ * 読む欄と大文字・小文字だけが違う名前の欄があるか。
+ * Go の encoding/json は欄の名前の大文字・小文字を区別せずに当てはめるため、そうした欄があると
+ * Bot と配信画面で番号や販売状況が食い違いうる。Bot と同じく、一覧ごと捨てる。
+ */
+const hasCaseVariantKey = (
+	object: Record<string, unknown>,
+	names: readonly string[],
+): boolean =>
+	Object.keys(object).some((key) =>
+		names.some((name) => key !== name && foldsToAscii(key, name)),
+	)
+
+const CATALOG_KEYS = ['schemaVersion', 'items'] as const
+const ITEM_KEYS = ['number', 'code', 'names', 'image', 'onSale'] as const
+const NAMES_KEYS = ['ja'] as const
 
 /**
  * Go の unicode.IsSpace と同じ空白（JavaScript の trim とは U+0085 と U+FEFF が違う）。
@@ -198,6 +223,9 @@ const validateMenuCatalog = (root: unknown): MenuCatalogParseResult => {
 	if (!isObject(root)) {
 		return invalid('body is not a catalog object')
 	}
+	if (hasCaseVariantKey(root, CATALOG_KEYS)) {
+		return invalid('catalog has a key that differs only in case')
+	}
 	if (
 		readInteger(field(root, 'schemaVersion')) !== MENU_CATALOG_SCHEMA_VERSION
 	) {
@@ -216,6 +244,9 @@ const validateMenuCatalog = (root: unknown): MenuCatalogParseResult => {
 		if (!isObject(rawItem)) {
 			return invalid(`items[${index}] is not an object`)
 		}
+		if (hasCaseVariantKey(rawItem, ITEM_KEYS)) {
+			return invalid(`items[${index}] has a key that differs only in case`)
+		}
 		const number = readInteger(field(rawItem, 'number'))
 		if (number === undefined || number < 1) {
 			return invalid(`items[${index}].number must be 1 or more`)
@@ -231,6 +262,11 @@ const validateMenuCatalog = (root: unknown): MenuCatalogParseResult => {
 			return invalid(`items[${index}].code is duplicated`)
 		}
 		const names = field(rawItem, 'names')
+		if (isObject(names) && hasCaseVariantKey(names, NAMES_KEYS)) {
+			return invalid(
+				`items[${index}].names has a key that differs only in case`,
+			)
+		}
 		const name = isObject(names) ? field(names, 'ja') : undefined
 		if (typeof name !== 'string' || isBlank(name)) {
 			return invalid(`items[${index}].names.ja is empty`)

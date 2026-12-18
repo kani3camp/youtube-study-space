@@ -128,9 +128,12 @@ describe('useMenuCatalog', () => {
 			.mockResolvedValueOnce(jsonResponse(configured(wire(wireItem(7)))))
 		const { result } = render()
 		await flush()
+		const loaded = result.current
 		for (let attempt = 0; attempt < 6; attempt++) {
 			await advance(MENU_CATALOG_REFRESH_MS)
 			expect(catalogNumbers(result.current), `attempt ${attempt}`).toEqual([1])
+			// 読み込み済みなら、未取得の応答や壊れた一覧で状態を作り直さない（むだな再描画を避ける）。
+			expect(result.current, `attempt ${attempt}`).toBe(loaded)
 		}
 		await advance(MENU_CATALOG_REFRESH_MS)
 		expect(catalogNumbers(result.current)).toEqual([7])

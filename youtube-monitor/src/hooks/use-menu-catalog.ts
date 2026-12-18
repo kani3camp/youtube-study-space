@@ -45,12 +45,11 @@ const apply = (
 	if (!response.configured) {
 		return { mode: 'firestore' }
 	}
-	const before = previous.mode === 'catalog' ? previous.catalog : undefined
+	// 未取得の応答や壊れた一覧では、今の状態をそのまま返す（読み込み済みなら最後に読めた一覧を使い続け、再描画も起こさない）。
 	if (!response.catalog) {
-		return before === undefined
-			? previous
-			: { mode: 'catalog', catalog: before }
+		return previous
 	}
+	const before = previous.mode === 'catalog' ? previous.catalog : undefined
 	// 内容が同じなら同じ状態を返し、60秒ごとの読み直しで画面の再計算を起こさない。
 	if (before && isSameMenuCatalog(before, response.catalog)) {
 		return previous
