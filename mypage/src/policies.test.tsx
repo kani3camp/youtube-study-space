@@ -318,7 +318,7 @@ describe('public policy rendering', () => {
 			'施行日：<time dateTime="2026-11-22">2026-11-22</time>',
 		)
 		expect(privacy).toContain(
-			'最終改定日：<time dateTime="2026-12-18">2026-12-18</time>',
+			'最終改定日：<time dateTime="2026-12-20">2026-12-20</time>',
 		)
 		expect(terms).toContain(
 			'施行日：<time dateTime="2026-11-22">2026-11-22</time>',
@@ -333,7 +333,7 @@ describe('public policy rendering', () => {
 		)
 		const purposes = html.split('<h2>第3節')[1]?.split('<h2>第4節')[0]
 		expect(purposes).toContain(
-			'<li>利用者が入力した作業名を集計し、どのような作業が多いかの傾向を配信画面などに表示するため</li><li>使い方に困っている利用者へ、ライブチャットで案内を返すため</li><li>入室のコマンドに書かれた作業時間を読み取り、作業名と時間を分けて入室できるようにするため</li>',
+			'<li>利用者が入力した作業名を集計し、どのような作業が多いかの傾向を配信画面などに表示するため</li><li>使い方に困っている利用者へ、ライブチャットで案内を返すため</li><li>入室のコマンドに書かれた入室時間（「30分」など）を読み取り、作業名と分けて入室できるようにするため</li>',
 		)
 		const sending = html
 			.split('<h3 id="ai-processing">AIサービスへの送信</h3>')[1]
@@ -345,7 +345,7 @@ describe('public policy rendering', () => {
 			'<li>作業の傾向の集計：入室中の利用者が入力した作業名</li>',
 		)
 		expect(sending).toContain(
-			'<li>入室のコマンドに書かれた時間の読み取り：そのコマンドに入力された作業名（時間の表記を含む）</li>',
+			'<li>入室のコマンドに書かれた入室時間の読み取り：そのコマンドに入力された作業名（例：「!in 数学 30分」なら「数学 30分」。「!in」は送らず、時間の書き方も含みます）</li>',
 		)
 		expect(sending).toContain(
 			'使い方の案内が必要かどうかの判定：ライブチャットのメッセージの本文</li>',
