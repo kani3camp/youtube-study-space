@@ -552,6 +552,36 @@ describe('app interactive flows', () => {
 		expect(started[0]?.[1]?.headers).not.toHaveProperty('Authorization')
 	})
 
+	it('keeps the support verification disabled and sends nothing when the request link is invalid', async () => {
+		const { session } = sessionFixture()
+		const { services } = consentFixture()
+		const request = vi.fn<typeof fetch>(async (path) => {
+			if (path === '/api/public/mypage-status') return status(false)
+			if (path === '/api/auth/session/complete')
+				return new Response(null, { status: 204 })
+			if (String(path).startsWith('/api/mypage')) return Response.json(fixture)
+			throw new Error(`unexpected request: ${String(path)}`)
+		})
+		const runtime = makeRuntime(session, request)
+		await renderApp({
+			entry: '/login?supportInvalid=true',
+			runtime,
+			services,
+		})
+		await flush(20)
+		expect(mainText()).toContain('本人確認リンクが無効です。')
+		// 依頼の入口は同意済みとして扱われるため、開始を止めるのは無効リンクの判定だけである。
+		const start = button('同意して本人確認を始める')
+		expect(start?.disabled).toBe(true)
+		await act(async () => {
+			start?.click()
+		})
+		await flush()
+		expect(
+			request.mock.calls.filter(([path]) => path === '/api/auth/youtube/start'),
+		).toHaveLength(0)
+	})
+
 	it('retries a temporary channel failure in place and still requires the explicit support confirmation', async () => {
 		const { session } = sessionFixture()
 		const { services } = consentFixture()
