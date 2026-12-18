@@ -137,7 +137,7 @@ Cloud Run `mypage-api` は、3 つの Secret（`mypage-oauth-client-id` / `mypag
 
 - 受け入れるのは、Service の in-place update のうち、3 つの Secret 参照の版番号だけが変わるものです。image・ほかの環境変数とその順序・Secret の名前・実行 SA・公開範囲・容量・トラフィックは、refresh 後の State と同じでなければなりません。差し替え先の版は `MYPAGE_RUNTIME_SETTINGS_JSON` と一致する必要があります（[`runtime_contract.py`](scripts/runtime_contract.py) の `secret_version_rotation`）。
 - 版は上げても下げてもかまいません。同じ経路で元の版に戻せます。
-- 版の差し替えは、Plan 全体で唯一の変更でなければなりません。ほかの資源の作成・更新・削除・置換・移動、公開 Invoker の取り込み、ほかのレビュー済みの遷移が同じ Plan にあると、削除を取り除く前の Plan 全体で判定して止めます（`runtime-secret-rotation-alone`）。そのため、削除を承認する経路とも同時には使えません。
+- 版の差し替えは、Plan 全体で唯一の変更でなければなりません。ほかの資源の作成・更新・削除・置換・移動、対象の Service 自身の移動、公開 Invoker の取り込み、ほかのレビュー済みの遷移が同じ Plan にあると、削除を取り除く前の Plan 全体で判定して止めます（`runtime-secret-rotation-alone`）。root output の作成・更新・削除が混ざる場合も止めます（`runtime-secret-rotation-outputs`）。そのため、削除を承認する経路とも同時には使えません。
 - コンソールや `gcloud` で Service の版を直接変えると、これまでどおり refresh の差分（drift）として止まります。版は Terraform の外で変えないでください。
 - Plan の前に、指定した版が `ENABLED` であることを読み取りで確かめます（`runtime-secret-version-enabled`）。
 - 手動 Plan の Job Summary には、`Pinned Secret version changes` の表に、変わる環境変数の名前と版番号の前後を出します。Secret の値と名前は出しません。
@@ -183,10 +183,18 @@ Cloud Run `mypage-api` は、3 つの Secret（`mypage-oauth-client-id` / `mypag
 
 **確かめ方**
 
+照合する先（以下「期待するプロジェクト」と「確かめる URL」）は、行った作業で変わります。
+
+| 作業 | 期待するプロジェクト | 確かめる URL |
+| --- | --- | --- |
+| 本番を移行先へ切り替えた | 移行先 | `https://moku.work/` |
+| 本番を元のクライアントへ戻した | 本番プロジェクト（旧マイページ用クライアントがあるところ） | `https://moku.work/` |
+| DEV で同じ値の新しい版に差し替えて試した | DEV のプロジェクト（今の DEV のクライアントのまま） | DEV の公開 URL |
+
 1. もう一度 `operation=plan` を実行し、更新が 0 件（すべて no-op）になることを確かめる。
-2. ログアウトした状態で `https://moku.work/` からログインを始め、Google の同意画面のアドレスバーにある `client_id` の先頭の数字が、移行先のプロジェクト番号であることを確かめる。最後までログインでき、マイページが表示されることを確かめる。
+2. ログアウトした状態で、確かめる URL からログインを始める。Google の同意画面のアドレスバーにある `client_id` の先頭の数字が、期待するプロジェクトの番号であることを確かめる。最後までログインでき、マイページが表示されることを確かめる。
 3. Cloud Run `mypage-api` のログに、新しいリビジョンからの起動失敗や OAuth の失敗（`OAUTH_FAILED`）が続いていないことを確かめる。
-4. 移行先の「API とサービス」で、YouTube Data API v3 の呼び出しが記録されていることを確かめる。
+4. 期待するプロジェクトの「API とサービス」で、YouTube Data API v3 の呼び出しが記録されていることを確かめる。
 
 **利用者への影響**: 切り替えはリビジョンの切り替えだけで、止まる時間はほぼありません。ログイン済みの状態は Firebase のセッションなので続きます。新しいクライアントなので、次にログインするときに同意画面がもう一度出ます。切り替えの瞬間にログインの途中だった人（最長 10 分）は失敗するので、やり直してもらいます。記録はチャンネル ID に結び付いているので、同じアカウントで同じ記録に入れます。
 

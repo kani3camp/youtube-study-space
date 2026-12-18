@@ -1044,9 +1044,11 @@ def validate_secret_rotation_scope(plan):
     """Planが番号固定のSecret版を差し替えるなら、それがPlan全体で唯一の変更であることを求める。
 
     差し替えるPlanならTrue、差し替えを含まないPlanならFalseを返す。削除を取り除く前の
-    Plan全体に使う。対象Serviceのupdateがただ1つで、ほかの資源はすべてimport・置換・
-    移動を伴わないno-opでなければならない（作成・更新・削除・公開Invokerの取り込みや、
-    ほかのレビュー済み遷移との同時実行は認めない）。
+    Plan全体に使う。
+    - 対象Serviceを含むすべての資源が、移動（previous_address）やdeposedを伴わないこと。
+    - 対象Serviceのupdateがただ1つで、ほかの資源はすべてimport・置換を伴わないno-opであること
+      （作成・更新・削除・公開Invokerの取り込みや、ほかのレビュー済み遷移との同時実行は認めない）。
+    - root outputがすべてno-opであること（Job Summaryに出ない変化を承認の対象に混ぜない）。
     """
     changes = plan.get("resource_changes", []) or []
     c.need(type(changes) is list and all(type(item) is dict for item in changes), "runtime-plan-resources")
@@ -1055,12 +1057,15 @@ def validate_secret_rotation_scope(plan):
         return False
     c.need(len(rotating) == 1, "runtime-secret-rotation-alone")
     for item in changes:
+        c.need(not item.get("previous_address") and not item.get("deposed"), "runtime-secret-rotation-alone")
         if item is rotating[0]:
             continue
         change = item.get("change") or {}
         c.need(change.get("actions") == ["no-op"] and not change.get("importing") and
-               not change.get("replace_paths") and not item.get("previous_address") and
-               not item.get("deposed"), "runtime-secret-rotation-alone")
+               not change.get("replace_paths"), "runtime-secret-rotation-alone")
+    outputs = plan.get("output_changes") or {}
+    c.need(type(outputs) is dict and all(type(change) is dict and change.get("actions") == ["no-op"]
+                                         for change in outputs.values()), "runtime-secret-rotation-outputs")
     return True
 
 

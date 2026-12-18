@@ -34,7 +34,12 @@ for rendered, (value, before, after) in zip(plans, ((fixture | rotated, ("1", "2
                 "variables": {"runtime_settings": {"value": value}, "public_invoker": {"value": False}},
                 "resource_changes": rendered.get("resource_changes", []),
                 "resource_drift": rendered.get("resource_drift", []),
+                "output_changes": rendered.get("output_changes", {}),
                 "deferred_changes": rendered.get("deferred_changes", [])}
+    # root outputの変化も差し替えの契約で検査するため、実出力を引き継ぎ、空でないことを確かめる。
+    need(envelope["output_changes"] and
+         all(change["actions"] == ["no-op"] for change in envelope["output_changes"].values()),
+         "rotation-native-outputs")
     writes = [item["address"] for item in envelope["resource_changes"] if item["change"]["actions"] != ["no-op"]]
     need(writes == [r.SERVICE], "rotation-native-writes")
     need(r.validate_plan(envelope) == {"resources": len(envelope["resource_changes"]), "creates": 0},

@@ -621,6 +621,9 @@ class RuntimeTest(unittest.TestCase):
             ("other-replace-paths", lambda p: item(p, r.FIRESTORE)["change"].update(replace_paths=[["member"]])),
             ("other-moved", lambda p: item(p, r.FIRESTORE).update(previous_address=r.FIRESTORE + "x")),
             ("second-rotation", lambda p: p["resource_changes"].append(deepcopy(item(p, r.SERVICE)))),
+            ("rotating-service-moved", lambda p: item(p, r.SERVICE).update(
+                previous_address=c.MODULE + ".google_cloud_run_v2_service.old_api[0]")),
+            ("rotating-service-deposed", lambda p: item(p, r.SERVICE).update(deposed="00000001")),
         ):
             for drift in (False, True):
                 plan, _ = rotation_plan(drift=drift)
@@ -630,6 +633,19 @@ class RuntimeTest(unittest.TestCase):
                         r.validate_secret_rotation_scope(plan)
                     with self.assertRaises(c.ContractError):
                         r.validate_plan(plan)
+        # root outputの作成・更新・削除も、差し替えと同じPlanに混ぜない。
+        for actions in (["create"], ["update"], ["delete"]):
+            for drift in (False, True):
+                plan, _ = rotation_plan(drift=drift)
+                plan["output_changes"] = {"environment": {"actions": ["no-op"]}, "service_url": {"actions": actions}}
+                with self.subTest(output=actions, drift=drift):
+                    with self.assertRaisesRegex(c.ContractError, "^runtime-secret-rotation-outputs$"):
+                        r.validate_secret_rotation_scope(plan)
+                    with self.assertRaises(c.ContractError):
+                        r.validate_plan(plan)
+        plan, _ = rotation_plan()
+        plan["output_changes"] = {"environment": {"actions": ["no-op"]}, "service_url": {"actions": ["no-op"]}}
+        self.assertIs(r.validate_secret_rotation_scope(plan), True)
         # 差し替えだけのPlanは範囲内。差し替えを含まないPlanは、この検査の対象外。
         plan, _ = rotation_plan()
         self.assertIs(r.validate_secret_rotation_scope(plan), True)

@@ -68,6 +68,16 @@ class DeletionPlanTest(unittest.TestCase):
         ]}}}
         with self.assertRaisesRegex(c.ContractError, "^runtime-secret-rotation-alone$"):
             ops.validate_plan(plan)
+        # 対象Service自身の移動や、root outputの変化も、削除を除く前のPlan全体で止める。
+        for name, mutate, label in (
+            ("moved", lambda p: next(i for i in p["resource_changes"] if i["address"] == ops.runtime_contract.SERVICE).update(
+                previous_address="module.platform.google_cloud_run_v2_service.old_api[0]"), "alone"),
+            ("output", lambda p: p.update(output_changes={"service_url": {"actions": ["update"]}}), "outputs"),
+        ):
+            plan, _ = rotation_plan()
+            mutate(plan)
+            with self.subTest(name=name), self.assertRaisesRegex(c.ContractError, "^runtime-secret-rotation-" + label + "$"):
+                ops.validate_plan(plan)
 
     def test_invalid_or_protected_deletions_cannot_enter_the_approval_path(self):
         for mutation in (
