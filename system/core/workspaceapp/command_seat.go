@@ -338,6 +338,7 @@ func (app *WorkspaceApp) enterOrMoveSeat(ctx context.Context, inOption *utils.In
 				targetMenuItem.Code,
 				repository.WorkState,
 				userDoc.IsContinuousActive,
+				utils.LastActiveAt(userDoc.LastEntered, userDoc.LastExited, jstNow),
 				time.Time{},
 				time.Time{},
 				jstNow)

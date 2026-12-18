@@ -766,6 +766,7 @@ func (app *WorkspaceApp) enterRoom(
 	menuCode string,
 	state repository.SeatState,
 	isContinuousActive bool,
+	lastActiveAt time.Time, // 入室する前の最後の活動（utils.LastActiveAt）。連続の状態が古いかの判定に使う
 	breakStartedAt time.Time, // set when moving seat
 	breakUntil time.Time, // set when moving seat
 	enterDate time.Time,
@@ -824,8 +825,10 @@ func (app *WorkspaceApp) enterRoom(
 	if err := app.Repository.CreateUserActivityDoc(ctx, tx, enterActivity); err != nil {
 		return 0, fmt.Errorf("in CreateUserActivityDoc: %w", err)
 	}
-	// 久しぶりの入室であれば、isContinuousActiveをtrueに更新
-	if !isContinuousActive {
+	// 久しぶりの入室であれば、isContinuousActiveをtrueに更新。
+	// 連続中の状態が残っていても、最後の活動が一昨日以前なら、休んだ日をまたいで日数を数えないよう開始日を置き直す
+	// （日次処理が連続の状態を戻す前に入室した場合や、日次処理が動かなかった場合）。
+	if !isContinuousActive || utils.ContinuousActiveLapsed(lastActiveAt, enterDate) {
 		if err := app.Repository.UpdateUserIsContinuousActiveAndCurrentActivityStateStarted(ctx, tx, userID, true, enterDate); err != nil {
 			return 0, fmt.Errorf("in UpdateUserIsContinuousActiveAndCurrentActivityStateStarted: %w", err)
 		}
@@ -1071,6 +1074,7 @@ func (app *WorkspaceApp) moveSeat(
 		previousSeat.MenuCode,
 		previousSeat.State,
 		previousUserDoc.IsContinuousActive,
+		jstNow, // 席を移る人は、いま入室中（活動中）である
 		previousSeat.CurrentStateStartedAt,
 		previousSeat.CurrentStateUntil,
 		jstNow)

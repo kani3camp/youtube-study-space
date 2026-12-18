@@ -87,7 +87,7 @@ func TestContinuousActiveDayNumber(t *testing.T) {
 			want:       0,
 		},
 		{
-			name:       "日次処理が動かず状態が残ったままでも、日数は増え続けない",
+			name:       "連続の状態が残ったままでも、最後が一昨日以前なら日数を出さない",
 			started:    jstTime(2026, time.December, 1, 9, 0),
 			lastActive: jstTime(2026, time.December, 3, 21, 0),
 			now:        jstTime(2026, time.December, 20, 8, 0),
@@ -153,6 +153,29 @@ func TestContinuousActiveDayNumber(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			assert.Equal(t, tt.want, ContinuousActiveDayNumber(tt.started, tt.lastActive, tt.now))
+		})
+	}
+}
+
+// 入室で連続の状態を置き直すかどうかの境目。昨日までは途切れていない（今日はまだ来ていないだけかもしれない）。
+func TestContinuousActiveLapsed(t *testing.T) {
+	now := jstTime(2026, time.December, 13, 0, 5)
+	tests := []struct {
+		name       string
+		lastActive time.Time
+		want       bool
+	}{
+		{"今日なら途切れていない", jstTime(2026, time.December, 13, 0, 1), false},
+		{"昨日の0時ちょうどなら途切れていない", jstTime(2026, time.December, 12, 0, 0), false},
+		{"昨日の終わりなら途切れていない", jstTime(2026, time.December, 12, 23, 59), false},
+		{"一昨日の終わりなら途切れている", jstTime(2026, time.December, 11, 23, 59), true},
+		{"もっと前なら途切れている", jstTime(2026, time.December, 1, 12, 0), true},
+		{"活動の記録がない（ゼロ値）なら途切れている", time.Time{}, true},
+		{"今より後（時計のずれ）なら途切れていない", jstTime(2026, time.December, 14, 12, 0), false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.want, ContinuousActiveLapsed(tt.lastActive, now))
 		})
 	}
 }
