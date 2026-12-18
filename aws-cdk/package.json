@@ -18,7 +18,7 @@
     "prod:check-template-match": "ts-node --prefer-ts-exts bin/check-production-template-match.ts"
   },
   "engines": {
-    "node": ">=24.22.1 <25"
+    "node": ">=24.24.0 <25"
   },
   "devDependencies": {
     "@aws-cdk/toolkit-lib": "1.46.2",
