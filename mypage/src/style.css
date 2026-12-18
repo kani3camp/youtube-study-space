@@ -319,19 +319,12 @@ h2 {
 	border: 2px solid currentColor;
 }
 .seat-location {
-	display: flex;
-	align-items: baseline;
-	gap: 6px;
 	font-size: 14px;
+	font-weight: 700;
 	margin-left: auto;
 	line-height: 1.35;
 	text-align: right;
-}
-.seat-location > span {
 	white-space: nowrap;
-}
-.seat-location > span:first-child {
-	font-weight: 700;
 }
 .seat-location strong {
 	font-size: 17px;
@@ -917,14 +910,6 @@ h2 {
 	.seat-row {
 		align-items: flex-start;
 		margin-bottom: 12px;
-	}
-	.seat-location {
-		flex-direction: column;
-		align-items: flex-end;
-		gap: 0;
-	}
-	.seat-location .seat-divider {
-		display: none;
 	}
 	.task-name {
 		font-size: 22px;

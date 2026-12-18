@@ -240,19 +240,10 @@ function CurrentCard({
 							<span aria-hidden="true" className="state-dot" />
 							{resting ? '休憩中' : '作業中'}
 						</span>
+						{/* Botの返信と同じ呼び方。メンバー席は「VIP12番席」、通常席は「12番席」。 */}
 						<span className="seat-location">
-							<span>
-								{current.roomType === 'member'
-									? 'メンバールーム'
-									: '通常ルーム'}
-							</span>
-							<span className="seat-divider" aria-hidden="true">
-								{' '}
-								·{' '}
-							</span>
-							<span>
-								席 <strong>{current.seatNumber ?? '—'}</strong>
-							</span>
+							{current.roomType === 'member' && 'VIP'}
+							<strong>{current.seatNumber ?? '—'}</strong>番席
 						</span>
 					</div>
 					<p className="task-label">いまの作業</p>
