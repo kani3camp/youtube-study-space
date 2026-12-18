@@ -1,6 +1,8 @@
 import type { RoomLayout } from '../../types/room-layout'
+import { scene } from '../scenes/book-office-room'
 
 export const BookOfficeRoom: RoomLayout = {
+	scene,
 	floor_image: '/images/rooms/book-office-room.png',
 	font_size_ratio: 0.017,
 	room_shape: {
