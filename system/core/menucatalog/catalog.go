@@ -39,23 +39,34 @@ type Catalog struct {
 	onSale int
 }
 
-type rawCatalog struct {
-	SchemaVersion int       `json:"schemaVersion"`
-	Items         []rawItem `json:"items"`
-}
-
-type rawItem struct {
-	Number int    `json:"number"`
-	Code   string `json:"code"`
-	Names  struct {
-		Ja string `json:"ja"`
-	} `json:"names"`
-	Image  string `json:"image"`
-	OnSale *bool  `json:"onSale"`
-}
-
 func invalid(format string, args ...any) error {
 	return fmt.Errorf("%w: %s", ErrInvalid, fmt.Sprintf(format, args...))
+}
+
+// jsonObject は、JSON のオブジェクトを欄の名前ごとに分けたもの。
+//
+// 構造体へ直接読まずに、最上位・品・名前の3つの階層をこの形で読んでから欄ごとに読む。
+// encoding/json は構造体へ読むとき、同じ欄の2回目を前の値に重ねて読み（オブジェクトや配列は前の中身を残し、
+// null は前の値を残す）、欄の名前の大文字・小文字も区別しない。map へ読めば、同じ名前の欄は後ろの値だけが残り、
+// 配信画面（TypeScript）の JSON.parse と同じになる。名前は完全に一致するものだけを読む。
+type jsonObject map[string]json.RawMessage
+
+// readObject は raw を JSON のオブジェクトとして読む。オブジェクトでなければ ok が false（null も含む）。
+func readObject(raw json.RawMessage) (object jsonObject, ok bool) {
+	if json.Unmarshal(raw, &object) != nil || object == nil {
+		return nil, false
+	}
+	return object, true
+}
+
+// read は欄 key を dst に読む。欄がない・null・型が違うときは false。
+// エラーには本文の一部が入りうるため、呼び出し側は理由に使わない。
+func (o jsonObject) read(key string, dst any) bool {
+	raw, ok := o[key]
+	if !ok || string(raw) == "null" {
+		return false
+	}
+	return json.Unmarshal(raw, dst) == nil
 }
 
 // Parse は一覧の本文を検査して Catalog にする。1つでも条件を満たさなければ全体を捨てる。
@@ -64,101 +75,93 @@ func Parse(body []byte) (*Catalog, error) {
 	if len(body) > MaxBodyBytes {
 		return nil, invalid("body is larger than %d bytes", MaxBodyBytes)
 	}
-	var raw rawCatalog
-	if err := json.Unmarshal(body, &raw); err != nil {
-		// err のメッセージには本文の一部が入りうるため、理由には使わない。
+	// 本文全体が1つの JSON の値であること（後ろの余計な文字がないこと）は、ここで確かめる。
+	top, ok := readObject(body)
+	if !ok {
 		return nil, invalid("body is not a valid catalog JSON")
 	}
-	if err := rejectCaseVariantKeys(body); err != nil {
+	if err := checkKeys(top, catalogKeys, "catalog"); err != nil {
 		return nil, err
 	}
-	if raw.SchemaVersion != SchemaVersion {
+	var version int
+	if !top.read("schemaVersion", &version) || version != SchemaVersion {
 		return nil, invalid("schemaVersion must be %d", SchemaVersion)
 	}
+	var rawItems []json.RawMessage
+	top.read("items", &rawItems)
 	// 終了した品も一覧に残すため、items が空なのは品が消えている（壊れている）状態である。
-	if len(raw.Items) == 0 {
+	if len(rawItems) == 0 {
 		return nil, invalid("items is empty")
 	}
 
-	catalog := &Catalog{items: make(map[int]Item, len(raw.Items))}
-	codes := make(map[string]struct{}, len(raw.Items))
-	for i, item := range raw.Items {
-		if item.Number < 1 {
-			return nil, invalid("items[%d].number must be 1 or more", i)
+	catalog := &Catalog{items: make(map[int]Item, len(rawItems))}
+	codes := make(map[string]struct{}, len(rawItems))
+	for i, rawItem := range rawItems {
+		item, err := parseItem(i, rawItem)
+		if err != nil {
+			return nil, err
 		}
 		if _, dup := catalog.items[item.Number]; dup {
 			return nil, invalid("items[%d].number is duplicated", i)
 		}
-		if strings.TrimSpace(item.Code) == "" {
-			return nil, invalid("items[%d].code is empty", i)
-		}
 		if _, dup := codes[item.Code]; dup {
 			return nil, invalid("items[%d].code is duplicated", i)
 		}
-		if strings.TrimSpace(item.Names.Ja) == "" {
-			return nil, invalid("items[%d].names.ja is empty", i)
-		}
-		if !isHTTPSSVG(item.Image) {
-			return nil, invalid("items[%d].image must be an https .svg URL", i)
-		}
-		if item.OnSale == nil {
-			return nil, invalid("items[%d].onSale is missing", i)
-		}
 		codes[item.Code] = struct{}{}
-		catalog.items[item.Number] = Item{Number: item.Number, Code: item.Code, Name: item.Names.Ja, OnSale: *item.OnSale}
-		if *item.OnSale {
+		catalog.items[item.Number] = item
+		if item.OnSale {
 			catalog.onSale++
 		}
 	}
 	return catalog, nil
 }
 
-// 読む項目の名前。encoding/json は大文字・小文字を区別せずに項目を当てはめるが、
-// 配信画面（TypeScript）は名前どおりにしか読まない。
+func parseItem(i int, raw json.RawMessage) (Item, error) {
+	object, ok := readObject(raw)
+	if !ok {
+		return Item{}, invalid("items[%d] is not an object", i)
+	}
+	where := fmt.Sprintf("items[%d]", i)
+	if err := checkKeys(object, itemKeys, where); err != nil {
+		return Item{}, err
+	}
+	var item Item
+	if !object.read("number", &item.Number) || item.Number < 1 {
+		return Item{}, invalid("items[%d].number must be 1 or more", i)
+	}
+	if !object.read("code", &item.Code) || strings.TrimSpace(item.Code) == "" {
+		return Item{}, invalid("items[%d].code is empty", i)
+	}
+	names, _ := readObject(object["names"])
+	if err := checkKeys(names, namesKeys, where+".names"); err != nil {
+		return Item{}, err
+	}
+	if !names.read("ja", &item.Name) || strings.TrimSpace(item.Name) == "" {
+		return Item{}, invalid("items[%d].names.ja is empty", i)
+	}
+	var image string
+	if !object.read("image", &image) || !isHTTPSSVG(image) {
+		return Item{}, invalid("items[%d].image must be an https .svg URL", i)
+	}
+	if !object.read("onSale", &item.OnSale) {
+		return Item{}, invalid("items[%d].onSale is missing", i)
+	}
+	return item, nil
+}
+
+// 読む欄の名前。配信画面と同じく、名前が完全に一致する欄だけを読む。
 var (
 	catalogKeys = []string{"schemaVersion", "items"}
 	itemKeys    = []string{"number", "code", "names", "image", "onSale"}
 	namesKeys   = []string{"ja"}
 )
 
-// rejectCaseVariantKeys は、読む項目と大文字・小文字だけが違う名前の項目があれば一覧を拒否する。
+// checkKeys は、読む欄と大文字・小文字だけが違う名前の欄があれば一覧を拒否する。
 //
-// encoding/json は {"number":3,"Number":5} を5番として読み、{"Number":5} だけでも5番として読む。
-// 名前どおりに読む配信画面とは番号や販売状況が食い違い、別の品を指しうるため、どちらの読み方でも
-// 結果が変わる一覧は受け入れない。body は JSON として正しいことを確かめた後に渡す。
-func rejectCaseVariantKeys(body []byte) error {
-	var top map[string]json.RawMessage
-	if json.Unmarshal(body, &top) != nil {
-		return nil // 最上位がオブジェクトでなければ、ほかの検査が拒否する
-	}
-	if err := checkKeys(top, catalogKeys, "catalog"); err != nil {
-		return err
-	}
-	var items []json.RawMessage
-	if json.Unmarshal(top["items"], &items) != nil {
-		return nil
-	}
-	for i, rawItem := range items {
-		var item map[string]json.RawMessage
-		if json.Unmarshal(rawItem, &item) != nil {
-			continue
-		}
-		where := fmt.Sprintf("items[%d]", i)
-		if err := checkKeys(item, itemKeys, where); err != nil {
-			return err
-		}
-		var names map[string]json.RawMessage
-		if json.Unmarshal(item["names"], &names) != nil {
-			continue
-		}
-		if err := checkKeys(names, namesKeys, where+".names"); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-func checkKeys(object map[string]json.RawMessage, known []string, where string) error {
+// encoding/json の構造体への読み方では {"number":3,"Number":5} が5番になるなど、大文字・小文字を区別しない
+// 読み方と区別する読み方で番号や販売状況が変わり、別の品を指しうる。どちらの読み方でも結果が変わる一覧は
+// 受け入れず、配信画面も同じ一覧を拒否する。比べ方は strings.EqualFold（ſ と K も英字とみなす）。
+func checkKeys(object jsonObject, known []string, where string) error {
 	for key := range object {
 		for _, want := range known {
 			if key != want && strings.EqualFold(key, want) {

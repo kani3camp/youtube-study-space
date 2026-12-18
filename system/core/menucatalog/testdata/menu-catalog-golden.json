@@ -1135,5 +1135,63 @@
       ]
     },
     "accepted": false
+  },
+  {
+    "name": "拒否: 同じ欄が2回あれば後ろの値だけを使う（names の2回目に ja がない）",
+    "body": "{\"schemaVersion\":1,\"items\":[{\"number\":1,\"code\":\"sample-tea\",\"names\":{\"ja\":\"見本の紅茶\"},\"names\":{\"en\":\"Sample Tea\"},\"image\":\"https://example.com/menu/images/sample-tea.svg\",\"onSale\":true}]}",
+    "accepted": false
+  },
+  {
+    "name": "拒否: 同じ欄が2回あれば後ろの値だけを使う（number の2回目が null）",
+    "body": "{\"schemaVersion\":1,\"items\":[{\"number\":1,\"number\":null,\"code\":\"sample-tea\",\"names\":{\"ja\":\"見本の紅茶\"},\"image\":\"https://example.com/menu/images/sample-tea.svg\",\"onSale\":true}]}",
+    "accepted": false
+  },
+  {
+    "name": "拒否: 同じ欄が2回あれば後ろの値だけを使う（items の2回目の品は番号しかない）",
+    "body": "{\"schemaVersion\":1,\"items\":[{\"number\":1,\"code\":\"sample-tea\",\"names\":{\"ja\":\"見本の紅茶\"},\"image\":\"https://example.com/menu/images/sample-tea.svg\",\"onSale\":true}],\"items\":[{\"number\":2}]}",
+    "accepted": false
+  },
+  {
+    "name": "受け入れる: 同じ欄が2回あれば後ろの値だけを使う（onSale の2回目が false）",
+    "body": "{\"schemaVersion\":1,\"items\":[{\"number\":1,\"code\":\"sample-tea\",\"names\":{\"ja\":\"見本の紅茶\"},\"image\":\"https://example.com/menu/images/sample-tea.svg\",\"onSale\":true,\"onSale\":false}]}",
+    "accepted": true,
+    "onSaleCount": 0,
+    "lookups": [
+      {
+        "number": 1,
+        "want": "ended",
+        "code": "sample-tea",
+        "name": "見本の紅茶"
+      }
+    ]
+  },
+  {
+    "name": "受け入れる: ケルビン記号（K）は k と同じとみなすが、読む欄の名前に k はないので、知らない欄として無視する",
+    "body": {
+      "schemaVersion": 1,
+      "items": [
+        {
+          "number": 1,
+          "code": "sample-tea",
+          "names": {
+            "ja": "見本の紅茶",
+            "Ka": "x"
+          },
+          "image": "https://example.com/menu/images/sample-tea.svg",
+          "onSale": true,
+          "Kode": "x"
+        }
+      ]
+    },
+    "accepted": true,
+    "onSaleCount": 1,
+    "lookups": [
+      {
+        "number": 1,
+        "want": "onSale",
+        "code": "sample-tea",
+        "name": "見本の紅茶"
+      }
+    ]
   }
 ]
