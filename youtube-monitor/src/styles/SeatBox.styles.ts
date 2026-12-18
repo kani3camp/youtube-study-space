@@ -205,6 +205,15 @@ export const memberText = css`
 `
 
 /**
+ * g・y・p などの下の端は、行の高さより少し下まで届く。文字の位置を変えずに、
+ * 切り取る範囲だけをそこまで広げる。
+ */
+export const descenderSpace = css`
+	padding-bottom: 0.1em;
+	margin-bottom: -0.1em;
+`
+
+/**
  * 改行してよい位置には幅のない文字が入っている。それ以外では、
  * 1行より長い語を除いて改行しない。
  */
@@ -235,6 +244,7 @@ export const displayName = css`
 	overflow: hidden;
 	text-overflow: ellipsis;
 	white-space: nowrap;
+	${descenderSpace}
 `
 
 /** メニュー画像は絵の周りに余白があるため、行の高さを変えずに少しはみ出させる。 */
