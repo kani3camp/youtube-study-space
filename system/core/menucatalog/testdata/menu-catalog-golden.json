@@ -1,0 +1,1197 @@
+[
+  {
+    "name": "受け入れる: 販売中と終了が混ざり、番号に抜けがある。知らない項目は無視する",
+    "body": {
+      "schemaVersion": 1,
+      "items": [
+        {
+          "number": 1,
+          "code": "sample-tea",
+          "names": {
+            "ja": "見本の紅茶",
+            "en": "Sample Tea",
+            "ko": "샘플 홍차"
+          },
+          "image": "https://example.com/menu/images/sample-tea.svg",
+          "onSale": true,
+          "unknown": {
+            "a": 1
+          }
+        },
+        {
+          "number": 2,
+          "code": "sample-cake",
+          "names": {
+            "ja": "見本のケーキ"
+          },
+          "image": "https://example.com/menu/images/sample-cake.svg",
+          "onSale": false
+        },
+        {
+          "number": 5,
+          "code": "sample-soup",
+          "names": {
+            "ja": "見本のスープ"
+          },
+          "image": "https://example.com/menu/images/sample-soup.svg",
+          "onSale": true
+        }
+      ],
+      "dataset": "sample",
+      "generatedBy": "x"
+    },
+    "accepted": true,
+    "onSaleCount": 2,
+    "lookups": [
+      {
+        "number": 1,
+        "want": "onSale",
+        "code": "sample-tea",
+        "name": "見本の紅茶"
+      },
+      {
+        "number": 2,
+        "want": "ended",
+        "code": "sample-cake",
+        "name": "見本のケーキ"
+      },
+      {
+        "number": 3,
+        "want": "notFound"
+      },
+      {
+        "number": 5,
+        "want": "onSale",
+        "code": "sample-soup",
+        "name": "見本のスープ"
+      },
+      {
+        "number": 6,
+        "want": "notFound"
+      },
+      {
+        "number": 0,
+        "want": "notFound"
+      },
+      {
+        "number": -1,
+        "want": "notFound"
+      }
+    ]
+  },
+  {
+    "name": "受け入れる: 販売中が0件でも、終了した品が残っていれば正しい状態",
+    "body": {
+      "schemaVersion": 1,
+      "items": [
+        {
+          "number": 1,
+          "code": "sample-tea",
+          "names": {
+            "ja": "見本の紅茶"
+          },
+          "image": "https://example.com/menu/images/sample-tea.svg",
+          "onSale": false
+        },
+        {
+          "number": 2,
+          "code": "sample-cake",
+          "names": {
+            "ja": "見本のケーキ"
+          },
+          "image": "https://example.com/menu/images/sample-cake.svg",
+          "onSale": false
+        }
+      ]
+    },
+    "accepted": true,
+    "onSaleCount": 0,
+    "lookups": [
+      {
+        "number": 1,
+        "want": "ended",
+        "code": "sample-tea",
+        "name": "見本の紅茶"
+      }
+    ]
+  },
+  {
+    "name": "受け入れる: 番号の昇順でなくても、書かれた番号で引く",
+    "body": {
+      "schemaVersion": 1,
+      "items": [
+        {
+          "number": 40,
+          "code": "sample-soup",
+          "names": {
+            "ja": "見本のスープ"
+          },
+          "image": "https://example.com/menu/images/sample-soup.svg",
+          "onSale": true
+        },
+        {
+          "number": 7,
+          "code": "sample-tea",
+          "names": {
+            "ja": "見本の紅茶"
+          },
+          "image": "https://example.com/menu/images/sample-tea.svg",
+          "onSale": true
+        }
+      ]
+    },
+    "accepted": true,
+    "onSaleCount": 2,
+    "lookups": [
+      {
+        "number": 7,
+        "want": "onSale",
+        "code": "sample-tea",
+        "name": "見本の紅茶"
+      },
+      {
+        "number": 40,
+        "want": "onSale",
+        "code": "sample-soup",
+        "name": "見本のスープ"
+      },
+      {
+        "number": 1,
+        "want": "notFound"
+      }
+    ]
+  },
+  {
+    "name": "受け入れる: 画像の URL に問い合わせ文字列があってもよい",
+    "body": {
+      "schemaVersion": 1,
+      "items": [
+        {
+          "number": 1,
+          "code": "sample-tea",
+          "names": {
+            "ja": "見本の紅茶"
+          },
+          "image": "https://example.com/a/sample-tea.svg?v=2",
+          "onSale": true
+        }
+      ]
+    },
+    "accepted": true,
+    "onSaleCount": 1,
+    "lookups": [
+      {
+        "number": 1,
+        "want": "onSale",
+        "code": "sample-tea",
+        "name": "見本の紅茶"
+      }
+    ]
+  },
+  {
+    "name": "拒否: JSON が壊れている",
+    "body": "{\"schemaVersion\": 1, \"items\": [",
+    "accepted": false
+  },
+  {
+    "name": "拒否: 本文が空",
+    "body": "",
+    "accepted": false
+  },
+  {
+    "name": "拒否: JSON の後ろに余計な文字がある",
+    "body": "{\"schemaVersion\": 1, \"items\": [{\"number\": 1, \"code\": \"sample-tea\", \"names\": {\"ja\": \"見本の紅茶\"}, \"image\": \"https://example.com/menu/images/sample-tea.svg\", \"onSale\": true}, {\"number\": 2, \"code\": \"sample-cake\", \"names\": {\"ja\": \"見本のケーキ\"}, \"image\": \"https://example.com/menu/images/sample-cake.svg\", \"onSale\": false}, {\"number\": 5, \"code\": \"sample-soup\", \"names\": {\"ja\": \"見本のスープ\"}, \"image\": \"https://example.com/menu/images/sample-soup.svg\", \"onSale\": true}]} x",
+    "accepted": false
+  },
+  {
+    "name": "拒否: 最上位が配列",
+    "body": [
+      {
+        "schemaVersion": 1,
+        "items": [
+          {
+            "number": 1,
+            "code": "sample-tea",
+            "names": {
+              "ja": "見本の紅茶"
+            },
+            "image": "https://example.com/menu/images/sample-tea.svg",
+            "onSale": true
+          },
+          {
+            "number": 2,
+            "code": "sample-cake",
+            "names": {
+              "ja": "見本のケーキ"
+            },
+            "image": "https://example.com/menu/images/sample-cake.svg",
+            "onSale": false
+          },
+          {
+            "number": 5,
+            "code": "sample-soup",
+            "names": {
+              "ja": "見本のスープ"
+            },
+            "image": "https://example.com/menu/images/sample-soup.svg",
+            "onSale": true
+          }
+        ]
+      }
+    ],
+    "accepted": false
+  },
+  {
+    "name": "拒否: schemaVersion が違う",
+    "body": {
+      "schemaVersion": 2,
+      "items": [
+        {
+          "number": 1,
+          "code": "sample-tea",
+          "names": {
+            "ja": "見本の紅茶"
+          },
+          "image": "https://example.com/menu/images/sample-tea.svg",
+          "onSale": true
+        },
+        {
+          "number": 2,
+          "code": "sample-cake",
+          "names": {
+            "ja": "見本のケーキ"
+          },
+          "image": "https://example.com/menu/images/sample-cake.svg",
+          "onSale": false
+        },
+        {
+          "number": 5,
+          "code": "sample-soup",
+          "names": {
+            "ja": "見本のスープ"
+          },
+          "image": "https://example.com/menu/images/sample-soup.svg",
+          "onSale": true
+        }
+      ]
+    },
+    "accepted": false
+  },
+  {
+    "name": "拒否: schemaVersion がない",
+    "body": {
+      "items": [
+        {
+          "number": 1,
+          "code": "sample-tea",
+          "names": {
+            "ja": "見本の紅茶"
+          },
+          "image": "https://example.com/menu/images/sample-tea.svg",
+          "onSale": true
+        },
+        {
+          "number": 2,
+          "code": "sample-cake",
+          "names": {
+            "ja": "見本のケーキ"
+          },
+          "image": "https://example.com/menu/images/sample-cake.svg",
+          "onSale": false
+        },
+        {
+          "number": 5,
+          "code": "sample-soup",
+          "names": {
+            "ja": "見本のスープ"
+          },
+          "image": "https://example.com/menu/images/sample-soup.svg",
+          "onSale": true
+        }
+      ]
+    },
+    "accepted": false
+  },
+  {
+    "name": "拒否: items が空（終了品も消えているので壊れている）",
+    "body": {
+      "schemaVersion": 1,
+      "items": []
+    },
+    "accepted": false
+  },
+  {
+    "name": "拒否: items がない",
+    "body": {
+      "schemaVersion": 1
+    },
+    "accepted": false
+  },
+  {
+    "name": "拒否: items が null",
+    "body": {
+      "schemaVersion": 1,
+      "items": null
+    },
+    "accepted": false
+  },
+  {
+    "name": "拒否: 番号が0",
+    "body": {
+      "schemaVersion": 1,
+      "items": [
+        {
+          "number": 1,
+          "code": "sample-tea",
+          "names": {
+            "ja": "見本の紅茶"
+          },
+          "image": "https://example.com/menu/images/sample-tea.svg",
+          "onSale": true
+        },
+        {
+          "number": 0,
+          "code": "sample-cake",
+          "names": {
+            "ja": "見本のケーキ"
+          },
+          "image": "https://example.com/menu/images/sample-cake.svg",
+          "onSale": false
+        },
+        {
+          "number": 5,
+          "code": "sample-soup",
+          "names": {
+            "ja": "見本のスープ"
+          },
+          "image": "https://example.com/menu/images/sample-soup.svg",
+          "onSale": true
+        }
+      ]
+    },
+    "accepted": false
+  },
+  {
+    "name": "拒否: 番号が負",
+    "body": {
+      "schemaVersion": 1,
+      "items": [
+        {
+          "number": 1,
+          "code": "sample-tea",
+          "names": {
+            "ja": "見本の紅茶"
+          },
+          "image": "https://example.com/menu/images/sample-tea.svg",
+          "onSale": true
+        },
+        {
+          "number": -3,
+          "code": "sample-cake",
+          "names": {
+            "ja": "見本のケーキ"
+          },
+          "image": "https://example.com/menu/images/sample-cake.svg",
+          "onSale": false
+        },
+        {
+          "number": 5,
+          "code": "sample-soup",
+          "names": {
+            "ja": "見本のスープ"
+          },
+          "image": "https://example.com/menu/images/sample-soup.svg",
+          "onSale": true
+        }
+      ]
+    },
+    "accepted": false
+  },
+  {
+    "name": "拒否: 番号が文字列",
+    "body": {
+      "schemaVersion": 1,
+      "items": [
+        {
+          "number": 1,
+          "code": "sample-tea",
+          "names": {
+            "ja": "見本の紅茶"
+          },
+          "image": "https://example.com/menu/images/sample-tea.svg",
+          "onSale": true
+        },
+        {
+          "number": "2",
+          "code": "sample-cake",
+          "names": {
+            "ja": "見本のケーキ"
+          },
+          "image": "https://example.com/menu/images/sample-cake.svg",
+          "onSale": false
+        },
+        {
+          "number": 5,
+          "code": "sample-soup",
+          "names": {
+            "ja": "見本のスープ"
+          },
+          "image": "https://example.com/menu/images/sample-soup.svg",
+          "onSale": true
+        }
+      ]
+    },
+    "accepted": false
+  },
+  {
+    "name": "拒否: 番号が小数",
+    "body": {
+      "schemaVersion": 1,
+      "items": [
+        {
+          "number": 1,
+          "code": "sample-tea",
+          "names": {
+            "ja": "見本の紅茶"
+          },
+          "image": "https://example.com/menu/images/sample-tea.svg",
+          "onSale": true
+        },
+        {
+          "number": 2.5,
+          "code": "sample-cake",
+          "names": {
+            "ja": "見本のケーキ"
+          },
+          "image": "https://example.com/menu/images/sample-cake.svg",
+          "onSale": false
+        },
+        {
+          "number": 5,
+          "code": "sample-soup",
+          "names": {
+            "ja": "見本のスープ"
+          },
+          "image": "https://example.com/menu/images/sample-soup.svg",
+          "onSale": true
+        }
+      ]
+    },
+    "accepted": false
+  },
+  {
+    "name": "拒否: 番号が重複している",
+    "body": {
+      "schemaVersion": 1,
+      "items": [
+        {
+          "number": 1,
+          "code": "sample-tea",
+          "names": {
+            "ja": "見本の紅茶"
+          },
+          "image": "https://example.com/menu/images/sample-tea.svg",
+          "onSale": true
+        },
+        {
+          "number": 1,
+          "code": "sample-cake",
+          "names": {
+            "ja": "見本のケーキ"
+          },
+          "image": "https://example.com/menu/images/sample-cake.svg",
+          "onSale": false
+        },
+        {
+          "number": 5,
+          "code": "sample-soup",
+          "names": {
+            "ja": "見本のスープ"
+          },
+          "image": "https://example.com/menu/images/sample-soup.svg",
+          "onSale": true
+        }
+      ]
+    },
+    "accepted": false
+  },
+  {
+    "name": "拒否: code が重複している",
+    "body": {
+      "schemaVersion": 1,
+      "items": [
+        {
+          "number": 1,
+          "code": "sample-tea",
+          "names": {
+            "ja": "見本の紅茶"
+          },
+          "image": "https://example.com/menu/images/sample-tea.svg",
+          "onSale": true
+        },
+        {
+          "number": 2,
+          "code": "sample-tea",
+          "names": {
+            "ja": "見本のケーキ"
+          },
+          "image": "https://example.com/menu/images/sample-cake.svg",
+          "onSale": false
+        },
+        {
+          "number": 5,
+          "code": "sample-soup",
+          "names": {
+            "ja": "見本のスープ"
+          },
+          "image": "https://example.com/menu/images/sample-soup.svg",
+          "onSale": true
+        }
+      ]
+    },
+    "accepted": false
+  },
+  {
+    "name": "拒否: code が空",
+    "body": {
+      "schemaVersion": 1,
+      "items": [
+        {
+          "number": 1,
+          "code": "sample-tea",
+          "names": {
+            "ja": "見本の紅茶"
+          },
+          "image": "https://example.com/menu/images/sample-tea.svg",
+          "onSale": true
+        },
+        {
+          "number": 2,
+          "code": "",
+          "names": {
+            "ja": "見本のケーキ"
+          },
+          "image": "https://example.com/menu/images/sample-cake.svg",
+          "onSale": false
+        },
+        {
+          "number": 5,
+          "code": "sample-soup",
+          "names": {
+            "ja": "見本のスープ"
+          },
+          "image": "https://example.com/menu/images/sample-soup.svg",
+          "onSale": true
+        }
+      ]
+    },
+    "accepted": false
+  },
+  {
+    "name": "拒否: 日本語名が空",
+    "body": {
+      "schemaVersion": 1,
+      "items": [
+        {
+          "number": 1,
+          "code": "sample-tea",
+          "names": {
+            "ja": "見本の紅茶"
+          },
+          "image": "https://example.com/menu/images/sample-tea.svg",
+          "onSale": true
+        },
+        {
+          "number": 2,
+          "code": "sample-cake",
+          "names": {
+            "ja": ""
+          },
+          "image": "https://example.com/menu/images/sample-cake.svg",
+          "onSale": false
+        },
+        {
+          "number": 5,
+          "code": "sample-soup",
+          "names": {
+            "ja": "見本のスープ"
+          },
+          "image": "https://example.com/menu/images/sample-soup.svg",
+          "onSale": true
+        }
+      ]
+    },
+    "accepted": false
+  },
+  {
+    "name": "拒否: 日本語名が空白だけ",
+    "body": {
+      "schemaVersion": 1,
+      "items": [
+        {
+          "number": 1,
+          "code": "sample-tea",
+          "names": {
+            "ja": "見本の紅茶"
+          },
+          "image": "https://example.com/menu/images/sample-tea.svg",
+          "onSale": true
+        },
+        {
+          "number": 2,
+          "code": "sample-cake",
+          "names": {
+            "ja": " 　 "
+          },
+          "image": "https://example.com/menu/images/sample-cake.svg",
+          "onSale": false
+        },
+        {
+          "number": 5,
+          "code": "sample-soup",
+          "names": {
+            "ja": "見本のスープ"
+          },
+          "image": "https://example.com/menu/images/sample-soup.svg",
+          "onSale": true
+        }
+      ]
+    },
+    "accepted": false
+  },
+  {
+    "name": "拒否: 日本語名がない（英語名だけ）",
+    "body": {
+      "schemaVersion": 1,
+      "items": [
+        {
+          "number": 1,
+          "code": "sample-tea",
+          "names": {
+            "ja": "見本の紅茶"
+          },
+          "image": "https://example.com/menu/images/sample-tea.svg",
+          "onSale": true
+        },
+        {
+          "number": 2,
+          "code": "sample-cake",
+          "names": {
+            "en": "Sample"
+          },
+          "image": "https://example.com/menu/images/sample-cake.svg",
+          "onSale": false
+        },
+        {
+          "number": 5,
+          "code": "sample-soup",
+          "names": {
+            "ja": "見本のスープ"
+          },
+          "image": "https://example.com/menu/images/sample-soup.svg",
+          "onSale": true
+        }
+      ]
+    },
+    "accepted": false
+  },
+  {
+    "name": "拒否: names がない",
+    "body": {
+      "schemaVersion": 1,
+      "items": [
+        {
+          "number": 1,
+          "code": "sample-tea",
+          "names": {
+            "ja": "見本の紅茶"
+          },
+          "image": "https://example.com/menu/images/sample-tea.svg",
+          "onSale": true
+        },
+        {
+          "number": 2,
+          "code": "sample-cake",
+          "image": "https://example.com/menu/images/sample-cake.svg",
+          "onSale": false
+        },
+        {
+          "number": 5,
+          "code": "sample-soup",
+          "names": {
+            "ja": "見本のスープ"
+          },
+          "image": "https://example.com/menu/images/sample-soup.svg",
+          "onSale": true
+        }
+      ]
+    },
+    "accepted": false
+  },
+  {
+    "name": "拒否: 画像が https でない",
+    "body": {
+      "schemaVersion": 1,
+      "items": [
+        {
+          "number": 1,
+          "code": "sample-tea",
+          "names": {
+            "ja": "見本の紅茶"
+          },
+          "image": "https://example.com/menu/images/sample-tea.svg",
+          "onSale": true
+        },
+        {
+          "number": 2,
+          "code": "sample-cake",
+          "names": {
+            "ja": "見本のケーキ"
+          },
+          "image": "http://example.com/a/sample-cake.svg",
+          "onSale": false
+        },
+        {
+          "number": 5,
+          "code": "sample-soup",
+          "names": {
+            "ja": "見本のスープ"
+          },
+          "image": "https://example.com/menu/images/sample-soup.svg",
+          "onSale": true
+        }
+      ]
+    },
+    "accepted": false
+  },
+  {
+    "name": "拒否: 画像が .svg でない",
+    "body": {
+      "schemaVersion": 1,
+      "items": [
+        {
+          "number": 1,
+          "code": "sample-tea",
+          "names": {
+            "ja": "見本の紅茶"
+          },
+          "image": "https://example.com/menu/images/sample-tea.svg",
+          "onSale": true
+        },
+        {
+          "number": 2,
+          "code": "sample-cake",
+          "names": {
+            "ja": "見本のケーキ"
+          },
+          "image": "https://example.com/a/sample-cake.png",
+          "onSale": false
+        },
+        {
+          "number": 5,
+          "code": "sample-soup",
+          "names": {
+            "ja": "見本のスープ"
+          },
+          "image": "https://example.com/menu/images/sample-soup.svg",
+          "onSale": true
+        }
+      ]
+    },
+    "accepted": false
+  },
+  {
+    "name": "拒否: 画像が相対パス",
+    "body": {
+      "schemaVersion": 1,
+      "items": [
+        {
+          "number": 1,
+          "code": "sample-tea",
+          "names": {
+            "ja": "見本の紅茶"
+          },
+          "image": "https://example.com/menu/images/sample-tea.svg",
+          "onSale": true
+        },
+        {
+          "number": 2,
+          "code": "sample-cake",
+          "names": {
+            "ja": "見本のケーキ"
+          },
+          "image": "img/menu/sample-cake.svg",
+          "onSale": false
+        },
+        {
+          "number": 5,
+          "code": "sample-soup",
+          "names": {
+            "ja": "見本のスープ"
+          },
+          "image": "https://example.com/menu/images/sample-soup.svg",
+          "onSale": true
+        }
+      ]
+    },
+    "accepted": false
+  },
+  {
+    "name": "拒否: 画像が空",
+    "body": {
+      "schemaVersion": 1,
+      "items": [
+        {
+          "number": 1,
+          "code": "sample-tea",
+          "names": {
+            "ja": "見本の紅茶"
+          },
+          "image": "https://example.com/menu/images/sample-tea.svg",
+          "onSale": true
+        },
+        {
+          "number": 2,
+          "code": "sample-cake",
+          "names": {
+            "ja": "見本のケーキ"
+          },
+          "image": "",
+          "onSale": false
+        },
+        {
+          "number": 5,
+          "code": "sample-soup",
+          "names": {
+            "ja": "見本のスープ"
+          },
+          "image": "https://example.com/menu/images/sample-soup.svg",
+          "onSale": true
+        }
+      ]
+    },
+    "accepted": false
+  },
+  {
+    "name": "拒否: 画像がない",
+    "body": {
+      "schemaVersion": 1,
+      "items": [
+        {
+          "number": 1,
+          "code": "sample-tea",
+          "names": {
+            "ja": "見本の紅茶"
+          },
+          "image": "https://example.com/menu/images/sample-tea.svg",
+          "onSale": true
+        },
+        {
+          "number": 2,
+          "code": "sample-cake",
+          "names": {
+            "ja": "見本のケーキ"
+          },
+          "onSale": false
+        },
+        {
+          "number": 5,
+          "code": "sample-soup",
+          "names": {
+            "ja": "見本のスープ"
+          },
+          "image": "https://example.com/menu/images/sample-soup.svg",
+          "onSale": true
+        }
+      ]
+    },
+    "accepted": false
+  },
+  {
+    "name": "拒否: onSale がない",
+    "body": {
+      "schemaVersion": 1,
+      "items": [
+        {
+          "number": 1,
+          "code": "sample-tea",
+          "names": {
+            "ja": "見本の紅茶"
+          },
+          "image": "https://example.com/menu/images/sample-tea.svg",
+          "onSale": true
+        },
+        {
+          "number": 2,
+          "code": "sample-cake",
+          "names": {
+            "ja": "見本のケーキ"
+          },
+          "image": "https://example.com/menu/images/sample-cake.svg"
+        },
+        {
+          "number": 5,
+          "code": "sample-soup",
+          "names": {
+            "ja": "見本のスープ"
+          },
+          "image": "https://example.com/menu/images/sample-soup.svg",
+          "onSale": true
+        }
+      ]
+    },
+    "accepted": false
+  },
+  {
+    "name": "拒否: onSale が真偽値でない",
+    "body": {
+      "schemaVersion": 1,
+      "items": [
+        {
+          "number": 1,
+          "code": "sample-tea",
+          "names": {
+            "ja": "見本の紅茶"
+          },
+          "image": "https://example.com/menu/images/sample-tea.svg",
+          "onSale": true
+        },
+        {
+          "number": 2,
+          "code": "sample-cake",
+          "names": {
+            "ja": "見本のケーキ"
+          },
+          "image": "https://example.com/menu/images/sample-cake.svg",
+          "onSale": "true"
+        },
+        {
+          "number": 5,
+          "code": "sample-soup",
+          "names": {
+            "ja": "見本のスープ"
+          },
+          "image": "https://example.com/menu/images/sample-soup.svg",
+          "onSale": true
+        }
+      ]
+    },
+    "accepted": false
+  },
+  {
+    "name": "拒否: 1品だけ壊れていれば、ほかが正しくても全体を捨てる",
+    "body": {
+      "schemaVersion": 1,
+      "items": [
+        {
+          "number": 1,
+          "code": "sample-tea",
+          "names": {
+            "ja": "見本の紅茶"
+          },
+          "image": "https://example.com/menu/images/sample-tea.svg",
+          "onSale": true
+        },
+        {
+          "number": 2,
+          "code": "sample-cake",
+          "names": {
+            "ja": ""
+          },
+          "image": "https://example.com/menu/images/sample-cake.svg",
+          "onSale": true
+        },
+        {
+          "number": 3,
+          "code": "sample-soup",
+          "names": {
+            "ja": "見本のスープ"
+          },
+          "image": "https://example.com/menu/images/sample-soup.svg",
+          "onSale": true
+        }
+      ]
+    },
+    "accepted": false
+  },
+  {
+    "name": "拒否: 番号の項目と大文字・小文字だけが違う項目がある（Go の encoding/json は後ろの値で読む）",
+    "body": {
+      "schemaVersion": 1,
+      "items": [
+        {
+          "number": 3,
+          "code": "sample-tea",
+          "names": {
+            "ja": "見本の紅茶"
+          },
+          "image": "https://example.com/menu/images/sample-tea.svg",
+          "onSale": true,
+          "Number": 5
+        }
+      ]
+    },
+    "accepted": false
+  },
+  {
+    "name": "拒否: 販売状況の項目と大文字・小文字だけが違う項目がある",
+    "body": {
+      "schemaVersion": 1,
+      "items": [
+        {
+          "number": 1,
+          "code": "sample-tea",
+          "names": {
+            "ja": "見本の紅茶"
+          },
+          "image": "https://example.com/menu/images/sample-tea.svg",
+          "onSale": false,
+          "ONSALE": true
+        }
+      ]
+    },
+    "accepted": false
+  },
+  {
+    "name": "拒否: 番号の項目が大文字・小文字だけ違う名前でしかない",
+    "body": {
+      "schemaVersion": 1,
+      "items": [
+        {
+          "Number": 1,
+          "code": "sample-tea",
+          "names": {
+            "ja": "見本の紅茶"
+          },
+          "image": "https://example.com/menu/images/sample-tea.svg",
+          "onSale": true
+        }
+      ]
+    },
+    "accepted": false
+  },
+  {
+    "name": "拒否: 日本語名の項目と大文字・小文字だけが違う項目がある",
+    "body": {
+      "schemaVersion": 1,
+      "items": [
+        {
+          "number": 1,
+          "code": "sample-tea",
+          "names": {
+            "ja": "見本の紅茶",
+            "JA": "別の名前"
+          },
+          "image": "https://example.com/menu/images/sample-tea.svg",
+          "onSale": true
+        }
+      ]
+    },
+    "accepted": false
+  },
+  {
+    "name": "拒否: 最上位の項目と大文字・小文字だけが違う項目がある",
+    "body": {
+      "schemaVersion": 1,
+      "items": [
+        {
+          "number": 1,
+          "code": "sample-tea",
+          "names": {
+            "ja": "見本の紅茶"
+          },
+          "image": "https://example.com/menu/images/sample-tea.svg",
+          "onSale": true
+        }
+      ],
+      "Items": [
+        {
+          "number": 2,
+          "code": "sample-cake",
+          "names": {
+            "ja": "見本の紅茶"
+          },
+          "image": "https://example.com/menu/images/sample-tea.svg",
+          "onSale": true
+        }
+      ]
+    },
+    "accepted": false
+  },
+  {
+    "name": "拒否: 大文字・小文字を同じとみなす特殊な文字（ſ）を使い、schemaVersion を別の名前で書いている",
+    "body": {
+      "ſchemaVersion": 1,
+      "items": [
+        {
+          "number": 1,
+          "code": "sample-tea",
+          "names": {
+            "ja": "見本の紅茶"
+          },
+          "image": "https://example.com/menu/images/sample-tea.svg",
+          "onSale": true
+        }
+      ]
+    },
+    "accepted": false
+  },
+  {
+    "name": "拒否: 同じ欄が2回あれば後ろの値だけを使う（names の2回目に ja がない）",
+    "body": "{\"schemaVersion\":1,\"items\":[{\"number\":1,\"code\":\"sample-tea\",\"names\":{\"ja\":\"見本の紅茶\"},\"names\":{\"en\":\"Sample Tea\"},\"image\":\"https://example.com/menu/images/sample-tea.svg\",\"onSale\":true}]}",
+    "accepted": false
+  },
+  {
+    "name": "拒否: 同じ欄が2回あれば後ろの値だけを使う（number の2回目が null）",
+    "body": "{\"schemaVersion\":1,\"items\":[{\"number\":1,\"number\":null,\"code\":\"sample-tea\",\"names\":{\"ja\":\"見本の紅茶\"},\"image\":\"https://example.com/menu/images/sample-tea.svg\",\"onSale\":true}]}",
+    "accepted": false
+  },
+  {
+    "name": "拒否: 同じ欄が2回あれば後ろの値だけを使う（items の2回目の品は番号しかない）",
+    "body": "{\"schemaVersion\":1,\"items\":[{\"number\":1,\"code\":\"sample-tea\",\"names\":{\"ja\":\"見本の紅茶\"},\"image\":\"https://example.com/menu/images/sample-tea.svg\",\"onSale\":true}],\"items\":[{\"number\":2}]}",
+    "accepted": false
+  },
+  {
+    "name": "受け入れる: 同じ欄が2回あれば後ろの値だけを使う（onSale の2回目が false）",
+    "body": "{\"schemaVersion\":1,\"items\":[{\"number\":1,\"code\":\"sample-tea\",\"names\":{\"ja\":\"見本の紅茶\"},\"image\":\"https://example.com/menu/images/sample-tea.svg\",\"onSale\":true,\"onSale\":false}]}",
+    "accepted": true,
+    "onSaleCount": 0,
+    "lookups": [
+      {
+        "number": 1,
+        "want": "ended",
+        "code": "sample-tea",
+        "name": "見本の紅茶"
+      }
+    ]
+  },
+  {
+    "name": "受け入れる: ケルビン記号（K）は k と同じとみなすが、読む欄の名前に k はないので、知らない欄として無視する",
+    "body": {
+      "schemaVersion": 1,
+      "items": [
+        {
+          "number": 1,
+          "code": "sample-tea",
+          "names": {
+            "ja": "見本の紅茶",
+            "Ka": "x"
+          },
+          "image": "https://example.com/menu/images/sample-tea.svg",
+          "onSale": true,
+          "Kode": "x"
+        }
+      ]
+    },
+    "accepted": true,
+    "onSaleCount": 1,
+    "lookups": [
+      {
+        "number": 1,
+        "want": "onSale",
+        "code": "sample-tea",
+        "name": "見本の紅茶"
+      }
+    ]
+  }
+]

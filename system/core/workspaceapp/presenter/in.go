@@ -18,6 +18,8 @@ func BuildInMessage(res usecase.Result, displayName string) string {
 			order.WriteString(i18nmsg.CommandInTooManyOrders(e.MaxDailyOrderCount))
 		case usecase.MenuOrdered:
 			order.WriteString(i18nmsg.CommandInOrdered(e.MenuName, e.CountAfter))
+		case usecase.MenuUnavailable:
+			order.WriteString(buildInMenuUnavailable(e))
 		case usecase.SeatMoved:
 			rpEarned := ""
 			if e.RankVisible && e.AddedRP != 0 {
@@ -41,4 +43,16 @@ func BuildInMessage(res usecase.Result, displayName string) string {
 	}
 	builder.WriteString(order.String())
 	return builder.String()
+}
+
+func buildInMenuUnavailable(e usecase.MenuUnavailable) string {
+	switch e.Reason {
+	case usecase.MenuEnded:
+		return i18nmsg.CommandInMenuEnded(e.Number, e.MenuName)
+	case usecase.MenuNotFound:
+		return i18nmsg.CommandInMenuNotFound(e.Number)
+	case usecase.MenuCatalogNotLoaded:
+		return i18nmsg.CommandInMenuNotLoaded()
+	}
+	return ""
 }
