@@ -125,6 +125,12 @@ func (l *chatLoop) waitOrStop(ctx, stopCtx context.Context, d time.Duration) {
 		case <-timer.C:
 			return
 		case result := <-l.app.EntryTimeResults():
+			if stopCtx.Err() != nil {
+				// 停止の合図と同時に届いた答え（select はどちらを選ぶか決まっていない）。止めるときは、取得元の位置を
+				// 戻してから入室を済ませるので、ここでは入室させず、run の最後に回す。
+				l.deferredResults = append(l.deferredResults, result)
+				return
+			}
 			l.app.EnterWithTimeResult(ctx, result)
 		}
 	}

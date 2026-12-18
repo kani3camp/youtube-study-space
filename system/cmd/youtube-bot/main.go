@@ -310,6 +310,9 @@ type chatLoop struct {
 	checkMaxSeats         func(ctx context.Context)
 	maxSeatsInterval      time.Duration
 	minPollingInterval    time.Duration
+
+	// deferredResults は、停止の合図と同時に受け取った AI の答え。取得元の位置を戻した後に入室を済ませる。
+	deferredResults []workspaceapp.EntryTimeResult
 }
 
 // run は stopCtx がキャンセルされるまでチャットの取得と処理を繰り返す。
@@ -412,6 +415,10 @@ func (l *chatLoop) run(ctx, stopCtx context.Context) {
 		}
 	}
 	// 位置を戻すほうを先にする。入室の処理が停止の期限までに終わらなくても、処理していないページを次の起動へ残すためである。
+	for _, result := range l.deferredResults {
+		l.app.EnterWithTimeResult(ctx, result)
+	}
+	l.deferredResults = nil
 	l.app.FinishWaitingEntries(ctx)
 	stopped = true
 }

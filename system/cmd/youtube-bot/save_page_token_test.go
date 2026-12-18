@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"google.golang.org/api/youtube/v3"
 
 	"app.modules/core/repository"
@@ -347,8 +348,12 @@ func (c *entriesDuringSaveFailure) SaveLiveChatPosition(ctx context.Context, pos
 	return c.savedChat.SaveLiveChatPosition(ctx, position)
 }
 
-func (c *entriesDuringSaveFailure) FinishWaitingEntries(context.Context) {
+// FinishWaitingEntries は、本物と同じく、届いたまま残っている答えの入室も済ませる。
+func (c *entriesDuringSaveFailure) FinishWaitingEntries(ctx context.Context) {
 	c.steps = append(c.steps, "finish entries")
+	for len(c.results) > 0 {
+		c.EnterWithTimeResult(ctx, <-c.results)
+	}
 }
 
 // 取得位置を保存できない間も、前のページで待たせた入室は済ませる。止めるときは、位置を戻してから残りの入室を済ませる
@@ -369,4 +374,36 @@ func TestChatLoopHandlesWaitingEntriesWhileSavingPageTokenFails(t *testing.T) {
 		assert.Equal(t, []string{"save 1", "save 0", "finish entries"}, chat.steps[len(chat.steps)-3:])
 		assert.Equal(t, "0", chat.position.PageToken)
 	})
+}
+
+func (c *entriesDuringSaveFailure) EnterWithTimeResult(ctx context.Context, result workspaceapp.EntryTimeResult) {
+	c.steps = append(c.steps, "enter")
+	c.savedChat.EnterWithTimeResult(ctx, result)
+}
+
+// 停止の合図と AI の答えが同時に届いても、取得元の位置を戻してから入室を済ませる。
+// 入室の処理が停止の期限までに終わらなくても、処理していないページを次の起動に残すため。
+func TestChatLoopRestoresPositionBeforeEnteringWhenStopAndAnswerArriveTogether(t *testing.T) {
+	for range 100 { // select は準備のできた case から1つを無作為に選ぶので、何度も試す
+		synctest.Test(t, func(t *testing.T) {
+			chat := &entriesDuringSaveFailure{savedChat: *newSavedChat(slices.Repeat([]saveOutcome{saveLosesReply}, 1000)...)}
+			chat.results = make(chan workspaceapp.EntryTimeResult, 1)
+			stopCtx, stop := context.WithCancel(t.Context())
+			defer stop()
+			// 保存の最中に両方を届けて、次の待ちで、停止の合図と答えの両方が受け取れる状態にする。
+			chat.onSave = func() {
+				if chat.saves == 1 {
+					chat.results <- workspaceapp.EntryTimeResult{}
+					stop()
+				}
+			}
+
+			newTestLoop(chat).run(context.WithoutCancel(stopCtx), stopCtx)
+
+			assert.Equal(t, 1, chat.entered)
+			restored := slices.Index(chat.steps, "save 0")
+			require.GreaterOrEqual(t, restored, 0, "取得元の位置を戻す")
+			assert.Greater(t, slices.Index(chat.steps, "enter"), restored, "位置を戻してから入室する")
+		})
+	}
 }
