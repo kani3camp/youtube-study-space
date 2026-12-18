@@ -531,6 +531,21 @@ func (mr *MockRepositoryMockRecorder) ReadSeat(ctx, tx, seatID, isMemberSeat any
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ReadSeat", reflect.TypeOf((*MockRepository)(nil).ReadSeat), ctx, tx, seatID, isMemberSeat)
 }
 
+// ReadSeatControlSnapshot mocks base method.
+func (m *MockRepository) ReadSeatControlSnapshot(ctx context.Context) (repository.SeatControlSnapshot, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "ReadSeatControlSnapshot", ctx)
+	ret0, _ := ret[0].(repository.SeatControlSnapshot)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// ReadSeatControlSnapshot indicates an expected call of ReadSeatControlSnapshot.
+func (mr *MockRepositoryMockRecorder) ReadSeatControlSnapshot(ctx any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ReadSeatControlSnapshot", reflect.TypeOf((*MockRepository)(nil).ReadSeatControlSnapshot), ctx)
+}
+
 // ReadSeatLimitsBLACKListWithSeatIDAndUserID mocks base method.
 func (m *MockRepository) ReadSeatLimitsBLACKListWithSeatIDAndUserID(ctx context.Context, seatID int, userID string, isMemberSeat bool) ([]repository.SeatLimitDoc, error) {
 	m.ctrl.T.Helper()

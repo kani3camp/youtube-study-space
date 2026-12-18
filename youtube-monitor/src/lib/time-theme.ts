@@ -97,6 +97,12 @@ export function getTimeTheme(date: Date): TimeTheme {
 	return section ? getTimeThemeFromPartType(section.partType) : 'day'
 }
 
+/** 日本時間の0時からの分数 */
+export function getMinuteOfDay(date: Date): number {
+	const { hours, minutes } = getJapanTimeParts(date)
+	return hours * 60 + minutes
+}
+
 export function getTwilightProgress(date: Date): number | undefined {
 	const { hours, minutes, seconds } = getJapanTimeParts(date)
 	const range = findContinuousPartTypeClockRange(
@@ -162,6 +168,42 @@ export function resolveThemePresentation(
 		parseDebugTextTone(textToneQuery, debugEnabled) ??
 		getTextToneForTheme(timeTheme, getTwilightProgress(date) ?? 0)
 	return { timeTheme, textTone }
+}
+
+/** 確認用に時間帯を固定したときに、部屋の絵に使う時刻（0時からの分数） */
+const FIXED_THEME_MINUTES: Readonly<
+	Record<Exclude<TimeTheme, 'twilight'>, number> & {
+		twilight: Record<TextTone, number>
+	}
+> = {
+	dawn: 6 * 60 + 50,
+	day: 12 * 60,
+	sunset: 16 * 60 + 30,
+	twilight: { dark: 18 * 60 + 15, light: 19 * 60 + 15 },
+	night: 21 * 60,
+	midnight: 2 * 60,
+}
+
+/** 部屋の絵の時刻。確認用に時間帯を固定したときは、配色とずれないようその時間帯の時刻にする。 */
+export function resolveMinuteOfDay(
+	date: Date,
+	timeThemeQuery: string | string[] | undefined,
+	textToneQuery: string | string[] | undefined,
+	debugEnabled: boolean,
+): number {
+	const fixedTheme = parseDebugTimeTheme(timeThemeQuery, debugEnabled)
+	if (!fixedTheme) {
+		return getMinuteOfDay(date)
+	}
+	const { textTone } = resolveThemePresentation(
+		date,
+		timeThemeQuery,
+		textToneQuery,
+		debugEnabled,
+	)
+	return fixedTheme === 'twilight'
+		? FIXED_THEME_MINUTES.twilight[textTone]
+		: FIXED_THEME_MINUTES[fixedTheme]
 }
 
 export function resolveTimeTheme(

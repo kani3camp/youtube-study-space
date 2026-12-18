@@ -1,0 +1,40 @@
+name: Setup pinned fslc
+description: >-
+  Restore the fslc binary built from the pinned upstream commit, or build it with
+  formal-spec/fsl/scripts/install.sh and save it to the Actions cache.
+# 呼び出し元はこの action より前にリポジトリを checkout しておく。
+# キャッシュは信頼境界に注意する: PR から保存したキャッシュはその PR の ref からしか読めず、
+# dev / main の実行へは渡らない。逆に dev / main で保存したキャッシュは PR から読める。
+# 復元した実行ファイルは install.sh が版の表示だけを確かめて使うため、キャッシュの書き込み権限は
+# 信頼できる実行に限る前提になる（詳細は formal-spec/fsl/README.md）。
+runs:
+  using: composite
+  steps:
+    - name: Read pinned source
+      id: pin
+      shell: bash
+      run: |
+        {
+          echo "commit=$(tr -d '[:space:]' < formal-spec/fsl/SOURCE_COMMIT)"
+          echo "toolchain=$(tr -d '[:space:]' < formal-spec/fsl/RUST_TOOLCHAIN)"
+        } >> "$GITHUB_OUTPUT"
+
+    - name: Restore fslc cache
+      id: cache
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: formal-spec/fsl/.tools/${{ steps.pin.outputs.commit }}-rust${{ steps.pin.outputs.toolchain }}
+        key: fslc-${{ runner.os }}-${{ runner.arch }}-${{ steps.pin.outputs.commit }}-rust${{ steps.pin.outputs.toolchain }}-${{ hashFiles('formal-spec/fsl/scripts/install.sh') }}
+
+    # キャッシュがあれば install.sh は組み立てずに版だけ確かめて終わる。
+    - name: Build fslc from the pinned commit
+      shell: bash
+      run: bash formal-spec/fsl/scripts/install.sh
+
+    # 組み立てに成功した直後に保存し、後続の検証が失敗してもキャッシュを無駄にしない。
+    - name: Save fslc cache
+      if: ${{ steps.cache.outputs.cache-hit != 'true' }}
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: formal-spec/fsl/.tools/${{ steps.pin.outputs.commit }}-rust${{ steps.pin.outputs.toolchain }}
+        key: ${{ steps.cache.outputs.cache-primary-key }}

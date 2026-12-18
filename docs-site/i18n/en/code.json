@@ -290,20 +290,87 @@
 		"message": "YouTube Study Space Commands",
 		"description": "The title of the homepage"
 	},
-	"homepage.tagline": {
-		"message": "Type in the live chat",
-		"description": "The tagline of the homepage"
+	"homepage.heading": {
+		"message": "An online study & work room you join by chat",
+		"description": "The main heading of the homepage"
 	},
-	"homepage.commandList": {
-		"message": "Command List",
-		"description": "Command list button text"
-	},
-	"homepage.description": {
-		"message": "A site explaining the commands for YouTube Online Study Space.",
-		"description": "The description of the homepage"
+	"homepage.lead": {
+		"message": "Open 24/7 on YouTube Live. Studying, work, reading, creative projects, and chores are all welcome.",
+		"description": "What the place is, under the main heading"
 	},
 	"homepage.enterYouTube": {
-		"message": "Enter via YouTube Live",
+		"message": "Join on YouTube Live",
 		"description": "Enter YouTube button text"
+	},
+	"homepage.commandList": {
+		"message": "Command list",
+		"description": "Command list button text"
+	},
+	"homepage.noCamera": {
+		"message": "No app, camera, or mic needed"
+	},
+	"homepage.comeAndGo": {
+		"message": "Come and go anytime"
+	},
+	"homepage.justWatching": {
+		"message": "Just watching is welcome"
+	},
+	"homepage.screenLanguage": {
+		"message": "Screen and bot replies are in Japanese"
+	},
+	"homepage.screenAlt": {
+		"message": "Sample of the stream screen: a room by rainy windows with desks and chairs. Occupied seats have a card with a number and task; empty seats have a card with \"!\" and the seat number. A clock and a work timer are on the right, and the number of seated people is at the bottom."
+	},
+	"homepage.screenCaption": {
+		"message": "Example of the stream screen (sample data)"
+	},
+	"homepage.description": {
+		"message": "Type \"!in\" in YouTube Live chat to take a seat on screen in a 24/7 online study & work room. No app, camera, or mic needed. See how to join and all commands.",
+		"description": "The description of the homepage"
+	},
+	"homepage.moreCommands": {
+		"message": "Choosing a seat and other commands"
+	},
+	"homepage.howToJoin": {
+		"message": "How to join"
+	},
+	"homepage.step1": {
+		"message": "Open the live stream"
+	},
+	"homepage.openLive": {
+		"message": "YouTube Live"
+	},
+	"homepage.subscribersOnly": {
+		"message": "Chat is subscribers-only to prevent spam."
+	},
+	"homepage.step2": {
+		"message": "Send this in chat to take a seat"
+	},
+	"homepage.exampleTask": {
+		"message": "Reading"
+	},
+	"homepage.you": {
+		"message": "You"
+	},
+	"homepage.withTask": {
+		"message": "You can add your task, like {command}. Your YouTube name appears on your seat."
+	},
+	"homepage.step3": {
+		"message": "Leave when you’re done"
+	},
+	"homepage.copy": {
+		"message": "Copy"
+	},
+	"homepage.copied": {
+		"message": "Copied"
+	},
+	"homepage.copyFailed": {
+		"message": "Couldn’t copy"
+	},
+	"homepage.copyFailedStatus": {
+		"message": "Couldn’t copy. Type {command} in the chat instead."
+	},
+	"homepage.copiedStatus": {
+		"message": "Copied. Paste and send it in the chat."
 	}
 }

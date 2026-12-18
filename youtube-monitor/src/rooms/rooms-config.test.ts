@@ -27,6 +27,27 @@ describe('roomConfigs', () => {
 	)
 })
 
+// 席番号は一般席の基本ルームを先頭から順に数えるため、既存の部屋の前に部屋を挟むと、
+// 着席中の人の席番号と部屋の対応がずれる。部屋を足すときは末尾に足す。
+test('PROD general basic rooms keep their order and seat counts, and winter cafe is appended last', () => {
+	const rooms = roomConfigs.PROD.generalBasicRooms
+	expect(rooms.slice(0, 7)).toEqual([
+		'chabio2',
+		'camp',
+		'cafeRainy',
+		'anonymous1',
+		'christmasTrain',
+		'moonNight1',
+		'moonNight2',
+	])
+	expect(rooms.slice(7)).toEqual(['cafeWinterNight'])
+	expect(
+		resolveRoomConfig(roomConfigs.PROD).generalBasicRooms.map(
+			(room) => room.seats.length,
+		),
+	).toEqual([42, 9, 11, 39, 12, 12, 12, 15])
+})
+
 describe('getAllRooms', () => {
 	afterEach(() => vi.unstubAllEnvs())
 

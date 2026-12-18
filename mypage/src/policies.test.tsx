@@ -11,7 +11,7 @@ import { createApp } from './app'
 import { PrivacyPolicy, PublicPolicyContact, TermsOfUse } from './policies'
 import { OPERATOR_NAME, type PublicPolicyConfig } from './public-policy-config'
 import { BrowserRuntime } from './runtime'
-import { renderStaticPolicies } from './static-policies'
+import { renderStaticPolicies } from './static-pages'
 
 beforeEach(() => vi.stubEnv('VITE_FIREBASE_PROJECT_ID', undefined))
 afterEach(() => vi.unstubAllEnvs())

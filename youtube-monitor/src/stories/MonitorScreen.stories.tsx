@@ -26,7 +26,7 @@ type MonitorStoryProps = {
 	startsAt: string
 	room: FixtureRoomName
 	/**
-	 * 臨時ルームも1つずつ全部開いたときに表示する部屋（0始まり、28部屋まで）。
+	 * 臨時ルームも1つずつ全部開いたときに表示する部屋（0始まり、29部屋まで）。
 	 * 指定すると room は使わない。
 	 */
 	crowdedPageIndex?: number
@@ -100,7 +100,7 @@ const meta = {
 		room: { control: 'select', options: fixtureRoomNames },
 		trend: { control: 'select', options: Object.keys(trends) },
 		crowdedPageIndex: {
-			control: { type: 'number', min: 0, max: 27, step: 1 },
+			control: { type: 'number', min: 0, max: 28, step: 1 },
 		},
 	},
 	beforeEach: ({ args }) => startStoryClock(args.startsAt),
@@ -161,6 +161,65 @@ export const Midnight: Story = {
 	},
 }
 
+export const WinterCafe: Story = {
+	name: '冬の夜カフェ',
+	args: { room: 'cafeWinterNight' },
+}
+
+export const WinterCafeNight: Story = {
+	name: '冬の夜カフェ・夜',
+	args: {
+		timeTheme: 'night',
+		textTone: 'light',
+		startsAt: '2026-12-12T20:37:20',
+		room: 'cafeWinterNight',
+	},
+}
+
+export const WinterCafeFull: Story = {
+	name: '冬の夜カフェ・全席着席',
+	args: {
+		timeTheme: 'night',
+		textTone: 'light',
+		startsAt: '2026-12-12T20:37:20',
+		crowdedPageIndex: 7,
+		trend: 'long',
+		longText: true,
+	},
+}
+
+export const ChristmasTrain: Story = {
+	name: 'クリスマスの列車',
+	args: { room: 'christmasTrain' },
+}
+
+export const ChristmasTrainNight: Story = {
+	name: 'クリスマスの列車・夜',
+	args: {
+		timeTheme: 'night',
+		textTone: 'light',
+		startsAt: '2026-12-12T20:37:20',
+		room: 'christmasTrain',
+	},
+}
+
+export const ChristmasTrainFull: Story = {
+	name: 'クリスマスの列車・全席着席',
+	args: {
+		timeTheme: 'night',
+		textTone: 'light',
+		startsAt: '2026-12-12T20:37:20',
+		crowdedPageIndex: 4,
+		trend: 'long',
+		longText: true,
+	},
+}
+
+export const BreakMenus: Story = {
+	name: '注文した人の休憩',
+	args: { room: 'cafeRainyBreakMenus' },
+}
+
 export const MemberRoom: Story = {
 	name: 'メンバー限定ルーム',
 	args: { room: 'bookOffice' },
@@ -172,17 +231,17 @@ export const LargeRoom: Story = {
 }
 
 export const CrowdedGeneral: Story = {
-	name: '混雑時・一般ルーム（28部屋、長い文字）',
-	args: { crowdedPageIndex: 7, trend: 'longest', longText: true },
+	name: '混雑時・一般ルーム（29部屋、長い文字）',
+	args: { crowdedPageIndex: 8, trend: 'longest', longText: true },
 }
 
 export const CrowdedMember: Story = {
-	name: '混雑時・メンバー限定ルーム（28部屋、長い文字、夜）',
+	name: '混雑時・メンバー限定ルーム（29部屋、長い文字、夜）',
 	args: {
 		timeTheme: 'night',
 		textTone: 'light',
 		startsAt: '2026-12-12T20:37:20',
-		crowdedPageIndex: 21,
+		crowdedPageIndex: 22,
 		trend: 'long',
 		longText: true,
 	},

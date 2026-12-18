@@ -20,8 +20,10 @@
 - `core/workspaceapp/`: コマンド処理、席管理、休憩、バリデーション、バッチロジック
 - `core/mypage/`: MyPage API・アクセス制御・メンテナンス・履歴ドメインロジック
 - `core/serviceaccess/`, `core/supportdelete/`: サービスアクセス制限管理・サポート削除エンジン
+- `core/seatcapacity/`: 部屋の定員（モニターの部屋定義からの生成物）と希望席数の計算
 - `core/repository/`: Firestore データアクセス
 - `core/youtubebot/`: YouTube Live Chat API
+- `core/hintjudge/`: 案内が必要な発言を OpenAI の Decisions API で判定し、返信せず件数だけ数える試験機能（仕様は [`../docs/privacy/chat-hint-judge-count-mode.md`](../docs/privacy/chat-hint-judge-count-mode.md)）
 - `core/guardians/`: ライブ監視
 - `core/moderatorbot/`: Discord/モデレーション
 - `core/mybigquery/`, `core/mystorage/`: BigQuery / Cloud Storage

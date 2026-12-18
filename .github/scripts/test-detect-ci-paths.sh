@@ -43,8 +43,9 @@ assert_exact_groups "" .github/scripts/check-doc-references.py
 assert_exact_groups "" .github/scripts/test_check_doc_references.py
 assert_exact_groups formal_spec formal-spec/README.md
 assert_exact_groups formal_spec formal-spec/fsl/specs/seat_session.fsl
+assert_exact_groups formal_spec formal-spec/fsl/SOURCE_COMMIT
+assert_exact_groups formal_spec formal-spec/fsl/RUST_TOOLCHAIN
 assert_exact_groups formal_spec .github/scripts/run-formal-spec-tests.sh
-assert_exact_groups formal_spec .github/scripts/fsl_upstream_guard.py
 assert_exact_groups firestore_integration firebase/firebase.json
 assert_exact_groups firestore_integration firebase/firestore.rules
 assert_exact_groups firestore_integration firebase/firestore.indexes.json
@@ -52,9 +53,13 @@ assert_exact_groups youtube_monitor youtube-monitor/src/app.ts
 assert_exact_groups mypage mypage/src/main.tsx
 assert_exact_groups mypage mypage/package.json
 assert_exact_groups mypage docs/mypage/openapi.yaml
-assert_exact_groups "youtube_monitor mypage" biome.json
+assert_exact_groups "menu_image_generator video_maker_simulator youtube_monitor mypage docs_site" biome.json
+assert_exact_groups youtube_monitor youtube-monitor/biome.json
 assert_exact_groups "system firestore_integration" system/core/mypage/store.go
 assert_exact_groups "system firestore_integration" system/cmd/mypage-server/main.go
+assert_exact_groups "system firestore_integration youtube_monitor" system/core/seatcapacity/room-capacities.json
+assert_exact_groups "system firestore_integration youtube_monitor" system/core/seatcapacity/testdata/desired-seats-golden.json
+assert_exact_groups "system firestore_integration" system/core/seatcapacity/seatcapacity.go
 assert_exact_groups "system firestore_integration" system/cmd/mypage-metadata-cleanup/main.go
 assert_exact_groups "system firestore_integration" system/scripts/check-mypage-operator-image.sh
 assert_exact_groups "system firestore_integration aws_cdk" system/Dockerfile.mypage-maintenance-operator
@@ -161,12 +166,11 @@ assert_exact_groups aws_cdk aws-cdk/bin/github-deploy.ts
 all_groups="system room_image_prompt menu_image_generator video_maker_simulator figma_plugin youtube_monitor mypage docs_site aws_cdk gcp_terraform node_projects firestore_integration formal_spec all"
 assert_exact_groups "$all_groups" .github/scripts/terraform_source_pin.py
 assert_exact_groups "$all_groups" .github/scripts/test_ci_terraform_source.py
-assert_exact_groups "$all_groups" .github/scripts/test_ci_fsl_upstream_guard.py
-assert_exact_groups "$all_groups" .github/workflows/formal-spec-upstream-watch.yml
 assert_exact_groups "$all_groups" .github/ci-validation/Dockerfile
 assert_exact_groups "$all_groups" .github/scripts/base-image-pin-check.mjs
 assert_exact_groups "$all_groups" .github/ci-validation/validate.sh
 assert_exact_groups "$all_groups" .github/actions/prepare-ci-validation/action.yml
+assert_exact_groups "$all_groups" .github/actions/setup-fslc/action.yml
 # The deploy path guard and its path list are CI helpers: changing them runs every check.
 for deploy_path_guard_path in .github/scripts/deploy_path_guard.py .github/scripts/deploy-paths.json .github/scripts/test_ci_deploy_path_guard.py; do
 	assert_exact_groups "$all_groups" "$deploy_path_guard_path"

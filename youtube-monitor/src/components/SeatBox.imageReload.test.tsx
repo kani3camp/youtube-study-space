@@ -163,3 +163,132 @@ describe('SeatBox profile image', () => {
 		expect(image.getAttribute('src')).toMatch(/a\.png\?\d+$/)
 	})
 })
+
+describe('SeatBox ordered menu image', () => {
+	const timestamp = {} as Timestamp
+	const seat = (overrides: Partial<Seat> = {}): Seat => ({
+		seat_id: 1,
+		user_id: 'user1',
+		user_display_name: 'ユーザー名',
+		work_name: '',
+		entered_at: timestamp,
+		until: timestamp,
+		appearance: {
+			schema_version: 2,
+			top_bar_color: '#5BD27D',
+			rank: 1,
+			rank_visible: false,
+			num_stars: 0,
+		},
+		menu_code: 'coffee',
+		state: 'work',
+		current_state_started_at: timestamp,
+		current_state_until: timestamp,
+		cumulative_work_sec: 0,
+		daily_cumulative_work_sec: 0,
+		user_profile_image_url: '',
+		...overrides,
+	})
+	const props = (
+		processingSeat: Seat | undefined,
+		menuImageMap = new Map([['coffee', '/images/menu/coffee.svg']]),
+	): SeatProps => ({
+		globalSeatId: 1,
+		isUsed: processingSeat !== undefined,
+		memberOnly: false,
+		hoursRemaining: 0,
+		minutesRemaining: 10,
+		hoursElapsed: 0,
+		minutesElapsed: 3,
+		elapsedRatio: 0,
+		processingSeat,
+		seatPosition: { x: 0, y: 0, rotate: 0 },
+		seatShape: { widthPx: 140, heightPx: 100 },
+		menuImageMap,
+	})
+	const nameFontSize = () =>
+		screen.getByText('ユーザー名').parentElement?.style.fontSize
+
+	test('drops a broken image and gives the name its width back, on a work seat and on a break', () => {
+		const withoutOrder = render(<SeatBox {...props(seat({ menu_code: '' }))} />)
+		const widthWithoutImage = nameFontSize()
+		withoutOrder.unmount()
+
+		const { rerender } = render(<SeatBox {...props(seat())} />)
+		expect(nameFontSize()).not.toBe(widthWithoutImage)
+		fireEvent.error(screen.getByAltText('menu item'))
+		expect(screen.queryByAltText('menu item')).not.toBeInTheDocument()
+		expect(nameFontSize()).toBe(widthWithoutImage)
+
+		// 同じ席が休憩に入り、作業に戻っても、読み込めなかった絵は戻らない。
+		rerender(<SeatBox {...props(seat({ state: 'break' }))} />)
+		expect(screen.queryByAltText('menu item')).not.toBeInTheDocument()
+		rerender(<SeatBox {...props(seat({ state: 'work' }))} />)
+		expect(screen.queryByAltText('menu item')).not.toBeInTheDocument()
+		expect(nameFontSize()).toBe(widthWithoutImage)
+	})
+
+	test('a break shows a working image like a work seat does', () => {
+		render(<SeatBox {...props(seat({ state: 'break' }))} />)
+		expect(screen.getByAltText('menu item')).toHaveAttribute(
+			'src',
+			'/images/menu/coffee.svg',
+		)
+	})
+
+	test('shows the image again when its URL changes', () => {
+		const { rerender } = render(<SeatBox {...props(seat())} />)
+		fireEvent.error(screen.getByAltText('menu item'))
+		expect(screen.queryByAltText('menu item')).not.toBeInTheDocument()
+
+		rerender(
+			<SeatBox
+				{...props(seat(), new Map([['coffee', '/images/menu/coffee-v2.svg']]))}
+			/>,
+		)
+		expect(screen.getByAltText('menu item')).toHaveAttribute(
+			'src',
+			'/images/menu/coffee-v2.svg',
+		)
+	})
+
+	test('another user, or the same user entering again, gets the image again', () => {
+		const { rerender } = render(<SeatBox {...props(seat())} />)
+		fireEvent.error(screen.getByAltText('menu item'))
+
+		rerender(<SeatBox {...props(seat({ user_id: 'user2' }))} />)
+		expect(screen.getByAltText('menu item')).toBeInTheDocument()
+
+		fireEvent.error(screen.getByAltText('menu item'))
+		rerender(<SeatBox {...props(undefined)} />)
+		rerender(<SeatBox {...props(seat({ user_id: 'user2' }))} />)
+		expect(screen.getByAltText('menu item')).toBeInTheDocument()
+	})
+
+	test('the same user entering again without a vacant render gets the image again', () => {
+		const enteredAt = (seconds: number) => ({ seconds }) as Timestamp
+		const { rerender } = render(
+			<SeatBox {...props(seat({ entered_at: enteredAt(100) }))} />,
+		)
+		fireEvent.error(screen.getByAltText('menu item'))
+		rerender(<SeatBox {...props(seat({ entered_at: enteredAt(200) }))} />)
+		expect(screen.getByAltText('menu item')).toBeInTheDocument()
+	})
+
+	test('a failure is forgotten once another user or another URL was shown', () => {
+		const { rerender } = render(<SeatBox {...props(seat())} />)
+		fireEvent.error(screen.getByAltText('menu item'))
+		rerender(<SeatBox {...props(seat({ user_id: 'user2' }))} />)
+		rerender(<SeatBox {...props(seat())} />)
+		expect(screen.getByAltText('menu item')).toBeInTheDocument()
+
+		fireEvent.error(screen.getByAltText('menu item'))
+		const otherImage = new Map([['coffee', '/images/menu/coffee-v2.svg']])
+		rerender(<SeatBox {...props(seat(), otherImage)} />)
+		rerender(<SeatBox {...props(seat())} />)
+		expect(screen.getByAltText('menu item')).toHaveAttribute(
+			'src',
+			'/images/menu/coffee.svg',
+		)
+	})
+})

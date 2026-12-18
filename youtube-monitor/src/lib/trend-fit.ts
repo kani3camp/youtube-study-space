@@ -2,7 +2,7 @@ import type { MeasureEm } from './seat-text-fit'
 
 /**
  * 下部バーの作業トレンドの寸法（px）。
- * width は、部屋の表示（人数・部屋の点・部屋名）が最も広くなる場合（3桁の人数、28部屋、
+ * width は、部屋の表示（人数・部屋の点・部屋名）が最も広くなる場合（3桁の人数、29部屋、
  * メンバー限定の部屋）でも、バーの余白と RoomStatus との間隔を
  * 残して収まる幅（ROOM_STATUS_TREND_GAP_PX は BottomBar.styles）。部屋の表示を広げるときは、これを狭める必要がないか確かめる。
  */

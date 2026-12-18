@@ -1,0 +1,45 @@
+{
+  "PROD": {
+    "general": {
+      "basicSeats": 152,
+      "temporaryRoomSeats": [
+        9,
+        41,
+        27,
+        11,
+        34,
+        12,
+        15,
+        12,
+        12
+      ]
+    },
+    "member": {
+      "basicSeats": 51,
+      "temporaryRoomSeats": [
+        8,
+        7,
+        10,
+        9,
+        5,
+        12
+      ]
+    }
+  },
+  "DEV": {
+    "general": {
+      "basicSeats": 27,
+      "temporaryRoomSeats": [
+        15,
+        12
+      ]
+    },
+    "member": {
+      "basicSeats": 8,
+      "temporaryRoomSeats": [
+        8,
+        7
+      ]
+    }
+  }
+}

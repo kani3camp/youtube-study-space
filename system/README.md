@@ -37,6 +37,21 @@ go run ./cmd/seat-appearance-drain-audit <expected-project-id>
 
 Only run it for an explicitly authorized real-environment smoke test. Before proceeding past startup, verify the Google Cloud Project ID printed by the program is the intended target. Never copy credential values into documentation, issues, or logs.
 
+Bot の任意の環境変数 `SEAT_PARITY_ROOM_CONFIG` に、接続先の環境に合わせて `PROD` または `DEV` を設定すると、モニターとバックエンドの希望席数を照合してログに残す。席数の制御には影響しない。席数の制御をバックエンドへ移す間だけの暫定機能で、モニターが希望席数を送らなくなったら、この環境変数ごと削除する。ログの見方は [`../docs/development/architecture.md`](../docs/development/architecture.md) の「希望席数の照合」を参照する。
+
+
+## Bot の環境変数
+
+`cmd/youtube-bot` は、`.env`（`utils.LoadEnv`）または実行環境の環境変数から次を読みます。
+
+| 環境変数 | 内容 |
+| --- | --- |
+| `CREDENTIAL_FILE_LOCATION` | Google 認証情報ファイルの場所 |
+| `CHAT_HINT_JUDGE_MODE` | 案内が必要な発言の判定。未設定・`off` は何もしない（既定）。`count` は返信せず件数だけ数える |
+| `OPENAI_API_KEY` | `CHAT_HINT_JUDGE_MODE=count` のときだけ読む OpenAI の API キー |
+| `MYPAGE_PUBLIC_ENTRY_URL` | マイページの入口 URL。未設定ならコマンドは無効（既定）。詳しくは「マイページの入口 URL コマンド」 |
+
+`count` は発言の本文を OpenAI へ送るため、有効にする条件・送る情報・残す情報・運用の注意（`GODEBUG=http2debug` を付けて起動しない、など）を [`../docs/privacy/chat-hint-judge-count-mode.md`](../docs/privacy/chat-hint-judge-count-mode.md) で確認してから使います。この試験モードは、返信モードへ移るか見送るかを決めた時点で更新または削除します。
 
 ## マイページの入口 URL コマンド
 

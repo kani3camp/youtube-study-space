@@ -35,7 +35,7 @@ flowchart TD
 | --- | --- | --- |
 | `max_seats` / `member_max_seats` | Current seat-count limit used by the system. | Firestore `config/constants`; backend reconciliation and monitor layout construction |
 | `desired_max_seats` / `desired_member_max_seats` | Requested target. The monitor writes these through the API; the Bot reconciles current limits toward them. The Lambda skips the write when both values already match the latest stored values, and otherwise writes both in one update. | `set_desired_max_seats` Lambda, `WorkspaceApp.AdjustMaxSeats` |
-| Basic room seat count | Capacity explicitly represented by the normal room-layout definitions. In fixed mode this becomes the requested capacity. | `youtube-monitor/src/rooms/rooms-config.ts` |
+| Basic room seat count | Capacity explicitly represented by the normal room-layout definitions. In fixed mode this becomes the requested capacity. | `youtube-monitor/src/rooms/rooms-config.ts` (also exported to the backend; see [定員の正本](#定員の正本と希望席数の計算)) |
 | Temporary rooms | Extra layouts used to cover variable capacity when more seats are required. | `youtube-monitor/src/rooms/rooms-config.ts`, layout builders |
 
 ### Fixed-seat mode
@@ -50,6 +50,61 @@ When fixed mode is disabled, the monitor calculates desired capacity from curren
 
 The backend rejects a shrink that would violate the configured vacancy constraint. When shrinking is valid, users occupying seats above the new limit may be moved before `max_seats` is updated.
 
+### 定員の正本と希望席数の計算
+
+定員の正本は、モニターの部屋定義です（`youtube-monitor/src/rooms/` のレイアウトと `rooms-config.ts`）。基本の部屋の席数、臨時の部屋の席数と並び、PROD / DEV の違い、一般席とメンバー席の区別を含みます。
+
+バックエンドは、部屋定義から生成した `system/core/seatcapacity/room-capacities.json` をバイナリに埋め込んで使います。このファイルは手で編集しません。部屋の席数か、臨時の部屋の並びが変わったら、次のコマンドで更新してコミットします。更新を忘れるとモニターのテストが失敗します。
+
+```sh
+cd youtube-monitor
+pnpm generate:room-capacities
+```
+
+希望席数の計算は、モニターの `deriveRoomState`（`youtube-monitor/src/components/main-content-derived.ts`）とバックエンドの `system/core/seatcapacity` の両方にあります。次の2つを守ってください。
+
+- 計算の規則を両方で同じにする。両方のテストが `system/core/seatcapacity/testdata/desired-seats-golden.json` を読み、同じ入力から同じ結果になることを確かめるので、規則を変えるときは両方の実装とこのファイルを一緒に変える。
+- 空席率は倍精度で計算する。`ConstantsConfigDoc.MinVacancyRate` は単精度なので、希望席数の計算には使わない。切り上げの境目で、臨時の部屋1つ分の違いが出ることがある。
+
+### 希望席数の照合
+
+Bot は、Firestore に保存された希望席数（`desired_max_seats` / `desired_member_max_seats`）と、バックエンドが計算した希望席数を比べてログに残せます（`system/core/workspaceapp/desired_seats_parity.go`）。席数を制御しているのはモニターの計算結果で、照合は Firestore を読むだけです。席数には影響しません。
+
+これは、席数の制御をモニターからバックエンドへ移す間だけの暫定機能です。モニターが希望席数を送らなくなったら、照合のコード、環境変数 `SEAT_PARITY_ROOM_CONFIG`、この節を削除します。
+
+Bot の環境変数 `SEAT_PARITY_ROOM_CONFIG` に、同じ環境のモニターの `NEXT_PUBLIC_ROOM_CONFIG` と同じ値（`PROD` または `DEV`）を設定すると有効になります。未設定なら動きません。
+
+#### 分類
+
+1分ごとに、**バックエンドが計算した希望席数**を次の表の値と比べます。一般席とメンバー席の組で比べ、両方が同じときだけ「同じ」とします。
+
+| 分類 | バックエンドが計算した希望席数は | 意味 |
+| --- | --- | --- |
+| `matched` | 保存された希望席数と同じ | 一致 |
+| `waiting` | 保存された希望席数とは違うが、現在の席数（`max_seats` / `member_max_seats`）と同じ | 判定しない。モニターは計算結果が現在の席数と同じ間は送信しないため、Bot が反映するまで古い希望席数が残ることがある |
+| `mismatched` | 保存された希望席数とも、現在の席数とも違う | 食い違い |
+
+モニターは席の変化を受けてから送信するため、数秒から数十秒の食い違いは正常です。`mismatched` が5分続いたときだけ `desired seats mismatch persisted` を1回記録し、終わると `desired seats mismatch ended` を記録します。終わったときの分類は `ended_by` で分かります。途中で読み取りに失敗すると、終わりは記録せず、5分を数え直します。
+
+#### 警告の見方
+
+`general_mismatch_seen` と `member_mismatch_seen` は、一般席とメンバー席のどちらが食い違ったかを表します。原因は次の順に確かめます。`*_seen` はどれも、食い違いの始まりから警告までに一度でも当てはまれば `true` です。
+
+1. `unfit_rooms_seen` が `true`：保存された希望席数が、バックエンドの部屋定義からは作れない値でした。モニターと Bot で部屋定義の版が違うか、`SEAT_PARITY_ROOM_CONFIG` が環境と合っていません。
+2. 食い違った側の席で、`desired_*` と `current_*` が同じ値になり、`backend_*` がそれより小さい：Bot が席を減らす要求を却下した可能性があります。`AdjustMaxSeats` は却下すると希望席数を現在の席数に戻しますが、モニターは次に席の情報か設定が変わるまで再送しないため、食い違いが5分を超えて続くことがあります。食い違いが始まったころの Bot のログに「減らそうとしすぎ。desiredは却下します。」があれば、これが原因です。
+3. どちらでもない：モニターの停止や認証失効、席数 API への送信の失敗で、古い希望席数が残っている可能性があります。モニターと API が動いていたなら、警告に出た使用中の席数と設定を、両方の計算に入れて結果を比べます。
+
+#### 集計の見方
+
+1時間ごとに `desired seats parity summary` で、各分類の回数、読み取りに失敗した回数（`failed`）、警告した回数（`recorded_mismatches`）、保存された希望席数が部屋定義から作れない値だった回数（`unfit_rooms`）を残します。
+
+- 警告がないだけでは、一致していたとは言えません。集計が毎時間残っていて、`matched` が大半を占めることも確かめます。
+- `waiting` が続くか途中に挟まると、部屋定義が違っていても警告は出ません。`unfit_rooms` は分類に関係なく数えるので、0でなければ部屋定義の違いを調べます。
+- 読み取りの失敗は `error_class` で区別します。`seat_parity_constants_invalid` は `config/constants` の項目の欠けか型違い、`seat_parity_read_failed` は Firestore の読み取りの失敗です。
+- Bot が止まっている間は、照合も集計も止まります。
+
+ログに出すのは件数・席数・設定だけで、利用者の情報は含めません。
+
 ### Change checklist for monitor layouts
 
 Before treating a layout change as visual-only, answer all of these:
@@ -59,6 +114,7 @@ Before treating a layout change as visual-only, answer all of these:
 3. What desired counts are produced in fixed and variable modes?
 4. Can any occupied seat ID become greater than the requested/current maximum?
 5. Are general and member room calculations both covered?
+6. Was `system/core/seatcapacity/room-capacities.json` regenerated if any seat count or temporary-room order changed?
 
 See [`../../youtube-monitor/README.md`](../../youtube-monitor/README.md) for build/test setup.
 

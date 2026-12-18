@@ -27,27 +27,18 @@ jobs:
     name: Formal Spec (FSL)
     if: ${{ inputs.formal_spec }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 30
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      - name: Cache pinned FSL tool
-        uses: actions/cache@v6
-        with:
-          path: formal-spec/fsl/.tools
-          key: ${{ runner.os }}-fsl-${{ hashFiles('formal-spec/fsl/VERSION', 'formal-spec/fsl/SHA256SUMS') }}
+      - name: Setup pinned fslc
+        uses: ./.github/actions/setup-fslc
 
-      # 一時的な回避: 上流 ymm-oss/fsl のブロックを API で確認できたときだけ、警告と summary を
-      # 出して検証を省略する。上流が復活したら失敗する。それ以外の失敗は従来どおり失敗する。
-      # 削除条件: 上流が復活するか信頼できる取得元に切り替えたら、run-formal-spec-tests.sh の
-      # 直接実行に戻す (https://github.com/kani3camp/youtube-study-space/issues/1737)。
       - name: Verify formal specifications
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-        run: python3 .github/scripts/fsl_upstream_guard.py run
+        run: bash .github/scripts/run-formal-spec-tests.sh
 
   room-image-prompt-go-lint:
     name: Room Image Prompt Go Lint

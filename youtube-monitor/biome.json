@@ -1,0 +1,23 @@
+{
+	"$schema": "https://biomejs.dev/schemas/2.6.10/schema.json",
+	"root": false,
+	"extends": "//",
+	"files": {
+		"includes": [
+			"**",
+			"!**/.next",
+			"!**/node_modules",
+			"!**/storybook-static",
+			"!**/next-env.d.ts"
+		]
+	},
+	"css": {
+		"formatter": {
+			"indentStyle": "space",
+			"indentWidth": 4
+		}
+	},
+	"javascript": {
+		"experimentalEmbeddedSnippetsEnabled": true
+	}
+}

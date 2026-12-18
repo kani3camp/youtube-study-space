@@ -19,9 +19,10 @@
 		"check:fix:unsafe": "biome check --write --unsafe .",
 		"storybook": "storybook dev -p 6006 --no-open",
 		"build-storybook": "storybook build",
-		"test": "vitest run && pnpm test:assets",
-		"test:assets": "node --test scripts/verify-runtime-assets.test.mjs",
-		"test:watch": "vitest"
+		"test": "vitest run && pnpm test:scripts",
+		"test:scripts": "node --test \"scripts/*.test.mjs\"",
+		"test:watch": "vitest",
+		"generate:room-capacities": "vitest run src/rooms/room-capacities.test.ts --update"
 	},
 	"keywords": [],
 	"author": "",
