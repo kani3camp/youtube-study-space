@@ -201,7 +201,8 @@ describe('menu catalog: numbers must be written as integers like the bot require
 
 // 欄は名前が完全に一致するものだけを読む。大文字・小文字だけが違う名前の欄があれば、Bot と同じく一覧ごと捨てる
 // （Go の encoding/json は大文字・小文字を区別せずに当てはめるため、読み方が食い違わないようにする）。
-// 同じ名前の欄が複数あれば、JSON.parse も Go も後ろを使う。
+// 同じ名前の欄が複数あれば、JSON.parse は後ろの値だけを使う。Bot も欄ごとに分けてから読み、後ろの値だけを使う
+// （共通のテスト用 JSON の「同じ欄が2回あれば」の例で固定している）。
 describe('menu catalog: field matching follows the bot', () => {
 	test('rejects field names that differ from the read fields only in case', () => {
 		const body =

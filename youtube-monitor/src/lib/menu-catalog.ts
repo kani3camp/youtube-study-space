@@ -81,7 +81,10 @@ const isObject = (value: unknown): value is Record<string, unknown> =>
 	!Array.isArray(value) &&
 	!(value instanceof RawNumber)
 
-/** 欄の値。名前が完全に一致する欄だけを読む（同じ欄が複数あれば、JSON.parse と Go のどちらも後ろのものを使う）。 */
+/**
+ * 欄の値。名前が完全に一致する欄だけを読む。同じ欄が複数あれば、JSON.parse が後ろの値だけを残す。
+ * Bot（Go）も欄ごとに分けてから読み、後ろの値だけを使う（構造体へ直接読むと前の値に重ねて読むため）。
+ */
 const field = (object: Record<string, unknown>, name: string): unknown =>
 	Object.hasOwn(object, name) ? object[name] : undefined
 
