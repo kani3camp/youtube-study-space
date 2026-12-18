@@ -27,6 +27,7 @@ import {
 	RequestError,
 	type RestrictionCode,
 	restrictionFrom,
+	SESSION_UNCONFIRMED,
 } from './features/mypage/memory'
 import { MyPageView } from './features/mypage/view'
 import { PublicHome } from './home'
@@ -46,6 +47,33 @@ type LoginSearch = {
 	supportInvalid?: boolean
 }
 type ContactSearch = { supportError?: boolean }
+// APIのコールバックが /login?error= に付けるコードごとの、短い理由と次の操作。
+const loginErrorMessages = new Map([
+	[
+		'oauth_denied',
+		'Googleでの確認がキャンセルされました。ログインするには、もう一度お試しください。',
+	],
+	[
+		'oauth_scope_insufficient',
+		'YouTubeチャンネルを確認する許可がオフになっていました。もう一度やり直し、Googleの画面で許可してください。',
+	],
+	[
+		'channel_unavailable',
+		'選んだGoogleアカウントでYouTubeチャンネルを確認できませんでした。配信のチャットで使っているアカウントを選び直してください。',
+	],
+	[
+		'channel_ambiguous',
+		'YouTubeチャンネルを1つに特定できませんでした。別のアカウントかチャンネルを選び直してください。',
+	],
+	[
+		'oauth_transaction_expired',
+		'手続きの有効期限が切れました。もう一度最初からやり直してください。',
+	],
+	[
+		'oauth_state_invalid',
+		'手続きの有効期限が切れたか、別の画面でやり直されています。もう一度最初からやり直してください。',
+	],
+])
 const supportOAuthErrors = new Set([
 	'oauth_failed',
 	'oauth_state_invalid',
@@ -182,6 +210,56 @@ export function createApp(
 			</section>
 		)
 	}
+	// 保存済みのログインを一時的に確認できないときの案内。個人データは出さない。
+	function SessionUnconfirmed() {
+		const state = useMemory()
+		const [note, setNote] = useState('')
+		const wasBusy = useRef(false)
+		useEffect(() => {
+			if (wasBusy.current && !state.busy) setNote('まだ確認できませんでした。')
+			wasBusy.current = state.busy
+		}, [state.busy])
+		return (
+			<main className="main-content public-page">
+				<section
+					className="card login-card"
+					aria-labelledby="session-unconfirmed-heading"
+				>
+					<h1 id="session-unconfirmed-heading">
+						ログイン状態を確認できませんでした
+					</h1>
+					<p role="alert">
+						ログインは解除されていません。通信状況を確認するか、少し待ってからもう一度お試しください。
+					</p>
+					<div className="hero-links">
+						<button
+							className="button primary"
+							type="button"
+							// disabledにするとフォーカスが外れる。確認中の二重送信はruntimeが防ぐ。
+							aria-disabled={state.busy}
+							onClick={() => {
+								if (!runtime.retrySession())
+									setNote(
+										'まだ確認できません。少し待ってから、もう一度お試しください。',
+									)
+							}}
+						>
+							再試行
+						</button>
+						<button
+							className="button"
+							type="button"
+							onClick={() => void runtime.memory.logout()}
+						>
+							ログアウト
+						</button>
+					</div>
+					{/* 押した結果を必ず画面と読み上げで伝える。文が変わるたびに読まれるよう、要素は残す。 */}
+					<p role="status">{state.busy ? '確認しています…' : note}</p>
+				</section>
+			</main>
+		)
+	}
 	function Root() {
 		const [cookieOpen, setCookieOpen] = useState(false)
 		const [receipt, setReceipt] = useState<{
@@ -238,6 +316,7 @@ export function createApp(
 		const publicChrome =
 			pathname !== '/mypage' ||
 			auth.phase === 'restricted' ||
+			auth.error === SESSION_UNCONFIRMED ||
 			maintenance.phase !== 'normal'
 		const supportLogin =
 			pathname === '/login' &&
@@ -498,6 +577,8 @@ export function createApp(
 			return <Navigate to="/maintenance" replace />
 		if (!supportMode && maintenance.phase !== 'normal')
 			return <MaintenanceGatePending />
+		if (!supportMode && state.error === SESSION_UNCONFIRMED)
+			return <SessionUnconfirmed />
 		if (
 			!supportMode &&
 			(state.phase === 'bootstrapping' || state.phase === 'signing-out')
@@ -571,9 +652,18 @@ export function createApp(
 						<>
 							{search.error && (
 								<p className="notice" role="alert">
-									ログインを完了できませんでした。もう一度お試しください。
+									{loginErrorMessages.get(search.error) ??
+										'ログインを完了できませんでした。もう一度お試しください。'}
 								</p>
 							)}
+							{!search.error &&
+								!supportMode &&
+								(state.error === 'AUTH_REQUIRED' ||
+									state.error === 'WEB_ACCOUNT_REQUIRED') && (
+									<p className="notice" role="alert">
+										ログインの有効期限が切れたか、ログイン状態が解除されました。もう一度ログインしてください。
+									</p>
+								)}
 							{(state.error === 'PRIVACY_RECONSENT_REQUIRED' ||
 								state.error === 'POLICY_VERSION_OUTDATED') && (
 								<p role="alert">
@@ -926,6 +1016,7 @@ export function createApp(
 					<RestrictionNotice code={state.error as RestrictionCode} />
 				</main>
 			)
+		if (state.error === SESSION_UNCONFIRMED) return <SessionUnconfirmed />
 		return (
 			<MyPageView
 				state={state}
@@ -950,6 +1041,7 @@ export function createApp(
 					<RestrictionNotice code={state.error as RestrictionCode} />
 				</main>
 			)
+		if (state.error === SESSION_UNCONFIRMED) return <SessionUnconfirmed />
 		if (state.phase !== 'authenticated')
 			return (
 				<main className="main-content public-page">
