@@ -127,6 +127,18 @@ func TestContainsRegexWithIndex_InvalidRegexStillReturnsCompileError(t *testing.
 	}
 }
 
+// 使えない正規表現が途中にあっても、その後ろの正規表現の一致を見落とさない。
+func TestContainsRegexWithIndex_ContinuesPastInvalidRegex(t *testing.T) {
+	found, index, err := ContainsRegexWithIndex([]string{"[", "荒らし"}, "これは荒らしです")
+	if !found || index != 1 {
+		t.Fatalf("ContainsRegexWithIndex() = (%t, %d), want (true, 1)", found, index)
+	}
+	var syntaxErr *syntax.Error
+	if !errors.As(err, &syntaxErr) {
+		t.Fatalf("ContainsRegexWithIndex() error = %v, want wrapped *syntax.Error", err)
+	}
+}
+
 func TestCachedRegex_ConcurrentAccess(t *testing.T) {
 	compiledRegexCache.Clear()
 

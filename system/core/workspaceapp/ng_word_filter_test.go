@@ -2,12 +2,16 @@ package workspaceapp
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
 
+	mock_repository "app.modules/core/repository/mocks"
 	"app.modules/core/timeutil"
 	mock_youtubebot "app.modules/core/youtubebot/mocks"
 )
@@ -15,6 +19,7 @@ import (
 type spyMessageBot struct {
 	messages          []string
 	messagesWithError []string
+	errors            []error
 }
 
 func (b *spyMessageBot) SendMessage(_ context.Context, message string) error {
@@ -22,8 +27,9 @@ func (b *spyMessageBot) SendMessage(_ context.Context, message string) error {
 	return nil
 }
 
-func (b *spyMessageBot) SendMessageWithError(_ context.Context, message string, _ error) error {
+func (b *spyMessageBot) SendMessageWithError(_ context.Context, message string, err error) error {
 	b.messagesWithError = append(b.messagesWithError, message)
+	b.errors = append(b.errors, err)
 	return nil
 }
 
@@ -163,5 +169,80 @@ func newTestNGWordFilterApp(
 		alertModeratorsBot: alertBot,
 		logModeratorsBot:   logBot,
 		nowFunc:            func() time.Time { return fixedNow },
+	}
+}
+
+// ブロック対象の NG ワードに一致した発言は、YouTube でのブロックに失敗しても、コマンドとして処理しない。
+func TestProcessMessage_BlockedWordIsNotProcessedWhenBanFails(t *testing.T) {
+	const (
+		userID      = "test_user_id"
+		displayName = "テストユーザー"
+		message     = "!in work 荒らしの作業"
+	)
+	tests := []struct {
+		name   string
+		config NGWordConfig
+	}{
+		{name: "chat_message", config: NewNGWordConfig([]string{"荒らし"}, nil, nil, nil)},
+		{name: "channel_name", config: NewNGWordConfig(nil, []string{"テスト"}, nil, nil)},
+		// 手前に使えない正規表現があっても、後ろの NG ワードを確認する。
+		{name: "chat_message_after_invalid_regex", config: NewNGWordConfig([]string{"(", "荒らし"}, nil, nil, nil)},
+		{name: "channel_name_after_invalid_regex", config: NewNGWordConfig([]string{"("}, []string{"(", "テスト"}, nil, nil)},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ctrl := gomock.NewController(t)
+			// 返信も Firestore の読み書きも許可しない（呼ばれると gomock が失敗にする）。
+			liveChatBot := mock_youtubebot.NewMockLiveChatBot(ctrl)
+			liveChatBot.EXPECT().BanUser(gomock.Any(), userID).Return(errors.New("ban failed"))
+			owner := &spyMessageBot{}
+			moderatorLog := &spyMessageBot{}
+			app := newTestNGWordFilterApp(liveChatBot, moderatorLog, &spyMessageBot{})
+			app.Configs = &Configs{LiveChatBotChannelID: testBotChannelID}
+			app.Repository = mock_repository.NewMockRepository(ctrl)
+			app.alertOwnerBot = owner
+
+			err := app.ProcessMessage(context.Background(), tt.config, message, userID, displayName, "", false, false, false)
+
+			require.NoError(t, err)
+			require.Len(t, owner.errors, 1)
+			notice := owner.errors[0].Error()
+			assert.Contains(t, notice, userID, "手でブロックできるよう、対象を知らせる")
+			assert.Contains(t, notice, "ブロックできませんでした")
+			assert.NotContains(t, notice, displayName)
+			assert.NotContains(t, notice, "荒らし")
+			assert.Empty(t, moderatorLog.messages, "ブロックしたという記録は残さない")
+		})
+	}
+}
+
+// 使えない正規表現があっても、残りの NG ワードをすべて確認し、エラーも返す。
+func TestCheckUnwantedWords_InvalidRegexDoesNotStopOtherChecks(t *testing.T) {
+	const invalid = "("
+	tests := []struct {
+		name   string
+		config NGWordConfig
+		want   unwantedWordCheck
+	}{
+		{name: "block_chat", config: NewNGWordConfig([]string{invalid, "荒らし"}, nil, nil, nil), want: unwantedWordBlocked},
+		{name: "block_channel", config: NewNGWordConfig([]string{invalid}, []string{invalid, "テスト"}, nil, nil), want: unwantedWordBlocked},
+		{name: "notify_chat", config: NewNGWordConfig([]string{invalid}, []string{invalid}, []string{invalid, "荒らし"}, nil), want: unwantedWordNotified},
+		{name: "notify_channel", config: NewNGWordConfig([]string{invalid}, []string{invalid}, []string{invalid}, []string{invalid, "テスト"}), want: unwantedWordNotified},
+		{name: "no_match", config: NewNGWordConfig([]string{invalid}, []string{invalid}, []string{invalid}, []string{invalid}), want: unwantedWordNone},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ctrl := gomock.NewController(t)
+			liveChatBot := mock_youtubebot.NewMockLiveChatBot(ctrl)
+			if tt.want == unwantedWordBlocked {
+				liveChatBot.EXPECT().BanUser(gomock.Any(), "test_user_id").Return(nil)
+			}
+			app := newTestNGWordFilterApp(liveChatBot, &spyMessageBot{}, &spyMessageBot{})
+
+			got, err := app.checkUnwantedWords(context.Background(), tt.config, "test_user_id", "これは荒らしです", "テストユーザー")
+
+			assert.Equal(t, tt.want, got)
+			require.Error(t, err)
+		})
 	}
 }

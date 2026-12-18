@@ -2,6 +2,8 @@ package moderatorbot
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -15,6 +17,58 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) { return f(req) }
+
+// 送る本文に利用者・役割・全員へのメンションの書き方が入っていても、Discord に通知を鳴らさせない。
+// 本文は書き換えず、そのまま送る。
+func TestDiscordBotNeverTriggersMentions(t *testing.T) {
+	const body = "通報: <@123> <@&456> @everyone @here"
+	tests := []struct {
+		name        string
+		send        func(*DiscordBot) error
+		wantContent string
+	}{
+		{
+			name:        "SendMessage",
+			send:        func(bot *DiscordBot) error { return bot.SendMessage(context.Background(), body) },
+			wantContent: body,
+		},
+		{
+			name: "SendMessageWithError",
+			send: func(bot *DiscordBot) error {
+				return bot.SendMessageWithError(context.Background(), body, errors.New("failed <@789>"))
+			},
+			wantContent: body + ":\nfailed <@789>",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			bot, err := NewDiscordBot("synthetic-token", "synthetic-channel")
+			require.NoError(t, err)
+			var sent map[string]any
+			bot.client.Transport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
+				if err := json.NewDecoder(req.Body).Decode(&sent); err != nil {
+					return nil, fmt.Errorf("decode sent message: %w", err)
+				}
+				return &http.Response{
+					StatusCode: http.StatusOK,
+					Header:     http.Header{},
+					Body:       io.NopCloser(strings.NewReader("{}")),
+					Request:    req,
+				}, nil
+			})
+
+			require.NoError(t, tt.send(bot))
+
+			assert.Equal(t, tt.wantContent, sent["content"])
+			// parse が空の配列のときだけ、どの種類のメンションも有効にならない。項目がない・null のときは Discord の既定に従う。
+			assert.Equal(t, map[string]any{"parse": []any{}, "replied_user": false}, sent["allowed_mentions"])
+		})
+	}
+}
+
 // 送信リクエストには呼び出し元の context が渡り、キャンセル済みなら送信せずにそのエラーを返す。
 func TestDiscordBotSendMessageHonorsContext(t *testing.T) {
 	bot, err := NewDiscordBot("synthetic-token", "synthetic-channel")
@@ -26,10 +80,6 @@ func TestDiscordBotSendMessageHonorsContext(t *testing.T) {
 
 	require.ErrorIs(t, err, context.Canceled)
 }
-
-type roundTripFunc func(*http.Request) (*http.Response, error)
-
-func (f roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) { return f(req) }
 
 // 回数の制限（429）で待つのは、呼び出し元の期限と、1件の上限の内側だけにする。
 func TestDiscordBotSendMessage_RateLimit(t *testing.T) {

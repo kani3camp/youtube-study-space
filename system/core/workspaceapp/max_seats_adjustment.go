@@ -7,6 +7,7 @@ import (
 	"strconv"
 
 	"app.modules/core/repository"
+	"app.modules/core/seatcapacity"
 	"app.modules/core/utils"
 )
 
@@ -43,10 +44,22 @@ func seatBeyondLimitMove(maxSeats int, isMemberSeat bool) systemSeatMove {
 	}
 }
 
+// notifyDesiredSeatsOverLimit は、上限を超える希望席数を反映しなかったことをオーナーへ知らせる。
+// 希望席数を現在の席数に戻した後に呼ぶ。戻した後は調整が呼ばれないため、同じ希望について繰り返し知らせない。
+func (app *WorkspaceApp) notifyDesiredSeatsOverLimit(ctx context.Context, seatType string, desired, current int) {
+	app.MessageToOwner(ctx, fmt.Sprintf("%sの希望席数（%d）が上限（%d）を超えているため、反映しませんでした。席数は%dのままです。",
+		seatType, desired, seatcapacity.MaxSeats, current))
+}
+
 // adjustGeneralSeats 一般席の数を調整する
 func (app *WorkspaceApp) adjustGeneralSeats(ctx context.Context, constants repository.ConstantsConfigDoc) error {
 	// 一般席
-	if constants.DesiredMaxSeats > constants.MaxSeats { // 一般席を増やす
+	if constants.DesiredMaxSeats > seatcapacity.MaxSeats { // 上限を超える希望は反映せず、希望を現在の席数に戻す
+		if err := app.Repository.UpdateDesiredMaxSeats(ctx, nil, constants.MaxSeats); err != nil {
+			return fmt.Errorf("in UpdateDesiredMaxSeats(): %w", err)
+		}
+		app.notifyDesiredSeatsOverLimit(ctx, "一般席", constants.DesiredMaxSeats, constants.MaxSeats)
+	} else if constants.DesiredMaxSeats > constants.MaxSeats { // 一般席を増やす
 		app.MessageToLiveChat(ctx, "席を増やします↗")
 		if err := app.Repository.UpdateMaxSeats(ctx, nil, constants.DesiredMaxSeats); err != nil {
 			return fmt.Errorf("in UpdateMaxSeats(): %w", err)
@@ -113,7 +126,12 @@ func (app *WorkspaceApp) adjustGeneralSeats(ctx context.Context, constants repos
 // adjustMemberSeats メンバー席の数を調整する
 func (app *WorkspaceApp) adjustMemberSeats(ctx context.Context, constants repository.ConstantsConfigDoc) error {
 	// メンバー席
-	if constants.DesiredMemberMaxSeats > constants.MemberMaxSeats { // メンバー席を増やす
+	if constants.DesiredMemberMaxSeats > seatcapacity.MaxSeats { // 上限を超える希望は反映せず、希望を現在の席数に戻す
+		if err := app.Repository.UpdateDesiredMemberMaxSeats(ctx, nil, constants.MemberMaxSeats); err != nil {
+			return fmt.Errorf("in UpdateDesiredMemberMaxSeats(): %w", err)
+		}
+		app.notifyDesiredSeatsOverLimit(ctx, "メンバー席", constants.DesiredMemberMaxSeats, constants.MemberMaxSeats)
+	} else if constants.DesiredMemberMaxSeats > constants.MemberMaxSeats { // メンバー席を増やす
 		app.MessageToLiveChat(ctx, "メンバー限定の席を増やします↗")
 		if err := app.Repository.UpdateMemberMaxSeats(ctx, nil, constants.DesiredMemberMaxSeats); err != nil {
 			return fmt.Errorf("in UpdateMemberMaxSeats(): %w", err)

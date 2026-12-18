@@ -87,6 +87,7 @@ func (a *fakeChatApp) MessageToOwnerWithError(_ context.Context, message string,
 func newTestLoop(app chatApp) *chatLoop {
 	return &chatLoop{
 		app:                app,
+		ngWordConfig:       func() workspaceapp.NGWordConfig { return workspaceapp.NGWordConfig{} },
 		checkMaxSeats:      func(context.Context) {},
 		maxSeatsInterval:   time.Minute,
 		minPollingInterval: 10 * time.Second,
