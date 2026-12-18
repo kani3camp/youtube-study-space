@@ -22,6 +22,8 @@ const (
 type fetchFailureNotice struct {
 	app  chatApp
 	name string // 通知に書く取得の名前
+	// impact は、失敗が続く間の影響。空でなければ初報に書く。
+	impact string
 
 	count int // 連続して失敗した回数
 	// NOTE: 時計が変更されても経過時間がずれないよう、単調時計を持つ time.Now() の値を入れる（timeutil.JstNow() は持たない）。
@@ -42,7 +44,7 @@ func (n *fetchFailureNotice) failed(ctx context.Context, err error) {
 	case n.count < minimumFailuresToNotify:
 		return
 	case n.count == minimumFailuresToNotify:
-		message = fmt.Sprintf("%sに%d回続けて失敗しました。自動で再試行を続けます。失敗が続く間は約%d分ごとに、復旧したら1回お知らせします。最新のエラー", n.name, n.count, int(failureSummaryInterval.Minutes()))
+		message = fmt.Sprintf("%sに%d回続けて失敗しました。%s自動で再試行を続けます。失敗が続く間は約%d分ごとに、復旧したら1回お知らせします。最新のエラー", n.name, n.count, n.impact, int(failureSummaryInterval.Minutes()))
 	case now.Sub(n.lastNotified) >= failureSummaryInterval:
 		message = fmt.Sprintf("%sに失敗し続けています（%s経過・連続%d回・%sから）。最新のエラー", n.name, failureDuration(now.Sub(n.since)), n.count, formatJST(n.since))
 	default:

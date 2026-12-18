@@ -486,6 +486,21 @@ func (mr *MockRepositoryMockRecorder) ReadLiveChatID(ctx, tx any) *gomock.Call {
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ReadLiveChatID", reflect.TypeOf((*MockRepository)(nil).ReadLiveChatID), ctx, tx)
 }
 
+// ReadLiveChatPosition mocks base method.
+func (m *MockRepository) ReadLiveChatPosition(ctx context.Context) (repository.LiveChatPosition, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "ReadLiveChatPosition", ctx)
+	ret0, _ := ret[0].(repository.LiveChatPosition)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// ReadLiveChatPosition indicates an expected call of ReadLiveChatPosition.
+func (mr *MockRepositoryMockRecorder) ReadLiveChatPosition(ctx any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ReadLiveChatPosition", reflect.TypeOf((*MockRepository)(nil).ReadLiveChatPosition), ctx)
+}
+
 // ReadMemberSeats mocks base method.
 func (m *MockRepository) ReadMemberSeats(ctx context.Context) ([]repository.SeatDoc, error) {
 	m.ctrl.T.Helper()
@@ -499,21 +514,6 @@ func (m *MockRepository) ReadMemberSeats(ctx context.Context) ([]repository.Seat
 func (mr *MockRepositoryMockRecorder) ReadMemberSeats(ctx any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ReadMemberSeats", reflect.TypeOf((*MockRepository)(nil).ReadMemberSeats), ctx)
-}
-
-// ReadNextPageToken mocks base method.
-func (m *MockRepository) ReadNextPageToken(ctx context.Context, tx *firestore.Transaction) (string, error) {
-	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "ReadNextPageToken", ctx, tx)
-	ret0, _ := ret[0].(string)
-	ret1, _ := ret[1].(error)
-	return ret0, ret1
-}
-
-// ReadNextPageToken indicates an expected call of ReadNextPageToken.
-func (mr *MockRepositoryMockRecorder) ReadNextPageToken(ctx, tx any) *gomock.Call {
-	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ReadNextPageToken", reflect.TypeOf((*MockRepository)(nil).ReadNextPageToken), ctx, tx)
 }
 
 // ReadSeat mocks base method.
@@ -680,6 +680,20 @@ func (mr *MockRepositoryMockRecorder) ResetDailyTotalStudyTime(ctx, userRef any)
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ResetDailyTotalStudyTime", reflect.TypeOf((*MockRepository)(nil).ResetDailyTotalStudyTime), ctx, userRef)
 }
 
+// SwitchLiveChat mocks base method.
+func (m *MockRepository) SwitchLiveChat(ctx context.Context, liveChatID string) error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "SwitchLiveChat", ctx, liveChatID)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// SwitchLiveChat indicates an expected call of SwitchLiveChat.
+func (mr *MockRepositoryMockRecorder) SwitchLiveChat(ctx, liveChatID any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "SwitchLiveChat", reflect.TypeOf((*MockRepository)(nil).SwitchLiveChat), ctx, liveChatID)
+}
+
 // UpdateDesiredMaxSeats mocks base method.
 func (m *MockRepository) UpdateDesiredMaxSeats(ctx context.Context, tx *firestore.Transaction, desiredMaxSeats int) error {
 	m.ctrl.T.Helper()
@@ -750,18 +764,18 @@ func (mr *MockRepositoryMockRecorder) UpdateLastTransferCollectionHistoryBigquer
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "UpdateLastTransferCollectionHistoryBigquery", reflect.TypeOf((*MockRepository)(nil).UpdateLastTransferCollectionHistoryBigquery), ctx, timestamp)
 }
 
-// UpdateLiveChatID mocks base method.
-func (m *MockRepository) UpdateLiveChatID(ctx context.Context, tx *firestore.Transaction, liveChatID string) error {
+// UpdateLiveChatPosition mocks base method.
+func (m *MockRepository) UpdateLiveChatPosition(ctx context.Context, position repository.LiveChatPosition) error {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "UpdateLiveChatID", ctx, tx, liveChatID)
+	ret := m.ctrl.Call(m, "UpdateLiveChatPosition", ctx, position)
 	ret0, _ := ret[0].(error)
 	return ret0
 }
 
-// UpdateLiveChatID indicates an expected call of UpdateLiveChatID.
-func (mr *MockRepositoryMockRecorder) UpdateLiveChatID(ctx, tx, liveChatID any) *gomock.Call {
+// UpdateLiveChatPosition indicates an expected call of UpdateLiveChatPosition.
+func (mr *MockRepositoryMockRecorder) UpdateLiveChatPosition(ctx, position any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "UpdateLiveChatID", reflect.TypeOf((*MockRepository)(nil).UpdateLiveChatID), ctx, tx, liveChatID)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "UpdateLiveChatPosition", reflect.TypeOf((*MockRepository)(nil).UpdateLiveChatPosition), ctx, position)
 }
 
 // UpdateMaxSeats mocks base method.
@@ -790,20 +804,6 @@ func (m *MockRepository) UpdateMemberMaxSeats(ctx context.Context, tx *firestore
 func (mr *MockRepositoryMockRecorder) UpdateMemberMaxSeats(ctx, tx, memberMaxSeats any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "UpdateMemberMaxSeats", reflect.TypeOf((*MockRepository)(nil).UpdateMemberMaxSeats), ctx, tx, memberMaxSeats)
-}
-
-// UpdateNextPageToken mocks base method.
-func (m *MockRepository) UpdateNextPageToken(ctx context.Context, nextPageToken string) error {
-	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "UpdateNextPageToken", ctx, nextPageToken)
-	ret0, _ := ret[0].(error)
-	return ret0
-}
-
-// UpdateNextPageToken indicates an expected call of UpdateNextPageToken.
-func (mr *MockRepositoryMockRecorder) UpdateNextPageToken(ctx, nextPageToken any) *gomock.Call {
-	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "UpdateNextPageToken", reflect.TypeOf((*MockRepository)(nil).UpdateNextPageToken), ctx, nextPageToken)
 }
 
 // UpdateSeat mocks base method.

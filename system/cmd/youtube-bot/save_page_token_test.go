@@ -1,0 +1,189 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"strconv"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+
+	"app.modules/core/repository"
+	"app.modules/core/youtubebot"
+)
+
+type saveOutcome int
+
+const (
+	saveSucceeds    saveOutcome = iota
+	saveFails                   // 保存されず、エラーが返る
+	saveLosesReply              // 保存されたのに、エラーが返る
+	numSaveOutcomes             // 結果の種類の数
+)
+
+// pagesInSavedChat は、savedChat の発言があるページの数。
+const pagesInSavedChat = 3
+
+var errSynthetic = errors.New("synthetic failure")
+
+// savedChat は、取得位置を保存し、同じ位置からは同じページを返す chatApp。Bot を作り直しても position と発言は残る。
+// 取得位置 "n" は n 番目のページを指し、1ページに2件の発言がある。
+type savedChat struct {
+	fakeChatApp
+	position repository.LiveChatPosition
+	outcomes []saveOutcome // 保存の結果。使い切ったら成功する
+	dieAt    int           // この回数目の保存の直後に、Bot が落ちる（0 なら落ちない）
+	saves    int
+	onSave   func() // 保存の応答が返る直前に呼ぶ
+}
+
+func newSavedChat(outcomes ...saveOutcome) *savedChat {
+	return &savedChat{position: repository.LiveChatPosition{LiveChatID: "chat", PageToken: "0"}, outcomes: outcomes}
+}
+
+func (c *savedChat) GetLiveChatPosition(context.Context) (repository.LiveChatPosition, error) {
+	return c.position, nil
+}
+
+func (c *savedChat) SaveLiveChatPosition(_ context.Context, position repository.LiveChatPosition) error {
+	outcome := saveSucceeds
+	if c.saves < len(c.outcomes) {
+		outcome = c.outcomes[c.saves]
+	}
+	c.saves++
+	if outcome != saveFails {
+		c.position = position
+	}
+	if c.saves == c.dieAt {
+		panic("the bot is killed")
+	}
+	if c.onSave != nil {
+		c.onSave()
+	}
+	if outcome != saveSucceeds {
+		return errSynthetic
+	}
+	return nil
+}
+
+func (c *savedChat) ListLiveChatMessages(_ context.Context, position repository.LiveChatPosition) (youtubebot.LiveChatPage, error) {
+	page, err := strconv.Atoi(position.PageToken)
+	if err != nil {
+		return youtubebot.LiveChatPage{}, fmt.Errorf("unexpected token: %w", err)
+	}
+	if page >= pagesInSavedChat {
+		return youtubebot.LiveChatPage{Next: position}, nil
+	}
+	position.PageToken = strconv.Itoa(page + 1)
+	return youtubebot.LiveChatPage{Messages: textMessages(messagesOfPage(page)...), Next: position}, nil
+}
+
+func messagesOfPage(page int) []string {
+	return []string{fmt.Sprintf("%d-1", page), fmt.Sprintf("%d-2", page)}
+}
+
+func messagesOfPages(from, to int) []string {
+	var messages []string
+	for page := from; page < to; page++ {
+		messages = append(messages, messagesOfPage(page)...)
+	}
+	return messages
+}
+
+// runFor は、Bot を d だけ動かしてから停止の合図で止める。途中で落ちたときは、そこで戻る。
+func (c *savedChat) runFor(t *testing.T, d time.Duration) (killed bool) {
+	t.Helper()
+	stopCtx, stop := context.WithCancel(t.Context())
+	defer stop()
+	defer time.AfterFunc(d, stop).Stop()
+	defer func() { killed = recover() != nil }()
+	newTestLoop(c).run(context.WithoutCancel(stopCtx), stopCtx)
+	return false
+}
+
+// forEachSaveOutcomes は、3回の保存の結果のすべての組み合わせで f を呼ぶ。
+func forEachSaveOutcomes(t *testing.T, f func(t *testing.T, outcomes []saveOutcome)) {
+	t.Helper()
+	for i := range numSaveOutcomes * numSaveOutcomes * numSaveOutcomes {
+		outcomes := []saveOutcome{i / numSaveOutcomes / numSaveOutcomes, i / numSaveOutcomes % numSaveOutcomes, i % numSaveOutcomes}
+		t.Run(fmt.Sprint(outcomes), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) { f(t, outcomes) })
+		})
+	}
+}
+
+// 取得位置の保存がどのように失敗しても、動き続けている Bot は、どの発言もちょうど1回、順番どおりに処理する。
+func TestChatLoopProcessesEachMessageOnceWhenSavingPageTokenFails(t *testing.T) {
+	forEachSaveOutcomes(t, func(t *testing.T, outcomes []saveOutcome) {
+		chat := newSavedChat(outcomes...)
+
+		chat.runFor(t, time.Hour)
+
+		assert.Equal(t, messagesOfPages(0, pagesInSavedChat), chat.processed)
+	})
+}
+
+// 保存の直後にいつ落ちても、次の起動で同じ発言を二度処理しない。失われるのは、保存したのに処理を始めていない1ページだけ。
+func TestChatLoopNeverRepeatsMessagesWhenKilledAfterSavingPageToken(t *testing.T) {
+	forEachSaveOutcomes(t, func(t *testing.T, outcomes []saveOutcome) {
+		for dieAt := 1; dieAt <= len(outcomes)+1; dieAt++ {
+			chat := newSavedChat(outcomes...)
+			chat.dieAt = dieAt
+			assert.True(t, chat.runFor(t, time.Hour))
+			processedPages := len(chat.processed) / 2
+			savedPage, err := strconv.Atoi(chat.position.PageToken)
+			assert.NoError(t, err)
+
+			chat.runFor(t, time.Hour)
+
+			want := append(messagesOfPages(0, processedPages), messagesOfPages(savedPage, pagesInSavedChat)...)
+			assert.Equal(t, want, chat.processed, "%d回目の保存の直後に落ちたとき", dieAt)
+			assert.LessOrEqual(t, savedPage-processedPages, 1)
+		}
+	})
+}
+
+// 何回目の保存のあとに停止の合図を受けても、再起動をまたいで、どの発言もちょうど1回処理する。
+func TestChatLoopKeepsUnprocessedPageWhenStoppedAfterAnySaveOutcome(t *testing.T) {
+	forEachSaveOutcomes(t, func(t *testing.T, outcomes []saveOutcome) {
+		for stopAt := 1; stopAt <= len(outcomes); stopAt++ {
+			chat := newSavedChat(outcomes[:stopAt]...)
+			stopCtx, stop := context.WithCancel(t.Context())
+			chat.onSave = func() {
+				if chat.saves == stopAt {
+					stop()
+				}
+			}
+			newTestLoop(chat).run(context.WithoutCancel(stopCtx), stopCtx)
+			stop()
+			chat.onSave = nil
+
+			chat.runFor(t, time.Hour)
+
+			assert.Equal(t, messagesOfPages(0, pagesInSavedChat), chat.processed, "%d回目の保存のあとに停止したとき", stopAt)
+		}
+	})
+}
+
+// 保存できない間に停止の合図を受けたら、発言を処理せずに終わり、次の起動で1回だけ処理する。
+func TestChatLoopLeavesPageForNextStartWhenStoppedWhileSavingFails(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		chat := newSavedChat(slices.Repeat([]saveOutcome{saveFails}, 1000)...)
+
+		chat.runFor(t, 10*time.Minute)
+
+		assert.Empty(t, chat.processed)
+		if assert.Len(t, chat.ownerWithErr, 1, "保存の失敗が続く間の通知も間引く") {
+			assert.Contains(t, chat.ownerWithErr[0], "チャットの取得位置の保存に2回続けて失敗しました。直るまで、全コマンドの処理を止めています。自動で再試行を続けます。")
+		}
+
+		chat.outcomes = nil
+		chat.runFor(t, time.Hour)
+
+		assert.Equal(t, messagesOfPages(0, pagesInSavedChat), chat.processed)
+	})
+}

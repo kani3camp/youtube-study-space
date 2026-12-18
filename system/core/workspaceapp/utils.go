@@ -11,7 +11,6 @@ import (
 
 	"cloud.google.com/go/firestore"
 	"google.golang.org/api/iterator"
-	"google.golang.org/api/youtube/v3"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
@@ -107,17 +106,17 @@ func (app *WorkspaceApp) CreateUser(ctx context.Context, tx *firestore.Transacti
 	return nil
 }
 
-func (app *WorkspaceApp) GetNextPageToken(ctx context.Context, tx *firestore.Transaction) (string, error) {
-	pageToken, err := app.Repository.ReadNextPageToken(ctx, tx)
+func (app *WorkspaceApp) GetLiveChatPosition(ctx context.Context) (repository.LiveChatPosition, error) {
+	position, err := app.Repository.ReadLiveChatPosition(ctx)
 	if err != nil {
-		return "", fmt.Errorf("read next page token: %w", err)
+		return repository.LiveChatPosition{}, fmt.Errorf("read live chat position: %w", err)
 	}
-	return pageToken, nil
+	return position, nil
 }
 
-func (app *WorkspaceApp) SaveNextPageToken(ctx context.Context, nextPageToken string) error {
-	if err := app.Repository.UpdateNextPageToken(ctx, nextPageToken); err != nil {
-		return fmt.Errorf("update next page token: %w", err)
+func (app *WorkspaceApp) SaveLiveChatPosition(ctx context.Context, position repository.LiveChatPosition) error {
+	if err := app.Repository.UpdateLiveChatPosition(ctx, position); err != nil {
+		return fmt.Errorf("update live chat position: %w", err)
 	}
 	return nil
 }
@@ -251,12 +250,12 @@ func logSeatExitResult(ctx context.Context, err error) {
 	slog.InfoContext(ctx, "seat exit completed")
 }
 
-func (app *WorkspaceApp) ListLiveChatMessages(ctx context.Context, pageToken string) ([]*youtube.LiveChatMessage, string, int, error) {
-	messages, nextPageToken, pollingIntervalMillis, err := app.LiveChatBot.ListMessages(ctx, pageToken)
+func (app *WorkspaceApp) ListLiveChatMessages(ctx context.Context, position repository.LiveChatPosition) (youtubebot.LiveChatPage, error) {
+	page, err := app.LiveChatBot.ListMessages(ctx, position)
 	if err != nil {
-		return nil, "", 0, fmt.Errorf("list live chat messages: %w", err)
+		return youtubebot.LiveChatPage{}, fmt.Errorf("list live chat messages: %w", err)
 	}
-	return messages, nextPageToken, pollingIntervalMillis, nil
+	return page, nil
 }
 
 // MessageToLiveChat はチャットへ返信する。送信に失敗してもエラーは返さず、オーナーへ知らせる。

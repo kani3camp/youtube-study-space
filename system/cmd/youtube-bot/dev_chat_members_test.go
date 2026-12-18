@@ -205,7 +205,7 @@ func TestChatAuthorIsMember(t *testing.T) {
 // メンバーでない発言者が `/1`（メンバー席への入室）を送ったとき、全員をメンバー扱いにする設定の有無で結果が分かれる。
 func TestPollLiveChatPageMemberSeatEntryDependsOnTreatAllChatAsMembers(t *testing.T) {
 	const (
-		pageToken   = "page-token"
+		liveChatID  = "live-chat-id"
 		userID      = "non-member-channel-id"
 		displayName = "non member"
 	)
@@ -282,7 +282,7 @@ func TestPollLiveChatPageMemberSeatEntryDependsOnTreatAllChatAsMembers(t *testin
 					return f(ctx, &firestore.Transaction{})
 				},
 			).AnyTimes()
-			store.EXPECT().UpdateNextPageToken(gomock.Any(), "next").Return(nil)
+			store.EXPECT().UpdateLiveChatPosition(gomock.Any(), repository.LiveChatPosition{LiveChatID: liveChatID, PageToken: "next"}).Return(nil)
 			store.EXPECT().ReadUser(gomock.Any(), gomock.Any(), userID).Return(repository.UserDoc{DefaultStudyMin: 60}, nil).AnyTimes()
 			store.EXPECT().ReadSeatWithUserID(gomock.Any(), gomock.Any(), userID, gomock.Any()).
 				Return(repository.SeatDoc{}, status.Error(codes.NotFound, "")).AnyTimes()
@@ -311,10 +311,10 @@ func TestPollLiveChatPageMemberSeatEntryDependsOnTreatAllChatAsMembers(t *testin
 					MaxWorkTimeMin:           360,
 				}},
 				Repository:  store,
-				LiveChatBot: &youtubebot.YoutubeLiveChatBot{LiveChatID: "live-chat-id", BotYoutubeService: service},
+				LiveChatBot: &youtubebot.YoutubeLiveChatBot{LiveChatID: liveChatID, BotYoutubeService: service},
 			}
 
-			_, _, err = pollLiveChatPage(ctx, app, workspaceapp.NGWordConfig{}, tt.treatAllChatAsMembers, pageToken)
+			_, err = pollOnce(ctx, app, workspaceapp.NGWordConfig{}, tt.treatAllChatAsMembers, repository.LiveChatPosition{LiveChatID: liveChatID, PageToken: "page-token"})
 			require.NoError(t, err)
 
 			mu.Lock()

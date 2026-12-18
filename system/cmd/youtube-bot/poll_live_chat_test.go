@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -31,11 +32,13 @@ import (
 // YouTube API が一時的に HTTP 500 を返しても取得位置を失わず、復旧後は新着分だけを処理する。
 func TestPollLiveChatPageResumesFromSavedTokenAfterHTTP500(t *testing.T) {
 	const (
+		liveChatID  = "live-chat-id"
 		savedToken  = "saved-page-token"
 		nextToken   = "next-page-token"
 		userID      = "new-viewer-channel-id"
 		displayName = "new viewer"
 	)
+	saved := repository.LiveChatPosition{LiveChatID: liveChatID, PageToken: savedToken}
 	require.NoError(t, i18n.LoadLocaleFolderFS())
 	ctx := t.Context()
 
@@ -88,9 +91,9 @@ func TestPollLiveChatPageResumesFromSavedTokenAfterHTTP500(t *testing.T) {
 	store := mockrepository.NewMockRepository(ctrl)
 	// 取得位置の保存は復旧後の1回だけ。失敗時に保存しようとすると予期しない呼び出しとしてテストが失敗する。
 	gomock.InOrder(
-		store.EXPECT().ReadNextPageToken(ctx, nil).Return(savedToken, nil),
-		store.EXPECT().ReadNextPageToken(ctx, nil).Return(savedToken, nil),
-		store.EXPECT().UpdateNextPageToken(ctx, nextToken).Return(nil),
+		store.EXPECT().ReadLiveChatPosition(ctx).Return(saved, nil),
+		store.EXPECT().ReadLiveChatPosition(ctx).Return(saved, nil),
+		store.EXPECT().UpdateLiveChatPosition(ctx, repository.LiveChatPosition{LiveChatID: liveChatID, PageToken: nextToken}).Return(nil),
 	)
 	db := mockrepository.NewMockDBClient(ctrl)
 	store.EXPECT().FirestoreClient().Return(db).Times(2)
@@ -107,14 +110,14 @@ func TestPollLiveChatPageResumesFromSavedTokenAfterHTTP500(t *testing.T) {
 	app := &workspaceapp.WorkspaceApp{
 		Configs:     &workspaceapp.Configs{},
 		Repository:  store,
-		LiveChatBot: &youtubebot.YoutubeLiveChatBot{LiveChatID: "live-chat-id", BotYoutubeService: service},
+		LiveChatBot: &youtubebot.YoutubeLiveChatBot{LiveChatID: liveChatID, BotYoutubeService: service},
 	}
 	var ngWords workspaceapp.NGWordConfig
 
 	// HTTP 500: エラーを返し、取得位置を保存せず、返信もしない。
-	pageToken, err := app.GetNextPageToken(ctx, nil)
+	position, err := app.GetLiveChatPosition(ctx)
 	require.NoError(t, err)
-	_, _, err = pollLiveChatPage(ctx, app, ngWords, false, pageToken)
+	_, err = pollOnce(ctx, app, ngWords, false, position)
 	var apiErr *googleapi.Error
 	require.ErrorAs(t, err, &apiErr)
 	assert.Equal(t, http.StatusInternalServerError, apiErr.Code)
@@ -122,11 +125,24 @@ func TestPollLiveChatPageResumesFromSavedTokenAfterHTTP500(t *testing.T) {
 	assert.Zero(t, postCalls.Load())
 
 	// 復旧後: 同じ取得位置で再取得し、新着分に1回だけ返信して取得位置を進める。
-	pageToken, err = app.GetNextPageToken(ctx, nil)
+	position, err = app.GetLiveChatPosition(ctx)
 	require.NoError(t, err)
-	_, pollingIntervalMillis, err := pollLiveChatPage(ctx, app, ngWords, false, pageToken)
+	page, err := pollOnce(ctx, app, ngWords, false, position)
 	require.NoError(t, err)
-	assert.Equal(t, 2000, pollingIntervalMillis)
+	assert.Equal(t, 2000, page.PollingIntervalMillis)
 	assert.Equal(t, int32(2), listCalls.Load())
 	assert.Equal(t, int32(1), postCalls.Load())
+}
+
+// pollOnce は、チャットを1ページ取得し、次の取得位置を保存して、メッセージを処理する（chatLoop の1回分）。
+func pollOnce(ctx context.Context, app *workspaceapp.WorkspaceApp, ngWords workspaceapp.NGWordConfig, treatAllChatAsMembers bool, position repository.LiveChatPosition) (youtubebot.LiveChatPage, error) {
+	page, _, err := fetchLiveChatPage(ctx, app, position)
+	if err != nil {
+		return youtubebot.LiveChatPage{}, err
+	}
+	if err := app.SaveLiveChatPosition(ctx, page.Next); err != nil {
+		return page, fmt.Errorf("save live chat position: %w", err)
+	}
+	processLiveChatPage(ctx, app, ngWords, treatAllChatAsMembers, page, false)
+	return page, nil
 }

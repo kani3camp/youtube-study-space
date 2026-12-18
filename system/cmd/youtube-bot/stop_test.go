@@ -12,10 +12,10 @@ import (
 	"testing/synctest"
 	"time"
 
-	"cloud.google.com/go/firestore"
 	"github.com/stretchr/testify/assert"
 	"google.golang.org/api/youtube/v3"
 
+	"app.modules/core/repository"
 	"app.modules/core/workspaceapp"
 	"app.modules/core/youtubebot"
 )
@@ -27,33 +27,36 @@ type fakeChatApp struct {
 	process  func(message string)
 
 	tokenReads, lists   int
-	savedTokens         []string
+	savedPositions      []repository.LiveChatPosition
 	processed           []string
 	canceledInProcess   bool
 	liveChat            []string
 	owner, ownerWithErr []string
 }
 
-func (a *fakeChatApp) GetNextPageToken(context.Context, *firestore.Transaction) (string, error) {
+func (a *fakeChatApp) GetLiveChatPosition(context.Context) (repository.LiveChatPosition, error) {
 	a.tokenReads++
+	position := repository.LiveChatPosition{LiveChatID: "chat", PageToken: "token"}
 	if a.getToken != nil {
-		return "token", a.getToken()
+		return position, a.getToken()
 	}
-	return "token", nil
+	return position, nil
 }
 
-func (a *fakeChatApp) SaveNextPageToken(_ context.Context, token string) error {
-	a.savedTokens = append(a.savedTokens, token)
+func (a *fakeChatApp) SaveLiveChatPosition(_ context.Context, position repository.LiveChatPosition) error {
+	a.savedPositions = append(a.savedPositions, position)
 	return nil
 }
 
-func (a *fakeChatApp) ListLiveChatMessages(context.Context, string) ([]*youtube.LiveChatMessage, string, int, error) {
+func (a *fakeChatApp) ListLiveChatMessages(_ context.Context, position repository.LiveChatPosition) (youtubebot.LiveChatPage, error) {
 	a.lists++
+	page := youtubebot.LiveChatPage{Next: repository.LiveChatPosition{LiveChatID: position.LiveChatID, PageToken: "next"}}
 	if a.list == nil {
-		return nil, "next", 0, nil
+		return page, nil
 	}
-	messages, err := a.list()
-	return messages, "next", 0, err
+	var err error
+	page.Messages, err = a.list()
+	return page, err
 }
 
 func (a *fakeChatApp) ProcessMessage(ctx context.Context, _ workspaceapp.NGWordConfig, message, _, _, _ string, _, _, _ bool) error {
@@ -120,7 +123,7 @@ func TestChatLoopFinishesFetchedPageWhenStoppedWhileProcessing(t *testing.T) {
 
 		assert.Equal(t, []string{"1", "2", "3"}, app.processed)
 		assert.False(t, app.canceledInProcess, "処理中の発言の ctx をキャンセルしない")
-		assert.Equal(t, []string{"next"}, app.savedTokens)
+		assert.Equal(t, []repository.LiveChatPosition{{LiveChatID: "chat", PageToken: "next"}}, app.savedPositions)
 		assert.Equal(t, 1, app.lists)
 		assert.Equal(t, 3*time.Second, time.Since(start), "処理のあとは次のポーリングを待たない")
 		assert.Empty(t, app.liveChat)
