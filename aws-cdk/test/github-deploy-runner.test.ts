@@ -12,6 +12,7 @@ import {
 	Toolkit,
 } from '@aws-cdk/toolkit-lib'
 import * as cdk from 'aws-cdk-lib'
+import { Template } from 'aws-cdk-lib/assertions'
 import * as iam from 'aws-cdk-lib/aws-iam'
 import * as sns from 'aws-cdk-lib/aws-sns'
 import { configureApp } from '../lib/app'
@@ -41,15 +42,19 @@ import {
 	stackSelector,
 	validateProductionChangeSet,
 	validateProductionChangeSetParameters,
+	verifyProductionExecutionRole,
 	type ProductionCfnClient,
 	type ToolkitLike,
 } from '../lib/github-deploy-runner'
-import { loadGitHubDeployTargets } from '../lib/github-deploy-targets'
+import { loadGitHubDeployTargets, productionRoles } from '../lib/github-deploy-targets'
 import {
+	executionPolicyDocument,
 	PRODUCTION_BATCH_TASK_DEFINITION,
 	PRODUCTION_LAMBDA_TARGETS,
 	PRODUCTION_SFN_POLICIES,
+	resolveExecutionTargets,
 } from '../lib/github-production-execution'
+import { sampleInventory } from './support/production-inventory'
 
 const config = loadGitHubDeployTargets()
 const target = config.targets.development
@@ -67,6 +72,7 @@ const ALLOWED_LINES = [
 	'RESULT failed',
 	'FAILURE security-approval-required',
 	'FAILURE disallowed-production-change',
+	'FAILURE execution-role-unverified',
 	'FAILURE unexpected-prompt',
 	'FAILURE prompt-declined',
 	'FAILURE synth-failed',
@@ -91,6 +97,7 @@ const expectPublishable = (lines: string[]) => {
 }
 
 const CHANGE_SET_NAME = 'gha-123-1'
+const executionRoleReady = () => {}
 
 const request = <T>(
 	code: string,
@@ -590,6 +597,192 @@ describe('runner entry', () => {
 	})
 })
 
+const appliedExecutionPolicy = () =>
+	executionPolicyDocument(
+		config,
+		resolveExecutionTargets(config, sampleInventory(), 'hnb659fds'),
+		productionRoles(prodTarget).sfnBoundary,
+	)
+
+const executionRoleResponse = (
+	args: string[],
+	applied: unknown = appliedExecutionPolicy(),
+	attachedPolicies: unknown[] = [],
+): string => {
+	if (args[1] === 'list-stack-resources') {
+		expect(args[args.indexOf('--stack-name') + 1]).toBe(config.stackName)
+		return JSON.stringify({ StackResourceSummaries: sampleInventory() })
+	}
+	expect([args[0], ...args.slice(2, 4)]).toEqual(['iam', '--role-name', prodTarget.executionRoleName])
+	switch (args[1]) {
+		case 'get-role':
+			return JSON.stringify({ Role: { RoleName: prodTarget.executionRoleName } })
+		case 'list-role-policies':
+			return JSON.stringify({ PolicyNames: ['UpdateLambdaAndBatchImagesOnly'] })
+		case 'list-attached-role-policies':
+			return JSON.stringify({ AttachedPolicies: attachedPolicies })
+		default:
+			expect([args[1], ...args.slice(4, 6)]).toEqual([
+				'get-role-policy',
+				'--policy-name',
+				'UpdateLambdaAndBatchImagesOnly',
+			])
+			return JSON.stringify({ PolicyDocument: applied })
+	}
+}
+
+describe('production execution role is verified before anything is executed', () => {
+	const failing = () => {
+		throw new ToolkitError('ExecutionRoleUnverified', SECRET)
+	}
+	const client = () => ({
+		getDeployedTemplate: jest.fn(),
+		getDeployedParameters: jest.fn(),
+		getChangeSetTemplate: jest.fn(),
+		describeChangeSet: jest.fn(),
+		purgeExistingGhaChangeSets: jest.fn(),
+		deleteChangeSet: jest.fn(),
+	})
+
+	test.each([
+		['a failed check', failing],
+		['a missing check', undefined],
+	])('diff keeps its result but fails on %s', async (_label, verify) => {
+		const diff = jest.fn(async () => ({}))
+		const lines = await execute(
+			{ diff, deploy: jest.fn() } as unknown as ToolkitLike,
+			new SilentDecisionIoHost(false),
+			{} as never,
+			config,
+			prodTarget,
+			'diff',
+			CHANGE_SET_NAME,
+			changeSetDiffMethod(prodTarget),
+			undefined,
+			verify,
+		)
+		expect(diff).toHaveBeenCalledTimes(1)
+		expect(lines).toEqual(['CHANGES UNKNOWN', 'FAILURE execution-role-unverified', 'RESULT failed'])
+		expectPublishable(lines)
+	})
+
+	test.each([
+		['a failed check', failing],
+		['a missing check', undefined],
+	])('deploy stops before touching any change set on %s', async (_label, verify) => {
+		const deploy = jest.fn()
+		const cfnClient = client()
+		const empty = { Resources: {} }
+		const lines = await execute(
+			{ diff: jest.fn(), deploy } as unknown as ToolkitLike,
+			new SilentDecisionIoHost(false, {
+				stackName: config.stackName,
+				target: prodTarget,
+				templates: { deployed: empty, synthesized: empty, deployedParameters: {} },
+			}),
+			{} as never,
+			config,
+			prodTarget,
+			'deploy',
+			CHANGE_SET_NAME,
+			changeSetDiffMethod(prodTarget),
+			cfnClient,
+			verify,
+		)
+		expect(deploy).not.toHaveBeenCalled()
+		expect(cfnClient.purgeExistingGhaChangeSets).not.toHaveBeenCalled()
+		expect(lines).toEqual(['FAILURE execution-role-unverified', 'RESULT failed'])
+		expectPublishable(lines)
+	})
+
+	describe('reading the applied state with the AWS CLI', () => {
+		const roleArn = productionRoles(prodTarget).diffStack
+		const synthesized = () => Template.fromStack(new AwsCdkStack(new cdk.App(), config.stackName)).toJSON()
+		const credentials = () =>
+			JSON.stringify({ Credentials: { AccessKeyId: 'x', SecretAccessKey: 'x', SessionToken: 'x' } })
+		const verify = (respond: (args: string[]) => string, assumeRole: () => string = credentials) => {
+			// eslint-disable-next-line @typescript-eslint/no-require-imports
+			const spy = jest.spyOn(require('node:child_process'), 'execFileSync').mockImplementation(((_file: string, args: string[]) =>
+				args[1] === 'assume-role' ? assumeRole() : respond(args)) as never)
+			try {
+				verifyProductionExecutionRole(config, prodTarget, roleArn, '123', synthesized(), 'hnb659fds')
+				return spy.mock.calls.map(([, args]) => args as string[])
+			} finally {
+				spy.mockRestore()
+			}
+		}
+
+		test('only reads, with the given stack role', () => {
+			const calls = verify((args) => executionRoleResponse(args))
+			expect(calls.map((args) => args.slice(0, 2).join(' '))).toEqual([
+				'sts assume-role',
+				'cloudformation list-stack-resources',
+				'iam get-role',
+				'iam list-role-policies',
+				'iam list-attached-role-policies',
+				'iam get-role-policy',
+			])
+			expect(calls[0]).toContain(roleArn)
+		})
+
+		test.each([
+			['an outdated policy', (args: string[]) => executionRoleResponse(args, { Version: '2012-10-17', Statement: [] })],
+			['an attached managed policy', (args: string[]) => executionRoleResponse(args, undefined, [{ PolicyName: SECRET }])],
+			['a truncated resource list', () => JSON.stringify({ StackResourceSummaries: sampleInventory(), NextToken: 'n' })],
+			['an unreadable policy', (args: string[]) => {
+				if (args[1] === 'get-role-policy') throw new Error(SECRET)
+				return executionRoleResponse(args)
+			}],
+			['a refused stack role', (args: string[]) => executionRoleResponse(args), () => {
+				throw new Error(`AccessDenied ${SECRET}`)
+			}],
+		] as [string, (args: string[]) => string, (() => string)?][])('reports %s with a fixed error and no details', (_label, respond, assumeRole) => {
+			let error: unknown
+			try {
+				verify(respond, assumeRole)
+			} catch (caught) {
+				error = caught
+			}
+			expect(error).toMatchObject({ name: 'ExecutionRoleUnverified' })
+			expect((error as { cause?: unknown }).cause).toBeUndefined()
+			expect(String(error)).not.toContain(SECRET)
+			expect(classifyFailure(error, new SilentDecisionIoHost(false))).toBe('execution-role-unverified')
+		})
+	})
+})
+
+// 実行者の AWS 設定から切り離した、runFromEnvironment の通しテスト用の一時ディレクトリ。
+const useIsolatedRunnerDirectory = (): (() => string) => {
+	const TEST_ENV = {
+		AWS_CONFIG_FILE: os.devNull,
+		AWS_SHARED_CREDENTIALS_FILE: os.devNull,
+		AWS_EC2_METADATA_DISABLED: 'true',
+		// 型は tsc と ts-jest で検査済みなので、合成の子プロセスでは省いて時間を短くする。
+		TS_NODE_TRANSPILE_ONLY: 'true',
+		TS_NODE_COMPILER_OPTIONS: '{"rootDir":"."}',
+	}
+	const savedEnv = { ...process.env }
+	let dir: string
+
+	beforeEach(() => {
+		dir = fs.mkdtempSync(path.join(os.tmpdir(), 'github-deploy-e2e-'))
+		// 実行者の AWS 設定や資格情報を読まない。
+		for (const key of Object.keys(process.env)) {
+			if (key.startsWith('AWS_')) delete process.env[key]
+		}
+		Object.assign(process.env, TEST_ENV)
+	})
+	afterEach(() => {
+		jest.restoreAllMocks()
+		for (const key of Object.keys(process.env)) {
+			if (!(key in savedEnv)) delete process.env[key]
+		}
+		Object.assign(process.env, savedEnv)
+		fs.rmSync(dir, { recursive: true, force: true })
+	})
+	return () => dir
+}
+
 describe('production two-phase deploy and change-set inspection gate', () => {
 	const PROD_STACK_ARN = `arn:aws:cloudformation:${prodTarget.region}:${prodTarget.account}:stack/AwsCdkStack/11111111-2222-3333-4444-555555555555`
 	const PROD_CHANGESET_ARN = `arn:aws:cloudformation:${prodTarget.region}:${prodTarget.account}:changeSet/${CHANGE_SET_NAME}/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee`
@@ -972,6 +1165,7 @@ describe('production two-phase deploy and change-set inspection gate', () => {
 			CHANGE_SET_NAME,
 			changeSetDiffMethod(prodTarget),
 			cfnClient,
+			executionRoleReady,
 		)
 		expect(lines).toEqual(['CHANGES_PRESENT', 'RESULT ok'])
 		expect(cfnClient.getChangeSetTemplate).toHaveBeenCalledWith(PROD_CHANGESET_ARN)
@@ -1021,37 +1215,11 @@ describe('production two-phase deploy and change-set inspection gate', () => {
 		},
 	])('runFromEnvironment when $name', ({ outcome, alterDeployed, alterListed }) => {
 		const executes = outcome === 'executed'
-		const TEST_ENV = {
-			AWS_CONFIG_FILE: os.devNull,
-			AWS_SHARED_CREDENTIALS_FILE: os.devNull,
-			AWS_EC2_METADATA_DISABLED: 'true',
-			// 型は tsc と ts-jest で検査済みなので、合成の子プロセスでは省いて時間を短くする。
-			TS_NODE_TRANSPILE_ONLY: 'true',
-			TS_NODE_COMPILER_OPTIONS: '{"rootDir":"."}',
-		}
-		const savedEnv = { ...process.env }
-		let dir: string
-
-		beforeEach(() => {
-			dir = fs.mkdtempSync(path.join(os.tmpdir(), 'github-deploy-e2e-'))
-			// 実行者の AWS 設定や資格情報を読まない。
-			for (const key of Object.keys(process.env)) {
-				if (key.startsWith('AWS_')) delete process.env[key]
-			}
-			Object.assign(process.env, TEST_ENV)
-		})
-		afterEach(() => {
-			jest.restoreAllMocks()
-			for (const key of Object.keys(process.env)) {
-				if (!(key in savedEnv)) delete process.env[key]
-			}
-			Object.assign(process.env, savedEnv)
-			fs.rmSync(dir, { recursive: true, force: true })
-		})
+		const directory = useIsolatedRunnerDirectory()
 
 		test(executes ? 'executes the verified change set' : 'rejects before executing', async () => {
-			const outdir = path.join(dir, 'cdk.out')
-			const resultFile = path.join(dir, 'result')
+			const outdir = path.join(directory(), 'cdk.out')
+			const resultFile = path.join(directory(), 'result')
 			const readLocks = () => fs.readdirSync(outdir).filter((name) => name.endsWith('.lock'))
 			// CloudFormation へ送られるのは cdk.out のファイルなので、期待値も Toolkit のオブジェクトではなくファイルから作る。
 			const templateOnDisk = (): Record<string, any> =>
@@ -1108,6 +1276,12 @@ describe('production two-phase deploy and change-set inspection gate', () => {
 						return JSON.stringify({ Credentials: { AccessKeyId: 'x', SecretAccessKey: 'x', SessionToken: 'x' } })
 					case 'describe-stacks':
 						return JSON.stringify({ Stacks: [{ StackId: PROD_STACK_ARN, Parameters: parameters }] })
+					case 'list-stack-resources':
+					case 'get-role':
+					case 'list-role-policies':
+					case 'list-attached-role-policies':
+					case 'get-role-policy':
+						return executionRoleResponse(args)
 					case 'list-change-sets':
 						return JSON.stringify({ Summaries: [] })
 					case 'get-template':
@@ -1194,6 +1368,59 @@ describe('production two-phase deploy and change-set inspection gate', () => {
 			// 使い終わるまで cdk.out のロックを保ち、終了後は残さない（cdk.out 自体は呼び出し側が消す）。
 			expect(locksInUse.every((count) => count > 0)).toBe(true)
 			expect(readLocks()).toEqual([])
+		}, 120_000)
+	})
+
+	describe('runFromEnvironment in diff mode', () => {
+		const directory = useIsolatedRunnerDirectory()
+
+		test.each([
+			['passes when the applied execution policy matches', undefined, ['CHANGES UNKNOWN', 'RESULT ok']],
+			[
+				'fails when the applied execution policy is outdated',
+				{ Version: '2012-10-17', Statement: [] },
+				['CHANGES UNKNOWN', 'FAILURE execution-role-unverified', 'RESULT failed'],
+			],
+		])('%s', async (_label, applied, expected) => {
+			const resultFile = path.join(directory(), 'result')
+			const assumed: string[] = []
+			// eslint-disable-next-line @typescript-eslint/no-require-imports
+			jest.spyOn(require('node:child_process'), 'execFileSync').mockImplementation(((_file: string, args: string[]) => {
+				switch (args[1]) {
+					case 'assume-role':
+						assumed.push(args[args.indexOf('--role-arn') + 1])
+						return JSON.stringify({ Credentials: { AccessKeyId: 'x', SecretAccessKey: 'x', SessionToken: 'x' } })
+					case 'describe-stacks':
+						return JSON.stringify({ Stacks: [{ StackId: PROD_STACK_ARN, Parameters: [] }] })
+					case 'list-stack-resources':
+					case 'get-role':
+					case 'list-role-policies':
+					case 'list-attached-role-policies':
+					case 'get-role-policy':
+						return executionRoleResponse(args, applied)
+					default:
+						throw new Error(`unexpected aws call: ${args[1]}`)
+				}
+			}) as never)
+			const diff = jest.spyOn(Toolkit.prototype, 'diff').mockResolvedValue({})
+
+			const code = await runFromEnvironment(
+				{
+					config,
+					targetName: 'production',
+					mode: 'diff',
+					resultFile,
+					outdir: path.join(directory(), 'cdk.out'),
+					appDirectory: path.resolve(__dirname, '..'),
+				},
+				{ AWS_CDK_MODE: 'diff', GITHUB_SHA: SHA, GITHUB_RUN_ID: '123', GITHUB_RUN_ATTEMPT: '1' },
+			)
+
+			expect(fs.readFileSync(resultFile, 'utf8').trimEnd().split('\n')).toEqual(expected)
+			expect(code).toBe(expected.length === 2 ? 0 : 1)
+			expect(diff).toHaveBeenCalledTimes(1)
+			// diff は、変更セットを実行できない diff 専用のロールだけを使う。
+			expect(new Set(assumed)).toEqual(new Set([productionRoles(prodTarget).diffStack]))
 		}, 120_000)
 	})
 
@@ -1515,6 +1742,7 @@ describe('production two-phase deploy and change-set inspection gate', () => {
 			CHANGE_SET_NAME,
 			changeSetDiffMethod(prodTarget),
 			cfnClient,
+			executionRoleReady,
 		)
 		expect(lines).toEqual(['CHANGES UNKNOWN', 'RESULT ok'])
 		expect(deploy).toHaveBeenCalledTimes(1)
@@ -1569,6 +1797,7 @@ describe('production two-phase deploy and change-set inspection gate', () => {
 				CHANGE_SET_NAME,
 				changeSetDiffMethod(prodTarget),
 				client,
+				executionRoleReady,
 			)
 			expect(deploy).not.toHaveBeenCalled()
 			expect(lines).toEqual(['FAILURE disallowed-production-change', 'RESULT failed'])
@@ -1726,6 +1955,7 @@ describe('production two-phase deploy and change-set inspection gate', () => {
 				CHANGE_SET_NAME,
 				changeSetDiffMethod(prodTarget),
 				cfnClient,
+				executionRoleReady,
 			)
 			expect(purgeExistingGhaChangeSets).toHaveBeenCalledTimes(1)
 			expect(deploy).toHaveBeenCalledTimes(1)
@@ -1800,6 +2030,7 @@ describe('production two-phase deploy and change-set inspection gate', () => {
 			CHANGE_SET_NAME,
 			changeSetDiffMethod(prodTarget),
 			cfnClientTampered,
+			executionRoleReady,
 		)
 		expect(deployTampered).toHaveBeenCalledTimes(1)
 		expect(deleteOnTamper).toHaveBeenCalledWith(PROD_CHANGESET_ARN)
@@ -2225,6 +2456,7 @@ describe('production two-phase deploy and change-set inspection gate', () => {
 				CHANGE_SET_NAME,
 				changeSetDiffMethod(prodTarget),
 				cfnClient,
+				executionRoleReady,
 			)
 			expect(lines).toEqual(['CHANGES_PRESENT', 'RESULT ok'])
 			expect(cfnClient.purgeExistingGhaChangeSets).toHaveBeenCalledTimes(1)
@@ -2359,6 +2591,7 @@ describe('production two-phase deploy and change-set inspection gate', () => {
 			CHANGE_SET_NAME,
 			changeSetDiffMethod(prodTarget),
 			cfnClient,
+			executionRoleReady,
 		)
 		expect(lines).toEqual(['CHANGES_PRESENT', 'RESULT ok'])
 		expect(deploy).toHaveBeenCalledTimes(2)
