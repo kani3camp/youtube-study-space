@@ -104,4 +104,41 @@ describe('MenuDisplay', () => {
 			})
 		}
 	})
+
+	describe('numbers written in the catalog', () => {
+		const numbered = (...numbers: number[]): Menu[] =>
+			numbers.map((number) => ({
+				code: `item-${number}`,
+				name: `品${number}`,
+				image: '',
+				number,
+			}))
+		const shownNumbers = () =>
+			screen
+				.getAllByText('!order')
+				.filter(
+					(command) => command.closest('[style*="display: none"]') === null,
+				)
+				.map((command) => command.nextElementSibling?.textContent)
+
+		test('shows the written numbers, not the position, including gaps and three digits', () => {
+			render(<MenuDisplay menuItems={numbered(3, 40, 116, 117)} />)
+			expect(shownNumbers()).toEqual(['3', '40'])
+			nextPage()
+			expect(shownNumbers()).toEqual(['116', '117'])
+		})
+
+		test('pairs an odd last item with its own number and an empty slot', () => {
+			render(<MenuDisplay menuItems={numbered(2, 9, 100)} />)
+			nextPage()
+			expect(shownNumbers()).toEqual(['100'])
+		})
+
+		test('shows an empty menu without error when nothing is on sale', () => {
+			render(<MenuDisplay menuItems={[]} />)
+			expect(screen.queryAllByText('!order')).toEqual([])
+			nextPage()
+			expect(screen.queryAllByText('!order')).toEqual([])
+		})
+	})
 })

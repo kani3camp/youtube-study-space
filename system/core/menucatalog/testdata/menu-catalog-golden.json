@@ -1015,6 +1015,45 @@
     "accepted": false
   },
   {
+    "name": "受け入れる: 知らない項目の小数や指数表記は無視する",
+    "body": "{\"schemaVersion\": 1, \"items\": [{\"number\": 1, \"code\": \"sample-tea\", \"names\": {\"ja\": \"見本の紅茶\"}, \"image\": \"https://example.com/menu/images/sample-tea.svg\", \"onSale\": true, \"price\": 1.5, \"stock\": 1e3}]}",
+    "accepted": true,
+    "onSaleCount": 1,
+    "lookups": [
+      {
+        "number": 1,
+        "want": "onSale",
+        "code": "sample-tea",
+        "name": "見本の紅茶"
+      }
+    ]
+  },
+  {
+    "name": "拒否: 番号が 1.0 と書かれている（整数の書き方ではない）",
+    "body": "{\"schemaVersion\": 1, \"items\": [{\"number\": 1.0, \"code\": \"sample-tea\", \"names\": {\"ja\": \"見本の紅茶\"}, \"image\": \"https://example.com/menu/images/sample-tea.svg\", \"onSale\": true}]}",
+    "accepted": false
+  },
+  {
+    "name": "拒否: 番号が指数表記（1e0）",
+    "body": "{\"schemaVersion\": 1, \"items\": [{\"number\": 1e0, \"code\": \"sample-tea\", \"names\": {\"ja\": \"見本の紅茶\"}, \"image\": \"https://example.com/menu/images/sample-tea.svg\", \"onSale\": true}]}",
+    "accepted": false
+  },
+  {
+    "name": "拒否: schemaVersion が 1.0 と書かれている",
+    "body": "{\"schemaVersion\": 1.0, \"items\": [{\"number\": 1, \"code\": \"sample-tea\", \"names\": {\"ja\": \"見本の紅茶\"}, \"image\": \"https://example.com/menu/images/sample-tea.svg\", \"onSale\": true}]}",
+    "accepted": false
+  },
+  {
+    "name": "拒否: 画像の URL の https:// の後ろにスラッシュがもう1つある",
+    "body": "{\"schemaVersion\": 1, \"items\": [{\"number\": 1, \"code\": \"sample-tea\", \"names\": {\"ja\": \"見本の紅茶\"}, \"image\": \"https:///example.com/menu/images/sample-tea.svg\", \"onSale\": true}]}",
+    "accepted": false
+  },
+  {
+    "name": "拒否: 画像の URL のホストに % の表記がある",
+    "body": "{\"schemaVersion\": 1, \"items\": [{\"number\": 1, \"code\": \"sample-tea\", \"names\": {\"ja\": \"見本の紅茶\"}, \"image\": \"https://ex%61mple.com/menu/images/sample-tea.svg\", \"onSale\": true}]}",
+    "accepted": false
+  },
+  {
     "name": "拒否: 番号の項目と大文字・小文字だけが違う項目がある（Go の encoding/json は後ろの値で読む）",
     "body": {
       "schemaVersion": 1,
