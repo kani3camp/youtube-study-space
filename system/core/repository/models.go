@@ -180,7 +180,8 @@ type UserDoc struct {
 	// 前回RP更新をした日付（同日に処理が重複しないように）
 	LastRPProcessed time.Time `json:"last_rp_processed" firestore:"last-rp-processed"`
 
-	// 前回の連続非アクティブ日数によるRPペナルティ処理が行われたときの、該当非アクティブ連続日数
+	// 廃止済み。休んだ日数に応じたRPの減点は行わない。減点をしていた時期に保存された値が既存の文書に残っているため、
+	// 読み取りの互換のために項目だけ残している。
 	LastPenaltyImposedDays int `json:"last_penalty_imposed_days" firestore:"last-penalty-imposed-days"`
 
 	// 昨日時点で連続してアクティブか

@@ -53,7 +53,6 @@ type Repository interface {
 	UpdateUserRankPoint(tx *firestore.Transaction, userID string, rp int) error
 	UpdateUserLastRPProcessed(tx *firestore.Transaction, userID string, date time.Time) error
 	UpdateUserIsContinuousActiveAndCurrentActivityStateStarted(ctx context.Context, tx *firestore.Transaction, userID string, isContinuousActive bool, currentActivityStateStarted time.Time) error
-	UpdateUserLastPenaltyImposedDays(ctx context.Context, tx *firestore.Transaction, userID string, lastPenaltyImposedDays int) error
 
 	// Live Chat Operations
 	UpdateLiveChatID(ctx context.Context, tx *firestore.Transaction, liveChatID string) error

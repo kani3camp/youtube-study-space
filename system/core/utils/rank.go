@@ -50,69 +50,27 @@ func CalcNewRPExitRoom(
 	return ApplyRPRange(previousRankPoint + addedRP), nil
 }
 
-// DailyUpdateRankPoint checks the number of consecutive days of use by users and adjusts rank points daily.
+// DailyUpdateRankPoint 日次処理で、利用者の連続状態（連続して利用中か、その状態がいつ始まったか）を更新する。
+// 前日0時〜24時に入室していたら連続中、そうでなければ休み中とする。
+//
+// 休んだ日数に応じたRPの減点は行わない（廃止済み）。RPを変える処理は退室時の加点だけである。
 func DailyUpdateRankPoint(
-	lastPenaltyImposedDays int,
 	isContinuousActive bool,
 	currentActivityStateStarted time.Time,
-	rankPoint int,
 	lastEntered, lastExited, jstNow time.Time,
-) (int, bool, time.Time, int, error) {
-	// アクティブ・非アクティブ状態の更新
-	// 前日0時〜24時に入室していたらactive、そうでなければinactive
+) (bool, time.Time) {
 	yesterdayDate := jstNow.AddDate(0, 0, -1)
 	lastActiveAt := LastActiveAt(lastEntered, lastExited, jstNow)
 	// 本日か昨日と同じ日付に入室していたらactive、そうでなければinactive
-	if timeutil.DateEqualJST(lastActiveAt, yesterdayDate) {
+	if timeutil.DateEqualJST(lastActiveAt, yesterdayDate) || timeutil.DateEqualJST(lastActiveAt, jstNow) {
 		isContinuousActive = true
-		lastPenaltyImposedDays = 0
-	} else if timeutil.DateEqualJST(lastActiveAt, jstNow) {
-		isContinuousActive = true
-		lastPenaltyImposedDays = 0
 	} else {
 		if isContinuousActive {
 			currentActivityStateStarted = lastActiveAt
 		}
 		isContinuousActive = false
 	}
-
-	// 最終active日時が一定日数以上前のユーザーはRPペナルティ処理
-	if !isContinuousActive {
-		var err error
-		rankPoint, lastPenaltyImposedDays, err = CalcNewRPContinuousInactivity(rankPoint, lastActiveAt, lastPenaltyImposedDays)
-		if err != nil {
-			return 0, false, time.Time{}, 0, fmt.Errorf("in CalcNewRPContinuousInactivity: %w", err)
-		}
-	}
-
-	return lastPenaltyImposedDays, isContinuousActive, currentActivityStateStarted, rankPoint, nil
-}
-
-// CalcNewRPContinuousInactivity 利用しない日が続くとRPを減らす。
-func CalcNewRPContinuousInactivity(previousRP int, lastActiveAt time.Time, lastPenaltyImposedDays int) (int, int, error) {
-	inactiveDays, err := CalcContinuousInactiveDays(lastActiveAt)
-	if err != nil {
-		return 0, 0, fmt.Errorf("in CalcContinuousInactiveDays: %w", err)
-	}
-	if lastPenaltyImposedDays > inactiveDays {
-		return 0, 0, errors.New("lastPenaltyImposedDays > inactiveDays")
-	} else if lastPenaltyImposedDays == inactiveDays {
-		// 今日すでにペナルティ処理が完了しているためRPをそのまま返す
-		return previousRP, inactiveDays, nil
-	}
-	magnification, newPenaltyImposedDays := PenaltyMagnificationByInactiveDays(inactiveDays)
-	return ApplyRPRange(int(float64(previousRP) * magnification)), newPenaltyImposedDays, nil
-}
-
-// CalcContinuousInactiveDays 連続非アクティブn日のとき、nを返す。
-func CalcContinuousInactiveDays(lastActiveAt time.Time) (int, error) {
-	jstNow := timeutil.JstNow()
-	if lastActiveAt.After(jstNow) {
-		return 0, errors.New("lastActiveAt is after jstNow")
-	}
-	inactiveDuration := jstNow.Sub(lastActiveAt)
-	inactiveDays := int(inactiveDuration.Hours() / 24)
-	return inactiveDays, nil
+	return isContinuousActive, currentActivityStateStarted
 }
 
 // CalcContinuousActiveDays 連続アクティブn日目のとき、n-1を返す。
@@ -170,19 +128,6 @@ func MagnificationByRP(rp int) float64 {
 		return 0.4
 	} else {
 		return 0.3
-	}
-}
-
-// PenaltyMagnificationByInactiveDays 連続非アクティブ日数によるペナルティRP調整倍率
-func PenaltyMagnificationByInactiveDays(inactiveDays int) (float64, int) {
-	if inactiveDays >= 30 {
-		return 0, 30
-	} else if inactiveDays >= 7 {
-		return 0.5, 7
-	} else if inactiveDays >= 3 {
-		return 0.8, 3
-	} else {
-		return 1, 0
 	}
 }
 
