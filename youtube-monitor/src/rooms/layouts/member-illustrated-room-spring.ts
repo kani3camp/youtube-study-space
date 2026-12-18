@@ -1,8 +1,6 @@
 import type { RoomLayout } from '../../types/room-layout'
-import { scene } from '../scenes/member-illustrated-room-spring'
 
 export const MemberIllustratedRoomSpring: RoomLayout = {
-	scene,
 	floor_image: '/images/rooms/member_illustrated_room_spring.png',
 	font_size_ratio: 0.017,
 	room_shape: {
