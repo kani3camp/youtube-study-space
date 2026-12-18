@@ -113,7 +113,9 @@ def rotation_plan(*, drift=False, old=("1", "2", "3"), new=("7", "8", "3")):
     """
     plan = fixture(public=True)
     for item in plan["resource_changes"]:
+        # 公開Invokerは取り込み済み（Stateにある）とし、importは伴わない。
         item["change"]["actions"] = ["no-op"]
+        item["change"].pop("importing", None)
     fields = [field for _, field in r.PINNED_SECRET_ENV.values()]
     plan["variables"]["runtime_settings"]["value"].update(zip(fields, new))
     item = next(item for item in plan["resource_changes"] if item["address"] == r.SERVICE)
@@ -600,6 +602,38 @@ class RuntimeTest(unittest.TestCase):
         # Never for any other resource.
         _, item = rotation_plan()
         self.assertIsNone(r.secret_version_rotation(r.MAINTENANCE_JOB, item["change"]))
+
+    def test_secret_version_change_must_be_the_only_change_in_the_plan(self):
+        """版の差し替えと同じPlanに、ほかの資源の作成・更新・取り込みを混ぜない。"""
+        def item(plan, address):
+            return next(x for x in plan["resource_changes"] if x["address"] == address)
+
+        def provider_update(plan):
+            fixed, provider = self.provider_fix_plan()
+            item(plan, r.MAINTENANCE_PROVIDER)["change"] = provider["change"]
+
+        accessor = c.MODULE + ".google_secret_manager_secret_iam_member.oauth_client_id_runtime"
+        for name, mutate in (
+            ("secret-accessor-create", lambda p: item(p, accessor)["change"].update(actions=["create"])),
+            ("firestore-iam-create", lambda p: item(p, r.FIRESTORE)["change"].update(actions=["create"])),
+            ("maintenance-provider-update", provider_update),
+            ("public-invoker-import", lambda p: item(p, r.INVOKER)["change"].update(importing={"id": r.PUBLIC_INVOKER_IMPORT_ID})),
+            ("other-replace-paths", lambda p: item(p, r.FIRESTORE)["change"].update(replace_paths=[["member"]])),
+            ("other-moved", lambda p: item(p, r.FIRESTORE).update(previous_address=r.FIRESTORE + "x")),
+            ("second-rotation", lambda p: p["resource_changes"].append(deepcopy(item(p, r.SERVICE)))),
+        ):
+            for drift in (False, True):
+                plan, _ = rotation_plan(drift=drift)
+                mutate(plan)
+                with self.subTest(name=name, drift=drift):
+                    with self.assertRaisesRegex(c.ContractError, "^runtime-secret-rotation-alone$"):
+                        r.validate_secret_rotation_scope(plan)
+                    with self.assertRaises(c.ContractError):
+                        r.validate_plan(plan)
+        # 差し替えだけのPlanは範囲内。差し替えを含まないPlanは、この検査の対象外。
+        plan, _ = rotation_plan()
+        self.assertIs(r.validate_secret_rotation_scope(plan), True)
+        self.assertIs(r.validate_secret_rotation_scope(self.provider_fix_plan()[0]), False)
 
     def test_secret_version_change_must_match_the_runtime_settings(self):
         # Planの版がruntime_settingsと食い違えば、updateの形が正しくても止める。

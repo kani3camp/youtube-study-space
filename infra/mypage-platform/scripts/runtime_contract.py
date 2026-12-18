@@ -1040,6 +1040,30 @@ def secret_version_changes(plan):
     return []
 
 
+def validate_secret_rotation_scope(plan):
+    """Planが番号固定のSecret版を差し替えるなら、それがPlan全体で唯一の変更であることを求める。
+
+    差し替えるPlanならTrue、差し替えを含まないPlanならFalseを返す。削除を取り除く前の
+    Plan全体に使う。対象Serviceのupdateがただ1つで、ほかの資源はすべてimport・置換・
+    移動を伴わないno-opでなければならない（作成・更新・削除・公開Invokerの取り込みや、
+    ほかのレビュー済み遷移との同時実行は認めない）。
+    """
+    changes = plan.get("resource_changes", []) or []
+    c.need(type(changes) is list and all(type(item) is dict for item in changes), "runtime-plan-resources")
+    rotating = [item for item in changes if secret_version_rotation(item.get("address"), item.get("change") or {})]
+    if not rotating:
+        return False
+    c.need(len(rotating) == 1, "runtime-secret-rotation-alone")
+    for item in changes:
+        if item is rotating[0]:
+            continue
+        change = item.get("change") or {}
+        c.need(change.get("actions") == ["no-op"] and not change.get("importing") and
+               not change.get("replace_paths") and not item.get("previous_address") and
+               not item.get("deposed"), "runtime-secret-rotation-alone")
+    return True
+
+
 def reviewed_service_update(address, change):
     """Refresh検査に渡す、レビュー済みServiceのupdateで変わる属性名（無ければNone）。"""
     return (state_only_service_update(address, change) or retired_env_removal(address, change) or
@@ -1050,6 +1074,8 @@ def validate_initial_plan(plan):
     value, public = declared(plan)
     c.need(value is not None, "runtime-plan-settings")
     expected = resource_contract(runtime=True, public=public, value=value)
+    # 版の差し替えは、ほかの変更と同じPlanに混ぜない（foundation_opsは削除を除く前のPlanでも確かめる）。
+    validate_secret_rotation_scope(plan)
     changes = plan.get("resource_changes", [])
     c.need(type(changes) is list, "runtime-plan-resources")
     base = set(c.resource_contract())

@@ -137,7 +137,7 @@ Cloud Run `mypage-api` は、3 つの Secret（`mypage-oauth-client-id` / `mypag
 
 - 受け入れるのは、Service の in-place update のうち、3 つの Secret 参照の版番号だけが変わるものです。image・ほかの環境変数とその順序・Secret の名前・実行 SA・公開範囲・容量・トラフィックは、refresh 後の State と同じでなければなりません。差し替え先の版は `MYPAGE_RUNTIME_SETTINGS_JSON` と一致する必要があります（[`runtime_contract.py`](scripts/runtime_contract.py) の `secret_version_rotation`）。
 - 版は上げても下げてもかまいません。同じ経路で元の版に戻せます。
-- ほかの変更が同じ Plan に混ざると、Plan 全体を止めます。
+- 版の差し替えは、Plan 全体で唯一の変更でなければなりません。ほかの資源の作成・更新・削除・置換・移動、公開 Invoker の取り込み、ほかのレビュー済みの遷移が同じ Plan にあると、削除を取り除く前の Plan 全体で判定して止めます（`runtime-secret-rotation-alone`）。そのため、削除を承認する経路とも同時には使えません。
 - コンソールや `gcloud` で Service の版を直接変えると、これまでどおり refresh の差分（drift）として止まります。版は Terraform の外で変えないでください。
 - Plan の前に、指定した版が `ENABLED` であることを読み取りで確かめます（`runtime-secret-version-enabled`）。
 - 手動 Plan の Job Summary には、`Pinned Secret version changes` の表に、変わる環境変数の名前と版番号の前後を出します。Secret の値と名前は出しません。
@@ -151,22 +151,33 @@ Cloud Run `mypage-api` は、3 つの Secret（`mypage-oauth-client-id` / `mypag
 
 実際の値（プロジェクト ID・番号、クライアント ID、シークレット、連絡先のメールアドレス）は、リポジトリ・Issue・PR・チャットに書きません。
 
-**前提**: この経路を含むソースが `main` に入っていること（本番の MyPage Plan は `main` から実行します）。
+**前提**
 
-**本番の前に DEV で試すことを勧めます**: DEV の Secret に今と同じ値の新しい版を足し、手順 6〜9 を DEV（Environment は `mypage-dev-plan` / `mypage-dev-apply`、`dev` から `environment=development`）で行うと、ログインの挙動を変えずに、経路と Apply 用 SA の権限を確かめられます。この契約のテストは provider のモックで作った Plan を使っているため、実際の provider の Plan に予期しない差分が出たときは、ここで止まります（止まった場合は本番へ進まず、Issue で相談します）。
+- この経路を含むソースが `main` に入っていること（本番の MyPage Plan は `main` から実行します）。
+- 公開 Invoker が State に取り込み済みであること（取り込みを伴う Plan では、版の差し替えは止まります）。
+
+**切り替えてよい条件**: 移行先の同意画面の公開ステータスが「テスト中」の間は、テストユーザーに登録したアカウントしかログインできません（`youtube.readonly` を使うため）。本番の切り替えは、次のどちらかに当てはまるときだけ行います。
+
+- 移行先の公開ステータスを「本番環境」にしてある。
+- マイページを告知しておらず、使うのがテストユーザーに登録した人だけの間（一般の利用者を受け入れる前の非公開の検証段階）。
+
+一般の利用者を受け入れた後に切り替えるときは、移行先の公開ステータスと審査の状態を先に確かめます。
+
+**本番の前に DEV で試すことを勧めます**: DEV の Secret に今と同じ値の新しい版を足し、手順 0 と手順 6〜10 を DEV（Environment は `mypage-dev-plan` / `mypage-dev-apply`、`dev` から `environment=development`）で行うと、ログインの挙動を変えずに、経路と Apply 用 SA の権限を確かめられます。この契約のテストは provider のモックで作った Plan を使っているため、実際の provider の Plan に予期しない差分が出たときは、ここで止まります（止まった場合は本番へ進まず、Issue で相談します）。
 
 | # | 作業 | 場所 | 目安 |
 | --- | --- | --- | --- |
+| 0 | 現行の `MYPAGE_RUNTIME_SETTINGS_JSON` を、オーナーが非公開で保管している控えから用意する。この値は Environment の Secret なので、GitHub から読み戻せません。控えから、版番号の 2 つだけを変えた「変更用」と、今のままの「復旧用」の 2 つを作り、どちらも非公開の場所に保管する（控えが今の設定と同じか分からないときは、ここで止めて控えを作り直す） | 手元 | 10 分 |
 | 1 | 移行先のプロジェクトを用意する。Search Console で `moku.work` の所有を確認したアカウントを、移行先のオーナーか編集者にする（同意画面の承認済みドメインの確認に使います） | 移行先 | 10 分 |
 | 2 | 移行先で YouTube Data API v3 を有効にする。ログインで得た access token による `channels.list` の呼び出しは、クライアントのプロジェクトの API として扱われます | 移行先 | 2 分 |
 | 3 | Google Auth Platform を設定する。ブランディング（アプリ名、ホームページ・プライバシーポリシー・利用規約は `https://moku.work/` 配下、承認済みドメインは `moku.work` だけ、連絡先）、対象（外部）、データアクセス（`youtube.readonly` だけ）。公開ステータスが「テスト中」の間は、確認に使うアカウントをテストユーザーに入れる | 移行先 | 20〜30 分 |
 | 4 | 種類「ウェブ アプリケーション」のクライアントを作る。承認済みのリダイレクト URI は `https://moku.work/api/auth/youtube/callback` だけにし、JavaScript 生成元は登録しない | 移行先 | 5 分 |
 | 5 | クライアント ID とシークレットを、本番プロジェクトの Secret `mypage-oauth-client-id` / `mypage-oauth-client-secret` に**新しい版**として足す。Cloud Shell で値を標準入力から渡し、履歴やログに残さない。足した版の番号を控える。今の版は無効にも破棄にもしない（戻すときに使います） | 本番 | 10 分 |
 | 6 | Apply 用 SA（`mypage-foundation-apply`）が `mypage-api` に対して `run.services.update` と、実行 SA への `iam.serviceAccounts.actAs` を持つかを、IAM の Policy Troubleshooter で確かめる。足りなければ、その権限だけを持つカスタムロールを、期限付き（例: 2 時間で失効する IAM 条件）で付与する | 本番 | 10〜15 分 |
-| 7 | GitHub Environment `mypage-prod-plan` と `mypage-prod-apply` の両方で、`MYPAGE_RUNTIME_SETTINGS_JSON` の `oauth_client_id_version` / `oauth_client_secret_version` だけを手順 5 の番号に書き換える。書き換える前の番号を控える（戻すときに使います）。両方を同じ内容にしないと Apply が止まります | GitHub | 10 分 |
-| 8 | `Terraform` を `main` から `environment=production`・`component=mypage`・`operation=plan` で実行する。Job Summary で、`google_cloud_run_v2_service` の update が 1 件だけで、ほかは no-op であること、`Pinned Secret version changes` に OAuth の 2 行があり、前後の番号が手順 5・7 の控えと一致することを確かめる | GitHub Actions | 10 分 |
+| 7 | 手順 0 の「変更用」の `oauth_client_id_version` / `oauth_client_secret_version` が手順 5 の番号であることを確かめ、GitHub Environment `mypage-prod-plan` と `mypage-prod-apply` の両方の `MYPAGE_RUNTIME_SETTINGS_JSON` に設定する。両方を同じ内容にしないと Apply が止まります | GitHub | 10 分 |
+| 8 | `Terraform` を `main` から `environment=production`・`component=mypage`・`operation=plan` で実行する。Job Summary で、`google_cloud_run_v2_service` の update が 1 件だけで、ほかは no-op であること、`Pinned Secret version changes` に OAuth の 2 行があり、前の番号が「復旧用」、後の番号が「変更用」と一致することを確かめる | GitHub Actions | 10 分 |
 | 9 | 同じ条件で `operation=apply` を実行し、`mypage-prod-apply` の承認後に Cloud Run の新しいリビジョンが作られ、トラフィックが 100% 移ったことを確かめる | GitHub Actions | 10〜20 分 |
-| 10 | 下の「確かめ方」を行う。問題がなければ、手順 6 で付与した一時権限を外し、残っていないことを読み戻す | 本番・ブラウザ | 15 分 |
+| 10 | 下の「確かめ方」を行う。続けて、手順 6 で付与した一時権限を外し、残っていないことを読み戻す | 本番・ブラウザ | 15 分 |
 
 `Terraform` の Run は API と Operator の配備と同じ排他グループ（`mypage-prod-cloud-run`）で動くため、Apply の途中で image の配備が割り込んで巻き戻ることはありません。手順 7 から手順 9 の間に Backend の配備を始めた場合は、その Run が終わってから Plan をやり直してください（Plan と Apply の間に State が変わると Apply が止まります）。
 
@@ -179,7 +190,15 @@ Cloud Run `mypage-api` は、3 つの Secret（`mypage-oauth-client-id` / `mypag
 
 **利用者への影響**: 切り替えはリビジョンの切り替えだけで、止まる時間はほぼありません。ログイン済みの状態は Firebase のセッションなので続きます。新しいクライアントなので、次にログインするときに同意画面がもう一度出ます。切り替えの瞬間にログインの途中だった人（最長 10 分）は失敗するので、やり直してもらいます。記録はチャンネル ID に結び付いているので、同じアカウントで同じ記録に入れます。
 
-**戻し方**: 手順 7 で控えた元の版番号を、`mypage-prod-plan` と `mypage-prod-apply` の両方に書き戻し、手順 8・9 と同じ Plan → Apply を行います（Plan の `Pinned Secret version changes` に、逆向きの 2 行が出ます）。そのために、移行が落ち着くまでは、本番プロジェクトにある旧マイページ用クライアントと、Secret の元の版を残しておきます。Apply が失敗した場合は、後続の作業を止め、版番号を元に戻した Plan の結果を確かめてから進めます。
+**一時権限の扱い**: 手順 6 で付与した一時権限は、切り替えが成功したときも、失敗したときも、途中でやめたときも外し、Apply 用 SA のバインディングとロールが残っていないことを読み戻します。期限付きの条件で付与していても、失効を待たずに外します。
+
+**Apply が失敗したとき**: 再 Apply はせず、次の順で状態を確かめます。
+
+1. Cloud Run `mypage-api` の実際の状態を読み取る。最新のリビジョンの環境変数が参照している Secret の版、Ready のリビジョン、トラフィックの行き先（100% がどのリビジョンか）。
+2. Terraform の State を、`operation=plan` で確かめる。State と Cloud Run が同じ旧版なら、Plan は同じ差し替えの update 1 件になります。State と Cloud Run が同じ新版なら、更新は 0 件です。State が旧版で Cloud Run が新版のように食い違っていると、Plan は refresh の検査（`runtime-secret-pinned` など）で止まります。この検査は、Terraform の外での変更を通さないための守りなので、緩めません。
+3. State と Cloud Run が同じ旧版のときだけ、手順 6 の権限を確かめてから、手順 8・9 をやり直せます。同じ新版のときは「確かめ方」へ進みます。食い違っているとき、または判断がつかないときは、通常の Apply と戻し方を使わず、状況を Issue に記録して（値は書かない）、別途承認を受けた復旧手順で進めます。
+
+**戻し方**: 切り替えが成功した後に元のクライアントへ戻すときは、手順 6 から行います。Apply 用 SA の権限を確かめ、足りなければ同じ形で期限付きで付与します。手順 0 の「復旧用」を `mypage-prod-plan` と `mypage-prod-apply` の両方に設定し、手順 8・9 と同じ Plan → Apply を行います（Plan の `Pinned Secret version changes` に、逆向きの 2 行が出ます）。終わったら「確かめ方」を行い、一時権限を外します。戻せるように、移行が落ち着くまでは、本番プロジェクトにある旧マイページ用クライアントと、Secret の元の版を残しておきます。
 
 **落ち着いた後の片付け**（数日おいてから）: 本番プロジェクトにある旧マイページ用クライアントを削除できます。削除するのは名前と種類でマイページ用と確かめたクライアントだけにし、Bot 用のクライアントには触れません。Secret の元の版は、戻す必要がなくなってから無効にします（破棄は急ぎません）。DEV のクライアントは DEV のプロジェクトにあり、この手順の影響を受けません。
 

@@ -468,6 +468,8 @@ def plan_without_deletions(plan):
 
 
 def validate_plan(plan):
+    # 版の差し替えは、削除を取り除く前のPlan全体で唯一の変更でなければならない。
+    runtime_contract.validate_secret_rotation_scope(plan)
     checked, deletions = plan_without_deletions(plan)
     value, _ = runtime_contract.declared(plan)
     if deletions and value is not None:
