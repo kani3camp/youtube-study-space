@@ -299,7 +299,6 @@ func TestPollLiveChatPageMemberSeatEntryDependsOnTreatAllChatAsMembers(t *testin
 				store.EXPECT().UpdateUserLastEnteredDate(gomock.Any(), userID, gomock.Any()).Return(nil)
 				store.EXPECT().CreateUserActivityDoc(gomock.Any(), gomock.Any(), gomock.Any()).Return(nil)
 				store.EXPECT().UpdateUserIsContinuousActiveAndCurrentActivityStateStarted(gomock.Any(), gomock.Any(), userID, true, gomock.Any()).Return(nil)
-				store.EXPECT().UpdateUserLastPenaltyImposedDays(gomock.Any(), gomock.Any(), userID, 0).Return(nil)
 			}
 
 			app := &workspaceapp.WorkspaceApp{
