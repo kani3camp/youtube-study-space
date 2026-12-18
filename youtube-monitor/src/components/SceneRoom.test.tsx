@@ -681,26 +681,38 @@ describe('images through the day', () => {
 
 	test('adds the weak light of the whole room at night, following the lights of the seats', async () => {
 		const nightLight = () => screen.getByTestId('room-night-light')
-		const { container, rerender } = render(monitor({ time: '22:00' }))
+		const rooms = [{ ...createRoom('a'), night_light: true }]
+		const { container, rerender } = render(monitor({ rooms, time: '22:00' }))
 		await load(container, NIGHT_OFF)
 		expect(nightLight()).toBeVisible()
 		expect(Number(nightLight().style.opacity)).toBe(ROOM_NIGHT_LIGHT.level)
 		expect(getComputedStyle(nightLight()).backgroundColor).toBe(
 			'rgb(64, 40, 16)',
 		)
+		// 絵の明るさに比例して明るくする。normal や screen では暗い所が白っぽく浮く。
+		expect(
+			getComputedStyle(nightLight()).getPropertyValue('mix-blend-mode'),
+		).toBe('color-dodge')
 		// opacity を付けた灯りの層の中では絵と混ざらないため、部屋の絵と同じ層に置く。
 		expect(nightLight().parentElement).toBe(screen.getByTestId('scene'))
 		expect(screen.getByTestId('lamps')).not.toContainElement(nightLight())
 
-		rerender(monitor({ time: '17:45' }))
+		rerender(monitor({ rooms, time: '17:45' }))
 		await load(container, url('1715'), url('1815'))
 		expect(Number(nightLight().style.opacity)).toBeCloseTo(
 			ROOM_NIGHT_LIGHT.level * 0.5,
 		)
 
-		rerender(monitor({ time: '12:00' }))
+		rerender(monitor({ rooms, time: '12:00' }))
 		await load(container, url('day'))
 		expect(nightLight()).not.toBeVisible()
+	})
+
+	test('adds no light of the whole room to rooms that do not ask for it', async () => {
+		const { container } = render(monitor({ time: '22:00' }))
+		await load(container, NIGHT_OFF)
+		expect(visibleBackgrounds()).toEqual([[NIGHT_OFF, 1]])
+		expect(screen.queryByTestId('room-night-light')).toBeNull()
 	})
 
 	const fail = (container: HTMLElement, ...sources: string[]) => {

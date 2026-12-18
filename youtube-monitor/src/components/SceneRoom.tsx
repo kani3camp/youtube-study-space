@@ -10,6 +10,8 @@ import SeatLights from './SeatLights'
 
 type SceneRoomProps = {
 	scene: RoomScene
+	/** 夜に部屋全体の弱い明かりを足すか。部屋の定義の night_light */
+	nightLight: boolean
 	roomShape: RoomLayout['room_shape']
 	display: boolean
 	/** 次に表示するページの場合はtrue。絵を先に読み込む。 */
@@ -22,12 +24,13 @@ type SceneRoomProps = {
 }
 
 /**
- * 3Dで描いた部屋。時刻の前後2枚を混ぜた絵に、夜は部屋全体の弱い明かりと人のいる席の灯りを
- * 重ね、その上に座席を置く。
+ * 3Dで描いた部屋。時刻の前後2枚を混ぜた絵に、人のいる席の灯りを重ね、その上に座席を置く。
+ * nightLight の部屋は、夜に部屋全体の弱い明かりも足す。
  * 混ぜる濃さは1分ごとに変え、その間は描き直さない。
  */
 const SceneRoom: FC<SceneRoomProps> = ({
 	scene,
+	nightLight,
 	roomShape,
 	display,
 	preload,
@@ -75,14 +78,16 @@ const SceneRoom: FC<SceneRoomProps> = ({
 						style={{ opacity: opacityOf(image) }}
 					/>
 				))}
-				<div
-					css={styles.roomNightLight}
-					data-testid="room-night-light"
-					style={{
-						opacity: ROOM_NIGHT_LIGHT.level * lampLevel,
-						display: lampLevel > 0 ? 'block' : 'none',
-					}}
-				/>
+				{nightLight && (
+					<div
+						css={styles.roomNightLight}
+						data-testid="room-night-light"
+						style={{
+							opacity: ROOM_NIGHT_LIGHT.level * lampLevel,
+							display: lampLevel > 0 ? 'block' : 'none',
+						}}
+					/>
+				)}
 				<div
 					css={[styles.lamps, lampLevel < 1 && styles.dimmedLamps]}
 					data-testid="lamps"
