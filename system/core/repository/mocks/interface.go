@@ -890,20 +890,6 @@ func (mr *MockRepositoryMockRecorder) UpdateUserLastExitedDate(tx, userID, exite
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "UpdateUserLastExitedDate", reflect.TypeOf((*MockRepository)(nil).UpdateUserLastExitedDate), tx, userID, exitedDate)
 }
 
-// UpdateUserLastPenaltyImposedDays mocks base method.
-func (m *MockRepository) UpdateUserLastPenaltyImposedDays(ctx context.Context, tx *firestore.Transaction, userID string, lastPenaltyImposedDays int) error {
-	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "UpdateUserLastPenaltyImposedDays", ctx, tx, userID, lastPenaltyImposedDays)
-	ret0, _ := ret[0].(error)
-	return ret0
-}
-
-// UpdateUserLastPenaltyImposedDays indicates an expected call of UpdateUserLastPenaltyImposedDays.
-func (mr *MockRepositoryMockRecorder) UpdateUserLastPenaltyImposedDays(ctx, tx, userID, lastPenaltyImposedDays any) *gomock.Call {
-	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "UpdateUserLastPenaltyImposedDays", reflect.TypeOf((*MockRepository)(nil).UpdateUserLastPenaltyImposedDays), ctx, tx, userID, lastPenaltyImposedDays)
-}
-
 // UpdateUserLastRPProcessed mocks base method.
 func (m *MockRepository) UpdateUserLastRPProcessed(tx *firestore.Transaction, userID string, date time.Time) error {
 	m.ctrl.T.Helper()

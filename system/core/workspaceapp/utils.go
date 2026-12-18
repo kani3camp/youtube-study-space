@@ -790,13 +790,10 @@ func (app *WorkspaceApp) enterRoom(
 	if err := app.Repository.CreateUserActivityDoc(ctx, tx, enterActivity); err != nil {
 		return 0, fmt.Errorf("in CreateUserActivityDoc: %w", err)
 	}
-	// 久しぶりの入室であれば、isContinuousActiveをtrueに、lastPenaltyImposedDaysを0に更新
+	// 久しぶりの入室であれば、isContinuousActiveをtrueに更新
 	if !isContinuousActive {
 		if err := app.Repository.UpdateUserIsContinuousActiveAndCurrentActivityStateStarted(ctx, tx, userID, true, enterDate); err != nil {
 			return 0, fmt.Errorf("in UpdateUserIsContinuousActiveAndCurrentActivityStateStarted: %w", err)
-		}
-		if err := app.Repository.UpdateUserLastPenaltyImposedDays(ctx, tx, userID, 0); err != nil {
-			return 0, fmt.Errorf("in UpdateUserLastPenaltyImposedDays: %w", err)
 		}
 	}
 

@@ -623,13 +623,6 @@ func (c *FirestoreControllerImplements) UpdateUserIsContinuousActiveAndCurrentAc
 	})
 }
 
-func (c *FirestoreControllerImplements) UpdateUserLastPenaltyImposedDays(ctx context.Context, tx *firestore.Transaction, userID string, lastPenaltyImposedDays int) error {
-	ref := c.usersCollection().Doc(userID)
-	return c.update(ctx, tx, ref, []firestore.Update{
-		{Path: LastPenaltyImposedDaysDocProperty, Value: lastPenaltyImposedDays},
-	})
-}
-
 func (c *FirestoreControllerImplements) ReadSeatLimitsWHITEListWithSeatIDAndUserID(ctx context.Context, seatID int, userID string, isMemberSeat bool) ([]SeatLimitDoc, error) {
 	var collection *firestore.CollectionRef
 	if isMemberSeat {

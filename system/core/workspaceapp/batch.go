@@ -331,27 +331,14 @@ func (app *WorkspaceApp) UpdateUserRP(ctx context.Context, userID string, jstNow
 			return nil
 		}
 
-		lastPenaltyImposedDays, isContinuousActive, currentActivityStateStarted, rankPoint, err := utils.DailyUpdateRankPoint(
-			userDoc.LastPenaltyImposedDays, userDoc.IsContinuousActive, userDoc.CurrentActivityStateStarted,
-			userDoc.RankPoint, userDoc.LastEntered, userDoc.LastExited, jstNow)
-		if err != nil {
-			return fmt.Errorf("in DailyUpdateRankPoint(): %w", err)
-		}
+		isContinuousActive, currentActivityStateStarted := utils.DailyUpdateRankPoint(
+			userDoc.IsContinuousActive, userDoc.CurrentActivityStateStarted,
+			userDoc.LastEntered, userDoc.LastExited, jstNow)
 
 		// 変更項目がある場合のみ変更
-		if lastPenaltyImposedDays != userDoc.LastPenaltyImposedDays {
-			if err := app.Repository.UpdateUserLastPenaltyImposedDays(ctx, tx, userID, lastPenaltyImposedDays); err != nil {
-				return fmt.Errorf("in UpdateUserLastPenaltyImposedDays(): %w", err)
-			}
-		}
 		if isContinuousActive != userDoc.IsContinuousActive || !currentActivityStateStarted.Equal(userDoc.CurrentActivityStateStarted) {
 			if err := app.Repository.UpdateUserIsContinuousActiveAndCurrentActivityStateStarted(ctx, tx, userID, isContinuousActive, currentActivityStateStarted); err != nil {
 				return fmt.Errorf("in UpdateUserIsContinuousActiveAndCurrentActivityStateStarted(): %w", err)
-			}
-		}
-		if rankPoint != userDoc.RankPoint {
-			if err := app.Repository.UpdateUserRankPoint(tx, userID, rankPoint); err != nil {
-				return fmt.Errorf("in UpdateUserRankPoint(): %w", err)
 			}
 		}
 

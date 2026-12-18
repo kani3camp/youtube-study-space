@@ -135,20 +135,16 @@ func TestCalcNewRPExitRoom(t *testing.T) {
 }
 
 type InputDailyUpdateRankPoint struct {
-	LastPenaltyImposedDays      int
 	IsContinuousActive          bool
 	CurrentActivityStateStarted time.Time
-	RankPoint                   int
 	LastEntered                 time.Time
 	LastExited                  time.Time
 	JstNow                      time.Time
 }
 
 type OutputDailyUpdateRankPoint struct {
-	LastPenaltyImposedDays      int
 	IsContinuousActive          bool
 	CurrentActivityStateStarted time.Time
-	RankPoint                   int
 }
 
 type TestCaseDailyUpdateRankPoint struct {
@@ -163,127 +159,99 @@ func TestDailyUpdateRankPoint(t *testing.T) {
 		{
 			Name: "だいぶ前に登録だけした人",
 			Input: InputDailyUpdateRankPoint{
-				LastPenaltyImposedDays:      30,
 				IsContinuousActive:          false,
 				CurrentActivityStateStarted: time.Time{},
-				RankPoint:                   0,
 				LastEntered:                 time.Time{},
 				LastExited:                  time.Time{},
 				JstNow:                      jstNow,
 			},
 			Output: OutputDailyUpdateRankPoint{
-				LastPenaltyImposedDays:      30,
 				IsContinuousActive:          false,
 				CurrentActivityStateStarted: time.Time{},
-				RankPoint:                   0,
 			},
 		},
 		{
 			Name: "前日に入室した人",
 			Input: InputDailyUpdateRankPoint{
-				LastPenaltyImposedDays:      0,
 				IsContinuousActive:          true,
 				CurrentActivityStateStarted: jstNow.AddDate(0, 0, -1),
-				RankPoint:                   100,
 				LastEntered:                 jstNow.AddDate(0, 0, -1),
 				LastExited:                  jstNow.AddDate(0, 0, -1).Add(time.Minute * 120),
 				JstNow:                      jstNow,
 			},
 			Output: OutputDailyUpdateRankPoint{
-				LastPenaltyImposedDays:      0,
 				IsContinuousActive:          true,
 				CurrentActivityStateStarted: jstNow.AddDate(0, 0, -1),
-				RankPoint:                   100,
 			},
 		},
 		{
 			Name: "一昨日から入室してる人",
 			Input: InputDailyUpdateRankPoint{
-				LastPenaltyImposedDays:      0,
 				IsContinuousActive:          true,
 				CurrentActivityStateStarted: jstNow.AddDate(0, 0, -3),
-				RankPoint:                   100,
 				LastEntered:                 jstNow.AddDate(0, 0, -1),
 				LastExited:                  jstNow.AddDate(0, 0, -1).Add(time.Minute * 30),
 				JstNow:                      jstNow,
 			},
 			Output: OutputDailyUpdateRankPoint{
-				LastPenaltyImposedDays:      0,
 				IsContinuousActive:          true,
 				CurrentActivityStateStarted: jstNow.AddDate(0, 0, -3),
-				RankPoint:                   100,
 			},
 		},
 		{
 			Name: "昨日から入室しなくなった人",
 			Input: InputDailyUpdateRankPoint{
-				LastPenaltyImposedDays:      0,
 				IsContinuousActive:          true,
 				CurrentActivityStateStarted: jstNow.AddDate(0, 0, -3),
-				RankPoint:                   100,
 				LastEntered:                 jstNow.AddDate(0, 0, -2),
 				LastExited:                  jstNow.AddDate(0, 0, -2),
 				JstNow:                      jstNow,
 			},
 			Output: OutputDailyUpdateRankPoint{
-				LastPenaltyImposedDays:      0,
 				IsContinuousActive:          false,
 				CurrentActivityStateStarted: jstNow.AddDate(0, 0, -2),
-				RankPoint:                   100,
 			},
 		},
 		{
 			Name: "一昨日から入室しなくなった人",
 			Input: InputDailyUpdateRankPoint{
-				LastPenaltyImposedDays:      0,
 				IsContinuousActive:          false,
 				CurrentActivityStateStarted: jstNow.AddDate(0, 0, -2),
-				RankPoint:                   100,
 				LastEntered:                 jstNow.AddDate(0, 0, -3),
 				LastExited:                  jstNow.AddDate(0, 0, -3).Add(time.Minute * 30),
 				JstNow:                      jstNow,
 			},
 			Output: OutputDailyUpdateRankPoint{
-				LastPenaltyImposedDays:      0,
 				IsContinuousActive:          false,
 				CurrentActivityStateStarted: jstNow.AddDate(0, 0, -2),
-				RankPoint:                   100,
 			},
 		},
 		{
 			Name: "今日入室した人",
 			Input: InputDailyUpdateRankPoint{
-				LastPenaltyImposedDays:      0,
 				IsContinuousActive:          false,
 				CurrentActivityStateStarted: time.Time{},
-				RankPoint:                   100,
 				LastEntered:                 jstNow,
 				LastExited:                  time.Time{},
 				JstNow:                      jstNow,
 			},
 			Output: OutputDailyUpdateRankPoint{
-				LastPenaltyImposedDays:      0,
 				IsContinuousActive:          true,
 				CurrentActivityStateStarted: time.Time{},
-				RankPoint:                   100,
 			},
 		},
 		{
-			Name: "3日間入室しなかった人（ペナルティ適用）",
+			Name: "3日間入室しなかった人（RPは減らない）",
 			Input: InputDailyUpdateRankPoint{
-				LastPenaltyImposedDays:      0,
 				IsContinuousActive:          false,
 				CurrentActivityStateStarted: jstNow.AddDate(0, 0, -3),
-				RankPoint:                   100,
 				LastEntered:                 jstNow.AddDate(0, 0, -3),
 				LastExited:                  jstNow.AddDate(0, 0, -3),
 				JstNow:                      jstNow,
 			},
 			Output: OutputDailyUpdateRankPoint{
-				LastPenaltyImposedDays:      3,
 				IsContinuousActive:          false,
 				CurrentActivityStateStarted: jstNow.AddDate(0, 0, -3),
-				RankPoint:                   80, // 100 * 0.8 (3日間のペナルティ)
 			},
 		},
 	}
@@ -291,13 +259,10 @@ func TestDailyUpdateRankPoint(t *testing.T) {
 	for _, testCase := range testCases {
 		t.Run(testCase.Name, func(t *testing.T) {
 			in := testCase.Input
-			lastPenaltyImposedDays, isContinuousActive, currentActivityStateStarted, rankPoint, err := DailyUpdateRankPoint(in.LastPenaltyImposedDays, in.IsContinuousActive, in.CurrentActivityStateStarted, in.RankPoint, in.LastEntered, in.LastExited, in.JstNow)
-			assert.NoError(t, err)
+			isContinuousActive, currentActivityStateStarted := DailyUpdateRankPoint(in.IsContinuousActive, in.CurrentActivityStateStarted, in.LastEntered, in.LastExited, in.JstNow)
 			resultOutput := OutputDailyUpdateRankPoint{
-				LastPenaltyImposedDays:      lastPenaltyImposedDays,
 				IsContinuousActive:          isContinuousActive,
 				CurrentActivityStateStarted: currentActivityStateStarted,
-				RankPoint:                   rankPoint,
 			}
 			assert.Equal(t, testCase.Output, resultOutput)
 		})
@@ -360,60 +325,6 @@ func TestLastActiveAt(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			result := LastActiveAt(tt.args.lastEntered, tt.args.lastExited, tt.args.now)
 			assert.Equal(t, tt.want, result, "LastActiveAt(%v, %v, %v)", tt.args.lastEntered, tt.args.lastExited, tt.args.now)
-		})
-	}
-}
-
-func TestCalcContinuousInactiveDays(t *testing.T) {
-	tests := []struct {
-		name          string
-		lastActiveAt  time.Time
-		expectedDays  int
-		expectedError bool
-	}{
-		{
-			name:          "1日間非アクティブ",
-			lastActiveAt:  timeutil.JstNow().AddDate(0, 0, -1),
-			expectedDays:  1,
-			expectedError: false,
-		},
-		{
-			name:          "3日間非アクティブ",
-			lastActiveAt:  timeutil.JstNow().AddDate(0, 0, -3),
-			expectedDays:  3,
-			expectedError: false,
-		},
-		{
-			name:          "7日間非アクティブ",
-			lastActiveAt:  timeutil.JstNow().AddDate(0, 0, -7),
-			expectedDays:  7,
-			expectedError: false,
-		},
-		{
-			name:          "30日間非アクティブ",
-			lastActiveAt:  timeutil.JstNow().AddDate(0, 0, -30),
-			expectedDays:  30,
-			expectedError: false,
-		},
-		{
-			name:          "未来の日付（エラーケース）",
-			lastActiveAt:  timeutil.JstNow().AddDate(0, 0, 1),
-			expectedDays:  0,
-			expectedError: true,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			days, err := CalcContinuousInactiveDays(tt.lastActiveAt)
-
-			if tt.expectedError {
-				assert.Error(t, err)
-				return
-			}
-
-			assert.NoError(t, err)
-			assert.Equal(t, tt.expectedDays, days)
 		})
 	}
 }
@@ -594,78 +505,6 @@ func TestMagnificationByRP(t *testing.T) {
 	}
 }
 
-func TestPenaltyMagnificationByInactiveDays(t *testing.T) {
-	tests := []struct {
-		name                  string
-		inactiveDays          int
-		expectedMagnification float64
-		expectedDays          int
-	}{
-		{
-			name:                  "0日間非アクティブ",
-			inactiveDays:          0,
-			expectedMagnification: 1.0,
-			expectedDays:          0,
-		},
-		{
-			name:                  "1日間非アクティブ",
-			inactiveDays:          1,
-			expectedMagnification: 1.0,
-			expectedDays:          0,
-		},
-		{
-			name:                  "2日間非アクティブ",
-			inactiveDays:          2,
-			expectedMagnification: 1.0,
-			expectedDays:          0,
-		},
-		{
-			name:                  "3日間非アクティブ",
-			inactiveDays:          3,
-			expectedMagnification: 0.8,
-			expectedDays:          3,
-		},
-		{
-			name:                  "6日間非アクティブ",
-			inactiveDays:          6,
-			expectedMagnification: 0.8,
-			expectedDays:          3,
-		},
-		{
-			name:                  "7日間非アクティブ",
-			inactiveDays:          7,
-			expectedMagnification: 0.5,
-			expectedDays:          7,
-		},
-		{
-			name:                  "29日間非アクティブ",
-			inactiveDays:          29,
-			expectedMagnification: 0.5,
-			expectedDays:          7,
-		},
-		{
-			name:                  "30日間非アクティブ",
-			inactiveDays:          30,
-			expectedMagnification: 0.0,
-			expectedDays:          30,
-		},
-		{
-			name:                  "31日間非アクティブ",
-			inactiveDays:          31,
-			expectedMagnification: 0.0,
-			expectedDays:          30,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			magnification, days := PenaltyMagnificationByInactiveDays(tt.inactiveDays)
-			assert.Equal(t, tt.expectedMagnification, magnification)
-			assert.Equal(t, tt.expectedDays, days)
-		})
-	}
-}
-
 func TestApplyRPRange(t *testing.T) {
 	tests := []struct {
 		name     string
@@ -707,84 +546,22 @@ func TestApplyRPRange(t *testing.T) {
 	}
 }
 
-func TestCalcNewRPContinuousInactivity(t *testing.T) {
-	tests := []struct {
-		name                   string
-		previousRP             int
-		lastActiveAt           time.Time
-		lastPenaltyImposedDays int
-		expectedRP             int
-		expectedDays           int
-		expectedError          bool
-	}{
-		{
-			name:                   "ペナルティ不要 - 同日",
-			previousRP:             100,
-			lastActiveAt:           timeutil.JstNow(),
-			lastPenaltyImposedDays: 0,
-			expectedRP:             100,
-			expectedDays:           0,
-			expectedError:          false,
-		},
-		{
-			name:                   "ペナルティ不要 - 既に適用済み",
-			previousRP:             100,
-			lastActiveAt:           timeutil.JstNow().AddDate(0, 0, -3),
-			lastPenaltyImposedDays: 3,
-			expectedRP:             100,
-			expectedDays:           3,
-			expectedError:          false,
-		},
-		{
-			name:                   "3日間ペナルティ",
-			previousRP:             100,
-			lastActiveAt:           timeutil.JstNow().AddDate(0, 0, -3),
-			lastPenaltyImposedDays: 0,
-			expectedRP:             80, // 100 * 0.8
-			expectedDays:           3,
-			expectedError:          false,
-		},
-		{
-			name:                   "7日間ペナルティ",
-			previousRP:             100,
-			lastActiveAt:           timeutil.JstNow().AddDate(0, 0, -7),
-			lastPenaltyImposedDays: 0,
-			expectedRP:             50, // 100 * 0.5
-			expectedDays:           7,
-			expectedError:          false,
-		},
-		{
-			name:                   "30日間ペナルティ",
-			previousRP:             100,
-			lastActiveAt:           timeutil.JstNow().AddDate(0, 0, -30),
-			lastPenaltyImposedDays: 0,
-			expectedRP:             0, // 100 * 0.0
-			expectedDays:           30,
-			expectedError:          false,
-		},
-		{
-			name:                   "エラーケース - lastPenaltyImposedDays > inactiveDays",
-			previousRP:             100,
-			lastActiveAt:           timeutil.JstNow().AddDate(0, 0, -3),
-			lastPenaltyImposedDays: 5,
-			expectedRP:             0,
-			expectedDays:           0,
-			expectedError:          true,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			rp, days, err := CalcNewRPContinuousInactivity(tt.previousRP, tt.lastActiveAt, tt.lastPenaltyImposedDays)
-
-			if tt.expectedError {
-				assert.Error(t, err)
-				return
-			}
-
-			assert.NoError(t, err)
-			assert.Equal(t, tt.expectedRP, rp)
-			assert.Equal(t, tt.expectedDays, days)
-		})
+// 休んだ日数が増えても、日次処理は連続状態だけを更新する。連続中だった人は休み1日目に休み中へ変わり、
+// 休みが何日続いても（0〜35日目）その状態と開始時刻は変わらない。
+func TestDailyUpdateRankPoint_ContinuousStateStableWhileResting(t *testing.T) {
+	jstNow := timeutil.JstNow()
+	lastExited := jstNow.AddDate(0, 0, -40)
+	started := lastExited.AddDate(0, 0, -5)
+	active, state := true, started
+	for restDays := 0; restDays <= 35; restDays++ {
+		now := lastExited.AddDate(0, 0, restDays)
+		active, state = DailyUpdateRankPoint(active, state, lastExited.Add(-time.Hour), lastExited, now)
+		if restDays <= 1 {
+			assert.True(t, active, "restDays=%d: 昨日か今日までは連続中", restDays)
+			assert.Equal(t, started, state, "restDays=%d", restDays)
+			continue
+		}
+		assert.False(t, active, "restDays=%d", restDays)
+		assert.Equal(t, lastExited, state, "restDays=%d: 最後に活動した時刻が休みの開始", restDays)
 	}
 }
