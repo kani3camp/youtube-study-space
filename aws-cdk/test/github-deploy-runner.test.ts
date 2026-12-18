@@ -1549,6 +1549,181 @@ describe('production two-phase deploy and change-set inspection gate', () => {
 		expect(() => validateProductionChangeSet(makeChangeSet(changes) as any, summary)).not.toThrow()
 	})
 
+	// Node.js の版を上げると、CDK が付ける CDKMetadata の Analytics だけが変わる。
+	// 型が両側とも AWS::CDK::Metadata で Analytics の値だけが違うときに限り許し、それ以外はこれまでどおり拒否する。
+	describe('CDKMetadata Analytics drift from a Node.js upgrade', () => {
+		const CDK_METADATA_ID = 'CDKMetadata'
+		const OLD_ANALYTICS = 'v2:deflate64:built-with-older-node'
+		const NEW_ANALYTICS = 'v2:deflate64:built-with-newer-node'
+		const cdkMetadataResource = (analytics: string) => ({
+			Type: 'AWS::CDK::Metadata',
+			Properties: { Analytics: analytics },
+			Metadata: { 'aws:cdk:path': 'AwsCdkStack/CDKMetadata/Default' },
+			Condition: 'CDKMetadataAvailable',
+		})
+		const withCdkMetadata = (template: Record<string, any>, analytics: string) => {
+			const copy = structuredClone(template)
+			copy.Resources[CDK_METADATA_ID] = cdkMetadataResource(analytics)
+			return copy
+		}
+		const makeTemplatesWithAnalyticsDrift = (imageUpdates = true) => {
+			const real = makeRealImageTemplateSummary()
+			const deployedBase = imageUpdates ? real.deployed : real.synthesized
+			return {
+				deployed: withCdkMetadata(deployedBase, OLD_ANALYTICS),
+				synthesized: withCdkMetadata(real.synthesized, NEW_ANALYTICS),
+			}
+		}
+		// DEV の AwsCdkStack に、Node.js の版だけを変えて合成したテンプレートで変更セットを作り（実行せずに削除）、
+		// プロパティ値なしの DescribeChangeSet で観測した形。変更は CDKMetadata の 1 件だけだった。
+		const cdkMetadataChange = (
+			overrides: Record<string, unknown> = {},
+			detailOverrides: Record<string, unknown> = {},
+			targetOverrides: Record<string, unknown> = {},
+		) => ({
+			Type: 'Resource',
+			ResourceChange: {
+				Action: 'Modify',
+				LogicalResourceId: CDK_METADATA_ID,
+				ResourceType: 'AWS::CDK::Metadata',
+				Replacement: 'Conditional',
+				Scope: ['Properties'],
+				Details: [
+					{
+						Target: { Attribute: 'Properties', Name: 'Analytics', RequiresRecreation: 'Conditionally', ...targetOverrides },
+						Evaluation: 'Static',
+						ChangeSource: 'DirectModification',
+						...detailOverrides,
+					},
+				],
+				...overrides,
+			},
+		})
+
+		test('accepts the observed image change set plus the CDKMetadata Analytics update', () => {
+			const { deployed, synthesized } = makeTemplatesWithAnalyticsDrift()
+			const summary = compareProductionTemplates(deployed, synthesized, prodTarget)
+			expect(summary.valid).toBe(true)
+			expect([...summary.changedCdkMetadataIds]).toEqual([CDK_METADATA_ID])
+			expect(summary.unchangedResourceIds.has(CDK_METADATA_ID)).toBe(false)
+			expect(summary.validLambdaImageIds.size).toBe(PRODUCTION_LAMBDA_TARGETS.length)
+			expect(summary.validBatchImageChange).toBe(true)
+			const changes = [...makeObservedProductionChanges(synthesized), cdkMetadataChange()]
+			expect(() => validateProductionChangeSet(makeChangeSet(changes) as any, summary)).not.toThrow()
+		})
+
+		test.each<[string, Record<string, unknown>, Record<string, unknown>]>([
+			['Replacement=False and RequiresRecreation=Never', { Replacement: 'False' }, { RequiresRecreation: 'Never' }],
+			['an omitted Replacement', { Replacement: undefined }, {}],
+		])('also accepts the CDKMetadata Analytics update with %s', (_label, overrides, targetOverrides) => {
+			const { deployed, synthesized } = makeTemplatesWithAnalyticsDrift()
+			const summary = compareProductionTemplates(deployed, synthesized, prodTarget)
+			const changes = [...makeObservedProductionChanges(synthesized), cdkMetadataChange(overrides, {}, targetOverrides)]
+			expect(() => validateProductionChangeSet(makeChangeSet(changes) as any, summary)).not.toThrow()
+		})
+
+		test('accepts a change set that only updates CDKMetadata Analytics', () => {
+			const { deployed, synthesized } = makeTemplatesWithAnalyticsDrift(false)
+			const summary = compareProductionTemplates(deployed, synthesized, prodTarget)
+			expect(summary.valid).toBe(true)
+			expect(summary.validLambdaImageIds.size).toBe(0)
+			expect(() => validateProductionChangeSet(makeChangeSet([cdkMetadataChange()]) as any, summary)).not.toThrow()
+		})
+
+		test('keeps an identical CDKMetadata out of the changed set', () => {
+			const real = makeRealImageTemplateSummary()
+			const summary = compareProductionTemplates(
+				withCdkMetadata(real.deployed, OLD_ANALYTICS),
+				withCdkMetadata(real.synthesized, OLD_ANALYTICS),
+				prodTarget,
+			)
+			expect(summary.valid).toBe(true)
+			expect(summary.changedCdkMetadataIds.size).toBe(0)
+			// テンプレートで変わっていない CDKMetadata の変更は、変更セットに出ても許さない。
+			expect(() =>
+				validateProductionChangeSet(
+					makeChangeSet([...makeObservedProductionChanges(real.synthesized), cdkMetadataChange()]) as any,
+					summary,
+				),
+			).toThrow(ToolkitError)
+		})
+
+		test.each<[string, (deployed: Record<string, any>, synthesized: Record<string, any>) => void]>([
+			['another property is added to CDKMetadata', (_d, s) => {
+				s.Resources[CDK_METADATA_ID].Properties.Extra = 'x'
+			}],
+			['Analytics is not a string', (_d, s) => {
+				s.Resources[CDK_METADATA_ID].Properties.Analytics = { 'Fn::Sub': 'x' }
+			}],
+			['the Condition attribute changes', (_d, s) => {
+				s.Resources[CDK_METADATA_ID].Condition = 'Other'
+			}],
+			['the Metadata attribute changes', (_d, s) => {
+				s.Resources[CDK_METADATA_ID].Metadata = { 'aws:cdk:path': 'AwsCdkStack/Other' }
+			}],
+			['a DependsOn attribute is added', (_d, s) => {
+				s.Resources[CDK_METADATA_ID].DependsOn = [PRODUCTION_LAMBDA_TARGETS[0].logicalId]
+			}],
+			['the synthesized resource is no longer AWS::CDK::Metadata', (_d, s) => {
+				s.Resources[CDK_METADATA_ID].Type = 'AWS::SNS::Topic'
+			}],
+			['the deployed resource was not AWS::CDK::Metadata', (d) => {
+				d.Resources[CDK_METADATA_ID].Type = 'AWS::SNS::Topic'
+			}],
+			['a resource named CDKMetadata is not AWS::CDK::Metadata on either side', (d, s) => {
+				d.Resources[CDK_METADATA_ID].Type = 'AWS::SNS::Topic'
+				s.Resources[CDK_METADATA_ID].Type = 'AWS::SNS::Topic'
+			}],
+			['an existing SNS topic is turned into AWS::CDK::Metadata', (d, s) => {
+				const logicalId = Object.keys(d.Resources).find((id) => d.Resources[id].Type === 'AWS::SNS::Topic')
+				expect(logicalId).toBeDefined()
+				s.Resources[logicalId!] = cdkMetadataResource(NEW_ANALYTICS)
+			}],
+		])('rejects the template comparison when %s', (_label, mutate) => {
+			const { deployed, synthesized } = makeTemplatesWithAnalyticsDrift()
+			mutate(deployed, synthesized)
+			expect(compareProductionTemplates(deployed, synthesized, prodTarget).valid).toBe(false)
+		})
+
+		test.each<[string, unknown[]]>([
+			['a non-allowlisted resource change is mixed in', [
+				cdkMetadataChange(),
+				{ Type: 'Resource', ResourceChange: { Action: 'Modify', LogicalResourceId: 'AlarmsTopic', ResourceType: 'AWS::SNS::Topic', Replacement: 'False', Scope: ['Properties'], Details: [{ Target: { Attribute: 'Properties', Name: 'DisplayName' }, ChangeSource: 'DirectModification' }] } },
+			]],
+			['a non-resource change is mixed in', [cdkMetadataChange(), { Type: 'Transform' }]],
+			['CDKMetadata is reported as another resource type', [cdkMetadataChange({ ResourceType: 'AWS::Lambda::Function' })]],
+			['CDKMetadata would be replaced', [cdkMetadataChange({ Replacement: 'True' })]],
+			['CDKMetadata reports an unknown Replacement', [cdkMetadataChange({ Replacement: 'Maybe' })]],
+			['Analytics always requires recreation', [cdkMetadataChange({}, {}, { RequiresRecreation: 'Always' })]],
+			['RequiresRecreation is missing', [cdkMetadataChange({}, {}, { RequiresRecreation: undefined })]],
+			['the change is evaluated dynamically', [cdkMetadataChange({}, { Evaluation: 'Dynamic' })]],
+			['the Evaluation is missing', [cdkMetadataChange({}, { Evaluation: undefined })]],
+			['a CausingEntity is reported', [cdkMetadataChange({}, { CausingEntity: PRODUCTION_LAMBDA_TARGETS[0].logicalId })]],
+			['the change source is automatic', [cdkMetadataChange({}, { ChangeSource: 'Automatic' })]],
+			['CDKMetadata is added', [cdkMetadataChange({ Action: 'Add' })]],
+			['CDKMetadata is removed', [cdkMetadataChange({ Action: 'Remove' })]],
+			['the change scope includes Metadata', [cdkMetadataChange({ Scope: ['Properties', 'Metadata'] })]],
+			['a property other than Analytics changes', [cdkMetadataChange({}, {}, { Name: 'Extra' })]],
+			['the Metadata attribute changes', [cdkMetadataChange({}, {}, { Attribute: 'Metadata', Name: undefined })]],
+			['a second detail changes another property', [
+				cdkMetadataChange({
+					Details: [
+						{ Target: { Attribute: 'Properties', Name: 'Analytics', RequiresRecreation: 'Conditionally' }, Evaluation: 'Static', ChangeSource: 'DirectModification' },
+						{ Target: { Attribute: 'Properties', Name: 'Extra', RequiresRecreation: 'Conditionally' }, Evaluation: 'Static', ChangeSource: 'DirectModification' },
+					],
+				}),
+			]],
+			['the change is caused by a reference', [cdkMetadataChange({}, { ChangeSource: 'ResourceReference', CausingEntity: PRODUCTION_LAMBDA_TARGETS[0].logicalId })]],
+			['the change has no details', [cdkMetadataChange({ Details: [] })]],
+		])('rejects the change set when %s', (_label, extraChanges) => {
+			const { deployed, synthesized } = makeTemplatesWithAnalyticsDrift()
+			const summary = compareProductionTemplates(deployed, synthesized, prodTarget)
+			expect(summary.valid).toBe(true)
+			const changes = [...makeObservedProductionChanges(synthesized), ...extraChanges]
+			expect(() => validateProductionChangeSet(makeChangeSet(changes) as any, summary)).toThrow(ToolkitError)
+		})
+	})
+
 	test('allows an omitted Replacement only for a template-identical direct Lambda Arn dependent', () => {
 		const { synthesized, summary } = makeRealImageTemplateSummary()
 		const logicalId = 'snsnotifydiscordAllowInvokeAwsCdkStackAlarmsTopicB2B9E3CEEF84A8BA'
