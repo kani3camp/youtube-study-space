@@ -23,7 +23,7 @@ export const roomConfigs = {
 			'camp',
 			'cafeRainy',
 			'anonymous1',
-			'freepik8',
+			'christmasTrain',
 			'moonNight1',
 			'moonNight2',
 			'cafeWinterNight',
@@ -57,9 +57,10 @@ export const roomConfigs = {
 		],
 	},
 	DEV: {
-		generalBasicRooms: ['cafeWinterNight', 'moonNight2'],
-		generalTemporaryRooms: ['cafeWinterNight', 'moonNight2'],
-		// DEV ではメンバー限定ルームに入室できないため、基本ルームは 1 部屋だけにする。
+		generalBasicRooms: ['cafeWinterNight', 'christmasTrain'],
+		generalTemporaryRooms: ['cafeWinterNight', 'christmasTrain'],
+		// DEV のテスト配信のメンバー限定ルームは、Bot を DEV_TREAT_ALL_CHAT_AS_MEMBERS=true で起動したときだけ、オーナー以外も入室できる。
+		// 起動していない間はオーナー以外が入室できないため、基本ルームは 1 部屋だけにする。
 		// 0 部屋にはしない: メンバーシップが有効な間、/set_desired_max_seats は 1 席以上を求める。
 		memberBasicRooms: ['bookOffice'],
 		memberTemporaryRooms: ['bookOffice', 'bookOffice2'],

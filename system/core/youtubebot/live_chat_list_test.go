@@ -10,6 +10,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/api/googleapi"
+
+	"app.modules/core/repository"
 )
 
 // HTTP 500 は呼び出し元へエラーとして返し、取得位置を進めさせない。
@@ -27,14 +29,12 @@ func TestListMessagesReturnsErrorOnInternalServerError(t *testing.T) {
 		BotYoutubeService: newTestYouTubeService(t, server),
 	}
 
-	messages, nextPageToken, pollingIntervalMillis, err := bot.ListMessages(context.Background(), "saved-token")
+	page, err := bot.ListMessages(context.Background(), repository.LiveChatPosition{LiveChatID: "live-chat-id", PageToken: "saved-token"})
 
 	var apiErr *googleapi.Error
 	require.ErrorAs(t, err, &apiErr)
 	assert.Equal(t, http.StatusInternalServerError, apiErr.Code)
-	assert.Nil(t, messages)
-	assert.Empty(t, nextPageToken)
-	assert.Zero(t, pollingIntervalMillis)
+	assert.Zero(t, page)
 	// 500 ではライブチャットIDの更新や同じ呼び出し内での再試行はせず、呼び出し元のバックオフに任せる。
 	assert.Equal(t, []string{"saved-token"}, requestedPageTokens)
 }
@@ -56,7 +56,7 @@ func TestListMessagesPropagatesContextAndPreservesNonAPIError(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 
-	_, _, _, err := bot.ListMessages(ctx, "saved-token")
+	_, err := bot.ListMessages(ctx, repository.LiveChatPosition{LiveChatID: "live-chat-id", PageToken: "saved-token"})
 
 	require.ErrorIs(t, err, context.Canceled)
 	assert.Zero(t, listCalls.Load(), "キャンセル済みの context でリクエストを送ってはいけない")

@@ -277,6 +277,32 @@ export const fixtureRooms = {
 			{ id: 15, color: '#FFFFFF', name: 'くじら', work: '読書' },
 		],
 	},
+	/** クリスマスの列車。作業中・休憩中・メニュー・長い文字が、空席をはさんで混ざった状態。 */
+	christmasTrain: {
+		pageIndex: 4,
+		seats: [
+			{ id: 1, color: '#FFC880', name: 'はる', work: '読書', menu: true },
+			{ id: 2, color: '#80D0FF', name: 'みずき', work: '英語', rank: 5 },
+			{
+				id: 4,
+				color: '#9DFF7F',
+				name: 'ながいなまえのひとです',
+				work: 'データベーススペシャリスト試験の午後問題',
+			},
+			{
+				id: 5,
+				color: '#FFFB7F',
+				name: 'こはる',
+				work: 'ひと休み',
+				isBreak: true,
+			},
+			{ id: 7, color: '#FF7FFF', name: 'あおい', work: 'レポート', stars: 2 },
+			{ id: 8, color: '#C880FF', name: 'つむぎ', work: '資格勉強', menu: true },
+			{ id: 9, color: '#80FFFB', name: 'しおり', work: '執筆' },
+			{ id: 10, color: '#FFD4CC', name: 'ゆき', work: '' },
+			{ id: 12, color: '#FF9580', name: 'れん', work: 'デザイン' },
+		],
+	},
 	/** 書斎（メンバー） */
 	bookOffice: {
 		pageIndex: 8,

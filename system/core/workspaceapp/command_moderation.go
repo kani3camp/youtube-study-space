@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"strconv"
+	"unicode/utf8"
 
 	"cloud.google.com/go/firestore"
 	"google.golang.org/grpc/codes"
@@ -14,6 +15,7 @@ import (
 	"app.modules/core/timeutil"
 	"app.modules/core/utils"
 	"app.modules/core/workspaceapp/presenter"
+	"app.modules/internal/logging"
 )
 
 func (app *WorkspaceApp) Report(ctx context.Context, reportOption *utils.ReportOption) error {
@@ -27,7 +29,9 @@ func (app *WorkspaceApp) Report(ctx context.Context, reportOption *utils.ReportO
 
 	messageForModerators := i18nmsg.CommandReportModerators(utils.ReportCommand, app.ProcessedUserDisplayName, reportOption.Message)
 	if err := app.MessageToModerators(ctx, messageForModerators); err != nil {
-		app.MessageToOwnerWithError(ctx, "モデレーターへメッセージが送信できませんでした: \""+messageForModerators+"\"", err)
+		// モデレーターへ送ろうとした通報の文（表示名・本文）と、Discord の応答本文は、オーナーへ重ねて送らない。
+		app.MessageToOwner(ctx, fmt.Sprintf("直前の通報をモデレーターへ送れませんでした（%d文字）。必要ならモデレーターへ共有してください。エラー詳細: %s",
+			utf8.RuneCountInString(messageForModerators), logging.ErrorSummary(err)))
 	}
 
 	app.MessageToLiveChat(ctx, i18nmsg.CommandReportAlert(app.ProcessedUserDisplayName))
@@ -89,7 +93,7 @@ func (app *WorkspaceApp) Kick(ctx context.Context, kickOption *utils.KickOption)
 
 		workedTimeSec, addedRP, exitErr := app.exitRoom(ctx, tx, isTargetMemberSeat, targetSeat, &userDoc, workSegments)
 		if exitErr != nil {
-			return fmt.Errorf("%sさんのkick退室処理中にエラーが発生しました: %w", app.ProcessedUserDisplayName, exitErr)
+			return fmt.Errorf("対象の利用者（%s）のkick退室処理中にエラーが発生しました: %w", targetSeat.UserID, exitErr)
 		}
 		var rpEarned string
 		if userDoc.RankVisible {
@@ -241,7 +245,7 @@ func (app *WorkspaceApp) Block(ctx context.Context, blockOption *utils.BlockOpti
 
 		workedTimeSec, addedRP, exitErr := app.exitRoom(ctx, tx, isTargetMemberSeat, targetSeat, &userDoc, workSegments)
 		if exitErr != nil {
-			return fmt.Errorf("%sさんの強制退室処理中にエラーが発生しました: %w", app.ProcessedUserDisplayName, exitErr)
+			return fmt.Errorf("対象の利用者（%s）の強制退室処理中にエラーが発生しました: %w", targetSeat.UserID, exitErr)
 		}
 		var rpEarned string
 		if userDoc.RankVisible {

@@ -234,7 +234,7 @@ func (app *WorkspaceApp) enterOrMoveSeat(ctx context.Context, inOption *utils.In
 				&userDoc,
 				workSegments, jstNow)
 			if err != nil {
-				return fmt.Errorf("failed to moveSeat for %s (%s): %w", app.ProcessedUserDisplayName, app.ProcessedUserID, err)
+				return fmt.Errorf("failed to moveSeat for %s: %w", app.ProcessedUserID, err)
 			}
 
 			var workName string

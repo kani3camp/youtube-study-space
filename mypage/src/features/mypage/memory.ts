@@ -197,6 +197,8 @@ export class MyPageMemory {
 	private ignoreAuthUntilSignedOut = false
 	private lastManual = Number.NEGATIVE_INFINITY
 	private retryAt = 0
+	// retryAtと同じ待機を、端末の時計に左右されないperformance.now()基準で持つ。
+	private retryMonoAt = 0
 	private automaticRetryAt = 0
 	private retryUID: string | null = null
 
@@ -217,6 +219,18 @@ export class MyPageMemory {
 	}
 
 	getSnapshot = () => this.state
+	// 429の待機期限（エポックミリ秒）。この時刻までは手動更新も受け付けない。待機がなければ過去の値。
+	get manualRetryWait() {
+		return this.rateWaitRemaining()
+	}
+	// 429の待機の残り（ミリ秒）。端末の時計を戻されても、待機の長さ以上は待たせない。
+	// 時計を進められた場合は、壁時計の側が先に尽きる。
+	private rateWaitRemaining() {
+		return Math.min(
+			this.retryAt - this.now(),
+			this.retryMonoAt - performance.now(),
+		)
+	}
 	get generation() {
 		return this.epoch
 	}
@@ -262,6 +276,7 @@ export class MyPageMemory {
 			this.retryUID = uid
 			this.failures = 0
 			this.retryAt = 0
+			this.retryMonoAt = 0
 			this.automaticRetryAt = 0
 			this.lastManual = Number.NEGATIVE_INFINITY
 		}
@@ -385,7 +400,7 @@ export class MyPageMemory {
 				this.timer = null
 				void this.refresh(this.pendingManual, true)
 			},
-			Math.max(delay, this.retryAt - this.now()),
+			Math.max(delay, this.rateWaitRemaining()),
 		)
 	}
 
@@ -403,8 +418,10 @@ export class MyPageMemory {
 			if (manual) this.pendingManual = true
 			return
 		}
-		const remaining =
-			Math.max(this.retryAt, manual ? 0 : this.automaticRetryAt) - this.now()
+		const remaining = Math.max(
+			this.rateWaitRemaining(),
+			manual ? Number.NEGATIVE_INFINITY : this.automaticRetryAt - this.now(),
+		)
 		if (remaining > 0) {
 			this.schedule(remaining)
 			return
@@ -566,6 +583,10 @@ export class MyPageMemory {
 			) {
 				const cooldown = Math.min(3600, Math.max(0, error.retryAfter)) * 1000
 				this.retryAt = Math.max(this.retryAt, this.now() + cooldown)
+				this.retryMonoAt = Math.max(
+					this.retryMonoAt,
+					performance.now() + cooldown,
+				)
 				delay = Math.max(delay, cooldown)
 			}
 			this.automaticRetryAt = this.now() + delay

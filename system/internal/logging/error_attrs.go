@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
+	"strconv"
+	"strings"
 
 	"github.com/openai/openai-go/v2"
 	"google.golang.org/api/googleapi"
@@ -36,6 +38,25 @@ func ErrorAttrs(err error) []any {
 		attrs = append(attrs, slog.Int("error_status", httpStatus))
 	}
 	return append(attrs, slog.String("error_type", innermostTypeName(err)))
+}
+
+// ErrorSummary は ErrorAttrs と同じ安全な診断項目を、オーナー向け通知に書ける1行の文字列にする。
+// 例: "kind=http status=403 code=quotaExceeded type=*googleapi.Error"
+// err.Error() は使わないため、外部サービスが返したエラーの詳細や、そこに混ざり得る個人情報は含まれない。
+func ErrorSummary(err error) string {
+	if err == nil {
+		return ""
+	}
+	kind, code, httpStatus := classifyError(err)
+	parts := []string{"kind=" + kind}
+	if httpStatus != 0 {
+		parts = append(parts, "status="+strconv.Itoa(httpStatus))
+	}
+	if code != "" {
+		parts = append(parts, "code="+code)
+	}
+	parts = append(parts, "type="+innermostTypeName(err))
+	return strings.Join(parts, " ")
 }
 
 // awsAPIError は smithy.APIError のうち、コードの取得に必要な部分だけを表す。

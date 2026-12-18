@@ -149,6 +149,43 @@ describe('SeatBox text fitting', () => {
 		)
 	})
 
+	test.each([
+		['a general seat', {}],
+		['a member seat', memberSeat],
+	])(
+		'leaves room for the descenders on %s, without moving the texts or showing a hidden third line',
+		(_, seatProps) => {
+			// 2行に収まる作業名でも、scrollHeight は文字の高さの分だけ少し大きい。
+			const scrollHeight = vi
+				.spyOn(Element.prototype, 'scrollHeight', 'get')
+				.mockReturnValue(64)
+			vi.spyOn(Element.prototype, 'clientHeight', 'get').mockReturnValue(61)
+			const { unmount } = renderSeat(
+				{ user_display_name: 'gypqj', work_name: 'typing' },
+				seatProps,
+			)
+			for (const text of [
+				screen.getByText('gypqj'),
+				screen.getByTestId('seat-work-name'),
+			]) {
+				const { paddingBottom, marginBottom } = getComputedStyle(text)
+				expect(Number.parseFloat(paddingBottom)).toBeGreaterThan(0)
+				expect(marginBottom).toBe(`-${paddingBottom}`)
+			}
+			unmount()
+
+			scrollHeight.mockReturnValue(92)
+			renderSeat(
+				{ work_name: 'データベーススペシャリスト試験の午後問題' },
+				seatProps,
+			)
+			const { paddingBottom } = getComputedStyle(
+				screen.getByTestId('seat-work-name'),
+			)
+			expect(Number.parseFloat(paddingBottom)).toBe(0)
+		},
+	)
+
 	test('stops measuring after the person leaves', () => {
 		const fonts = new EventTarget()
 		Object.defineProperty(document, 'fonts', {

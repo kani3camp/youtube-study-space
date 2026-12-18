@@ -480,7 +480,7 @@ describe('app interactive flows', () => {
 		expect(document.body.textContent).toContain(
 			'サービスの利用を制限しています',
 		)
-		expect(document.body.textContent).toContain('新しくログインする')
+		expect(document.body.textContent).toContain('別のチャンネルでログイン')
 		expect(document.body.textContent).not.toContain('このチャンネルでログイン')
 		expect(runtime.memory.getSnapshot()).toMatchObject({
 			phase: 'restricted',

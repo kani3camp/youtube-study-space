@@ -7,10 +7,10 @@ import (
 	"log/slog"
 	"math/rand"
 	"time"
+	"unicode/utf8"
 
 	"cloud.google.com/go/firestore"
 	"google.golang.org/api/iterator"
-	"google.golang.org/api/youtube/v3"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
@@ -19,6 +19,7 @@ import (
 	"app.modules/core/studyspaceerror"
 	"app.modules/core/timeutil"
 	"app.modules/core/utils"
+	"app.modules/core/youtubebot"
 	"app.modules/internal/logging"
 )
 
@@ -105,17 +106,17 @@ func (app *WorkspaceApp) CreateUser(ctx context.Context, tx *firestore.Transacti
 	return nil
 }
 
-func (app *WorkspaceApp) GetNextPageToken(ctx context.Context, tx *firestore.Transaction) (string, error) {
-	pageToken, err := app.Repository.ReadNextPageToken(ctx, tx)
+func (app *WorkspaceApp) GetLiveChatPosition(ctx context.Context) (repository.LiveChatPosition, error) {
+	position, err := app.Repository.ReadLiveChatPosition(ctx)
 	if err != nil {
-		return "", fmt.Errorf("read next page token: %w", err)
+		return repository.LiveChatPosition{}, fmt.Errorf("read live chat position: %w", err)
 	}
-	return pageToken, nil
+	return position, nil
 }
 
-func (app *WorkspaceApp) SaveNextPageToken(ctx context.Context, nextPageToken string) error {
-	if err := app.Repository.UpdateNextPageToken(ctx, nextPageToken); err != nil {
-		return fmt.Errorf("update next page token: %w", err)
+func (app *WorkspaceApp) SaveLiveChatPosition(ctx context.Context, position repository.LiveChatPosition) error {
+	if err := app.Repository.UpdateLiveChatPosition(ctx, position); err != nil {
+		return fmt.Errorf("update live chat position: %w", err)
 	}
 	return nil
 }
@@ -249,18 +250,51 @@ func logSeatExitResult(ctx context.Context, err error) {
 	slog.InfoContext(ctx, "seat exit completed")
 }
 
-func (app *WorkspaceApp) ListLiveChatMessages(ctx context.Context, pageToken string) ([]*youtube.LiveChatMessage, string, int, error) {
-	messages, nextPageToken, pollingIntervalMillis, err := app.LiveChatBot.ListMessages(ctx, pageToken)
+func (app *WorkspaceApp) ListLiveChatMessages(ctx context.Context, position repository.LiveChatPosition) (youtubebot.LiveChatPage, error) {
+	page, err := app.LiveChatBot.ListMessages(ctx, position)
 	if err != nil {
-		return nil, "", 0, fmt.Errorf("list live chat messages: %w", err)
+		return youtubebot.LiveChatPage{}, fmt.Errorf("list live chat messages: %w", err)
 	}
-	return messages, nextPageToken, pollingIntervalMillis, nil
+	return page, nil
 }
 
+// MessageToLiveChat はチャットへ返信する。送信に失敗してもエラーは返さず、オーナーへ知らせる。
+// 返信の文には視聴者の表示名や作業名が入るため、オーナーの Discord にも失敗のログにも、返信の文もエラー本文も出さない。
+// 知らせるのは、何の処理の返信か・文字数・エラーの種類だけで、連続して失敗しても初報・まとめ・復旧の3種類に抑える。
+// LogReplyFailures を呼んだ後は、オーナーへ直接知らせず、同じ項目を ERROR ログに残す。
 func (app *WorkspaceApp) MessageToLiveChat(ctx context.Context, message string) {
-	if err := app.LiveChatBot.PostMessage(ctx, message); err != nil {
-		app.MessageToOwnerWithError(ctx, "failed to send live chat message \""+message+"\"\n", err)
+	ctx, skipRecorder := youtubebot.WithPostSkipRecorder(ctx)
+	err := app.LiveChatBot.PostMessage(ctx, message)
+	if err == nil {
+		// 配信が終わっていて投稿しなかったときも PostMessage は nil を返す。投稿できていないため、復旧とは数えない。
+		if skipRecorder.Skipped() {
+			return
+		}
+		if notice := app.replyFailures.succeeded(); notice != "" {
+			app.MessageToOwner(ctx, notice)
+		}
+		return
 	}
+	kind := replyKindFromContext(ctx)
+	replyLength := utf8.RuneCountInString(message)
+	level := slog.LevelWarn
+	if app.logReplyFailures {
+		level = slog.LevelError
+	}
+	slog.Log(ctx, level, "live chat reply failed",
+		append(logging.ErrorClassAttrs("reply_failed", err), "reply_kind", kind, "reply_length", replyLength)...)
+	if app.logReplyFailures {
+		return
+	}
+	if notice := app.replyFailures.failed(kind, replyLength, logging.ErrorSummary(err)); notice != "" {
+		app.MessageToOwner(ctx, notice)
+	}
+}
+
+// LogReplyFailures は、返信の失敗の知らせを ERROR ログだけにする。1回の実行ごとに WorkspaceApp を作り直す Lambda が、処理の前に呼ぶ。
+// 失敗の数をメモリに持ち越せず、初報・まとめ・復旧に絞れないためである。ERROR ログは error_log_notify_discord がオーナーへ送る。
+func (app *WorkspaceApp) LogReplyFailures() {
+	app.logReplyFailures = true
 }
 
 // LogOwnerMessages は定時バッチの開始前に設定し、MessageToOwner の出力先を実行ログに切り替える。
@@ -309,15 +343,15 @@ func (app *WorkspaceApp) LogToModerators(ctx context.Context, logMessage string)
 	return nil
 }
 
-// CheckLongTimeSitting 長時間入室しているユーザーを席移動させる。
+// CheckLongTimeSitting は、長時間座り続けている利用者の席を移動する。ctx のキャンセルの扱いは OrganizeDBForceMove と同じ。
 func (app *WorkspaceApp) CheckLongTimeSitting(ctx context.Context, isMemberRoom bool) error {
 	// 全座席のスナップショットをとる（トランザクションなし）
 	var seatsSnapshot []repository.SeatDoc
 	var err error
 	if isMemberRoom {
-		seatsSnapshot, err = app.Repository.ReadMemberSeats(ctx)
+		seatsSnapshot, err = app.Repository.ReadMemberSeats(context.WithoutCancel(ctx))
 	} else {
-		seatsSnapshot, err = app.Repository.ReadGeneralSeats(ctx)
+		seatsSnapshot, err = app.Repository.ReadGeneralSeats(context.WithoutCancel(ctx))
 	}
 	if err != nil {
 		return fmt.Errorf("failed to read seats: %w", err)
@@ -790,13 +824,10 @@ func (app *WorkspaceApp) enterRoom(
 	if err := app.Repository.CreateUserActivityDoc(ctx, tx, enterActivity); err != nil {
 		return 0, fmt.Errorf("in CreateUserActivityDoc: %w", err)
 	}
-	// 久しぶりの入室であれば、isContinuousActiveをtrueに、lastPenaltyImposedDaysを0に更新
+	// 久しぶりの入室であれば、isContinuousActiveをtrueに更新
 	if !isContinuousActive {
 		if err := app.Repository.UpdateUserIsContinuousActiveAndCurrentActivityStateStarted(ctx, tx, userID, true, enterDate); err != nil {
 			return 0, fmt.Errorf("in UpdateUserIsContinuousActiveAndCurrentActivityStateStarted: %w", err)
-		}
-		if err := app.Repository.UpdateUserLastPenaltyImposedDays(ctx, tx, userID, 0); err != nil {
-			return 0, fmt.Errorf("in UpdateUserLastPenaltyImposedDays: %w", err)
 		}
 	}
 

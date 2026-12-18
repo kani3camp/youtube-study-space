@@ -31,12 +31,12 @@ function markup(state: MemoryState, liveURL: string | null = null) {
 		</RouterContextProvider>,
 	)
 }
-function state(): MemoryState {
+function state(overrides: Partial<MemoryState> = {}): MemoryState {
 	return {
 		phase: 'authenticated',
 		data: mergeResponse(null, structuredClone(fixture) as MyPage),
 		busy: false,
-		error: null,
+		error: overrides.error ?? null,
 		receivedAt: null,
 	}
 }
@@ -89,7 +89,8 @@ describe('MyPage observable display', () => {
 		const html = markup(s)
 		expect(html).toContain('aria-label="9月30日（水）: 0時間 0分"')
 		expect(html).toContain('aria-label="10月6日（火・今日）: 取得できません"')
-		expect(html).toContain('class="bar unknown-bar"')
+		// 取得できなかった日は0分の棒ではなく「—」で示す。
+		expect(html).toContain('<span class="unknown-mark">—</span>')
 		expect(html).toContain('情報を取得できませんでした')
 	})
 	it('keeps work name during break and never infers a state transition from time', () => {
@@ -102,7 +103,7 @@ describe('MyPage observable display', () => {
 		expect(html).toContain('休憩中')
 		expect(html).toContain('いまの作業')
 		expect(html).toContain('休憩開始')
-		expect(html).toContain('終了予定を過ぎています')
+		expect(html).toContain('休憩の終了予定を過ぎています')
 		expect(html).toContain('&lt;script&gt;synthetic&lt;/script&gt;')
 		expect(html).not.toContain('<script>synthetic')
 	})
@@ -117,7 +118,7 @@ describe('MyPage observable display', () => {
 			const html = markup(s)
 			expect(html).not.toContain('読書')
 			expect(html).not.toContain('Sample')
-			expect(html).not.toContain('席 <strong>12')
+			expect(html).not.toContain('<strong>12</strong>番席')
 		}
 	})
 	it('gives every day including zero a named selectable button and text outside the graph', () => {
@@ -152,16 +153,23 @@ describe('MyPage observable display', () => {
 			'style="height:calc(5px + (100% - 5px) * 0.02)"',
 		)
 		expect(buttons[5]).toContain('style="height:calc(5px + (100% - 5px) * 1)"')
-		expect(buttons[6]).toContain('class="bar unknown-bar"')
+		expect(buttons[6]).toContain('class="unknown-mark"')
+		expect(buttons[6]).not.toContain('class="bar"')
 	})
-	it('shows one timestamp for current work and one for all work statistics after a current-only refresh', () => {
+	it('shows the same time once per card and names the statistics time only when it lags behind', () => {
 		const s = state()
 		if (!s.data) throw new Error('synthetic data missing')
+		const same = markup(s)
+		expect(same).toContain('<p class="jst-note stats-as-of">10/6 12:00時点</p>')
+		expect(same).not.toContain('集計は')
+		expect(same).not.toContain('最新にする')
 		s.data.current.asOf = '2026-10-06T03:05:00Z'
 		const html = markup(s)
-		expect(html).toContain('入室状況 · 10/6 12:05時点')
-		expect(html).toContain('作業集計（直近7日を含む） · 10/6 12:00時点')
-		expect(html.match(/\d{2}:\d{2}時点/g)).toHaveLength(2)
+		expect(html).toContain('10/6 12:05時点')
+		expect(html).toContain('集計は10/6 12:00時点')
+		expect(html).toContain('最新にする')
+		expect(html).not.toContain('入室状況')
+		expect(html).not.toContain('作業集計')
 	})
 	it('marks today with its full-width style hook while week and lifetime share the base metric', () => {
 		const html = markup(state())
@@ -199,8 +207,8 @@ describe('MyPage observable display', () => {
 		expect(html).not.toContain('現在は入室していません')
 	})
 	it.each([
-		['HISTORY_LIMIT_EXCEEDED', '記録が多いため集計できません。'],
-		['DATA_INCONSISTENT', '記録の整合性を確認できません。'],
+		['HISTORY_LIMIT_EXCEEDED', '記録が多すぎて集計できませんでした。'],
+		['DATA_INCONSISTENT', '記録を正しく集計できませんでした。続く場合は'],
 	] as const)(
 		'explains %s without inventing zero or a fetch failure',
 		(reason, message) => {
@@ -216,6 +224,10 @@ describe('MyPage observable display', () => {
 			}))
 			const html = markup(s)
 			expect(html).toContain(message)
+			expect(html).toContain(
+				'href="/contact">お問い合わせ</a>からご連絡ください。',
+			)
+			expect(html).not.toContain('整合性')
 			expect(html).not.toContain('情報を取得できませんでした')
 			expect(html).not.toContain('0時間 0分')
 		},
@@ -307,8 +319,95 @@ describe('MyPage observable display', () => {
 		expect(html).toContain('1時間 0分')
 		expect(html).toContain('更新できませんでした')
 		expect(html).toContain('更新できませんでした · 10/5 12:00時点')
-		expect(html).toContain('作業集計（直近7日を含む） · 10/6 12:00時点')
+		expect(html).toContain('<p class="jst-note stats-as-of">10/6 12:00時点</p>')
 	})
+	it('labels a retained weekly total by the Monday it started and the day by the same date style', () => {
+		const s = state()
+		if (!s.data) throw new Error('synthetic data missing')
+		s.data.generatedAt = '2026-10-14T00:05:00Z'
+		s.data.current.asOf = '2026-10-14T00:05:00Z'
+		const dates = [
+			'2026-10-08',
+			'2026-10-09',
+			'2026-10-10',
+			'2026-10-11',
+			'2026-10-12',
+			'2026-10-13',
+			'2026-10-14',
+		]
+		s.data.recent = s.data.recent.map((item, index) => ({
+			...item,
+			date: dates[index],
+		}))
+		const html = markup(s)
+		// 取得は10/6（火）なので、保持した週の合計は10/5（月）からの週。
+		expect(html).toContain('10/5（月）からの週')
+		expect(html).toContain('10/6の作業時間')
+		expect(html).not.toContain('10/06')
+		expect(html).not.toContain('今週')
+	})
+	it('says what to do when a registered-looking account has no record yet', () => {
+		const s = state()
+		if (!s.data?.current.data) throw new Error('synthetic current missing')
+		s.data.current.data.state = 'unregistered'
+		const html = markup(s)
+		expect(html).toContain('記録なし')
+		expect(html).not.toContain('未登録')
+		expect(html).toContain(
+			'「!in」で入室すると、作業時間がここに記録されます。',
+		)
+		expect(html).toContain(
+			'右上のアイコンから、ログイン中のチャンネルを確認してください。',
+		)
+	})
+	it('names the auto-exit time for work and the break end for a break', () => {
+		const s = state()
+		if (!s.data?.current.data) throw new Error('synthetic current missing')
+		s.data.current.data.state = 'work'
+		expect(markup(s)).toContain('自動退室予定')
+		s.data.current.data.state = 'break'
+		const html = markup(s)
+		expect(html).toContain('休憩終了予定')
+		expect(html).not.toContain('自動退室予定')
+	})
+	it('does not offer a refresh for statistics that are newer than current work', () => {
+		const s = state()
+		if (!s.data) throw new Error('synthetic data missing')
+		s.data.current.asOf = '2026-10-06T02:55:00Z'
+		const html = markup(s)
+		expect(html).not.toContain('最新にする')
+		expect(html).not.toContain('集計は')
+		expect(html).toContain('<p class="jst-note stats-as-of">10/6 12:00時点</p>')
+	})
+	it('calls retained values by their own date, never today or this week, while an update has failed', () => {
+		const s = state({ error: 'TEMPORARY_UNAVAILABLE' })
+		const html = markup(s)
+		// 取得は10/6（火）。基準日が最後の成功で止まっていても、今日・今週とは呼ばない。
+		expect(html).toContain('10/6の作業時間')
+		expect(html).toContain('10/5（月）からの週')
+		expect(html).not.toMatch(/今日<\/dt>|今週/)
+		expect(html).not.toContain('・今日')
+		expect(html).not.toContain('is-today')
+		expect(markup(state())).toContain('・今日')
+	})
+	it.each([
+		['work', 'standard', '<strong>12</strong>番席', 'VIP'],
+		['break', 'standard', '<strong>12</strong>番席', 'VIP'],
+		['work', 'member', 'VIP<strong>12</strong>番席', null],
+		['break', 'member', 'VIP<strong>12</strong>番席', null],
+	] as const)(
+		'names the %s seat in the %s room the way the bot replies do',
+		(currentState, roomType, expected, absent) => {
+			const s = state()
+			if (!s.data?.current.data) throw new Error('synthetic current missing')
+			s.data.current.data.state = currentState
+			s.data.current.data.roomType = roomType
+			const html = markup(s)
+			expect(html).toContain(`<span class="seat-location">${expected}</span>`)
+			if (absent) expect(html).not.toContain(absent)
+			expect(html).not.toMatch(/通常ルーム|メンバールーム|席 <strong>/)
+		},
+	)
 	it('renders footer navigation as fixed in-app routes without external link attributes', () => {
 		const html = markup(state())
 		expect(html).toContain('href="/privacy">プライバシー</a>')
