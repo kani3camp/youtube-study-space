@@ -49,6 +49,8 @@ type WorkspaceApp struct {
 
 	// missingPrefixHints は `!` の付け忘れへの案内の返信頻度を制限する（メモリ上のみ）。
 	missingPrefixHints replylimit.Limiter
+	// firstChatWelcomes は、初めての発言への案内の返信頻度を制限する（メモリ上のみ）。付け忘れの案内とは枠を分ける。
+	firstChatWelcomes replylimit.Limiter
 
 	// chatHintJudge は、案内が必要な発言かを判定して件数だけを数える試験機能。nil のときは無効（既定）。
 	// StartChatHintJudge がチャット処理の開始前に 1 度だけ設定する。
@@ -514,7 +516,11 @@ func (app *WorkspaceApp) ProcessMessage(
 	}
 
 	// 初回の利用の場合はユーザーデータを初期化
+	// userCreated は、この発言の処理で利用者の文書を作ったか（Bot が初めて見た人の発言か）。
+	// トランザクションが再試行されたときは、最後に成功した試行の結果だけを使う。
+	userCreated := false
 	txErr := app.RunTransaction(ctx, func(ctx context.Context, tx *firestore.Transaction) error {
+		userCreated = false
 		isRegistered, err := app.IfUserRegistered(ctx, tx)
 		if err != nil {
 			return fmt.Errorf("in IfUserRegistered(): %w", err)
@@ -523,6 +529,7 @@ func (app *WorkspaceApp) ProcessMessage(
 			if err := app.CreateUser(ctx, tx); err != nil {
 				return fmt.Errorf("in CreateUser(): %w", err)
 			}
+			userCreated = true
 		}
 		return nil
 	})
@@ -541,8 +548,12 @@ func (app *WorkspaceApp) ProcessMessage(
 	}
 
 	// プレフィックスのない発言はコマンドとして扱わない。確実な書き間違いにだけ案内を返す。
+	// 初めての人の発言には、書き間違いの案内の対象でなければ、入室の仕方を 1 回だけ返す。
 	if commandDetails.CommandType == utils.NotCommand {
 		matchedRule := app.replyMissingPrefixHint(ctx, commandString)
+		if userCreated && !matchedRule && !ngWordFlagged {
+			app.replyFirstChatWelcome(ctx)
+		}
 		app.submitChatHintJudge(commandString, matchedRule, ngWordFlagged)
 		return nil
 	}

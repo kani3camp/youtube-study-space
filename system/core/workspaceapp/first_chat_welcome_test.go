@@ -1,0 +1,244 @@
+package workspaceapp
+
+import (
+	"context"
+	"fmt"
+	"testing"
+	"time"
+	"unicode/utf8"
+
+	"cloud.google.com/go/firestore"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"go.uber.org/mock/gomock"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+
+	"app.modules/core/i18n"
+	"app.modules/core/repository"
+	mock_repository "app.modules/core/repository/mocks"
+	"app.modules/core/timeutil"
+	"app.modules/core/youtubebot"
+	mock_youtubebot "app.modules/core/youtubebot/mocks"
+)
+
+const (
+	// 案内を出す組（SHA-256 の先頭の 1 バイトが偶数）の利用者 ID。
+	firstChatTargetUserA = "UC_first_a" // 先頭 0x2c
+	firstChatTargetUserB = "UC_first_b" // 先頭 0xae
+	// 案内を出さない組（奇数）の利用者 ID。
+	firstChatHoldoutUser = "UC_first_d" // 先頭 0x37
+
+	firstChatWelcomeReply = "@テストユーザー さん、こんにちは👋 チャットに「!in 作業名」と送ると、画面の空いている席に名前が出ます（例：!in 数学）。終わったら「!out」です🪑"
+)
+
+// firstChatWelcomeHarness は、登録済みの利用者を覚える偽の Repository で ProcessMessage を通す。
+// 利用者の読み取り・作成のほかの呼び出し（座席の書き込みなど）は gomock が失敗として検出する。
+type firstChatWelcomeHarness struct {
+	app        *WorkspaceApp
+	now        time.Time
+	posts      []string
+	registered map[string]bool
+	created    []string
+}
+
+func newFirstChatWelcomeHarness(t *testing.T, transactionAttempts int) *firstChatWelcomeHarness {
+	t.Helper()
+	require.NoError(t, i18n.LoadLocaleFolderFS())
+
+	ctrl := gomock.NewController(t)
+	h := &firstChatWelcomeHarness{
+		now:        time.Date(2026, time.December, 20, 10, 0, 0, 0, timeutil.JapanLocation()),
+		registered: map[string]bool{},
+	}
+
+	mockDB := mock_repository.NewMockRepository(ctrl)
+	mockDB.EXPECT().FirestoreClient().Return(retryingDBClient(ctrl, transactionAttempts, nil)).AnyTimes()
+	mockDB.EXPECT().ReadUser(gomock.Any(), gomock.Any(), gomock.Any()).
+		DoAndReturn(func(_ context.Context, _ *firestore.Transaction, userID string) (repository.UserDoc, error) {
+			if !h.registered[userID] {
+				return repository.UserDoc{}, status.Error(codes.NotFound, "not found")
+			}
+			return repository.UserDoc{}, nil
+		}).AnyTimes()
+	mockDB.EXPECT().CreateUser(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
+		DoAndReturn(func(_ context.Context, _ *firestore.Transaction, userID string, _ repository.UserDoc) error {
+			h.registered[userID] = true
+			h.created = append(h.created, userID)
+			return nil
+		}).AnyTimes()
+
+	mockLiveChatBot := mock_youtubebot.NewMockLiveChatBot(ctrl)
+	mockLiveChatBot.EXPECT().PostMessage(gomock.Any(), gomock.Any()).
+		DoAndReturn(func(_ context.Context, message string) error {
+			h.posts = append(h.posts, message)
+			return nil
+		}).AnyTimes()
+
+	h.app = &WorkspaceApp{
+		Configs: &Configs{
+			Constants: repository.ConstantsConfigDoc{
+				MinWorkTimeMin: 10,
+				MaxWorkTimeMin: 360,
+			},
+			LiveChatBotChannelID: testBotChannelID,
+		},
+		Repository:    mockDB,
+		LiveChatBot:   mockLiveChatBot,
+		alertOwnerBot: &spyMessageBot{},
+		nowFunc:       func() time.Time { return h.now },
+	}
+	return h
+}
+
+func (h *firstChatWelcomeHarness) send(t *testing.T, userID, message string) {
+	t.Helper()
+	h.sendAs(t, userID, message, false, false)
+}
+
+func (h *firstChatWelcomeHarness) sendAs(t *testing.T, userID, message string, isModerator, isOwner bool) {
+	t.Helper()
+	require.NoError(t, h.app.ProcessMessage(context.Background(), NGWordConfig{}, message, userID, "テストユーザー", "", isModerator, isOwner, false))
+}
+
+func (h *firstChatWelcomeHarness) takePosts() []string {
+	posts := h.posts
+	h.posts = nil
+	return posts
+}
+
+func TestFirstChatWelcomeTarget_IsStableHalfSplit(t *testing.T) {
+	// SHA-256 の先頭の 1 バイトの偶奇で決まる。BigQuery の
+	// MOD(TO_CODE_POINTS(SHA256(user_id))[OFFSET(0)], 2) = 0 と同じ組になることを、固定の値で確かめる。
+	fixed := []struct {
+		userID string
+		want   bool
+	}{
+		{userID: "UC_first_a", want: true},                // 0x2c
+		{userID: "UC_first_b", want: true},                // 0xae
+		{userID: "UC_first_c", want: true},                // 0x22
+		{userID: "UC_first_d", want: false},               // 0x37
+		{userID: "UC_first_e", want: false},               // 0xb7
+		{userID: "UC0000000000000000000000", want: false}, // 0x5b
+		{userID: "UCabcdefghijklmnopqrstuv", want: true},  // 0x3c
+	}
+	for _, tt := range fixed {
+		for range 3 {
+			assert.Equal(t, tt.want, firstChatWelcomeTarget(tt.userID), tt.userID)
+		}
+	}
+
+	// 多数の ID で、おおよそ半分ずつに分かれる。
+	const n = 10000
+	targets := 0
+	for i := range n {
+		if firstChatWelcomeTarget(fmt.Sprintf("UC_split_%05d", i)) {
+			targets++
+		}
+	}
+	assert.InDelta(t, n/2, targets, n*0.03, "案内を出す組の人数")
+}
+
+func TestProcessMessage_FirstChatWelcome_RepliesOnlyToFirstNonCommandMessage(t *testing.T) {
+	h := newFirstChatWelcomeHarness(t, 1)
+
+	h.send(t, firstChatTargetUserA, "初見です、よろしくお願いします")
+	assert.Equal(t, []string{firstChatWelcomeReply}, h.takePosts(), "初めての発言には案内を返す")
+	assert.Equal(t, []string{firstChatTargetUserA}, h.created)
+
+	// 連投しても、2 回目以降は登録済みなので返さない。時刻を進めて頻度の制限の影響を除いても同じ。
+	h.send(t, firstChatTargetUserA, "入室したいです")
+	h.now = h.now.Add(24 * time.Hour)
+	h.send(t, firstChatTargetUserA, "どうやって参加するの？")
+	assert.Empty(t, h.takePosts(), "2 回目以降の発言には返さない")
+}
+
+func TestProcessMessage_FirstChatWelcome_SkipsHoldoutGroup(t *testing.T) {
+	h := newFirstChatWelcomeHarness(t, 1)
+
+	h.send(t, firstChatHoldoutUser, "初見です")
+
+	assert.Empty(t, h.takePosts(), "比べるために案内しない組には返さない")
+	assert.Equal(t, []string{firstChatHoldoutUser}, h.created, "登録はこれまでどおり行う")
+}
+
+func TestProcessMessage_FirstChatWelcome_DoesNotReplyToCommands(t *testing.T) {
+	// 初めての発言がコマンド（`!` で始まる、書き方の誤りを含む）なら、案内は返さない。
+	// 存在しないコマンドと、書き方の誤りの返信が出る発言で確かめる（どちらも座席には触れない）。
+	tests := []struct {
+		name    string
+		message string
+		want    []string
+	}{
+		{name: "unknown_command", message: "!hello", want: nil},
+		{name: "parse_error", message: "!in min=１０", want: []string{"@テストユーザー さん、min=の値を確認してください🔍"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			h := newFirstChatWelcomeHarness(t, 1)
+
+			h.send(t, firstChatTargetUserA, tt.message)
+
+			assert.Equal(t, tt.want, h.takePosts())
+			assert.Equal(t, []string{firstChatTargetUserA}, h.created)
+
+			// 登録済みになったので、その後の普通の発言にも返さない。
+			h.now = h.now.Add(time.Hour)
+			h.send(t, firstChatTargetUserA, "こんにちは")
+			assert.Empty(t, h.takePosts())
+		})
+	}
+}
+
+func TestProcessMessage_FirstChatWelcome_MissingPrefixHintTakesPrecedence(t *testing.T) {
+	h := newFirstChatWelcomeHarness(t, 1)
+
+	h.send(t, firstChatTargetUserA, "in 117")
+
+	assert.Equal(t, []string{"@テストユーザー さん、席を選ぶなら「!117」、席をおまかせにするなら「!in」と入力してください🪑"}, h.takePosts(),
+		"同じ発言に 2 通は返さない")
+}
+
+func TestProcessMessage_FirstChatWelcome_SkipsModeratorsAndOwner(t *testing.T) {
+	h := newFirstChatWelcomeHarness(t, 1)
+
+	h.sendAs(t, firstChatTargetUserA, "こんにちは", true, false)
+	h.now = h.now.Add(time.Hour)
+	h.sendAs(t, firstChatTargetUserB, "こんにちは", false, true)
+
+	assert.Empty(t, h.takePosts())
+}
+
+func TestProcessMessage_FirstChatWelcome_TransactionRetryUsesLastAttempt(t *testing.T) {
+	// 1 回目の試行で作成し、2 回目の試行では（ほかの処理が作ったなどで）登録済みと読めた場合は、
+	// 最後に成功した試行では作っていないので返さない。
+	h := newFirstChatWelcomeHarness(t, 2)
+
+	h.send(t, firstChatTargetUserA, "こんにちは")
+
+	assert.Empty(t, h.takePosts())
+}
+
+func TestProcessMessage_FirstChatWelcome_GlobalRateLimit(t *testing.T) {
+	h := newFirstChatWelcomeHarness(t, 1)
+
+	// 2 人がほぼ同時に初めて発言しても、全体の最短間隔の内には 1 通だけ返す。
+	h.send(t, firstChatTargetUserA, "こんにちは")
+	h.now = h.now.Add(time.Second)
+	h.send(t, firstChatTargetUserB, "こんばんは")
+
+	assert.Equal(t, []string{firstChatWelcomeReply}, h.takePosts())
+	assert.Equal(t, []string{firstChatTargetUserA, firstChatTargetUserB}, h.created, "返さなかった人も登録はする")
+}
+
+func TestFirstChatWelcomeReply_FitsInOneMessage(t *testing.T) {
+	require.NoError(t, i18n.LoadLocaleFolderFS())
+	// YouTube の表示名は長くても数十文字。長めの名前でも 1 通に収まる。
+	name := "とても長い名前のテストユーザーのアカウント名ですよ"
+	h := newFirstChatWelcomeHarness(t, 1)
+	require.NoError(t, h.app.ProcessMessage(context.Background(), NGWordConfig{}, "こんにちは", firstChatTargetUserA, name, "", false, false, false))
+
+	posts := h.takePosts()
+	require.Len(t, posts, 1)
+	assert.LessOrEqual(t, utf8.RuneCountInString(posts[0]), youtubebot.MaxLiveChatMessageLength)
+}
