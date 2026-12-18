@@ -123,7 +123,7 @@
 "add-prefix" = "「{0}」のように、「!」から始めて入力してください✍️" # 0: Example
 "in-seat-number" = "席を選ぶなら「{0}」、席をおまかせにするなら「{1}」と入力してください🪑" # 0: SeatCommand, 1: InCommand
 # 初めて発言した人のコマンドではない発言に、1回だけ返す（first_chat_welcome.go）。
-"first-chat-welcome" = "こんにちは👋 チャットに「{0} 作業名」と送ると、画面の空いている席に名前が出ます（例：{0} 数学）。終わったら「{1}」です🪑" # 0: InCommand, 1: OutCommand
+"first-chat-welcome" = "ようこそ👋 席に座るなら「{0}」や「{0} 数学」と送ると、空いている席に名前が出ます。終わったら「{1}」です" # 0: InCommand, 1: OutCommand
 
 [parse]
 "isolated-!" = "びっくりマークは隣の文字とくっつけてください✍️"

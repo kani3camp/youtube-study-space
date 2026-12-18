@@ -2,6 +2,7 @@ package workspaceapp
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"testing"
 	"time"
@@ -29,7 +30,7 @@ const (
 	// 案内を出さない組（奇数）の利用者 ID。
 	firstChatHoldoutUser = "UC_first_d" // 先頭 0x37
 
-	firstChatWelcomeReply = "@テストユーザー さん、こんにちは👋 チャットに「!in 作業名」と送ると、画面の空いている席に名前が出ます（例：!in 数学）。終わったら「!out」です🪑"
+	firstChatWelcomeReply = "@テストユーザー さん、ようこそ👋 席に座るなら「!in」や「!in 数学」と送ると、空いている席に名前が出ます。終わったら「!out」です"
 )
 
 // firstChatWelcomeHarness は、登録済みの利用者を覚える偽の Repository で ProcessMessage を通す。
@@ -40,6 +41,10 @@ type firstChatWelcomeHarness struct {
 	posts      []string
 	registered map[string]bool
 	created    []string
+	// postErr が nil でなければ、PostMessage はこのエラーを返し、投稿しない。
+	postErr error
+	// postAttempts は、PostMessage が呼ばれた回数（失敗したものを含む）。
+	postAttempts int
 }
 
 func newFirstChatWelcomeHarness(t *testing.T, transactionAttempts int) *firstChatWelcomeHarness {
@@ -71,11 +76,22 @@ func newFirstChatWelcomeHarness(t *testing.T, transactionAttempts int) *firstCha
 	mockLiveChatBot := mock_youtubebot.NewMockLiveChatBot(ctrl)
 	mockLiveChatBot.EXPECT().PostMessage(gomock.Any(), gomock.Any()).
 		DoAndReturn(func(_ context.Context, message string) error {
+			h.postAttempts++
+			if h.postErr != nil {
+				return h.postErr
+			}
 			h.posts = append(h.posts, message)
 			return nil
 		}).AnyTimes()
 
-	h.app = &WorkspaceApp{
+	h.app = h.newApp(mockDB, mockLiveChatBot)
+	return h
+}
+
+// newApp は、利用者の記録（registered）を共有したまま、メモリ上の状態（頻度の制限）を持たない App を作る。
+// 作り直すことで、Bot の再起動を表す。
+func (h *firstChatWelcomeHarness) newApp(db repository.Repository, bot youtubebot.LiveChatBot) *WorkspaceApp {
+	return &WorkspaceApp{
 		Configs: &Configs{
 			Constants: repository.ConstantsConfigDoc{
 				MinWorkTimeMin: 10,
@@ -83,12 +99,16 @@ func newFirstChatWelcomeHarness(t *testing.T, transactionAttempts int) *firstCha
 			},
 			LiveChatBotChannelID: testBotChannelID,
 		},
-		Repository:    mockDB,
-		LiveChatBot:   mockLiveChatBot,
+		Repository:    db,
+		LiveChatBot:   bot,
 		alertOwnerBot: &spyMessageBot{},
 		nowFunc:       func() time.Time { return h.now },
 	}
-	return h
+}
+
+// restart は Bot の再起動を表す。Firestore の利用者の記録は残り、頻度の制限は消える。
+func (h *firstChatWelcomeHarness) restart() {
+	h.app = h.newApp(h.app.Repository, h.app.LiveChatBot)
 }
 
 func (h *firstChatWelcomeHarness) send(t *testing.T, userID, message string) {
@@ -241,4 +261,54 @@ func TestFirstChatWelcomeReply_FitsInOneMessage(t *testing.T) {
 	posts := h.takePosts()
 	require.Len(t, posts, 1)
 	assert.LessOrEqual(t, utf8.RuneCountInString(posts[0]), youtubebot.MaxLiveChatMessageLength)
+}
+
+func TestProcessMessage_FirstChatWelcome_AtMostOnceWhenPostingFails(t *testing.T) {
+	// 案内は最大1回。投稿に失敗しても Bot は送り直さず、登録は残るので、同じ人のその後の発言にも返さない。
+	// （YouTube が受け付けた後に応答だけが失われた場合の再送は、共通の投稿処理 youtubebot.PostMessage の範囲で、
+	// この案内の処理は同じ文をもう一度 PostMessage に渡さない。）
+	h := newFirstChatWelcomeHarness(t, 1)
+	h.postErr = errors.New("synthetic post failure")
+
+	h.send(t, firstChatTargetUserA, "こんにちは")
+
+	assert.Equal(t, 1, h.postAttempts, "案内の処理からの送信は1回だけ")
+	assert.Empty(t, h.takePosts())
+	assert.Equal(t, []string{firstChatTargetUserA}, h.created)
+
+	h.postErr = nil
+	h.now = h.now.Add(time.Hour)
+	h.send(t, firstChatTargetUserA, "まだですか")
+	assert.Empty(t, h.takePosts(), "欠けた案内を後から送り直さない")
+	assert.Equal(t, 1, h.postAttempts)
+}
+
+func TestProcessMessage_FirstChatWelcome_NotRecoveredAfterRestart(t *testing.T) {
+	// 登録が確定した後、案内を投稿する前に Bot が止まった場合（ここでは投稿が失敗した状態で表す）、
+	// 再起動して同じ発言をもう一度処理しても、登録済みなので案内しない（欠けることを許し、二重には出さない）。
+	h := newFirstChatWelcomeHarness(t, 1)
+	h.postErr = context.Canceled
+
+	h.send(t, firstChatTargetUserA, "こんにちは")
+	require.Empty(t, h.takePosts())
+
+	h.restart()
+	h.postErr = nil
+	h.send(t, firstChatTargetUserA, "こんにちは")
+
+	assert.Empty(t, h.takePosts())
+	assert.Equal(t, 1, h.postAttempts)
+}
+
+func TestProcessMessage_FirstChatWelcome_ReprocessedMessageAfterRestartDoesNotDuplicate(t *testing.T) {
+	// 案内を出した後に Bot が再起動し、同じ発言をもう一度処理しても、2通目は出さない。
+	h := newFirstChatWelcomeHarness(t, 1)
+
+	h.send(t, firstChatTargetUserA, "こんにちは")
+	require.Equal(t, []string{firstChatWelcomeReply}, h.takePosts())
+
+	h.restart()
+	h.send(t, firstChatTargetUserA, "こんにちは")
+
+	assert.Empty(t, h.takePosts())
 }
