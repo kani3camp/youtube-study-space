@@ -86,6 +86,7 @@ func TestFirestoreRepository_UpdateDesiredSeatsWritesBothFieldsOnly(t *testing.T
 }
 
 // 配信監視の記録は、保存前はゼロ値として読め、保存した値と、異常がなくなったあとのゼロ値をそのまま読み戻せる。
+// 置き換えは、読んだときの記録のままのときだけ行う（日本時間の時刻で比べても、読み戻した UTC の時刻と一致する）。
 func TestFirestoreRepository_LiveStreamWatchStateRoundTrip(t *testing.T) {
 	integrationtest.RequireFirestoreEmulator(t)
 	integrationtest.ResetFirestore(t)
@@ -96,7 +97,7 @@ func TestFirestoreRepository_LiveStreamWatchStateRoundTrip(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, repository.LiveStreamWatchStateDoc{}, got)
 
-	found := time.Date(2026, 8, 2, 9, 0, 0, 0, time.UTC)
+	found := time.Date(2026, 8, 2, 18, 0, 0, 123456000, time.FixedZone("JST", 9*60*60))
 	state := repository.LiveStreamWatchStateDoc{
 		Problem: repository.LiveStreamWatchNotice{
 			Since: found, LastNotifiedAt: found.Add(5 * time.Minute), NotifiedKind: "no_broadcast", Count: 1,
@@ -104,18 +105,27 @@ func TestFirestoreRepository_LiveStreamWatchStateRoundTrip(t *testing.T) {
 		CheckFailure: repository.LiveStreamWatchNotice{Since: found.Add(time.Hour)},
 		SavedAt:      found.Add(time.Hour),
 	}
-	require.NoError(t, controller.SaveLiveStreamWatchState(ctx, state))
+	require.NoError(t, controller.ReplaceLiveStreamWatchState(ctx, repository.LiveStreamWatchStateDoc{}, state))
 	got, err = controller.ReadLiveStreamWatchState(ctx)
 	require.NoError(t, err)
-	assert.Equal(t, state, got)
+	assert.True(t, state.Equal(got))
 
-	require.NoError(t, controller.SaveLiveStreamWatchState(ctx, repository.LiveStreamWatchStateDoc{}))
+	// 読んだ後に書き換えられた記録は、置き換えない。
+	stale := repository.LiveStreamWatchStateDoc{}
+	err = controller.ReplaceLiveStreamWatchState(ctx, stale, repository.LiveStreamWatchStateDoc{SavedAt: found})
+	require.ErrorIs(t, err, repository.ErrLiveStreamWatchStateChanged)
+	got, err = controller.ReadLiveStreamWatchState(ctx)
+	require.NoError(t, err)
+	assert.True(t, state.Equal(got))
+
+	require.NoError(t, controller.ReplaceLiveStreamWatchState(ctx, got, repository.LiveStreamWatchStateDoc{}))
 	got, err = controller.ReadLiveStreamWatchState(ctx)
 	require.NoError(t, err)
 	assert.True(t, got.Problem.Since.IsZero())
 	assert.True(t, got.CheckFailure.Since.IsZero())
 	assert.True(t, got.SavedAt.IsZero())
 	assert.Zero(t, got.Problem.Count)
+	assert.True(t, repository.LiveStreamWatchStateDoc{}.Equal(got), "ゼロ値の記録も、読み戻した値と一致する")
 }
 
 // 席数の設定と、一般席・メンバー席それぞれの使用中の件数を読む。空席率は単精度に丸めない。

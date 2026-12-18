@@ -129,6 +129,20 @@ type LiveStreamWatchStateDoc struct {
 	SavedAt      time.Time             `firestore:"saved-at"`
 }
 
+// ErrLiveStreamWatchStateChanged は、配信監視の記録が、読んだ後にほかの回に書き換えられていたことを表す。
+var ErrLiveStreamWatchStateChanged = errors.New("live stream watch state changed")
+
+// Equal は、時刻を time.Equal で比べる（Firestore から読んだ時刻は UTC になるため、== では比べられない）。
+func (n LiveStreamWatchNotice) Equal(other LiveStreamWatchNotice) bool {
+	return n.Since.Equal(other.Since) && n.LastNotifiedAt.Equal(other.LastNotifiedAt) &&
+		n.NotifiedKind == other.NotifiedKind && n.Count == other.Count
+}
+
+// Equal は、記録の中身が同じかを返す。
+func (s LiveStreamWatchStateDoc) Equal(other LiveStreamWatchStateDoc) bool {
+	return s.Problem.Equal(other.Problem) && s.CheckFailure.Equal(other.CheckFailure) && s.SavedAt.Equal(other.SavedAt)
+}
+
 type SeatState string
 
 const (

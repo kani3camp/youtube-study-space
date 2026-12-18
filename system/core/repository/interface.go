@@ -31,7 +31,7 @@ type Repository interface {
 
 	// Live Stream Watch Operations
 	ReadLiveStreamWatchState(ctx context.Context) (LiveStreamWatchStateDoc, error)
-	SaveLiveStreamWatchState(ctx context.Context, state LiveStreamWatchStateDoc) error
+	ReplaceLiveStreamWatchState(ctx context.Context, expected, next LiveStreamWatchStateDoc) error
 
 	// Seat Operations
 	ReadGeneralSeats(ctx context.Context) ([]SeatDoc, error)

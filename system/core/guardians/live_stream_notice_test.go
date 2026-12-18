@@ -65,7 +65,8 @@ type watch struct {
 	state            repository.LiveStreamWatchStateDoc
 	saves            int
 	readErr, saveErr error
-	readHangs        bool // 期限が来るまで、記録の読み取りから戻らない
+	readHangs        bool   // 期限が来るまで、記録の読み取りから戻らない
+	afterNextRead    func() // 次の読み取りで記録を読んだ直後に1回だけ呼ぶ（重なって動く別の回を差し込む）
 
 	sendErr      error
 	sendTimeLeft time.Duration // 最後の送信のときに、ctx の期限まで残っていた時間
@@ -136,15 +137,24 @@ func (w *watch) ReadLiveStreamWatchState(ctx context.Context) (repository.LiveSt
 	if w.readErr != nil {
 		return repository.LiveStreamWatchStateDoc{}, w.readErr
 	}
-	return w.state, nil
+	state := w.state
+	if during := w.afterNextRead; during != nil {
+		w.afterNextRead = nil
+		during()
+	}
+	return state, nil
 }
 
-func (w *watch) SaveLiveStreamWatchState(_ context.Context, state repository.LiveStreamWatchStateDoc) error {
+// ReplaceLiveStreamWatchState は Firestore の実装と同じく、記録が expected のままのときだけ置き換える。
+func (w *watch) ReplaceLiveStreamWatchState(_ context.Context, expected, next repository.LiveStreamWatchStateDoc) error {
 	w.saves++
 	if w.saveErr != nil {
 		return w.saveErr
 	}
-	w.state = state
+	if !w.state.Equal(expected) {
+		return repository.ErrLiveStreamWatchStateChanged
+	}
+	w.state = next
 	return nil
 }
 
@@ -426,7 +436,7 @@ func TestReportWhenStateCannotBeSaved(t *testing.T) {
 	assert.Contains(t, sent[0], "異常が5分続いています（12/17 10:08から）")
 }
 
-// 記録を読めないときもすぐに知らせ、新しい記録で上書きして通常の間隔に戻す。
+// 記録を読めないときもすぐに知らせる。今の記録が分からないので書き換えず、読めるようになったら記録から続ける。
 func TestReportWhenStateCannotBeRead(t *testing.T) {
 	w := newWatch(t)
 	w.readErr = errSynthetic
@@ -434,10 +444,73 @@ func TestReportWhenStateCannotBeRead(t *testing.T) {
 	sent := w.run(noBroadcast, 1)
 	require.Len(t, sent, 1)
 	assert.Contains(t, sent[0], "配信中の枠がありません。監視の記録を使えないため")
+	assert.Zero(t, w.saves, "読めない回は記録を書き換えない")
 
 	w.readErr = nil
-	assert.Empty(t, w.run(noBroadcast, 20))
+	sent = w.run(noBroadcast, 20)
+	require.Len(t, sent, 1, "記録に残っていない異常として数え直し、初報を1回送る")
+	assert.Contains(t, sent[0], "異常が5分続いています（12/17 10:06から）")
 	assert.Len(t, w.run(healthy, 5), 1)
+}
+
+// 配信の異常を知らせた後に、記録を読めない回に確認も失敗しても、配信の異常の記録は消えず、直ったら復旧を知らせる。
+func TestReportKeepsProblemRecordWhenStateCannotBeReadDuringCheckFailure(t *testing.T) {
+	w := newWatch(t)
+	sent := w.run(noBroadcast, 6)
+	require.Len(t, sent, 1)
+	before := w.state
+
+	w.readErr = errSynthetic
+	w.run(apiDown, 1)
+	assert.Equal(t, before, w.state, "読めない回は記録を書き換えない")
+
+	w.readErr = nil
+	sent = w.run(healthy, 1)
+	require.Len(t, sent, 1)
+	assert.Contains(t, sent[0], "10:07 配信監視: 正常に戻りました。異常が続いていた時間は7分です（12/17 10:00から12/17 10:07まで）。")
+	assert.Equal(t, repository.LiveStreamWatchStateDoc{}, w.state)
+}
+
+// 毎分の監視が重なって動いても、同じ通知は1回だけ送り、遅れた回が古い記録で上書きしない。
+func TestReportDoesNotDuplicateNoticesWhenRunsOverlap(t *testing.T) {
+	t.Run("初報", func(t *testing.T) {
+		w := newWatch(t)
+		assert.Empty(t, w.run(noBroadcast, 5))
+		// 10:05 の回が記録を読んだ直後に、重なった別の回が同じ記録を読んで知らせ終える。
+		w.afterNextRead = func() { w.check() }
+		sent := w.run(noBroadcast, 1)
+		require.Len(t, sent, 1)
+		assert.Contains(t, sent[0], "10:05 配信監視: 配信中の枠がありません。異常が5分続いています")
+		assert.Equal(t, 1, w.state.Problem.Count, "遅れた回は、知らせた記録を上書きしない")
+
+		assert.Empty(t, w.run(noBroadcast, 20), "次のまとめまで、どちらの回からも届かない")
+	})
+	t.Run("復旧", func(t *testing.T) {
+		w := newWatch(t)
+		require.Len(t, w.run(noBroadcast, 6), 1)
+		w.afterNextRead = func() { w.check() }
+		sent := w.run(healthy, 1)
+		require.Len(t, sent, 1)
+		assert.Contains(t, sent[0], "正常に戻りました")
+		assert.Equal(t, repository.LiveStreamWatchStateDoc{}, w.state)
+	})
+	t.Run("遅れた回が古い結果を持っている", func(t *testing.T) {
+		w := newWatch(t)
+		require.Len(t, w.run(noBroadcast, 35), 1)
+		// 10:35 はまとめの時期。遅れた回が記録を読んだ後に、新しい回が復旧を知らせて記録を消す。
+		// 遅れた回は、古い結果のまとめを送らず、異常の記録を書き戻さない。
+		w.afterNextRead = func() {
+			w.scene = healthy
+			w.check()
+		}
+		checker := &LiveStreamChecker{repository: w, alertOwnerBot: w, now: func() time.Time { return w.now }}
+		before := len(w.sent)
+		checker.Report(t.Context(), CheckResult{problem: problemNoBroadcast, description: "配信中の枠がありません"})
+		sent := w.sent[before:]
+		require.Len(t, sent, 1)
+		assert.Contains(t, sent[0], "正常に戻りました")
+		assert.Equal(t, repository.LiveStreamWatchStateDoc{}, w.state)
+	})
 }
 
 // 保存できた記録が矛盾していたり、未来の時刻だったりするときは、記録がないものとしてすぐに知らせ、記録を作り直す。

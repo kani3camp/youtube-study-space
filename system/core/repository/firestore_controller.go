@@ -302,7 +302,11 @@ func (c *FirestoreControllerImplements) SwitchLiveChat(ctx context.Context, live
 
 // ReadLiveStreamWatchState は配信監視の通知の記録を読む。まだ保存していないときはゼロ値を返す。
 func (c *FirestoreControllerImplements) ReadLiveStreamWatchState(ctx context.Context) (LiveStreamWatchStateDoc, error) {
-	doc, err := c.get(ctx, nil, c.configCollection().Doc(LiveStreamWatchStateDocName))
+	return c.readLiveStreamWatchState(ctx, nil)
+}
+
+func (c *FirestoreControllerImplements) readLiveStreamWatchState(ctx context.Context, tx *firestore.Transaction) (LiveStreamWatchStateDoc, error) {
+	doc, err := c.get(ctx, tx, c.configCollection().Doc(LiveStreamWatchStateDocName))
 	if status.Code(err) == codes.NotFound {
 		return LiveStreamWatchStateDoc{}, nil
 	}
@@ -316,8 +320,25 @@ func (c *FirestoreControllerImplements) ReadLiveStreamWatchState(ctx context.Con
 	return state, nil
 }
 
-func (c *FirestoreControllerImplements) SaveLiveStreamWatchState(ctx context.Context, state LiveStreamWatchStateDoc) error {
-	return c.set(ctx, nil, c.configCollection().Doc(LiveStreamWatchStateDocName), state)
+// ReplaceLiveStreamWatchState は、保存されている記録が expected と同じときだけ next に置き換える。
+// 違うとき（ほかの回が先に書き換えたとき）は何も書かず、ErrLiveStreamWatchStateChanged を返す。
+// 配信監視の Lambda が重なって動いても、同じ通知を二重に送ったり、古い記録で上書きしたりしないために使う。
+func (c *FirestoreControllerImplements) ReplaceLiveStreamWatchState(ctx context.Context, expected, next LiveStreamWatchStateDoc) error {
+	ref := c.configCollection().Doc(LiveStreamWatchStateDocName)
+	err := c.firestoreClient.RunTransaction(ctx, func(ctx context.Context, tx *firestore.Transaction) error {
+		current, err := c.readLiveStreamWatchState(ctx, tx)
+		if err != nil {
+			return fmt.Errorf("read live stream watch state: %w", err)
+		}
+		if !current.Equal(expected) {
+			return ErrLiveStreamWatchStateChanged
+		}
+		return c.set(ctx, tx, ref, next)
+	})
+	if err != nil {
+		return fmt.Errorf("replace live stream watch state: %w", err)
+	}
+	return nil
 }
 
 func (c *FirestoreControllerImplements) ReadGeneralSeats(ctx context.Context) ([]SeatDoc, error) {

@@ -2,6 +2,7 @@ package guardians
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strings"
@@ -42,15 +43,25 @@ const (
 // 配信の異常と、確認そのものの失敗は別々に数える。確認できない間は配信の状態が分からないので、
 // 配信の異常の記録はそのまま残し、確認できた回の結果で続きを判断する。
 //
-// Lambda は回ごとに別のプロセスになりうるため、記録は Firestore に置く。失敗したときは知らせる側に倒す。
-//   - 記録を読み書きできないときや、記録が矛盾しているときは、異常が続いた長さを確かめずに知らせる。
-//   - 通知の送信に失敗したら、知らせたことにせず、次の回に送り直す。
+// Lambda は回ごとに別のプロセスになり、前の回と重なって動くこともあるため、記録は Firestore に置き、
+// 読んだときのままの場合だけ書き換える（ReplaceLiveStreamWatchState）。知らせる回は、送る前に「知らせた」記録を書いて
+// 送る役を確保する。ほかの回が先に書き換えていたら、その回に任せて何も送らない。
+// 失敗したときは知らせる側に倒す。
+//   - 記録を読めない・書けないときや、記録が矛盾しているときは、異常が続いた長さを確かめずに知らせる。
+//   - 通知の送信に失敗したら、確保した記録を「知らせていない」に戻し、次の回に送り直す。
 func (checker *LiveStreamChecker) Report(ctx context.Context, result CheckResult) {
-	now := checker.now()
+	// Firestore の時刻はマイクロ秒までなので、読み直した記録と比べられるようにそろえる。
+	now := checker.now().Truncate(time.Microsecond)
 	saved, err := checker.readState(ctx)
-	broken := err == nil && !isConsistent(saved, now)
-	if err != nil || broken {
-		checker.reportWithoutRecord(ctx, result, now, broken)
+	if err != nil {
+		// 今の記録が分からないので書き換えない。書き換えると、ほかの異常の始まりや知らせた記録を消してしまう。
+		if result.problem != problemNone {
+			checker.sendToOwner(ctx, unrecordedMessage(result))
+		}
+		return
+	}
+	if !isConsistent(saved, now) {
+		checker.reportWithBrokenRecord(ctx, saved, result, now)
 		return
 	}
 
@@ -58,40 +69,84 @@ func (checker *LiveStreamChecker) Report(ctx context.Context, result CheckResult
 	if now.Sub(saved.SavedAt) >= stateExpiry {
 		state = repository.LiveStreamWatchStateDoc{}
 	}
+	var pending []pendingNotice
 	started := false // この回に見つけた、まだ記録のない異常か
 	if result.problem == problemCheckFailed {
-		started = checker.trackProblem(ctx, &state.CheckFailure, checkFailureConfirmDuration, result, now)
+		started = trackProblem(&state, checkFailureField, &pending, checkFailureConfirmDuration, result, now)
 	} else {
-		checker.trackRecovery(ctx, &state.CheckFailure, checkResumedMessage(state.CheckFailure, result, now))
+		trackRecovery(&state, checkFailureField, &pending, checkResumedMessage(state.CheckFailure, result, now))
 		if result.problem == problemNone {
-			checker.trackRecovery(ctx, &state.Problem, recoveryMessage(state.Problem, now))
+			trackRecovery(&state, problemField, &pending, recoveryMessage(state.Problem, now))
 		} else {
-			started = checker.trackProblem(ctx, &state.Problem, problemConfirmDuration, result, now)
+			started = trackProblem(&state, problemField, &pending, problemConfirmDuration, result, now)
 		}
 	}
-
-	if isEmpty(state.Problem) && isEmpty(state.CheckFailure) {
-		state.SavedAt = time.Time{}
-	} else if state != saved || now.Sub(saved.SavedAt) >= stateRefreshInterval {
-		state.SavedAt = now
+	state = withSavedAt(state, saved, now)
+	if state.Equal(saved) {
+		return
 	}
-	if state != saved && !checker.saveState(ctx, state) && started {
-		// 始まりの時刻を残せないと、次の回も最初の異常に見えて、いつまでも知らせられない。
-		checker.sendToOwner(ctx, unrecordedMessage(result))
-	}
-}
 
-// reportWithoutRecord は、前の回までの記録を使えないときに、異常をすぐに知らせる。
-// 使えない記録は新しい記録で上書きし、次の回からは通常の間隔に戻す。
-func (checker *LiveStreamChecker) reportWithoutRecord(ctx context.Context, result CheckResult, now time.Time, broken bool) {
-	if result.problem == problemNone {
-		// 読めなかっただけの記録は残す。復旧の通知は、記録を読めた回に送る。
-		if broken {
-			checker.saveState(ctx, repository.LiveStreamWatchStateDoc{})
+	switch err := checker.replaceState(ctx, saved, state); {
+	case errors.Is(err, repository.ErrLiveStreamWatchStateChanged):
+		// 重なって動いたほかの回が先に記録した。その回が知らせるので、ここでは送らない。
+		slog.InfoContext(ctx, "live stream watch state was updated by another run")
+		return
+	case err != nil:
+		// 記録できないので、送る役を確保できない。黙るより、重ねて知らせるほうに倒す。
+		for _, p := range pending {
+			checker.sendToOwner(ctx, p.message)
+		}
+		if started {
+			// 始まりの時刻を残せないと、次の回も最初の異常に見えて、いつまでも知らせられない。
+			checker.sendToOwner(ctx, unrecordedMessage(result))
 		}
 		return
 	}
-	if !checker.sendToOwner(ctx, unrecordedMessage(result)) {
+
+	reverted, undelivered := state, false
+	for _, p := range pending {
+		if !checker.sendToOwner(ctx, p.message) {
+			*p.field(&reverted) = p.unsent
+			undelivered = true
+		}
+	}
+	if undelivered {
+		reverted = withSavedAt(reverted, saved, now)
+		if err := checker.replaceState(ctx, state, reverted); err != nil {
+			slog.WarnContext(ctx, "failed to record undelivered live stream notice", logging.ErrorClassAttrs("watch_state_save_failed", err)...)
+		}
+	}
+}
+
+// pendingNotice は、記録を確保してから送る1通の通知。送れなければ、その異常の記録を unsent に戻す。
+type pendingNotice struct {
+	field   noticeField
+	message string
+	unsent  repository.LiveStreamWatchNotice
+}
+
+// withSavedAt は、記録を保存する時刻を決める。異常の記録がなければ空にし、変わったときと、異常が続く間の一定時間ごとに進める。
+func withSavedAt(state, saved repository.LiveStreamWatchStateDoc, now time.Time) repository.LiveStreamWatchStateDoc {
+	switch {
+	case isEmpty(state.Problem) && isEmpty(state.CheckFailure):
+		state.SavedAt = time.Time{}
+	case !state.Problem.Equal(saved.Problem) || !state.CheckFailure.Equal(saved.CheckFailure) ||
+		saved.SavedAt.IsZero() || now.Sub(saved.SavedAt) >= stateRefreshInterval:
+		state.SavedAt = now
+	default:
+		state.SavedAt = saved.SavedAt
+	}
+	return state
+}
+
+// reportWithBrokenRecord は、矛盾した記録を新しい記録で置き換え、異常があればすぐに知らせる。次の回からは通常の間隔に戻す。
+func (checker *LiveStreamChecker) reportWithBrokenRecord(
+	ctx context.Context, saved repository.LiveStreamWatchStateDoc, result CheckResult, now time.Time,
+) {
+	if result.problem == problemNone {
+		if err := checker.replaceState(ctx, saved, repository.LiveStreamWatchStateDoc{}); err != nil && !errors.Is(err, repository.ErrLiveStreamWatchStateChanged) {
+			slog.WarnContext(ctx, "failed to discard inconsistent live stream watch state", logging.ErrorClassAttrs("watch_state_save_failed", err)...)
+		}
 		return
 	}
 	state := repository.LiveStreamWatchStateDoc{SavedAt: now}
@@ -101,30 +156,53 @@ func (checker *LiveStreamChecker) reportWithoutRecord(ctx context.Context, resul
 	} else {
 		state.Problem = notice
 	}
-	checker.saveState(ctx, state)
+	err := checker.replaceState(ctx, saved, state)
+	if errors.Is(err, repository.ErrLiveStreamWatchStateChanged) {
+		return // ほかの回が先に記録を作り直した
+	}
+	if !checker.sendToOwner(ctx, unrecordedMessage(result)) && err == nil {
+		// 送れなかったので、矛盾した記録に戻し、次の回にもう一度すぐ知らせる。
+		if err := checker.replaceState(ctx, state, saved); err != nil {
+			slog.WarnContext(ctx, "failed to record undelivered live stream notice", logging.ErrorClassAttrs("watch_state_save_failed", err)...)
+		}
+	}
 }
 
-// trackProblem は続いている異常を notice に記録し、時期が来ていれば知らせる。この回に始まった異常なら true を返す。
-func (checker *LiveStreamChecker) trackProblem(
-	ctx context.Context, notice *repository.LiveStreamWatchNotice, confirm time.Duration, result CheckResult, now time.Time,
+// noticeField は、記録のうち1つの異常の欄を選ぶ。
+type noticeField func(*repository.LiveStreamWatchStateDoc) *repository.LiveStreamWatchNotice
+
+func problemField(s *repository.LiveStreamWatchStateDoc) *repository.LiveStreamWatchNotice {
+	return &s.Problem
+}
+
+func checkFailureField(s *repository.LiveStreamWatchStateDoc) *repository.LiveStreamWatchNotice {
+	return &s.CheckFailure
+}
+
+// trackProblem は続いている異常を記録し、時期が来ていれば知らせる通知を pending に足す。
+// この回に始まった異常なら true を返す。
+func trackProblem(
+	state *repository.LiveStreamWatchStateDoc, field noticeField, pending *[]pendingNotice,
+	confirm time.Duration, result CheckResult, now time.Time,
 ) bool {
+	notice := field(state)
 	if notice.Since.IsZero() {
 		notice.Since = now
 		return true
 	}
 	if noticeDue(*notice, confirm, result, now) {
 		next := notified(*notice, result, now)
-		if checker.sendToOwner(ctx, problemMessage(*notice, next, result, now)) {
-			*notice = next
-		}
+		*pending = append(*pending, pendingNotice{field: field, message: problemMessage(*notice, next, result, now), unsent: *notice})
+		*notice = next
 	}
 	return false
 }
 
-// trackRecovery は、異常がなくなった記録を消す。異常を知らせていたときは message を送り、送れなければ次の回のために残す。
-func (checker *LiveStreamChecker) trackRecovery(ctx context.Context, notice *repository.LiveStreamWatchNotice, message string) {
-	if notice.Count > 0 && !checker.sendToOwner(ctx, message) {
-		return
+// trackRecovery は、異常がなくなった記録を消す。異常を知らせていたときは message を pending に足す。
+func trackRecovery(state *repository.LiveStreamWatchStateDoc, field noticeField, pending *[]pendingNotice, message string) {
+	notice := field(state)
+	if notice.Count > 0 {
+		*pending = append(*pending, pendingNotice{field: field, message: message, unsent: *notice})
 	}
 	*notice = repository.LiveStreamWatchNotice{}
 }
@@ -276,12 +354,14 @@ func (checker *LiveStreamChecker) readState(ctx context.Context) (repository.Liv
 	return state, nil
 }
 
-func (checker *LiveStreamChecker) saveState(ctx context.Context, state repository.LiveStreamWatchStateDoc) bool {
+func (checker *LiveStreamChecker) replaceState(ctx context.Context, expected, next repository.LiveStreamWatchStateDoc) error {
 	ctx, cancel := context.WithTimeout(ctx, stateTimeout)
 	defer cancel()
-	if err := checker.repository.SaveLiveStreamWatchState(ctx, state); err != nil {
-		slog.WarnContext(ctx, "failed to save live stream watch state", logging.ErrorClassAttrs("watch_state_save_failed", err)...)
-		return false
+	if err := checker.repository.ReplaceLiveStreamWatchState(ctx, expected, next); err != nil {
+		if !errors.Is(err, repository.ErrLiveStreamWatchStateChanged) {
+			slog.WarnContext(ctx, "failed to save live stream watch state", logging.ErrorClassAttrs("watch_state_save_failed", err)...)
+		}
+		return fmt.Errorf("replace live stream watch state: %w", err)
 	}
-	return true
+	return nil
 }
