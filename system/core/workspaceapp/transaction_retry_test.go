@@ -307,7 +307,6 @@ func TestBlock_BansAndLogsOnceAfterCommit(t *testing.T) {
 			mockDB.EXPECT().CreateWorkSegmentDoc(gomock.Any(), gomock.Any(), gomock.Any()).Return(nil).AnyTimes()
 			mockDB.EXPECT().UpdateUserLastExitedDate(gomock.Any(), seat.UserID, gomock.Any()).Return(nil).AnyTimes()
 			mockDB.EXPECT().UpdateUserTotalTime(gomock.Any(), seat.UserID, gomock.Any(), gomock.Any()).Return(nil).AnyTimes()
-			mockDB.EXPECT().UpdateUserRankPoint(gomock.Any(), seat.UserID, gomock.Any()).Return(nil).AnyTimes()
 
 			bot := mock_youtubebot.NewMockLiveChatBot(ctrl)
 			bot.EXPECT().BanUser(gomock.Any(), seat.UserID).Return(nil).Times(tc.wantBan)

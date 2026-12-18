@@ -29,7 +29,6 @@ func TestDetectMissingPrefixHint(t *testing.T) {
 		{name: "i_info", input: "iinfo", want: addPrefix("!info")},
 		{name: "i_break", input: "ibreak", want: addPrefix("!break")},
 		{name: "i_resume", input: "iresume", want: addPrefix("!resume")},
-		{name: "i_rank", input: "irank", want: addPrefix("!rank")},
 		{name: "i_clear", input: "iclear", want: addPrefix("!clear")},
 		{name: "i_seat_uppercase", input: "ISEAT", want: addPrefix("!seat")},
 		{name: "i_seat_mixed_case", input: "iSeat", want: addPrefix("!seat")},
@@ -79,7 +78,6 @@ func TestDetectMissingPrefixHint(t *testing.T) {
 		{name: "resume_only", input: "resume", want: addPrefix("!resume")},
 		{name: "info_only", input: "info", want: addPrefix("!info")},
 		{name: "seat_only", input: "seat", want: addPrefix("!seat")},
-		{name: "rank_only", input: "rank", want: addPrefix("!rank")},
 
 		// コマンド名 + オプション
 		{name: "in_work_equal", input: "in work=簿記 min=45", want: addPrefix("!in work …")},
@@ -107,6 +105,9 @@ func TestDetectMissingPrefixHint(t *testing.T) {
 		{name: "order_only", input: "order", want: none},
 		{name: "change_only", input: "change", want: none},
 		{name: "i_only", input: "i", want: none},
+		// 終了したランク機能は、`!` の付け忘れも案内しない。
+		{name: "rank_only_is_retired", input: "rank", want: none},
+		{name: "i_rank_is_retired", input: "irank", want: none},
 
 		// 反応しない: 普通の会話
 		{name: "in_with_unit", input: "in 10 min", want: none},

@@ -222,7 +222,7 @@ func (app *WorkspaceApp) enterOrMoveSeat(ctx context.Context, inOption *utils.In
 		}
 
 		if shouldMoveSeat { // 入室中で、席指定またはルーム種別の切り替えがあれば、席移動処理
-			workedTimeSec, addedRP, untilExitMin, err := app.moveSeat(
+			workedTimeSec, untilExitMin, err := app.moveSeat(
 				ctx,
 				tx,
 				option.SeatID,
@@ -250,8 +250,6 @@ func (app *WorkspaceApp) enterOrMoveSeat(ctx context.Context, inOption *utils.In
 				ToIsMemberSeat:   isTargetMemberSeat,
 				WorkName:         workName,
 				WorkedTimeSec:    workedTimeSec,
-				AddedRP:          addedRP,
-				RankVisible:      userDoc.RankVisible,
 				UntilExitMin:     untilExitMin,
 			})
 		} else if isInRoom { // 入室中で、同一ルーム種別かつ席指定なし、または現在と同一の席を指定した場合は、指定があったオプションのみ更新処理（席移動なし）
@@ -410,16 +408,12 @@ func (app *WorkspaceApp) Out(ctx context.Context) error {
 		}
 
 		// 退室処理
-		workedTimeSec, addedRP, err := app.exitRoom(ctx, tx, isInMemberRoom, seat, &userDoc, workSegments)
+		workedTimeSec, err := app.exitRoom(ctx, tx, isInMemberRoom, seat, &userDoc, workSegments)
 		if err != nil {
 			return fmt.Errorf("in exitRoom(): %w", err)
 		}
-		var rpEarned string
-		if userDoc.RankVisible {
-			rpEarned = i18nmsg.CommandRpEarned(addedRP)
-		}
 		seatIDStr := presenter.SeatIDStr(seat.SeatID, isInMemberRoom)
-		replyMessage = i18nmsg.CommandExit(app.ProcessedUserDisplayName, workedTimeSec/60, seatIDStr, rpEarned)
+		replyMessage = i18nmsg.CommandExit(app.ProcessedUserDisplayName, workedTimeSec/60, seatIDStr)
 		return nil
 	})
 	if txErr != nil {

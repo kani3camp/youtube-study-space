@@ -32,23 +32,14 @@ func (app *WorkspaceApp) ShowUserInfo(ctx context.Context, infoOption *utils.Inf
 			return fmt.Errorf("in app.Repository.ReadUser: %w", err)
 		}
 
-		if userDoc.RankVisible {
-			replyMessage += i18nmsg.CommandUserInfoRank(userDoc.RankPoint)
+		// 連続日数は、詳細（d）の指定にかかわらず出す。連続していない利用者には「なし」と出す。
+		if userDoc.IsContinuousActive {
+			replyMessage += i18nmsg.CommandUserInfoStreak(utils.ContinuousActiveDayNumber(userDoc.CurrentActivityStateStarted, app.currentTime()))
+		} else {
+			replyMessage += i18nmsg.CommandUserInfoStreakNone()
 		}
 
 		if infoOption.ShowDetails {
-			switch userDoc.RankVisible {
-			case true:
-				replyMessage += i18nmsg.CommandUserInfoRankOn()
-			case false:
-				replyMessage += i18nmsg.CommandUserInfoRankOff()
-			}
-
-			if userDoc.IsContinuousActive {
-				continuousActiveDays := int(app.currentTime().Sub(userDoc.CurrentActivityStateStarted).Hours() / 24)
-				replyMessage += i18nmsg.CommandUserInfoRankOnContinuous(continuousActiveDays+1, continuousActiveDays)
-			}
-
 			if userDoc.DefaultStudyMin == 0 {
 				replyMessage += i18nmsg.CommandUserInfoDefaultWorkOff()
 			} else {
@@ -89,12 +80,6 @@ func (app *WorkspaceApp) My(ctx context.Context, myOptions []utils.MyOption) err
 		// リトライされても前の試行の結果を持ち越さない
 		replyMessage = ""
 
-		// 変更前のuserDocを読み込んでおく
-		userDoc, err := app.Repository.ReadUser(ctx, tx, app.ProcessedUserID)
-		if err != nil {
-			return fmt.Errorf("in ReadUser: %w", err)
-		}
-
 		isInMemberRoom, isInGeneralRoom, err := app.IsUserInRoom(ctx, tx, app.ProcessedUserID)
 		if err != nil {
 			return fmt.Errorf("failed IsUserInRoom: %w", err)
@@ -117,47 +102,11 @@ func (app *WorkspaceApp) My(ctx context.Context, myOptions []utils.MyOption) err
 		// これ以降は書き込みのみ
 
 		replyMessage = i18nmsg.CommonSir(app.ProcessedUserDisplayName)
-		currentRankVisible := userDoc.RankVisible
 		for _, myOption := range myOptions {
 			switch myOption.Type {
-			case utils.RankVisible:
-				newRankVisible := myOption.BoolValue
-				// 現在の値と、設定したい値が同じなら、変更なし
-				if userDoc.RankVisible == newRankVisible {
-					var rankVisibleStr string
-					if userDoc.RankVisible {
-						rankVisibleStr = i18nmsg.CommonOn()
-					} else {
-						rankVisibleStr = i18nmsg.CommonOff()
-					}
-					replyMessage += i18nmsg.CommandMyAlreadyRank(rankVisibleStr)
-				} else { // 違うなら、切替
-					if err := app.Repository.UpdateUserRankVisible(tx, app.ProcessedUserID, newRankVisible); err != nil {
-						return fmt.Errorf("in UpdateUserRankVisible: %w", err)
-					}
-					var newValueStr string
-					if newRankVisible {
-						newValueStr = i18nmsg.CommonOn()
-					} else {
-						newValueStr = i18nmsg.CommonOff()
-					}
-					replyMessage += i18nmsg.CommandMySetRank(newValueStr)
-
-					// 入室中であれば、座席の色も変える
-					if isInRoom {
-						seatAppearance, err := utils.GetSeatAppearance(realTimeTotalStudySec, newRankVisible, userDoc.RankPoint, userDoc.FavoriteColor)
-						if err != nil {
-							return fmt.Errorf("in GetSeatAppearance: %w", err)
-						}
-
-						// 席の色を更新
-						currentSeat.Appearance = seatAppearance
-						if err := app.Repository.UpdateSeat(ctx, tx, currentSeat, isInMemberRoom); err != nil {
-							return fmt.Errorf("in app.Repository.UpdateSeat: %w", err)
-						}
-					}
-				}
-				currentRankVisible = newRankVisible
+			case utils.RetiredRank:
+				// ランク機能は終了している。何も変更せず、終了の案内だけを返す。
+				replyMessage += i18nmsg.CommandRankEnded()
 			case utils.DefaultStudyMin:
 				if err := app.Repository.UpdateUserDefaultStudyMin(tx, app.ProcessedUserID, myOption.IntValue); err != nil {
 					return fmt.Errorf("in UpdateUserDefaultStudyMin: %w", err)
@@ -181,7 +130,7 @@ func (app *WorkspaceApp) My(ctx context.Context, myOptions []utils.MyOption) err
 
 				// 入室中であれば、座席の色も変える
 				if isInRoom {
-					seatAppearance, err := utils.GetSeatAppearance(realTimeTotalStudySec, currentRankVisible, userDoc.RankPoint, colorCode)
+					seatAppearance, err := utils.GetSeatAppearance(realTimeTotalStudySec, colorCode)
 					if err != nil {
 						return fmt.Errorf("in GetSeatAppearance: %w", err)
 					}
@@ -200,79 +149,6 @@ func (app *WorkspaceApp) My(ctx context.Context, myOptions []utils.MyOption) err
 	})
 	if txErr != nil {
 		slog.Error("txErr in My()", "txErr", txErr)
-		replyMessage = i18nmsg.CommandError(app.ProcessedUserDisplayName)
-	}
-	app.MessageToLiveChat(ctx, replyMessage)
-	return txErr
-}
-
-func (app *WorkspaceApp) Rank(ctx context.Context, _ *utils.CommandDetails) error {
-	replyMessage := ""
-	txErr := app.RunTransaction(ctx, func(ctx context.Context, tx *firestore.Transaction) error {
-		// リトライされても前の試行の結果を持ち越さない
-		replyMessage = ""
-
-		// 変更前のuserDocを読み込んでおく
-		userDoc, err := app.Repository.ReadUser(ctx, tx, app.ProcessedUserID)
-		if err != nil {
-			return fmt.Errorf("in ReadUser: %w", err)
-		}
-
-		isInMemberRoom, isInGeneralRoom, err := app.IsUserInRoom(ctx, tx, app.ProcessedUserID)
-		if err != nil {
-			return fmt.Errorf("failed IsUserInRoom: %w", err)
-		}
-		isInRoom := isInMemberRoom || isInGeneralRoom
-
-		var currentSeat repository.SeatDoc
-		var realtimeTotalStudySec int
-		if isInRoom {
-			var err error
-			currentSeat, err = app.CurrentSeat(ctx, tx, app.ProcessedUserID, isInMemberRoom)
-			if err != nil {
-				return fmt.Errorf("failed app.CurrentSeat(): %w", err)
-			}
-
-			realtimeTotalStudyDuration, _, err := app.GetUserRealtimeTotalStudyDurations(ctx, tx, app.ProcessedUserID)
-			if err != nil {
-				return fmt.Errorf("in RetrieveRealtimeTotalStudyDuration: %w", err)
-			}
-			realtimeTotalStudySec = int(realtimeTotalStudyDuration.Seconds())
-		}
-
-		// 以降書き込みのみ
-
-		// ランク表示設定のON/OFFを切り替える
-		newRankVisible := !userDoc.RankVisible
-		if err := app.Repository.UpdateUserRankVisible(tx, app.ProcessedUserID, newRankVisible); err != nil {
-			return fmt.Errorf("in UpdateUserRankVisible: %w", err)
-		}
-		var newValueStr string
-		if newRankVisible {
-			newValueStr = i18nmsg.CommonOn()
-		} else {
-			newValueStr = i18nmsg.CommonOff()
-		}
-		replyMessage = i18nmsg.CommandRank(app.ProcessedUserDisplayName, newValueStr)
-
-		// 入室中であれば、座席の色も変える
-		if isInRoom {
-			seatAppearance, err := utils.GetSeatAppearance(realtimeTotalStudySec, newRankVisible, userDoc.RankPoint, userDoc.FavoriteColor)
-			if err != nil {
-				return fmt.Errorf("in GetSeatAppearance: %w", err)
-			}
-
-			// 席の色を更新
-			currentSeat.Appearance = seatAppearance
-			if err := app.Repository.UpdateSeat(ctx, tx, currentSeat, isInMemberRoom); err != nil {
-				return fmt.Errorf("in app.Repository.UpdateSeat(): %w", err)
-			}
-		}
-
-		return nil
-	})
-	if txErr != nil {
-		slog.Error("txErr in Rank()", "txErr", txErr)
 		replyMessage = i18nmsg.CommandError(app.ProcessedUserDisplayName)
 	}
 	app.MessageToLiveChat(ctx, replyMessage)

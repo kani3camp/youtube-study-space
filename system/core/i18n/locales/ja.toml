@@ -9,25 +9,26 @@
 [command]
 "option-warn" = "@{0} さん、オプションが正しく指定されているか確認してください🙏" # 0: Username
 "error" = "@{0} さん、エラーが発生しました。もう一度試してみてください🔄" # 0: Username
-"rp-earned" = "（+ {0} RP✨）" # 0: Earned
 "not-enter" = "@{0} さんは入室していません。「{1}」コマンドで入室しましょう！📝" # 0: Username, 1: InCommand
 "enter-only" = "入室中のみ使えるコマンドです🚪"
 "permission" = "@{0} さんは「{1}」コマンドを使用できません🔒" # 0: Username. 1: Command
 "delayed-target" = "@{0} さん、処理が遅れて席の人が替わっている可能性があるため、「{1}」は実行しませんでした。対象の席を確認してから、もう一度送ってください🙏" # 0: Username, 1: Command
-"exit"= "@{0} さんが退室しました🚪 （+ {1}分、{2}番席）{3}" # 0: Username, 1: WorkedTime, 2: Seat, 3: earn
+"exit"= "@{0} さんが退室しました🚪 （+ {1}分、{2}番席）" # 0: Username, 1: WorkedTime, 2: Seat
 "unused" = "@{0} さん、その番号の席は誰も使用していません🪑" # 0: UserName
 "sent" = "@{0} さん、情報を送信しました📨" # 0: UserName
-"rank" = "@{0} さんのランク表示を{1}にしました🎯" # 0: UserName, 1: Value
+# ランク機能（RP・ランク表示）が終了したことの案内。!rank・!my rank・絵文字コマンドの返信に使う。
+# 返信を止めるときは、この文言と、Go の RetiredRank・utils.Rank を参照する箇所（command_rank_retired.go に一覧）を一緒に外す。
+"rank-ended" = "ランク機能は終了しました。席の★は、累計の作業時間で増えます⭐"
 
 [command-in]
 # 0: Username, 1: InCommand
 "no-seat" = "@{0} さん、その番号の席は今は使えません。他の空いている席を選ぶか、「{1}」で席を指定せずに入室してください🪑"
 "no-availability" = "@{0} さん、その番号の席は長時間入室制限のためしばらく使えません。他の空いている席を選ぶか、「{1}」で席を指定せずに入室してください⏳"
 "already-seat" = "@{0} さんは{1}番席に座っています🪑"
-# seat-move: 0: Username, 1: workName, 2: fromSeat, 3: toSeat, 4: workedMin, 5: rpEarned, 6: untilExitMin
-# seat-move-no-work（作業名なし）: 0: Username, 1: fromSeat, 2: toSeat, 3: workedMin, 4: rpEarned, 5: untilExitMin
-"seat-move" = "@{0} さんが席を移動しました🚶 {2}→{3}番席「{1}」+{4}分{5}（あと{6}分で自動退室）"
-"seat-move-no-work" = "@{0} さんが席を移動しました🚶 {1}→{2}番席 +{3}分{4}（あと{5}分で自動退室）"
+# seat-move: 0: Username, 1: workName, 2: fromSeat, 3: toSeat, 4: workedMin, 5: untilExitMin
+# seat-move-no-work（作業名なし）: 0: Username, 1: fromSeat, 2: toSeat, 3: workedMin, 4: untilExitMin
+"seat-move" = "@{0} さんが席を移動しました🚶 {2}→{3}番席「{1}」+{4}分（あと{5}分で自動退室）"
+"seat-move-no-work" = "@{0} さんが席を移動しました🚶 {1}→{2}番席 +{3}分（あと{4}分で自動退室）"
 # start: 0: Username, 1: workName, 2: Until Exit, 3: Seat
 # start-no-work（作業名なし）: 0: Username, 1: Until Exit, 2: Seat
 "start" = "@{0} さんが作業を始めました🔥（作業内容：\"{1}\"、最大{2}分、{3}番席）"
@@ -43,10 +44,8 @@
 
 [command-user-info]
 "base" = "@{0} さん ［⏱️本日の作業時間：{1}］ ［📊累計作業時間：{2}］" # 0: Username, 1: Daily Total Time, 2: Total Time
-"rank" = "［🎯ランクポイント：{0} RP］" # 0: RP
-"rank-on" = "［🏆ランク表示：オン］"
-"rank-on-continuous" = "［🏃継続{0}日目（連続日数：{1}）］" # 0: days, 1: continuousDays
-"rank-off" = "［🏆ランク表示：オフ］"
+"streak" = "［🏃継続{0}日目］" # 0: 連続の何日目か（日本時間の日付で数える）
+"streak-none" = "［🏃継続：なし］"
 "default-work-off" = "［⏱️デフォルト作業時間：なし］"
 "default-work" = "［⏱️デフォルト作業時間：{0}分］" # 0: Value
 "favorite-color-off" = "［🎨お気に入りカラー：なし］"
@@ -73,8 +72,6 @@
 "block" = "@{0} さん、{1}番席の{2}さんをブロックします。"
 
 [command-my]
-"already-rank" = "ランク表示はすでに{0}です🎯"
-"set-rank" = "ランク表示を{0}にしました🎯"
 "reset-default-work" = "デフォルト作業時間をリセットしました🔄"
 "set-default-work" = "デフォルト作業時間を{0}分に設定しました⏱️"
 "reset-favorite-color" = "お気に入りカラーをリセットしました🎨"

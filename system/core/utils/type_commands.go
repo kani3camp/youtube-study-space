@@ -33,7 +33,7 @@ const (
 	Check  // !check
 	Block  // !block
 	More   // !more
-	Rank   // !rank
+	Rank   // !rank（終了済み。終了の案内だけを返す。RetiredRank を参照）
 	Break  // !break
 	Resume // !resume
 	Order
@@ -48,7 +48,8 @@ type InfoOption struct {
 type MyOptionType uint
 
 const (
-	RankVisible MyOptionType = iota
+	// RetiredRank は終了したランク表示の設定（!my rank on/off）。値は使わず、終了の案内だけを返す。
+	RetiredRank MyOptionType = iota
 	DefaultStudyMin
 	FavoriteColor
 )

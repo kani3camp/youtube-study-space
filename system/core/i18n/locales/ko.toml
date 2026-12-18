@@ -9,25 +9,26 @@
 [command]
 "option-warn" = "@{0} 님, 옵션이 올바르게 설정되어 있는지 확인해주세요🙏" # 0: Username
 "error" = "@{0} 님, 오류가 발생하였습니다. 다시 시도해주세요🔄" # 0: Username
-"rp-earned" = "（+ {0} RP✨）" # 0: Earned
 "not-enter" = "@{0} 님은 아직 입장하지 않으셨습니다. 「{1}」 명령어로 입장해주세요!📝" # 0: Username, 1: InCommand
 "enter-only" = "입장 중에만 사용할 수 있는 명령어입니다🚪"
 "permission" = "@{0} 님은 「{1}」 명령어를 사용할 수 없습니다🔒" # 0: Username, 1: Command
 "delayed-target" = "@{0} 님, 처리가 늦어져 좌석 이용자가 바뀌었을 수 있어 「{1}」 명령어를 실행하지 않았습니다. 대상 좌석을 확인한 뒤 다시 보내 주세요🙏" # 0: Username, 1: Command
-"exit"= "@{0} 님이 퇴장하셨습니다🚪 （+ {1}분, {2}번 좌석）{3}" # 0: Username, 1: WorkedTime, 2: Seat, 3: earn
+"exit"= "@{0} 님이 퇴장하셨습니다🚪 （+ {1}분, {2}번 좌석）" # 0: Username, 1: WorkedTime, 2: Seat
 "unused" = "@{0} 님, 해당 번호의 좌석은 아무도 사용하고 있지 않습니다🪑" # 0: UserName
 "sent" = "@{0} 님, 정보를 전송하였습니다📨" # 0: UserName
-"rank" = "@{0} 님의 순위 표시가 {1}로 설정되었습니다🎯" # 0: UserName, 1: Value
+# 랭크 기능(RP·랭크 표시) 종료 안내. !rank, !my rank, 이모지 명령의 응답에 사용한다.
+# 응답을 멈출 때는 이 문구와 Go의 RetiredRank·utils.Rank를 참조하는 곳(command_rank_retired.go에 목록)을 함께 제거한다.
+"rank-ended" = "랭크 기능은 종료되었습니다. 좌석의 ★는 누적 작업 시간에 따라 늘어납니다⭐"
 
 [command-in]
 # 0: Username, 1: Seat
 "no-seat" = "@{0} 님, 해당 번호의 좌석은 현재 사용 불가합니다. 다른 빈 좌석을 선택하거나 「{1}」 명령어로 좌석을 지정하지 않고 입장해주세요🪑"
 "no-availability" = "@{0} 님, 해당 번호의 좌석은 제한 시간으로 인해 현재 사용할 수 없습니다. 다른 빈 좌석을 선택하거나 「{1}」 명령어로 좌석을 지정하지 않고 입장해주세요⏳"
 "already-seat" = "@{0} 님은 {1}번 좌석에 앉아 있습니다🪑"
-# seat-move: 0: Username, 1: workName, 2: CurrentSeat, 3: NewSeat, 4: time, 5: earn, 6: Until Exit
-# seat-move-no-work（작업 이름 없음）: 0: Username, 1: CurrentSeat, 2: NewSeat, 3: time, 4: earn, 5: Until Exit
-"seat-move" = "@{0} 님이 좌석을 이동하였습니다🚶 {2}→{3}번 좌석 \"{1}\" +{4}분{5}（{6}분 후 자동 퇴장）"
-"seat-move-no-work" = "@{0} 님이 좌석을 이동하였습니다🚶 {1}→{2}번 좌석 +{3}분{4}（{5}분 후 자동 퇴장）"
+# seat-move: 0: Username, 1: workName, 2: CurrentSeat, 3: NewSeat, 4: time, 5: Until Exit
+# seat-move-no-work（작업 이름 없음）: 0: Username, 1: CurrentSeat, 2: NewSeat, 3: time, 4: Until Exit
+"seat-move" = "@{0} 님이 좌석을 이동하였습니다🚶 {2}→{3}번 좌석 \"{1}\" +{4}분（{5}분 후 자동 퇴장）"
+"seat-move-no-work" = "@{0} 님이 좌석을 이동하였습니다🚶 {1}→{2}번 좌석 +{3}분（{4}분 후 자동 퇴장）"
 # start: 0: Username, 1: workName, 2: Until Exit, 3: Seat
 # start-no-work（작업 이름 없음）: 0: Username, 1: Until Exit, 2: Seat
 "start" = "@{0} 님이 작업을 시작했습니다🔥（작업 내용: \"{1}\"、최대 {2}분, {3}번 좌석）"
@@ -43,10 +44,8 @@
 
 [command-user-info]
 "base" = "@{0} 님 ［⏱️오늘의 작업 시간: {1}] ［📊총 작업 시간: {2}]" # 0: Username, 1: Daily Total Time, 2: Total Time
-"rank" = "［🎯랭킹 포인트: {0} RP]" # 0: RP
-"rank-on" = "［🏆랭크 표시: ON］"
-"rank-on-continuous" = "［🏃연속 {0}일째（연속 일수: {1}）］" # 0: continuousActiveDays, 1: continuousActiveDays
-"rank-off" = "［🏆랭크 표시: OFF］"
+"streak" = "［🏃연속 {0}일째］" # 0: 연속 며칠째인지(일본 시간의 날짜로 센다)
+"streak-none" = "［🏃연속: 없음］"
 "default-work-off" = "［⏱️기본 작업 시간: 없음］"
 "default-work" = "［⏱️기본 작업 시간: {0}분］" # 0: Value
 "favorite-color-off" = "［🎨좋아하는 색상: 없음］"
@@ -73,8 +72,6 @@
 "block" = "@{0} 님, {1}번 좌석의 {2}님을 차단합니다 🚫"  # 0: UserName, 1: seatID, 2: TargetUserName
 
 [command-my]
-"already-rank" = "랭크 표시 모드는 이미 {0}입니다 🎯" # 0: Status
-"set-rank" = "랭크 표시 모드를 {0}로 설정했습니다 🎯" # 0: Status
 "reset-default-work" = "기본 작업 시간을 리셋했습니다 🔄"
 "set-default-work" = "기본 작업 시간을 {0}분으로 설정했습니다 ⏱️" # 0: Status
 "reset-favorite-color" = "선호 색상을 리셋했습니다 🎨"

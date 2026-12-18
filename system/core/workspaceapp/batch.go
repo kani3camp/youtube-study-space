@@ -95,16 +95,12 @@ func (app *WorkspaceApp) OrganizeDBAutoExit(ctx context.Context, isMemberRoom bo
 					return fmt.Errorf("in ReadWorkStateSegmentsBySessionID(): %w", err)
 				}
 
-				workedTimeSec, addedRP, err := app.exitRoom(ctx, tx, isMemberRoom, seat, &userDoc, workSegments)
+				workedTimeSec, err := app.exitRoom(ctx, tx, isMemberRoom, seat, &userDoc, workSegments)
 				if err != nil {
 					return fmt.Errorf("利用者（%s）の退室処理中にエラーが発生しました: %w", app.ProcessedUserID, err)
 				}
-				var rpEarned string
-				if userDoc.RankVisible {
-					rpEarned = i18nmsg.CommandRpEarned(addedRP)
-				}
 				seatIDStr := presenter.SeatIDStr(seat.SeatID, isMemberRoom)
-				liveChatMessage = i18nmsg.CommandExit(app.ProcessedUserDisplayName, workedTimeSec/60, seatIDStr, rpEarned)
+				liveChatMessage = i18nmsg.CommandExit(app.ProcessedUserDisplayName, workedTimeSec/60, seatIDStr)
 			}
 
 			return nil

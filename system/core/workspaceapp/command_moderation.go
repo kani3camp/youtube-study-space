@@ -91,15 +91,11 @@ func (app *WorkspaceApp) Kick(ctx context.Context, kickOption *utils.KickOption)
 			return fmt.Errorf("in ReadUser: %w", err)
 		}
 
-		workedTimeSec, addedRP, exitErr := app.exitRoom(ctx, tx, isTargetMemberSeat, targetSeat, &userDoc, workSegments)
+		workedTimeSec, exitErr := app.exitRoom(ctx, tx, isTargetMemberSeat, targetSeat, &userDoc, workSegments)
 		if exitErr != nil {
 			return fmt.Errorf("対象の利用者（%s）のkick退室処理中にエラーが発生しました: %w", targetSeat.UserID, exitErr)
 		}
-		var rpEarned string
-		if userDoc.RankVisible {
-			rpEarned = i18nmsg.CommandRpEarned(addedRP)
-		}
-		replyMessage += i18nmsg.CommandExit(targetSeat.UserDisplayName, workedTimeSec/60, seatIDStr, rpEarned)
+		replyMessage += i18nmsg.CommandExit(targetSeat.UserDisplayName, workedTimeSec/60, seatIDStr)
 
 		moderatorLog = app.ProcessedUserDisplayName + "さん、" + strconv.Itoa(targetSeat.
 			SeatID) + "番席のユーザーをkickしました。\n" +
@@ -243,15 +239,11 @@ func (app *WorkspaceApp) Block(ctx context.Context, blockOption *utils.BlockOpti
 			return fmt.Errorf("in ReadWorkStateSegmentsBySessionID: %w", err)
 		}
 
-		workedTimeSec, addedRP, exitErr := app.exitRoom(ctx, tx, isTargetMemberSeat, targetSeat, &userDoc, workSegments)
+		workedTimeSec, exitErr := app.exitRoom(ctx, tx, isTargetMemberSeat, targetSeat, &userDoc, workSegments)
 		if exitErr != nil {
 			return fmt.Errorf("対象の利用者（%s）の強制退室処理中にエラーが発生しました: %w", targetSeat.UserID, exitErr)
 		}
-		var rpEarned string
-		if userDoc.RankVisible {
-			rpEarned = i18nmsg.CommandRpEarned(addedRP)
-		}
-		replyMessage += i18nmsg.CommandExit(targetSeat.UserDisplayName, workedTimeSec/60, seatIDStr, rpEarned)
+		replyMessage += i18nmsg.CommandExit(targetSeat.UserDisplayName, workedTimeSec/60, seatIDStr)
 
 		bannedUserID = targetSeat.UserID
 		moderatorLog = app.ProcessedUserDisplayName + "さん、" + strconv.Itoa(targetSeat.

@@ -311,9 +311,8 @@ func TestSeatCommandsRaceWithAutoExit(t *testing.T) {
 		{"!order", workSeat, func(app *WorkspaceApp) error { return app.Order(ctx, &utils.OrderOption{IntValue: 1}) }},
 		{"!clear", workSeat, func(app *WorkspaceApp) error { return app.Clear(ctx) }},
 		{"!my", workSeat, func(app *WorkspaceApp) error {
-			return app.My(ctx, []utils.MyOption{{Type: utils.RankVisible, BoolValue: true}})
+			return app.My(ctx, []utils.MyOption{{Type: utils.FavoriteColor, StringValue: utils.ColorName700To1000}})
 		}},
-		{"!rank", workSeat, func(app *WorkspaceApp) error { return app.Rank(ctx, &utils.CommandDetails{}) }},
 	}
 
 	prepare := func(t *testing.T, seat repository.SeatDoc) *repository.FirestoreControllerImplements {
@@ -367,19 +366,18 @@ func TestSeatCommandsRaceWithAutoExit(t *testing.T) {
 				assert.Equal(t, segmentsBefore+1, countDocsOfUser(t, repo, repository.WorkSegments, userID), "増える作業区間は自動退室の1件だけ")
 				assert.Zero(t, countDocsOfUser(t, repo, repository.OrderHistory, userID))
 
-				// 席が残っていなければ、次の自動退室でも作業時間と RP は加算されない。
+				// 席が残っていなければ、次の自動退室でも作業時間は加算されない。
 				require.Positive(t, userAfterExit.TotalStudySec)
 				require.NoError(t, autoExit(repo, func() time.Time { return now.Add(30 * time.Second) }))
 				user, err := repo.ReadUser(ctx, nil, userID)
 				require.NoError(t, err)
 				assert.Equal(t, userAfterExit.TotalStudySec, user.TotalStudySec, "作業時間が二重に加算されている")
 				assert.Equal(t, userAfterExit.DailyTotalStudySec, user.DailyTotalStudySec)
-				assert.Equal(t, userAfterExit.RankPoint, user.RankPoint, "RP が二重に加算されている")
 				assert.True(t, userAfterExit.LastExited.Equal(user.LastExited))
 
 				replies := app.chat.Messages()
 				require.Len(t, replies, 1)
-				if command.name != "!my" && command.name != "!rank" { // この2つは未入室でも利用者の設定を変更する
+				if command.name != "!my" { // !my は未入室でも利用者の設定を変更する
 					notEntered := newCommandApp(repo)
 					require.NoError(t, command.run(notEntered.WorkspaceApp))
 					assert.Equal(t, notEntered.chat.Messages(), replies, "未入室のときと同じ返信になる")
@@ -418,7 +416,7 @@ func TestSeatCommandsRaceWithAutoExit(t *testing.T) {
 	}
 }
 
-// !my・!rank は座席の色を変えるために座席ドキュメント全体を書き込む。現在席の検索の直後に自動の休憩復帰が確定しても、
+// !my color は座席の色を変えるために座席ドキュメント全体を書き込む。現在席の検索の直後に自動の休憩復帰が確定しても、
 // 復帰前の状態へ書き戻さない。
 func TestSeatAppearanceCommandsRaceWithAutoResume(t *testing.T) {
 	integrationtest.RequireFirestoreEmulator(t)
@@ -436,9 +434,8 @@ func TestSeatAppearanceCommandsRaceWithAutoResume(t *testing.T) {
 		run  func(app *WorkspaceApp) error
 	}{
 		{"!my", func(app *WorkspaceApp) error {
-			return app.My(ctx, []utils.MyOption{{Type: utils.RankVisible, BoolValue: true}})
+			return app.My(ctx, []utils.MyOption{{Type: utils.FavoriteColor, StringValue: utils.ColorName700To1000}})
 		}},
-		{"!rank", func(app *WorkspaceApp) error { return app.Rank(ctx, &utils.CommandDetails{}) }},
 	} {
 		t.Run(command.name, func(t *testing.T) {
 			f := newSystemSeatMoveFixture(t, raceConstants, seat)
@@ -454,7 +451,7 @@ func TestSeatAppearanceCommandsRaceWithAutoResume(t *testing.T) {
 			require.Len(t, seats, 1)
 			assert.Equal(t, repository.WorkState, seats[0].State, "休憩復帰が取り消されている")
 			assert.True(t, seats[0].CurrentStateStartedAt.Equal(now))
-			assert.True(t, seats[0].Appearance.RankVisible, "ランク表示の変更が座席に反映される")
+			assert.Equal(t, utils.SeatAppearanceSchemaVersion, seats[0].Appearance.SchemaVersion, "席の見た目の更新が座席に反映される")
 		})
 	}
 }
@@ -767,7 +764,7 @@ func TestForceMoveFailureDoesNotAnnounceMove(t *testing.T) {
 	assert.Contains(t, messages[1], "1→2番席")
 }
 
-// 退室コマンドと自動退室が重なっても退室は1回だけ行われ、作業時間と RP は二重に加算されない。
+// 退室コマンドと自動退室が重なっても退室は1回だけ行われ、作業時間は二重に加算されない。
 func TestOutRaceWithAutoExitExitsOnce(t *testing.T) {
 	integrationtest.RequireFirestoreEmulator(t)
 	now := time.Date(2026, 10, 24, 12, 0, 0, 0, timeutil.JapanLocation())
