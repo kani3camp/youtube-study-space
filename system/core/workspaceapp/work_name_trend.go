@@ -508,13 +508,9 @@ func parseWorkNameTrendRankings(outputText string) ([]repository.WorkNameTrendRa
 		}
 
 		genre := *item.Genre
-		if stripped := stripTrailingExampleParentheticals(genre); stripped != genre {
-			if stripped == "" {
-				return nil, &WorkNameTrendResponseError{
-					FailureReason:  WorkNameTrendFailureSchemaMismatch,
-					ValidationCode: "genre_example_only",
-				}
-			}
+		// ジャンル名が例のかっこだけで、外すと空になる場合は、外す前の名前で保存する。
+		// 応答全体を捨てると、画面が古いトレンドのまま止まる害のほうが大きいため。
+		if stripped := stripTrailingExampleParentheticals(genre); stripped != "" {
 			genre = stripped
 		}
 
@@ -576,12 +572,16 @@ func normalizeWorkNameTrendRankings(rankings []repository.WorkNameTrendRanking) 
 }
 
 // stripTrailingExampleParentheticals は、ジャンル名の末尾に付いた「例を示すかっこ書き」だけを取り除く。
-// 例は examples に別で保存されるため、ジャンル名に重ねて持たない（AI が指示を守らなかった場合の最終防衛線）。
+// 例は examples に別で保存されるため、ジャンル名に重ねて持たない（AI が指示を守らなかった場合の保険）。
 //
-// 取り除く対象は、全角・半角どちらのかっこでも、かっこ内が例の印（「例」「例えば」「e.g.」「eg」「for example」）で
-// 始まるもの（例: 「語学（例：英単語、TOEIC）」「語学 (e.g. TOEIC)」「語学（例）」）。
-// 「C++（競プロ）」のように名前そのものに必要なかっこ書きは残す。
-// 取り除いた結果が空になる場合は空文字を返す。呼び出し側が不正な応答として扱う。
+// 誤って名前を削るほうが例が残るより害が大きいため、取り除くのは印がはっきりしたものだけにする。
+// 全角・半角どちらのかっこでも、かっこ内が次のいずれかで始まるものを外す。
+//   - 「例」の直後に全角・半角のコロンか空白が続く、または「例」だけ（「（例：英単語）」「（例 英単語）」「（例）」）
+//   - 「例えば」「たとえば」
+//   - 「e.g.」、および区切り（コロン・ピリオド・カンマ・空白）が続く「e.g」「eg」「for example」
+//
+// 「C++（競プロ）」「Java（例外処理・ログ設計）」のような名前そのもののかっこ書きは残す。
+// 取り除いた結果が空になる場合は空文字を返す。呼び出し側が元の名前へ戻す。
 func stripTrailingExampleParentheticals(genre string) string {
 	s := strings.TrimSpace(genre)
 	for {
@@ -629,32 +629,31 @@ func isExampleMarkerContent(inner string) bool {
 	inner = strings.TrimSpace(inner)
 	lower := strings.ToLower(inner)
 
-	for _, marker := range []string{"e.g.", "e.g", "for example"} {
-		if strings.HasPrefix(lower, marker) {
+	if strings.HasPrefix(lower, "e.g.") {
+		return true
+	}
+	for _, marker := range []string{"e.g", "eg", "for example"} {
+		if rest, ok := strings.CutPrefix(lower, marker); ok && startsWithMarkerDelimiter(rest, ":：.,，、") {
 			return true
 		}
-	}
-	// 英字の "eg" は "Egypt" などと区別するため、直後が英数字でないときだけ印とみなす。
-	if rest, ok := strings.CutPrefix(lower, "eg"); ok {
-		next, _ := utf8.DecodeRuneInString(rest)
-		return rest == "" || (!unicode.IsLetter(next) && !unicode.IsDigit(next))
 	}
 
 	// 「例えば」は名前そのものの語としてかっこの先頭に来ることがないため、区切りなしでも印とみなす。
 	if strings.HasPrefix(inner, "例えば") || strings.HasPrefix(inner, "たとえば") {
 		return true
 	}
+	// 「例」は「例外」「例題」などの語の先頭でもあるため、直後が区切りのときだけ印とみなす。
 	if rest, ok := strings.CutPrefix(inner, "例"); ok {
-		if rest == "" {
-			return true
-		}
-		next, _ := utf8.DecodeRuneInString(rest)
-		if unicode.IsSpace(next) || strings.ContainsRune(":：、，,", next) {
-			return true
-		}
-		// 区切りなしの「（例英単語、TOEIC）」は、列挙の区切りを含むときだけ例とみなす。
-		// 「（例外処理）」「（例題集）」のような名前そのもののかっこは残す。
-		return strings.ContainsAny(rest, "、，,・/／")
+		return startsWithMarkerDelimiter(rest, ":：")
 	}
 	return false
+}
+
+// startsWithMarkerDelimiter は、rest が空か、先頭が空白または delimiters のいずれかかを返す。
+func startsWithMarkerDelimiter(rest string, delimiters string) bool {
+	if rest == "" {
+		return true
+	}
+	next, _ := utf8.DecodeRuneInString(rest)
+	return unicode.IsSpace(next) || strings.ContainsRune(delimiters, next)
 }

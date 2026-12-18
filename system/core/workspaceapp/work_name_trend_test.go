@@ -956,13 +956,18 @@ func TestStripTrailingExampleParentheticals(t *testing.T) {
 		{"全角かっこに半角コロン", "語学（例: 英単語）", "語学"},
 		{"半角かっこに全角コロン", "語学(例：英単語)", "語学"},
 		{"コロンなしで空白区切り", "語学（例 英単語、TOEIC）", "語学"},
-		{"コロンも空白もなく列挙が続く", "語学（例英単語、TOEIC）", "語学"},
+		{"区切りのない「例」は推測せず残す", "語学（例英単語、TOEIC）", "語学（例英単語、TOEIC）"},
+		{"例外で始まり列挙の区切りを含む名前", "Java（例外処理・ログ設計）", "Java（例外処理・ログ設計）"},
+		{"例題で始まり列挙の区切りを含む名前", "数学（例題集・過去問）", "数学（例題集・過去問）"},
+		{"例題で始まり読点を含む名前", "数学（例題、演習）", "数学（例題、演習）"},
 		{"例えば", "語学（例えば英単語）", "語学"},
 		{"例のみ", "語学（例）", "語学"},
 		{"かっこの前後の空白", "  語学  （ 例 ： 英単語 ）  ", "語学"},
 		{"e.g.", "Study (e.g. TOEIC, math)", "Study"},
 		{"e.g. 大文字とコロン", "Study（E.G.: TOEIC）", "Study"},
 		{"eg", "Study (eg: TOEIC)", "Study"},
+		{"egに続くコロンなし", "Study (eg TOEIC)", "Study"},
+		{"egの直後に文字が続く", "Study (egg)", "Study (egg)"},
 		{"for example", "Study (for example: TOEIC)", "Study"},
 		{"例のかっこの中の入れ子", "プログラミング（例：Go（言語）、Rust）", "プログラミング"},
 		{"例のかっこが連続", "語学（例：英単語）（例：TOEIC）", "語学"},
@@ -978,6 +983,7 @@ func TestStripTrailingExampleParentheticals(t *testing.T) {
 		{"閉じかっこが対応しない", "語学 例：英単語）", "語学 例：英単語）"},
 		{"開きかっこだけ", "語学（例：英単語", "語学（例：英単語"},
 		{"例のかっこだけで空になる", "（例：英単語、TOEIC）", ""},
+		{"区切りのない例題だけの名前は空にならない", "（例題集・過去問）", "（例題集・過去問）"},
 		{"例のかっこだけ（半角）", "(e.g. TOEIC)", ""},
 		{"例のかっこが重なって空になる", "（例）（例：A）", ""},
 	}
@@ -1011,13 +1017,26 @@ func TestParseWorkNameTrendRankings_StripsExampleParentheticalFromGenre(t *testi
 		assert.Equal(t, []string{"英単語（例：unit1）"}, rankings[0].Examples)
 	})
 
-	t.Run("例のかっこだけのジャンル名は不正な応答として拒否する", func(t *testing.T) {
-		_, err := parseWorkNameTrendRankings(`{"rankings":[{"rank":1,"genre":"（例：英単語）","count":1,"examples":["英単語"]}]}`)
+	t.Run("例のかっこだけのジャンル名は、外す前の名前のまま保存する", func(t *testing.T) {
+		rankings, err := parseWorkNameTrendRankings(`{"rankings":[{"rank":1,"genre":"（例：英単語）","count":1,"examples":["英単語"]}]}`)
 
-		var respErr *WorkNameTrendResponseError
-		require.ErrorAs(t, err, &respErr)
-		assert.Equal(t, WorkNameTrendFailureSchemaMismatch, respErr.FailureReason)
-		assert.Equal(t, "genre_example_only", respErr.ValidationCode)
+		require.NoError(t, err)
+		assert.Equal(t, []repository.WorkNameTrendRanking{
+			{Rank: 1, Genre: "（例：英単語）", Count: 1, Examples: []string{"英単語"}},
+		}, rankings)
+	})
+
+	t.Run("例で始まる名前のかっこは残し、応答全体も受理する", func(t *testing.T) {
+		rankings, err := parseWorkNameTrendRankings(`{"rankings":[` +
+			`{"rank":1,"genre":"Java（例外処理・ログ設計）","count":2,"examples":["例外処理"]},` +
+			`{"rank":2,"genre":"（例題集・過去問）","count":1,"examples":["過去問"]}` +
+			`]}`)
+
+		require.NoError(t, err)
+		assert.Equal(t, []repository.WorkNameTrendRanking{
+			{Rank: 1, Genre: "Java（例外処理・ログ設計）", Count: 2, Examples: []string{"例外処理"}},
+			{Rank: 2, Genre: "（例題集・過去問）", Count: 1, Examples: []string{"過去問"}},
+		}, rankings)
 	})
 }
 
