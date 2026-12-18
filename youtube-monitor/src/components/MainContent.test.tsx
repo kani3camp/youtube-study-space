@@ -154,8 +154,6 @@ describe('MainContent paging', () => {
 		appearance: {
 			schema_version: 1,
 			top_bar_color: '#000000',
-			rank: 0,
-			rank_visible: false,
 			num_stars: 0,
 		},
 		menu_code: '',

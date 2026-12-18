@@ -29,8 +29,6 @@ const createSeat = (seatId: number, variant: number): Seat => {
 		appearance: {
 			schema_version: 2,
 			top_bar_color: variant % 2 === 0 ? '#5BD27D' : '#FF9B71',
-			rank: Math.min(variant + 1, 10),
-			rank_visible: variant === 4,
 			num_stars: variant === 4 ? 5 : 0,
 		},
 		menu_code: variant === 4 ? 'coffee' : '',

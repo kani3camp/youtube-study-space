@@ -35,8 +35,6 @@ const seatWithId = (seatId: number): Seat => ({
 	appearance: {
 		schema_version: 2,
 		top_bar_color: '#000000',
-		rank: 1,
-		rank_visible: true,
 		num_stars: 0,
 	},
 	menu_code: '',
