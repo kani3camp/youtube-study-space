@@ -411,6 +411,20 @@ func (mr *MockRepositoryMockRecorder) GetUsersActiveAfterDate(ctx, date any) *go
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetUsersActiveAfterDate", reflect.TypeOf((*MockRepository)(nil).GetUsersActiveAfterDate), ctx, date)
 }
 
+// MarkBotActive mocks base method.
+func (m *MockRepository) MarkBotActive(ctx context.Context) error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "MarkBotActive", ctx)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// MarkBotActive indicates an expected call of MarkBotActive.
+func (mr *MockRepositoryMockRecorder) MarkBotActive(ctx any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "MarkBotActive", reflect.TypeOf((*MockRepository)(nil).MarkBotActive), ctx)
+}
+
 // ReadActiveWorkNameSeats mocks base method.
 func (m *MockRepository) ReadActiveWorkNameSeats(ctx context.Context, isMemberSeat bool) ([]repository.SeatDoc, error) {
 	m.ctrl.T.Helper()

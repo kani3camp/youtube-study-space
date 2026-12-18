@@ -48,6 +48,7 @@ const ( // TODO: ~~CollectionName, DocProperty~~に変更
 
 	NextPageTokenDocProperty = "youtube-live-chat-next-page-token"
 	LiveChatIDDocProperty    = "youtube-live-chat-id"
+	BotActiveAtDocProperty   = "bot-active-at"
 
 	LastEnteredDocProperty                 = "last-entered"
 	LastExitedDocProperty                  = "last-exited"

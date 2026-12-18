@@ -62,6 +62,9 @@ type watch struct {
 	streamCalls    int
 	transportErr   error // 設定したとき、応答の代わりに返すエラー
 
+	botActiveAt time.Time // Bot の最後の記録。ゼロなら、記録を残す版の Bot を動かしたことがない
+	botRunning  bool      // true の間は、確認のたびに Bot の記録が新しくなっている
+
 	state            repository.LiveStreamWatchStateDoc
 	saves            int
 	readErr, saveErr error
@@ -175,9 +178,13 @@ func (w *watch) SendMessage(ctx context.Context, message string) error {
 }
 
 func (w *watch) check() CheckResult {
+	if w.botRunning {
+		w.botActiveAt = w.now.Add(-10 * time.Second)
+	}
 	checker := &LiveStreamChecker{
 		repository:     w,
 		alertOwnerBot:  w,
+		credentials:    repository.CredentialsConfigDoc{BotActiveAt: w.botActiveAt},
 		youtubeOptions: w.youtubeOptions(),
 		now:            func() time.Time { return w.now },
 	}

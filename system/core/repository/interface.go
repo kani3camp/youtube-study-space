@@ -28,6 +28,7 @@ type Repository interface {
 	ReadLiveChatPosition(ctx context.Context) (LiveChatPosition, error)
 	UpdateLiveChatPosition(ctx context.Context, position LiveChatPosition) error
 	SwitchLiveChat(ctx context.Context, liveChatID string) error
+	MarkBotActive(ctx context.Context) error
 
 	// Live Stream Watch Operations
 	ReadLiveStreamWatchState(ctx context.Context) (LiveStreamWatchStateDoc, error)

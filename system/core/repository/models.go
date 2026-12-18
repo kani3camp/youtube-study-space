@@ -104,6 +104,11 @@ type CredentialsConfigDoc struct {
 
 	YoutubeLiveChatID            string `firestore:"youtube-live-chat-id"`
 	YoutubeLiveChatNextPageToken string `firestore:"youtube-live-chat-next-page-token"`
+
+	// BotActiveAt は、Bot のチャットの処理のループが最後に進んだ時刻。配信監視の Lambda が、Bot の停止に気づくために読む。
+	// 認証情報ではないが、取得位置の保存に相乗りして書き込みを増やさないよう、同じ文書に置く。
+	// NOTE: 文書の更新時刻では代わりにならない。中身が同じ保存では進まず、Bot 以外の更新（配信の切り替わりなど）では進むため。
+	BotActiveAt time.Time `firestore:"bot-active-at"`
 }
 
 // LiveChatPosition は、どのライブチャットのどこまでを取得したかを表す。
@@ -126,7 +131,11 @@ type LiveStreamWatchNotice struct {
 type LiveStreamWatchStateDoc struct {
 	Problem      LiveStreamWatchNotice `firestore:"problem"`       // 配信の異常
 	CheckFailure LiveStreamWatchNotice `firestore:"check-failure"` // 確認そのものの失敗
-	SavedAt      time.Time             `firestore:"saved-at"`
+	BotStopped   LiveStreamWatchNotice `firestore:"bot-stopped"`   // Bot の停止
+	// NoBroadcastSince は、配信中の枠がない状態が続いている始まりの時刻。枠があると確かめられたら空にする。
+	// 配信の異常の通知の記録（Problem）とは別に持つ。別の異常を知らせた後で枠がなくなっても、枠がない長さを数えられるようにするため。
+	NoBroadcastSince time.Time `firestore:"no-broadcast-since"`
+	SavedAt          time.Time `firestore:"saved-at"`
 }
 
 // ErrLiveStreamWatchStateChanged は、配信監視の記録が、読んだ後にほかの回に書き換えられていたことを表す。
@@ -140,7 +149,8 @@ func (n LiveStreamWatchNotice) Equal(other LiveStreamWatchNotice) bool {
 
 // Equal は、記録の中身が同じかを返す。
 func (s LiveStreamWatchStateDoc) Equal(other LiveStreamWatchStateDoc) bool {
-	return s.Problem.Equal(other.Problem) && s.CheckFailure.Equal(other.CheckFailure) && s.SavedAt.Equal(other.SavedAt)
+	return s.Problem.Equal(other.Problem) && s.CheckFailure.Equal(other.CheckFailure) && s.BotStopped.Equal(other.BotStopped) &&
+		s.NoBroadcastSince.Equal(other.NoBroadcastSince) && s.SavedAt.Equal(other.SavedAt)
 }
 
 type SeatState string

@@ -85,6 +85,7 @@ const (
 	problemInputStopped   problemKind = "input_stopped"    // 入力の状態が異常
 	problemInputUnhealthy problemKind = "input_unhealthy"  // 入力は届いているが品質が悪い
 	problemCheckFailed    problemKind = "check_failed"     // 確認そのものに失敗し、配信の状態が分からない
+	problemBotStopped     problemKind = "bot_stopped"      // Bot が動いていない。ほかの種類とは同時に起きる
 )
 
 // CheckResult は1回分の監視結果。
@@ -92,6 +93,11 @@ type CheckResult struct {
 	problem     problemKind
 	description string // 通知に書く異常の説明
 	err         error  // problemCheckFailed のときだけ。本文は失敗した処理の名前だけで、原因は Unwrap で取り出す
+}
+
+// broadcasting は、配信中の枠があると確かめられたかを返す。
+func (result CheckResult) broadcasting() bool {
+	return result.problem != problemNoBroadcast && result.problem != problemCheckFailed
 }
 
 // Check は配信中の枠と、枠に対応するストリームの状態を1回ずつ取得して、監視結果にまとめる。

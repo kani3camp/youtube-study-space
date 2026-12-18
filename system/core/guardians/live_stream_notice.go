@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"time"
 
@@ -40,8 +41,8 @@ const (
 
 // Report は監視結果を前の回までの記録と比べ、異常の初報・間隔を空けたまとめ・復旧だけをオーナーに知らせる。
 //
-// 配信の異常と、確認そのものの失敗は別々に数える。確認できない間は配信の状態が分からないので、
-// 配信の異常の記録はそのまま残し、確認できた回の結果で続きを判断する。
+// 配信の異常・確認そのものの失敗・Bot の停止は別々に数え、同時に起きたらそれぞれ知らせる。
+// 確認できない間は配信の状態が分からないので、配信の異常の記録はそのまま残し、確認できた回の結果で続きを判断する。
 //
 // Lambda は回ごとに別のプロセスになり、前の回と重なって動くこともあるため、記録は Firestore に置き、
 // 読んだときのままの場合だけ書き換える（ReplaceLiveStreamWatchState）。知らせる回は、送る前に「知らせた」記録を書いて
@@ -55,8 +56,8 @@ func (checker *LiveStreamChecker) Report(ctx context.Context, result CheckResult
 	saved, err := checker.readState(ctx)
 	if err != nil {
 		// 今の記録が分からないので書き換えない。書き換えると、ほかの異常の始まりや知らせた記録を消してしまう。
-		if result.problem != problemNone {
-			checker.sendToOwner(ctx, unrecordedMessage(result))
+		for _, problem := range checker.problemsWithoutRecord(result, now) {
+			checker.sendToOwner(ctx, unrecordedMessage(problem))
 		}
 		return
 	}
@@ -81,6 +82,8 @@ func (checker *LiveStreamChecker) Report(ctx context.Context, result CheckResult
 			started = trackProblem(&state, problemField, &pending, problemConfirmDuration, result, now)
 		}
 	}
+	trackNoBroadcast(&state, result, now)
+	botStarted := checker.trackBot(&state, &pending, result, now)
 	state = withSavedAt(state, saved, now)
 	if state.Equal(saved) {
 		return
@@ -96,9 +99,12 @@ func (checker *LiveStreamChecker) Report(ctx context.Context, result CheckResult
 		for _, p := range pending {
 			checker.sendToOwner(ctx, p.message)
 		}
+		// 始まりの時刻を残せないと、次の回も最初の異常に見えて、いつまでも知らせられない。
 		if started {
-			// 始まりの時刻を残せないと、次の回も最初の異常に見えて、いつまでも知らせられない。
 			checker.sendToOwner(ctx, unrecordedMessage(result))
+		}
+		if botStarted && checker.botOverdue(now) {
+			checker.sendToOwner(ctx, unrecordedMessage(checker.botResult(now)))
 		}
 		return
 	}
@@ -157,9 +163,10 @@ type pendingNotice struct {
 // withSavedAt は、記録を保存する時刻を決める。異常の記録がなければ空にし、変わったときと、異常が続く間の一定時間ごとに進める。
 func withSavedAt(state, saved repository.LiveStreamWatchStateDoc, now time.Time) repository.LiveStreamWatchStateDoc {
 	switch {
-	case isEmpty(state.Problem) && isEmpty(state.CheckFailure):
+	case !hasRecord(state):
 		state.SavedAt = time.Time{}
 	case !state.Problem.Equal(saved.Problem) || !state.CheckFailure.Equal(saved.CheckFailure) ||
+		!state.BotStopped.Equal(saved.BotStopped) || !state.NoBroadcastSince.Equal(saved.NoBroadcastSince) ||
 		saved.SavedAt.IsZero() || now.Sub(saved.SavedAt) >= stateRefreshInterval:
 		state.SavedAt = now
 	default:
@@ -168,33 +175,79 @@ func withSavedAt(state, saved repository.LiveStreamWatchStateDoc, now time.Time)
 	return state
 }
 
+// problemsWithoutRecord は、前の回までの記録を使えないときに、すぐに知らせる異常を返す。
+func (checker *LiveStreamChecker) problemsWithoutRecord(result CheckResult, now time.Time) []CheckResult {
+	var problems []CheckResult
+	if result.problem != problemNone {
+		problems = append(problems, result)
+	}
+	if result.broadcasting() && checker.botOverdue(now) {
+		problems = append(problems, checker.botResult(now))
+	}
+	return problems
+}
+
 // reportWithBrokenRecord は、矛盾した記録を新しい記録で置き換え、異常があればすぐに知らせる。次の回からは通常の間隔に戻す。
 func (checker *LiveStreamChecker) reportWithBrokenRecord(
 	ctx context.Context, saved repository.LiveStreamWatchStateDoc, result CheckResult, now time.Time,
 ) {
-	if result.problem == problemNone {
-		if err := checker.replaceState(ctx, saved, repository.LiveStreamWatchStateDoc{}); err != nil && !errors.Is(err, repository.ErrLiveStreamWatchStateChanged) {
-			slog.WarnContext(ctx, "failed to discard inconsistent live stream watch state", logging.ErrorClassAttrs("watch_state_save_failed", err)...)
-		}
-		return
+	var state repository.LiveStreamWatchStateDoc
+	var sent []pendingNotice
+	for _, problem := range checker.problemsWithoutRecord(result, now) {
+		field := fieldOf(problem)
+		*field(&state) = notified(repository.LiveStreamWatchNotice{Since: now}, problem, now)
+		sent = append(sent, pendingNotice{field: field, message: unrecordedMessage(problem)})
 	}
-	state := repository.LiveStreamWatchStateDoc{SavedAt: now}
-	notice := notified(repository.LiveStreamWatchNotice{Since: now}, result, now)
-	if result.problem == problemCheckFailed {
-		state.CheckFailure = notice
-	} else {
-		state.Problem = notice
+	trackNoBroadcast(&state, result, now)
+	if hasRecord(state) {
+		state.SavedAt = now
 	}
 	err := checker.replaceState(ctx, saved, state)
 	if errors.Is(err, repository.ErrLiveStreamWatchStateChanged) {
 		return // ほかの回が先に記録を作り直した
 	}
-	if !checker.sendToOwner(ctx, unrecordedMessage(result)) && err == nil {
-		// 送れなかったので、矛盾した記録に戻し、次の回にもう一度すぐ知らせる。
-		if err := checker.replaceState(ctx, state, saved); err != nil {
-			slog.WarnContext(ctx, "failed to record undelivered live stream notice", logging.ErrorClassAttrs("watch_state_save_failed", err)...)
+	if err != nil {
+		// 記録を作り直せなくても、知らせる側に倒す。
+		for _, p := range sent {
+			checker.sendToOwner(ctx, p.message)
+		}
+		return
+	}
+	reverted, undelivered := state, false
+	for _, p := range sent {
+		if !checker.sendToOwner(ctx, p.message) {
+			*p.field(&reverted) = repository.LiveStreamWatchNotice{}
+			undelivered = true
 		}
 	}
+	if !undelivered {
+		return
+	}
+	if !hasNotice(reverted) && len(sent) > 0 {
+		// 1通も送れなかったので、矛盾した記録に戻し、次の回にもう一度すぐ知らせる。
+		reverted = saved
+	}
+	if err := checker.replaceState(ctx, state, reverted); err != nil {
+		slog.WarnContext(ctx, "failed to record undelivered live stream notice", logging.ErrorClassAttrs("watch_state_save_failed", err)...)
+	}
+}
+
+// trackNoBroadcast は、配信中の枠がない状態の始まりを記録する。確認に失敗した回は分からないので、そのまま残す。
+func trackNoBroadcast(state *repository.LiveStreamWatchStateDoc, result CheckResult, now time.Time) {
+	switch {
+	case result.problem == problemNoBroadcast:
+		if state.NoBroadcastSince.IsZero() {
+			state.NoBroadcastSince = now
+		}
+	case result.broadcasting():
+		state.NoBroadcastSince = time.Time{}
+	}
+}
+
+// noBroadcastConfirmed は、配信中の枠がない状態が、配信の異常として知らせる長さまで続いているかを返す。
+// 通知の記録とは別に数えるので、ほかの異常を知らせた後でも、短い空白と、配信を終えたことを見分けられる。
+func noBroadcastConfirmed(state repository.LiveStreamWatchStateDoc, now time.Time) bool {
+	return !state.NoBroadcastSince.IsZero() && now.Sub(state.NoBroadcastSince) >= problemConfirmDuration
 }
 
 // noticeField は、記録のうち1つの異常の欄を選ぶ。
@@ -206,6 +259,22 @@ func problemField(s *repository.LiveStreamWatchStateDoc) *repository.LiveStreamW
 
 func checkFailureField(s *repository.LiveStreamWatchStateDoc) *repository.LiveStreamWatchNotice {
 	return &s.CheckFailure
+}
+
+func botStoppedField(s *repository.LiveStreamWatchStateDoc) *repository.LiveStreamWatchNotice {
+	return &s.BotStopped
+}
+
+// fieldOf は、problem の種類の異常を記録する欄を返す。
+func fieldOf(problem CheckResult) noticeField {
+	switch problem.problem {
+	case problemCheckFailed:
+		return checkFailureField
+	case problemBotStopped:
+		return botStoppedField
+	default:
+		return problemField
+	}
 }
 
 // trackProblem は続いている異常を記録し、時期が来ていれば知らせる通知を pending に足す。
@@ -240,10 +309,23 @@ func isEmpty(notice repository.LiveStreamWatchNotice) bool {
 	return notice.Since.IsZero() && notice.LastNotifiedAt.IsZero() && notice.Count == 0
 }
 
+func notices(state repository.LiveStreamWatchStateDoc) []repository.LiveStreamWatchNotice {
+	return []repository.LiveStreamWatchNotice{state.Problem, state.CheckFailure, state.BotStopped}
+}
+
+func hasNotice(state repository.LiveStreamWatchStateDoc) bool {
+	return slices.ContainsFunc(notices(state), func(notice repository.LiveStreamWatchNotice) bool { return !isEmpty(notice) })
+}
+
+// hasRecord は、次の回へ引き継ぐ記録があるかを返す。
+func hasRecord(state repository.LiveStreamWatchStateDoc) bool {
+	return hasNotice(state) || !state.NoBroadcastSince.IsZero()
+}
+
 // isConsistent は、この監視が保存しうる記録かを返す。未来の時刻などをそのまま使うと、その時刻まで知らせなくなる。
 func isConsistent(state repository.LiveStreamWatchStateDoc, now time.Time) bool {
 	limit := now.Add(clockSkewTolerance)
-	for _, notice := range []repository.LiveStreamWatchNotice{state.Problem, state.CheckFailure} {
+	for _, notice := range notices(state) {
 		if isEmpty(notice) {
 			continue
 		}
@@ -257,8 +339,7 @@ func isConsistent(state repository.LiveStreamWatchStateDoc, now time.Time) bool 
 			return false
 		}
 	}
-	hasNotice := !isEmpty(state.Problem) || !isEmpty(state.CheckFailure)
-	return !state.SavedAt.After(limit) && hasNotice != state.SavedAt.IsZero()
+	return !state.SavedAt.After(limit) && !state.NoBroadcastSince.After(limit) && hasRecord(state) != state.SavedAt.IsZero()
 }
 
 func noticeDue(notice repository.LiveStreamWatchNotice, confirm time.Duration, result CheckResult, now time.Time) bool {
@@ -305,6 +386,10 @@ func problemMessage(notice, next repository.LiveStreamWatchNotice, result CheckR
 	schedule := fmt.Sprintf("続く場合、次は約%s後に知らせます。", interval)
 	if notice.Count == 0 {
 		schedule = fmt.Sprintf("続く間は間隔を空けて（次は約%s後）、直ったら1回知らせます。", interval)
+	}
+	if result.problem == problemBotStopped {
+		// 続いている長さは、見つけてからではなく最後に動いた時刻から数えて、result に書いてある。
+		return fmt.Sprintf("配信監視: %s。%s", result.description, schedule)
 	}
 	return fmt.Sprintf("配信監視: %s。%sが%s続いています（%sから）。%s%s",
 		result.description, subject, formatDuration(now.Sub(notice.Since)), formatJST(notice.Since), schedule, errorLine(result.err))

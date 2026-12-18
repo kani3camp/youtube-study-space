@@ -266,7 +266,7 @@ func (c *FirestoreControllerImplements) ReadLiveChatPosition(ctx context.Context
 	}, nil
 }
 
-// UpdateLiveChatPosition は、ライブチャット ID と取得位置を1回の更新で保存する。
+// UpdateLiveChatPosition は、ライブチャット ID と取得位置を、Bot が動いている時刻と一緒に1回の更新で保存する。
 // 取得している間に返信側が SwitchLiveChat で切り替えていても、別のチャットの取得位置と混ざらない。
 // そのときは前のチャットの組に戻るが、次の取得が終了したチャットとして拒否され、もう一度切り替わる。
 func (c *FirestoreControllerImplements) UpdateLiveChatPosition(ctx context.Context, position LiveChatPosition) error {
@@ -274,7 +274,14 @@ func (c *FirestoreControllerImplements) UpdateLiveChatPosition(ctx context.Conte
 	return c.update(ctx, nil, ref, []firestore.Update{
 		{Path: LiveChatIDDocProperty, Value: position.LiveChatID},
 		{Path: NextPageTokenDocProperty, Value: position.PageToken},
+		{Path: BotActiveAtDocProperty, Value: firestore.ServerTimestamp},
 	})
+}
+
+// MarkBotActive は、取得位置を変えずに、Bot が動いている時刻だけを進める。
+func (c *FirestoreControllerImplements) MarkBotActive(ctx context.Context) error {
+	ref := c.configCollection().Doc(CredentialsConfigDocName)
+	return c.update(ctx, nil, ref, []firestore.Update{{Path: BotActiveAtDocProperty, Value: firestore.ServerTimestamp}})
 }
 
 // SwitchLiveChat は、ライブチャット ID の変更と、前のチャットの取得位置の破棄を1回の更新で行う。

@@ -286,6 +286,7 @@ func checkDesiredMaxSeats(ctx context.Context, app *workspaceapp.WorkspaceApp) {
 type chatApp interface {
 	GetLiveChatPosition(ctx context.Context) (repository.LiveChatPosition, error)
 	SaveLiveChatPosition(ctx context.Context, position repository.LiveChatPosition) error
+	MarkBotActive(ctx context.Context)
 	ListLiveChatMessages(ctx context.Context, position repository.LiveChatPosition) (youtubebot.LiveChatPage, error)
 	ProcessMessage(ctx context.Context, ngWordConfig workspaceapp.NGWordConfig, commandString, userID, userDisplayName, userProfileImageURL string, isChatModerator, isChatOwner, isChatMember bool) error
 	MessageToLiveChat(ctx context.Context, message string)
@@ -362,6 +363,9 @@ func (l *chatLoop) run(ctx, stopCtx context.Context) {
 			page, lastChatFetched, err = fetchLiveChatPage(ctx, l.app, from)
 			if err != nil {
 				chatNotice.failed(ctx, err)
+				// 取得の失敗はこの Bot が知らせているので、YouTube の不調を、配信監視に Bot の停止と取り違えさせない。
+				// 停止の合図を受けた後は記録が要らないので、待たずに終われるよう stopCtx を渡す。
+				l.app.MarkBotActive(stopCtx)
 				waitSeconds := CalculateRetryIntervalSec(RetryIntervalCalculationBase, chatNotice.count)
 				waitOrStop(stopCtx, time.Duration(waitSeconds)*time.Second)
 				continue
