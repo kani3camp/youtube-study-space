@@ -179,7 +179,7 @@ Bot の環境変数 `MENU_CATALOG_URL` に公開された `menu.json` の `https
 
 - **未設定・空白だけ・不正な値では、コマンド自体が無効**で、これらの発言には今までどおり何も返さない（`!my page` は項目なしの `!my` と同じ案内になる）。マイページは告知前のため、利用者にコマンドの存在を見せない。不正な値のときは、値を出さずに理由だけを起動時に1回警告する。
 - 値は `https` の絶対 URL（ホスト必須、全体で64文字以内、印字できる ASCII のみ）に限る。user 情報・query・fragment を含むものは不正とする。利用者ごとの値や token は入れない。
-- 返信は、この URL に固定の UTM（`utm_source=youtube` / `utm_medium=live_chat` / `utm_campaign=mypage` / `utm_content=bot_command`）を付けたものと短い一言。入室していない人も使える。コマンド自体は座席・利用者・作業時間のデータを読み書きしない（初めて発言した人の登録は、ほかの発言と同じく行われる）。返信の頻度は `!info` / `!rank` と同じく制限しない。
+- 返信は、この URL に固定の UTM（`utm_source=youtube` / `utm_medium=live_chat` / `utm_campaign=mypage` / `utm_content=bot_command`）を付けたものと短い一言。入室していない人も使える。コマンド自体は座席・利用者・作業時間のデータを読み書きしない（初めて発言した人の登録は、ほかの発言と同じく行われる）。返信の頻度は `!info` と同じく制限しない。
 - `!my page` は `page` だけを指定したときの別名。ほかの項目と並べた場合（例: `!my page min 60`）は別名にせず、今までどおり `!my` の項目として処理する。
 - `!` の付け忘れの案内（`utils.DetectMissingPrefixHint`）には加えない。`app` / `page` は普通の単語として発言されうるうえ、未設定の環境では案内した書き方が使えないため。
 - 設定値を変えたら Bot を再起動する（起動時にだけ読む）。値を設定するのは Phase 1 の公開承認後。公開の段階は [`../docs/mypage/release/README.md`](../docs/mypage/release/README.md) を参照する。

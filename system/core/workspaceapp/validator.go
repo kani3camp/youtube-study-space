@@ -84,15 +84,15 @@ func (app *WorkspaceApp) ValidateInfo(_ utils.CommandDetails) string {
 }
 
 func (app *WorkspaceApp) ValidateMy(command utils.CommandDetails) string {
-	var isRankVisibleSet, isDefaultStudyMinSet, isFavoriteColorSet bool
+	var isRetiredRankSet, isDefaultStudyMinSet, isFavoriteColorSet bool
 
 	for _, option := range command.MyOptions {
 		switch option.Type {
-		case utils.RankVisible:
-			if isRankVisibleSet {
-				return "more than 2 RankVisible options."
+		case utils.RetiredRank:
+			if isRetiredRankSet {
+				return "more than 2 RetiredRank options."
 			}
-			isRankVisibleSet = true
+			isRetiredRankSet = true
 		case utils.DefaultStudyMin:
 			if isDefaultStudyMinSet {
 				return "more than 2 DefaultStudyMin options."

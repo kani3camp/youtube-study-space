@@ -47,8 +47,6 @@ function createBaseSeat(): Seat {
 		appearance: {
 			schema_version: 2,
 			top_bar_color: '#5BD27D',
-			rank: 5,
-			rank_visible: false,
 			num_stars: 0,
 		},
 		menu_code: '',
@@ -244,32 +242,23 @@ describe('SeatBox text fitting', () => {
 describe('SeatBox break', () => {
 	const breakLabel = '休憩中'
 
-	test('shows the label on a seat without rank and stars', () => {
+	test('shows the label on a seat without stars', () => {
 		renderSeat({ state: 'break', work_name: '資格' })
 		expect(screen.getByText(breakLabel)).toBeInTheDocument()
 		expect(screen.getByText('資格')).toBeInTheDocument()
 	})
 
-	test.each([
-		['rank', { rank: 10, rank_visible: true }],
-		['stars', { num_stars: 12 }],
-	])(
-		'shows only the leaf next to the %s on a general seat',
-		(_, appearance) => {
-			renderSeat({ state: 'break', appearance })
-			expect(screen.queryByText(breakLabel)).not.toBeInTheDocument()
-			expect(screen.getByLabelText(breakLabel)).toBeInTheDocument()
-			expect(screen.getByText(/^(R10|★×12)$/)).toBeInTheDocument()
-		},
-	)
+	test('shows only the leaf next to the stars on a general seat', () => {
+		renderSeat({ state: 'break', appearance: { num_stars: 12 } })
+		expect(screen.queryByText(breakLabel)).not.toBeInTheDocument()
+		expect(screen.getByLabelText(breakLabel)).toBeInTheDocument()
+		expect(screen.getByText('★×12')).toBeInTheDocument()
+	})
 
-	test('shows the label next to the rank on a member seat', () => {
-		renderSeat(
-			{ state: 'break', appearance: { rank: 10, rank_visible: true } },
-			memberSeat,
-		)
+	test('shows the label next to the stars on a member seat', () => {
+		renderSeat({ state: 'break', appearance: { num_stars: 12 } }, memberSeat)
 		expect(screen.getByText(breakLabel)).toBeInTheDocument()
-		expect(screen.getByText('R10')).toBeInTheDocument()
+		expect(screen.getByText('★×12')).toBeInTheDocument()
 	})
 
 	test.each([false, true])(
@@ -336,7 +325,7 @@ describe('SeatBox member time', () => {
 })
 
 describe('SeatBox SeatAppearance V2 contract', () => {
-	test('shows the rank badge instead of stars when rank is visible', () => {
+	test('shows stars from num_stars on a member seat', () => {
 		const baseSeat = createBaseSeat()
 		render(
 			<SeatBox
@@ -347,78 +336,58 @@ describe('SeatBox SeatAppearance V2 contract', () => {
 						appearance: {
 							...baseSeat.appearance,
 							top_bar_color: '#123456',
-							rank: 5,
-							rank_visible: true,
 							num_stars: 3,
 						},
 					},
 				})}
 			/>,
 		)
-		const badge = screen.getByLabelText('ランク R5')
-		expect(badge).toHaveTextContent('R5')
-		expect(badge).toHaveStyle({
-			color: '#4B3FA0',
-		})
-		expect(screen.queryByText('★×3')).not.toBeInTheDocument()
+		expect(screen.getByText('★×3')).toBeInTheDocument()
 		expect(screen.getByTestId('seat-accent-bar')).toHaveAttribute(
 			'data-schema-version',
 			'2',
 		)
 	})
 
-	test('shows stars when rank is hidden', () => {
+	test('shows no stars below 1000 hours', () => {
+		renderSeat({ appearance: { num_stars: 0 } })
+		expect(screen.queryByText(/^★×/)).not.toBeInTheDocument()
+	})
+
+	// ランク機能の終了前に保存された席は rank・rank-visible を持つが、読み込み側が落とすので描画には届かない。
+	// 届いたとしても、王冠（ランクの札）は描かない。
+	test.each([false, true])(
+		'never draws a rank badge, even if the seat data still carries rank fields (member: %s)',
+		(memberOnly) => {
+			const baseSeat = createBaseSeat()
+			const legacyAppearance = {
+				...baseSeat.appearance,
+				num_stars: 2,
+				rank: 10,
+				rank_visible: true,
+			}
+			render(
+				<SeatBox
+					{...createBaseProps({
+						memberOnly,
+						processingSeat: { ...baseSeat, appearance: legacyAppearance },
+					})}
+				/>,
+			)
+			expect(screen.queryByLabelText(/^ランク/)).not.toBeInTheDocument()
+			expect(screen.queryByText(/^R\d+$/)).not.toBeInTheDocument()
+			expect(screen.getByText('★×2')).toBeInTheDocument()
+		},
+	)
+
+	test('uses top-bar-color for the accent bar', () => {
 		const baseSeat = createBaseSeat()
 		render(
 			<SeatBox
 				{...createBaseProps({
-					memberOnly: true,
 					processingSeat: {
 						...baseSeat,
-						appearance: {
-							...baseSeat.appearance,
-							top_bar_color: '#123456',
-							rank: 5,
-							rank_visible: false,
-							num_stars: 2,
-						},
-					},
-				})}
-			/>,
-		)
-		expect(screen.queryByLabelText('ランク R5')).not.toBeInTheDocument()
-		expect(screen.getByText('★×2')).toBeInTheDocument()
-	})
-
-	test('uses top-bar-color regardless of rank visibility', () => {
-		const baseSeat = createBaseSeat()
-		const { rerender } = render(
-			<SeatBox
-				{...createBaseProps({
-					processingSeat: {
-						...baseSeat,
-						appearance: {
-							...baseSeat.appearance,
-							top_bar_color: '#123456',
-							rank_visible: false,
-						},
-					},
-				})}
-			/>,
-		)
-		expect(screen.getByTestId('seat-accent-bar')).toHaveStyle({
-			backgroundColor: '#123456',
-		})
-		rerender(
-			<SeatBox
-				{...createBaseProps({
-					processingSeat: {
-						...baseSeat,
-						appearance: {
-							...baseSeat.appearance,
-							top_bar_color: '#123456',
-							rank_visible: true,
-						},
+						appearance: { ...baseSeat.appearance, top_bar_color: '#123456' },
 					},
 				})}
 			/>,

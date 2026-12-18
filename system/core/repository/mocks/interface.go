@@ -904,34 +904,6 @@ func (mr *MockRepositoryMockRecorder) UpdateUserLastRPProcessed(tx, userID, date
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "UpdateUserLastRPProcessed", reflect.TypeOf((*MockRepository)(nil).UpdateUserLastRPProcessed), tx, userID, date)
 }
 
-// UpdateUserRankPoint mocks base method.
-func (m *MockRepository) UpdateUserRankPoint(tx *firestore.Transaction, userID string, rp int) error {
-	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "UpdateUserRankPoint", tx, userID, rp)
-	ret0, _ := ret[0].(error)
-	return ret0
-}
-
-// UpdateUserRankPoint indicates an expected call of UpdateUserRankPoint.
-func (mr *MockRepositoryMockRecorder) UpdateUserRankPoint(tx, userID, rp any) *gomock.Call {
-	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "UpdateUserRankPoint", reflect.TypeOf((*MockRepository)(nil).UpdateUserRankPoint), tx, userID, rp)
-}
-
-// UpdateUserRankVisible mocks base method.
-func (m *MockRepository) UpdateUserRankVisible(tx *firestore.Transaction, userID string, rankVisible bool) error {
-	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "UpdateUserRankVisible", tx, userID, rankVisible)
-	ret0, _ := ret[0].(error)
-	return ret0
-}
-
-// UpdateUserRankVisible indicates an expected call of UpdateUserRankVisible.
-func (mr *MockRepositoryMockRecorder) UpdateUserRankVisible(tx, userID, rankVisible any) *gomock.Call {
-	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "UpdateUserRankVisible", reflect.TypeOf((*MockRepository)(nil).UpdateUserRankVisible), tx, userID, rankVisible)
-}
-
 // UpdateUserTotalTime mocks base method.
 func (m *MockRepository) UpdateUserTotalTime(tx *firestore.Transaction, userID string, newTotalTimeSec, newDailyTotalTimeSec int) error {
 	m.ctrl.T.Helper()

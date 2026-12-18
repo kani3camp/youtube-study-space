@@ -41,8 +41,6 @@ function firestoreSeatWithAppearance(appearance: unknown) {
 const canonicalAppearance = {
 	'schema-version': 2,
 	'top-bar-color': '#ABCDEF',
-	rank: 5,
-	'rank-visible': true,
 	'num-stars': 3,
 }
 
@@ -56,10 +54,39 @@ describe('firestoreSeatConverter SeatAppearance V2 contract', () => {
 		expect(seat.appearance).toEqual({
 			schema_version: 2,
 			top_bar_color: '#ABCDEF',
-			rank: 5,
-			rank_visible: true,
 			num_stars: 3,
 		})
+	})
+
+	// ランク機能の終了前に保存された席のデータは、rank・rank-visible を持つ。値がどうであれ表示には使わない。
+	test.each([
+		{ rank: 10, 'rank-visible': true },
+		{ rank: 1, 'rank-visible': false },
+		{ rank: 'R3', 'rank-visible': 'yes' },
+		{ rank: null, 'rank-visible': null },
+	])('ignores the retired rank fields (%o)', (retired) => {
+		const seat = firestoreSeatConverter.fromFirestore(
+			snapshotWith(
+				firestoreSeatWithAppearance({ ...canonicalAppearance, ...retired }),
+			),
+			{} as SnapshotOptions,
+		)
+
+		expect(seat.appearance).toEqual({
+			schema_version: 2,
+			top_bar_color: '#ABCDEF',
+			num_stars: 3,
+		})
+	})
+
+	test('reads a V2 appearance written without the retired rank fields', () => {
+		const seat = firestoreSeatConverter.fromFirestore(
+			snapshotWith(firestoreSeatWithAppearance(canonicalAppearance)),
+			{} as SnapshotOptions,
+		)
+
+		expect(seat.appearance).not.toHaveProperty('rank')
+		expect(seat.appearance).not.toHaveProperty('rank_visible')
 	})
 
 	test('ignores Release 1 legacy fields on a V2 document', () => {
@@ -78,8 +105,6 @@ describe('firestoreSeatConverter SeatAppearance V2 contract', () => {
 		expect(seat.appearance).toEqual({
 			schema_version: 2,
 			top_bar_color: '#ABCDEF',
-			rank: 5,
-			rank_visible: true,
 			num_stars: 3,
 		})
 	})
@@ -113,8 +138,6 @@ describe('firestoreSeatConverter SeatAppearance V2 contract', () => {
 
 	test.each([
 		{ name: 'top-bar-color', patch: { 'top-bar-color': undefined } },
-		{ name: 'rank', patch: { rank: undefined } },
-		{ name: 'rank-visible', patch: { 'rank-visible': undefined } },
 		{ name: 'num-stars', patch: { 'num-stars': undefined } },
 	])('rejects a malformed V2 appearance missing $name', ({ patch }) => {
 		expect(() =>
@@ -135,13 +158,13 @@ describe('firestoreSeatConverter SeatAppearance V2 contract', () => {
 			baseSeat({
 				schema_version: 2,
 				top_bar_color: '#ABCDEF',
-				rank: 5,
-				rank_visible: true,
 				num_stars: 3,
 			}),
 		)
 
 		expect(written.appearance).toEqual(canonicalAppearance)
+		expect(written.appearance).not.toHaveProperty('rank')
+		expect(written.appearance).not.toHaveProperty('rank-visible')
 		expect(written.appearance).not.toHaveProperty('color-code1')
 		expect(written.appearance).not.toHaveProperty('color-code2')
 		expect(written.appearance).not.toHaveProperty('color-gradient-enabled')

@@ -58,6 +58,17 @@ export function restrictionFrom(error: unknown): RestrictionCode | null {
 		: null
 }
 
+// 通信の失敗や混雑など、時間を置けば回復しうる失敗。認証の失効や利用制限は含めない。
+// APP_CHECK_REQUIREDは、通信できずにApp Checkのトークンを取れない場合も含む。
+export function isTemporaryFailure(error: unknown): error is RequestError {
+	return (
+		error instanceof RequestError &&
+		(error.status >= 500 ||
+			error.status === 429 ||
+			error.code === 'APP_CHECK_REQUIRED')
+	)
+}
+
 export type Loader = (
 	uid: string,
 	signal: AbortSignal,
@@ -173,6 +184,11 @@ export function mergeResponse(
 // fetch実装がAbortSignalを無視しても遅延レスポンスを無効にする。
 // 初回取得や手動更新を遅らせず、定期更新の費用を抑える。
 const VISIBLE_POLL_INTERVAL_MS = 5 * 60_000
+// 集計が欠けたときに全項目を取り直す間隔の上限。
+const DAY_DATA_RETRY_MAX_MS = 60 * 60_000
+
+// 保存済みのログインを一時的に確認できないときの、画面用のエラーコード。
+export const SESSION_UNCONFIRMED = 'SESSION_UNCONFIRMED'
 
 export class MyPageMemory {
 	private state: MemoryState = {
@@ -193,6 +209,9 @@ export class MyPageMemory {
 	private failures = 0
 	// 日付依存の集計（summary・recent）を同期済みとみなすJST日付。
 	private syncedDate: string | null = null
+	// 集計が欠けた全項目取得の記録。dateは取得を始めた時点のブラウザ時計のJST日付。
+	private dayDataMiss: { date: string; count: number; retryAt: number } | null =
+		null
 	private pendingManual = false
 	private ignoreAuthUntilSignedOut = false
 	private lastManual = Number.NEGATIVE_INFINITY
@@ -253,6 +272,7 @@ export class MyPageMemory {
 		this.epoch++
 		this.pendingManual = false
 		this.syncedDate = null
+		this.dayDataMiss = null
 		this.stop()
 		this.publish({
 			phase,
@@ -361,6 +381,23 @@ export class MyPageMemory {
 		this.clear('bootstrapping')
 	}
 
+	// 保存済みのログインを一時的に確認できない間の状態。本人を確定せず、個人データも持たない。
+	holdSession() {
+		this.uid = null
+		this.clear('bootstrapping', SESSION_UNCONFIRMED)
+	}
+
+	get holdingSession() {
+		return (
+			this.state.phase === 'bootstrapping' &&
+			this.state.error === SESSION_UNCONFIRMED
+		)
+	}
+
+	markSessionChecking() {
+		if (this.holdingSession) this.publish({ ...this.state, busy: true })
+	}
+
 	// reason は、ログアウト後のログイン画面で理由を案内するためのエラーコード。
 	async logout(reason?: string) {
 		this.ignoreAuthUntilSignedOut = true
@@ -404,6 +441,22 @@ export class MyPageMemory {
 		)
 	}
 
+	// 取り直しの間隔は、5分・5分・10分・20分・40分、以後60分。日付が変われば数え直す。
+	private recordDayDataMiss(date: string) {
+		const count =
+			this.dayDataMiss?.date === date ? this.dayDataMiss.count + 1 : 1
+		const delay = Math.min(
+			DAY_DATA_RETRY_MAX_MS,
+			VISIBLE_POLL_INTERVAL_MS * 2 ** Math.max(0, count - 2),
+		)
+		this.dayDataMiss = {
+			date,
+			count,
+			// 定期取得のタイマーがわずかに早く動いても、その回で取り直せるようにする。
+			retryAt: this.now() + delay - VISIBLE_POLL_INTERVAL_MS / 2,
+		}
+	}
+
 	async refresh(manual = false, periodic = false) {
 		if (
 			!this.canFetch() ||
@@ -429,16 +482,17 @@ export class MyPageMemory {
 		if (manual && this.now() - this.lastManual < 2000) return
 		if (manual) this.lastManual = this.now()
 		this.pendingManual = false
-		// 定期取得は、集計が現在のJST日付で同期済みの場合だけcurrentOnlyにする。
+		// 定期取得は、集計が現在のJST日付で同期済みの場合と、欠けた集計を取り直す時刻の前に
+		// currentOnlyにする。取り直しは定期取得に相乗りさせ、通信の回数を増やさない。
 		// 定期取得の判定には取得開始時点のthis.now()のJST日付を使う。
 		const requestDate = jstDate(this.now())
 		let currentOnly =
 			periodic &&
 			!manual &&
 			this.state.data !== null &&
-			this.syncedDate === requestDate
-		// 日付またぎの定期的な全項目取得。集計が取れるまで同期済みにしない。
-		const rollover = periodic && !manual && !currentOnly
+			(this.syncedDate === requestDate ||
+				(this.dayDataMiss?.date === requestDate &&
+					this.now() < this.dayDataMiss.retryAt))
 		if (this.timer !== null) clearTimeout(this.timer)
 		this.timer = null
 		const uid = this.uid
@@ -488,17 +542,20 @@ export class MyPageMemory {
 			}
 			if (epoch !== this.epoch || uid !== this.uid) return
 			if (!currentOnly) {
-				// 初回・手動は結果によらず当日分の試行済みとする。日付またぎの定期取得は
-				// 応答で集計が実際に取得できた場合だけ同期済みにし、未取得なら次回も全項目取得にする。
+				// 応答で集計がすべて取得できた場合だけ同期済みにする。欠けがあれば、
+				// 初回・手動・定期のどれでも、間隔を空けて全項目を取り直す。
 				// 保存する日付は応答のgeneratedAt（サーバー時刻）のJST日付にする。
 				// クライアント時計が進んでいて応答がまだ前日なら、次回も全項目取得になる。
 				// NOTE: 時計が日単位でずれたブラウザは一致せず、5分ごとの定期取得が毎回
 				// 全項目取得になる。回数は定期取得1回につき1回に限られ、時計が正しければ解消する。
-				if (
-					(!rollover || dayDataObtained(response)) &&
-					Number.isFinite(Date.parse(response.generatedAt))
-				)
-					this.syncedDate = jstDate(response.generatedAt)
+				if (dayDataObtained(response)) {
+					this.dayDataMiss = null
+					if (Number.isFinite(Date.parse(response.generatedAt)))
+						this.syncedDate = jstDate(response.generatedAt)
+				} else {
+					this.syncedDate = null
+					this.recordDayDataMiss(requestDate)
+				}
 			}
 			this.failures = 0
 			this.automaticRetryAt = 0

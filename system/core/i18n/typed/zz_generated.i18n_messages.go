@@ -46,11 +46,6 @@ func CommandError(username string) string {
 	return engine.TranslateDefault("command:error", username)
 }
 
-// CommandRpEarned: key "command:rp-earned"
-func CommandRpEarned(earned int) string {
-	return engine.TranslateDefault("command:rp-earned", earned)
-}
-
 // CommandNotEnter: key "command:not-enter"
 func CommandNotEnter(username string, inCommand string) string {
 	return engine.TranslateDefault("command:not-enter", username, inCommand)
@@ -72,8 +67,8 @@ func CommandDelayedTarget(username string, command string) string {
 }
 
 // CommandExit: key "command:exit"
-func CommandExit(username string, workedMin int, seat string, earn string) string {
-	return engine.TranslateDefault("command:exit", username, workedMin, seat, earn)
+func CommandExit(username string, workedMin int, seat string) string {
+	return engine.TranslateDefault("command:exit", username, workedMin, seat)
 }
 
 // CommandUnused: key "command:unused"
@@ -86,9 +81,9 @@ func CommandSent(username string) string {
 	return engine.TranslateDefault("command:sent", username)
 }
 
-// CommandRank: key "command:rank"
-func CommandRank(username string, value string) string {
-	return engine.TranslateDefault("command:rank", username, value)
+// CommandRankEnded: key "command:rank-ended"
+func CommandRankEnded() string {
+	return engine.TranslateDefault("command:rank-ended")
 }
 
 // CommandInNoSeat: key "command-in:no-seat"
@@ -107,13 +102,13 @@ func CommandInAlreadySeat(username string, seat string) string {
 }
 
 // CommandInSeatMove: key "command-in:seat-move"
-func CommandInSeatMove(username string, workName string, fromSeat string, toSeat string, workedMin int, rpEarned string, untilExitMin int) string {
-	return engine.TranslateDefault("command-in:seat-move", username, workName, fromSeat, toSeat, workedMin, rpEarned, untilExitMin)
+func CommandInSeatMove(username string, workName string, fromSeat string, toSeat string, workedMin int, untilExitMin int) string {
+	return engine.TranslateDefault("command-in:seat-move", username, workName, fromSeat, toSeat, workedMin, untilExitMin)
 }
 
 // CommandInSeatMoveNoWork: key "command-in:seat-move-no-work"
-func CommandInSeatMoveNoWork(username string, fromSeat string, toSeat string, workedMin int, rpEarned string, untilExitMin int) string {
-	return engine.TranslateDefault("command-in:seat-move-no-work", username, fromSeat, toSeat, workedMin, rpEarned, untilExitMin)
+func CommandInSeatMoveNoWork(username string, fromSeat string, toSeat string, workedMin int, untilExitMin int) string {
+	return engine.TranslateDefault("command-in:seat-move-no-work", username, fromSeat, toSeat, workedMin, untilExitMin)
 }
 
 // CommandInStart: key "command-in:start"
@@ -176,24 +171,14 @@ func CommandUserInfoBase(username string, dailyTotalTime string, totalTime strin
 	return engine.TranslateDefault("command-user-info:base", username, dailyTotalTime, totalTime)
 }
 
-// CommandUserInfoRank: key "command-user-info:rank"
-func CommandUserInfoRank(rp int) string {
-	return engine.TranslateDefault("command-user-info:rank", rp)
+// CommandUserInfoStreak: key "command-user-info:streak"
+func CommandUserInfoStreak(days int) string {
+	return engine.TranslateDefault("command-user-info:streak", days)
 }
 
-// CommandUserInfoRankOn: key "command-user-info:rank-on"
-func CommandUserInfoRankOn() string {
-	return engine.TranslateDefault("command-user-info:rank-on")
-}
-
-// CommandUserInfoRankOnContinuous: key "command-user-info:rank-on-continuous"
-func CommandUserInfoRankOnContinuous(days int, continuousDays int) string {
-	return engine.TranslateDefault("command-user-info:rank-on-continuous", days, continuousDays)
-}
-
-// CommandUserInfoRankOff: key "command-user-info:rank-off"
-func CommandUserInfoRankOff() string {
-	return engine.TranslateDefault("command-user-info:rank-off")
+// CommandUserInfoStreakNone: key "command-user-info:streak-none"
+func CommandUserInfoStreakNone() string {
+	return engine.TranslateDefault("command-user-info:streak-none")
 }
 
 // CommandUserInfoDefaultWorkOff: key "command-user-info:default-work-off"
@@ -264,16 +249,6 @@ func CommandKickKick(username string, seat string, targetUser string) string {
 // CommandBlockBlock: key "command-block:block"
 func CommandBlockBlock(username string, seat string, targetUser string) string {
 	return engine.TranslateDefault("command-block:block", username, seat, targetUser)
-}
-
-// CommandMyAlreadyRank: key "command-my:already-rank"
-func CommandMyAlreadyRank(value string) string {
-	return engine.TranslateDefault("command-my:already-rank", value)
-}
-
-// CommandMySetRank: key "command-my:set-rank"
-func CommandMySetRank(value string) string {
-	return engine.TranslateDefault("command-my:set-rank", value)
 }
 
 // CommandMyResetDefaultWork: key "command-my:reset-default-work"

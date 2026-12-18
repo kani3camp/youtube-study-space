@@ -11,53 +11,49 @@ import (
 func TestParseMy(t *testing.T) {
 	testCases := []ParseCommandTestCase{
 		{
-			Name:  "ランク表示オンの設定",
+			Name:  "終了済みのランク表示オンの設定",
 			Input: "!my rank on",
 			Output: &CommandDetails{
 				CommandType: My,
 				MyOptions: []MyOption{
 					{
-						Type:      RankVisible,
-						BoolValue: true,
+						Type: RetiredRank,
 					},
 				},
 			},
 		},
 		{
-			Name:  "ランク表示オフの設定",
+			Name:  "終了済みのランク表示オフの設定",
 			Input: "!my rank off",
 			Output: &CommandDetails{
 				CommandType: My,
 				MyOptions: []MyOption{
 					{
-						Type:      RankVisible,
-						BoolValue: false,
+						Type: RetiredRank,
 					},
 				},
 			},
 		},
 		{
-			Name:  "ランク表示オンの設定（=あり）",
+			Name:  "終了済みのランク表示オンの設定（=あり）",
 			Input: "!my rank=on",
 			Output: &CommandDetails{
 				CommandType: My,
 				MyOptions: []MyOption{
 					{
-						Type:      RankVisible,
-						BoolValue: true,
+						Type: RetiredRank,
 					},
 				},
 			},
 		},
 		{
-			Name:  "ランク表示オフの設定（=あり）",
+			Name:  "終了済みのランク表示オフの設定（=あり）",
 			Input: "!my rank=off",
 			Output: &CommandDetails{
 				CommandType: My,
 				MyOptions: []MyOption{
 					{
-						Type:      RankVisible,
-						BoolValue: false,
+						Type: RetiredRank,
 					},
 				},
 			},
@@ -155,8 +151,7 @@ func TestParseMy(t *testing.T) {
 				CommandType: My,
 				MyOptions: []MyOption{
 					{
-						Type:      RankVisible,
-						BoolValue: false,
+						Type: RetiredRank,
 					},
 					{
 						Type:     DefaultStudyMin,
@@ -176,8 +171,7 @@ func TestParseMy(t *testing.T) {
 				CommandType: My,
 				MyOptions: []MyOption{
 					{
-						Type:      RankVisible,
-						BoolValue: false,
+						Type: RetiredRank,
 					},
 					{
 						Type:     DefaultStudyMin,
@@ -216,8 +210,7 @@ func TestParseMy(t *testing.T) {
 				CommandType: My,
 				MyOptions: []MyOption{
 					{
-						Type:      RankVisible,
-						BoolValue: false,
+						Type: RetiredRank,
 					},
 					{
 						Type:     DefaultStudyMin,
@@ -256,8 +249,7 @@ func TestParseMy(t *testing.T) {
 				CommandType: My,
 				MyOptions: []MyOption{
 					{
-						Type:      RankVisible,
-						BoolValue: true,
+						Type: RetiredRank,
 					},
 				},
 			},
@@ -270,8 +262,7 @@ func TestParseMy(t *testing.T) {
 				CommandType: My,
 				MyOptions: []MyOption{
 					{
-						Type:      RankVisible,
-						BoolValue: false,
+						Type: RetiredRank,
 					},
 				},
 			},
@@ -312,8 +303,7 @@ func TestParseMy(t *testing.T) {
 				CommandType: My,
 				MyOptions: []MyOption{
 					{
-						Type:      RankVisible,
-						BoolValue: true,
+						Type: RetiredRank,
 					},
 					{
 						Type:     DefaultStudyMin,
@@ -334,8 +324,7 @@ func TestParseMy(t *testing.T) {
 				CommandType: My,
 				MyOptions: []MyOption{
 					{
-						Type:      RankVisible,
-						BoolValue: true,
+						Type: RetiredRank,
 					},
 					{
 						Type:     DefaultStudyMin,

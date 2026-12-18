@@ -430,15 +430,6 @@ func (c *FirestoreControllerImplements) UpdateUserLastExitedDate(tx *firestore.T
 	})
 }
 
-func (c *FirestoreControllerImplements) UpdateUserRankVisible(tx *firestore.Transaction, userID string,
-	rankVisible bool,
-) error {
-	ref := c.usersCollection().Doc(userID)
-	return updateInTransaction(tx, ref, []firestore.Update{
-		{Path: RankVisibleDocProperty, Value: rankVisible},
-	})
-}
-
 func (c *FirestoreControllerImplements) UpdateUserDefaultStudyMin(tx *firestore.Transaction, userID string, defaultStudyMin int) error {
 	ref := c.usersCollection().Doc(userID)
 	return updateInTransaction(tx, ref, []firestore.Update{
@@ -476,13 +467,6 @@ func (c *FirestoreControllerImplements) UpdateUserTotalTime(
 	return updateInTransaction(tx, ref, []firestore.Update{
 		{Path: DailyTotalStudySecDocProperty, Value: newDailyTotalTimeSec},
 		{Path: TotalStudySecDocProperty, Value: newTotalTimeSec},
-	})
-}
-
-func (c *FirestoreControllerImplements) UpdateUserRankPoint(tx *firestore.Transaction, userID string, rp int) error {
-	ref := c.usersCollection().Doc(userID)
-	return updateInTransaction(tx, ref, []firestore.Update{
-		{Path: RankPointDocProperty, Value: rp},
 	})
 }
 
