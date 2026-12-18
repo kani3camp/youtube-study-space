@@ -578,7 +578,10 @@ func normalizeWorkNameTrendRankings(rankings []repository.WorkNameTrendRanking) 
 // 全角・半角どちらのかっこでも、かっこ内が次のいずれかで始まるものを外す。
 //   - 「例」の直後に全角・半角のコロンか空白が続く、または「例」だけ（「（例：英単語）」「（例 英単語）」「（例）」）
 //   - 「例えば」「たとえば」
-//   - 「e.g.」、および区切り（コロン・ピリオド・カンマ・空白）が続く「e.g」「eg」「for example」
+//   - 「e.g.」「for example」（大文字小文字・全角ピリオド「e．g．」は区別しない）。ただし直後に区切り（空白・コロン・カンマ）と
+//     中身が続くときだけ。「（e.g.）」のように印だけのものは残す
+//
+// 「eg」「EG」のような略語は、「ガンプラ（EG）」のように名前そのものでもあり得るため、印とみなさない。
 //
 // 「C++（競プロ）」「Java（例外処理・ログ設計）」のような名前そのもののかっこ書きは残す。
 // 取り除いた結果が空になる場合は空文字を返す。呼び出し側が元の名前へ戻す。
@@ -627,13 +630,11 @@ func trailingParenthesisStart(s string) (int, bool) {
 // isExampleMarkerContent は、かっこの中身が「例の印」で始まるかを返す。
 func isExampleMarkerContent(inner string) bool {
 	inner = strings.TrimSpace(inner)
-	lower := strings.ToLower(inner)
 
-	if strings.HasPrefix(lower, "e.g.") {
-		return true
-	}
-	for _, marker := range []string{"e.g", "eg", "for example"} {
-		if rest, ok := strings.CutPrefix(lower, marker); ok && startsWithMarkerDelimiter(rest, ":：.,，、") {
+	// 全角ピリオドは半角へそろえて比べる。
+	lower := strings.ToLower(strings.ReplaceAll(inner, "．", "."))
+	for _, marker := range []string{"e.g.", "for example"} {
+		if rest, ok := strings.CutPrefix(lower, marker); ok && isDelimitedExampleContent(rest) {
 			return true
 		}
 	}
@@ -656,4 +657,16 @@ func startsWithMarkerDelimiter(rest string, delimiters string) bool {
 	}
 	next, _ := utf8.DecodeRuneInString(rest)
 	return unicode.IsSpace(next) || strings.ContainsRune(delimiters, next)
+}
+
+// isDelimitedExampleContent は、英語の印の直後が「区切り（空白・コロン・カンマ）で始まり、そのあとに中身が続く」かを返す。
+// 印だけのかっこや、印の直後に文字が続く語（"for examples" など）は例として扱わない。
+func isDelimitedExampleContent(rest string) bool {
+	next, _ := utf8.DecodeRuneInString(rest)
+	if next == utf8.RuneError || (!unicode.IsSpace(next) && !strings.ContainsRune(":：,，、", next)) {
+		return false
+	}
+	return strings.TrimLeftFunc(rest, func(r rune) bool {
+		return unicode.IsSpace(r) || strings.ContainsRune(":：,，、.．", r)
+	}) != ""
 }
