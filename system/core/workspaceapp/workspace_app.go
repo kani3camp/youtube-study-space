@@ -556,9 +556,55 @@ func (app *WorkspaceApp) ProcessMessage(
 	return app.executeCommand(ctx, commandDetails, commandString)
 }
 
+type delayedMessageContextKey struct{}
+
+// WithDelayedMessage は、発言を投稿から時間がたってから処理することを ctx に持たせる。
+// 取得位置の保存の失敗が続いたあとや、再起動して取り直したときなど、投稿から一定の時間が過ぎた発言に使う。
+//
+// NOTE: 席番号で相手を指す !kick と !block は、投稿の時点と処理の時点で席の人が替わっていると、別の人に当たる。
+// 発言者が見た席の人と同じ人だと確かめる手段がないため、遅れて処理する発言では実行せず、もう一度送ってもらう。
+// 席番号で相手を指すコマンドを足したら、isSeatTargetedCommand にも足す。
+func WithDelayedMessage(ctx context.Context) context.Context {
+	return context.WithValue(ctx, delayedMessageContextKey{}, true)
+}
+
+// IsDelayedMessage は、ctx が WithDelayedMessage で印を付けられているか。
+func IsDelayedMessage(ctx context.Context) bool {
+	return ctx.Value(delayedMessageContextKey{}) != nil
+}
+
+// isSeatTargetedCommand は、席番号で相手を指して、その時点で席にいる人を処分するコマンドか。
+// !check は表示だけなので含めない。
+func isSeatTargetedCommand(commandType utils.CommandType) bool {
+	return commandType == utils.Kick || commandType == utils.Block
+}
+
+// seatTargetedCommandName は、返信に書くコマンド名。
+func seatTargetedCommandName(details *utils.CommandDetails) string {
+	switch details.CommandType {
+	case utils.Kick:
+		if details.KickOption.IsTargetMemberSeat {
+			return utils.MemberKickCommand
+		}
+		return utils.KickCommand
+	case utils.Block:
+		if details.BlockOption.IsTargetMemberSeat {
+			return utils.MemberBlockCommand
+		}
+		return utils.BlockCommand
+	default:
+		return ""
+	}
+}
+
 // executeCommand 解析済みのコマンドを実行する
 func (app *WorkspaceApp) executeCommand(ctx context.Context, commandDetails *utils.CommandDetails, commandString string) error {
 	ctx = withReplyKind(ctx, replyKindOfCommand(commandDetails.CommandType))
+	// 権限のない人には、遅れの案内ではなく今までどおりの権限エラーを返す（各コマンドの権限確認に任せる）。
+	if IsDelayedMessage(ctx) && app.ProcessedUserIsModeratorOrOwner && isSeatTargetedCommand(commandDetails.CommandType) {
+		app.MessageToLiveChat(ctx, i18nmsg.CommandDelayedTarget(app.ProcessedUserDisplayName, seatTargetedCommandName(commandDetails)))
+		return nil
+	}
 	// commandDetailsに基づいて命令処理
 	switch commandDetails.CommandType {
 	case utils.NotCommand:

@@ -66,6 +66,11 @@ func CommandPermission(username string, command string) string {
 	return engine.TranslateDefault("command:permission", username, command)
 }
 
+// CommandDelayedTarget: key "command:delayed-target"
+func CommandDelayedTarget(username string, command string) string {
+	return engine.TranslateDefault("command:delayed-target", username, command)
+}
+
 // CommandExit: key "command:exit"
 func CommandExit(username string, workedMin int, seat string, earn string) string {
 	return engine.TranslateDefault("command:exit", username, workedMin, seat, earn)

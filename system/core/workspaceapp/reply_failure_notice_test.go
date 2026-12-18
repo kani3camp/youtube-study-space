@@ -14,9 +14,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/api/googleapi"
-	"google.golang.org/api/youtube/v3"
 
 	"app.modules/core/i18n"
+	"app.modules/core/repository"
 	"app.modules/core/utils"
 	"app.modules/core/youtubebot"
 )
@@ -33,8 +33,8 @@ type scriptedLiveChatBot struct {
 	skipped bool
 }
 
-func (b *scriptedLiveChatBot) ListMessages(context.Context, string) ([]*youtube.LiveChatMessage, string, int, error) {
-	return nil, "", 0, nil
+func (b *scriptedLiveChatBot) ListMessages(context.Context, repository.LiveChatPosition) (youtubebot.LiveChatPage, error) {
+	return youtubebot.LiveChatPage{}, nil
 }
 
 func (b *scriptedLiveChatBot) PostMessage(ctx context.Context, _ string) error {

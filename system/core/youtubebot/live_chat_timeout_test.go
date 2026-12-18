@@ -12,6 +12,8 @@ import (
 	"github.com/stretchr/testify/require"
 	"golang.org/x/oauth2"
 	"google.golang.org/api/googleapi"
+
+	"app.modules/core/repository"
 )
 
 const testReadTimeout = 50 * time.Millisecond
@@ -46,14 +48,12 @@ func TestListMessagesFailsWhenServerNeverResponds(t *testing.T) {
 	}
 
 	started := time.Now()
-	messages, nextPageToken, pollingIntervalMillis, err := bot.ListMessages(context.Background(), "saved-token")
+	page, err := bot.ListMessages(context.Background(), repository.LiveChatPosition{LiveChatID: "live-chat-id", PageToken: "saved-token"})
 
 	require.ErrorIs(t, err, context.DeadlineExceeded)
 	var apiErr *googleapi.Error
 	assert.NotErrorAs(t, err, &apiErr, "通信の失敗として返し、API のエラー応答とは区別する")
-	assert.Nil(t, messages)
-	assert.Empty(t, nextPageToken)
-	assert.Zero(t, pollingIntervalMillis)
+	assert.Zero(t, page)
 	assert.Equal(t, int32(1), requests.Load(), "期限切れで取得を繰り返したり、ID の更新に進んだりしない")
 	assert.Less(t, time.Since(started), 5*time.Second)
 }
@@ -85,7 +85,7 @@ func TestListMessagesKeepsCallerDeadline(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), testReadTimeout)
 	defer cancel()
 
-	_, _, _, err := bot.ListMessages(ctx, "saved-token")
+	_, err := bot.ListMessages(ctx, repository.LiveChatPosition{LiveChatID: "live-chat-id", PageToken: "saved-token"})
 
 	require.ErrorIs(t, err, context.DeadlineExceeded)
 }

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -16,6 +17,7 @@ import (
 	"google.golang.org/api/option"
 	"google.golang.org/api/youtube/v3"
 
+	"app.modules/core/repository"
 	mock_repository "app.modules/core/repository/mocks"
 )
 
@@ -50,31 +52,78 @@ func TestPostMessageLogsWarnAndSkipsLiveChatEnded(t *testing.T) {
 	assert.False(t, hasLogLevel(entries, "ERROR"))
 }
 
+// 終了したチャットへの投稿は、新しい配信が保存されていなければ（読み取れないときも）1回だけで飛ばす。
 func TestPostMessageSkipsRetryWhenFirstPostFailsWithLiveChatEnded(t *testing.T) {
-	var insertCount int
+	tests := map[string]struct {
+		saved   repository.LiveChatPosition
+		readErr error
+	}{
+		"保存された ID も同じ":   {saved: repository.LiveChatPosition{LiveChatID: "live-chat-id", PageToken: "token"}},
+		"保存された ID がない":   {},
+		"保存された ID を読めない": {readErr: errors.New("synthetic failure")},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			var insertCount int
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				assert.Equal(t, "/youtube/v3/liveChat/messages", r.URL.Path)
+				insertCount++
+				writeGoogleAPIError(t, w, http.StatusForbidden, "liveChatEnded")
+			}))
+			defer server.Close()
+
+			store := mock_repository.NewMockRepository(gomock.NewController(t))
+			store.EXPECT().ReadLiveChatPosition(gomock.Any()).Return(tt.saved, tt.readErr)
+			bot := &YoutubeLiveChatBot{
+				LiveChatID:          "live-chat-id",
+				BotYoutubeService:   newTestYouTubeService(t, server),
+				FirestoreController: store,
+			}
+			logs := captureSlog(t)
+
+			err := bot.postMessage(context.Background(), "hello")
+
+			assert.NoError(t, err)
+			assert.Equal(t, 1, insertCount)
+			assert.Equal(t, "live-chat-id", bot.LiveChatID)
+
+			entries := readLogEntries(t, logs)
+			assert.True(t, hasLogEntry(entries, "WARN", "post skipped because live chat ended"))
+			assert.False(t, hasLogEntry(entries, "WARN", "first post failed; retrying"))
+			assert.False(t, hasLogLevel(entries, "ERROR"))
+		})
+	}
+}
+
+// 投稿だけをする Bot（居座り防止）も、ほかの Bot が保存した新しい配信へ移り、案内を1回だけ送る。
+func TestPostMessageFollowsStreamSwitchedByAnotherBot(t *testing.T) {
+	var postedTo []string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		assert.Equal(t, "/youtube/v3/liveChat/messages", r.URL.Path)
-		insertCount++
-		writeGoogleAPIError(t, w, http.StatusForbidden, "liveChatEnded")
+		var posted youtube.LiveChatMessage
+		assert.NoError(t, json.NewDecoder(r.Body).Decode(&posted))
+		postedTo = append(postedTo, posted.Snippet.LiveChatId)
+		if posted.Snippet.LiveChatId == endedChatID {
+			writeGoogleAPIError(t, w, http.StatusForbidden, "liveChatEnded")
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		writeResponseBody(t, w, `{"id":"posted-message-id"}`)
 	}))
 	defer server.Close()
 
-	service := newTestYouTubeService(t, server)
+	store := mock_repository.NewMockRepository(gomock.NewController(t))
+	store.EXPECT().ReadLiveChatPosition(gomock.Any()).Return(repository.LiveChatPosition{LiveChatID: activeChatID, PageToken: "token"}, nil)
 	bot := &YoutubeLiveChatBot{
-		LiveChatID:        "live-chat-id",
-		BotYoutubeService: service,
+		LiveChatID:          endedChatID,
+		BotYoutubeService:   newTestYouTubeService(t, server),
+		FirestoreController: store,
 	}
-	logs := captureSlog(t)
 
-	err := bot.postMessage(context.Background(), "hello")
+	assert.NoError(t, bot.PostMessage(t.Context(), "first"))
+	assert.NoError(t, bot.PostMessage(t.Context(), "second"))
 
-	assert.NoError(t, err)
-	assert.Equal(t, 1, insertCount)
-
-	entries := readLogEntries(t, logs)
-	assert.True(t, hasLogEntry(entries, "WARN", "post skipped because live chat ended"))
-	assert.False(t, hasLogEntry(entries, "WARN", "first post failed; retrying"))
-	assert.False(t, hasLogLevel(entries, "ERROR"))
+	assert.Equal(t, []string{endedChatID, activeChatID, activeChatID}, postedTo, "2件目からは新しい配信へ直接送る")
 }
 
 func TestPostMessage_LeavesTheErrorLogOfTheFinalFailureToTheCaller(t *testing.T) {
@@ -98,7 +147,7 @@ func TestPostMessage_LeavesTheErrorLogOfTheFinalFailureToTheCaller(t *testing.T)
 
 	repository := mock_repository.NewMockRepository(ctrl)
 	repository.EXPECT().
-		UpdateLiveChatID(gomock.Any(), nil, "new-live-chat-id").
+		SwitchLiveChat(gomock.Any(), "new-live-chat-id").
 		Return(nil)
 
 	service := newTestYouTubeService(t, server)
@@ -159,7 +208,7 @@ func TestPostMessageFailureLogsExcludeProviderErrorBody(t *testing.T) {
 	ctrl := gomock.NewController(t)
 	defer ctrl.Finish()
 	repository := mock_repository.NewMockRepository(ctrl)
-	repository.EXPECT().UpdateLiveChatID(gomock.Any(), nil, "live-chat-id").Return(nil).AnyTimes()
+	repository.EXPECT().SwitchLiveChat(gomock.Any(), "live-chat-id").Return(nil)
 	service := newTestYouTubeService(t, server)
 	bot := &YoutubeLiveChatBot{
 		LiveChatID:            "live-chat-id",
@@ -177,27 +226,42 @@ func TestPostMessageFailureLogsExcludeProviderErrorBody(t *testing.T) {
 	assert.Contains(t, logs.String(), `"error_status":403`)
 }
 
-func TestPostMessageRecordsSkipOnlyWhenLiveChatEnded(t *testing.T) {
-	ended := true
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if ended {
-			writeGoogleAPIError(t, w, http.StatusForbidden, "liveChatEnded")
-			return
-		}
-		w.Header().Set("Content-Type", "application/json")
-		writeResponseBody(t, w, `{"id":"posted-message-id"}`)
-	}))
-	defer server.Close()
-	bot := &YoutubeLiveChatBot{LiveChatID: "live-chat-id", BotYoutubeService: newTestYouTubeService(t, server)}
+// 投稿の見送りは、終了したチャットに送れず、送り直す先もなかったときだけ記録する。
+// 保存された新しい配信へ送り直せたときは投稿できているので、見送りにしない（見送りにすると、返信の復旧を知らせなくなる）。
+func TestPostMessageRecordsSkipOnlyWhenNotPosted(t *testing.T) {
+	tests := map[string]struct {
+		liveChatID  string
+		saved       *repository.LiveChatPosition // nil は、保存された ID を読まないこと
+		wantSkipped bool
+	}{
+		"配信中のチャットへ投稿できた":     {liveChatID: activeChatID, wantSkipped: false},
+		"終了していて、新しい配信もない":    {liveChatID: endedChatID, saved: &repository.LiveChatPosition{LiveChatID: endedChatID}, wantSkipped: true},
+		"終了していて、新しい配信へ送り直した": {liveChatID: endedChatID, saved: &repository.LiveChatPosition{LiveChatID: activeChatID}, wantSkipped: false},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				var posted youtube.LiveChatMessage
+				assert.NoError(t, json.NewDecoder(r.Body).Decode(&posted))
+				if posted.Snippet.LiveChatId == endedChatID {
+					writeGoogleAPIError(t, w, http.StatusForbidden, "liveChatEnded")
+					return
+				}
+				w.Header().Set("Content-Type", "application/json")
+				writeResponseBody(t, w, `{"id":"posted-message-id"}`)
+			}))
+			defer server.Close()
+			store := mock_repository.NewMockRepository(gomock.NewController(t))
+			if tt.saved != nil {
+				store.EXPECT().ReadLiveChatPosition(gomock.Any()).Return(*tt.saved, nil)
+			}
+			bot := &YoutubeLiveChatBot{LiveChatID: tt.liveChatID, BotYoutubeService: newTestYouTubeService(t, server), FirestoreController: store}
 
-	ctx, skipped := WithPostSkipRecorder(context.Background())
-	assert.NoError(t, bot.PostMessage(ctx, "hello"))
-	assert.True(t, skipped.Skipped())
-
-	ended = false
-	ctx, posted := WithPostSkipRecorder(context.Background())
-	assert.NoError(t, bot.PostMessage(ctx, "hello"))
-	assert.False(t, posted.Skipped())
+			ctx, recorder := WithPostSkipRecorder(t.Context())
+			assert.NoError(t, bot.PostMessage(ctx, "hello"))
+			assert.Equal(t, tt.wantSkipped, recorder.Skipped())
+		})
+	}
 }
 
 func TestRefreshLiveChatIDFailureLogsExcludeProviderErrorBody(t *testing.T) {
@@ -214,7 +278,7 @@ func TestRefreshLiveChatIDFailureLogsExcludeProviderErrorBody(t *testing.T) {
 
 	assert.Error(t, bot.refreshLiveChatID(context.Background()))
 	assert.Error(t, bot.BanUser(context.Background(), "user-id"))
-	_, _, _, listErr := bot.ListMessages(context.Background(), "")
+	_, listErr := bot.ListMessages(context.Background(), repository.LiveChatPosition{LiveChatID: "live-chat-id", PageToken: "token"})
 	assert.Error(t, listErr)
 
 	assert.NotContains(t, logs.String(), privateBody)

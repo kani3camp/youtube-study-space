@@ -14,13 +14,13 @@ import (
 	"syscall"
 	"time"
 
+	"app.modules/core/repository"
 	"app.modules/core/workspaceapp"
 	"app.modules/internal/logging"
 
 	"app.modules/core/wordsreader"
 	"app.modules/core/youtubebot"
 
-	"cloud.google.com/go/firestore"
 	"google.golang.org/api/option"
 	"google.golang.org/api/youtube/v3"
 
@@ -278,9 +278,9 @@ func checkDesiredMaxSeats(ctx context.Context, app *workspaceapp.WorkspaceApp) {
 
 // chatApp は、チャットの取得と処理のループが使う WorkspaceApp の操作。
 type chatApp interface {
-	GetNextPageToken(ctx context.Context, tx *firestore.Transaction) (string, error)
-	SaveNextPageToken(ctx context.Context, nextPageToken string) error
-	ListLiveChatMessages(ctx context.Context, pageToken string) ([]*youtube.LiveChatMessage, string, int, error)
+	GetLiveChatPosition(ctx context.Context) (repository.LiveChatPosition, error)
+	SaveLiveChatPosition(ctx context.Context, position repository.LiveChatPosition) error
+	ListLiveChatMessages(ctx context.Context, position repository.LiveChatPosition) (youtubebot.LiveChatPage, error)
 	ProcessMessage(ctx context.Context, ngWordConfig workspaceapp.NGWordConfig, commandString, userID, userDisplayName, userProfileImageURL string, isChatModerator, isChatOwner, isChatMember bool) error
 	MessageToLiveChat(ctx context.Context, message string)
 	MessageToOwner(ctx context.Context, message string)
@@ -315,6 +315,12 @@ func (l *chatLoop) run(ctx, stopCtx context.Context) {
 
 	pageTokenNotice := fetchFailureNotice{app: l.app, name: "チャットの取得位置の読み取り"}
 	chatNotice := fetchFailureNotice{app: l.app, name: "チャットの取得"}
+	saveNotice := fetchFailureNotice{app: l.app, name: "チャットの取得位置の保存", impact: "直るまで、全コマンドの処理を止めています。"}
+
+	// held は、取得したが、次の取得位置を保存できず、まだ処理していないページ。なければ nil。
+	// 保存できない間は、ページを持ち続けて保存だけを再試行する。取り直さないので、その間に配信が終わっても、取得済みの発言は失われない。
+	// NOTE: ここで Firestore から読み直すと、保存は済んだのに応答だけ失われていたとき、処理していないページを飛ばしてしまう。
+	var held *heldPage
 
 	for stopCtx.Err() == nil {
 		// max_seatsを変えるか確認
@@ -323,63 +329,121 @@ func (l *chatLoop) run(ctx, stopCtx context.Context) {
 			lastCheckedDesiredMaxSeats = timeutil.JstNow()
 		}
 
-		// page token取得
-		pageToken, err := l.app.GetNextPageToken(ctx, nil)
-		if err != nil {
-			pageTokenNotice.failed(ctx, err)
-			waitSeconds := CalculateRetryIntervalSec(RetryIntervalCalculationBase, pageTokenNotice.count)
-			waitOrStop(stopCtx, time.Duration(waitSeconds)*time.Second)
-			continue
-		}
-		pageTokenNotice.succeeded(ctx, time.Now())
+		var from repository.LiveChatPosition
+		var page youtubebot.LiveChatPage
+		var lastChatFetched time.Time
+		if held != nil {
+			from, page, lastChatFetched = held.from, held.page, held.fetchedAt
+		} else {
+			// 取得位置の読み取り
+			var err error
+			from, err = l.app.GetLiveChatPosition(ctx)
+			if err != nil {
+				pageTokenNotice.failed(ctx, err)
+				waitSeconds := CalculateRetryIntervalSec(RetryIntervalCalculationBase, pageTokenNotice.count)
+				waitOrStop(stopCtx, time.Duration(waitSeconds)*time.Second)
+				continue
+			}
+			pageTokenNotice.succeeded(ctx, time.Now())
 
-		// 席数の確認や取得位置の読み取りの間に停止の合図を受けたら、新しく取得しない。
-		if stopCtx.Err() != nil {
-			break
+			// 席数の確認や取得位置の読み取りの間に停止の合図を受けたら、新しく取得しない。
+			if stopCtx.Err() != nil {
+				break
+			}
+
+			// fetch chat messages
+			page, lastChatFetched, err = fetchLiveChatPage(ctx, l.app, from)
+			if err != nil {
+				chatNotice.failed(ctx, err)
+				waitSeconds := CalculateRetryIntervalSec(RetryIntervalCalculationBase, chatNotice.count)
+				waitOrStop(stopCtx, time.Duration(waitSeconds)*time.Second)
+				continue
+			}
+			chatNotice.succeeded(ctx, lastChatFetched)
 		}
 
-		// fetch and process chat messages
-		lastChatFetched, pollingIntervalMillis, err := pollLiveChatPage(ctx, l.app, l.ngWordConfig, l.treatAllChatAsMembers, pageToken)
-		if err != nil {
-			chatNotice.failed(ctx, err)
-			waitSeconds := CalculateRetryIntervalSec(RetryIntervalCalculationBase, chatNotice.count)
-			waitOrStop(stopCtx, time.Duration(waitSeconds)*time.Second)
-			continue
+		// 次の取得位置を保存できたときだけ、ページのメッセージを処理する。
+		var saveRetryInterval time.Duration
+		if err := l.app.SaveLiveChatPosition(ctx, page.Next); err != nil {
+			saveNotice.failed(ctx, err)
+			held = &heldPage{from: from, page: page, fetchedAt: lastChatFetched}
+			saveRetryInterval = time.Duration(CalculateRetryIntervalSec(RetryIntervalCalculationBase, saveNotice.count)) * time.Second
+		} else {
+			// 復旧の通知には、保存が成功した時刻を渡す（持っていたページの取得時刻ではない）。
+			saveNotice.succeeded(ctx, time.Now())
+			held = nil
+			processLiveChatPage(ctx, l.app, l.ngWordConfig, l.treatAllChatAsMembers, page)
 		}
-		chatNotice.succeeded(ctx, lastChatFetched)
 
 		// 前回の取得時刻から、YouTube指定のポーリング間隔と設定上の最小間隔のうち長い方だけ待つ
-		pollingInterval := time.Duration(pollingIntervalMillis) * time.Millisecond
+		pollingInterval := time.Duration(page.PollingIntervalMillis) * time.Millisecond
 		sleepInterval := timeutil.NoNegativeDuration(max(pollingInterval, l.minPollingInterval) - time.Since(lastChatFetched))
+		sleepInterval = max(sleepInterval, saveRetryInterval)
 		slog.Info(fmt.Sprintf("waiting for %.2f seconds...\n\n", sleepInterval.Seconds()))
 		waitOrStop(stopCtx, sleepInterval)
+	}
+
+	// 持っているページは処理しない。保存は済んだのに応答だけ失われていると、次の起動は処理していないページの先から始まる。
+	// そうならないように、取得元の位置を戻す。配信が切り替わったページ（取得元と ID が違う）は、前の配信の位置に戻さない。
+	if held != nil && held.from.LiveChatID == held.page.Next.LiveChatID {
+		// Firestore が応答しないと、強制終了までの時間を使い切ってしまうため、期限を付ける。
+		restoreCtx, cancel := context.WithTimeout(ctx, restorePositionTimeout)
+		err := l.app.SaveLiveChatPosition(restoreCtx, held.from)
+		cancel()
+		if err != nil {
+			slog.WarnContext(ctx, "failed to restore the page token of the unprocessed page", logging.ErrorClassAttrs("save_failed", err)...)
+		}
 	}
 	stopped = true
 }
 
-// pollLiveChatPage は pageToken の位置からチャットを1ページ取得し、取得位置を保存してからメッセージを処理する。
-// 取得に失敗したときは取得位置を保存せず、メッセージも処理しない。呼び出し元は保存済みの同じ取得位置から再試行する。
-func pollLiveChatPage(ctx context.Context, app chatApp, ngWordConfig workspaceapp.NGWordConfig, treatAllChatAsMembers bool, pageToken string) (time.Time, int, error) {
-	chatMessages, nextPageToken, pollingIntervalMillis, err := app.ListLiveChatMessages(ctx, pageToken)
-	if err != nil {
-		return time.Time{}, 0, fmt.Errorf("fetch live chat page: %w", err)
-	}
-	lastChatFetched := time.Now()
+// heldPage は、取得済みで、次の取得位置を保存できていないページ。
+type heldPage struct {
+	from      repository.LiveChatPosition // このページの取得元。停止のときに戻す
+	page      youtubebot.LiveChatPage
+	fetchedAt time.Time
+}
 
-	// save nextPageToken
-	if err := app.SaveNextPageToken(ctx, nextPageToken); err != nil {
-		app.MessageToOwnerWithError(ctx, "(1回目) failed to save next page token", err)
-		// 少し待ってから再試行。保存できないまま終わると次の起動で同じ発言を再び処理するため、停止の合図を受けていても待つ。
-		time.Sleep(3 * time.Second)
-		err2 := app.SaveNextPageToken(ctx, nextPageToken)
-		if err2 != nil {
-			app.MessageToOwnerWithError(ctx, "(2回目) failed to save next page token", err2)
-			// pass
-		}
+// fetchLiveChatPage は position からチャットを1ページ取得する。メッセージは処理しない。
+func fetchLiveChatPage(ctx context.Context, app chatApp, position repository.LiveChatPosition) (youtubebot.LiveChatPage, time.Time, error) {
+	page, err := app.ListLiveChatMessages(ctx, position)
+	if err != nil {
+		return youtubebot.LiveChatPage{}, time.Time{}, fmt.Errorf("fetch live chat page: %w", err)
+	}
+	return page, time.Now(), nil
+}
+
+// restorePositionTimeout は、停止のときに、持っているページの取得元の位置を戻す保存の期限。
+const restorePositionTimeout = 10 * time.Second
+
+// delayedMessageThreshold は、発言の投稿から処理までの時間がこれを超えたら、遅れて処理する発言として扱う長さ。
+// 通常のポーリング間隔（数秒〜10秒ほど）と、YouTube と Bot の時計のずれ、処理の待ち時間で、普段の発言を止めない長さにする。
+// 長くするほど、席の人が替わっていても処分が通る時間が延びる。
+const delayedMessageThreshold = 90 * time.Second
+
+// chatMessageIsDelayed は、発言の投稿から now までが delayedMessageThreshold を超えているか。
+// 投稿時刻が取れない、または解析できないときは、いつ投稿されたか分からないため、遅れているものとして扱う。
+func chatMessageIsDelayed(chatMessage *youtube.LiveChatMessage, now time.Time) bool {
+	publishedAt, ok := youtubebot.ExtractPublishedAt(chatMessage)
+	return !ok || now.Sub(publishedAt) > delayedMessageThreshold
+}
+
+// processLiveChatPage は、取得したページのメッセージを処理する。呼び出し元は、page.Next を保存できたあとに呼ぶ。
+//
+// NOTE: 保存できないまま処理すると、次の取得か次の起動で同じ発言をもう一度処理する。席番号で相手を選ぶ !block や !kick は、
+// 二度目に別の人に当たり得る。処理のあとに保存する順番にしても、途中で強制終了したときに同じことが起きる。
+// 取得位置の保存の失敗が続いたり、再起動して取り直したりすると、発言の処理は投稿から遅れる。その間に席の人が替わり得るため、
+// 投稿から delayedMessageThreshold を超えた発言（投稿時刻が取れないものを含む）には、遅れて処理する印を付け、
+// 席番号で相手を指す処分系コマンドを実行しない（workspaceapp.WithDelayedMessage）。ページ単位ではなく発言ごとの時刻で見るのは、
+// 保存が直った後のページや、再起動後に取り直したページにも、古い発言が入るため。
+func processLiveChatPage(ctx context.Context, app chatApp, ngWordConfig workspaceapp.NGWordConfig, treatAllChatAsMembers bool, page youtubebot.LiveChatPage) {
+	if page.SkippedMessages > 0 {
+		app.MessageToOwner(ctx, fmt.Sprintf("チャットを途中から取得し直しました（配信の切り替えなど）。それまでの発言%d件は、処理済みか分からないため処理していません（スーパーチャットなどがあっても、通知は送っていません）。",
+			page.SkippedMessages))
 	}
 
 	// process the command (includes not command)
-	for _, chatMessage := range chatMessages {
+	for _, chatMessage := range page.Messages {
 		if youtubebot.IsFanFundingEvent(chatMessage) {
 			app.MessageToOwner(ctx, youtubebot.FormatFanFundingEventMessage(chatMessage))
 		}
@@ -389,6 +453,10 @@ func pollLiveChatPage(ctx context.Context, app chatApp, ngWordConfig workspaceap
 			continue
 		}
 
+		messageCtx := ctx
+		if chatMessageIsDelayed(chatMessage, time.Now()) {
+			messageCtx = workspaceapp.WithDelayedMessage(ctx)
+		}
 		message := youtubebot.ExtractTextMessageByAuthor(chatMessage)
 		channelID := youtubebot.ExtractAuthorChannelID(chatMessage)
 		displayName := youtubebot.ExtractAuthorDisplayName(chatMessage)
@@ -396,11 +464,10 @@ func pollLiveChatPage(ctx context.Context, app chatApp, ngWordConfig workspaceap
 		isModerator := youtubebot.IsChatMessageByModerator(chatMessage)
 		isOwner := youtubebot.IsChatMessageByOwner(chatMessage)
 		isMember := chatAuthorIsMember(youtubebot.IsChatMessageByMember(chatMessage), isOwner, treatAllChatAsMembers)
-		if err := app.ProcessMessage(ctx, ngWordConfig, message, channelID, displayName, profileImageURL, isModerator, isOwner, isMember); err != nil {
+		if err := app.ProcessMessage(messageCtx, ngWordConfig, message, channelID, displayName, profileImageURL, isModerator, isOwner, isMember); err != nil {
 			app.MessageToOwnerWithError(ctx, "error in ProcessMessage()", err)
 		}
 	}
-	return lastChatFetched, pollingIntervalMillis, nil
 }
 
 // ngWordLoadTimeout は、起動時の NG ワードの読み取り全体の期限。要求 3 回分（wordsreader の要求ごとの期限 10 秒）の長さにする。

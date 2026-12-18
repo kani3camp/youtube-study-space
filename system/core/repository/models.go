@@ -106,6 +106,13 @@ type CredentialsConfigDoc struct {
 	YoutubeLiveChatNextPageToken string `firestore:"youtube-live-chat-next-page-token"`
 }
 
+// LiveChatPosition は、どのライブチャットのどこまでを取得したかを表す。
+// PageToken は LiveChatID のチャットでだけ意味を持つため、必ず組で読み書きする。空なら、まだ一度も取得していない。
+type LiveChatPosition struct {
+	LiveChatID string
+	PageToken  string
+}
+
 type SeatState string
 
 const (

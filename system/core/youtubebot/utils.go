@@ -2,6 +2,7 @@ package youtubebot
 
 import (
 	"strings"
+	"time"
 
 	"google.golang.org/api/youtube/v3"
 )
@@ -35,6 +36,18 @@ func IsFanFundingEvent(chat *youtube.LiveChatMessage) bool {
 		chat.Snippet.Type == SuperStickerEvent ||
 		chat.Snippet.Type == MemberMilestoneChatEvent ||
 		chat.Snippet.Type == MembershipGiftingEvent
+}
+
+// ExtractPublishedAt は、発言が投稿された時刻を返す。時刻がない、または解析できないときは false を返す。
+func ExtractPublishedAt(chat *youtube.LiveChatMessage) (time.Time, bool) {
+	if chat == nil || chat.Snippet == nil || chat.Snippet.PublishedAt == "" {
+		return time.Time{}, false
+	}
+	publishedAt, err := time.Parse(time.RFC3339Nano, chat.Snippet.PublishedAt)
+	if err != nil {
+		return time.Time{}, false
+	}
+	return publishedAt, true
 }
 
 func ExtractTextMessageByAuthor(chat *youtube.LiveChatMessage) string {
