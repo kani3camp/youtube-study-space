@@ -56,7 +56,7 @@
 - 実際の `MaxSeats` / `MemberMaxSeats` の可変値
 - ランダム・最小空席選択アルゴリズム
 - 長時間着席制限の white / black list
-- 作業時間・RP・作業名・メニューなど、席移動に付随して引き継ぐ属性
+- 作業時間・作業名・メニューなど、席移動に付随して引き継ぐ属性
 - Firestore transaction / retry の実装詳細
 - activity / work segment ログ
 

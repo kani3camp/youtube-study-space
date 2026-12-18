@@ -21,6 +21,7 @@ import (
 //     ParseMyOptions の rank の分岐、constants.go の RankCommand・RankString・RankOnString・RankOffString・RetiredRankMyOption*
 //  3. My（command_user.go）の RetiredRank の分岐と、validator.go の ValidateMy の RetiredRank の分岐
 //  4. i18n の command.rank-ended（ja・ko・メタ）。再生成は I18N_BASELINE=ja go generate ./...
+//  5. 利用ガイド（docs-site の ja・en・ko・zh-Hant の advanced.md）にある、RP とランク表示の終了を知らせる `:::info` の注記
 //
 // 削除するのは、終了を告知してから約3か月後（2027年春ごろ）を目安に、オーナーが決めたときである。
 func (app *WorkspaceApp) ReplyRankEnded(ctx context.Context) {

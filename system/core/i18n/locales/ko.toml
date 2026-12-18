@@ -18,7 +18,7 @@
 "sent" = "@{0} 님, 정보를 전송하였습니다📨" # 0: UserName
 # 랭크 기능(RP·랭크 표시) 종료 안내. !rank, !my rank, 이모지 명령의 응답에 사용한다.
 # 응답을 멈출 때는 이 문구와 Go의 RetiredRank·utils.Rank를 참조하는 곳(command_rank_retired.go에 목록)을 함께 제거한다.
-"rank-ended" = "랭크 기능은 종료되었습니다. 좌석의 ★는 누적 작업 시간에 따라 늘어납니다⭐"
+"rank-ended" = "랭크 기능은 종료되었습니다. 좌석 색상은 누적 작업 시간에 따라 바뀌며, 1000시간마다 ★가 늘어납니다⭐"
 
 [command-in]
 # 0: Username, 1: Seat
@@ -45,7 +45,7 @@
 [command-user-info]
 "base" = "@{0} 님 ［⏱️오늘의 작업 시간: {1}] ［📊총 작업 시간: {2}]" # 0: Username, 1: Daily Total Time, 2: Total Time
 "streak" = "［🏃연속 {0}일째］" # 0: 연속 며칠째인지(일본 시간의 날짜로 센다)
-"streak-none" = "［🏃연속: 없음］"
+"streak-none" = "［🏃연속 일수: 없음］"
 "default-work-off" = "［⏱️기본 작업 시간: 없음］"
 "default-work" = "［⏱️기본 작업 시간: {0}분］" # 0: Value
 "favorite-color-off" = "［🎨좋아하는 색상: 없음］"

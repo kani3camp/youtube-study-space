@@ -18,7 +18,7 @@
 "sent" = "@{0} さん、情報を送信しました📨" # 0: UserName
 # ランク機能（RP・ランク表示）が終了したことの案内。!rank・!my rank・絵文字コマンドの返信に使う。
 # 返信を止めるときは、この文言と、Go の RetiredRank・utils.Rank を参照する箇所（command_rank_retired.go に一覧）を一緒に外す。
-"rank-ended" = "ランク機能は終了しました。席の★は、累計の作業時間で増えます⭐"
+"rank-ended" = "ランク機能は終了しました。席の色は累計作業時間で変わり、1000時間ごとに★が増えます⭐"
 
 [command-in]
 # 0: Username, 1: InCommand
@@ -44,8 +44,8 @@
 
 [command-user-info]
 "base" = "@{0} さん ［⏱️本日の作業時間：{1}］ ［📊累計作業時間：{2}］" # 0: Username, 1: Daily Total Time, 2: Total Time
-"streak" = "［🏃継続{0}日目］" # 0: 連続の何日目か（日本時間の日付で数える）
-"streak-none" = "［🏃継続：なし］"
+"streak" = "［🏃連続{0}日目］" # 0: 連続の何日目か（日本時間の日付で数える）
+"streak-none" = "［🏃連続日数：なし］"
 "default-work-off" = "［⏱️デフォルト作業時間：なし］"
 "default-work" = "［⏱️デフォルト作業時間：{0}分］" # 0: Value
 "favorite-color-off" = "［🎨お気に入りカラー：なし］"

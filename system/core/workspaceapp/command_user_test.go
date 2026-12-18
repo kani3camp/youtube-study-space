@@ -42,7 +42,7 @@ func TestSystem_ShowUserInfo(t *testing.T) {
 		{
 			name:                 "連続していない利用者（退室時）",
 			infoOption:           utils.InfoOption{},
-			expectedReplyMessage: "@テストユーザー さん ［⏱️本日の作業時間：0分］ ［📊累計作業時間：0分］［🏃継続：なし］",
+			expectedReplyMessage: "@テストユーザー さん ［⏱️本日の作業時間：0分］ ［📊累計作業時間：0分］［🏃連続日数：なし］",
 		},
 		{
 			name:       "連続していない利用者（入室時）",
@@ -55,7 +55,7 @@ func TestSystem_ShowUserInfo(t *testing.T) {
 				CurrentStateStartedAt:   fixedNow.Add(-10 * time.Minute),
 				CurrentSegmentStartedAt: fixedNow.Add(-10 * time.Minute),
 			},
-			expectedReplyMessage: "@テストユーザー さん ［⏱️本日の作業時間：10分］ ［📊累計作業時間：10分］［🏃継続：なし］",
+			expectedReplyMessage: "@テストユーザー さん ［⏱️本日の作業時間：10分］ ［📊累計作業時間：10分］［🏃連続日数：なし］",
 		},
 		{
 			name:       "詳細（d）なしでも連続日数を出す",
@@ -63,8 +63,10 @@ func TestSystem_ShowUserInfo(t *testing.T) {
 			userDoc: repository.UserDoc{
 				IsContinuousActive:          true,
 				CurrentActivityStateStarted: time.Date(2025, time.December, 30, 9, 0, 0, 0, jst),
+				LastEntered:                 time.Date(2026, time.January, 1, 8, 0, 0, 0, jst),
+				LastExited:                  time.Date(2026, time.January, 1, 9, 0, 0, 0, jst),
 			},
-			expectedReplyMessage: "@テストユーザー さん ［⏱️本日の作業時間：0分］ ［📊累計作業時間：0分］［🏃継続3日目］",
+			expectedReplyMessage: "@テストユーザー さん ［⏱️本日の作業時間：0分］ ［📊累計作業時間：0分］［🏃連続3日目］",
 		},
 		{
 			name:       "ランクポイントとランク表示は、オンの人にも出さない",
@@ -74,8 +76,10 @@ func TestSystem_ShowUserInfo(t *testing.T) {
 				RankPoint:                   12345,
 				IsContinuousActive:          true,
 				CurrentActivityStateStarted: fixedNow,
+				LastEntered:                 fixedNow.Add(-2 * time.Hour),
+				LastExited:                  fixedNow.Add(-1 * time.Hour),
 			},
-			expectedReplyMessage: "@テストユーザー さん ［⏱️本日の作業時間：0分］ ［📊累計作業時間：0分］［🏃継続1日目］",
+			expectedReplyMessage: "@テストユーザー さん ［⏱️本日の作業時間：0分］ ［📊累計作業時間：0分］［🏃連続1日目］",
 		},
 		{
 			name:       "23時に始まった連続は、24時間経つ前の翌日1時に2日目になる",
@@ -84,8 +88,32 @@ func TestSystem_ShowUserInfo(t *testing.T) {
 			userDoc: repository.UserDoc{
 				IsContinuousActive:          true,
 				CurrentActivityStateStarted: time.Date(2025, time.December, 31, 23, 0, 0, 0, jst),
+				LastEntered:                 time.Date(2025, time.December, 31, 23, 0, 0, 0, jst),
+				LastExited:                  time.Date(2026, time.January, 1, 0, 30, 0, 0, jst),
 			},
-			expectedReplyMessage: "@テストユーザー さん ［⏱️本日の作業時間：0分］ ［📊累計作業時間：0分］［🏃継続2日目］",
+			expectedReplyMessage: "@テストユーザー さん ［⏱️本日の作業時間：0分］ ［📊累計作業時間：0分］［🏃連続2日目］",
+		},
+		{
+			name:       "昨日まで来ていて今日はまだの人は、昨日までの日数を出す",
+			infoOption: utils.InfoOption{},
+			userDoc: repository.UserDoc{
+				IsContinuousActive:          true,
+				CurrentActivityStateStarted: time.Date(2025, time.December, 30, 9, 0, 0, 0, jst),
+				LastEntered:                 time.Date(2025, time.December, 31, 20, 0, 0, 0, jst),
+				LastExited:                  time.Date(2025, time.December, 31, 22, 0, 0, 0, jst),
+			},
+			expectedReplyMessage: "@テストユーザー さん ［⏱️本日の作業時間：0分］ ［📊累計作業時間：0分］［🏃連続2日目］",
+		},
+		{
+			name:       "一昨日以前が最後なら、連続の状態が残っていても「なし」と出す",
+			infoOption: utils.InfoOption{},
+			userDoc: repository.UserDoc{
+				IsContinuousActive:          true,
+				CurrentActivityStateStarted: time.Date(2025, time.December, 20, 9, 0, 0, 0, jst),
+				LastEntered:                 time.Date(2025, time.December, 29, 20, 0, 0, 0, jst),
+				LastExited:                  time.Date(2025, time.December, 29, 22, 0, 0, 0, jst),
+			},
+			expectedReplyMessage: "@テストユーザー さん ［⏱️本日の作業時間：0分］ ［📊累計作業時間：0分］［🏃連続日数：なし］",
 		},
 		{
 			name:       "詳細（d）には、連続日数のほかにランク表示の行を出さない",
@@ -95,11 +123,13 @@ func TestSystem_ShowUserInfo(t *testing.T) {
 				RankPoint:                   12345,
 				IsContinuousActive:          true,
 				CurrentActivityStateStarted: time.Date(2025, time.December, 31, 12, 0, 0, 0, jst),
+				LastEntered:                 time.Date(2026, time.January, 1, 8, 0, 0, 0, jst),
+				LastExited:                  time.Date(2026, time.January, 1, 9, 0, 0, 0, jst),
 				DefaultStudyMin:             60,
 				FavoriteColor:               utils.ColorHoursFrom1000,
 				RegistrationDate:            time.Date(2025, time.December, 1, 12, 0, 0, 0, jst),
 			},
-			expectedReplyMessage: "@テストユーザー さん ［⏱️本日の作業時間：0分］ ［📊累計作業時間：0分］［🏃継続2日目］" +
+			expectedReplyMessage: "@テストユーザー さん ［⏱️本日の作業時間：0分］ ［📊累計作業時間：0分］［🏃連続2日目］" +
 				"［⏱️デフォルト作業時間：60分］［🎨お気に入りカラー：ピンク］［📅登録日：2025年12月01日］",
 		},
 		{
@@ -108,7 +138,7 @@ func TestSystem_ShowUserInfo(t *testing.T) {
 			userDoc: repository.UserDoc{
 				RegistrationDate: time.Date(2025, time.December, 1, 12, 0, 0, 0, jst),
 			},
-			expectedReplyMessage: "@テストユーザー さん ［⏱️本日の作業時間：0分］ ［📊累計作業時間：0分］［🏃継続：なし］" +
+			expectedReplyMessage: "@テストユーザー さん ［⏱️本日の作業時間：0分］ ［📊累計作業時間：0分］［🏃連続日数：なし］" +
 				"［⏱️デフォルト作業時間：なし］［🎨お気に入りカラー：なし］［📅登録日：2025年12月01日］",
 		},
 	}
@@ -169,7 +199,7 @@ func TestSystem_Rank_RepliesOnlyThatTheFeatureEnded(t *testing.T) {
 	mockDB := mock_myfirestore.NewMockRepository(ctrl)
 	mockLiveChatBot := mock_youtubebot.NewMockLiveChatBot(ctrl)
 	mockLiveChatBot.EXPECT().PostMessage(gomock.Any(),
-		"@テストユーザー さん、ランク機能は終了しました。席の★は、累計の作業時間で増えます⭐").Return(nil).Times(1)
+		"@テストユーザー さん、ランク機能は終了しました。席の色は累計作業時間で変わり、1000時間ごとに★が増えます⭐").Return(nil).Times(1)
 
 	app := WorkspaceApp{
 		Repository:               mockDB,

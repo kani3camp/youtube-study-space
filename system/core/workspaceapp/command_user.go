@@ -33,8 +33,15 @@ func (app *WorkspaceApp) ShowUserInfo(ctx context.Context, infoOption *utils.Inf
 		}
 
 		// 連続日数は、詳細（d）の指定にかかわらず出す。連続していない利用者には「なし」と出す。
+		// 最後に活動した日が昨日なら昨日までを数える（今日はまだ来ていないだけで、連続は切れていない）。
+		now := app.currentTime()
+		streakDays := 0
 		if userDoc.IsContinuousActive {
-			replyMessage += i18nmsg.CommandUserInfoStreak(utils.ContinuousActiveDayNumber(userDoc.CurrentActivityStateStarted, app.currentTime()))
+			lastActiveAt := utils.LastActiveAt(userDoc.LastEntered, userDoc.LastExited, now)
+			streakDays = utils.ContinuousActiveDayNumber(userDoc.CurrentActivityStateStarted, lastActiveAt, now)
+		}
+		if streakDays > 0 {
+			replyMessage += i18nmsg.CommandUserInfoStreak(streakDays)
 		} else {
 			replyMessage += i18nmsg.CommandUserInfoStreakNone()
 		}

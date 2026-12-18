@@ -7,21 +7,37 @@ import (
 )
 
 // ContinuousActiveDayNumber は、連続して利用している状態（is-continuous-active が true）の利用者について、
-// now が連続の何日目かを返す。状態が始まった日（stateStartedAt の日本時間の日付）が1日目で、翌日が2日目になる。
+// 連続の何日目までを数えるかを返す。連続していないと分かる場合は 0 を返す。
+//
+// 状態が始まった日（stateStartedAt の日本時間の日付）が1日目で、翌日が2日目になる。
+// 数える終わりの日は、最後に活動した日（lastActiveAt の日本時間の日付）で決める。
+//   - 今日なら、今日まで数える。
+//   - 昨日なら、昨日まで数える。今日はまだ来ていないだけで、連続が切れたとは言えないため、今日の分は足さない。
+//   - それより前なら、連続していない（0）。日次処理が動かなかった日があっても、日数は増え続けない。
 //
 // 日数は日本時間の日付の差で数える。経過時間を24時間で割ると、23:00に始まった連続を翌日の1:00に数えたとき
 // 2日目のはずが1日目になるため、時刻は見ない。
-// stateStartedAt が now より後の日付（時計のずれなど）でも、1日目を下回らない。
-func ContinuousActiveDayNumber(stateStartedAt, now time.Time) int {
-	loc := timeutil.JapanLocation()
-	startedDate := stateStartedAt.In(loc)
-	nowDate := now.In(loc)
-	// 暦の日付を UTC の0時へそろえてから引くと、夏時間のない日本時間では常に24時間の整数倍になる。
-	startedDay := time.Date(startedDate.Year(), startedDate.Month(), startedDate.Day(), 0, 0, 0, 0, time.UTC)
-	nowDay := time.Date(nowDate.Year(), nowDate.Month(), nowDate.Day(), 0, 0, 0, 0, time.UTC)
-	days := int(nowDay.Sub(startedDay).Hours() / 24)
+// stateStartedAt が数える終わりの日より後（時計のずれなど）でも、1日目を下回らない。
+func ContinuousActiveDayNumber(stateStartedAt, lastActiveAt, now time.Time) int {
+	today := jstDateAtUTCMidnight(now)
+	lastActiveDay := jstDateAtUTCMidnight(lastActiveAt)
+	endDay := lastActiveDay
+	if endDay.After(today) {
+		endDay = today
+	}
+	if today.Sub(endDay) > 24*time.Hour {
+		return 0
+	}
+	days := int(endDay.Sub(jstDateAtUTCMidnight(stateStartedAt)).Hours() / 24)
 	if days < 0 {
 		return 1
 	}
 	return days + 1
+}
+
+// jstDateAtUTCMidnight は、t の日本時間の暦日を、UTC の0時の時刻に置き換えて返す。
+// 日付だけをそろえてから引くと、夏時間のない日本時間では差が常に24時間の整数倍になる。
+func jstDateAtUTCMidnight(t time.Time) time.Time {
+	jst := t.In(timeutil.JapanLocation())
+	return time.Date(jst.Year(), jst.Month(), jst.Day(), 0, 0, 0, 0, time.UTC)
 }

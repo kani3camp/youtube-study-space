@@ -61,7 +61,7 @@ func TestSystem_MyRankDoesNotChangeSeatAppearance(t *testing.T) {
 
 	mockLiveChatBot := mock_youtubebot.NewMockLiveChatBot(ctrl)
 	mockLiveChatBot.EXPECT().PostMessage(gomock.Any(),
-		"@テストユーザー さん、ランク機能は終了しました。席の★は、累計の作業時間で増えます⭐").Return(nil)
+		"@テストユーザー さん、ランク機能は終了しました。席の色は累計作業時間で変わり、1000時間ごとに★が増えます⭐").Return(nil)
 
 	app := WorkspaceApp{
 		Repository:               mockDB,
@@ -164,7 +164,7 @@ func TestSystem_My(t *testing.T) {
 			commandDetails:       utils.CommandDetails{CommandType: utils.My, MyOptions: []utils.MyOption{{Type: utils.RetiredRank}}},
 			userIsMember:         false,
 			currentUserDoc:       repository.UserDoc{RankVisible: false},
-			expectedReplyMessage: "@テストユーザー さん、ランク機能は終了しました。席の★は、累計の作業時間で増えます⭐",
+			expectedReplyMessage: "@テストユーザー さん、ランク機能は終了しました。席の色は累計作業時間で変わり、1000時間ごとに★が増えます⭐",
 		},
 		{
 			name:                 "ランク表示（off）も終了の案内だけを返す（すでにオンだった人も同じ）",
@@ -172,7 +172,7 @@ func TestSystem_My(t *testing.T) {
 			commandDetails:       utils.CommandDetails{CommandType: utils.My, MyOptions: []utils.MyOption{{Type: utils.RetiredRank}}},
 			userIsMember:         false,
 			currentUserDoc:       repository.UserDoc{RankVisible: true},
-			expectedReplyMessage: "@テストユーザー さん、ランク機能は終了しました。席の★は、累計の作業時間で増えます⭐",
+			expectedReplyMessage: "@テストユーザー さん、ランク機能は終了しました。席の色は累計作業時間で変わり、1000時間ごとに★が増えます⭐",
 		},
 		{
 			name:            "ランク表示と一緒に指定したほかのオプションは通常どおり処理する",
@@ -183,7 +183,7 @@ func TestSystem_My(t *testing.T) {
 			}},
 			userIsMember:         false,
 			currentUserDoc:       repository.UserDoc{DefaultStudyMin: 30},
-			expectedReplyMessage: "@テストユーザー さん、ランク機能は終了しました。席の★は、累計の作業時間で増えます⭐デフォルト作業時間を60分に設定しました⏱️",
+			expectedReplyMessage: "@テストユーザー さん、ランク機能は終了しました。席の色は累計作業時間で変わり、1000時間ごとに★が増えます⭐デフォルト作業時間を60分に設定しました⏱️",
 		},
 		{
 			name:                 "お気に入り作業時間設定",
