@@ -318,7 +318,7 @@ describe('public policy rendering', () => {
 			'施行日：<time dateTime="2026-11-22">2026-11-22</time>',
 		)
 		expect(privacy).toContain(
-			'最終改定日：<time dateTime="2026-12-20">2026-12-20</time>',
+			'最終改定日：<time dateTime="2026-12-19">2026-12-19</time>',
 		)
 		expect(terms).toContain(
 			'施行日：<time dateTime="2026-11-22">2026-11-22</time>',
