@@ -548,6 +548,29 @@ func TestReportRetriesUndeliveredNoticeWhenAnotherRunUpdatesAnotherField(t *test
 	assert.Contains(t, sent[0], "10:06 配信監視: 配信中の枠がありません。異常が6分続いています")
 }
 
+// 記録が矛盾していたときの知らせを送れなかったら、送っている間にほかの回が別の欄を書き換えても、その知らせを送り直す。
+func TestReportWithBrokenRecordRetriesUndeliveredNoticeWhenAnotherRunUpdatesAnotherField(t *testing.T) {
+	w := newWatch(t)
+	w.state = repository.LiveStreamWatchStateDoc{Problem: repository.LiveStreamWatchNotice{Count: -1, Since: w.now}, SavedAt: w.now}
+	w.scene = noBroadcast
+	w.sendErr = errSynthetic
+	w.duringNextSend = func() {
+		w.scene = apiDown
+		w.check()
+		w.scene = noBroadcast
+	}
+	w.check()
+	assert.Empty(t, w.sent)
+	assert.Equal(t, w.now, w.state.CheckFailure.Since, "ほかの回が書いた確認の失敗の始まりは残す")
+	assert.Equal(t, 0, w.state.Problem.Count, "送れなかった知らせは、知らせていない記録に戻す")
+
+	w.sendErr = nil
+	w.now = w.now.Add(time.Minute)
+	sent := w.run(noBroadcast, 6)
+	require.Len(t, sent, 1, "知らせを送り直す")
+	assert.Contains(t, sent[0], "配信中の枠がありません")
+}
+
 // 保存できた記録が矛盾していたり、未来の時刻だったりするときは、記録がないものとしてすぐに知らせ、記録を作り直す。
 func TestReportDiscardsInconsistentState(t *testing.T) {
 	now := newWatch(t).now

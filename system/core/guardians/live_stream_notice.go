@@ -213,23 +213,27 @@ func (checker *LiveStreamChecker) reportWithBrokenRecord(
 		}
 		return
 	}
-	reverted, undelivered := state, false
+	var undelivered []pendingNotice
 	for _, p := range sent {
 		if !checker.sendToOwner(ctx, p.message) {
-			*p.field(&reverted) = repository.LiveStreamWatchNotice{}
-			undelivered = true
+			undelivered = append(undelivered, p) // unsent は空。次の回は、新しい異常として数え直す
 		}
 	}
-	if !undelivered {
+	if len(undelivered) == 0 {
 		return
 	}
-	if !hasNotice(reverted) && len(sent) > 0 {
+	if len(undelivered) == len(sent) {
 		// 1通も送れなかったので、矛盾した記録に戻し、次の回にもう一度すぐ知らせる。
-		reverted = saved
+		// ほかの回が先に書き換えていたら戻せないので、送れなかった欄だけを戻す。
+		err := checker.replaceState(ctx, state, saved)
+		if !errors.Is(err, repository.ErrLiveStreamWatchStateChanged) {
+			if err != nil {
+				slog.WarnContext(ctx, "failed to record undelivered live stream notice", logging.ErrorClassAttrs("watch_state_save_failed", err)...)
+			}
+			return
+		}
 	}
-	if err := checker.replaceState(ctx, state, reverted); err != nil {
-		slog.WarnContext(ctx, "failed to record undelivered live stream notice", logging.ErrorClassAttrs("watch_state_save_failed", err)...)
-	}
+	checker.revertUndelivered(ctx, state, undelivered, now)
 }
 
 // trackNoBroadcast は、配信中の枠がない状態の始まりを記録する。確認に失敗した回は分からないので、そのまま残す。
