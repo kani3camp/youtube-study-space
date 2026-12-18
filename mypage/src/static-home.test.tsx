@@ -47,13 +47,13 @@ describe('static top page', () => {
 			expect.arrayContaining(['/login', liveURL]),
 		)
 		// プライバシーポリシーと利用規約へのリンクは、JavaScriptなしでも使える共有フッターに置く。
-		// 本文には同じリンクを重ねない（取り除くときのフォーカスの移し先が曖昧になるため）。
-		expect(main && hrefs(main)).not.toContain('/privacy')
+		// 本文の英語の要約にも /privacy へのリンクを置くが、リンクの文言がフッターと違うので、
+		// 静的トップを取り除くときのフォーカスの移し先は曖昧にならない。
 		const footer = page.querySelector('footer')
 		expect(footer && hrefs(footer)).toEqual(
 			expect.arrayContaining(['/privacy', '/terms', '/contact']),
 		)
-		expect(hrefs(page).filter((href) => href === '/privacy')).toHaveLength(1)
+		expect(hrefs(page).filter((href) => href === '/privacy')).toHaveLength(2)
 		// 審査で名前が一致する必要があるアプリ名。
 		expect(page.querySelector('.eyebrow')?.textContent).toBe(
 			'オンライン作業部屋 (Online Study Space)',
@@ -61,6 +61,31 @@ describe('static top page', () => {
 		expect(html).not.toContain('<script')
 		// 審査のための隠しテキストは置かない。利用者に見える内容をそのまま静的にしている。
 		expect(html).not.toMatch(/\shidden[\s>=]|style=|display:\s*none/)
+	})
+
+	it('summarises the purpose, the Limited Use commitment and the privacy policy in English for reviewers without JavaScript', () => {
+		const page = document.createElement('div')
+		page.innerHTML = renderStaticHome()
+		const english = page.querySelector<HTMLElement>('main [lang="en"]')
+		expect(english).not.toBeNull()
+		const text = english?.textContent ?? ''
+		expect(text).toContain(
+			'account page for viewers of the "Online Study Space" YouTube livestream',
+		)
+		expect(text).toContain('read-only YouTube scope (youtube.readonly)')
+		expect(text).toContain('to confirm which YouTube channel is yours')
+		// Googleの審査が見る文。リンクを含めても一字一句つながっていること。
+		expect(text).toContain(
+			"Online Study Space's use of information received from Google APIs will adhere to the Google API Services User Data Policy, including the Limited Use requirements.",
+		)
+		expect(english && hrefs(english)).toEqual([
+			'https://developers.google.com/terms/api-services-user-data-policy',
+			'/privacy',
+		])
+		// 日本語の本文とボタンの下に置く（スマホで最初のボタンを押し下げない）。
+		expect(
+			page.textContent?.indexOf('This is the account page'),
+		).toBeGreaterThan((page.textContent ?? '').indexOf('読み取りだけの許可'))
 	})
 
 	it('is the same markup the app renders at / so the swap on start-up changes nothing visible', async () => {
@@ -91,7 +116,10 @@ describe('static top page', () => {
 		expect(staticHome).toContain(
 			'<button type="button" disabled="">Cookie設定</button>',
 		)
-		expect(container.innerHTML).toBe(staticHome.replace(' disabled=""', ''))
+		// 静的HTMLの文字参照（&#x27; など）はブラウザーの解析で正規化されるので、同じ解析を通して比べる。
+		const parsed = document.createElement('div')
+		parsed.innerHTML = staticHome.replace(' disabled=""', '')
+		expect(container.innerHTML).toBe(parsed.innerHTML)
 		await act(async () => root.unmount())
 		runtime.memory.dispose()
 	})
