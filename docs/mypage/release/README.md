@@ -19,6 +19,7 @@
 | --- | --- |
 | 基盤・鍵を使わない認証・環境別 State | [MyPage 基盤](../../../infra/mypage-platform/README.md) |
 | OAuth トランザクションの TTL | [専用 Terraform](../../../infra/mypage-oauth-ttl/README.md)（アプリ側の 10 分失効と非同期 TTL 削除を区別） |
+| OAuth クライアントと Secret の版の差し替え | [MyPage 基盤の「番号固定の Secret 版の差し替え」](../../../infra/mypage-platform/README.md#番号固定の-secret-版の差し替え)（OAuth の同意画面とクライアントだけを別のプロジェクトへ移す手順と、戻し方を含む） |
 | バックエンドイメージ更新 | [バックエンド CI](backend-ci.md)（PR 統合後検査 → image-build → digest 検証 → Cloud Run image 配備。Terraform は通常リリースで起動しません。本番の差分は同文書の「本番の配備」） |
 | フロントエンド | 本ページの「[Hosting を CI で配備する](#hosting-を-ci-で配備する)」と「[静的配信キャッシュの仕様](#静的配信キャッシュの仕様)」 |
 | メタデータ保持・監視 | [削除処理と独立監視](metadata-monitoring.md)（ソース実装と実スケジューラー・出力先接続を区別） |

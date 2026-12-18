@@ -106,6 +106,40 @@ def service(plan):
     return next(item["change"] for item in plan["resource_changes"] if item["address"] == r.SERVICE)
 
 
+def rotation_plan(*, drift=False, old=("1", "2", "3"), new=("7", "8", "3")):
+    """番号固定のSecret版だけをTerraformが差し替えるPlan（他資源はno-op）。
+
+    old はStateの版、new はruntime_settingsの版（OAuthクライアントID・シークレット・APIキーの順）。
+    """
+    plan = fixture(public=True)
+    for item in plan["resource_changes"]:
+        item["change"]["actions"] = ["no-op"]
+    fields = [field for _, field in r.PINNED_SECRET_ENV.values()]
+    plan["variables"]["runtime_settings"]["value"].update(zip(fields, new))
+    item = next(item for item in plan["resource_changes"] if item["address"] == r.SERVICE)
+    after = item["change"]["after"]
+    after.update(uid="fixed-service-uid")
+    after["template"][0]["containers"][0]["image"] = r.REPOSITORY + "@sha256:" + "c" * 64
+    for entry in after["template"][0]["containers"][0]["env"]:
+        if entry["name"] in r.PINNED_SECRET_ENV:
+            entry["value_source"][0]["secret_key_ref"][0]["version"] = dict(zip(fields, new))[r.PINNED_SECRET_ENV[entry["name"]][1]]
+    before = r.with_secret_versions(after, dict(zip(fields, old)))
+    before.update(etag="synthetic-etag", generation="6", observed_generation="6", reconciling=False,
+                  latest_ready_revision="mypage-api-00006-abc", latest_created_revision="mypage-api-00006-abc")
+    item["change"].update(actions=["update"], before=before, after_unknown={
+        "etag": True, "generation": True, "observed_generation": True, "reconciling": True,
+        "latest_ready_revision": True, "latest_created_revision": True})
+    if drift:
+        # CI/CDが配備した新しいimageをrefreshで観測し、計画はその状態から始まる。
+        state = deepcopy(before)
+        state.update(generation="1", observed_generation="1")
+        state["template"][0]["containers"][0]["image"] = r.REPOSITORY + "@sha256:" + "a" * 64
+        plan["resource_drift"] = [{"address": r.SERVICE, "mode": "managed",
+                                   "provider_name": "registry.terraform.io/hashicorp/google",
+                                   "change": {"actions": ["update"], "before": state, "after": deepcopy(before)}}]
+    return plan, item
+
+
 class RuntimeTest(unittest.TestCase):
     def test_maintenance_invoker_can_read_job_and_wait_without_deploy_or_firestore_access(self):
         plan = fixture(public=True)
@@ -511,6 +545,95 @@ class RuntimeTest(unittest.TestCase):
         plan, item = self.retired_env_plan(drift=True)
         plan["resource_drift"][0]["change"]["after"]["etag"] = "other-etag"
         with self.assertRaisesRegex(c.ContractError, "^runtime-retired-environment-refresh$"):
+            r.validate_plan(plan)
+
+    def test_only_a_pinned_secret_version_change_is_accepted_as_an_update(self):
+        for drift in (False, True):
+            for name, old, new in (("new-oauth-client", ("1", "2", "3"), ("7", "8", "3")),
+                                   ("rollback", ("7", "8", "3"), ("1", "2", "3")),
+                                   ("one-secret", ("1", "2", "3"), ("1", "9", "3")),
+                                   ("api-key", ("1", "2", "3"), ("1", "2", "10"))):
+                plan, item = rotation_plan(drift=drift, old=old, new=new)
+                with self.subTest(drift=drift, name=name):
+                    self.assertEqual(r.secret_version_rotation(r.SERVICE, item["change"]),
+                                     {"template", "etag", "generation", "observed_generation", "reconciling",
+                                      "latest_ready_revision", "latest_created_revision"})
+                    saved = deepcopy(plan)
+                    self.assertEqual(r.validate_plan(plan), {"resources": len(plan["resource_changes"]), "creates": 0})
+                    self.assertEqual(plan, saved)
+                    # 要約には、版が変わるenvだけが差し替え前後の版番号つきで出る。
+                    self.assertEqual(r.secret_version_changes(plan), [
+                        {"env": env, "before": before, "after": after}
+                        for env, before, after in zip(r.PINNED_SECRET_ENV, old, new) if before != after])
+
+    def test_secret_version_change_combined_with_any_other_change_is_rejected(self):
+        after_env = lambda ch: ch["after"]["template"][0]["containers"][0]["env"]
+        after_ref = lambda ch, name: next(e for e in after_env(ch) if e["name"] == name)["value_source"][0]["secret_key_ref"][0]
+        for name, mutate in (
+            ("image", lambda ch: ch["after"]["template"][0]["containers"][0].update(image=r.REPOSITORY + "@sha256:" + "e" * 64)),
+            ("other-env-value", lambda ch: after_env(ch)[0].update(value="other")),
+            ("other-env-added", lambda ch: after_env(ch).append({"name": "INJECTED", "value": "x"})),
+            ("other-env-removed", lambda ch: after_env(ch).pop(0)),
+            ("env-reordered", lambda ch: after_env(ch).reverse()),
+            ("latest", lambda ch: after_ref(ch, "MYPAGE_OAUTH_CLIENT_ID").update(version="latest")),
+            ("other-secret", lambda ch: after_ref(ch, "MYPAGE_OAUTH_CLIENT_ID").update(secret="mypage-oauth-client-secret")),
+            ("plain-payload", lambda ch: next(e for e in after_env(ch) if e["name"] == "MYPAGE_OAUTH_CLIENT_SECRET").update(value="raw")),
+            ("timeout", lambda ch: ch["after"]["template"][0].update(timeout="60s")),
+            ("service-account", lambda ch: ch["after"]["template"][0].update(service_account="other@example.invalid")),
+            ("ingress", lambda ch: ch["after"].update(ingress="INGRESS_TRAFFIC_INTERNAL_ONLY")),
+            ("traffic", lambda ch: ch["after"]["traffic"][0].update(percent=50)),
+            ("deletion-policy", lambda ch: ch["after"].update(deletion_policy="DELETE")),
+            ("uid", lambda ch: ch["after"].update(uid="other-service")),
+            ("config-unknown", lambda ch: ch["after_unknown"].update(template=[{"containers": [{"env": True}]}])),
+            ("uri-unknown", lambda ch: ch["after_unknown"].update(uri=True)),
+            ("replace-paths", lambda ch: ch.update(replace_paths=[["template"]])),
+            ("delete-create", lambda ch: ch.update(actions=["delete", "create"])),
+            ("create-delete", lambda ch: ch.update(actions=["create", "delete"])),
+            ("importing", lambda ch: ch.update(importing={"id": "x"})),
+        ):
+            rejected, changed = rotation_plan()
+            mutate(changed["change"])
+            with self.subTest(name=name):
+                self.assertIsNone(r.secret_version_rotation(r.SERVICE, changed["change"]))
+                with self.assertRaises(c.ContractError):
+                    r.validate_plan(rejected)
+        # Never for any other resource.
+        _, item = rotation_plan()
+        self.assertIsNone(r.secret_version_rotation(r.MAINTENANCE_JOB, item["change"]))
+
+    def test_secret_version_change_must_match_the_runtime_settings(self):
+        # Planの版がruntime_settingsと食い違えば、updateの形が正しくても止める。
+        plan, _ = rotation_plan()
+        plan["variables"]["runtime_settings"]["value"]["oauth_client_id_version"] = "6"
+        with self.assertRaisesRegex(c.ContractError, "^runtime-secret-pinned$"):
+            r.validate_plan(plan)
+        # 版が変わらないupdateは、この遷移に当たらない。
+        _, item = rotation_plan(old=("1", "2", "3"), new=("1", "2", "3"))
+        self.assertIsNone(r.secret_version_rotation(r.SERVICE, item["change"]))
+
+    def test_secret_version_changed_outside_terraform_is_still_rejected(self):
+        # コンソールやgcloudで版を変えた場合はrefreshのdriftとして現れ、受け入れない。
+        plan, item = rotation_plan(drift=True)
+        observation = plan["resource_drift"][0]["change"]
+        observation["after"] = r.with_secret_versions(observation["after"], {
+            "oauth_client_id_version": "7", "oauth_client_secret_version": "8", "youtube_api_key_version": "3"})
+        item["change"]["before"] = deepcopy(observation["after"])
+        item["change"].update(actions=["no-op"], after=deepcopy(observation["after"]), after_unknown={})
+        # runtime_settingsを同じ版にそろえても、観測の前後でSecret参照が変わったことで止まる。
+        with self.assertRaisesRegex(c.ContractError, "^runtime-(secret-pinned|refresh-env)$"):
+            r.validate_plan(plan)
+        # Terraform外で戻された版を、Terraformの差し替えで上書きする形でも受け入れない。
+        plan, item = rotation_plan(drift=True)
+        observation = plan["resource_drift"][0]["change"]
+        observation["before"] = r.with_secret_versions(observation["before"], {
+            "oauth_client_id_version": "7", "oauth_client_secret_version": "8", "youtube_api_key_version": "3"})
+        self.assertIsNotNone(r.secret_version_rotation(r.SERVICE, item["change"]))
+        with self.assertRaisesRegex(c.ContractError, "^runtime-(secret-pinned|refresh-env)$"):
+            r.validate_plan(plan)
+        # 差し替えのupdateは、refresh後のStateから始まらなければならない。
+        plan, item = rotation_plan(drift=True)
+        plan["resource_drift"][0]["change"]["after"]["etag"] = "other-etag"
+        with self.assertRaisesRegex(c.ContractError, "^runtime-secret-rotation-refresh$"):
             r.validate_plan(plan)
 
     def noop_plan(self, public=True):

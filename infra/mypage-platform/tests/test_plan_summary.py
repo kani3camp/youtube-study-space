@@ -14,7 +14,7 @@ import unittest
 from unittest.mock import patch
 
 from test_foundation import c, ops, plan_fixture, refreshed_metadata_fixture, ROOT
-from test_runtime import fixture as runtime_fixture
+from test_runtime import fixture as runtime_fixture, rotation_plan
 
 
 class PlanSummaryTest(unittest.TestCase):
@@ -69,6 +69,27 @@ class PlanSummaryTest(unittest.TestCase):
                     self.assertNotIn(private, text)
                 for item in plan['resource_changes']:
                     self.assertNotIn(item['address'], text)
+
+    def test_secret_version_change_publishes_only_env_names_and_version_numbers(self):
+        plan, _ = rotation_plan(old=("1", "2", "3"), new=("7", "8", "3"))
+        ops.runtime_contract.validate_plan(plan)
+        with tempfile.TemporaryDirectory() as directory:
+            summary = Path(directory) / 'summary'
+            ops.publish_plan_summary({'GITHUB_STEP_SUMMARY': str(summary)}, plan)
+            text = summary.read_text()
+        self.assertIn('| update | 1 |', text)
+        self.assertIn('| `google_cloud_run_v2_service` | update | 1 |', text)
+        self.assertIn('### Pinned Secret version changes', text)
+        self.assertIn('| `MYPAGE_OAUTH_CLIENT_ID` | 1 | 7 |', text)
+        self.assertIn('| `MYPAGE_OAUTH_CLIENT_SECRET` | 2 | 8 |', text)
+        self.assertNotIn('MYPAGE_YOUTUBE_API_KEY', text)
+        for private in (c.PROJECT, c.EMAIL, *c.SECRET_IDS.values()):
+            self.assertNotIn(private, text)
+        # 版を差し替えないPlanには、この節を出さない。
+        with tempfile.TemporaryDirectory() as directory:
+            summary = Path(directory) / 'summary'
+            ops.publish_plan_summary({'GITHUB_STEP_SUMMARY': str(summary)}, runtime_fixture(public=True))
+            self.assertNotIn('Pinned Secret version changes', summary.read_text())
 
     def test_prepare_publishes_after_all_checks_and_only_for_the_plan_role(self):
         for role, rejected, pr in (('plan', None, False), ('apply', None, False), ('plan', None, True),

@@ -1,7 +1,7 @@
 """MyPageのCloud Run(API・メンテナンスJob・メタデータ削除Jobとその起動スケジュール)について、環境ごとに許可する設定と変更を決め、Planが範囲内か検査する部品。認証情報・クラウドへの接続・秘密値は扱わない。
 
 目的: 公開範囲・権限・環境変数・イメージなど、勝手に変わると危険な設定の変更を、Planの段階で拒否する。
-使われる場面: 単体では実行されない。foundation_ops.py・backend_release.py・image_ops.py・check-foundation-native.py・check-read-metrics-native.py と、infra/mypage-platform/tests/ のテストから読み込まれる。
+使われる場面: 単体では実行されない。foundation_ops.py・backend_release.py・image_ops.py・check-foundation-native.py・check-read-metrics-native.py・check-secret-rotation-native.py と、infra/mypage-platform/tests/ のテストから読み込まれる。
 失敗したとき: 部品なので、読み込んだスクリプトやテストの失敗として現れる(ワークフローの中断やCI失敗)。
 なくした場合: MyPage基盤の配備スクリプトと検査・テストの大半が動かなくなる。
 """
@@ -581,6 +581,14 @@ def public_invoker_import_config():
     return 'import {\n  to = ' + INVOKER + '\n  id = "' + PUBLIC_INVOKER_IMPORT_ID + '"\n}\n'
 
 
+# Cloud Run APIが番号固定の版で読むSecret（env名 → (Secret ID, runtime_settingsのフィールド)）。
+PINNED_SECRET_ENV = {
+    "MYPAGE_OAUTH_CLIENT_ID": ("mypage-oauth-client-id", "oauth_client_id_version"),
+    "MYPAGE_OAUTH_CLIENT_SECRET": ("mypage-oauth-client-secret", "oauth_client_secret_version"),
+    "MYPAGE_YOUTUBE_API_KEY": ("mypage-youtube-api-key", "youtube_api_key_version"),
+}
+
+
 def plain_environment(value):
     env = {"GOOGLE_CLOUD_PROJECT": c.PROJECT, "MYPAGE_ENVIRONMENT": c.ENVIRONMENT, "MYPAGE_REGION": c.REGION,
            "MYPAGE_SIGNER_EMAIL": c.EMAIL, "MYPAGE_INFRASTRUCTURE_READY": "true"}
@@ -773,9 +781,7 @@ def validate_service(after, unknown, value, actions):
     c.need(type(env) is list and all(type(e) is dict for e in env), "runtime-environment-shape")
     by_name = {e.get("name"): e for e in env}
     plain = plain_environment(value)
-    secret = {"MYPAGE_OAUTH_CLIENT_ID": ("mypage-oauth-client-id", "oauth_client_id_version"),
-              "MYPAGE_OAUTH_CLIENT_SECRET": ("mypage-oauth-client-secret", "oauth_client_secret_version"),
-              "MYPAGE_YOUTUBE_API_KEY": ("mypage-youtube-api-key", "youtube_api_key_version")}
+    secret = PINNED_SECRET_ENV
     c.need(len(by_name) == len(env) and set(by_name) == set(plain) | set(secret), "runtime-environment-set")
     for name, expected in plain.items():
         c.need(by_name[name].get("value") == expected and not by_name[name].get("value_source"), "runtime-environment-value")
@@ -947,15 +953,97 @@ def retired_env_removal(address, change):
         _, remaining = without_retired_env(after)
     except c.ContractError:
         return None
-    configuration = lambda service: {key: value for key, value in service.items() if key not in SERVICE_COMPUTED}
-    if not removed or remaining or configuration(stripped) != configuration(after):
+    if not removed or remaining or service_configuration(stripped) != service_configuration(after):
         return None
     return {key for key in set(before) | set(after) if before.get(key) != after.get(key)}
 
 
+def service_configuration(service):
+    """Serviceの設定部分（プロバイダーの出力専用属性を除いたもの）を返す。"""
+    return {key: value for key, value in service.items() if key not in SERVICE_COMPUTED}
+
+
+def pinned_secret_versions(service):
+    """Serviceが参照する番号固定のSecret版を {runtime_settingsのフィールド: 版} で返す。
+
+    3つのenvがそれぞれ1回だけあり、平文の値を持たず、自分のSecretの番号固定の版
+    （`latest` は不可）を参照する既知の形だけを受け入れる。
+    """
+    c.need(type(service) is dict, "runtime-secret-version-source")
+    container = one(one(service.get("template"), "runtime-secret-version-source").get("containers"),
+                    "runtime-secret-version-source")
+    env = container.get("env")
+    c.need(type(env) is list and all(type(item) is dict for item in env), "runtime-secret-version-source")
+    versions = {}
+    for name, (secret_id, field) in PINNED_SECRET_ENV.items():
+        entries = [item for item in env if item.get("name") == name]
+        c.need(len(entries) == 1 and not entries[0].get("value"), "runtime-secret-version-source")
+        source = one(entries[0].get("value_source"), "runtime-secret-version-source")
+        ref = one(source.get("secret_key_ref"), "runtime-secret-version-source")
+        c.need(set(ref) == {"secret", "version"} and ref["secret"] == secret_id and type(ref["version"]) is str and
+               re.fullmatch(r"[1-9][0-9]*", ref["version"]) is not None, "runtime-secret-version-source")
+        versions[field] = ref["version"]
+    return versions
+
+
+def with_secret_versions(service, versions):
+    """番号固定のSecret版だけを versions に置き換えたServiceのコピーを返す。"""
+    copy = deepcopy(service)
+    for item in copy["template"][0]["containers"][0]["env"]:
+        if item.get("name") in PINNED_SECRET_ENV:
+            item["value_source"][0]["secret_key_ref"][0]["version"] = versions[PINNED_SECRET_ENV[item["name"]][1]]
+    return copy
+
+
+def secret_version_rotation(address, change):
+    """番号固定のSecret版だけを差し替えるService in-place updateなら、変わる属性名を返す。他はNone。
+
+    OAuthクライアントの入れ替え（別プロジェクトへの移行を含む）やSecret値の更新は、
+    オーナーがSecretに新しい版を足し、runtime_settingsの版番号を変えて行う。この遷移は
+    そのときTerraformが計画するupdateだけを受け入れる。
+    - beforeとafterで少なくとも1つの版が違い、版をafterのものに置き換えたbeforeが、
+      出力専用属性を除いてafterと完全に同じであること（image・他のenvとその順序・Secret ID・
+      identity・traffic等は変えられない）。
+    - 差し替え先の版がruntime_settingsと一致することは、validate_serviceがno-opの最終状態として検証する。
+    - 版の上げ下げは問わない。同じ経路で元の版へ戻せる。
+    - Terraform外（コンソール・gcloud）で版が変わった場合はrefreshのdriftとして現れ、この遷移ではなく
+      validate_cicd_image_refreshが拒否する。
+    """
+    if (address != SERVICE or change.get("actions") != ["update"] or change.get("replace_paths")
+            or change.get("importing")):
+        return None
+    before, after, unknown = change.get("before"), change.get("after"), change.get("after_unknown") or {}
+    if type(before) is not dict or type(after) is not dict or type(unknown) is not dict:
+        return None
+    try:
+        if c.has_unknown({key: value for key, value in unknown.items() if key not in SERVICE_COMPUTED}):
+            return None
+        old, new = pinned_secret_versions(before), pinned_secret_versions(after)
+    except c.ContractError:
+        return None
+    if old == new or service_configuration(with_secret_versions(before, new)) != service_configuration(after):
+        return None
+    return {key for key in set(before) | set(after) if before.get(key) != after.get(key)}
+
+
+def secret_version_changes(plan):
+    """Planが差し替える番号固定のSecret版を、公開できる形（env名と版番号）で返す。
+
+    validate_planを通ったPlanにだけ使う。Secretの値・Secret ID・プロジェクトは含めない。
+    """
+    for item in plan.get("resource_changes", []) or []:
+        change = item.get("change", {})
+        if secret_version_rotation(item.get("address"), change):
+            old, new = pinned_secret_versions(change["before"]), pinned_secret_versions(change["after"])
+            return [{"env": name, "before": old[field], "after": new[field]}
+                    for name, (_, field) in PINNED_SECRET_ENV.items() if old[field] != new[field]]
+    return []
+
+
 def reviewed_service_update(address, change):
     """Refresh検査に渡す、レビュー済みServiceのupdateで変わる属性名（無ければNone）。"""
-    return state_only_service_update(address, change) or retired_env_removal(address, change)
+    return (state_only_service_update(address, change) or retired_env_removal(address, change) or
+            secret_version_rotation(address, change))
 
 
 def validate_initial_plan(plan):
@@ -979,10 +1067,17 @@ def validate_initial_plan(plan):
         if observation.get("address") == SERVICE:
             c.need(change.get("actions") == ["update"] and
                    not c.has_unknown(change.get("after_unknown")), "runtime-refresh-action")
-            validate_cicd_image_refresh(change.get("before"), change.get("after"), value)
+            rotation = secret_version_rotation(SERVICE, planned.get(SERVICE, {}))
+            # 版の差し替えを計画しているときも、refreshで観測したStateは差し替え前の版のまま
+            # でなければならない。観測の検査には、計画のbeforeが持つ差し替え前の版を使う。
+            observed = value | pinned_secret_versions(planned[SERVICE]["before"]) if rotation else value
+            validate_cicd_image_refresh(change.get("before"), change.get("after"), observed)
             if retired_env_removal(SERVICE, planned.get(SERVICE, {})):
                 # 旧env除去のupdateは、refresh後のStateそのものから始まらなければならない。
                 c.need(planned[SERVICE].get("before") == change.get("after"), "runtime-retired-environment-refresh")
+            if rotation:
+                # 版の差し替えも、refresh後のStateそのものから始まらなければならない。
+                c.need(planned[SERVICE].get("before") == change.get("after"), "runtime-secret-rotation-refresh")
         elif observation.get("address") == MAINTENANCE_JOB:
             c.need(change.get("actions") == ["update"] and
                    not c.has_unknown(change.get("after_unknown")), "runtime-refresh-action")
@@ -1008,8 +1103,11 @@ def validate_initial_plan(plan):
         # 2つ目の例外は、旧同意版env 2個だけを外すServiceのin-place update（retired_env_removal）。
         # afterは他の設定と同じくno-opの最終状態として検証する（imageはCI/CDが所有）。
         retired_env = bool(retired_env_removal(address, change))
-        actions = ["no-op"] if state_only or retired_env else change.get("actions")
-        # 3つ目の例外は、既存のmaintenance providerを短いgoogle.subjectとjob_workflow_refへ
+        # 3つ目の例外は、番号固定のSecret版だけを差し替えるServiceのin-place update
+        # （secret_version_rotation）。afterは同じくno-opの最終状態として、runtime_settingsの版と照合する。
+        rotation = bool(secret_version_rotation(address, change))
+        actions = ["no-op"] if state_only or retired_env or rotation else change.get("actions")
+        # 4つ目の例外は、既存のmaintenance providerを短いgoogle.subjectとjob_workflow_refへ
         # 直す、レビュー済みのin-place update（reviewed_provider_update）だけ。
         c.need((actions in [["create"], ["no-op"]] or reviewed_provider_update(address, change)) and
                not change.get("replace_paths"), "runtime-resource-action")

@@ -29,7 +29,7 @@ MyPage の Cloud Run API 基盤・実行権限を管理するための Terraform
 通常運用では `Terraform`（`terraform.yml`）の `environment` / `operation=plan|apply` / `component=all|mypage` を使用します。DEV と本番は同じ module を同じ構成で宣言し、段階を選ぶ変数やファイルはありません（旧 `stage` 変数と `desired-stage.txt` は撤去済みで、既存 State のアドレスは `moved` ブロックで no-op のまま移しています）。MyPage は信頼設定が固定する ref（DEV は `dev`、本番は `main`）からだけ実行でき、それ以外の ref から `component=all` を選ぶと Core だけを実行します。
 
 - オーナーの同一リポジトリ PR で MyPage ルートが変更されると DEV を対象に `-lock=false` で PR Plan を実行します。手動 Plan と同じ `mypage-foundation-authenticated.yml` の `foundation_plan` と `mypage-dev-plan` 環境（`mypage-foundation-plan` SA・`mypage-foundation` pool・Plan 用 AWS role）を共用し、Apply は手動 dispatch のみに限定します（DEV trust は 2026-10-31 更新済み、plan contract の判定のみ表示して commitment は残しません）。
-- 手動実行の MyPage Plan（Apply 内の Plan 権限ジョブを含む）は Plan 契約・所有権・State バージョンの検証に成功すると、Job Summary に宣言範囲（Runtime / Public invoker）、操作別件数と `Resource type / Actions / Count` 表を表示します。削除を含む場合は受入済み Terraform アドレスと削除件数も出しますが、クラウド側の名前・ID・設定値・outputs・commitment は非公開です（なお `drift` は観測件数であり適用予定の変更件数ではありません。PR Plan は従来の件数表示を維持します）。
+- 手動実行の MyPage Plan（Apply 内の Plan 権限ジョブを含む）は Plan 契約・所有権・State バージョンの検証に成功すると、Job Summary に宣言範囲（Runtime / Public invoker）、操作別件数と `Resource type / Actions / Count` 表を表示します。削除を含む場合は受入済み Terraform アドレスと削除件数も、番号固定の Secret 版を差し替える場合は環境変数名と版番号の前後も出しますが、クラウド側の名前・ID・Secret の値・その他の設定値・outputs・commitment は非公開です（なお `drift` は観測件数であり適用予定の変更件数ではありません。PR Plan は従来の件数表示を維持します）。
 
 ### 宣言範囲を決めるのは Terraform 外の事実だけ
 
@@ -78,7 +78,7 @@ bash infra/mypage-platform/scripts/check-local.sh
 4. 配備用 GitHub Environments: `mypage-prod-backend` / `mypage-prod-operator` / `mypage-prod-hosting` を作ります（対象ブランチ `main` のみ・タグ不可、承認者なし・管理者バイパス無効。Secret は置きません。本番 image build は承認者必須の `mypage-prod-apply` で動くため、ビルドを伴う配備では承認が 1 回入ります）。変数は手順 4 で設定します。
 5. 実行用本人情報の権限: 手順 3 の 2 回目の Apply は配備者の SA・WIF pool/provider・カスタムロール・IAM メンバーと、メタデータ削除の Job・Cloud Scheduler（作成直後の `resume` が使う `cloudscheduler.jobs.enable` を含む作成用の一時権限と、`cloudscheduler.jobs.get` の読み取りは [メタデータ削除の配備手順](../../docs/mypage/release/metadata-monitoring.md#初回の配備手順オーナー作業)）を作るため、`mypage-foundation-apply` にそれらの作成権限と、作成した SA・Registry `mypage`・runtime / maintenance SA・maintenance Job・プロジェクトの IAM ポリシー編集権限を DEV の構築時と同じ形で（作成用は一時的に）付与します。Plan SA には各資源と IAM ポリシーの読み取り権限を与えます。Cloud Run Service の IAM 変更権限は CI に付与しません。
 6. Google APIs: MyPage Terraform は API を有効化しません。本番プロジェクトで `secretmanager.googleapis.com`（Secret の器の作成に必要）、`firebaseappcheck.googleapis.com`・`recaptchaenterprise.googleapis.com`（App Check）、`apikeys.googleapis.com`（YouTube API キーの発行・制限）を有効にします。DEV で有効なものと突き合わせ、ほかの API は既存の Core Terraform の所有範囲を変えないよう個別に追加しません。
-7. Firebase / OAuth: 本番 Firebase Web アプリ（`project_number=906336399194`、`public_origin=https://moku.work`）、Auth / App Check、Hosting サイト、Google OAuth クライアント（コールバック URL）と YouTube API キーを用意します（Terraform 管理外）。
+7. Firebase / OAuth: 本番 Firebase Web アプリ（`project_number=906336399194`、`public_origin=https://moku.work`）、Auth / App Check、Hosting サイト、Google OAuth クライアント（コールバック URL）と YouTube API キーを用意します（Terraform 管理外）。OAuth の同意画面とクライアントは、本番プロジェクトとは別のプロジェクトに置けます（[OAuth クライアントを別のプロジェクトへ移す](#oauth-クライアントを別のプロジェクトへ移す)）。
 
 > [!IMPORTANT]
 > 本番の MyPage Environment を用意するまでは、本番の `Terraform` を `component=core` で実行してください。`component=all` は `main` から MyPage Plan も実行するため、未設定の間は MyPage Plan が失敗して Core Apply にも進みません。
@@ -126,6 +126,62 @@ bash infra/mypage-platform/scripts/check-local.sh
 
 - `image_source_sha`（既定は空文字）は、不変タグを作成した 40 桁コミット SHA を指定する任意設定です（空なら実行元 SHA を要求）。配信イメージは CI/CD で独立更新されるため `system/` ツリーとの完全一致は求めませんが、Docker コンテキストは `system/` 全体であり、指定 SHA が現 HEAD の祖先かつ同じ不変タグが bootstrap digest を指すことを検証します（インフラ診断だけの変更でリビジョン更新を不要にするため、tag の作り替えや Cloud Run の更新・置換は拒否します）。
 - Maintenance Operator のイメージは `Deploy Maintenance Operator` が所有し、API リリースとは同じ digest へ同期しません。Job を初めて作るときだけ `runtime_settings.image_digest` を使います（旧 `maintenance_operator_*` 3 キーは移行互換のため読み捨て、private tfvars や Plan へは渡しません）。
+
+---
+
+## 番号固定の Secret 版の差し替え
+
+Cloud Run `mypage-api` は、3 つの Secret（`mypage-oauth-client-id` / `mypage-oauth-client-secret` / `mypage-youtube-api-key`）を、`MYPAGE_RUNTIME_SETTINGS_JSON` の版番号（`oauth_client_id_version` / `oauth_client_secret_version` / `youtube_api_key_version`）で固定して読みます（`latest` は使いません）。値を入れ替えるときは、Secret に新しい版を足し、版番号を書き換えて、通常の `Terraform` ワークフローで Plan → Apply します。OAuth クライアントの入れ替えや、別のプロジェクトへの移行もこの経路を使います。
+
+### Plan 契約が受け入れる範囲
+
+- 受け入れるのは、Service の in-place update のうち、3 つの Secret 参照の版番号だけが変わるものです。image・ほかの環境変数とその順序・Secret の名前・実行 SA・公開範囲・容量・トラフィックは、refresh 後の State と同じでなければなりません。差し替え先の版は `MYPAGE_RUNTIME_SETTINGS_JSON` と一致する必要があります（[`runtime_contract.py`](scripts/runtime_contract.py) の `secret_version_rotation`）。
+- 版は上げても下げてもかまいません。同じ経路で元の版に戻せます。
+- ほかの変更が同じ Plan に混ざると、Plan 全体を止めます。
+- コンソールや `gcloud` で Service の版を直接変えると、これまでどおり refresh の差分（drift）として止まります。版は Terraform の外で変えないでください。
+- Plan の前に、指定した版が `ENABLED` であることを読み取りで確かめます（`runtime-secret-version-enabled`）。
+- 手動 Plan の Job Summary には、`Pinned Secret version changes` の表に、変わる環境変数の名前と版番号の前後を出します。Secret の値と名前は出しません。
+- Apply 用 SA には、`mypage-api` を更新する権限（`run.services.update`）と、実行 SA に対する `iam.serviceAccounts.actAs` が要ります。DEV の構築記録では、Apply 用 SA は `run.services.update` を常には持っていません（[Development Runtime](docs/development-runtime.md)）。足りないときは下の手順で期限付きで付与し、終わったら外します。
+
+### OAuth クライアントを別のプロジェクトへ移す
+
+マイページのログインに使う OAuth の同意画面とクライアントだけを、別の Google Cloud プロジェクト（以下「移行先」）に置く手順です。Cloud Run・Secret Manager・Firebase・Firestore・Artifact Registry・Terraform の State は、本番プロジェクトに残します。本番プロジェクトにある Bot 用の OAuth クライアントと、本番プロジェクトの API の設定には触れません。
+
+リダイレクト URI は、コードで `MYPAGE_PUBLIC_ORIGIN` + `/api/auth/youtube/callback` に固定しています（[`youtube_provider.go`](../../system/core/mypage/youtube_provider.go)）。クライアント ID のプロジェクトを確かめるコードはなく、フロントエンドの公開設定（`MYPAGE_HOSTING_PUBLIC_CONFIG_JSON`）にもクライアント ID は含まれません。そのため、コードと公開設定は変えずに移せます。
+
+実際の値（プロジェクト ID・番号、クライアント ID、シークレット、連絡先のメールアドレス）は、リポジトリ・Issue・PR・チャットに書きません。
+
+**前提**: この経路を含むソースが `main` に入っていること（本番の MyPage Plan は `main` から実行します）。
+
+**本番の前に DEV で試すことを勧めます**: DEV の Secret に今と同じ値の新しい版を足し、手順 6〜9 を DEV（Environment は `mypage-dev-plan` / `mypage-dev-apply`、`dev` から `environment=development`）で行うと、ログインの挙動を変えずに、経路と Apply 用 SA の権限を確かめられます。この契約のテストは provider のモックで作った Plan を使っているため、実際の provider の Plan に予期しない差分が出たときは、ここで止まります（止まった場合は本番へ進まず、Issue で相談します）。
+
+| # | 作業 | 場所 | 目安 |
+| --- | --- | --- | --- |
+| 1 | 移行先のプロジェクトを用意する。Search Console で `moku.work` の所有を確認したアカウントを、移行先のオーナーか編集者にする（同意画面の承認済みドメインの確認に使います） | 移行先 | 10 分 |
+| 2 | 移行先で YouTube Data API v3 を有効にする。ログインで得た access token による `channels.list` の呼び出しは、クライアントのプロジェクトの API として扱われます | 移行先 | 2 分 |
+| 3 | Google Auth Platform を設定する。ブランディング（アプリ名、ホームページ・プライバシーポリシー・利用規約は `https://moku.work/` 配下、承認済みドメインは `moku.work` だけ、連絡先）、対象（外部）、データアクセス（`youtube.readonly` だけ）。公開ステータスが「テスト中」の間は、確認に使うアカウントをテストユーザーに入れる | 移行先 | 20〜30 分 |
+| 4 | 種類「ウェブ アプリケーション」のクライアントを作る。承認済みのリダイレクト URI は `https://moku.work/api/auth/youtube/callback` だけにし、JavaScript 生成元は登録しない | 移行先 | 5 分 |
+| 5 | クライアント ID とシークレットを、本番プロジェクトの Secret `mypage-oauth-client-id` / `mypage-oauth-client-secret` に**新しい版**として足す。Cloud Shell で値を標準入力から渡し、履歴やログに残さない。足した版の番号を控える。今の版は無効にも破棄にもしない（戻すときに使います） | 本番 | 10 分 |
+| 6 | Apply 用 SA（`mypage-foundation-apply`）が `mypage-api` に対して `run.services.update` と、実行 SA への `iam.serviceAccounts.actAs` を持つかを、IAM の Policy Troubleshooter で確かめる。足りなければ、その権限だけを持つカスタムロールを、期限付き（例: 2 時間で失効する IAM 条件）で付与する | 本番 | 10〜15 分 |
+| 7 | GitHub Environment `mypage-prod-plan` と `mypage-prod-apply` の両方で、`MYPAGE_RUNTIME_SETTINGS_JSON` の `oauth_client_id_version` / `oauth_client_secret_version` だけを手順 5 の番号に書き換える。書き換える前の番号を控える（戻すときに使います）。両方を同じ内容にしないと Apply が止まります | GitHub | 10 分 |
+| 8 | `Terraform` を `main` から `environment=production`・`component=mypage`・`operation=plan` で実行する。Job Summary で、`google_cloud_run_v2_service` の update が 1 件だけで、ほかは no-op であること、`Pinned Secret version changes` に OAuth の 2 行があり、前後の番号が手順 5・7 の控えと一致することを確かめる | GitHub Actions | 10 分 |
+| 9 | 同じ条件で `operation=apply` を実行し、`mypage-prod-apply` の承認後に Cloud Run の新しいリビジョンが作られ、トラフィックが 100% 移ったことを確かめる | GitHub Actions | 10〜20 分 |
+| 10 | 下の「確かめ方」を行う。問題がなければ、手順 6 で付与した一時権限を外し、残っていないことを読み戻す | 本番・ブラウザ | 15 分 |
+
+`Terraform` の Run は API と Operator の配備と同じ排他グループ（`mypage-prod-cloud-run`）で動くため、Apply の途中で image の配備が割り込んで巻き戻ることはありません。手順 7 から手順 9 の間に Backend の配備を始めた場合は、その Run が終わってから Plan をやり直してください（Plan と Apply の間に State が変わると Apply が止まります）。
+
+**確かめ方**
+
+1. もう一度 `operation=plan` を実行し、更新が 0 件（すべて no-op）になることを確かめる。
+2. ログアウトした状態で `https://moku.work/` からログインを始め、Google の同意画面のアドレスバーにある `client_id` の先頭の数字が、移行先のプロジェクト番号であることを確かめる。最後までログインでき、マイページが表示されることを確かめる。
+3. Cloud Run `mypage-api` のログに、新しいリビジョンからの起動失敗や OAuth の失敗（`OAUTH_FAILED`）が続いていないことを確かめる。
+4. 移行先の「API とサービス」で、YouTube Data API v3 の呼び出しが記録されていることを確かめる。
+
+**利用者への影響**: 切り替えはリビジョンの切り替えだけで、止まる時間はほぼありません。ログイン済みの状態は Firebase のセッションなので続きます。新しいクライアントなので、次にログインするときに同意画面がもう一度出ます。切り替えの瞬間にログインの途中だった人（最長 10 分）は失敗するので、やり直してもらいます。記録はチャンネル ID に結び付いているので、同じアカウントで同じ記録に入れます。
+
+**戻し方**: 手順 7 で控えた元の版番号を、`mypage-prod-plan` と `mypage-prod-apply` の両方に書き戻し、手順 8・9 と同じ Plan → Apply を行います（Plan の `Pinned Secret version changes` に、逆向きの 2 行が出ます）。そのために、移行が落ち着くまでは、本番プロジェクトにある旧マイページ用クライアントと、Secret の元の版を残しておきます。Apply が失敗した場合は、後続の作業を止め、版番号を元に戻した Plan の結果を確かめてから進めます。
+
+**落ち着いた後の片付け**（数日おいてから）: 本番プロジェクトにある旧マイページ用クライアントを削除できます。削除するのは名前と種類でマイページ用と確かめたクライアントだけにし、Bot 用のクライアントには触れません。Secret の元の版は、戻す必要がなくなってから無効にします（破棄は急ぎません）。DEV のクライアントは DEV のプロジェクトにあり、この手順の影響を受けません。
 
 ---
 
