@@ -23,7 +23,7 @@ If you forget the `!` or type `i` in its place, as in `in` or `iseat`, the bot m
 
 Enter the room and start working.
 
-Your seat will be randomly selected.
+Your seat is chosen from available seats. When fewer people are in the room, your seat is more likely to be near other people's.
 
 ### Sit at a specific seat
 
