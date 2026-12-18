@@ -10,6 +10,7 @@ import {
 	type GitHubDeployTarget,
 	type GitHubDeployTargets,
 } from './github-deploy-targets'
+import { EXECUTION_ROLE_READ_ACTIONS } from './github-production-execution'
 
 export const GITHUB_OIDC_ISSUER = 'token.actions.githubusercontent.com'
 export const STS_AUDIENCE = 'sts.amazonaws.com'
@@ -246,6 +247,12 @@ export class GitHubOidcDeployStack extends cdk.Stack {
 									Condition: nameCondition(['gha-*']),
 								},
 								{
+									// 実行前に、実行ロールの実効権限がコードのポリシーだけで決まることを確かめるための読み取り。
+									Effect: 'Allow',
+									Resource: execution,
+									Action: EXECUTION_ROLE_READ_ACTIONS,
+								},
+								{
 									Effect: 'Allow',
 									Resource: execution,
 									Action: 'iam:PassRole',
@@ -404,6 +411,12 @@ export class GitHubOidcDeployStack extends cdk.Stack {
 									Resource: stack,
 									Action: 'cloudformation:DeleteChangeSet',
 									Condition: nameCondition(['cdk-diff-change-set-*']),
+								},
+								{
+									// 実行前に、実行ロールの実効権限がコードのポリシーだけで決まることを確かめるための読み取り。
+									Effect: 'Allow',
+									Resource: execution,
+									Action: EXECUTION_ROLE_READ_ACTIONS,
 								},
 								{
 									Effect: 'Allow',
