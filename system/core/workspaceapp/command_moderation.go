@@ -91,23 +91,9 @@ func (app *WorkspaceApp) Kick(ctx context.Context, kickOption *utils.KickOption)
 		replyMessage = ""
 		moderatorLog = ""
 
-		// ターゲットの座席は誰か使っているか
-		{
-			isSeatAvailable, err := app.IfSeatVacant(ctx, tx, targetSeatID, isTargetMemberSeat)
-			if err != nil {
-				return fmt.Errorf("in IfSeatVacant(): %w", err)
-			}
-			if isSeatAvailable {
-				if !target.admit(nil) {
-					replyMessage = i18nmsg.CommandSeatChanged(app.ProcessedUserDisplayName, seatIDStr, moderationCommandName(utils.KickCommand, utils.MemberKickCommand, isTargetMemberSeat))
-					return nil
-				}
-				replyMessage = i18nmsg.CommandUnused(app.ProcessedUserDisplayName)
-				return nil
-			}
-		}
-
-		// ユーザーを強制退室させる
+		// 席を読むのは試行ごとに1回だけにし、読めた結果をすぐ target に覚える。次の読み取りで試行が中断されても、
+		// やり直しの試行で見た利用者を、モデレーターが指定した時点の利用者として扱わない。
+		// 席の文書がなければ、席数の範囲外でも空席と同じ返信になる。
 		targetSeat, err := app.Repository.ReadSeat(ctx, tx, targetSeatID, isTargetMemberSeat)
 		if err != nil {
 			if status.Code(err) == codes.NotFound {
@@ -253,23 +239,9 @@ func (app *WorkspaceApp) Block(ctx context.Context, blockOption *utils.BlockOpti
 			return nil
 		}
 
-		// ターゲットの座席は誰か使っているか
-		{
-			isSeatAvailable, err := app.IfSeatVacant(ctx, tx, targetSeatID, isTargetMemberSeat)
-			if err != nil {
-				return fmt.Errorf("in IfSeatVacant(): %w", err)
-			}
-			if isSeatAvailable {
-				if !target.admit(nil) {
-					replyMessage = i18nmsg.CommandSeatChanged(app.ProcessedUserDisplayName, seatIDStr, moderationCommandName(utils.BlockCommand, utils.MemberBlockCommand, isTargetMemberSeat))
-					return nil
-				}
-				replyMessage = i18nmsg.CommandUnused(app.ProcessedUserDisplayName)
-				return nil
-			}
-		}
-
-		// ユーザーを強制退室させる
+		// 席を読むのは試行ごとに1回だけにし、読めた結果をすぐ target に覚える。次の読み取りで試行が中断されても、
+		// やり直しの試行で見た利用者を、モデレーターが指定した時点の利用者として扱わない。
+		// 席の文書がなければ、席数の範囲外でも空席と同じ返信になる。
 		targetSeat, err := app.Repository.ReadSeat(ctx, tx, targetSeatID, isTargetMemberSeat)
 		if err != nil {
 			if status.Code(err) == codes.NotFound {

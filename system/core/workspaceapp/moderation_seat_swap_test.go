@@ -2,6 +2,7 @@ package workspaceapp
 
 import (
 	"context"
+	"fmt"
 	"testing"
 	"time"
 
@@ -36,6 +37,13 @@ type moderationRun struct {
 // seatAt は試行番号（1始まり）ごとの席の状態で、nil は空席。
 func runModerationWithSeatSequence(t *testing.T, kick bool, isMemberSeat bool, seatAt func(attempt int) *repository.SeatDoc) moderationRun {
 	t.Helper()
+	return runModeration(t, kick, isMemberSeat, seatAt, false)
+}
+
+// runModeration は runModerationWithSeatSequence と同じ。abortFirstAttempt のときは、1回目の試行で、最初に席を読んだ後の
+// 読み取りをすべて Aborted で失敗させる（Firestore は Aborted の試行を最初からやり直す）。
+func runModeration(t *testing.T, kick bool, isMemberSeat bool, seatAt func(attempt int) *repository.SeatDoc, abortFirstAttempt bool) moderationRun {
+	t.Helper()
 	require.NoError(t, i18n.LoadLocaleFolderFS())
 	ctrl := gomock.NewController(t)
 	fixedNow := time.Date(2026, time.January, 1, 10, 0, 0, 0, timeutil.JapanLocation())
@@ -45,17 +53,42 @@ func runModerationWithSeatSequence(t *testing.T, kick bool, isMemberSeat bool, s
 	var run moderationRun
 	mockDB := mock_repository.NewMockRepository(ctrl)
 	mockDB.EXPECT().FirestoreClient().Return(retryingDBClient(ctrl, 2, &attempt)).AnyTimes()
+	seatReads := map[int]int{} // 試行ごとの、席を読んだ回数
+	aborted := func() bool { return abortFirstAttempt && attempt == 1 && seatReads[1] >= 1 }
+	errAborted := fmt.Errorf("fake Firestore: %w", status.Error(codes.Aborted, "transaction aborted"))
 	mockDB.EXPECT().ReadSeat(gomock.Any(), gomock.Any(), seatID, isMemberSeat).DoAndReturn(
 		func(context.Context, *firestore.Transaction, int, bool) (repository.SeatDoc, error) {
+			if aborted() {
+				return repository.SeatDoc{}, errAborted
+			}
+			seatReads[attempt]++
 			seat := seatAt(attempt)
 			if seat == nil {
 				return repository.SeatDoc{}, status.Error(codes.NotFound, "")
 			}
 			return *seat, nil
 		}).AnyTimes()
-	mockDB.EXPECT().ReadSystemConstantsConfig(gomock.Any(), gomock.Any()).Return(repository.ConstantsConfigDoc{MaxSeats: 10, MemberMaxSeats: 10}, nil).AnyTimes()
-	mockDB.EXPECT().ReadUser(gomock.Any(), gomock.Any(), gomock.Any()).Return(repository.UserDoc{}, nil).AnyTimes()
-	mockDB.EXPECT().ReadWorkStateSegmentsBySessionID(gomock.Any(), gomock.Any()).Return(nil, nil).AnyTimes()
+	mockDB.EXPECT().ReadSystemConstantsConfig(gomock.Any(), gomock.Any()).DoAndReturn(
+		func(context.Context, *firestore.Transaction) (repository.ConstantsConfigDoc, error) {
+			if aborted() {
+				return repository.ConstantsConfigDoc{}, errAborted
+			}
+			return repository.ConstantsConfigDoc{MaxSeats: 10, MemberMaxSeats: 10}, nil
+		}).AnyTimes()
+	mockDB.EXPECT().ReadUser(gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(
+		func(context.Context, *firestore.Transaction, string) (repository.UserDoc, error) {
+			if aborted() {
+				return repository.UserDoc{}, errAborted
+			}
+			return repository.UserDoc{}, nil
+		}).AnyTimes()
+	mockDB.EXPECT().ReadWorkStateSegmentsBySessionID(gomock.Any(), gomock.Any()).DoAndReturn(
+		func(context.Context, string) ([]repository.WorkSegmentDoc, error) {
+			if aborted() {
+				return nil, errAborted
+			}
+			return nil, nil
+		}).AnyTimes()
 	mockDB.EXPECT().DeleteSeat(gomock.Any(), gomock.Any(), seatID, isMemberSeat).DoAndReturn(
 		func(context.Context, *firestore.Transaction, int, bool) error {
 			run.deletedIn = append(run.deletedIn, attempt)
@@ -148,6 +181,41 @@ func TestKickAndBlock_DoNotActOnSomeoneWhoTookTheSeatDuringRetry(t *testing.T) {
 					require.Len(t, run.replies, 1)
 					assert.Contains(t, run.replies[0], "入れ替わった")
 					assert.NotContains(t, run.replies[0], "退室しました")
+				})
+			}
+		}
+	}
+}
+
+// 最初に席を読んだ直後に試行が中断され（Aborted）、やり直しの間に席の人が入れ替わっても、後から座った人を処分しない。
+// 最初に読めた席の状態を、次の読み取りの前に覚えておく。
+func TestKickAndBlock_RememberTheFirstSeatReadEvenIfTheAttemptAbortsRightAfter(t *testing.T) {
+	now := time.Date(2026, time.January, 1, 10, 0, 0, 0, timeutil.JapanLocation())
+	first := seatOf(now, "first-user", "session-1")
+	second := seatOf(now, "second-user", "session-2")
+	tests := []struct {
+		name   string
+		seatAt func(attempt int) *repository.SeatDoc
+	}{
+		{"座っていた人が入れ替わった", func(a int) *repository.SeatDoc { return map[int]*repository.SeatDoc{1: first, 2: second}[a] }},
+		{"空席だった席に座った", func(a int) *repository.SeatDoc { return map[int]*repository.SeatDoc{1: nil, 2: second}[a] }},
+	}
+	for _, command := range []struct {
+		name string
+		kick bool
+	}{{"!kick", true}, {"!block", false}} {
+		for _, member := range []bool{false, true} {
+			for _, tt := range tests {
+				name := command.name + "/" + tt.name + map[bool]string{true: "/メンバー席", false: "/一般席"}[member]
+				t.Run(name, func(t *testing.T) {
+					run := runModeration(t, command.kick, member, tt.seatAt, true)
+
+					require.NoError(t, run.commandErr)
+					assert.Empty(t, run.deletedIn, "後から座った人を退室させない")
+					assert.Empty(t, run.banned, "後から座った人をブロックしない")
+					assert.Empty(t, run.logs, "後から座った人の処分を記録しない")
+					require.Len(t, run.replies, 1)
+					assert.Contains(t, run.replies[0], "入れ替わった")
 				})
 			}
 		}

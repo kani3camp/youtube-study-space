@@ -45,12 +45,25 @@ type ngWords struct {
 func (n *ngWords) load(ctx context.Context) error {
 	ctx, cancel := context.WithTimeout(ctx, ngWordReadTimeout)
 	defer cancel()
-	words, err := n.read(ctx)
+	words, err := n.readWithin(ctx)
 	if err != nil {
 		return err
 	}
 	n.use(words)
 	return nil
+}
+
+// readWithin は、ctx の期限までに読み終えた結果だけを返す。読み取りが期限の後に成功を返しても、期限切れとして扱う
+// （受け取った後の検査は ctx を見ないため、読み取りの期限を、採用するかどうかの期限にもする）。
+func (n *ngWords) readWithin(ctx context.Context) (wordsreader.Words, error) {
+	words, err := n.read(ctx)
+	if err != nil {
+		return wordsreader.Words{}, err
+	}
+	if err := ctx.Err(); err != nil {
+		return wordsreader.Words{}, fmt.Errorf("NG words arrived after the read deadline: %w", err)
+	}
+	return words, nil
 }
 
 func (n *ngWords) use(words wordsreader.Words) {
@@ -95,7 +108,7 @@ func (n *ngWords) watch(stopCtx context.Context) {
 func (n *ngWords) reload(stopCtx context.Context) {
 	readCtx, cancel := context.WithTimeout(stopCtx, ngWordReadTimeout)
 	defer cancel()
-	words, err := n.read(readCtx)
+	words, err := n.readWithin(readCtx)
 	if stopCtx.Err() != nil { // 停止による読み取りの中断を、失敗として数えない
 		return
 	}

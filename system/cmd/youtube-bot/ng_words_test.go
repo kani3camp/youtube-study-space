@@ -399,3 +399,34 @@ func TestNGWordsConcurrentReload(t *testing.T) {
 	close(done)
 	readers.Wait()
 }
+
+// 読み取りが期限の後に成功を返しても採用しない。起動は失敗し、読み直しでは前の設定を使い続ける。
+func TestNGWordsIgnoresWordsArrivingAfterTheDeadline(t *testing.T) {
+	late := func(ctx context.Context) (wordsreader.Words, error) {
+		<-ctx.Done()
+		time.Sleep(time.Second) // 期限の後に、成功として戻る読み取り
+		return wordsreader.Words{Block: wordsreader.List{Chat: []string{"late"}, Channel: []string{"late"}}}, nil
+	}
+	t.Run("起動", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			words := &ngWords{read: late, owner: &fakeChatApp{}}
+			require.ErrorIs(t, words.load(t.Context()), context.DeadlineExceeded)
+		})
+	})
+	t.Run("読み直し", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			owner := &fakeChatApp{}
+			words := &ngWords{read: func(context.Context) (wordsreader.Words, error) {
+				return wordsreader.Words{Block: wordsreader.List{Chat: []string{"a", "b"}, Channel: []string{"a", "b"}}}, nil
+			}, owner: owner}
+			require.NoError(t, words.load(t.Context()))
+			before := words.current().Count()
+
+			words.read = late
+			words.reload(t.Context())
+
+			assert.Equal(t, before, words.current().Count(), "期限の後に届いた設定は使わない")
+			assert.Equal(t, 1, words.failures, "期限切れの読み取りとして数える")
+		})
+	})
+}
