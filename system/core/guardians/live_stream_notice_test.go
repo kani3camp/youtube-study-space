@@ -68,9 +68,10 @@ type watch struct {
 	readHangs        bool   // 期限が来るまで、記録の読み取りから戻らない
 	afterNextRead    func() // 次の読み取りで記録を読んだ直後に1回だけ呼ぶ（重なって動く別の回を差し込む）
 
-	sendErr      error
-	sendTimeLeft time.Duration // 最後の送信のときに、ctx の期限まで残っていた時間
-	sent         []string      // 届いた通知（"15:04 本文"）
+	sendErr        error
+	duringNextSend func()        // 次の送信の最中に1回だけ呼ぶ（重なって動く別の回を差し込む）
+	sendTimeLeft   time.Duration // 最後の送信のときに、ctx の期限まで残っていた時間
+	sent           []string      // 届いた通知（"15:04 本文"）
 }
 
 func newWatch(t *testing.T) *watch {
@@ -161,6 +162,10 @@ func (w *watch) ReplaceLiveStreamWatchState(_ context.Context, expected, next re
 func (w *watch) SendMessage(ctx context.Context, message string) error {
 	if deadline, ok := ctx.Deadline(); ok {
 		w.sendTimeLeft = time.Until(deadline)
+	}
+	if during := w.duringNextSend; during != nil {
+		w.duringNextSend = nil
+		during()
 	}
 	if w.sendErr != nil {
 		return w.sendErr
@@ -511,6 +516,29 @@ func TestReportDoesNotDuplicateNoticesWhenRunsOverlap(t *testing.T) {
 		assert.Contains(t, sent[0], "正常に戻りました")
 		assert.Equal(t, repository.LiveStreamWatchStateDoc{}, w.state)
 	})
+}
+
+// 送れなかった初報は、送っている間にほかの回が別の欄を書き換えても、次の回に送り直す。ほかの回が書いた欄は消さない。
+func TestReportRetriesUndeliveredNoticeWhenAnotherRunUpdatesAnotherField(t *testing.T) {
+	w := newWatch(t)
+	assert.Empty(t, w.run(noBroadcast, 5))
+	// 10:05 の初報を送っている間に、重なった別の回が確認に失敗し、確認の失敗の始まりを記録する。初報は届かない。
+	w.sendErr = errSynthetic
+	w.duringNextSend = func() {
+		w.scene = apiDown
+		w.check()
+		w.scene = noBroadcast
+	}
+	w.check()
+	assert.Empty(t, w.sent)
+	assert.Equal(t, 0, w.state.Problem.Count, "送れなかった初報は、知らせていない記録に戻す")
+	assert.Equal(t, w.now, w.state.CheckFailure.Since, "ほかの回が書いた確認の失敗の始まりは残す")
+
+	w.sendErr = nil
+	w.now = w.now.Add(time.Minute)
+	sent := w.run(noBroadcast, 1)
+	require.Len(t, sent, 1, "次の回に初報を送り直す")
+	assert.Contains(t, sent[0], "10:06 配信監視: 配信中の枠がありません。異常が6分続いています")
 }
 
 // 保存できた記録が矛盾していたり、未来の時刻だったりするときは、記録がないものとしてすぐに知らせ、記録を作り直す。

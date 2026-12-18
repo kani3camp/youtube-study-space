@@ -103,19 +103,48 @@ func (checker *LiveStreamChecker) Report(ctx context.Context, result CheckResult
 		return
 	}
 
-	reverted, undelivered := state, false
+	var undelivered []pendingNotice
 	for _, p := range pending {
 		if !checker.sendToOwner(ctx, p.message) {
-			*p.field(&reverted) = p.unsent
-			undelivered = true
+			undelivered = append(undelivered, p)
 		}
 	}
-	if undelivered {
-		reverted = withSavedAt(reverted, saved, now)
-		if err := checker.replaceState(ctx, state, reverted); err != nil {
-			slog.WarnContext(ctx, "failed to record undelivered live stream notice", logging.ErrorClassAttrs("watch_state_save_failed", err)...)
+	checker.revertUndelivered(ctx, state, undelivered, now)
+}
+
+// revertAttempts は、送れなかった通知の記録を戻すときに、ほかの回と競合しても読み直して試す回数。
+const revertAttempts = 3
+
+// revertUndelivered は、送れなかった通知の欄を「知らせていない」に戻し、次の回に送り直させる。
+// 送っている間にほかの回が記録を書き換えていたら、最新の記録を読み直し、claimed で確保したままの欄だけを戻す。
+// ほかの回が書いた欄は消さず、ほかの回が先に進めた欄（送り直しや復旧を済ませたもの）は、その回に任せる。
+func (checker *LiveStreamChecker) revertUndelivered(
+	ctx context.Context, claimed repository.LiveStreamWatchStateDoc, undelivered []pendingNotice, now time.Time,
+) {
+	current := claimed
+	for range revertAttempts {
+		next, changed := current, false
+		for _, p := range undelivered {
+			if p.field(&current).Equal(*p.field(&claimed)) {
+				*p.field(&next) = p.unsent
+				changed = true
+			}
+		}
+		if !changed {
+			return
+		}
+		err := checker.replaceState(ctx, current, withSavedAt(next, current, now))
+		if !errors.Is(err, repository.ErrLiveStreamWatchStateChanged) {
+			if err != nil {
+				slog.WarnContext(ctx, "failed to record undelivered live stream notice", logging.ErrorClassAttrs("watch_state_save_failed", err)...)
+			}
+			return
+		}
+		if current, err = checker.readState(ctx); err != nil {
+			return // readState がログに残している
 		}
 	}
+	slog.WarnContext(ctx, "failed to record undelivered live stream notice: the state kept changing")
 }
 
 // pendingNotice は、記録を確保してから送る1通の通知。送れなければ、その異常の記録を unsent に戻す。
