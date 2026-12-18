@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"sort"
 	"strings"
 )
 
@@ -186,6 +187,17 @@ func isHTTPSSVG(raw string) bool {
 func (c *Catalog) Lookup(number int) (item Item, ok bool) {
 	item, ok = c.items[number]
 	return item, ok
+}
+
+// Items は終了した品も含めた全品を、番号の昇順で返す。返した配列を変更しても一覧は変わらない。
+// 番号と code の組を照合する道具（system/cmd/menu-master）が、公開中の一覧を読むために使う。
+func (c *Catalog) Items() []Item {
+	items := make([]Item, 0, len(c.items))
+	for _, item := range c.items {
+		items = append(items, item)
+	}
+	sort.Slice(items, func(i, j int) bool { return items[i].Number < items[j].Number })
+	return items
 }
 
 // OnSaleCount は販売中の品数。0 件は正しい状態である。

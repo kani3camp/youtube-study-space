@@ -171,6 +171,7 @@ Bot の環境変数 `MENU_CATALOG_URL` に公開された `menu.json` の `https
 - オーナーの Discord への通知は、新しい一覧に替わったとき（販売中の品数）と、取得が10回続けて失敗したとき（復旧するまで1回だけ）。URL やチャットの本文は載せない。
 - 注文を受け付けるのは一覧が読めている間だけだが、取得の失敗が続く間は、最後に読めた一覧で終了済みの品の注文が通ることがある。この間だけ注文を止める機能は持たない。
 - `MENU_CATALOG_URL` の値は起動時にだけ読む。値を変えたら Bot を再起動する。
+- 公開する `menu.json` は、正本（`menu.toml`）から `cmd/menu-master` が検査して作る。使い方と検査の内容は [`cmd/menu-master/README.md`](cmd/menu-master/README.md)。
 
 ## マイページの入口 URL コマンド
 
