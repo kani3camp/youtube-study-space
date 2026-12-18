@@ -300,6 +300,26 @@ func (c *FirestoreControllerImplements) SwitchLiveChat(ctx context.Context, live
 	return nil
 }
 
+// ReadLiveStreamWatchState は配信監視の通知の記録を読む。まだ保存していないときはゼロ値を返す。
+func (c *FirestoreControllerImplements) ReadLiveStreamWatchState(ctx context.Context) (LiveStreamWatchStateDoc, error) {
+	doc, err := c.get(ctx, nil, c.configCollection().Doc(LiveStreamWatchStateDocName))
+	if status.Code(err) == codes.NotFound {
+		return LiveStreamWatchStateDoc{}, nil
+	}
+	if err != nil {
+		return LiveStreamWatchStateDoc{}, err
+	}
+	var state LiveStreamWatchStateDoc
+	if err := doc.DataTo(&state); err != nil {
+		return LiveStreamWatchStateDoc{}, fmt.Errorf("in doc.DataTo: %w", err)
+	}
+	return state, nil
+}
+
+func (c *FirestoreControllerImplements) SaveLiveStreamWatchState(ctx context.Context, state LiveStreamWatchStateDoc) error {
+	return c.set(ctx, nil, c.configCollection().Doc(LiveStreamWatchStateDocName), state)
+}
+
 func (c *FirestoreControllerImplements) ReadGeneralSeats(ctx context.Context) ([]SeatDoc, error) {
 	iter := c.generalSeatsCollection().Documents(ctx)
 	return getDocDataFromIterator[SeatDoc](iter)

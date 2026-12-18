@@ -501,6 +501,21 @@ func (mr *MockRepositoryMockRecorder) ReadLiveChatPosition(ctx any) *gomock.Call
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ReadLiveChatPosition", reflect.TypeOf((*MockRepository)(nil).ReadLiveChatPosition), ctx)
 }
 
+// ReadLiveStreamWatchState mocks base method.
+func (m *MockRepository) ReadLiveStreamWatchState(ctx context.Context) (repository.LiveStreamWatchStateDoc, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "ReadLiveStreamWatchState", ctx)
+	ret0, _ := ret[0].(repository.LiveStreamWatchStateDoc)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// ReadLiveStreamWatchState indicates an expected call of ReadLiveStreamWatchState.
+func (mr *MockRepositoryMockRecorder) ReadLiveStreamWatchState(ctx any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ReadLiveStreamWatchState", reflect.TypeOf((*MockRepository)(nil).ReadLiveStreamWatchState), ctx)
+}
+
 // ReadMemberSeats mocks base method.
 func (m *MockRepository) ReadMemberSeats(ctx context.Context) ([]repository.SeatDoc, error) {
 	m.ctrl.T.Helper()
@@ -678,6 +693,20 @@ func (m *MockRepository) ResetDailyTotalStudyTime(ctx context.Context, userRef *
 func (mr *MockRepositoryMockRecorder) ResetDailyTotalStudyTime(ctx, userRef any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ResetDailyTotalStudyTime", reflect.TypeOf((*MockRepository)(nil).ResetDailyTotalStudyTime), ctx, userRef)
+}
+
+// SaveLiveStreamWatchState mocks base method.
+func (m *MockRepository) SaveLiveStreamWatchState(ctx context.Context, state repository.LiveStreamWatchStateDoc) error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "SaveLiveStreamWatchState", ctx, state)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// SaveLiveStreamWatchState indicates an expected call of SaveLiveStreamWatchState.
+func (mr *MockRepositoryMockRecorder) SaveLiveStreamWatchState(ctx, state any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "SaveLiveStreamWatchState", reflect.TypeOf((*MockRepository)(nil).SaveLiveStreamWatchState), ctx, state)
 }
 
 // SwitchLiveChat mocks base method.

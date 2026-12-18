@@ -85,6 +85,39 @@ func TestFirestoreRepository_UpdateDesiredSeatsWritesBothFieldsOnly(t *testing.T
 	assert.Equal(t, 300, got.MaxWorkTimeMin)
 }
 
+// 配信監視の記録は、保存前はゼロ値として読め、保存した値と、異常がなくなったあとのゼロ値をそのまま読み戻せる。
+func TestFirestoreRepository_LiveStreamWatchStateRoundTrip(t *testing.T) {
+	integrationtest.RequireFirestoreEmulator(t)
+	integrationtest.ResetFirestore(t)
+	controller := newTestRepository(t)
+	ctx := context.Background()
+
+	got, err := controller.ReadLiveStreamWatchState(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, repository.LiveStreamWatchStateDoc{}, got)
+
+	found := time.Date(2026, 8, 2, 9, 0, 0, 0, time.UTC)
+	state := repository.LiveStreamWatchStateDoc{
+		Problem: repository.LiveStreamWatchNotice{
+			Since: found, LastNotifiedAt: found.Add(5 * time.Minute), NotifiedKind: "no_broadcast", Count: 1,
+		},
+		CheckFailure: repository.LiveStreamWatchNotice{Since: found.Add(time.Hour)},
+		SavedAt:      found.Add(time.Hour),
+	}
+	require.NoError(t, controller.SaveLiveStreamWatchState(ctx, state))
+	got, err = controller.ReadLiveStreamWatchState(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, state, got)
+
+	require.NoError(t, controller.SaveLiveStreamWatchState(ctx, repository.LiveStreamWatchStateDoc{}))
+	got, err = controller.ReadLiveStreamWatchState(ctx)
+	require.NoError(t, err)
+	assert.True(t, got.Problem.Since.IsZero())
+	assert.True(t, got.CheckFailure.Since.IsZero())
+	assert.True(t, got.SavedAt.IsZero())
+	assert.Zero(t, got.Problem.Count)
+}
+
 // 席数の設定と、一般席・メンバー席それぞれの使用中の件数を読む。空席率は単精度に丸めない。
 func TestFirestoreRepository_ReadSeatControlSnapshot(t *testing.T) {
 	integrationtest.ResetFirestore(t)

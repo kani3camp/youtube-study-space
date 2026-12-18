@@ -113,6 +113,22 @@ type LiveChatPosition struct {
 	PageToken  string
 }
 
+// LiveStreamWatchNotice は、続いている1つの異常と、それを知らせた記録。異常がないときはゼロ値。
+type LiveStreamWatchNotice struct {
+	Since          time.Time `firestore:"since"` // 最初に見つけた時刻
+	LastNotifiedAt time.Time `firestore:"last-notified-at"`
+	NotifiedKind   string    `firestore:"notified-kind"` // 最後に知らせた異常の種類
+	Count          int       `firestore:"count"`         // 同じ種類の異常を知らせた回数。0 のときは、まだ知らせていない
+}
+
+// LiveStreamWatchStateDoc は、配信監視の Lambda が次の回へ引き継ぐ通知の記録（config/live-stream-watch-state）。
+// 異常がないときはゼロ値。サーバーだけが読み書きする。
+type LiveStreamWatchStateDoc struct {
+	Problem      LiveStreamWatchNotice `firestore:"problem"`       // 配信の異常
+	CheckFailure LiveStreamWatchNotice `firestore:"check-failure"` // 確認そのものの失敗
+	SavedAt      time.Time             `firestore:"saved-at"`
+}
+
 type SeatState string
 
 const (

@@ -18,6 +18,7 @@ const ( // TODO: ~~CollectionName, DocProperty~~に変更
 
 	CredentialsConfigDocName     = "credentials"
 	SystemConstantsConfigDocName = "constants"
+	LiveStreamWatchStateDocName  = "live-stream-watch-state"
 	WorkNameTrendDocName         = "work-name-trend"
 
 	PublishedAtDocProperty = "published-at"
