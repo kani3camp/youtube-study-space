@@ -17,7 +17,7 @@
 		"test:watch": "vitest"
 	},
 	"engines": {
-		"node": ">=24.22.1 <25"
+		"node": ">=24.24.0 <25"
 	},
 	"dependencies": {
 		"@tanstack/react-router": "^1.171.0",
