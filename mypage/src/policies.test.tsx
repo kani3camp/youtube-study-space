@@ -418,7 +418,7 @@ describe('public policy rendering', () => {
 			html.match(
 				/href="https:\/\/docs\.google\.com\/forms\/d\/e\/1FAIpQLSfTvdRD8r3QPOBMNjNwixzaITe5ca-BPst--ZOoK1aFZXAy2Q\/viewform"/g,
 			),
-		).toHaveLength(2)
+		).toHaveLength(1)
 		expect(html).toContain(
 			'ご依頼の受付後は、原則として通常のログインとは別のGoogle認証手続きで、対象のYouTubeチャンネルを確認します。',
 		)
@@ -470,7 +470,7 @@ describe('public policy rendering', () => {
 		}
 		const failure = await renderContact('/contact?supportError=oauth_denied')
 		expect(failure).toContain('YouTubeでの本人確認を完了できませんでした。')
-		expect(failure).toContain('受付窓口からもう一度お手続きください。')
+		expect(failure).toContain('届いた本人確認リンクをもう一度開いてください。')
 		const untrusted = await renderContact(
 			'/contact?supportError=private-provider-detail',
 		)

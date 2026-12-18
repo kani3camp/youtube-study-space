@@ -637,9 +637,23 @@ h2 {
 .is-today .bar {
 	background: var(--color-bar-today);
 }
-.unknown-bar {
-	height: 2px;
-	background: oklch(68% 0.01 305);
+.current-card .muted + .muted {
+	margin-top: 8px;
+}
+.unknown-mark {
+	color: var(--color-muted);
+	font-size: 24px;
+	font-weight: 700;
+	line-height: 1;
+}
+.text-button {
+	margin-left: 10px;
+	min-height: 44px;
+	padding: 0 4px;
+	font-size: 13px;
+	font-weight: 500;
+	color: var(--color-accent-ink);
+	text-decoration: underline;
 }
 .day-label {
 	display: flex;
@@ -1240,6 +1254,10 @@ summary {
 .contact-destination {
 	margin-top: auto;
 	padding-top: 16px;
+}
+.contact-page > .contact-destination {
+	margin: 0 0 24px;
+	padding-top: 0;
 }
 .contact-destination .button {
 	width: 100%;
