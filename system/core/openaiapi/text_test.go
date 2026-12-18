@@ -20,6 +20,20 @@ func TestContainsSensitiveText(t *testing.T) {
 	}
 }
 
+// 句点で区切ったドメインと国際化ドメインも、ドメイン名らしいものとして送らない。
+func TestContainsSensitiveTextCatchesJapaneseDomains(t *testing.T) {
+	for _, text := range []string{
+		"例え。jp/path 30分", "例え｡jp を読む", "forms。gle で提出", "例え.日本 を読む", "例え。日本/path 30分",
+		"ｅｘａｍｐｌｅ。ｃｏｍ を読む", "xn--r8jz45g.xn--wgv71a 30分",
+	} {
+		assert.True(t, ContainsSensitiveText(text), text)
+	}
+	// 句点で終わるふつうの文は、続きが英字でもドメインとみなさない。
+	for _, text := range []string{"数学。英語 30分", "宿題を終える。 30分", "数学。テスト勉強 1h"} {
+		assert.False(t, ContainsSensitiveText(text), text)
+	}
+}
+
 func TestHasLongDigitRun(t *testing.T) {
 	assert.False(t, hasLongDigitRun("123456"), "6 digits")
 	assert.True(t, hasLongDigitRun("1234567"), "7 digits")
