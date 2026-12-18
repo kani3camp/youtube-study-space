@@ -69,6 +69,9 @@ func Parse(body []byte) (*Catalog, error) {
 		// err のメッセージには本文の一部が入りうるため、理由には使わない。
 		return nil, invalid("body is not a valid catalog JSON")
 	}
+	if err := rejectCaseVariantKeys(body); err != nil {
+		return nil, err
+	}
 	if raw.SchemaVersion != SchemaVersion {
 		return nil, invalid("schemaVersion must be %d", SchemaVersion)
 	}
@@ -108,6 +111,63 @@ func Parse(body []byte) (*Catalog, error) {
 		}
 	}
 	return catalog, nil
+}
+
+// 読む項目の名前。encoding/json は大文字・小文字を区別せずに項目を当てはめるが、
+// 配信画面（TypeScript）は名前どおりにしか読まない。
+var (
+	catalogKeys = []string{"schemaVersion", "items"}
+	itemKeys    = []string{"number", "code", "names", "image", "onSale"}
+	namesKeys   = []string{"ja"}
+)
+
+// rejectCaseVariantKeys は、読む項目と大文字・小文字だけが違う名前の項目があれば一覧を拒否する。
+//
+// encoding/json は {"number":3,"Number":5} を5番として読み、{"Number":5} だけでも5番として読む。
+// 名前どおりに読む配信画面とは番号や販売状況が食い違い、別の品を指しうるため、どちらの読み方でも
+// 結果が変わる一覧は受け入れない。body は JSON として正しいことを確かめた後に渡す。
+func rejectCaseVariantKeys(body []byte) error {
+	var top map[string]json.RawMessage
+	if json.Unmarshal(body, &top) != nil {
+		return nil // 最上位がオブジェクトでなければ、ほかの検査が拒否する
+	}
+	if err := checkKeys(top, catalogKeys, "catalog"); err != nil {
+		return err
+	}
+	var items []json.RawMessage
+	if json.Unmarshal(top["items"], &items) != nil {
+		return nil
+	}
+	for i, rawItem := range items {
+		var item map[string]json.RawMessage
+		if json.Unmarshal(rawItem, &item) != nil {
+			continue
+		}
+		where := fmt.Sprintf("items[%d]", i)
+		if err := checkKeys(item, itemKeys, where); err != nil {
+			return err
+		}
+		var names map[string]json.RawMessage
+		if json.Unmarshal(item["names"], &names) != nil {
+			continue
+		}
+		if err := checkKeys(names, namesKeys, where+".names"); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func checkKeys(object map[string]json.RawMessage, known []string, where string) error {
+	for key := range object {
+		for _, want := range known {
+			if key != want && strings.EqualFold(key, want) {
+				// 項目の名前は知らないものかもしれないので、理由には読む側の名前だけを出す。
+				return invalid("%s has a key that differs from %q only in case", where, want)
+			}
+		}
+	}
+	return nil
 }
 
 func isHTTPSSVG(raw string) bool {

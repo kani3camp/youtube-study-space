@@ -1013,5 +1013,127 @@
       ]
     },
     "accepted": false
+  },
+  {
+    "name": "拒否: 番号の項目と大文字・小文字だけが違う項目がある（Go の encoding/json は後ろの値で読む）",
+    "body": {
+      "schemaVersion": 1,
+      "items": [
+        {
+          "number": 3,
+          "code": "sample-tea",
+          "names": {
+            "ja": "見本の紅茶"
+          },
+          "image": "https://example.com/menu/images/sample-tea.svg",
+          "onSale": true,
+          "Number": 5
+        }
+      ]
+    },
+    "accepted": false
+  },
+  {
+    "name": "拒否: 販売状況の項目と大文字・小文字だけが違う項目がある",
+    "body": {
+      "schemaVersion": 1,
+      "items": [
+        {
+          "number": 1,
+          "code": "sample-tea",
+          "names": {
+            "ja": "見本の紅茶"
+          },
+          "image": "https://example.com/menu/images/sample-tea.svg",
+          "onSale": false,
+          "ONSALE": true
+        }
+      ]
+    },
+    "accepted": false
+  },
+  {
+    "name": "拒否: 番号の項目が大文字・小文字だけ違う名前でしかない",
+    "body": {
+      "schemaVersion": 1,
+      "items": [
+        {
+          "Number": 1,
+          "code": "sample-tea",
+          "names": {
+            "ja": "見本の紅茶"
+          },
+          "image": "https://example.com/menu/images/sample-tea.svg",
+          "onSale": true
+        }
+      ]
+    },
+    "accepted": false
+  },
+  {
+    "name": "拒否: 日本語名の項目と大文字・小文字だけが違う項目がある",
+    "body": {
+      "schemaVersion": 1,
+      "items": [
+        {
+          "number": 1,
+          "code": "sample-tea",
+          "names": {
+            "ja": "見本の紅茶",
+            "JA": "別の名前"
+          },
+          "image": "https://example.com/menu/images/sample-tea.svg",
+          "onSale": true
+        }
+      ]
+    },
+    "accepted": false
+  },
+  {
+    "name": "拒否: 最上位の項目と大文字・小文字だけが違う項目がある",
+    "body": {
+      "schemaVersion": 1,
+      "items": [
+        {
+          "number": 1,
+          "code": "sample-tea",
+          "names": {
+            "ja": "見本の紅茶"
+          },
+          "image": "https://example.com/menu/images/sample-tea.svg",
+          "onSale": true
+        }
+      ],
+      "Items": [
+        {
+          "number": 2,
+          "code": "sample-cake",
+          "names": {
+            "ja": "見本の紅茶"
+          },
+          "image": "https://example.com/menu/images/sample-tea.svg",
+          "onSale": true
+        }
+      ]
+    },
+    "accepted": false
+  },
+  {
+    "name": "拒否: 大文字・小文字を同じとみなす特殊な文字（ſ）を使い、schemaVersion を別の名前で書いている",
+    "body": {
+      "ſchemaVersion": 1,
+      "items": [
+        {
+          "number": 1,
+          "code": "sample-tea",
+          "names": {
+            "ja": "見本の紅茶"
+          },
+          "image": "https://example.com/menu/images/sample-tea.svg",
+          "onSale": true
+        }
+      ]
+    },
+    "accepted": false
   }
 ]
