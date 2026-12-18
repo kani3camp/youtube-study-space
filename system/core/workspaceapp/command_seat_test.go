@@ -24,6 +24,22 @@ import (
 	mock_youtubebot "app.modules/core/youtubebot/mocks"
 )
 
+func inCommandForStreakTest() utils.CommandDetails {
+	return utils.CommandDetails{
+		CommandType: utils.In,
+		InOption: utils.InOption{
+			IsSeatIDSet: true,
+			SeatID:      1,
+			MinWorkOrderOption: &utils.MinWorkOrderOption{
+				IsWorkNameSet:    true,
+				IsDurationMinSet: true,
+				DurationMin:      30,
+				WorkName:         "テスト作業",
+			},
+		},
+	}
+}
+
 func TestSystem_In(t *testing.T) {
 	ctrl := gomock.NewController(t)
 	defer ctrl.Finish()
@@ -41,6 +57,10 @@ func TestSystem_In(t *testing.T) {
 		currentSeatDeleted            bool
 		seatMoved                     bool
 		expectedReplyMessage          string
+		// userDoc は、指定したときだけ ReadUser の結果に使う（既定は連続中でない利用者）。
+		userDoc *repository.UserDoc
+		// streakStartWrites は、指定したときだけ、連続の状態（連続中か、その開始日）を書く回数を検証する。
+		streakStartWrites *int
 	}{
 		{
 			name: "一般席入室",
@@ -282,6 +302,34 @@ func TestSystem_In(t *testing.T) {
 			seatMoved:            false,
 			expectedReplyMessage: "@テストユーザー さんが作業を始めました🔥（最大60分、1番席）",
 		},
+		{
+			name:            "連続中の状態が残っていても、最後の活動が一昨日以前なら、入室で連続の開始日を置き直す",
+			constantsConfig: repository.ConstantsConfigDoc{MaxSeats: 10},
+			commandDetails:  inCommandForStreakTest(),
+			userDoc: &repository.UserDoc{
+				DefaultStudyMin:             100,
+				IsContinuousActive:          true,
+				CurrentActivityStateStarted: fixedNow.AddDate(0, 0, -6),
+				LastEntered:                 fixedNow.AddDate(0, 0, -2).Add(-2 * time.Hour),
+				LastExited:                  fixedNow.AddDate(0, 0, -2).Add(-time.Hour), // 一昨日の9:00
+			},
+			streakStartWrites:    new(1),
+			expectedReplyMessage: "@テストユーザー さんが作業を始めました🔥（作業内容：\"テスト作業\"、最大30分、1番席）",
+		},
+		{
+			name:            "連続中で、最後の活動が昨日なら、入室しても連続の開始日を残す",
+			constantsConfig: repository.ConstantsConfigDoc{MaxSeats: 10},
+			commandDetails:  inCommandForStreakTest(),
+			userDoc: &repository.UserDoc{
+				DefaultStudyMin:             100,
+				IsContinuousActive:          true,
+				CurrentActivityStateStarted: fixedNow.AddDate(0, 0, -6),
+				LastEntered:                 fixedNow.AddDate(0, 0, -1).Add(-2 * time.Hour),
+				LastExited:                  fixedNow.AddDate(0, 0, -1).Add(-time.Hour),
+			},
+			streakStartWrites:    new(0),
+			expectedReplyMessage: "@テストユーザー さんが作業を始めました🔥（作業内容：\"テスト作業\"、最大30分、1番席）",
+		},
 	}
 
 	for _, tt := range inTestCases {
@@ -308,12 +356,15 @@ func TestSystem_In(t *testing.T) {
 				Return([]repository.UserActivityDoc{}, nil).AnyTimes()
 			mockDB.EXPECT().GetExitRoomUserActivityDocIDsAfterDateForUserAndSeat(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
 				Return([]repository.UserActivityDoc{}, nil).AnyTimes()
-			mockDB.EXPECT().ReadUser(gomock.Any(), gomock.Any(), "test_user_id").
-				Return(repository.UserDoc{
-					DefaultStudyMin:    100,
-					RankVisible:        false,
-					IsContinuousActive: false,
-				}, nil).AnyTimes()
+			inUserDoc := repository.UserDoc{
+				DefaultStudyMin:    100,
+				RankVisible:        false,
+				IsContinuousActive: false,
+			}
+			if tt.userDoc != nil {
+				inUserDoc = *tt.userDoc
+			}
+			mockDB.EXPECT().ReadUser(gomock.Any(), gomock.Any(), "test_user_id").Return(inUserDoc, nil).AnyTimes()
 			if tt.currentSeatOfUser != nil {
 				mockDB.EXPECT().ReadSeatWithUserID(gomock.Any(), gomock.Any(), "test_user_id", tt.currentSeatOfUserIsMemberSeat).
 					Return(*tt.currentSeatOfUser, nil).AnyTimes()
@@ -336,7 +387,12 @@ func TestSystem_In(t *testing.T) {
 				}).AnyTimes()
 			mockDB.EXPECT().UpdateUserLastEnteredDate(gomock.Any(), "test_user_id", gomock.Any()).Return(nil).AnyTimes()
 			mockDB.EXPECT().CreateUserActivityDoc(gomock.Any(), gomock.Any(), gomock.Any()).Return(nil).AnyTimes()
-			mockDB.EXPECT().UpdateUserIsContinuousActiveAndCurrentActivityStateStarted(gomock.Any(), gomock.Any(), "test_user_id", true, gomock.Any()).Return(nil).AnyTimes()
+			if tt.streakStartWrites != nil {
+				// 連続の開始日は入室時刻に置かれる。
+				mockDB.EXPECT().UpdateUserIsContinuousActiveAndCurrentActivityStateStarted(gomock.Any(), gomock.Any(), "test_user_id", true, fixedNow).Return(nil).Times(*tt.streakStartWrites)
+			} else {
+				mockDB.EXPECT().UpdateUserIsContinuousActiveAndCurrentActivityStateStarted(gomock.Any(), gomock.Any(), "test_user_id", true, gomock.Any()).Return(nil).AnyTimes()
+			}
 			mockDB.EXPECT().ReadGeneralSeats(gomock.Any()).Return([]repository.SeatDoc{}, nil).AnyTimes()
 			mockDB.EXPECT().ReadMemberSeats(gomock.Any()).Return([]repository.SeatDoc{}, nil).AnyTimes()
 			mockDB.EXPECT().ReadWorkStateSegmentsBySessionID(gomock.Any(), gomock.Any()).Return([]repository.WorkSegmentDoc{}, nil).AnyTimes()
