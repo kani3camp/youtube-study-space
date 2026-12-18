@@ -73,10 +73,20 @@ describe('static top page', () => {
 			'account page for viewers of the "Online Study Space" YouTube livestream',
 		)
 		expect(text).toContain('read-only YouTube scope (youtube.readonly)')
-		expect(text).toContain('to confirm which YouTube channel is yours')
+		// 使う場面は、ログインとサポート依頼の本人確認の2つ。投稿などをしないという宣言は、この権限に限る。
+		expect(text).toContain(
+			'to confirm which YouTube channel is yours when you sign in',
+		)
+		expect(text).toContain(
+			'when you verify your identity for a support request',
+		)
+		expect(text).toContain(
+			'This permission is read-only: it is never used to post, edit or delete anything on your YouTube account.',
+		)
+		expect(text).not.toContain('only at sign-in')
 		// Googleの審査が見る文。リンクを含めても一字一句つながっていること。
 		expect(text).toContain(
-			"Online Study Space's use of information received from Google APIs will adhere to the Google API Services User Data Policy, including the Limited Use requirements.",
+			"Online Study Space's use of information received from Google APIs will adhere to Google API Services User Data Policy, including the Limited Use requirements.",
 		)
 		expect(english && hrefs(english)).toEqual([
 			'https://developers.google.com/terms/api-services-user-data-policy',
@@ -147,6 +157,23 @@ describe('handing over from the static top page', () => {
 		expect(document.getElementById('static-home')).toBeNull()
 		expect(document.activeElement).toBe(app.querySelector('a[href="/privacy"]'))
 	})
+	it.each(['Privacy Policy', 'プライバシー'])(
+		'moves focus from the "%s" link of the real static top page to the link with the same wording in the app',
+		(label) => {
+			const html = renderStaticHome()
+			document.body.innerHTML = `<div id="static-home">${html}</div><div id="root">${html.replace(' disabled=""', '')}</div>`
+			const staticHome = document.getElementById('static-home') as HTMLElement
+			const app = document.getElementById('root') as HTMLElement
+			const privacyLinks = (root: HTMLElement) =>
+				[...root.querySelectorAll('a[href="/privacy"]')] as HTMLElement[]
+			const link = privacyLinks(staticHome).find((a) => a.textContent === label)
+			link?.focus()
+			removeStaticHome(staticHome, app)
+			expect(document.activeElement).toBe(
+				privacyLinks(app).find((a) => a.textContent === label),
+			)
+		},
+	)
 	it('leaves focus alone when nothing in the static page has it', () => {
 		const { staticHome, app } = pages()
 		const outside = app.querySelector('button') as HTMLElement
