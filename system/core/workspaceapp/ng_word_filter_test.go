@@ -216,6 +216,37 @@ func TestProcessMessage_BlockedWordIsNotProcessedWhenBanFails(t *testing.T) {
 	}
 }
 
+// ブロックに失敗したときは、どのコマンドの発言も実行しない（入室以外も）。Firestore の読み書きと返信は、呼ばれると gomock が失敗にする。
+func TestProcessMessage_BlockedWordIsNotProcessedForAnyCommandWhenBanFails(t *testing.T) {
+	const userID = "test_user_id"
+	for _, message := range []string{
+		"!out 荒らし",
+		"!change work 荒らし",
+		"!more 30 荒らし",
+		"!report 荒らし",
+		"!my min 30 荒らし",
+		"/in work 荒らし",
+		"!kick 1 荒らし",
+		"!block 1 荒らし",
+	} {
+		t.Run(message, func(t *testing.T) {
+			ctrl := gomock.NewController(t)
+			liveChatBot := mock_youtubebot.NewMockLiveChatBot(ctrl)
+			liveChatBot.EXPECT().BanUser(gomock.Any(), userID).Return(errors.New("ban failed"))
+			app := newTestNGWordFilterApp(liveChatBot, &spyMessageBot{}, &spyMessageBot{})
+			app.Configs = &Configs{LiveChatBotChannelID: testBotChannelID}
+			app.Repository = mock_repository.NewMockRepository(ctrl)
+			app.alertOwnerBot = &spyMessageBot{}
+			config := NewNGWordConfig([]string{"荒らし"}, nil, nil, nil)
+
+			// モデレーターとオーナーの発言は NG ワードの対象外なので、一般の利用者として送る。
+			err := app.ProcessMessage(context.Background(), config, message, userID, "テストユーザー", "", false, false, false)
+
+			require.NoError(t, err)
+		})
+	}
+}
+
 // 使えない正規表現があっても、残りの NG ワードをすべて確認し、エラーも返す。
 func TestCheckUnwantedWords_InvalidRegexDoesNotStopOtherChecks(t *testing.T) {
 	const invalid = "("

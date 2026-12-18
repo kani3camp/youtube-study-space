@@ -12,6 +12,7 @@ import (
 	"google.golang.org/grpc/status"
 
 	i18nmsg "app.modules/core/i18n/typed"
+	"app.modules/core/repository"
 	"app.modules/core/timeutil"
 	"app.modules/core/utils"
 	"app.modules/core/workspaceapp/presenter"
@@ -38,6 +39,39 @@ func (app *WorkspaceApp) Report(ctx context.Context, reportOption *utils.ReportO
 	return nil
 }
 
+// seatTargetGuard は、!kick / !block が対象にした席の利用者を、トランザクションの再試行をまたいで覚える。
+// Firestore は競合したトランザクションを同じ関数でやり直すため、やり直しの間に席の人が入れ替わると、
+// 読み直した席には、モデレーターが指定した時点とは別の人が座っている。最初に見た席の状態（空席か、誰が座っていたか）と
+// 違う状態を見たら、何もせずに止める。退室もブロックも取り消しにくいので、判断に迷うときは実行しない側に倒す。
+type seatTargetGuard struct {
+	observed bool
+	occupied bool
+	userID   string
+	session  string
+}
+
+// admit は、今の試行で見た席（空席なら nil）が最初に見た状態と同じときだけ true を返す。最初の呼び出しは状態を覚えて true を返す。
+func (g *seatTargetGuard) admit(seat *repository.SeatDoc) bool {
+	occupied := seat != nil
+	var userID, session string
+	if occupied {
+		userID, session = seat.UserID, seat.SessionID
+	}
+	if !g.observed {
+		g.observed, g.occupied, g.userID, g.session = true, occupied, userID, session
+		return true
+	}
+	return g.occupied == occupied && g.userID == userID && g.session == session
+}
+
+// moderationCommandName は、返信に書くコマンド名を、メンバー席への操作なら `/` 付きの名前にする。
+func moderationCommandName(generalName, memberName string, isTargetMemberSeat bool) string {
+	if isTargetMemberSeat {
+		return memberName
+	}
+	return generalName
+}
+
 func (app *WorkspaceApp) Kick(ctx context.Context, kickOption *utils.KickOption) error {
 	targetSeatID := kickOption.SeatID
 	isTargetMemberSeat := kickOption.IsTargetMemberSeat
@@ -50,6 +84,8 @@ func (app *WorkspaceApp) Kick(ctx context.Context, kickOption *utils.KickOption)
 	}
 
 	var moderatorLog string // コミット後にモデレーターへ送るログ。空なら送らない。
+	seatIDStr := presenter.SeatIDStr(targetSeatID, isTargetMemberSeat)
+	var target seatTargetGuard // トランザクションの再試行をまたいで、最初に見た席の利用者を覚える。
 	txErr := app.RunTransaction(ctx, func(ctx context.Context, tx *firestore.Transaction) error {
 		// リトライされても前の試行の結果を持ち越さない
 		replyMessage = ""
@@ -62,6 +98,10 @@ func (app *WorkspaceApp) Kick(ctx context.Context, kickOption *utils.KickOption)
 				return fmt.Errorf("in IfSeatVacant(): %w", err)
 			}
 			if isSeatAvailable {
+				if !target.admit(nil) {
+					replyMessage = i18nmsg.CommandSeatChanged(app.ProcessedUserDisplayName, seatIDStr, moderationCommandName(utils.KickCommand, utils.MemberKickCommand, isTargetMemberSeat))
+					return nil
+				}
 				replyMessage = i18nmsg.CommandUnused(app.ProcessedUserDisplayName)
 				return nil
 			}
@@ -71,10 +111,19 @@ func (app *WorkspaceApp) Kick(ctx context.Context, kickOption *utils.KickOption)
 		targetSeat, err := app.Repository.ReadSeat(ctx, tx, targetSeatID, isTargetMemberSeat)
 		if err != nil {
 			if status.Code(err) == codes.NotFound {
+				if !target.admit(nil) {
+					replyMessage = i18nmsg.CommandSeatChanged(app.ProcessedUserDisplayName, seatIDStr, moderationCommandName(utils.KickCommand, utils.MemberKickCommand, isTargetMemberSeat))
+					return nil
+				}
 				replyMessage = i18nmsg.CommandUnused(app.ProcessedUserDisplayName)
 				return nil
 			}
 			return fmt.Errorf("in ReadSeat: %w", err)
+		}
+		// 再試行の間に席の人が入れ替わっていたら、後から座った人を退室させない。
+		if !target.admit(&targetSeat) {
+			replyMessage = i18nmsg.CommandSeatChanged(app.ProcessedUserDisplayName, seatIDStr, moderationCommandName(utils.KickCommand, utils.MemberKickCommand, isTargetMemberSeat))
+			return nil
 		}
 
 		workSegments, err := app.Repository.ReadWorkStateSegmentsBySessionID(ctx, targetSeat.SessionID)
@@ -82,7 +131,6 @@ func (app *WorkspaceApp) Kick(ctx context.Context, kickOption *utils.KickOption)
 			return fmt.Errorf("in ReadWorkStateSegmentsBySessionID: %w", err)
 		}
 
-		seatIDStr := presenter.SeatIDStr(targetSeatID, isTargetMemberSeat)
 		replyMessage = i18nmsg.CommandKickKick(app.ProcessedUserDisplayName, seatIDStr, targetSeat.UserDisplayName)
 
 		// app.ProcessedUserが処理の対象ではないことに注意。
@@ -97,8 +145,7 @@ func (app *WorkspaceApp) Kick(ctx context.Context, kickOption *utils.KickOption)
 		}
 		replyMessage += i18nmsg.CommandExit(targetSeat.UserDisplayName, workedTimeSec/60, seatIDStr)
 
-		moderatorLog = app.ProcessedUserDisplayName + "さん、" + strconv.Itoa(targetSeat.
-			SeatID) + "番席のユーザーをkickしました。\n" +
+		moderatorLog = app.ProcessedUserDisplayName + "さん、" + seatIDStr + "番席のユーザーをkickしました。\n" +
 			"チャンネル名: " + targetSeat.UserDisplayName + "\n" +
 			"作業名: " + targetSeat.WorkName + "\n" +
 			"入室時間: " + strconv.Itoa(workedTimeSec/60) + "分\n" +
@@ -192,6 +239,8 @@ func (app *WorkspaceApp) Block(ctx context.Context, blockOption *utils.BlockOpti
 	var replyMessage string
 	var bannedUserID string // コミット後にブロックするユーザー。空ならブロックしない。
 	var moderatorLog string
+	seatIDStr := presenter.SeatIDStr(targetSeatID, isTargetMemberSeat)
+	var target seatTargetGuard // トランザクションの再試行をまたいで、最初に見た席の利用者を覚える。
 	txErr := app.RunTransaction(ctx, func(ctx context.Context, tx *firestore.Transaction) error {
 		// リトライされても前の試行の結果を持ち越さない
 		replyMessage = ""
@@ -211,6 +260,10 @@ func (app *WorkspaceApp) Block(ctx context.Context, blockOption *utils.BlockOpti
 				return fmt.Errorf("in IfSeatVacant(): %w", err)
 			}
 			if isSeatAvailable {
+				if !target.admit(nil) {
+					replyMessage = i18nmsg.CommandSeatChanged(app.ProcessedUserDisplayName, seatIDStr, moderationCommandName(utils.BlockCommand, utils.MemberBlockCommand, isTargetMemberSeat))
+					return nil
+				}
 				replyMessage = i18nmsg.CommandUnused(app.ProcessedUserDisplayName)
 				return nil
 			}
@@ -220,12 +273,20 @@ func (app *WorkspaceApp) Block(ctx context.Context, blockOption *utils.BlockOpti
 		targetSeat, err := app.Repository.ReadSeat(ctx, tx, targetSeatID, isTargetMemberSeat)
 		if err != nil {
 			if status.Code(err) == codes.NotFound {
+				if !target.admit(nil) {
+					replyMessage = i18nmsg.CommandSeatChanged(app.ProcessedUserDisplayName, seatIDStr, moderationCommandName(utils.BlockCommand, utils.MemberBlockCommand, isTargetMemberSeat))
+					return nil
+				}
 				replyMessage = i18nmsg.CommandUnused(app.ProcessedUserDisplayName)
 				return nil
 			}
 			return fmt.Errorf("in ReadSeat: %w", err)
 		}
-		seatIDStr := presenter.SeatIDStr(targetSeatID, isTargetMemberSeat)
+		// 再試行の間に席の人が入れ替わっていたら、後から座った人を退室もブロックもしない。
+		if !target.admit(&targetSeat) {
+			replyMessage = i18nmsg.CommandSeatChanged(app.ProcessedUserDisplayName, seatIDStr, moderationCommandName(utils.BlockCommand, utils.MemberBlockCommand, isTargetMemberSeat))
+			return nil
+		}
 		replyMessage = i18nmsg.CommandBlockBlock(app.ProcessedUserDisplayName, seatIDStr, targetSeat.UserDisplayName)
 
 		// app.ProcessedUserが処理の対象ではないことに注意。
@@ -246,8 +307,7 @@ func (app *WorkspaceApp) Block(ctx context.Context, blockOption *utils.BlockOpti
 		replyMessage += i18nmsg.CommandExit(targetSeat.UserDisplayName, workedTimeSec/60, seatIDStr)
 
 		bannedUserID = targetSeat.UserID
-		moderatorLog = app.ProcessedUserDisplayName + "さん、" + strconv.Itoa(targetSeat.
-			SeatID) + "番席のユーザーをblockしました。\n" +
+		moderatorLog = app.ProcessedUserDisplayName + "さん、" + seatIDStr + "番席のユーザーをblockしました。\n" +
 			"チャンネル名: " + targetSeat.UserDisplayName + "\n" +
 			"作業名: " + targetSeat.WorkName + "\n" +
 			"入室時間: " + strconv.Itoa(workedTimeSec/60) + "分\n" +

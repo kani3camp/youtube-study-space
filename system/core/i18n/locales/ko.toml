@@ -15,6 +15,7 @@
 "delayed-target" = "@{0} 님, 처리가 늦어져 좌석 이용자가 바뀌었을 수 있어 「{1}」 명령어를 실행하지 않았습니다. 대상 좌석을 확인한 뒤 다시 보내 주세요🙏" # 0: Username, 1: Command
 "exit"= "@{0} 님이 퇴장하셨습니다🚪 （+ {1}분, {2}번 좌석）" # 0: Username, 1: WorkedTime, 2: Seat
 "unused" = "@{0} 님, 해당 번호의 좌석은 아무도 사용하고 있지 않습니다🪑" # 0: UserName
+"seat-changed" = "@{0} 님, {1}번 좌석의 이용자가 바뀌어 {2}은(는) 실행하지 않았습니다. 좌석을 확인한 뒤 다시 입력해 주세요🪑" # 0: UserName, 1: Seat, 2: Command
 "sent" = "@{0} 님, 정보를 전송하였습니다📨" # 0: UserName
 # 랭크 기능(RP·랭크 표시) 종료 안내. !rank, !my rank, 이모지 명령의 응답에 사용한다.
 # 응답을 멈출 때는 이 문구와 Go의 RetiredRank·utils.Rank를 참조하는 곳(command_rank_retired.go에 목록)을 함께 제거한다.
