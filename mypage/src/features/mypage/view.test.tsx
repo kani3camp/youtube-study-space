@@ -118,7 +118,7 @@ describe('MyPage observable display', () => {
 			const html = markup(s)
 			expect(html).not.toContain('読書')
 			expect(html).not.toContain('Sample')
-			expect(html).not.toContain('席 <strong>12')
+			expect(html).not.toContain('<strong>12</strong>番席')
 		}
 	})
 	it('gives every day including zero a named selectable button and text outside the graph', () => {
@@ -390,6 +390,24 @@ describe('MyPage observable display', () => {
 		expect(html).not.toContain('is-today')
 		expect(markup(state())).toContain('・今日')
 	})
+	it.each([
+		['work', 'standard', '<strong>12</strong>番席', 'VIP'],
+		['break', 'standard', '<strong>12</strong>番席', 'VIP'],
+		['work', 'member', 'VIP<strong>12</strong>番席', null],
+		['break', 'member', 'VIP<strong>12</strong>番席', null],
+	] as const)(
+		'names the %s seat in the %s room the way the bot replies do',
+		(currentState, roomType, expected, absent) => {
+			const s = state()
+			if (!s.data?.current.data) throw new Error('synthetic current missing')
+			s.data.current.data.state = currentState
+			s.data.current.data.roomType = roomType
+			const html = markup(s)
+			expect(html).toContain(`<span class="seat-location">${expected}</span>`)
+			if (absent) expect(html).not.toContain(absent)
+			expect(html).not.toMatch(/通常ルーム|メンバールーム|席 <strong>/)
+		},
+	)
 	it('renders footer navigation as fixed in-app routes without external link attributes', () => {
 		const html = markup(state())
 		expect(html).toContain('href="/privacy">プライバシー</a>')
