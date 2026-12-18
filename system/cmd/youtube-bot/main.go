@@ -245,6 +245,9 @@ func serveBot(ctx context.Context, config bootConfig, unattended bool, app *work
 	stopChatHintJudge := app.StartChatHintJudge(ctx, os.Getenv)
 	defer stopChatHintJudge()
 
+	// 作業名に書かれた時間を AI に読ませる機能。既定ではオフで、環境変数が on のときだけ動く。
+	app.StartEntryTimeAI(ctx, os.Getenv)
+
 	// DEV のテスト配信だけ、チャットした全員をメンバーとして扱う（認証情報と Firestore の接続先がどちらも DEV のときだけ有効）。
 	treatAllChatAsMembers := configureDevTreatAllChatAsMembersForConnection(ctx, os.Getenv(DevTreatAllChatAsMembersEnv), config.clientOption, app.Repository.FirestoreClient())
 
@@ -289,6 +292,9 @@ type chatApp interface {
 	MarkBotActive(ctx context.Context)
 	ListLiveChatMessages(ctx context.Context, position repository.LiveChatPosition) (youtubebot.LiveChatPage, error)
 	ProcessMessage(ctx context.Context, ngWordConfig workspaceapp.NGWordConfig, commandString, userID, userDisplayName, userProfileImageURL string, isChatModerator, isChatOwner, isChatMember bool) error
+	EntryTimeResults() <-chan workspaceapp.EntryTimeResult
+	EnterWithTimeResult(ctx context.Context, result workspaceapp.EntryTimeResult)
+	FinishWaitingEntries(ctx context.Context)
 	MessageToLiveChat(ctx context.Context, message string)
 	MessageToOwner(ctx context.Context, message string)
 	MessageToOwnerWithError(ctx context.Context, message string, err error)
@@ -308,7 +314,7 @@ type chatLoop struct {
 
 // run は stopCtx がキャンセルされるまでチャットの取得と処理を繰り返す。
 // stopCtx のキャンセルは、新しい取得を始めないことと、待ち時間を切り上げることだけに使う。
-// 取得済みのページは、キャンセルされない ctx で最後まで処理する。
+// 取得済みのページと、AI の答えを待っている入室は、キャンセルされない ctx で最後まで処理する。
 func (l *chatLoop) run(ctx, stopCtx context.Context) {
 	stopped := false
 	defer func() {
@@ -349,7 +355,7 @@ func (l *chatLoop) run(ctx, stopCtx context.Context) {
 			if err != nil {
 				pageTokenNotice.failed(ctx, err)
 				waitSeconds := CalculateRetryIntervalSec(RetryIntervalCalculationBase, pageTokenNotice.count)
-				waitOrStop(stopCtx, time.Duration(waitSeconds)*time.Second)
+				l.waitOrStop(ctx, stopCtx, time.Duration(waitSeconds)*time.Second)
 				continue
 			}
 			pageTokenNotice.succeeded(ctx, time.Now())
@@ -367,7 +373,7 @@ func (l *chatLoop) run(ctx, stopCtx context.Context) {
 				// 停止の合図を受けた後は記録が要らないので、待たずに終われるよう stopCtx を渡す。
 				l.app.MarkBotActive(stopCtx)
 				waitSeconds := CalculateRetryIntervalSec(RetryIntervalCalculationBase, chatNotice.count)
-				waitOrStop(stopCtx, time.Duration(waitSeconds)*time.Second)
+				l.waitOrStop(ctx, stopCtx, time.Duration(waitSeconds)*time.Second)
 				continue
 			}
 			chatNotice.succeeded(ctx, lastChatFetched)
@@ -391,7 +397,7 @@ func (l *chatLoop) run(ctx, stopCtx context.Context) {
 		sleepInterval := timeutil.NoNegativeDuration(max(pollingInterval, l.minPollingInterval) - time.Since(lastChatFetched))
 		sleepInterval = max(sleepInterval, saveRetryInterval)
 		slog.Info(fmt.Sprintf("waiting for %.2f seconds...\n\n", sleepInterval.Seconds()))
-		waitOrStop(stopCtx, sleepInterval)
+		l.waitOrStop(ctx, stopCtx, sleepInterval)
 	}
 
 	// 持っているページは処理しない。保存は済んだのに応答だけ失われていると、次の起動は処理していないページの先から始まる。
@@ -405,6 +411,8 @@ func (l *chatLoop) run(ctx, stopCtx context.Context) {
 			slog.WarnContext(ctx, "failed to restore the page token of the unprocessed page", logging.ErrorClassAttrs("save_failed", err)...)
 		}
 	}
+	// 位置を戻すほうを先にする。入室の処理が停止の期限までに終わらなくても、処理していないページを次の起動へ残すためである。
+	l.app.FinishWaitingEntries(ctx)
 	stopped = true
 }
 

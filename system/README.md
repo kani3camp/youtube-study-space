@@ -41,7 +41,7 @@ Bot の任意の環境変数 `SEAT_PARITY_ROOM_CONFIG` に、接続先の環境�
 
 ## Bot の止め方
 
-`cmd/youtube-bot` は、Ctrl+C（SIGINT）か SIGTERM を1回受けると、新しいチャットの取得をやめ、取得済みの発言を最後まで処理してから終了する。次の取得までの待ち時間や、失敗後の再試行の待ち時間の途中なら、待たずに終わる。この終了そのものについて、チャットにもオーナーの Discord にも通知は送らない。
+`cmd/youtube-bot` は、Ctrl+C（SIGINT）か SIGTERM を1回受けると、新しいチャットの取得をやめ、取得済みの発言を最後まで処理してから終了する。次の取得までの待ち時間や、失敗後の再試行の待ち時間の途中なら、待たずに終わる。時間の読み取り（`ENTRY_TIME_AI_MODE`）を待っている入室は、答えを待たずに入室させてから終わる。この終了そのものについて、チャットにもオーナーの Discord にも通知は送らない。
 
 - 急ぐときは、もう一度 Ctrl+C を押すとすぐ終わる。1回目から60秒たっても終わらないときも、自動で終わる（ログを書き終えるのを最大1秒待つ）。どちらも、残りの発言は処理されない。取得位置は処理の前に保存するため、次の起動でも取り戻せない。
 - 起動の完了（「Botが起動しました。」の通知）より前は、1回の Ctrl+C ですぐ終わる。
@@ -159,11 +159,14 @@ RestartPreventExitStatus=78
 | --- | --- |
 | `CREDENTIAL_FILE_LOCATION` | Google 認証情報ファイルの場所 |
 | `CHAT_HINT_JUDGE_MODE` | 案内が必要な発言の判定。未設定・`off` は何もしない（既定）。`count` は返信せず件数だけ数える |
-| `OPENAI_API_KEY` | `CHAT_HINT_JUDGE_MODE=count` のときだけ読む OpenAI の API キー |
+| `ENTRY_TIME_AI_MODE` | `!in 数学 30分` のように作業名へ書かれた時間の読み取り。未設定・`off` は何もしない（既定）。`on` は AI に聞いて入室に使う |
+| `OPENAI_API_KEY` | `CHAT_HINT_JUDGE_MODE=count` か `ENTRY_TIME_AI_MODE=on` のときだけ読む OpenAI の API キー |
 | `MYPAGE_PUBLIC_ENTRY_URL` | マイページの入口 URL。未設定ならコマンドは無効（既定）。詳しくは「マイページの入口 URL コマンド」 |
 | `DEV_TREAT_ALL_CHAT_AS_MEMBERS` | DEV のテスト配信専用。`true`（この1つだけ）にすると、チャットした全員をメンバーとして扱う。未設定（既定）なら今までどおり。詳しくは「テスト配信で全員をメンバー扱いにする」 |
 
 `count` は発言の本文を OpenAI へ送るため、有効にする条件・送る情報・残す情報・運用の注意（`GODEBUG=http2debug` を付けて起動しない、など）を [`../docs/privacy/chat-hint-judge-count-mode.md`](../docs/privacy/chat-hint-judge-count-mode.md) で確認してから使います。この試験モードは、返信モードへ移るか見送るかを決めた時点で更新または削除します。
+
+`ENTRY_TIME_AI_MODE=on` は入室のコマンドの作業名を OpenAI へ送ります。答えを受け取れないことが5回続くと、5分間は聞かずに今までどおり入室させます。有効にする条件・送る情報・待たせ方は [`../docs/privacy/entry-time-ai.md`](../docs/privacy/entry-time-ai.md) で確認してから使います。
 
 ## テスト配信で全員をメンバー扱いにする
 

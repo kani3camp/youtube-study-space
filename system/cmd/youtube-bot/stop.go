@@ -103,11 +103,29 @@ func requestStopByFailure(signals chan<- os.Signal, reason string) {
 }
 
 // waitOrStop は d だけ待つ。stopCtx がキャンセルされたら、残りを待たずに戻る。
+// チャットの処理のループでは、待つ間に AI の答えも受け取る chatLoop.waitOrStop を使う。
 func waitOrStop(stopCtx context.Context, d time.Duration) {
 	timer := time.NewTimer(d)
 	defer timer.Stop()
 	select {
 	case <-stopCtx.Done():
 	case <-timer.C:
+	}
+}
+
+// waitOrStop は、関数の waitOrStop と同じく d だけ待つか、stopCtx のキャンセルで戻る。
+// 待つ間に AI の答えが届いた入室は、その場で済ませる。そのために待ちを短くも長くもせず、最初に決めた時刻まで待つ。
+func (l *chatLoop) waitOrStop(ctx, stopCtx context.Context, d time.Duration) {
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	for {
+		select {
+		case <-stopCtx.Done():
+			return
+		case <-timer.C:
+			return
+		case result := <-l.app.EntryTimeResults():
+			l.app.EnterWithTimeResult(ctx, result)
+		}
 	}
 }

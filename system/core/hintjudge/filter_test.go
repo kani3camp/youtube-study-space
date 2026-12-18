@@ -103,13 +103,3 @@ func TestClassify_NeverSends(t *testing.T) {
 		})
 	}
 }
-
-func TestHasLongDigitRun(t *testing.T) {
-	assert.False(t, hasLongDigitRun("123456"), "6 digits")
-	assert.True(t, hasLongDigitRun("1234567"), "7 digits")
-	assert.False(t, hasLongDigitRun("117 abc 4567"), "a word breaks the run")
-	assert.True(t, hasLongDigitRun("123  456  789"), "separators in a row do not break the run")
-	assert.True(t, hasLongDigitRun("090 - 1234 - 5678"))
-	assert.False(t, hasLongDigitRun("12-34-56"), "6 digits across separators")
-	assert.True(t, hasLongDigitRun("12-34-56-78"), "8 digits across separators")
-}

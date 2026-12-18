@@ -15,6 +15,7 @@ import (
 	"google.golang.org/api/youtube/v3"
 
 	"app.modules/core/repository"
+	"app.modules/core/workspaceapp"
 	"app.modules/core/youtubebot"
 )
 
@@ -333,4 +334,39 @@ func (c *hangingRestoreChat) SaveLiveChatPosition(ctx context.Context, position 
 		return ctx.Err() //nolint:wrapcheck // テスト用の偽物
 	}
 	return c.savedChat.SaveLiveChatPosition(ctx, position)
+}
+
+// entriesDuringSaveFailure は、取得位置を保存できない間も AI の答えが届く chatApp。止めるときの順番を steps に残す。
+type entriesDuringSaveFailure struct {
+	savedChat
+	steps []string
+}
+
+func (c *entriesDuringSaveFailure) SaveLiveChatPosition(ctx context.Context, position repository.LiveChatPosition) error {
+	c.steps = append(c.steps, "save "+position.PageToken)
+	return c.savedChat.SaveLiveChatPosition(ctx, position)
+}
+
+func (c *entriesDuringSaveFailure) FinishWaitingEntries(context.Context) {
+	c.steps = append(c.steps, "finish entries")
+}
+
+// 取得位置を保存できない間も、前のページで待たせた入室は済ませる。止めるときは、位置を戻してから残りの入室を済ませる
+// （入室の処理が停止の期限までに終わらなくても、処理していないページは次の起動で処理できる）。
+func TestChatLoopHandlesWaitingEntriesWhileSavingPageTokenFails(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		chat := &entriesDuringSaveFailure{savedChat: *newSavedChat(slices.Repeat([]saveOutcome{saveLosesReply}, 1000)...)}
+		chat.results = make(chan workspaceapp.EntryTimeResult, 1)
+		stopCtx, stop := context.WithCancel(t.Context())
+		defer stop()
+		time.AfterFunc(5*time.Minute, func() { chat.results <- workspaceapp.EntryTimeResult{} })
+		time.AfterFunc(10*time.Minute, stop)
+
+		newTestLoop(chat).run(context.WithoutCancel(stopCtx), stopCtx)
+
+		assert.Equal(t, 1, chat.entered)
+		assert.Empty(t, chat.processed)
+		assert.Equal(t, []string{"save 1", "save 0", "finish entries"}, chat.steps[len(chat.steps)-3:])
+		assert.Equal(t, "0", chat.position.PageToken)
+	})
 }

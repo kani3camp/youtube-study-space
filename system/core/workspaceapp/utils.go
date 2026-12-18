@@ -53,16 +53,24 @@ func (app *WorkspaceApp) IfSeatVacant(ctx context.Context, tx *firestore.Transac
 	return false, nil
 }
 
-func (app *WorkspaceApp) IfUserRegistered(ctx context.Context, tx *firestore.Transaction) (bool, error) {
-	_, err := app.Repository.ReadUser(ctx, tx, app.ProcessedUserID)
+// readUserIfRegistered は処理中の本人のユーザー文書を返す。未登録なら false を返す。
+func (app *WorkspaceApp) readUserIfRegistered(ctx context.Context, tx *firestore.Transaction) (repository.UserDoc, bool, error) {
+	user, err := app.Repository.ReadUser(ctx, tx, app.ProcessedUserID)
 	if err != nil {
 		if status.Code(err) == codes.NotFound {
-			return false, nil
-		} else {
-			return false, fmt.Errorf("in ReadUser: %w", err)
+			return repository.UserDoc{}, false, nil
 		}
+		return repository.UserDoc{}, false, fmt.Errorf("in ReadUser: %w", err)
 	}
-	return true, nil
+	return user, true, nil
+}
+
+// defaultWorkMin は、時間の指定がない入室の作業時間（分）を返す。
+func (app *WorkspaceApp) defaultWorkMin(user repository.UserDoc) int {
+	if user.DefaultStudyMin == 0 {
+		return app.Configs.Constants.DefaultWorkTimeMin
+	}
+	return user.DefaultStudyMin
 }
 
 // IsUserInRoom 登録済みかに関わらず、そのユーザーがルーム内にいるかを返す。
@@ -662,9 +670,10 @@ func (app *WorkspaceApp) GetRecentUserSittingTimeForSeat(ctx context.Context, us
 }
 
 // BanUser は、userID を YouTube でブロックする。
-// 取得済みのページに残っている本人の発言は、ブロックに失敗しても、しばらく処理しない（recentBlocks）。
+// 取得済みのページに残っている本人の発言（recentBlocks）と、AI の答えを待っている入室は、ブロックに失敗しても処理しない。
 func (app *WorkspaceApp) BanUser(ctx context.Context, userID string) error {
 	app.recentBlocks.add(userID, app.currentTime())
+	app.discardWaitingOf(userID)
 	if err := app.LiveChatBot.BanUser(ctx, userID); err != nil {
 		return fmt.Errorf("in BanUser: %w", err)
 	}
@@ -1015,7 +1024,7 @@ func (app *WorkspaceApp) moveSeatBySystem(ctx context.Context, isMemberSeat bool
 		SeatID:             0,
 		MinWorkOrderOption: &utils.MinWorkOrderOption{},
 		IsMemberSeat:       isMemberSeat,
-	}, &move)
+	}, &move, nil)
 }
 
 func (app *WorkspaceApp) moveSeat(
