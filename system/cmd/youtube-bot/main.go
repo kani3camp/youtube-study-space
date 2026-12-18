@@ -386,7 +386,11 @@ func (l *chatLoop) run(ctx, stopCtx context.Context) {
 	// 持っているページは処理しない。保存は済んだのに応答だけ失われていると、次の起動は処理していないページの先から始まる。
 	// そうならないように、取得元の位置を戻す。配信が切り替わったページ（取得元と ID が違う）は、前の配信の位置に戻さない。
 	if held != nil && held.from.LiveChatID == held.page.Next.LiveChatID {
-		if err := l.app.SaveLiveChatPosition(ctx, held.from); err != nil {
+		// Firestore が応答しないと、強制終了までの時間を使い切ってしまうため、期限を付ける。
+		restoreCtx, cancel := context.WithTimeout(ctx, restorePositionTimeout)
+		err := l.app.SaveLiveChatPosition(restoreCtx, held.from)
+		cancel()
+		if err != nil {
 			slog.WarnContext(ctx, "failed to restore the page token of the unprocessed page", logging.ErrorClassAttrs("save_failed", err)...)
 		}
 	}
@@ -408,6 +412,9 @@ func fetchLiveChatPage(ctx context.Context, app chatApp, position repository.Liv
 	}
 	return page, time.Now(), nil
 }
+
+// restorePositionTimeout は、停止のときに、持っているページの取得元の位置を戻す保存の期限。
+const restorePositionTimeout = 10 * time.Second
 
 // delayedMessageThreshold は、発言の投稿から処理までの時間がこれを超えたら、遅れて処理する発言として扱う長さ。
 // 通常のポーリング間隔（数秒〜10秒ほど）と、YouTube と Bot の時計のずれ、処理の待ち時間で、普段の発言を止めない長さにする。
@@ -431,7 +438,7 @@ func chatMessageIsDelayed(chatMessage *youtube.LiveChatMessage, now time.Time) b
 // 保存が直った後のページや、再起動後に取り直したページにも、古い発言が入るため。
 func processLiveChatPage(ctx context.Context, app chatApp, ngWordConfig workspaceapp.NGWordConfig, treatAllChatAsMembers bool, page youtubebot.LiveChatPage) {
 	if page.SkippedMessages > 0 {
-		app.MessageToOwner(ctx, fmt.Sprintf("チャットを途中から取得し直しました（配信の切り替えなど）。それまでの発言%d件は、処理済みか分からないため処理していません（スーパーチャットなどの通知も送っていません）。",
+		app.MessageToOwner(ctx, fmt.Sprintf("チャットを途中から取得し直しました（配信の切り替えなど）。それまでの発言%d件は、処理済みか分からないため処理していません（スーパーチャットなどがあっても、通知は送っていません）。",
 			page.SkippedMessages))
 	}
 

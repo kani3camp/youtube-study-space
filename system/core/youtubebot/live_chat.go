@@ -183,9 +183,9 @@ func (b *YoutubeLiveChatBot) ListMessages(ctx context.Context, position reposito
 		return LiveChatPage{}, err
 	}
 
-	if b.currentLiveChatID() != position.LiveChatID {
+	if currentID := b.currentLiveChatID(); currentID != position.LiveChatID {
 		slog.Info("live chat switched; discarding the page token of the previous chat")
-		position = repository.LiveChatPosition{LiveChatID: b.currentLiveChatID(), PageToken: ""}
+		position = repository.LiveChatPosition{LiveChatID: currentID, PageToken: ""}
 	}
 
 	// 2回目の試行（更新されたLiveChatIDで）

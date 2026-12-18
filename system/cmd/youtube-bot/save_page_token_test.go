@@ -301,3 +301,36 @@ func TestChatLoopReportsFailureDurationOfSavingPageTokenOnRecovery(t *testing.T)
 		}
 	})
 }
+
+// 停止のときの、取得元の位置を戻す保存は、Firestore が応答しなくても期限（restorePositionTimeout）で打ち切って終わる。
+func TestChatLoopStopsWithinTimeoutWhenRestoringPositionHangs(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		chat := newSavedChat(slices.Repeat([]saveOutcome{saveFails}, 1000)...)
+		hangingApp := &hangingRestoreChat{savedChat: chat}
+		stopCtx, stop := context.WithCancel(t.Context())
+		defer stop()
+		// 保存に失敗して、ページを持っている間に停止の合図を送る。
+		defer time.AfterFunc(10*time.Minute, stop).Stop()
+
+		start := time.Now()
+		newTestLoop(hangingApp).run(context.WithoutCancel(stopCtx), stopCtx)
+
+		assert.True(t, hangingApp.restoreStarted, "取得元の位置を戻す保存を試みる")
+		assert.Equal(t, time.Duration(0), time.Since(start)-10*time.Minute-restorePositionTimeout, "応答しない保存は、期限ちょうどで打ち切る")
+	})
+}
+
+// hangingRestoreChat は、停止後の保存（取得元の位置を戻す保存）だけ、ctx が終わるまで応答しない chatApp。
+type hangingRestoreChat struct {
+	*savedChat
+	restoreStarted bool
+}
+
+func (c *hangingRestoreChat) SaveLiveChatPosition(ctx context.Context, position repository.LiveChatPosition) error {
+	if ctx.Err() == nil && c.saves >= 1 && position == (repository.LiveChatPosition{LiveChatID: "chat", PageToken: "0"}) {
+		c.restoreStarted = true
+		<-ctx.Done()
+		return ctx.Err() //nolint:wrapcheck // テスト用の偽物
+	}
+	return c.savedChat.SaveLiveChatPosition(ctx, position)
+}
