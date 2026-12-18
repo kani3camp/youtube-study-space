@@ -414,6 +414,7 @@ func fetchLiveChatPage(ctx context.Context, app chatApp, position repository.Liv
 //
 // NOTE: 保存できないまま処理すると、次の取得か次の起動で同じ発言をもう一度処理する。席番号で相手を選ぶ !block や !kick は、
 // 二度目に別の人に当たり得る。処理のあとに保存する順番にしても、途中で強制終了したときに同じことが起きる。
+// 保存を待ってから処理する場合も、待つ間に席の人が替わり得るため、delayed で処分系コマンドを止める。
 //
 // delayed が true のときは、発言の投稿から時間がたっているため、席番号で相手を指す処分系コマンドを実行しない（workspaceapp.WithDelayedMessage）。
 func processLiveChatPage(ctx context.Context, app chatApp, ngWordConfig workspaceapp.NGWordConfig, treatAllChatAsMembers bool, page youtubebot.LiveChatPage, delayed bool) {

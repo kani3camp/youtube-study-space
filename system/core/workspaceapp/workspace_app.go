@@ -568,9 +568,9 @@ func WithDelayedMessage(ctx context.Context) context.Context {
 	return context.WithValue(ctx, delayedMessageContextKey{}, true)
 }
 
-func isDelayedMessage(ctx context.Context) bool {
-	delayed, _ := ctx.Value(delayedMessageContextKey{}).(bool)
-	return delayed
+// IsDelayedMessage は、ctx が WithDelayedMessage で印を付けられているか。
+func IsDelayedMessage(ctx context.Context) bool {
+	return ctx.Value(delayedMessageContextKey{}) != nil
 }
 
 // isSeatTargetedCommand は、席番号で相手を指して、その時点で席にいる人を処分するコマンドか。
@@ -600,7 +600,7 @@ func seatTargetedCommandName(details *utils.CommandDetails) string {
 // executeCommand 解析済みのコマンドを実行する
 func (app *WorkspaceApp) executeCommand(ctx context.Context, commandDetails *utils.CommandDetails, commandString string) error {
 	ctx = withReplyKind(ctx, replyKindOfCommand(commandDetails.CommandType))
-	if isDelayedMessage(ctx) && isSeatTargetedCommand(commandDetails.CommandType) {
+	if IsDelayedMessage(ctx) && isSeatTargetedCommand(commandDetails.CommandType) {
 		app.MessageToLiveChat(ctx, i18nmsg.CommandDelayedTarget(app.ProcessedUserDisplayName, seatTargetedCommandName(commandDetails)))
 		return nil
 	}

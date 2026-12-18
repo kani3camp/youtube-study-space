@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 	"strconv"
+	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -185,5 +186,55 @@ func TestChatLoopLeavesPageForNextStartWhenStoppedWhileSavingFails(t *testing.T)
 		chat.runFor(t, time.Hour)
 
 		assert.Equal(t, messagesOfPages(0, pagesInSavedChat), chat.processed)
+	})
+}
+
+// 取得位置の保存を待つ間に席の人が替わっても、待っていた発言は、席番号で相手を指す処分を実行できない状態（遅れて処理する印つき）で処理する。
+// 保存を待たなかったページの発言には、印を付けない。
+func TestChatLoopMarksMessagesProcessedAfterWaitingForSaveAsDelayed(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		chat := newSavedChat(saveFails, saveFails, saveFails)
+		occupant := "A"
+		chat.onSave = func() { occupant = "B" } // 保存を待つ間に、12番席の人が替わる
+		var occupantWhenProcessed []string
+		chat.process = func(string) { occupantWhenProcessed = append(occupantWhenProcessed, occupant) }
+
+		chat.runFor(t, time.Hour)
+
+		assert.Equal(t, messagesOfPages(0, pagesInSavedChat), chat.processed)
+		assert.Equal(t, messagesOfPage(0), chat.delayed, "保存を待った最初のページだけに印を付ける")
+		assert.Equal(t, "B", occupantWhenProcessed[0], "処理の時点では、席の人は替わっている")
+	})
+}
+
+// 保存で待たなければ、どの発言にも印を付けない。
+func TestChatLoopDoesNotMarkMessagesAsDelayedWhenSaveSucceeds(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		chat := newSavedChat()
+
+		chat.runFor(t, time.Hour)
+
+		assert.Equal(t, messagesOfPages(0, pagesInSavedChat), chat.processed)
+		assert.Empty(t, chat.delayed)
+	})
+}
+
+// 保存の失敗が長引いたあとの復旧の通知には、保存が成功した時刻から数えた失敗の時間を書く。
+func TestChatLoopReportsFailureDurationOfSavingPageTokenOnRecovery(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		chat := newSavedChat(slices.Repeat([]saveOutcome{saveFails}, 30)...)
+
+		chat.runFor(t, 2*time.Hour)
+
+		var recovery []string
+		for _, message := range chat.owner {
+			if strings.Contains(message, "チャットの取得位置の保存が復旧しました") {
+				recovery = append(recovery, message)
+			}
+		}
+		if assert.Len(t, recovery, 1) {
+			assert.NotContains(t, recovery[0], "1分未満")
+			assert.Contains(t, recovery[0], "失敗していた時間は")
+		}
 	})
 }

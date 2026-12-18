@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
 
+	i18nmsg "app.modules/core/i18n/typed"
 	mock_moderatorbot "app.modules/core/moderatorbot/mocks"
 	"app.modules/core/repository"
 )
@@ -69,6 +70,26 @@ func TestProcessMessage_Report(t *testing.T) {
 			assert.Equal(t, []string{"@テストユーザー さん、管理者へメッセージを送信しました⚠"}, h.posts)
 			failureNotices := len(owner.messages) - 1 + len(owner.messagesWithError)
 			assert.Equal(t, tc.deliverErr != nil, failureNotices == 1, "失敗したときだけ、オーナーへ1回知らせる")
+		})
+	}
+}
+
+// 投稿から時間がたってから処理する発言では、席番号で相手を指す !kick と !block を実行せず、もう一度送るよう返信する。
+// ハーネスの Repository は席を読むと失敗するため、席にいる人を読んだ（処分した）ことも検出できる。
+func TestProcessMessage_DelayedMessageDoesNotRunSeatTargetedCommands(t *testing.T) {
+	for _, tc := range []struct{ message, command string }{
+		{"!kick 12", "!kick"},
+		{"!block 12", "!block"},
+		{"/kick 12", "/kick"},
+		{"/block 12", "/block"},
+	} {
+		t.Run(tc.message, func(t *testing.T) {
+			h := newMissingPrefixHintHarness(t)
+
+			err := h.app.ProcessMessage(WithDelayedMessage(h.ctx), NGWordConfig{}, tc.message, "moderator", "テストユーザー", "", true, false, true)
+
+			require.NoError(t, err)
+			assert.Equal(t, []string{i18nmsg.CommandDelayedTarget("テストユーザー", tc.command)}, h.posts)
 		})
 	}
 }

@@ -29,6 +29,7 @@ type fakeChatApp struct {
 	tokenReads, lists   int
 	savedPositions      []repository.LiveChatPosition
 	processed           []string
+	delayed             []string // 遅れて処理する印（workspaceapp.WithDelayedMessage）が付いた ctx で処理した発言
 	canceledInProcess   bool
 	liveChat            []string
 	owner, ownerWithErr []string
@@ -64,6 +65,9 @@ func (a *fakeChatApp) ProcessMessage(ctx context.Context, _ workspaceapp.NGWordC
 		a.process(message)
 	}
 	a.canceledInProcess = a.canceledInProcess || ctx.Err() != nil
+	if workspaceapp.IsDelayedMessage(ctx) {
+		a.delayed = append(a.delayed, message)
+	}
 	a.processed = append(a.processed, message)
 	return nil
 }
