@@ -8,7 +8,6 @@ import (
 	"io"
 	"log/slog"
 	"strings"
-
 	"unicode/utf8"
 
 	"cloud.google.com/go/firestore"
