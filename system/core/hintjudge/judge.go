@@ -24,6 +24,9 @@ import (
 	"app.modules/core/timeutil"
 )
 
+// ownerNotifyTimeout は、1 日 1 回の集計をオーナーへ送る 1 回あたりの期限。停止の合図の後も、この時間だけは送信を待つ。
+const ownerNotifyTimeout = 5 * time.Second
+
 // Message は判定へ渡す発言。判定への入口で値をコピーして渡し、WorkspaceApp の共有状態は参照しない。
 type Message struct {
 	// Text は発言の本文。外部へ送るのはこれだけ。
@@ -387,7 +390,10 @@ func (j *Judge) Tick(ctx context.Context, now time.Time) {
 	if reportDaily {
 		summary := j.daily.take()
 		if j.cfg.NotifyOwner != nil {
-			j.cfg.NotifyOwner(ctx, FormatDailyMessage(reportedDay, summary))
+			// Bot の停止で ctx がキャンセルされていても、取り出した前日分の集計は失わないよう、短い期限つきで送る。
+			notifyCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), ownerNotifyTimeout)
+			defer cancel()
+			j.cfg.NotifyOwner(notifyCtx, FormatDailyMessage(reportedDay, summary))
 		}
 	}
 }

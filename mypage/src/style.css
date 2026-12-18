@@ -319,19 +319,12 @@ h2 {
 	border: 2px solid currentColor;
 }
 .seat-location {
-	display: flex;
-	align-items: baseline;
-	gap: 6px;
 	font-size: 14px;
+	font-weight: 700;
 	margin-left: auto;
 	line-height: 1.35;
 	text-align: right;
-}
-.seat-location > span {
 	white-space: nowrap;
-}
-.seat-location > span:first-child {
-	font-weight: 700;
 }
 .seat-location strong {
 	font-size: 17px;
@@ -637,9 +630,23 @@ h2 {
 .is-today .bar {
 	background: var(--color-bar-today);
 }
-.unknown-bar {
-	height: 2px;
-	background: oklch(68% 0.01 305);
+.current-card .muted + .muted {
+	margin-top: 8px;
+}
+.unknown-mark {
+	color: var(--color-muted);
+	font-size: 24px;
+	font-weight: 700;
+	line-height: 1;
+}
+.text-button {
+	margin-left: 10px;
+	min-height: 44px;
+	padding: 0 4px;
+	font-size: 13px;
+	font-weight: 500;
+	color: var(--color-accent-ink);
+	text-decoration: underline;
 }
 .day-label {
 	display: flex;
@@ -903,14 +910,6 @@ h2 {
 	.seat-row {
 		align-items: flex-start;
 		margin-bottom: 12px;
-	}
-	.seat-location {
-		flex-direction: column;
-		align-items: flex-end;
-		gap: 0;
-	}
-	.seat-location .seat-divider {
-		display: none;
 	}
 	.task-name {
 		font-size: 22px;
@@ -1240,6 +1239,10 @@ summary {
 .contact-destination {
 	margin-top: auto;
 	padding-top: 16px;
+}
+.contact-page > .contact-destination {
+	margin: 0 0 24px;
+	padding-top: 0;
 }
 .contact-destination .button {
 	width: 100%;

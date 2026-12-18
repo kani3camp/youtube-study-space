@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"reflect"
 	"strconv"
+	"strings"
 	"time"
 
 	"cloud.google.com/go/firestore"
@@ -214,6 +216,36 @@ func (c *FirestoreControllerImplements) ReadSystemConstantsConfig(ctx context.Co
 	return constantsConfig, nil
 }
 
+// ReadSystemConstantsMissingBoolFields は、config/constants の文書に存在しない（または null の）bool 項目の名前を返す。
+// ReadSystemConstantsConfig の結果では、欄がないことと false は区別できないため、起動前の確認に使う。
+func (c *FirestoreControllerImplements) ReadSystemConstantsMissingBoolFields(ctx context.Context) ([]string, error) {
+	doc, err := c.get(ctx, nil, c.configCollection().Doc(SystemConstantsConfigDocName))
+	if err != nil {
+		return nil, err
+	}
+	return missingConstantsBoolFields(doc.Data()), nil
+}
+
+// missingConstantsBoolFields は、ConstantsConfigDoc の bool 項目のうち、data に値がないものの Go のフィールド名を返す。
+func missingConstantsBoolFields(data map[string]any) []string {
+	t := reflect.TypeFor[ConstantsConfigDoc]()
+	var missing []string
+	for i := range t.NumField() {
+		field := t.Field(i)
+		if field.Type.Kind() != reflect.Bool {
+			continue
+		}
+		name, _, _ := strings.Cut(field.Tag.Get("firestore"), ",")
+		if name == "" {
+			name = field.Name
+		}
+		if data[name] == nil {
+			missing = append(missing, field.Name)
+		}
+	}
+	return missing
+}
+
 func (c *FirestoreControllerImplements) ReadLiveChatID(ctx context.Context, tx *firestore.Transaction) (string, error) {
 	credentialsDoc, err := c.ReadCredentialsConfig(ctx, tx)
 	if err != nil {
@@ -222,21 +254,48 @@ func (c *FirestoreControllerImplements) ReadLiveChatID(ctx context.Context, tx *
 	return credentialsDoc.YoutubeLiveChatID, nil
 }
 
-func (c *FirestoreControllerImplements) ReadNextPageToken(ctx context.Context, tx *firestore.Transaction) (string, error) {
-	credentialsDoc, err := c.ReadCredentialsConfig(ctx, tx)
+// ReadLiveChatPosition は、保存されているライブチャット ID と取得位置を、1回の読み取りで組にして返す。
+func (c *FirestoreControllerImplements) ReadLiveChatPosition(ctx context.Context) (LiveChatPosition, error) {
+	credentialsDoc, err := c.ReadCredentialsConfig(ctx, nil)
 	if err != nil {
-		return "", fmt.Errorf("in ReadCredentialsConfig: %w", err)
+		return LiveChatPosition{}, fmt.Errorf("in ReadCredentialsConfig: %w", err)
 	}
-	return credentialsDoc.YoutubeLiveChatNextPageToken, nil
+	return LiveChatPosition{
+		LiveChatID: credentialsDoc.YoutubeLiveChatID,
+		PageToken:  credentialsDoc.YoutubeLiveChatNextPageToken,
+	}, nil
 }
 
-func (c *FirestoreControllerImplements) UpdateNextPageToken(ctx context.Context, nextPageToken string) error {
+// UpdateLiveChatPosition は、ライブチャット ID と取得位置を1回の更新で保存する。
+// 取得している間に返信側が SwitchLiveChat で切り替えていても、別のチャットの取得位置と混ざらない。
+// そのときは前のチャットの組に戻るが、次の取得が終了したチャットとして拒否され、もう一度切り替わる。
+func (c *FirestoreControllerImplements) UpdateLiveChatPosition(ctx context.Context, position LiveChatPosition) error {
 	ref := c.configCollection().Doc(CredentialsConfigDocName)
-	_, err := ref.Update(ctx, []firestore.Update{
-		{Path: NextPageTokenDocProperty, Value: nextPageToken},
+	return c.update(ctx, nil, ref, []firestore.Update{
+		{Path: LiveChatIDDocProperty, Value: position.LiveChatID},
+		{Path: NextPageTokenDocProperty, Value: position.PageToken},
+	})
+}
+
+// SwitchLiveChat は、ライブチャット ID の変更と、前のチャットの取得位置の破棄を1回の更新で行う。
+// すでに同じ ID なら何も書かず、取得位置を保つ。
+func (c *FirestoreControllerImplements) SwitchLiveChat(ctx context.Context, liveChatID string) error {
+	ref := c.configCollection().Doc(CredentialsConfigDocName)
+	err := c.firestoreClient.RunTransaction(ctx, func(ctx context.Context, tx *firestore.Transaction) error {
+		credentialsDoc, err := c.ReadCredentialsConfig(ctx, tx)
+		if err != nil {
+			return fmt.Errorf("in ReadCredentialsConfig: %w", err)
+		}
+		if credentialsDoc.YoutubeLiveChatID == liveChatID {
+			return nil
+		}
+		return c.update(ctx, tx, ref, []firestore.Update{
+			{Path: LiveChatIDDocProperty, Value: liveChatID},
+			{Path: NextPageTokenDocProperty, Value: ""},
+		})
 	})
 	if err != nil {
-		return fmt.Errorf("update next page token: %w", err)
+		return fmt.Errorf("switch live chat: %w", err)
 	}
 	return nil
 }
@@ -434,13 +493,6 @@ func (c *FirestoreControllerImplements) UpdateUserLastRPProcessed(tx *firestore.
 	})
 }
 
-func (c *FirestoreControllerImplements) UpdateLiveChatID(ctx context.Context, tx *firestore.Transaction, liveChatID string) error {
-	ref := c.configCollection().Doc(CredentialsConfigDocName)
-	return c.update(ctx, tx, ref, []firestore.Update{
-		{Path: LiveChatIDDocProperty, Value: liveChatID},
-	})
-}
-
 func (c *FirestoreControllerImplements) CreateUser(ctx context.Context, tx *firestore.Transaction, userID string, userData UserDoc) error {
 	ref := c.usersCollection().Doc(userID)
 	return c.create(ctx, tx, ref, userData)
@@ -620,13 +672,6 @@ func (c *FirestoreControllerImplements) UpdateUserIsContinuousActiveAndCurrentAc
 	return c.update(ctx, tx, ref, []firestore.Update{
 		{Path: IsContinuousActiveDocProperty, Value: isContinuousActive},
 		{Path: CurrentActivityStateStartedDocProperty, Value: currentActivityStateStarted},
-	})
-}
-
-func (c *FirestoreControllerImplements) UpdateUserLastPenaltyImposedDays(ctx context.Context, tx *firestore.Transaction, userID string, lastPenaltyImposedDays int) error {
-	ref := c.usersCollection().Doc(userID)
-	return c.update(ctx, tx, ref, []firestore.Update{
-		{Path: LastPenaltyImposedDaysDocProperty, Value: lastPenaltyImposedDays},
 	})
 }
 

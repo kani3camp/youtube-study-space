@@ -82,7 +82,10 @@ type mockOrganizeDatabaseApp struct {
 	organizeDBFunc      func(ctx context.Context, isMemberRoom bool) error
 	messageToOwnerCalls []string
 	closed              bool
+	logsReplyFailures   bool
 }
+
+func (m *mockOrganizeDatabaseApp) LogReplyFailures() { m.logsReplyFailures = true }
 
 func (m *mockOrganizeDatabaseApp) OrganizeDB(ctx context.Context, isMemberRoom bool) error {
 	return m.organizeDBFunc(ctx, isMemberRoom)
@@ -94,6 +97,22 @@ func (m *mockOrganizeDatabaseApp) MessageToOwnerWithError(ctx context.Context, m
 
 func (m *mockOrganizeDatabaseApp) CloseFirestoreClient() {
 	m.closed = true
+}
+
+// 失敗の数を次の実行へ持ち越せないため、返信の失敗は席の処理を始める前から ERROR ログだけで知らせる。
+func TestOrganizeDatabaseLogsReplyFailuresFromTheStart(t *testing.T) {
+	app := &mockOrganizeDatabaseApp{}
+	app.organizeDBFunc = func(context.Context, bool) error {
+		if !app.logsReplyFailures {
+			t.Error("OrganizeDB ran before LogReplyFailures")
+		}
+		return nil
+	}
+	defer stubOrganizeDatabaseDeps(t, app, nil, nil)()
+
+	if _, err := OrganizeDatabase(context.Background()); err != nil {
+		t.Fatalf("expected nil error, got %v", err)
+	}
 }
 
 func TestOrganizeDatabaseSuccess(t *testing.T) {

@@ -709,3 +709,49 @@ func TestFirestoreRepository_ReadSeatWithUserIDInTransactionDetectsNewSeat(t *te
 		require.NoError(t, err)
 	}
 }
+
+// ライブチャット ID と取得位置は必ず組で変わり、認証情報の文書のほかの項目は変わらない。
+func TestFirestoreRepository_LiveChatPositionChangesAsPair(t *testing.T) {
+	integrationtest.RequireFirestoreEmulator(t)
+	integrationtest.ResetFirestore(t)
+	controller := newTestRepository(t)
+	ctx := context.Background()
+	initial := repository.CredentialsConfigDoc{
+		YoutubeBotRefreshToken:       "synthetic-refresh-token",
+		YoutubeLiveChatID:            "old-chat",
+		YoutubeLiveChatNextPageToken: "old-token",
+	}
+	_, err := controller.FirestoreClient().Collection(repository.CONFIG).Doc(repository.CredentialsConfigDocName).Set(ctx, initial)
+	require.NoError(t, err)
+	assertPosition := func(want repository.LiveChatPosition) {
+		t.Helper()
+		got, err := controller.ReadLiveChatPosition(ctx)
+		require.NoError(t, err)
+		assert.Equal(t, want, got)
+	}
+
+	// 同じ ID なら取得位置を保つ。
+	require.NoError(t, controller.SwitchLiveChat(ctx, "old-chat"))
+	assertPosition(repository.LiveChatPosition{LiveChatID: "old-chat", PageToken: "old-token"})
+
+	// 別の ID なら、前のチャットの取得位置も一緒に捨てる。
+	require.NoError(t, controller.SwitchLiveChat(ctx, "new-chat"))
+	assertPosition(repository.LiveChatPosition{LiveChatID: "new-chat", PageToken: ""})
+
+	// 保存に失敗したときは、ID も取得位置も元の組のまま。片方だけが書き換わらない。
+	require.NoError(t, controller.UpdateLiveChatPosition(ctx, repository.LiveChatPosition{LiveChatID: "new-chat", PageToken: "new-token"}))
+	canceled, cancel := context.WithCancel(ctx)
+	cancel()
+	require.Error(t, controller.SwitchLiveChat(canceled, "third-chat"))
+	assertPosition(repository.LiveChatPosition{LiveChatID: "new-chat", PageToken: "new-token"})
+	require.Error(t, controller.UpdateLiveChatPosition(canceled, repository.LiveChatPosition{LiveChatID: "new-chat", PageToken: "lost-token"}))
+	assertPosition(repository.LiveChatPosition{LiveChatID: "new-chat", PageToken: "new-token"})
+
+	// 切り替えと入れ違いに前のチャットの取得位置を保存しても、新しい ID とは組にならない。
+	require.NoError(t, controller.UpdateLiveChatPosition(ctx, repository.LiveChatPosition{LiveChatID: "old-chat", PageToken: "late-token"}))
+	assertPosition(repository.LiveChatPosition{LiveChatID: "old-chat", PageToken: "late-token"})
+
+	got, err := controller.ReadCredentialsConfig(ctx, nil)
+	require.NoError(t, err)
+	assert.Equal(t, initial.YoutubeBotRefreshToken, got.YoutubeBotRefreshToken)
+}

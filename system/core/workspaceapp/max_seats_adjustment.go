@@ -13,6 +13,7 @@ import (
 // AdjustMaxSeats 一般席とメンバー席の数を調整する
 func (app *WorkspaceApp) AdjustMaxSeats(ctx context.Context) error {
 	slog.Info(utils.NameOf(app.AdjustMaxSeats))
+	ctx = withReplyKind(ctx, "座席数の調整")
 	// UpdateDesiredMaxSeats()などはLambdaからも並列で実行される可能性があるが、競合が起こってもそこまで深刻な問題にはならないためトランザクションは使用しない。
 
 	constants, err := app.Repository.ReadSystemConstantsConfig(ctx, nil)

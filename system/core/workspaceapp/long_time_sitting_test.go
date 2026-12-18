@@ -5,6 +5,8 @@ import (
 	"testing"
 	"time"
 
+	"cloud.google.com/go/firestore"
+	"github.com/stretchr/testify/assert"
 	"go.uber.org/mock/gomock"
 
 	"app.modules/core/moderatorbot"
@@ -83,4 +85,26 @@ func TestGoroutineCheckLongTimeSitting_DoesNotStartCheckAfterCancel(t *testing.T
 
 		app.GoroutineCheckLongTimeSitting(ctx)
 	})
+}
+
+// 席の処理中にキャンセルされたら、その席の処理はキャンセルされない ctx で終え、次の席へは進まない。
+func TestCheckLongTimeSitting_FinishesCurrentSeatAfterCancel(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	mockDB := mock_repository.NewMockRepository(ctrl)
+	client := mock_repository.NewMockDBClient(ctrl)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	mockDB.EXPECT().ReadGeneralSeats(gomock.Any()).Return([]repository.SeatDoc{{SeatID: 1}, {SeatID: 2}}, nil)
+	mockDB.EXPECT().FirestoreClient().Return(client)
+	// 2席目へ進むと、トランザクションの2回目の呼び出しとして gomock が失敗させる。
+	client.EXPECT().RunTransaction(gomock.Any(), gomock.Any()).DoAndReturn(
+		func(txCtx context.Context, _ func(context.Context, *firestore.Transaction) error, _ ...firestore.TransactionOption) error {
+			cancel()
+			assert.NoError(t, txCtx.Err())
+			return nil
+		},
+	)
+	app := &WorkspaceApp{Configs: &Configs{}, Repository: mockDB, alertOwnerBot: moderatorbot.DummyMessageBot{}}
+
+	assert.NoError(t, app.CheckLongTimeSitting(ctx, false))
 }

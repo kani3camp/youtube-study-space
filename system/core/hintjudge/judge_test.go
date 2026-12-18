@@ -843,3 +843,21 @@ func TestJudge_TimeoutLogHasOnlyAFixedClassification(t *testing.T) {
 	assert.NotContains(t, logs, "SENTINEL_BODY_TEXT")
 	assert.NotContains(t, logs, "http_status")
 }
+
+// 停止でキャンセルされた ctx で Tick が呼ばれても、取り出した前日分の集計は、キャンセルされていない ctx で送る。
+func TestJudge_DailyReportIsSentEvenWhenStopCancelsTheContext(t *testing.T) {
+	var sentErr error
+	var sent bool
+	h := newHarness(t, newFakeAPI(t, respondWith(negativeProbs)), func(cfg *Config) {
+		cfg.NotifyOwner = func(ctx context.Context, _ string) {
+			sent, sentErr = true, ctx.Err()
+		}
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	h.judge.Tick(ctx, time.Date(2026, time.December, 17, 0, 1, 0, 0, timeutil.JapanLocation()))
+
+	assert.True(t, sent)
+	assert.NoError(t, sentErr)
+}

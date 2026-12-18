@@ -93,6 +93,8 @@ func doResetDailyTotal(ctx context.Context, app *workspaceapp.WorkspaceApp) erro
 	return nil
 }
 
+// doUpdateRP は日次の利用者の連続状態の更新を行う。ジョブ名 `update-rp` は Step Functions
+// （aws-cdk の日次バッチ）が直接指定しているため、中身が変わっても名前は変えない。
 func doUpdateRP(ctx context.Context, app *workspaceapp.WorkspaceApp) error {
 	userIDs, err := app.GetUserIDsToProcessRP(ctx)
 	if err != nil {
