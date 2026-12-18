@@ -49,7 +49,6 @@ var missingPrefixTypoExamples = map[string]string{
 	"report":  "!report …",
 	"more":    "!more",
 	"okawari": "!okawari",
-	"rank":    "!rank",
 	"break":   "!break",
 	"rest":    "!rest",
 	"chill":   "!chill",
@@ -79,7 +78,6 @@ var missingPrefixBareCommands = map[string]struct{}{
 	"seat":   {},
 	"break":  {},
 	"resume": {},
-	"rank":   {},
 }
 
 // missingPrefixOptionCommands は、`<コマンド名> <オプション名> <値>` の形で案内するコマンド名と、使えるオプション名。

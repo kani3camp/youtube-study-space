@@ -13,7 +13,9 @@ sidebar_position: 2
 !info
 ```
 
-The Bot will tell you your total work time and the current day's total work time.
+The Bot will tell you your total work time, the current day's total work time, and your streak.
+
+The streak is the number of days in a row you have come to the work room. Being in the room even once during a day (Japan time) counts for that day.
 
 ### Detailed option `d`
 
@@ -23,9 +25,6 @@ The Bot will tell you your total work time and the current day's total work time
 
 You can check the following additional information:
 
-- Rank display mode on/off
-- (If rank display mode is on) Rank points
-- (If rank display mode is on) Consecutive days
 - Default work time
 - Favorite color
 - Registration date for the online work room
