@@ -99,3 +99,20 @@ func TestParse_ReasonDoesNotEchoContent(t *testing.T) {
 	assert.NotContains(t, err.Error(), "secret")
 	assert.NotContains(t, err.Error(), "秘密")
 }
+
+func TestCatalog_ItemsReturnsAllItemsInNumberOrder(t *testing.T) {
+	catalog, err := Parse([]byte(`{"schemaVersion":1,"items":[
+		{"number":5,"code":"sample-soup","names":{"ja":"見本のスープ"},"image":"https://example.com/c.svg","onSale":true},
+		{"number":2,"code":"sample-cake","names":{"ja":"見本のケーキ"},"image":"https://example.com/b.svg","onSale":false},
+		{"number":1,"code":"sample-tea","names":{"ja":"見本の紅茶"},"image":"https://example.com/a.svg","onSale":true}]}`))
+	require.NoError(t, err)
+
+	items := catalog.Items()
+	require.Len(t, items, 3)
+	assert.Equal(t, []int{1, 2, 5}, []int{items[0].Number, items[1].Number, items[2].Number})
+	assert.False(t, items[1].OnSale, "終了した品も返す")
+
+	items[0].Code = "changed"
+	got, _ := catalog.Lookup(1)
+	assert.Equal(t, "sample-tea", got.Code, "返した配列を変えても一覧は変わらない")
+}
