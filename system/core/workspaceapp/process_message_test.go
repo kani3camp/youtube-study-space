@@ -93,3 +93,20 @@ func TestProcessMessage_DelayedMessageDoesNotRunSeatTargetedCommands(t *testing.
 		})
 	}
 }
+
+// 権限のない人が遅れて処理する !kick・!block を送ったときは、遅れの案内ではなく、今までどおりの権限エラーを返す。
+func TestProcessMessage_DelayedSeatTargetedCommandByNonModeratorRepliesPermissionError(t *testing.T) {
+	for _, tc := range []struct{ message, command string }{
+		{"!kick 12", "!kick"},
+		{"!block 12", "!block"},
+	} {
+		t.Run(tc.message, func(t *testing.T) {
+			h := newMissingPrefixHintHarness(t)
+
+			err := h.app.ProcessMessage(WithDelayedMessage(h.ctx), NGWordConfig{}, tc.message, "viewer", "テストユーザー", "", false, false, false)
+
+			require.NoError(t, err)
+			assert.Equal(t, []string{i18nmsg.CommandPermission("テストユーザー", tc.command)}, h.posts)
+		})
+	}
+}

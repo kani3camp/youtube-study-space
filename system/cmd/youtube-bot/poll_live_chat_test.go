@@ -143,6 +143,6 @@ func pollOnce(ctx context.Context, app *workspaceapp.WorkspaceApp, ngWords works
 	if err := app.SaveLiveChatPosition(ctx, page.Next); err != nil {
 		return page, fmt.Errorf("save live chat position: %w", err)
 	}
-	processLiveChatPage(ctx, app, ngWords, treatAllChatAsMembers, page, false)
+	processLiveChatPage(ctx, app, ngWords, treatAllChatAsMembers, page)
 	return page, nil
 }

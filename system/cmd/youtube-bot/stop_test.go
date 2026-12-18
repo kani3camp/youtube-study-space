@@ -93,12 +93,18 @@ func newTestLoop(app chatApp) *chatLoop {
 	}
 }
 
+// textMessages は、いま投稿された発言を作る。
 func textMessages(texts ...string) []*youtube.LiveChatMessage {
+	return textMessagesPublishedAt(time.Now(), texts...)
+}
+
+func textMessagesPublishedAt(publishedAt time.Time, texts ...string) []*youtube.LiveChatMessage {
 	var messages []*youtube.LiveChatMessage
 	for _, text := range texts {
 		messages = append(messages, &youtube.LiveChatMessage{
 			Snippet: &youtube.LiveChatMessageSnippet{
 				Type:               youtubebot.TextMessageEvent,
+				PublishedAt:        publishedAt.UTC().Format(time.RFC3339Nano),
 				TextMessageDetails: &youtube.LiveChatTextMessageDetails{MessageText: text},
 			},
 			AuthorDetails: &youtube.LiveChatMessageAuthorDetails{ChannelId: "user"},

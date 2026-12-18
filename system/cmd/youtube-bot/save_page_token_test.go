@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/assert"
+	"google.golang.org/api/youtube/v3"
 
 	"app.modules/core/repository"
 	"app.modules/core/youtubebot"
@@ -40,6 +41,8 @@ type savedChat struct {
 	dieAt    int           // この回数目の保存の直後に、Bot が落ちる（0 なら落ちない）
 	saves    int
 	onSave   func() // 保存の応答が返る直前に呼ぶ
+	// publishedAt は、発言の投稿時刻。設定しないと、取得した時刻（いま投稿された発言）になる。
+	publishedAt time.Time
 }
 
 func newSavedChat(outcomes ...saveOutcome) *savedChat {
@@ -80,7 +83,11 @@ func (c *savedChat) ListLiveChatMessages(_ context.Context, position repository.
 		return youtubebot.LiveChatPage{Next: position}, nil
 	}
 	position.PageToken = strconv.Itoa(page + 1)
-	return youtubebot.LiveChatPage{Messages: textMessages(messagesOfPage(page)...), Next: position}, nil
+	published := c.publishedAt
+	if published.IsZero() {
+		published = time.Now()
+	}
+	return youtubebot.LiveChatPage{Messages: textMessagesPublishedAt(published, messagesOfPage(page)...), Next: position}, nil
 }
 
 func messagesOfPage(page int) []string {
@@ -189,11 +196,13 @@ func TestChatLoopLeavesPageForNextStartWhenStoppedWhileSavingFails(t *testing.T)
 	})
 }
 
-// 取得位置の保存を待つ間に席の人が替わっても、待っていた発言は、席番号で相手を指す処分を実行できない状態（遅れて処理する印つき）で処理する。
-// 保存を待たなかったページの発言には、印を付けない。
-func TestChatLoopMarksMessagesProcessedAfterWaitingForSaveAsDelayed(t *testing.T) {
+// 取得位置の保存を待つ間に投稿された発言は、保存が直った後のページでも、遅れて処理する印を付けて処理する。
+// 保存を待つ間に席の人が替わっても、席番号で相手を指す処分を実行できない状態にするため。
+// 印は発言の投稿時刻で決めるので、保存に1回で成功した後続のページの古い発言にも付く。
+func TestChatLoopMarksMessagesPostedWhileSaveWasFailingAsDelayedAfterRecovery(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		chat := newSavedChat(saveFails, saveFails, saveFails)
+		chat := newSavedChat(slices.Repeat([]saveOutcome{saveFails}, 30)...)
+		chat.publishedAt = time.Now() // 保存の失敗が始まる前後に投稿された発言
 		occupant := "A"
 		chat.onSave = func() { occupant = "B" } // 保存を待つ間に、12番席の人が替わる
 		var occupantWhenProcessed []string
@@ -202,9 +211,63 @@ func TestChatLoopMarksMessagesProcessedAfterWaitingForSaveAsDelayed(t *testing.T
 		chat.runFor(t, time.Hour)
 
 		assert.Equal(t, messagesOfPages(0, pagesInSavedChat), chat.processed)
-		assert.Equal(t, messagesOfPage(0), chat.delayed, "保存を待った最初のページだけに印を付ける")
+		assert.Equal(t, messagesOfPages(0, pagesInSavedChat), chat.delayed, "回復後に1回で保存できたページ（1ページ目以降）の古い発言にも印が付く")
 		assert.Equal(t, "B", occupantWhenProcessed[0], "処理の時点では、席の人は替わっている")
 	})
+}
+
+// 保存の失敗中に止めて、再起動してから取り直したページの古い発言にも、遅れて処理する印を付ける。
+func TestChatLoopMarksOldMessagesAsDelayedAfterRestart(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		chat := newSavedChat(slices.Repeat([]saveOutcome{saveFails}, 1000)...)
+		chat.publishedAt = time.Now()
+		chat.runFor(t, 10*time.Minute)
+		assert.Empty(t, chat.processed)
+
+		chat.outcomes = nil
+		chat.runFor(t, time.Hour)
+
+		assert.Equal(t, messagesOfPages(0, pagesInSavedChat), chat.processed)
+		assert.Equal(t, chat.processed, chat.delayed)
+	})
+}
+
+// 投稿からの時間が短い発言には、保存の失敗のあとでも、印を付けない。新しい処分コマンドは今までどおり実行される。
+func TestChatLoopDoesNotMarkFreshMessagesAsDelayedAfterSaveFailure(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		chat := newSavedChat(saveFails, saveFails)
+
+		chat.runFor(t, time.Hour)
+
+		assert.Equal(t, messagesOfPages(0, pagesInSavedChat), chat.processed)
+		assert.Empty(t, chat.delayed)
+	})
+}
+
+// 投稿から delayedMessageThreshold を超えた発言を遅れているとする。投稿時刻が取れない、または解析できないときも遅れているとする。
+func TestChatMessageIsDelayed(t *testing.T) {
+	now := time.Date(2026, time.January, 1, 10, 0, 0, 0, time.UTC)
+	message := func(publishedAt string) *youtube.LiveChatMessage {
+		return &youtube.LiveChatMessage{Snippet: &youtube.LiveChatMessageSnippet{PublishedAt: publishedAt}}
+	}
+	tests := []struct {
+		name    string
+		message *youtube.LiveChatMessage
+		want    bool
+	}{
+		{"いま投稿された", message(now.Format(time.RFC3339Nano)), false},
+		{"しきい値ちょうど", message(now.Add(-delayedMessageThreshold).Format(time.RFC3339Nano)), false},
+		{"しきい値を1秒超えた", message(now.Add(-delayedMessageThreshold - time.Second).Format(time.RFC3339Nano)), true},
+		{"時計のずれで未来の時刻", message(now.Add(time.Minute).Format(time.RFC3339Nano)), false},
+		{"時刻が空", message(""), true},
+		{"時刻を解析できない", message("yesterday"), true},
+		{"スニペットがない", &youtube.LiveChatMessage{}, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.want, chatMessageIsDelayed(tt.message, now))
+		})
+	}
 }
 
 // 保存で待たなければ、どの発言にも印を付けない。

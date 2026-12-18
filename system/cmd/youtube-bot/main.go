@@ -22,6 +22,7 @@ import (
 	"app.modules/core/youtubebot"
 
 	"google.golang.org/api/option"
+	"google.golang.org/api/youtube/v3"
 
 	"app.modules/core/timeutil"
 	"app.modules/core/utils"
@@ -370,10 +371,8 @@ func (l *chatLoop) run(ctx, stopCtx context.Context) {
 		} else {
 			// 復旧の通知には、保存が成功した時刻を渡す（持っていたページの取得時刻ではない）。
 			saveNotice.succeeded(ctx, time.Now())
-			// 保存待ちを経たページは、投稿から時間がたっている。席番号で相手を指す処分は、席の人が替わっていても当たるため実行しない。
-			delayed := held != nil
 			held = nil
-			processLiveChatPage(ctx, l.app, l.ngWordConfig, l.treatAllChatAsMembers, page, delayed)
+			processLiveChatPage(ctx, l.app, l.ngWordConfig, l.treatAllChatAsMembers, page)
 		}
 
 		// 前回の取得時刻から、YouTube指定のポーリング間隔と設定上の最小間隔のうち長い方だけ待つ
@@ -410,17 +409,27 @@ func fetchLiveChatPage(ctx context.Context, app chatApp, position repository.Liv
 	return page, time.Now(), nil
 }
 
+// delayedMessageThreshold は、発言の投稿から処理までの時間がこれを超えたら、遅れて処理する発言として扱う長さ。
+// 通常のポーリング間隔（数秒〜10秒ほど）と、YouTube と Bot の時計のずれ、処理の待ち時間で、普段の発言を止めない長さにする。
+// 長くするほど、席の人が替わっていても処分が通る時間が延びる。
+const delayedMessageThreshold = 90 * time.Second
+
+// chatMessageIsDelayed は、発言の投稿から now までが delayedMessageThreshold を超えているか。
+// 投稿時刻が取れない、または解析できないときは、いつ投稿されたか分からないため、遅れているものとして扱う。
+func chatMessageIsDelayed(chatMessage *youtube.LiveChatMessage, now time.Time) bool {
+	publishedAt, ok := youtubebot.ExtractPublishedAt(chatMessage)
+	return !ok || now.Sub(publishedAt) > delayedMessageThreshold
+}
+
 // processLiveChatPage は、取得したページのメッセージを処理する。呼び出し元は、page.Next を保存できたあとに呼ぶ。
 //
 // NOTE: 保存できないまま処理すると、次の取得か次の起動で同じ発言をもう一度処理する。席番号で相手を選ぶ !block や !kick は、
 // 二度目に別の人に当たり得る。処理のあとに保存する順番にしても、途中で強制終了したときに同じことが起きる。
-// 保存を待ってから処理する場合も、待つ間に席の人が替わり得るため、delayed で処分系コマンドを止める。
-//
-// delayed が true のときは、発言の投稿から時間がたっているため、席番号で相手を指す処分系コマンドを実行しない（workspaceapp.WithDelayedMessage）。
-func processLiveChatPage(ctx context.Context, app chatApp, ngWordConfig workspaceapp.NGWordConfig, treatAllChatAsMembers bool, page youtubebot.LiveChatPage, delayed bool) {
-	if delayed {
-		ctx = workspaceapp.WithDelayedMessage(ctx)
-	}
+// 取得位置の保存の失敗が続いたり、再起動して取り直したりすると、発言の処理は投稿から遅れる。その間に席の人が替わり得るため、
+// 投稿から delayedMessageThreshold を超えた発言（投稿時刻が取れないものを含む）には、遅れて処理する印を付け、
+// 席番号で相手を指す処分系コマンドを実行しない（workspaceapp.WithDelayedMessage）。ページ単位ではなく発言ごとの時刻で見るのは、
+// 保存が直った後のページや、再起動後に取り直したページにも、古い発言が入るため。
+func processLiveChatPage(ctx context.Context, app chatApp, ngWordConfig workspaceapp.NGWordConfig, treatAllChatAsMembers bool, page youtubebot.LiveChatPage) {
 	if page.SkippedMessages > 0 {
 		app.MessageToOwner(ctx, fmt.Sprintf("チャットを途中から取得し直しました（配信の切り替えなど）。それまでの発言%d件は、処理済みか分からないため処理していません（スーパーチャットなどの通知も送っていません）。",
 			page.SkippedMessages))
@@ -437,6 +446,10 @@ func processLiveChatPage(ctx context.Context, app chatApp, ngWordConfig workspac
 			continue
 		}
 
+		messageCtx := ctx
+		if chatMessageIsDelayed(chatMessage, time.Now()) {
+			messageCtx = workspaceapp.WithDelayedMessage(ctx)
+		}
 		message := youtubebot.ExtractTextMessageByAuthor(chatMessage)
 		channelID := youtubebot.ExtractAuthorChannelID(chatMessage)
 		displayName := youtubebot.ExtractAuthorDisplayName(chatMessage)
@@ -444,7 +457,7 @@ func processLiveChatPage(ctx context.Context, app chatApp, ngWordConfig workspac
 		isModerator := youtubebot.IsChatMessageByModerator(chatMessage)
 		isOwner := youtubebot.IsChatMessageByOwner(chatMessage)
 		isMember := chatAuthorIsMember(youtubebot.IsChatMessageByMember(chatMessage), isOwner, treatAllChatAsMembers)
-		if err := app.ProcessMessage(ctx, ngWordConfig, message, channelID, displayName, profileImageURL, isModerator, isOwner, isMember); err != nil {
+		if err := app.ProcessMessage(messageCtx, ngWordConfig, message, channelID, displayName, profileImageURL, isModerator, isOwner, isMember); err != nil {
 			app.MessageToOwnerWithError(ctx, "error in ProcessMessage()", err)
 		}
 	}

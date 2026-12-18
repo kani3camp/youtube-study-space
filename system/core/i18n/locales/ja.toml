@@ -13,7 +13,7 @@
 "not-enter" = "@{0} さんは入室していません。「{1}」コマンドで入室しましょう！📝" # 0: Username, 1: InCommand
 "enter-only" = "入室中のみ使えるコマンドです🚪"
 "permission" = "@{0} さんは「{1}」コマンドを使用できません🔒" # 0: Username. 1: Command
-"delayed-target" = "@{0} さん、時間がたって対象の席の人が替わっているかもしれないため、「{1}」コマンドは実行しませんでした。もう一度送ってください🙏" # 0: Username, 1: Command
+"delayed-target" = "@{0} さん、時間がたち、席の利用者が替わっている可能性があるため、「{1}」は実行しませんでした。対象の席を確認してから、もう一度送ってください🙏" # 0: Username, 1: Command
 "exit"= "@{0} さんが退室しました🚪 （+ {1}分、{2}番席）{3}" # 0: Username, 1: WorkedTime, 2: Seat, 3: earn
 "unused" = "@{0} さん、その番号の席は誰も使用していません🪑" # 0: UserName
 "sent" = "@{0} さん、情報を送信しました📨" # 0: UserName
