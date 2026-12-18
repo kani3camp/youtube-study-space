@@ -21,7 +21,9 @@ import (
 	mock_youtubebot "app.modules/core/youtubebot/mocks"
 )
 
-func TestSystem_RankRecomputesCanonicalV2SeatAppearance(t *testing.T) {
+// ランク機能は終了した。入室中でも、!my rank は席の見た目も利用者の文書も書き換えず、終了の案内だけを返す。
+// UpdateSeat と UpdateUser* は、モックに登録していないので、呼ばれればテストが失敗する。
+func TestSystem_MyRankDoesNotChangeSeatAppearance(t *testing.T) {
 	ctrl := gomock.NewController(t)
 	defer ctrl.Finish()
 
@@ -37,15 +39,11 @@ func TestSystem_RankRecomputesCanonicalV2SeatAppearance(t *testing.T) {
 			SchemaVersion: 2,
 			TopBarColor:   utils.ColorHours0To5,
 			Rank:          2,
-			RankVisible:   false,
+			RankVisible:   true,
 			NumStars:      0,
 		},
 	}
-	user := repository.UserDoc{
-		TotalStudySec: 3 * 60 * 60,
-		RankVisible:   false,
-		RankPoint:     15000,
-	}
+	user := repository.UserDoc{TotalStudySec: 3 * 60 * 60, RankVisible: true, RankPoint: 15000}
 
 	mockDB := mock_myfirestore.NewMockRepository(ctrl)
 	mockFirestoreClient := mock_myfirestore.NewMockDBClient(ctrl)
@@ -60,19 +58,10 @@ func TestSystem_RankRecomputesCanonicalV2SeatAppearance(t *testing.T) {
 	mockDB.EXPECT().ReadSeatWithUserID(gomock.Any(), gomock.Any(), "test_user_id", false).
 		Return(seat, nil).AnyTimes()
 	mockDB.EXPECT().ReadUser(gomock.Any(), gomock.Any(), "test_user_id").Return(user, nil).AnyTimes()
-	mockDB.EXPECT().UpdateUserRankVisible(gomock.Any(), "test_user_id", true).Return(nil)
-	mockDB.EXPECT().UpdateSeat(gomock.Any(), gomock.Any(), gomock.Any(), false).
-		DoAndReturn(func(_ context.Context, _ *firestore.Transaction, updated repository.SeatDoc, _ bool) error {
-			assert.Equal(t, utils.SeatAppearanceSchemaVersion, updated.Appearance.SchemaVersion)
-			assert.Equal(t, utils.ColorHours0To5, updated.Appearance.TopBarColor)
-			assert.Equal(t, 2, updated.Appearance.Rank)
-			assert.True(t, updated.Appearance.RankVisible)
-			assert.Equal(t, 0, updated.Appearance.NumStars)
-			return nil
-		})
 
 	mockLiveChatBot := mock_youtubebot.NewMockLiveChatBot(ctrl)
-	mockLiveChatBot.EXPECT().PostMessage(gomock.Any(), "@テストユーザー さんのランク表示をオンにしました🎯").Return(nil)
+	mockLiveChatBot.EXPECT().PostMessage(gomock.Any(),
+		"@テストユーザー さん、ランク機能は終了しました。席の色は累計作業時間で変わり、1000時間ごとに★が増えます⭐").Return(nil)
 
 	app := WorkspaceApp{
 		Repository:               mockDB,
@@ -85,7 +74,7 @@ func TestSystem_RankRecomputesCanonicalV2SeatAppearance(t *testing.T) {
 	if err := i18n.LoadLocaleFolderFS(); err != nil {
 		t.Fatal(err)
 	}
-	assert.NoError(t, app.Rank(context.Background(), &utils.CommandDetails{CommandType: utils.Rank}))
+	assert.NoError(t, app.My(context.Background(), []utils.MyOption{{Type: utils.RetiredRank}}))
 }
 
 func TestSystem_MyFavoriteColorRecomputesCanonicalV2SeatAppearance(t *testing.T) {
@@ -131,8 +120,8 @@ func TestSystem_MyFavoriteColorRecomputesCanonicalV2SeatAppearance(t *testing.T)
 		DoAndReturn(func(_ context.Context, _ *firestore.Transaction, updated repository.SeatDoc, _ bool) error {
 			assert.Equal(t, utils.SeatAppearanceSchemaVersion, updated.Appearance.SchemaVersion)
 			assert.Equal(t, utils.ColorHours700To1000, updated.Appearance.TopBarColor)
-			assert.Equal(t, 2, updated.Appearance.Rank)
-			assert.False(t, updated.Appearance.RankVisible)
+			assert.Equal(t, 1, updated.Appearance.Rank, "席の rank は固定値になる")
+			assert.False(t, updated.Appearance.RankVisible, "席の rank-visible は固定値になる")
 			assert.Equal(t, 1, updated.Appearance.NumStars)
 			return nil
 		})
@@ -170,36 +159,31 @@ func TestSystem_My(t *testing.T) {
 		expectedReplyMessage string
 	}{
 		{
-			name:                 "ランク表示モードオン",
+			name:                 "ランク表示（on）は終了の案内だけを返す",
 			constantsConfig:      repository.ConstantsConfigDoc{MaxSeats: 10},
-			commandDetails:       utils.CommandDetails{CommandType: utils.My, MyOptions: []utils.MyOption{{Type: utils.RankVisible, BoolValue: true}}},
+			commandDetails:       utils.CommandDetails{CommandType: utils.My, MyOptions: []utils.MyOption{{Type: utils.RetiredRank}}},
 			userIsMember:         false,
 			currentUserDoc:       repository.UserDoc{RankVisible: false},
-			expectedReplyMessage: "@テストユーザー さん、ランク表示をオンにしました🎯",
+			expectedReplyMessage: "@テストユーザー さん、ランク機能は終了しました。席の色は累計作業時間で変わり、1000時間ごとに★が増えます⭐",
 		},
 		{
-			name:                 "ランク表示モードオフ",
+			name:                 "ランク表示（off）も終了の案内だけを返す（すでにオンだった人も同じ）",
 			constantsConfig:      repository.ConstantsConfigDoc{MaxSeats: 10},
-			commandDetails:       utils.CommandDetails{CommandType: utils.My, MyOptions: []utils.MyOption{{Type: utils.RankVisible, BoolValue: false}}},
+			commandDetails:       utils.CommandDetails{CommandType: utils.My, MyOptions: []utils.MyOption{{Type: utils.RetiredRank}}},
 			userIsMember:         false,
 			currentUserDoc:       repository.UserDoc{RankVisible: true},
-			expectedReplyMessage: "@テストユーザー さん、ランク表示をオフにしました🎯",
+			expectedReplyMessage: "@テストユーザー さん、ランク機能は終了しました。席の色は累計作業時間で変わり、1000時間ごとに★が増えます⭐",
 		},
 		{
-			name:                 "ランク表示モードオン（すでにオン）",
-			constantsConfig:      repository.ConstantsConfigDoc{MaxSeats: 10},
-			commandDetails:       utils.CommandDetails{CommandType: utils.My, MyOptions: []utils.MyOption{{Type: utils.RankVisible, BoolValue: true}}},
+			name:            "ランク表示と一緒に指定したほかのオプションは通常どおり処理する",
+			constantsConfig: repository.ConstantsConfigDoc{MaxSeats: 10},
+			commandDetails: utils.CommandDetails{CommandType: utils.My, MyOptions: []utils.MyOption{
+				{Type: utils.RetiredRank},
+				{Type: utils.DefaultStudyMin, IntValue: 60},
+			}},
 			userIsMember:         false,
-			currentUserDoc:       repository.UserDoc{RankVisible: true},
-			expectedReplyMessage: "@テストユーザー さん、ランク表示はすでにオンです🎯",
-		},
-		{
-			name:                 "ランク表示モードオフ（すでにオフ）",
-			constantsConfig:      repository.ConstantsConfigDoc{MaxSeats: 10},
-			commandDetails:       utils.CommandDetails{CommandType: utils.My, MyOptions: []utils.MyOption{{Type: utils.RankVisible, BoolValue: false}}},
-			userIsMember:         false,
-			currentUserDoc:       repository.UserDoc{RankVisible: false},
-			expectedReplyMessage: "@テストユーザー さん、ランク表示はすでにオフです🎯",
+			currentUserDoc:       repository.UserDoc{DefaultStudyMin: 30},
+			expectedReplyMessage: "@テストユーザー さん、ランク機能は終了しました。席の色は累計作業時間で変わり、1000時間ごとに★が増えます⭐デフォルト作業時間を60分に設定しました⏱️",
 		},
 		{
 			name:                 "お気に入り作業時間設定",
@@ -243,7 +227,6 @@ func TestSystem_My(t *testing.T) {
 			mockDB.EXPECT().ReadUser(gomock.Any(), gomock.Any(), "test_user_id").Return(tt.currentUserDoc, nil).AnyTimes()
 			mockDB.EXPECT().ReadSeatWithUserID(gomock.Any(), gomock.Any(), "test_user_id", tt.userIsMember).Return(repository.SeatDoc{}, status.Errorf(codes.NotFound, "")).AnyTimes()
 			mockDB.EXPECT().ReadSeatWithUserID(gomock.Any(), gomock.Any(), "test_user_id", !tt.userIsMember).Return(repository.SeatDoc{}, status.Errorf(codes.NotFound, "")).AnyTimes()
-			mockDB.EXPECT().UpdateUserRankVisible(gomock.Any(), "test_user_id", gomock.Any()).Return(nil).AnyTimes()
 			mockDB.EXPECT().CreateUserActivityDoc(gomock.Any(), gomock.Any(), gomock.Any()).Return(nil).AnyTimes()
 			mockDB.EXPECT().UpdateUserDefaultStudyMin(gomock.Any(), gomock.Any(), gomock.Any()).Return(nil).MaxTimes(1)
 			mockDB.EXPECT().UpdateUserFavoriteColor(gomock.Any(), gomock.Any(), gomock.Any()).Return(nil).MaxTimes(1)

@@ -638,7 +638,8 @@ func (app *WorkspaceApp) executeCommand(ctx context.Context, commandDetails *uti
 	case utils.Resume:
 		return app.Resume(ctx, &commandDetails.ResumeOption)
 	case utils.Rank:
-		return app.Rank(ctx, commandDetails)
+		app.ReplyRankEnded(ctx)
+		return nil
 	case utils.Order:
 		return app.Order(ctx, &commandDetails.OrderOption)
 	case utils.Clear:

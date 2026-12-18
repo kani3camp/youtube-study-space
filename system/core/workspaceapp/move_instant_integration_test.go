@@ -54,7 +54,7 @@ func TestSeatMoveSharesOneInstantWithAdvancingClock(t *testing.T) {
 					return fmt.Errorf("emulator fixture transaction: %w", err)
 				}
 				var err error
-				closedSec, _, _, err = app.moveSeat(ctx, tx, 2, "", false, false, utils.MinWorkOrderOption{}, seat, &user, previous)
+				closedSec, _, err = app.moveSeat(ctx, tx, 2, "", false, false, utils.MinWorkOrderOption{}, seat, &user, previous)
 				if err != nil {
 					return fmt.Errorf("move fixture seat: %w", err)
 				}

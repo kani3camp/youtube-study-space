@@ -399,13 +399,7 @@ func TestFirestoreRepository_UserUpdates(t *testing.T) {
 		if err := controller.UpdateUserLastExitedDate(tx, userID, updatedExited); err != nil {
 			return err
 		}
-		if err := controller.UpdateUserRankVisible(tx, userID, true); err != nil {
-			return err
-		}
-		if err := controller.UpdateUserDefaultStudyMin(tx, userID, 45); err != nil {
-			return err
-		}
-		return controller.UpdateUserRankPoint(tx, userID, 99)
+		return controller.UpdateUserDefaultStudyMin(tx, userID, 45)
 	})
 
 	got, err := controller.ReadUser(context.Background(), nil, userID)
@@ -414,9 +408,9 @@ func TestFirestoreRepository_UserUpdates(t *testing.T) {
 	assert.Equal(t, 3600, got.DailyTotalStudySec)
 	assert.Equal(t, updatedEntered, got.LastEntered)
 	assert.Equal(t, updatedExited, got.LastExited)
-	assert.True(t, got.RankVisible)
+	assert.Equal(t, original.RankVisible, got.RankVisible, "廃止済みの項目は、ほかの更新で書き換わらない")
 	assert.Equal(t, 45, got.DefaultStudyMin)
-	assert.Equal(t, 99, got.RankPoint)
+	assert.Equal(t, original.RankPoint, got.RankPoint, "廃止済みの項目は、ほかの更新で書き換わらない")
 	assert.Equal(t, original.RegistrationDate, got.RegistrationDate)
 	assert.Equal(t, original.LastRPProcessed, got.LastRPProcessed)
 	assert.Equal(t, original.LastPenaltyImposedDays, got.LastPenaltyImposedDays)

@@ -79,6 +79,7 @@ func TestEnterRoom(t *testing.T) {
 			"",
 			repository.WorkState,
 			true,
+			enteredAt,
 			time.Time{},
 			time.Time{},
 			enteredAt,

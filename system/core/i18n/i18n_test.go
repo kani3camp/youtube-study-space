@@ -30,11 +30,11 @@ func TestI18nRealWorldUsage(t *testing.T) {
 	})
 
 	t.Run("ParameterReplacement", func(t *testing.T) {
-		exitMsg := engine.TranslateDefault("command:exit", "太郎", 45, "3", "+ 5 RP✨")
+		exitMsg := engine.TranslateDefault("command:exit", "太郎", 45, "3")
 		assert.Contains(t, exitMsg, "太郎")
 		assert.Contains(t, exitMsg, "45分")
 		assert.Contains(t, exitMsg, "3番席")
-		assert.Contains(t, exitMsg, "+ 5 RP✨")
+		assert.NotContains(t, exitMsg, "RP")
 
 		startMsg := engine.TranslateDefault("command-in:start", "花子", "数学の勉強", 120, "5")
 		assert.Contains(t, startMsg, "花子")
@@ -48,7 +48,7 @@ func TestI18nRealWorldUsage(t *testing.T) {
 		assert.NotEmpty(t, workMsg)
 		assert.Contains(t, workMsg, "作業中")
 
-		exitMsg := i18nmsg.CommandExit("太郎", 45, "3", "+ 5 RP✨")
+		exitMsg := i18nmsg.CommandExit("太郎", 45, "3")
 		assert.Contains(t, exitMsg, "太郎")
 		assert.Contains(t, exitMsg, "45分")
 
@@ -75,7 +75,7 @@ func TestI18nRealWorldUsage(t *testing.T) {
 
 	t.Run("ComplexMessageWithMultipleParameters", func(t *testing.T) {
 		seatMoveMsg := engine.TranslateDefault("command-in:seat-move",
-			"ユーザー", "勉強", "1", "2", 30, "+ 10 RP", 90)
+			"ユーザー", "勉強", "1", "2", 30, 90)
 		assert.Contains(t, seatMoveMsg, "ユーザー")
 		assert.Contains(t, seatMoveMsg, "勉強")
 		assert.Contains(t, seatMoveMsg, "1→2")

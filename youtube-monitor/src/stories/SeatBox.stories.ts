@@ -60,8 +60,6 @@ const createV2Appearance = (
 ): SeatAppearance => ({
 	schema_version: 2,
 	top_bar_color: '#9DFF7F',
-	rank: 5,
-	rank_visible: false,
 	num_stars: 0,
 	...overrides,
 })
@@ -174,57 +172,45 @@ export const InUseInBreak: Story = {
 	}),
 }
 
-export const V2GeneralRankBadge: Story = {
-	name: 'V2 一般席 ランクバッジ',
+export const V2GeneralBelow1000Hours: Story = {
+	name: 'V2 一般席 1000h未満（★なし）',
 	args: createBaseArgs({
 		isUsed: true,
 		processingSeat: createSeat({
-			appearance: createV2Appearance({ rank_visible: true }),
+			appearance: createV2Appearance({ num_stars: 0 }),
 		}),
 	}),
 }
 
-export const V2GeneralRankHiddenBelow1000Hours: Story = {
-	name: 'V2 一般席 Rank OFF・1000h未満',
-	args: createBaseArgs({
-		isUsed: true,
-		processingSeat: createSeat({
-			appearance: createV2Appearance({ rank_visible: false }),
-		}),
-	}),
-}
-
-export const V2GeneralRankVisibleFavoriteColor: Story = {
-	name: 'V2 一般席 Rank ON・1000h以上・FavoriteColor',
+export const V2GeneralFavoriteColor: Story = {
+	name: 'V2 一般席 1000h以上・FavoriteColor',
 	args: createBaseArgs({
 		isUsed: true,
 		processingSeat: createSeat({
 			appearance: createV2Appearance({
 				top_bar_color: '#FF7FFF',
-				rank: 10,
-				rank_visible: true,
 				num_stars: 2,
 			}),
 		}),
 	}),
 }
 
-export const V2GeneralRankHidden1000Hours: Story = {
-	name: 'V2 一般席 Rank OFF・1000h以上',
+export const V2General1000Hours: Story = {
+	name: 'V2 一般席 1000h以上',
 	args: createBaseArgs({
 		isUsed: true,
 		processingSeat: createSeat({
-			appearance: createV2Appearance({ rank_visible: false, num_stars: 1 }),
+			appearance: createV2Appearance({ num_stars: 1 }),
 		}),
 	}),
 }
 
-export const V2GeneralRankHidden2000Hours: Story = {
-	name: 'V2 一般席 Rank OFF・2000h以上',
+export const V2General2000Hours: Story = {
+	name: 'V2 一般席 2000h以上',
 	args: createBaseArgs({
 		isUsed: true,
 		processingSeat: createSeat({
-			appearance: createV2Appearance({ rank_visible: false, num_stars: 2 }),
+			appearance: createV2Appearance({ num_stars: 2 }),
 		}),
 	}),
 }
@@ -297,17 +283,16 @@ export const InUseMemberInBreak: Story = {
 	}),
 }
 
-export const V2MemberRankBadge: Story = {
-	name: 'V2 メンバー席 ランクバッジ',
+export const V2MemberFavoriteColor: Story = {
+	name: 'V2 メンバー席 1000h以上・FavoriteColor',
 	args: createBaseArgs({
 		isUsed: true,
 		memberOnly: true,
 		seatShape: memberSeatShape,
 		processingSeat: createSeat({
 			appearance: createV2Appearance({
-				rank: 10,
-				rank_visible: true,
 				top_bar_color: '#FF7FFF',
+				num_stars: 2,
 			}),
 		}),
 	}),
@@ -319,46 +304,96 @@ const previewFrameStyle = (seatShape: SeatProps['seatShape']) => ({
 	height: `${seatShape.heightPx}px`,
 })
 
-const rankGalleryArgs = Array.from({ length: 10 }, (_, index) => {
-	const rank = index + 1
-	const topBarColor = index % 2 === 0 ? '#FFC880' : '#947FFF'
+// ランク表示がオンだった利用者の席（ランク機能の終了前に保存された席のデータ）。
+// 席の rank / rank-visible は表示に使わず、累計時間の色と★だけで描く（王冠は出ない）。
+// 終了前に保存された席のデータは、型にはない rank・rank-visible を持つ。
+const withLegacyRankFields = (
+	appearance: SeatAppearance,
+	rank: number,
+): SeatAppearance =>
+	({ ...appearance, rank, rank_visible: true }) as SeatAppearance
+
+const legacyRankVisibleStars = [0, 0, 0, 0, 0, 1, 1, 2, 3, 5]
+const legacyRankVisibleSeats = legacyRankVisibleStars.map((numStars, index) => {
+	const seatId = index + 1
 	return createBaseArgs({
-		globalSeatId: rank,
+		globalSeatId: seatId,
 		isUsed: true,
 		processingSeat: createSeat({
-			seat_id: rank,
-			user_display_name: `R${rank.toString()} ユーザー`,
-			appearance: createV2Appearance({
-				rank,
-				rank_visible: true,
-				top_bar_color: topBarColor,
-			}),
+			seat_id: seatId,
+			user_display_name: `サンプル${seatId.toString()}`,
+			appearance: withLegacyRankFields(
+				createV2Appearance({
+					num_stars: numStars,
+					top_bar_color:
+						numStars > 0 ? '#FF7FFF' : index % 2 === 0 ? '#FFC880' : '#947FFF',
+				}),
+				seatId,
+			),
 		}),
 		seatPosition: { x: 0, y: 0, rotate: 0 },
 	})
 })
+const legacyRankVisibleMemberSeats = [0, 2].map((numStars, index) =>
+	createBaseArgs({
+		globalSeatId: 20 + index,
+		isUsed: true,
+		memberOnly: true,
+		seatShape: memberSeatShape,
+		processingSeat: createSeat({
+			seat_id: 1 + index,
+			user_display_name: `メンバーサンプル${(index + 1).toString()}`,
+			appearance: withLegacyRankFields(
+				createV2Appearance({
+					num_stars: numStars,
+					top_bar_color: numStars > 0 ? '#FF7FFF' : '#C880FF',
+				}),
+				10,
+			),
+		}),
+		seatPosition: { x: 0, y: 0, rotate: 0 },
+	}),
+)
 
-export const V2RankPalette: Story = {
-	name: 'V2 R1〜R10',
+export const V2RankVisibleLegacyData: Story = {
+	name: 'V2 ランク表示オンだった席（終了前のデータ）',
 	args: createBaseArgs(),
 	render: () =>
 		React.createElement(
 			'div',
-			{
-				style: {
-					display: 'grid',
-					gridTemplateColumns: 'repeat(5, 140px)',
-					gap: '16px',
-				},
-			},
-			...rankGalleryArgs.map((args) =>
-				React.createElement(
-					'div',
-					{
-						key: args.globalSeatId,
-						style: previewFrameStyle(generalSeatShape),
+			{ style: { display: 'flex', flexDirection: 'column', gap: '16px' } },
+			React.createElement(
+				'div',
+				{
+					style: {
+						display: 'grid',
+						gridTemplateColumns: 'repeat(5, 140px)',
+						gap: '16px',
 					},
-					React.createElement(SeatBoxStory, args),
+				},
+				...legacyRankVisibleSeats.map((args) =>
+					React.createElement(
+						'div',
+						{
+							key: args.globalSeatId,
+							style: previewFrameStyle(generalSeatShape),
+						},
+						React.createElement(SeatBoxStory, args),
+					),
+				),
+			),
+			React.createElement(
+				'div',
+				{ style: { display: 'flex', gap: '16px' } },
+				...legacyRankVisibleMemberSeats.map((args) =>
+					React.createElement(
+						'div',
+						{
+							key: args.globalSeatId,
+							style: previewFrameStyle(memberSeatShape),
+						},
+						React.createElement(SeatBoxStory, args),
+					),
 				),
 			),
 		),

@@ -87,7 +87,6 @@ func TestIn_MoveKeepsBreakEndWithinExit(t *testing.T) {
 				mockDB.EXPECT().UpdateUserLastExitedDate(gomock.Any(), userID, gomock.Any()).Return(nil).Times(1)
 				mockDB.EXPECT().UpdateUserLastEnteredDate(gomock.Any(), userID, gomock.Any()).Return(nil).Times(1)
 				mockDB.EXPECT().UpdateUserTotalTime(gomock.Any(), userID, gomock.Any(), gomock.Any()).Return(nil).Times(1)
-				mockDB.EXPECT().UpdateUserRankPoint(gomock.Any(), userID, gomock.Any()).Return(nil).Times(1)
 				var moved repository.SeatDoc
 				mockDB.EXPECT().CreateSeat(gomock.Any(), gomock.Any(), room.toMember).DoAndReturn(func(_ *firestore.Transaction, seat repository.SeatDoc, _ bool) error {
 					moved = seat
