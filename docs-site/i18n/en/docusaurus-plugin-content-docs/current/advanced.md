@@ -16,7 +16,7 @@ Currently supported settings are:
 You need to specify at least one option.
 
 :::info
-Rank points (RP) and rank display (`!rank`, `!my rank on/off`) have ended. Your seat color still changes with your total work time, and you get one ★ for every 1000 hours.
+Rank points (RP) and rank display (`!rank`, `!my rank on/off`) have ended. Your seat color changes with your total work time, and you get one ★ for every 1000 hours.
 :::
 
 ### Set favorite work time
