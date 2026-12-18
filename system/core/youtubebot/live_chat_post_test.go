@@ -77,7 +77,7 @@ func TestPostMessageSkipsRetryWhenFirstPostFailsWithLiveChatEnded(t *testing.T) 
 	assert.False(t, hasLogLevel(entries, "ERROR"))
 }
 
-func TestPostMessageLogsErrorAfterRefreshRetryFails(t *testing.T) {
+func TestPostMessage_LeavesTheErrorLogOfTheFinalFailureToTheCaller(t *testing.T) {
 	var insertCount int
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
@@ -119,7 +119,106 @@ func TestPostMessageLogsErrorAfterRefreshRetryFails(t *testing.T) {
 	entries := readLogEntries(t, logs)
 	assert.True(t, hasLogEntry(entries, "WARN", "first post failed; retrying"))
 	assert.True(t, hasLogEntry(entries, "WARN", "second post failed; refreshing live chat id"))
-	assert.True(t, hasLogEntry(entries, "ERROR", "third post failed"))
+	assert.True(t, hasLogEntry(entries, "WARN", "third post failed"))
+	assert.False(t, hasLogLevel(entries, "ERROR"))
+}
+
+func TestPostMessage_LeavesTheErrorLogOfRefreshFailureToTheCaller(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		writeGoogleAPIError(t, w, http.StatusInternalServerError, "backendError")
+	}))
+	defer server.Close()
+	service := newTestYouTubeService(t, server)
+	bot := &YoutubeLiveChatBot{LiveChatID: "live-chat-id", ChannelYoutubeService: service, BotYoutubeService: service}
+	logs := captureSlog(t)
+
+	assert.Error(t, bot.postMessage(context.Background(), "hello"))
+
+	entries := readLogEntries(t, logs)
+	assert.True(t, hasLogEntry(entries, "WARN", "first attempt to fetch broadcasts failed"))
+	assert.False(t, hasLogLevel(entries, "ERROR"))
+}
+
+func TestPostMessageFailureLogsExcludeProviderErrorBody(t *testing.T) {
+	const privateBody = "PRIVATE_PROVIDER_BODY_986"
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/youtube/v3/liveChat/messages":
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusForbidden)
+			writeResponseBody(t, w, `{"error":{"code":403,"message":"%s","errors":[{"reason":"quotaExceeded","message":"%s"}]}}`, privateBody, privateBody)
+		case "/youtube/v3/liveBroadcasts":
+			w.Header().Set("Content-Type", "application/json")
+			writeResponseBody(t, w, `{"items":[{"snippet":{"liveChatId":"live-chat-id"}}]}`)
+		default:
+			t.Fatalf("unexpected path: %s", r.URL.Path)
+		}
+	}))
+	defer server.Close()
+
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+	repository := mock_repository.NewMockRepository(ctrl)
+	repository.EXPECT().UpdateLiveChatID(gomock.Any(), nil, "live-chat-id").Return(nil).AnyTimes()
+	service := newTestYouTubeService(t, server)
+	bot := &YoutubeLiveChatBot{
+		LiveChatID:            "live-chat-id",
+		ChannelYoutubeService: service,
+		BotYoutubeService:     service,
+		FirestoreController:   repository,
+	}
+	logs := captureSlog(t)
+
+	err := bot.postMessage(context.Background(), "hello")
+
+	assert.Error(t, err)
+	assert.NotContains(t, logs.String(), privateBody)
+	assert.Contains(t, logs.String(), `"error_code":"quotaExceeded"`)
+	assert.Contains(t, logs.String(), `"error_status":403`)
+}
+
+func TestPostMessageRecordsSkipOnlyWhenLiveChatEnded(t *testing.T) {
+	ended := true
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if ended {
+			writeGoogleAPIError(t, w, http.StatusForbidden, "liveChatEnded")
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		writeResponseBody(t, w, `{"id":"posted-message-id"}`)
+	}))
+	defer server.Close()
+	bot := &YoutubeLiveChatBot{LiveChatID: "live-chat-id", BotYoutubeService: newTestYouTubeService(t, server)}
+
+	ctx, skipped := WithPostSkipRecorder(context.Background())
+	assert.NoError(t, bot.PostMessage(ctx, "hello"))
+	assert.True(t, skipped.Skipped())
+
+	ended = false
+	ctx, posted := WithPostSkipRecorder(context.Background())
+	assert.NoError(t, bot.PostMessage(ctx, "hello"))
+	assert.False(t, posted.Skipped())
+}
+
+func TestRefreshLiveChatIDFailureLogsExcludeProviderErrorBody(t *testing.T) {
+	const privateBody = "PRIVATE_PROVIDER_BODY_986"
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusForbidden)
+		writeResponseBody(t, w, `{"error":{"code":403,"message":"%s","errors":[{"reason":"quotaExceeded","message":"%s"}]}}`, privateBody, privateBody)
+	}))
+	defer server.Close()
+	service := newTestYouTubeService(t, server)
+	bot := &YoutubeLiveChatBot{LiveChatID: "live-chat-id", ChannelYoutubeService: service, BotYoutubeService: service}
+	logs := captureSlog(t)
+
+	assert.Error(t, bot.refreshLiveChatID(context.Background()))
+	assert.Error(t, bot.BanUser(context.Background(), "user-id"))
+	_, _, _, listErr := bot.ListMessages(context.Background(), "")
+	assert.Error(t, listErr)
+
+	assert.NotContains(t, logs.String(), privateBody)
+	assert.Contains(t, logs.String(), `"error_code":"quotaExceeded"`)
 }
 
 func newTestYouTubeService(t *testing.T, server *httptest.Server) *youtube.Service {

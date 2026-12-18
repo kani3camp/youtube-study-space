@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"reflect"
+	"strings"
 	"time"
 
 	"cloud.google.com/go/firestore"
@@ -30,6 +31,11 @@ type WorkspaceApp struct {
 	alertModeratorsBot moderatorbot.MessageBot
 	logModeratorsBot   moderatorbot.MessageBot
 	logOwnerMessages   bool
+
+	// replyFailures は、チャットへの返信の送信の連続失敗を数え、オーナーへの通知を抑える（メモリ上のみ）。
+	replyFailures replyFailureNotice
+	// logReplyFailures が true なら、返信の失敗をオーナーへ直接知らせず、ERROR ログだけに残す（LogReplyFailures を参照）。
+	logReplyFailures bool
 
 	ProcessedUserID                 string
 	ProcessedUserDisplayName        string
@@ -70,20 +76,99 @@ type Configs struct {
 	LiveChatBotChannelID string
 }
 
+// ErrAborted は、未設定の定数の確認で続けないと答えられた、または答えを読めなかったことを表す。
+var ErrAborted = errors.New("aborted")
+
+// ErrUninitializedConstants は、config/constants に未設定の項目があるまま、人への確認なしで起動しようとしたことを表す。
+var ErrUninitializedConstants = errors.New("uninitialized constants")
+
+// constantsCheck は、未設定の項目があったときの扱い。
+type constantsCheck int
+
+const (
+	// constantsCheckSkip は、確認せずに続ける。
+	constantsCheckSkip constantsCheck = iota
+	// constantsCheckPrompt は、項目を表示して標準入力で続けるかを確認する。
+	constantsCheckPrompt
+	// constantsCheckFail は、標準入力を使わず、未設定の項目があれば ErrUninitializedConstants で失敗する。
+	constantsCheckFail
+)
+
+// NewWorkspaceApp は WorkspaceApp を作る。interactive が true のときは、未設定の定数があれば標準入力で続けるかを確認する。
 func NewWorkspaceApp(ctx context.Context, interactive bool, clientOption option.ClientOption) (*WorkspaceApp, error) {
+	check := constantsCheckSkip
+	if interactive {
+		check = constantsCheckPrompt
+	}
+	return buildWorkspaceApp(ctx, check, "", clientOption)
+}
+
+// NewWorkspaceAppForProject は、Firestore の接続先を projectID に固定して WorkspaceApp を作る。確認はしない。
+// NewWorkspaceApp は環境変数 GOOGLE_CLOUD_PROJECT を認証情報より優先して接続先を決めるため、
+// 起動する側が接続先を照合済みのときは、こちらで照合した ID をそのまま使う。
+func NewWorkspaceAppForProject(ctx context.Context, projectID string, clientOption option.ClientOption) (*WorkspaceApp, error) {
+	return buildWorkspaceApp(ctx, constantsCheckSkip, projectID, clientOption)
+}
+
+// NewWorkspaceAppUnattended は、標準入力を一切使わず、Firestore の接続先を projectID に固定して WorkspaceApp を作る。
+// 未設定の定数があれば、待たずに ErrUninitializedConstants を含むエラーで失敗する。
+func NewWorkspaceAppUnattended(ctx context.Context, projectID string, clientOption option.ClientOption) (*WorkspaceApp, error) {
+	return buildWorkspaceApp(ctx, constantsCheckFail, projectID, clientOption)
+}
+
+// newFirestoreController は、projectID が空なら従来どおり接続先を自動検出し、空でなければその ID に固定する。
+func newFirestoreController(ctx context.Context, projectID string, clientOption option.ClientOption) (*repository.FirestoreControllerImplements, error) {
+	if projectID == "" {
+		controller, err := repository.NewFirestoreController(ctx, clientOption)
+		if err != nil {
+			return nil, fmt.Errorf("create Firestore controller: %w", err)
+		}
+		return controller, nil
+	}
+	controller, err := repository.NewFirestoreControllerForProject(ctx, projectID, clientOption)
+	if err != nil {
+		return nil, fmt.Errorf("create Firestore controller for project: %w", err)
+	}
+	return controller, nil
+}
+
+// initReadTimeout は、初期化での読み取り1回の期限。テストで短くする。
+// 居座り防止の初期化は停止の合図でキャンセルされないため、止まった読み取りが停止の期限（cmd/youtube-bot の drainTimeout）まで
+// 停止を遅らせたり、次の試行へ進めなくしたりしないようにする。
+var initReadTimeout = 10 * time.Second
+
+// initRead は、初期化での読み取りを期限つきで行う。
+// 初期化全体の ctx は、初期化の後もトークンの更新に使われ続けるため、期限を付けない。
+func initRead[T any](ctx context.Context, read func(ctx context.Context) (T, error)) (T, error) {
+	ctx, cancel := context.WithTimeout(ctx, initReadTimeout)
+	defer cancel()
+	return read(ctx)
+}
+
+func buildWorkspaceApp(ctx context.Context, check constantsCheck, projectID string, clientOption option.ClientOption) (_ *WorkspaceApp, err error) {
 	if err := i18n.LoadLocaleFolderFS(); err != nil {
 		return nil, fmt.Errorf("in LoadLocaleFolderFS(): %w", err)
 	}
 
 	slog.InfoContext(ctx, "initializing firestore client...")
-	firestoreController, err := repository.NewFirestoreController(ctx, clientOption)
+	firestoreController, err := newFirestoreController(ctx, projectID, clientOption)
 	if err != nil {
 		return nil, fmt.Errorf("in NewFirestoreController(): %w", err)
 	}
+	// 初期化を繰り返し試す呼び出し元（居座り防止）で、失敗のたびに接続が残らないようにする。
+	defer func() {
+		if err != nil {
+			if closeErr := firestoreController.FirestoreClient().Close(); closeErr != nil {
+				slog.Error("failed close firestore client after initialization failure.")
+			}
+		}
+	}()
 
 	// credentials
 	slog.InfoContext(ctx, "reading credentials config...")
-	credentialsDoc, err := firestoreController.ReadCredentialsConfig(ctx, nil)
+	credentialsDoc, err := initRead(ctx, func(ctx context.Context) (repository.CredentialsConfigDoc, error) {
+		return firestoreController.ReadCredentialsConfig(ctx, nil)
+	})
 	if err != nil {
 		return nil, fmt.Errorf("in ReadCredentialsConfig(): %w", err)
 	}
@@ -113,7 +198,9 @@ func NewWorkspaceApp(ctx context.Context, interactive bool, clientOption option.
 
 	// core constant values
 	slog.InfoContext(ctx, "reading system constants config...")
-	constantsConfig, err := firestoreController.ReadSystemConstantsConfig(ctx, nil)
+	constantsConfig, err := initRead(ctx, func(ctx context.Context) (repository.ConstantsConfigDoc, error) {
+		return firestoreController.ReadSystemConstantsConfig(ctx, nil)
+	})
 	if err != nil {
 		return nil, fmt.Errorf("in ReadSystemConstantsConfig(): %w", err)
 	}
@@ -124,34 +211,41 @@ func NewWorkspaceApp(ctx context.Context, interactive bool, clientOption option.
 	}
 
 	// 全ての項目が初期化できているか確認
-	v := reflect.ValueOf(configs.Constants)
-	var uninitializedFields []string
-	for i := 0; i < v.NumField(); i++ {
-		if v.Field(i).IsZero() {
-			fieldName := v.Type().Field(i).Name
-			fieldValue := fmt.Sprintf("%v", v.Field(i))
-			uninitializedFields = append(uninitializedFields, fieldName+" = "+fieldValue)
+	switch check {
+	case constantsCheckPrompt:
+		if uninitializedFields := uninitializedConstantFields(configs.Constants, false); len(uninitializedFields) > 0 {
+			fmt.Println("The following fields may not be initialized:")
+			for _, field := range uninitializedFields {
+				fmt.Println("- " + field)
+			}
+			fmt.Println("Continue? (yes / no)")
+			var s string
+			_, err := fmt.Scanln(&s)
+			if err != nil {
+				return nil, fmt.Errorf("%w: in fmt.Scanln(): %w", ErrAborted, err)
+			}
+			if s != "yes" {
+				return nil, ErrAborted
+			}
 		}
-	}
-
-	if interactive && len(uninitializedFields) > 0 {
-		fmt.Println("The following fields may not be initialized:")
-		for _, field := range uninitializedFields {
-			fmt.Println("- " + field)
-		}
-		fmt.Println("Continue? (yes / no)")
-		var s string
-		_, err := fmt.Scanln(&s)
+	case constantsCheckFail:
+		// bool は false が正しい値でもあるため、値ではなく欄の有無で調べる。
+		uninitializedFields := uninitializedConstantFields(configs.Constants, true)
+		missingBools, err := initRead(ctx, firestoreController.ReadSystemConstantsMissingBoolFields)
 		if err != nil {
-			return nil, fmt.Errorf("in fmt.Scanln(): %w", err)
+			return nil, fmt.Errorf("in ReadSystemConstantsMissingBoolFields(): %w", err)
 		}
-		if s != "yes" {
-			return nil, errors.New("aborted")
+		for _, name := range missingBools {
+			uninitializedFields = append(uninitializedFields, name+" (missing)")
 		}
+		if len(uninitializedFields) > 0 {
+			return nil, fmt.Errorf("%w: %s", ErrUninitializedConstants, strings.Join(uninitializedFields, ", "))
+		}
+	case constantsCheckSkip:
 	}
 
 	slog.InfoContext(ctx, "reading menu docs...")
-	sortedMenuItems, err := firestoreController.ReadAllMenuDocsOrderByCode(ctx)
+	sortedMenuItems, err := initRead(ctx, firestoreController.ReadAllMenuDocsOrderByCode)
 	if err != nil {
 		return nil, fmt.Errorf("in ReadAllMenuDocsOrderByCode(): %w", err)
 	}
@@ -168,6 +262,25 @@ func NewWorkspaceApp(ctx context.Context, interactive bool, clientOption option.
 
 		transferCollectionHistoryFunc: nil,
 	}, nil
+}
+
+// uninitializedConstantFields は、値がゼロの定数を「項目名 = 値」の形で返す。
+// ignoreBool が true のときは bool の項目を除く。false が正しい設定値でもあり、読み取り結果の値では欄がないことと区別できないため、
+// 入力なしの起動では欄の有無を別に調べる（ReadSystemConstantsMissingBoolFields）。
+func uninitializedConstantFields(constants repository.ConstantsConfigDoc, ignoreBool bool) []string {
+	v := reflect.ValueOf(constants)
+	var fields []string
+	for i := 0; i < v.NumField(); i++ {
+		if ignoreBool && v.Field(i).Kind() == reflect.Bool {
+			continue
+		}
+		if v.Field(i).IsZero() {
+			fieldName := v.Type().Field(i).Name
+			fieldValue := fmt.Sprintf("%v", v.Field(i))
+			fields = append(fields, fieldName+" = "+fieldValue)
+		}
+	}
+	return fields
 }
 
 func (app *WorkspaceApp) currentTime() time.Time {
@@ -235,7 +348,7 @@ func (app *WorkspaceApp) CloseFirestoreClient() {
 	}
 }
 
-// GoroutineCheckLongTimeSitting 長時間座席占有検出ループ。ctx がキャンセルされると、実行中のチェックを終えた時点で戻る。
+// GoroutineCheckLongTimeSitting 長時間座席占有検出ループ。ctx がキャンセルされると、処理中の席を終えた時点で戻る。
 func (app *WorkspaceApp) GoroutineCheckLongTimeSitting(ctx context.Context) {
 	minimumInterval := time.Duration(app.Configs.Constants.MinimumCheckLongTimeSittingIntervalMinutes) * time.Minute
 	slog.Info("", "居座りチェックの最小間隔", minimumInterval)
@@ -251,7 +364,7 @@ func (app *WorkspaceApp) GoroutineCheckLongTimeSitting(ctx context.Context) {
 
 		{
 			if err := app.CheckLongTimeSitting(ctx, true); err != nil {
-				app.MessageToOwnerWithError(ctx, "in CheckLongTimeSitting", err)
+				app.MessageToOwnerWithError(context.WithoutCancel(ctx), "in CheckLongTimeSitting", err)
 			}
 		}
 		if ctx.Err() != nil {
@@ -260,7 +373,7 @@ func (app *WorkspaceApp) GoroutineCheckLongTimeSitting(ctx context.Context) {
 		}
 		{
 			if err := app.CheckLongTimeSitting(ctx, false); err != nil {
-				app.MessageToOwnerWithError(ctx, "in CheckLongTimeSitting", err)
+				app.MessageToOwnerWithError(context.WithoutCancel(ctx), "in CheckLongTimeSitting", err)
 			}
 		}
 
@@ -378,6 +491,8 @@ func (app *WorkspaceApp) ProcessMessage(
 		isChatMember = false
 	}
 	app.SetProcessedUser(userID, userDisplayName, userProfileImageURL, isChatModerator, isChatOwner, isChatMember)
+	// コマンドの種類が分かる前の返信の種類。種類が分かった時点で、その種類へ設定し直す。
+	ctx = withReplyKind(ctx, "発言の処理中のエラーの案内")
 
 	// check if an unwanted word included
 	// ngWordFlagged は、確認が正常に終わらなかった、または通知だけの NG ワードに一致した発言。
@@ -421,7 +536,7 @@ func (app *WorkspaceApp) ProcessMessage(
 		MyPageEnabled: app.myPageEntryURL != "",
 	})
 	if message != "" { // システム内部のエラーではなく入力コマンド不正のため、nilを返す
-		app.MessageToLiveChat(ctx, i18nmsg.CommonSir(app.ProcessedUserDisplayName)+message)
+		app.MessageToLiveChat(withReplyKind(ctx, "コマンドの書き方の案内"), i18nmsg.CommonSir(app.ProcessedUserDisplayName)+message)
 		return nil
 	}
 
@@ -433,7 +548,7 @@ func (app *WorkspaceApp) ProcessMessage(
 	}
 
 	if message = app.ValidateCommand(*commandDetails); message != "" {
-		app.MessageToLiveChat(ctx, i18nmsg.CommonSir(app.ProcessedUserDisplayName)+message)
+		app.MessageToLiveChat(withReplyKind(ctx, replyKindOfCommand(commandDetails.CommandType)), i18nmsg.CommonSir(app.ProcessedUserDisplayName)+message)
 		return nil
 	}
 
@@ -443,6 +558,7 @@ func (app *WorkspaceApp) ProcessMessage(
 
 // executeCommand 解析済みのコマンドを実行する
 func (app *WorkspaceApp) executeCommand(ctx context.Context, commandDetails *utils.CommandDetails, commandString string) error {
+	ctx = withReplyKind(ctx, replyKindOfCommand(commandDetails.CommandType))
 	// commandDetailsに基づいて命令処理
 	switch commandDetails.CommandType {
 	case utils.NotCommand:

@@ -125,3 +125,27 @@ func TestErrorClassAttrsKeepsClass(t *testing.T) {
 	assert.Equal(t, "grpc", kind)
 	assert.Equal(t, "PermissionDenied", code)
 }
+
+func TestErrorSummaryShowsOnlyDiagnosticFields(t *testing.T) {
+	tests := []struct {
+		name string
+		err  error
+		want string
+	}{
+		{"nil", nil, ""},
+		{
+			"google api with reason",
+			fmt.Errorf("insert: %w", &googleapi.Error{Code: 403, Message: sentinelSecret, Body: sentinelSecret, Errors: []googleapi.ErrorItem{{Reason: "rateLimitExceeded", Message: sentinelSecret}}}),
+			"kind=http status=403 code=rateLimitExceeded type=*googleapi.Error",
+		},
+		{"timeout", fmt.Errorf("%s: %w", sentinelSecret, context.DeadlineExceeded), "kind=timeout type=context.deadlineExceededError"},
+		{"unknown", errors.New(sentinelSecret), "kind=unknown type=*errors.errorString"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := ErrorSummary(tt.err)
+			assert.Equal(t, tt.want, got)
+			assert.NotContains(t, got, "SENTINEL")
+		})
+	}
+}

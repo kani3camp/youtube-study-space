@@ -1,0 +1,348 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"log"
+	"log/slog"
+	"os"
+	"sync"
+	"syscall"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"cloud.google.com/go/firestore"
+	"github.com/stretchr/testify/assert"
+	"google.golang.org/api/youtube/v3"
+
+	"app.modules/core/workspaceapp"
+	"app.modules/core/youtubebot"
+)
+
+// fakeChatApp は、外部に接続しない chatApp。設定しない操作は成功する。
+type fakeChatApp struct {
+	getToken func() error
+	list     func() ([]*youtube.LiveChatMessage, error)
+	process  func(message string)
+
+	tokenReads, lists   int
+	savedTokens         []string
+	processed           []string
+	canceledInProcess   bool
+	liveChat            []string
+	owner, ownerWithErr []string
+}
+
+func (a *fakeChatApp) GetNextPageToken(context.Context, *firestore.Transaction) (string, error) {
+	a.tokenReads++
+	if a.getToken != nil {
+		return "token", a.getToken()
+	}
+	return "token", nil
+}
+
+func (a *fakeChatApp) SaveNextPageToken(_ context.Context, token string) error {
+	a.savedTokens = append(a.savedTokens, token)
+	return nil
+}
+
+func (a *fakeChatApp) ListLiveChatMessages(context.Context, string) ([]*youtube.LiveChatMessage, string, int, error) {
+	a.lists++
+	if a.list == nil {
+		return nil, "next", 0, nil
+	}
+	messages, err := a.list()
+	return messages, "next", 0, err
+}
+
+func (a *fakeChatApp) ProcessMessage(ctx context.Context, _ workspaceapp.NGWordConfig, message, _, _, _ string, _, _, _ bool) error {
+	if a.process != nil {
+		a.process(message)
+	}
+	a.canceledInProcess = a.canceledInProcess || ctx.Err() != nil
+	a.processed = append(a.processed, message)
+	return nil
+}
+
+func (a *fakeChatApp) MessageToLiveChat(_ context.Context, message string) {
+	a.liveChat = append(a.liveChat, message)
+}
+
+func (a *fakeChatApp) MessageToOwner(_ context.Context, message string) {
+	a.owner = append(a.owner, message)
+}
+
+func (a *fakeChatApp) MessageToOwnerWithError(_ context.Context, message string, _ error) {
+	a.ownerWithErr = append(a.ownerWithErr, message)
+}
+
+func newTestLoop(app chatApp) *chatLoop {
+	return &chatLoop{
+		app:                app,
+		checkMaxSeats:      func(context.Context) {},
+		maxSeatsInterval:   time.Minute,
+		minPollingInterval: 10 * time.Second,
+	}
+}
+
+func textMessages(texts ...string) []*youtube.LiveChatMessage {
+	var messages []*youtube.LiveChatMessage
+	for _, text := range texts {
+		messages = append(messages, &youtube.LiveChatMessage{
+			Snippet: &youtube.LiveChatMessageSnippet{
+				Type:               youtubebot.TextMessageEvent,
+				TextMessageDetails: &youtube.LiveChatTextMessageDetails{MessageText: text},
+			},
+			AuthorDetails: &youtube.LiveChatMessageAuthorDetails{ChannelId: "user"},
+		})
+	}
+	return messages
+}
+
+// 発言の処理中に停止の合図を受けても、取得済みのページは最後まで処理し、新しい取得もエラー終了の案内もしない。
+func TestChatLoopFinishesFetchedPageWhenStoppedWhileProcessing(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		stopCtx, stop := context.WithCancel(t.Context())
+		defer stop()
+		app := &fakeChatApp{
+			list: func() ([]*youtube.LiveChatMessage, error) { return textMessages("1", "2", "3"), nil },
+			process: func(message string) {
+				if message == "1" {
+					stop()
+				}
+				time.Sleep(time.Second)
+			},
+		}
+		start := time.Now()
+
+		newTestLoop(app).run(context.WithoutCancel(stopCtx), stopCtx)
+
+		assert.Equal(t, []string{"1", "2", "3"}, app.processed)
+		assert.False(t, app.canceledInProcess, "処理中の発言の ctx をキャンセルしない")
+		assert.Equal(t, []string{"next"}, app.savedTokens)
+		assert.Equal(t, 1, app.lists)
+		assert.Equal(t, 3*time.Second, time.Since(start), "処理のあとは次のポーリングを待たない")
+		assert.Empty(t, app.liveChat)
+		assert.Empty(t, app.owner)
+		assert.Empty(t, app.ownerWithErr)
+	})
+}
+
+// ポーリングや再試行の待ち時間の途中で停止の合図を受けたら、残りを待たずに終わる。
+func TestChatLoopStopsImmediatelyWhileWaiting(t *testing.T) {
+	errFetch := errors.New("synthetic failure")
+	tests := map[string]struct {
+		app       *fakeChatApp
+		stopAfter time.Duration
+	}{
+		"ポーリングの待ち":         {&fakeChatApp{}, 5 * time.Second},
+		"取得位置の読み取りの再試行の待ち": {&fakeChatApp{getToken: func() error { return errFetch }}, 20*time.Minute + 500*time.Millisecond},
+		"チャット取得の再試行の待ち": {&fakeChatApp{list: func() ([]*youtube.LiveChatMessage, error) {
+			return nil, errFetch
+		}}, 20*time.Minute + 500*time.Millisecond},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				stopCtx, stop := context.WithCancel(t.Context())
+				defer stop()
+				start := time.Now()
+				var reads int
+				time.AfterFunc(tt.stopAfter, func() {
+					synctest.Wait()
+					reads = tt.app.tokenReads
+					stop()
+				})
+
+				newTestLoop(tt.app).run(context.WithoutCancel(stopCtx), stopCtx)
+
+				assert.Equal(t, tt.stopAfter, time.Since(start))
+				assert.Equal(t, reads, tt.app.tokenReads, "合図のあとに取得を始めない")
+				assert.Empty(t, tt.app.liveChat)
+				assert.Empty(t, tt.app.owner)
+			})
+		})
+	}
+}
+
+// 席数の確認や取得位置の読み取りの途中で停止の合図を受けたら、その周回のチャット取得を始めない。
+func TestChatLoopDoesNotFetchWhenStoppedBeforeFetch(t *testing.T) {
+	stopCtx, stop := context.WithCancel(t.Context())
+	app := &fakeChatApp{getToken: func() error { stop(); return nil }}
+
+	newTestLoop(app).run(context.WithoutCancel(stopCtx), stopCtx)
+
+	assert.Zero(t, app.lists)
+}
+
+// 停止の合図によらない終了では、これまでどおりチャットとオーナーに知らせる。
+func TestChatLoopNotifiesWhenItPanics(t *testing.T) {
+	app := &fakeChatApp{list: func() ([]*youtube.LiveChatMessage, error) { panic("synthetic panic") }}
+
+	assert.Panics(t, func() { newTestLoop(app).run(t.Context(), t.Context()) })
+
+	assert.Len(t, app.liveChat, 1)
+	assert.Equal(t, []string{"app stopped!!"}, app.owner)
+}
+
+// ログの出力が戻らないときも、停止の依頼・2回目の合図・期限は同じように効く。
+func TestWatchStopSignals(t *testing.T) {
+	type result struct {
+		stoppedAt, exitedAt time.Duration // 開始からの時間。起きなければ -1
+		code                int
+	}
+	const deadline = 5*time.Second + drainTimeout
+	tests := map[string]struct {
+		signals       []time.Duration
+		finishAt      time.Duration // 停止の処理が終わる時刻
+		outputBlocked bool
+		want          result
+	}{
+		"処理が終われば強制終了しない":       {[]time.Duration{5 * time.Second}, 10 * time.Second, false, result{5 * time.Second, -1, 0}},
+		"2回目の合図ですぐ終わる":         {[]time.Duration{5 * time.Second, 7 * time.Second}, time.Hour, false, result{5 * time.Second, 7 * time.Second, exitCodeForcedStop}},
+		"処理が固まっても期限で終わる":       {[]time.Duration{5 * time.Second}, time.Hour, false, result{5 * time.Second, deadline, exitCodeDrainTimeout}},
+		"合図がなければ何もせずに戻る":       {nil, time.Hour, false, result{-1, -1, 0}},
+		"出力が詰まっても停止を依頼する":      {[]time.Duration{5 * time.Second}, 10 * time.Second, true, result{5 * time.Second, -1, 0}},
+		"出力が詰まっても2回目の合図ですぐ終わる": {[]time.Duration{5 * time.Second, 7 * time.Second}, time.Hour, true, result{5 * time.Second, 7 * time.Second, exitCodeForcedStop}},
+		"出力が詰まっても期限で終わる":       {[]time.Duration{5 * time.Second}, time.Hour, true, result{5 * time.Second, deadline + forcedExitLogWait, exitCodeDrainTimeout}},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				if tt.outputBlocked {
+					blockLogOutput(t)
+				}
+				start := time.Now()
+				got := result{stoppedAt: -1, exitedAt: -1}
+				signals := make(chan os.Signal, 2)
+				for _, at := range tt.signals {
+					time.AfterFunc(at, func() { signals <- syscall.SIGINT })
+				}
+				done := make(chan struct{})
+				time.AfterFunc(tt.finishAt, func() { close(done) })
+
+				watchStopSignals(done, signals,
+					func() { got.stoppedAt = time.Since(start) },
+					func(code int) { got.exitedAt, got.code = time.Since(start), code })
+
+				assert.Equal(t, tt.want, got)
+			})
+		})
+	}
+}
+
+// 居座り防止の起動の失敗による停止も、OS の停止の合図と同じ期限つきの経路を通る。
+// 通知が長引いても期限の開始は遅れず、通知中の OS の合図1回は「2回目の合図」として扱わない。
+func TestStopOnSittingFailureUsesDrainDeadline(t *testing.T) {
+	type result struct {
+		stoppedAt, exitedAt time.Duration // 開始からの時間。起きなければ -1
+		code                int
+	}
+	const deadline = drainTimeout
+	tests := map[string]struct {
+		osSignals     []time.Duration // 失敗による停止の依頼（0秒）より後の OS の合図
+		notifyBlocks  bool            // 通知が戻らない
+		finishAt      time.Duration
+		failureAt     time.Duration
+		want          result
+		osSignalFirst bool // OS の合図を、失敗による停止の依頼の前に送る
+	}{
+		"処理が終われば強制終了しない":             {nil, false, 10 * time.Second, 5 * time.Second, result{5 * time.Second, -1, 0}, false},
+		"通知が戻らなくても期限で終わる":            {nil, true, time.Hour, 5 * time.Second, result{5 * time.Second, 5*time.Second + deadline, exitCodeDrainTimeout}, false},
+		"通知中の OS の合図1回では強制終了しない":     {[]time.Duration{7 * time.Second}, true, 30 * time.Second, 5 * time.Second, result{5 * time.Second, -1, 0}, false},
+		"OS の合図が2回そろえば強制終了する":        {[]time.Duration{7 * time.Second, 8 * time.Second}, true, time.Hour, 5 * time.Second, result{5 * time.Second, 8 * time.Second, exitCodeForcedStop}, false},
+		"OS の合図のあとの失敗による依頼は2回目に数えない": {[]time.Duration{}, false, 30 * time.Second, 7 * time.Second, result{5 * time.Second, -1, 0}, true},
+		"OS の合図のあとの失敗による依頼でも期限で終わる":  {[]time.Duration{}, false, time.Hour, 7 * time.Second, result{5 * time.Second, 5*time.Second + deadline, exitCodeDrainTimeout}, true},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				start := time.Now()
+				got := result{stoppedAt: -1, exitedAt: -1}
+				signals := make(chan os.Signal, 4)
+				release := make(chan struct{})
+				defer close(release)
+				var (
+					orderMu sync.Mutex
+					order   []string
+				)
+				record := func(step string) {
+					orderMu.Lock()
+					defer orderMu.Unlock()
+					order = append(order, step)
+				}
+				if tt.osSignalFirst {
+					time.AfterFunc(5*time.Second, func() { signals <- syscall.SIGTERM })
+				}
+				time.AfterFunc(tt.failureAt, func() {
+					go stopOnSittingFailure(
+						func() { record("request"); requestStopByFailure(signals, "居座り防止の起動の失敗") },
+						func() {
+							record("notify")
+							if tt.notifyBlocks {
+								<-release
+							}
+						})
+				})
+				for _, at := range tt.osSignals {
+					time.AfterFunc(at, func() { signals <- syscall.SIGINT })
+				}
+				done := make(chan struct{})
+				time.AfterFunc(tt.finishAt, func() { close(done) })
+
+				watchStopSignals(done, signals,
+					func() {
+						if got.stoppedAt < 0 {
+							got.stoppedAt = time.Since(start)
+						}
+					},
+					func(code int) { got.exitedAt, got.code = time.Since(start), code })
+
+				assert.Equal(t, tt.want, got)
+				synctest.Wait()
+				orderMu.Lock()
+				defer orderMu.Unlock()
+				assert.Equal(t, []string{"request", "notify"}, order, "停止の依頼を通知より先にする")
+			})
+		})
+	}
+}
+
+// 受け取りが満杯でも、失敗による停止の依頼は呼び出し元を止めない。
+func TestRequestStopByFailureDoesNotBlockWhenFull(t *testing.T) {
+	signals := make(chan os.Signal, 1)
+	signals <- syscall.SIGTERM
+
+	requestStopByFailure(signals, "x")
+
+	assert.Len(t, signals, 1)
+}
+
+// blockLogOutput は、テストが終わるまで slog の出力を戻らなくする。
+func blockLogOutput(t *testing.T) {
+	t.Helper()
+	logger, writer, flags := slog.Default(), log.Writer(), log.Flags()
+	release := make(chan struct{})
+	slog.SetDefault(slog.New(blockedHandler{release: release}))
+	t.Cleanup(func() {
+		close(release)
+		// slog.SetDefault は標準の log の出力先も変えるため、あわせて戻す。
+		slog.SetDefault(logger)
+		log.SetOutput(writer)
+		log.SetFlags(flags)
+	})
+}
+
+type blockedHandler struct{ release <-chan struct{} }
+
+func (h blockedHandler) Enabled(context.Context, slog.Level) bool { return true }
+
+func (h blockedHandler) Handle(context.Context, slog.Record) error {
+	<-h.release
+	return nil
+}
+
+func (h blockedHandler) WithAttrs([]slog.Attr) slog.Handler { return h }
+
+func (h blockedHandler) WithGroup(string) slog.Handler { return h }

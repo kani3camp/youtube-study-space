@@ -50,6 +50,7 @@ func (app *WorkspaceApp) OrganizeDB(ctx context.Context, isMemberRoom bool) erro
 }
 
 func (app *WorkspaceApp) OrganizeDBAutoExit(ctx context.Context, isMemberRoom bool) error {
+	ctx = withReplyKind(ctx, "自動退室")
 	candidateSeatsSnapshot, err := app.Repository.ReadSeatsExpiredUntil(ctx, app.currentTime(), isMemberRoom)
 	if err != nil {
 		return fmt.Errorf("in ReadSeatsExpiredUntil(): %w", err)
@@ -96,7 +97,7 @@ func (app *WorkspaceApp) OrganizeDBAutoExit(ctx context.Context, isMemberRoom bo
 
 				workedTimeSec, addedRP, err := app.exitRoom(ctx, tx, isMemberRoom, seat, &userDoc, workSegments)
 				if err != nil {
-					return fmt.Errorf("%sさん（%s）の退室処理中にエラーが発生しました: %w", app.ProcessedUserDisplayName, app.ProcessedUserID, err)
+					return fmt.Errorf("利用者（%s）の退室処理中にエラーが発生しました: %w", app.ProcessedUserID, err)
 				}
 				var rpEarned string
 				if userDoc.RankVisible {
@@ -120,6 +121,7 @@ func (app *WorkspaceApp) OrganizeDBAutoExit(ctx context.Context, isMemberRoom bo
 }
 
 func (app *WorkspaceApp) OrganizeDBResume(ctx context.Context, isMemberRoom bool) error {
+	ctx = withReplyKind(ctx, "作業再開")
 	candidateSeatsSnapshot, err := app.Repository.ReadSeatsExpiredBreakUntil(ctx, app.currentTime(), isMemberRoom)
 	if err != nil {
 		return fmt.Errorf("in ReadSeatsExpiredBreakUntil(): %w", err)
@@ -229,9 +231,15 @@ func (app *WorkspaceApp) OrganizeDBDeleteExpiredSeatLimits(ctx context.Context, 
 	return nil
 }
 
-func (app *WorkspaceApp) OrganizeDBForceMove(ctx context.Context, seatsSnapshot []repository.SeatDoc, isMemberSeat bool) error {
+// OrganizeDBForceMove は、seatsSnapshot のうち長時間入室制限にかかる利用者の席を移動する。
+// stopCtx のキャンセルは次の席へ進まないことだけに使い、1席分の書き込みと案内は途中で切らずに nil を返す。
+func (app *WorkspaceApp) OrganizeDBForceMove(stopCtx context.Context, seatsSnapshot []repository.SeatDoc, isMemberSeat bool) error {
+	ctx := withReplyKind(context.WithoutCancel(stopCtx), "長時間入室による席移動")
 	slog.Info(utils.NameOf(app.OrganizeDBForceMove), "isMemberSeat", isMemberSeat, "len(seatsSnapshot)", len(seatsSnapshot))
 	for _, seatSnapshot := range seatsSnapshot {
+		if stopCtx.Err() != nil {
+			return nil
+		}
 		var forcedMove bool // 長時間入室制限による強制席移動
 		txErr := app.RunTransaction(ctx, func(ctx context.Context, tx *firestore.Transaction) error {
 			forcedMove = false // リトライされても前の試行の結果を持ち越さない
@@ -254,7 +262,7 @@ func (app *WorkspaceApp) OrganizeDBForceMove(ctx context.Context, seatsSnapshot 
 			{
 				ifSittingTooMuch, err := app.CheckIfUserSittingTooMuchForSeat(ctx, app.ProcessedUserID, seat.SeatID, isMemberSeat)
 				if err != nil {
-					return fmt.Errorf("%sさん（%s）の席移動処理中にエラーが発生しました: %w", app.ProcessedUserDisplayName, app.ProcessedUserID, err)
+					return fmt.Errorf("利用者（%s）の席移動処理中にエラーが発生しました: %w", app.ProcessedUserID, err)
 				}
 				if ifSittingTooMuch {
 					forcedMove = true
@@ -277,7 +285,7 @@ func (app *WorkspaceApp) OrganizeDBForceMove(ctx context.Context, seatsSnapshot 
 				announcement: i18nmsg.OthersForceMove(app.ProcessedUserDisplayName, seatIDStr),
 			}
 			if err := app.moveSeatBySystem(ctx, isMemberSeat, move); err != nil {
-				return fmt.Errorf("%sさん（%s）の自動席移動処理中にエラーが発生しました: %w", app.ProcessedUserDisplayName, app.ProcessedUserID, err)
+				return fmt.Errorf("利用者（%s）の自動席移動処理中にエラーが発生しました: %w", app.ProcessedUserID, err)
 			}
 		}
 	}

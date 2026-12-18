@@ -20,6 +20,7 @@ func init() {
 }
 
 type organizeDatabaseApp interface {
+	LogReplyFailures()
 	OrganizeDB(ctx context.Context, isMemberRoom bool) error
 	MessageToOwnerWithError(ctx context.Context, message string, err error)
 	CloseFirestoreClient()
@@ -66,6 +67,7 @@ func OrganizeDatabase(ctx context.Context) (OrganizeDatabaseResponse, error) {
 	}
 	defer app.CloseFirestoreClient()
 
+	app.LogReplyFailures()
 	utils.LogSeatAppearanceWriterCapability(gracefulCtx)
 
 	if timedOut := runOrganizeDBRoom(ctx, gracefulCtx, app, true, "member room"); timedOut {
