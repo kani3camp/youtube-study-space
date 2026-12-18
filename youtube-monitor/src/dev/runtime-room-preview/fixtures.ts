@@ -20,8 +20,6 @@ function createSeat(seatId: number, overrides: Partial<Seat> = {}): Seat {
 		appearance: {
 			schema_version: 2,
 			top_bar_color: '#5BD27D',
-			rank: 1,
-			rank_visible: false,
 			num_stars: seatId === 5 ? 5 : 0,
 		},
 		menu_code: '',

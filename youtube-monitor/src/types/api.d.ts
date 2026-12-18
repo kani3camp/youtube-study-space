@@ -3,8 +3,6 @@ import type { Timestamp } from 'firebase/firestore'
 export type SeatAppearance = {
 	schema_version: number
 	top_bar_color: string
-	rank: number
-	rank_visible: boolean
 	num_stars: number
 }
 

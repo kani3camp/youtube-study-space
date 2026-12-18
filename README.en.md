@@ -59,7 +59,7 @@ You can also include a work name and an automatic exit time:
 | Check your current information | `!info` |
 | Leave the room | `!out` |
 
-The command system has more options, including selecting a seat, extending a session, viewing rankings, ordering virtual menu items, and using member-only seats.
+The command system has more options, including selecting a seat, extending a session, ordering virtual menu items, and using member-only seats.
 See the **[full command guide](https://kani3camp.github.io/youtube-study-space/en/)** for details and language options.
 
 ## What makes the room different
@@ -68,7 +68,7 @@ See the **[full command guide](https://kani3camp.github.io/youtube-study-space/e
 - **Uses your existing YouTube experience** — no separate Study Space account or custom app is required.
 - **Visible shared presence** — participants occupy seats in the room and can display what they are doing.
 - **Flexible sessions** — set a task, choose a duration, take breaks, resume, or extend your time.
-- **Personal activity features** — check work information and participate in rankings.
+- **Personal activity features** — check your work information and how many days in a row you have joined.
 - **Member spaces** — YouTube members can use dedicated member-only seats.
 - **Automatic room management** — seat allocation, time limits, live-state checks, and routine maintenance are handled by the system.
 

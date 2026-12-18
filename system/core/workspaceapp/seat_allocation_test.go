@@ -181,7 +181,6 @@ func TestAdjustMemberSeats_FixedShrinkExitsUsersAsMembers(t *testing.T) {
 	mockDB.EXPECT().CreateWorkSegmentDoc(gomock.Any(), gomock.Any(), gomock.Any()).Return(nil)
 	mockDB.EXPECT().UpdateUserLastExitedDate(gomock.Any(), userID, gomock.Any()).Return(nil)
 	mockDB.EXPECT().UpdateUserTotalTime(gomock.Any(), userID, gomock.Any(), gomock.Any()).Return(nil)
-	mockDB.EXPECT().UpdateUserRankPoint(gomock.Any(), userID, gomock.Any()).Return(nil)
 	mockDB.EXPECT().UpdateMemberMaxSeats(gomock.Any(), gomock.Any(), constants.DesiredMemberMaxSeats).Return(nil)
 	mockLiveChatBot := mock_youtubebot.NewMockLiveChatBot(ctrl)
 	mockLiveChatBot.EXPECT().PostMessage(gomock.Any(), gomock.Any()).Return(nil).AnyTimes()

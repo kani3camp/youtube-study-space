@@ -175,13 +175,15 @@ type UserDoc struct {
 	// 前回の退室日時
 	LastExited time.Time `json:"last_exited" firestore:"last-exited"`
 
-	// ランク表示をするかどうか
+	// 廃止済み。ランク表示の設定（ランク機能は終了した）。どこにも書かず、読んでも使わない。
+	// 既存の文書に残った値は、期限つきで保管したあとに削除する。削除を終えたら、この項目を構造体から外す。
 	RankVisible bool `json:"rank_visible" firestore:"rank-visible"`
 
 	// そのユーザーのデフォルト入室時間（分）
 	DefaultStudyMin int `json:"default_study_min" firestore:"default-study-min"`
 
-	// ランクポイント。ランク表示のオンオフに関わらずランクの計算は行われる
+	// 廃止済み。ランクポイント（RPの仕組みは終了した）。どこにも書かず、読んでも使わない。
+	// 既存の文書に残った値は、期限つきで保管したあとに削除する。削除を終えたら、この項目を構造体から外す。
 	RankPoint int `json:"rank_point" firestore:"rank-point"`
 
 	// 前回RP更新をした日付（同日に処理が重複しないように）

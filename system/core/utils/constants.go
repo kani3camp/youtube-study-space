@@ -18,7 +18,7 @@ const (
 	ReportCommand     = "!report"
 	MoreCommand       = "!more"
 	OkawariCommand    = "!okawari"
-	RankCommand       = "!rank"
+	RankCommand       = "!rank" // 終了済み。終了の案内だけを返す（RetiredRank を参照）
 	BreakCommand      = "!break"
 	RestCommand       = "!rest"
 	ChillCommand      = "!chill"
@@ -55,7 +55,7 @@ const (
 	MoreString         = "More"
 	BreakString        = "Break"
 	ResumeString       = "Resume"
-	RankString         = "Rank"
+	RankString         = "Rank" // 終了済み（RankOn・RankOff も同じ）
 	WorkString         = "Work"
 	MinString          = "Min"
 	ColorString        = "Color"
@@ -77,10 +77,14 @@ const (
 	ShowDetailsOption = "d"
 	OrderClearOption  = "-"
 
-	RankVisibleMyOptionPrefix = "rank="
-	RankVisibleMyOptionKey    = "rank"
-	RankVisibleMyOptionOn     = "on"
-	RankVisibleMyOptionOff    = "off"
+	// 終了したランク表示の設定（!my rank on/off）の語。ランク機能の終了案内を止めるときに、RetiredRank で始まる名前を使う箇所と一緒に外す。
+	RetiredRankMyOptionPrefix = "rank="
+	RetiredRankMyOptionKey    = "rank"
+
+	// MyOptionValueOn / MyOptionValueOff は !my のオプションの値の語。
+	// !my rank on/off と !my min on/off（作業時間のリセット）が共有する。
+	MyOptionValueOn  = "on"
+	MyOptionValueOff = "off"
 
 	FavoriteColorMyOptionPrefix = "color="
 	FavoriteColorMyOptionKey    = "color"

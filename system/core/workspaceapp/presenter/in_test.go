@@ -73,17 +73,16 @@ func TestBuildInMessage_SeatEntered(t *testing.T) {
 }
 
 func TestBuildInMessage_SeatMoved(t *testing.T) {
-	moved := func(from, to int, fromVIP, toVIP bool, workName string, rp int, rankVisible bool) usecase.SeatMoved {
+	moved := func(from, to int, fromVIP, toVIP bool, workName string) usecase.SeatMoved {
 		return usecase.SeatMoved{
 			FromSeatID: from, FromIsMemberSeat: fromVIP,
 			ToSeatID: to, ToIsMemberSeat: toVIP,
 			WorkName:      workName,
 			WorkedTimeSec: 45 * 60,
-			AddedRP:       rp,
-			RankVisible:   rankVisible,
 			UntilExitMin:  120,
 		}
 	}
+	// 席移動の返信には、ランクポイントの文言（RP）を含めない。
 	tests := []struct {
 		name     string
 		lang     i18n.Language
@@ -91,70 +90,52 @@ func TestBuildInMessage_SeatMoved(t *testing.T) {
 		expected string
 	}{
 		{
-			name:     "ja 作業名あり・RPなし",
+			name:     "ja 作業名あり",
 			lang:     i18n.LanguageJA,
-			event:    moved(3, 8, false, false, "英語", 0, true),
+			event:    moved(3, 8, false, false, "英語"),
 			expected: "@太郎 さんが席を移動しました🚶 3→8番席「英語」+45分（あと120分で自動退室）",
 		},
 		{
-			name:     "ja 作業名なし・RPなし",
+			name:     "ja 作業名なし",
 			lang:     i18n.LanguageJA,
-			event:    moved(3, 8, false, false, "", 0, true),
+			event:    moved(3, 8, false, false, ""),
 			expected: "@太郎 さんが席を移動しました🚶 3→8番席 +45分（あと120分で自動退室）",
-		},
-		{
-			name:     "ja 作業名あり・RPあり",
-			lang:     i18n.LanguageJA,
-			event:    moved(3, 8, false, false, "英語", 10, true),
-			expected: "@太郎 さんが席を移動しました🚶 3→8番席「英語」+45分（+ 10 RP✨）（あと120分で自動退室）",
-		},
-		{
-			name:     "ja 作業名なし・RPあり",
-			lang:     i18n.LanguageJA,
-			event:    moved(3, 8, false, false, "", 10, true),
-			expected: "@太郎 さんが席を移動しました🚶 3→8番席 +45分（+ 10 RP✨）（あと120分で自動退室）",
-		},
-		{
-			name:     "ja RPが非表示の利用者にはRPを出さない",
-			lang:     i18n.LanguageJA,
-			event:    moved(3, 8, false, false, "英語", 10, false),
-			expected: "@太郎 さんが席を移動しました🚶 3→8番席「英語」+45分（あと120分で自動退室）",
 		},
 		{
 			name:     "ja 通常席からVIP席",
 			lang:     i18n.LanguageJA,
-			event:    moved(3, 1, false, true, "英語", 0, true),
+			event:    moved(3, 1, false, true, "英語"),
 			expected: "@太郎 さんが席を移動しました🚶 3→VIP1番席「英語」+45分（あと120分で自動退室）",
 		},
 		{
 			name:     "ja VIP席から通常席・作業名なし",
 			lang:     i18n.LanguageJA,
-			event:    moved(2, 5, true, false, "", 10, true),
-			expected: "@太郎 さんが席を移動しました🚶 VIP2→5番席 +45分（+ 10 RP✨）（あと120分で自動退室）",
+			event:    moved(2, 5, true, false, ""),
+			expected: "@太郎 さんが席を移動しました🚶 VIP2→5番席 +45分（あと120分で自動退室）",
 		},
 		{
 			name:     "ja 空白だけの作業名は作業名なしと同じ",
 			lang:     i18n.LanguageJA,
-			event:    moved(3, 8, false, false, "　 ", 0, true),
+			event:    moved(3, 8, false, false, "　 "),
 			expected: "@太郎 さんが席を移動しました🚶 3→8番席 +45分（あと120分で自動退室）",
 		},
 		{
-			name:     "ko 作業名あり・RPなし",
+			name:     "ko 作業名あり",
 			lang:     i18n.LanguageKO,
-			event:    moved(3, 8, false, false, "영어", 0, true),
+			event:    moved(3, 8, false, false, "영어"),
 			expected: "@太郎 님이 좌석을 이동하였습니다🚶 3→8번 좌석 \"영어\" +45분（120분 후 자동 퇴장）",
 		},
 		{
-			name:     "ko 作業名なし・RPあり",
+			name:     "ko 作業名なし",
 			lang:     i18n.LanguageKO,
-			event:    moved(3, 8, false, false, "", 10, true),
-			expected: "@太郎 님이 좌석을 이동하였습니다🚶 3→8번 좌석 +45분（+ 10 RP✨）（120분 후 자동 퇴장）",
+			event:    moved(3, 8, false, false, ""),
+			expected: "@太郎 님이 좌석을 이동하였습니다🚶 3→8번 좌석 +45분（120분 후 자동 퇴장）",
 		},
 		{
-			name:     "ko VIP席から通常席・作業名あり・RPあり",
+			name:     "ko VIP席から通常席・作業名あり",
 			lang:     i18n.LanguageKO,
-			event:    moved(2, 5, true, false, "영어", 10, true),
-			expected: "@太郎 님이 좌석을 이동하였습니다🚶 VIP2→5번 좌석 \"영어\" +45분（+ 10 RP✨）（120분 후 자동 퇴장）",
+			event:    moved(2, 5, true, false, "영어"),
+			expected: "@太郎 님이 좌석을 이동하였습니다🚶 VIP2→5번 좌석 \"영어\" +45분（120분 후 자동 퇴장）",
 		},
 	}
 	for _, tt := range tests {
@@ -162,6 +143,7 @@ func TestBuildInMessage_SeatMoved(t *testing.T) {
 			useLanguage(t, tt.lang)
 			got := presenter.BuildInMessage(usecase.Result{Events: []usecase.Event{tt.event}}, "太郎")
 			assert.Equal(t, tt.expected, got)
+			assert.NotContains(t, got, "RP")
 		})
 	}
 }

@@ -27,7 +27,6 @@ import {
 import { generalSeatMetrics, memberSeatMetrics } from '../styles/seatBoxMetrics'
 import type { Seat } from '../types/api'
 import { LeafIcon } from './MonitorIcons'
-import RankBadge from './RankBadge'
 import { SeatState } from './SeatsPage'
 
 export type SeatProps = {
@@ -264,8 +263,7 @@ const SeatBox: FC<SeatProps> = (props) => {
 
 	const { appearance, work_name: workName } = seat
 	const isBreak = seat.state === SeatState.Break
-	const showRank = appearance.rank_visible
-	const showStars = !showRank && appearance.num_stars > 0
+	const showStars = appearance.num_stars > 0
 	const hasWorkName = validateString(workName)
 	// 注文した絵は休憩中でも表示する。読み込めなかった絵は外し、名前の幅を戻す。
 	const menuImageSrc =
@@ -305,8 +303,8 @@ const SeatBox: FC<SeatProps> = (props) => {
 		</>
 	)
 
-	// 一般席は幅が足りないため、ランクや★と並ぶときは葉だけにする。
-	const showBreakLabel = memberOnly || !(showRank || showStars)
+	// 一般席は幅が足りないため、★と並ぶときは葉だけにする。
+	const showBreakLabel = memberOnly || !showStars
 
 	return (
 		<div
@@ -337,7 +335,6 @@ const SeatBox: FC<SeatProps> = (props) => {
 				{showStars && (
 					<div css={styles.starsBadge}>{`★×${appearance.num_stars}`}</div>
 				)}
-				{showRank && <RankBadge rank={appearance.rank} />}
 			</div>
 
 			{memberOnly ? (

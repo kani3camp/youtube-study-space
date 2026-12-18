@@ -81,8 +81,6 @@ func newChatRoom(t *testing.T) *chatRoom {
 	constants := raceConstants
 	constants.MinWorkTimeMin, constants.MinBreakDurationMin, constants.MinBreakIntervalMin = 5, 5, 10
 	constants.RecentThresholdMin = 150
-	// RP の連続日数による倍率だけは、注入した時計ではなく実際の今日の日付で決まる。
-	// 100日以上前の日付にして上限の2倍に固定し、実行する日によって RP が変わらないようにする。
 	now := time.Date(2025, 10, 24, 12, 0, 0, 0, timeutil.JapanLocation())
 	r := &chatRoom{
 		t:    t,
@@ -200,14 +198,19 @@ func (r *chatRoom) savedOf(user chatUser) string {
 	doc := r.user(user)
 	seat := r.seatOf(user)
 	for _, s := range seatsOfUser(r.t, r.repo.FirestoreControllerImplements, user.id) {
-		seat += fmt.Sprintf(" ランク表示%t", s.Appearance.RankVisible)
+		// ランク機能は終了したため、席の rank と rank-visible は固定値しか書かない。
+		assert.Equal(r.t, 1, s.Appearance.Rank)
+		assert.False(r.t, s.Appearance.RankVisible)
 	}
 	parts := []string{seat, strings.Join(segments, "、"), strings.Join(activities, "、"), strings.Join(orders, "、")}
 	for i := range parts {
 		parts[i] = cmp.Or(parts[i], "なし")
 	}
-	parts = append(parts, fmt.Sprintf("累計%d秒 本日%d秒 %dRP 既定%d分 色%s ランク表示%t 入室%s 退室%s", doc.TotalStudySec, doc.DailyTotalStudySec, doc.RankPoint,
-		doc.DefaultStudyMin, cmp.Or(doc.FavoriteColor, "なし"), doc.RankVisible, hhmm(doc.LastEntered), hhmm(doc.LastExited)))
+	// ランクポイントとランク表示は廃止したため、どのコマンドも書き換えない（新規の利用者のまま 0 / false）。
+	assert.Equal(r.t, 0, doc.RankPoint)
+	assert.False(r.t, doc.RankVisible)
+	parts = append(parts, fmt.Sprintf("累計%d秒 本日%d秒 既定%d分 色%s 入室%s 退室%s", doc.TotalStudySec, doc.DailyTotalStudySec,
+		doc.DefaultStudyMin, cmp.Or(doc.FavoriteColor, "なし"), hhmm(doc.LastEntered), hhmm(doc.LastExited)))
 	return strings.Join(parts, " | ")
 }
 
@@ -227,12 +230,12 @@ func TestProcessMessageSessionFromEnterToExit(t *testing.T) {
 		{45, "!okawari 30", "@花 さん、自動退室までの時間を30分延長しました⏱️現在45分入室中、自動退室まで残り75分です⏳", "2番 work「国語」black-tea 入室12:00 退室14:00 状態12:40-14:00"},
 		{45, "!order -", "@花 さん、食器を下げました🍽️", "2番 work「国語」 入室12:00 退室14:00 状態12:40-14:00"},
 		{46, "!order 1", "@花 さん、紅茶の注文を受け付けました🍽（本日2回目）", "2番 work「国語」black-tea 入室12:00 退室14:00 状態12:40-14:00"},
-		{46, "!my rank on min 40", "@花 さん、ランク表示をオンにしました🎯デフォルト作業時間を40分に設定しました⏱️", "2番 work「国語」black-tea 入室12:00 退室14:00 状態12:40-14:00"},
+		{46, "!my rank on min 40", "@花 さん、ランク機能は終了しました。席の色は累計作業時間で変わり、1000時間ごとに★が増えます⭐デフォルト作業時間を40分に設定しました⏱️", "2番 work「国語」black-tea 入室12:00 退室14:00 状態12:40-14:00"},
 		{50, "!seat", "@花 さんは2番席で作業中です💪現在50分入室中、作業時間は40分、自動退室まで残り70分です📊", "2番 work「国語」black-tea 入室12:00 退室14:00 状態12:40-14:00"},
-		{50, "!3", "@花 さんが席を移動しました🚶 2→3番席「国語」+40分（+ 88 RP✨）（あと70分で自動退室）", "3番 work「国語」black-tea 入室12:50 退室14:00 状態12:50-14:00"},
+		{50, "!3", "@花 さんが席を移動しました🚶 2→3番席「国語」+40分（あと70分で自動退室）", "3番 work「国語」black-tea 入室12:50 退室14:00 状態12:50-14:00"},
 		{60, "!clear", "@花 さん、作業内容をリセットしました🧹（3番席）", "3番 work「」black-tea 入室12:50 退室14:00 状態12:50-14:00"},
-		{70, "!info", "@花 さん ［⏱️本日の作業時間：1時間0分］ ［📊累計作業時間：1時間0分］［🎯ランクポイント：88 RP］", "3番 work「」black-tea 入室12:50 退室14:00 状態12:50-14:00"},
-		{70, "!out", "@花 さんが退室しました🚪 （+ 20分、3番席）（+ 40 RP✨）", ""},
+		{70, "!info", "@花 さん ［⏱️本日の作業時間：1時間0分］ ［📊累計作業時間：1時間0分］［🏃連続1日目］", "3番 work「」black-tea 入室12:50 退室14:00 状態12:50-14:00"},
+		{70, "!out", "@花 さんが退室しました🚪 （+ 20分、3番席）", ""},
 		{75, "!out", "@花 さん、すでに退室しています（前回の退室時刻：13時10分）⏰", ""},
 		{80, "!more", "@花 さん、入室中のみ使えるコマンドです🚪", ""},
 	} {
@@ -260,9 +263,7 @@ func TestProcessMessageSessionFromEnterToExit(t *testing.T) {
 	user := r.user(chatViewer)
 	assert.Equal(t, 60*60, user.TotalStudySec)
 	assert.Equal(t, 60*60, user.DailyTotalStudySec)
-	assert.Equal(t, 88+40, user.RankPoint)
 	assert.Equal(t, 40, user.DefaultStudyMin)
-	assert.True(t, user.RankVisible)
 	assert.True(t, user.RegistrationDate.Equal(start))
 	assert.True(t, user.LastEntered.Equal(start.Add(50*time.Minute)))
 	assert.True(t, user.LastExited.Equal(start.Add(70*time.Minute)))
@@ -481,97 +482,91 @@ func TestProcessMessageFailedCommitLeavesNothingAndCanBeRetried(t *testing.T) {
 		{
 			"!1 登録に失敗", "CreateUser", chatViewer, chatViewer, func(*chatRoom) {},
 			`@花 さんが作業を始めました🔥（作業内容："登録に失敗"、最大120分、1番席）`,
-			"1番 work「登録に失敗」 入室12:15 退室14:15 状態12:15-14:15 ランク表示false | なし | 1番 enter-room 12:15 | なし | 累計0秒 本日0秒 0RP 既定0分 色なし ランク表示false 入室12:15 退室なし",
+			"1番 work「登録に失敗」 入室12:15 退室14:15 状態12:15-14:15 | なし | 1番 enter-room 12:15 | なし | 累計0秒 本日0秒 既定0分 色なし 入室12:15 退室なし",
 			nil, 0,
 		},
 		{
 			"!2 作業 order 1", "CreateSeat", chatViewer, chatViewer, registered,
 			`@花 さんが作業を始めました🔥（作業内容："作業"、最大120分、2番席）紅茶の注文を受け付けました🍽（本日1回目）`,
-			"2番 work「作業」black-tea 入室12:15 退室14:15 状態12:15-14:15 ランク表示false | なし | 2番 enter-room 12:15 | 2番 black-tea 12:15 | 累計0秒 本日0秒 0RP 既定0分 色なし ランク表示false 入室12:15 退室なし",
+			"2番 work「作業」black-tea 入室12:15 退室14:15 状態12:15-14:15 | なし | 2番 enter-room 12:15 | 2番 black-tea 12:15 | 累計0秒 本日0秒 既定0分 色なし 入室12:15 退室なし",
 			nil, 0,
 		},
 		{
 			"!4 order 1", "CreateSeat", chatViewer, chatViewer, viewerSeated,
 			"@花 さんが席を移動しました🚶 2→4番席「作業」+15分（あと105分で自動退室）紅茶の注文を受け付けました🍽（本日2回目）",
-			"4番 work「作業」black-tea 入室12:15 退室14:00 状態12:15-14:00 ランク表示false | 2番 work「作業」12:00-12:15 900秒 | 2番 enter-room 12:00、2番 exit-room 12:15、4番 enter-room 12:15 | 2番 black-tea 12:00、4番 black-tea 12:15 | 累計900秒 本日900秒 33RP 既定0分 色なし ランク表示false 入室12:15 退室12:15",
+			"4番 work「作業」black-tea 入室12:15 退室14:00 状態12:15-14:00 | 2番 work「作業」12:00-12:15 900秒 | 2番 enter-room 12:00、2番 exit-room 12:15、4番 enter-room 12:15 | 2番 black-tea 12:00、4番 black-tea 12:15 | 累計900秒 本日900秒 既定0分 色なし 入室12:15 退室12:15",
 			nil, 0,
 		},
 		{
 			"!in 別の作業 min 200", "UpdateSeat", chatViewer, chatViewer, viewerSeated,
 			`@花 さんは2番席に座っています🪑作業内容を"別の作業"に更新しました✍️（2番席）入室時間を200分に変更しました。現在15分入室中、自動退室まで残り185分です⏱️`,
-			"2番 work「別の作業」black-tea 入室12:00 退室15:20 状態12:00-15:20 ランク表示false | 2番 work「作業」12:00-12:15 900秒 | 2番 enter-room 12:00 | 2番 black-tea 12:00 | 累計0秒 本日0秒 0RP 既定0分 色なし ランク表示false 入室12:00 退室なし",
+			"2番 work「別の作業」black-tea 入室12:00 退室15:20 状態12:00-15:20 | 2番 work「作業」12:00-12:15 900秒 | 2番 enter-room 12:00 | 2番 black-tea 12:00 | 累計0秒 本日0秒 既定0分 色なし 入室12:00 退室なし",
 			nil, 0,
 		},
 		{
 			"!out", "DeleteSeat", chatViewer, chatViewer, viewerSeated,
 			"@花 さんが退室しました🚪 （+ 15分、2番席）",
-			"なし | 2番 work「作業」12:00-12:15 900秒 | 2番 enter-room 12:00、2番 exit-room 12:15 | 2番 black-tea 12:00 | 累計900秒 本日900秒 33RP 既定0分 色なし ランク表示false 入室12:00 退室12:15",
+			"なし | 2番 work「作業」12:00-12:15 900秒 | 2番 enter-room 12:00、2番 exit-room 12:15 | 2番 black-tea 12:00 | 累計900秒 本日900秒 既定0分 色なし 入室12:00 退室12:15",
 			nil, 0,
 		},
 		{
 			"!change w 別の作業 m 200", "UpdateSeat", chatViewer, chatViewer, viewerSeated,
 			`@花 さん、作業内容を"別の作業"に更新しました✍️（2番席）入室時間を200分に変更しました。現在15分入室中、自動退室まで残り185分です⏱️`,
-			"2番 work「別の作業」black-tea 入室12:00 退室15:20 状態12:00-15:20 ランク表示false | 2番 work「作業」12:00-12:15 900秒 | 2番 enter-room 12:00 | 2番 black-tea 12:00 | 累計0秒 本日0秒 0RP 既定0分 色なし ランク表示false 入室12:00 退室なし",
+			"2番 work「別の作業」black-tea 入室12:00 退室15:20 状態12:00-15:20 | 2番 work「作業」12:00-12:15 900秒 | 2番 enter-room 12:00 | 2番 black-tea 12:00 | 累計0秒 本日0秒 既定0分 色なし 入室12:00 退室なし",
 			nil, 0,
 		},
 		{
 			"!more 30", "UpdateSeat", chatViewer, chatViewer, viewerSeated,
 			"@花 さん、自動退室までの時間を30分延長しました⏱️現在15分入室中、自動退室まで残り135分です⏳",
-			"2番 work「作業」black-tea 入室12:00 退室14:30 状態12:00-14:30 ランク表示false | なし | 2番 enter-room 12:00 | 2番 black-tea 12:00 | 累計0秒 本日0秒 0RP 既定0分 色なし ランク表示false 入室12:00 退室なし",
+			"2番 work「作業」black-tea 入室12:00 退室14:30 状態12:00-14:30 | なし | 2番 enter-room 12:00 | 2番 black-tea 12:00 | 累計0秒 本日0秒 既定0分 色なし 入室12:00 退室なし",
 			nil, 0,
 		},
 		{
 			"!break", "UpdateSeat", chatViewer, chatViewer, viewerSeated,
 			"@花 さんが休憩します☕（最大10分、2番席）",
-			"2番 break「作業」black-tea 入室12:00 退室14:00 状態12:15-12:25 ランク表示false | 2番 work「作業」12:00-12:15 900秒 | 2番 enter-room 12:00、2番 start-break 12:15 | 2番 black-tea 12:00 | 累計0秒 本日0秒 0RP 既定0分 色なし ランク表示false 入室12:00 退室なし",
+			"2番 break「作業」black-tea 入室12:00 退室14:00 状態12:15-12:25 | 2番 work「作業」12:00-12:15 900秒 | 2番 enter-room 12:00、2番 start-break 12:15 | 2番 black-tea 12:00 | 累計0秒 本日0秒 既定0分 色なし 入室12:00 退室なし",
 			nil, 0,
 		},
 		{
 			"!resume 別の作業", "UpdateSeat", chatViewer, chatViewer, viewerOnBreak,
 			"@花 さんが作業を再開します🔥（2番席、自動退室まで90分）",
-			"2番 work「別の作業」black-tea 入室12:00 退室14:00 状態12:30-14:00 ランク表示false | 2番 work「作業」12:00-12:15 900秒、2番 break「作業」12:15-12:30 900秒 | 2番 end-break 12:30、2番 enter-room 12:00、2番 start-break 12:15 | 2番 black-tea 12:00 | 累計0秒 本日0秒 0RP 既定0分 色なし ランク表示false 入室12:00 退室なし",
+			"2番 work「別の作業」black-tea 入室12:00 退室14:00 状態12:30-14:00 | 2番 work「作業」12:00-12:15 900秒、2番 break「作業」12:15-12:30 900秒 | 2番 end-break 12:30、2番 enter-room 12:00、2番 start-break 12:15 | 2番 black-tea 12:00 | 累計0秒 本日0秒 既定0分 色なし 入室12:00 退室なし",
 			nil, 0,
 		},
 		{
 			"!order 1", "UpdateSeat", chatViewer, chatViewer, viewerSeated,
 			"@花 さん、紅茶の注文を受け付けました🍽（本日2回目）",
-			"2番 work「作業」black-tea 入室12:00 退室14:00 状態12:00-14:00 ランク表示false | なし | 2番 enter-room 12:00 | 2番 black-tea 12:00、2番 black-tea 12:15 | 累計0秒 本日0秒 0RP 既定0分 色なし ランク表示false 入室12:00 退室なし",
+			"2番 work「作業」black-tea 入室12:00 退室14:00 状態12:00-14:00 | なし | 2番 enter-room 12:00 | 2番 black-tea 12:00、2番 black-tea 12:15 | 累計0秒 本日0秒 既定0分 色なし 入室12:00 退室なし",
 			nil, 0,
 		},
 		{
 			"!order -", "UpdateSeat", chatViewer, chatViewer, viewerSeated,
 			"@花 さん、食器を下げました🍽️",
-			"2番 work「作業」 入室12:00 退室14:00 状態12:00-14:00 ランク表示false | なし | 2番 enter-room 12:00 | 2番 black-tea 12:00 | 累計0秒 本日0秒 0RP 既定0分 色なし ランク表示false 入室12:00 退室なし",
+			"2番 work「作業」 入室12:00 退室14:00 状態12:00-14:00 | なし | 2番 enter-room 12:00 | 2番 black-tea 12:00 | 累計0秒 本日0秒 既定0分 色なし 入室12:00 退室なし",
 			nil, 0,
 		},
 		{
 			"!clear", "UpdateSeat", chatViewer, chatViewer, viewerSeated,
 			"@花 さん、作業内容をリセットしました🧹（2番席）",
-			"2番 work「」black-tea 入室12:00 退室14:00 状態12:00-14:00 ランク表示false | 2番 work「作業」12:00-12:15 900秒 | 2番 enter-room 12:00 | 2番 black-tea 12:00 | 累計0秒 本日0秒 0RP 既定0分 色なし ランク表示false 入室12:00 退室なし",
+			"2番 work「」black-tea 入室12:00 退室14:00 状態12:00-14:00 | 2番 work「作業」12:00-12:15 900秒 | 2番 enter-room 12:00 | 2番 black-tea 12:00 | 累計0秒 本日0秒 既定0分 色なし 入室12:00 退室なし",
 			nil, 0,
 		},
 		{
 			"!my rank on min 40 color 白", "UpdateSeat", chatViewer, chatViewer, viewerSeated,
-			"@花 さん、ランク表示をオンにしました🎯デフォルト作業時間を40分に設定しました⏱️お気に入りカラーを更新しました🎨（累計作業時間が1000時間を超えるとお気に入りカラーが使えるようになります）",
-			"2番 work「作業」black-tea 入室12:00 退室14:00 状態12:00-14:00 ランク表示true | なし | 2番 enter-room 12:00 | 2番 black-tea 12:00 | 累計0秒 本日0秒 0RP 既定40分 色#FFF ランク表示true 入室12:00 退室なし",
-			nil, 0,
-		},
-		{
-			"!rank", "UpdateSeat", chatViewer, chatViewer, viewerSeated,
-			"@花 さんのランク表示をオンにしました🎯",
-			"2番 work「作業」black-tea 入室12:00 退室14:00 状態12:00-14:00 ランク表示true | なし | 2番 enter-room 12:00 | 2番 black-tea 12:00 | 累計0秒 本日0秒 0RP 既定0分 色なし ランク表示true 入室12:00 退室なし",
+			"@花 さん、ランク機能は終了しました。席の色は累計作業時間で変わり、1000時間ごとに★が増えます⭐デフォルト作業時間を40分に設定しました⏱️お気に入りカラーを更新しました🎨（累計作業時間が1000時間を超えるとお気に入りカラーが使えるようになります）",
+			"2番 work「作業」black-tea 入室12:00 退室14:00 状態12:00-14:00 | なし | 2番 enter-room 12:00 | 2番 black-tea 12:00 | 累計0秒 本日0秒 既定40分 色#FFF 入室12:00 退室なし",
 			nil, 0,
 		},
 		{
 			"!kick 1", "DeleteSeat", chatModerator, chatGeneral, (*chatRoom).enterTargets,
 			"@司会 さん、1番席の一般席の人さんを退室させます。@一般席の人 さんが退室しました🚪 （+ 25分、1番席）",
-			"なし | 1番 work「一般の作業」12:00-12:25 1500秒 | 1番 enter-room 12:00、1番 exit-room 12:25 | なし | 累計5100秒 本日1500秒 55RP 既定0分 色なし ランク表示false 入室12:00 退室12:25",
+			"なし | 1番 work「一般の作業」12:00-12:25 1500秒 | 1番 enter-room 12:00、1番 exit-room 12:25 | なし | 累計5100秒 本日1500秒 既定0分 色なし 入室12:00 退室12:25",
 			nil, 1,
 		},
 		{
 			"/block 1", "DeleteSeat", chatModerator, chatMember, (*chatRoom).enterTargets,
 			"@司会 さん、VIP1番席のメンバー席の人さんをブロックします。@メンバー席の人 さんが退室しました🚪 （+ 25分、VIP1番席）",
-			"なし | 1番 work「メンバーの作業」12:00-12:25 1500秒 | 1番 enter-room 12:00、1番 exit-room 12:25 | なし | 累計3300秒 本日1500秒 55RP 既定0分 色なし ランク表示false 入室12:00 退室12:25",
+			"なし | 1番 work「メンバーの作業」12:00-12:25 1500秒 | 1番 enter-room 12:00、1番 exit-room 12:25 | なし | 累計3300秒 本日1500秒 既定0分 色なし 入室12:00 退室12:25",
 			[]string{chatMember.id},
 			1,
 		},

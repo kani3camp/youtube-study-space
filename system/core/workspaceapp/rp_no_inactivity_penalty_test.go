@@ -14,7 +14,7 @@ import (
 	"app.modules/core/timeutil"
 )
 
-// 日次のRP更新は、休んだ日数が何日でも利用者のRPを変えない。RPを書く処理（UpdateUserRankPoint）や
+// 日次のRP更新は、休んだ日数が何日でも利用者のRPを変えない。RPを書く処理や
 // 減点の記録を書く処理は、モックに登録していないので、呼ばれればテストが失敗する。
 // 連続状態（連続中か、その状態の開始時刻）は従来どおり更新され、同じ日の2回目の実行は何も書かない。
 func TestUpdateUserRP_DoesNotChangeRankPointWhileResting(t *testing.T) {
