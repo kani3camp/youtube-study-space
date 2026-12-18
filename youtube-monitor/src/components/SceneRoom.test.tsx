@@ -3,6 +3,7 @@ import { Timestamp } from 'firebase/firestore'
 import { FixedMinuteOfDayContext } from '../hooks/use-minute-of-day'
 import { LIGHT_WAIT_LIMIT_MS } from '../hooks/use-scene-images'
 import { toMinuteOfDay } from '../lib/daylight'
+import { VACANT_SEAT_LIGHT_LEVEL } from '../lib/vacant-seat-light'
 import { monitorColor } from '../styles/MonitorPalette.styles'
 import type { Seat } from '../types/api'
 import type { ClockTime, RoomLayout } from '../types/room-layout'
@@ -232,6 +233,24 @@ describe('seat lights and loading', () => {
 	test('keeps the light on during a break', () => {
 		render(monitor({ seats: [seat(2, 'break')] }))
 		expect(litKinds(2)).toEqual(['warm', 'light'])
+	})
+
+	test('keeps a faint light at vacant seats at night, dimmer than an occupied seat', async () => {
+		const { container } = render(monitor({ seats: [seat(1)] }))
+		await load(container, NIGHT_OFF, LIGHT_1)
+		const opacityOf = (src: string) =>
+			Number(getComputedStyle(image(container, src)).opacity)
+
+		expect(screen.getByTestId('lamps')).toBeVisible()
+		expect(opacityOf(LIGHT_1)).toBe(1)
+		expect(opacityOf(url('light-2'))).toBe(VACANT_SEAT_LIGHT_LEVEL.light)
+		expect(opacityOf(url('warm-2'))).toBe(VACANT_SEAT_LIGHT_LEVEL.warm)
+	})
+
+	test('leaves vacant seats a weak light, but never as bright as an occupied seat or the lampshade', () => {
+		expect(VACANT_SEAT_LIGHT_LEVEL.light).toBeGreaterThan(0)
+		expect(VACANT_SEAT_LIGHT_LEVEL.light).toBeLessThanOrEqual(0.5)
+		expect(VACANT_SEAT_LIGHT_LEVEL.warm).toBe(0)
 	})
 
 	test('matches people to lights in rooms whose seat numbers do not start at 1', () => {

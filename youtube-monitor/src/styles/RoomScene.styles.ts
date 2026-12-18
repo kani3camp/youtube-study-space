@@ -1,6 +1,7 @@
 import { css } from '@emotion/react'
 import { seatLightFade } from '../lib/seat-light-fade'
 import { steppedEasing } from '../lib/stepped-easing'
+import { VACANT_SEAT_LIGHT_LEVEL } from '../lib/vacant-seat-light'
 import { monitorColor, monitorColorProperty } from './MonitorPalette.styles'
 
 const cornerRadius = '0 0 30px 0'
@@ -60,6 +61,7 @@ const lightTransition = (
 /**
  * 1席ぶんの灯り。約3秒でつき、light は5秒、warm は6秒で消える。つくときは warm を
  * 先に、消えるときは warm を最後に動かす。light だけが先に見えると、かさが灰色に見える。
+ * 空いている席は 0 まで消さず、VACANT_SEAT_LIGHT_LEVEL の弱い光を残す。
  *
  * will-change は付けない。付けると消えている席の分まで合成用の面を持ち続ける。
  * 付けなければ、変化が終わるたびに1枚の絵へまとまる。
@@ -72,10 +74,11 @@ export const seatLight = css`
 	position: absolute;
 	max-width: none;
 	mix-blend-mode: screen;
-	opacity: 0;
+	opacity: ${VACANT_SEAT_LIGHT_LEVEL.light};
 	transition: ${lightTransition(seatLightFade.light.off, [0.3, 0, 0.5, 1])};
 
 	&[data-kind="warm"] {
+		opacity: ${VACANT_SEAT_LIGHT_LEVEL.warm};
 		transition: ${lightTransition(seatLightFade.warm.off, [0.4, 0, 0.6, 1])};
 	}
 

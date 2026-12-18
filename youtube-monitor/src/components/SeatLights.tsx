@@ -15,7 +15,7 @@ type SeatLightsProps = {
 const percent = (value: number, total: number): string =>
 	`${(100 * value) / total}%`
 
-/** 席の灯り。人のいる席だけをともす。 */
+/** 席の灯り。人のいる席をともし、空いている席には弱い光を残す。 */
 const SeatLights: FC<SeatLightsProps> = ({
 	seatLights,
 	roomShape,
