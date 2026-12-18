@@ -1,6 +1,7 @@
 import type { CSSProperties, FC, ReactNode } from 'react'
 import { useMinuteOfDay } from '../hooks/use-minute-of-day'
 import { useRoomScene } from '../hooks/use-room-scene'
+import { ROOM_NIGHT_LIGHT } from '../lib/room-night-light'
 import * as styles from '../styles/RoomScene.styles'
 import { roomLayout } from '../styles/SeatsPage.styles'
 import type { RoomLayout, RoomScene } from '../types/room-layout'
@@ -21,7 +22,8 @@ type SceneRoomProps = {
 }
 
 /**
- * 3Dで描いた部屋。時刻の前後2枚を混ぜた絵に、人のいる席の灯りを重ね、その上に座席を置く。
+ * 3Dで描いた部屋。時刻の前後2枚を混ぜた絵に、夜は部屋全体の弱い明かりと人のいる席の灯りを
+ * 重ね、その上に座席を置く。
  * 混ぜる濃さは1分ごとに変え、その間は描き直さない。
  */
 const SceneRoom: FC<SceneRoomProps> = ({
@@ -73,6 +75,14 @@ const SceneRoom: FC<SceneRoomProps> = ({
 						style={{ opacity: opacityOf(image) }}
 					/>
 				))}
+				<div
+					css={styles.roomNightLight}
+					data-testid="room-night-light"
+					style={{
+						opacity: ROOM_NIGHT_LIGHT.level * lampLevel,
+						display: lampLevel > 0 ? 'block' : 'none',
+					}}
+				/>
 				<div
 					css={[styles.lamps, lampLevel < 1 && styles.dimmedLamps]}
 					data-testid="lamps"

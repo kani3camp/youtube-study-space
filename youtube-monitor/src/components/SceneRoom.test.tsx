@@ -3,7 +3,7 @@ import { Timestamp } from 'firebase/firestore'
 import { FixedMinuteOfDayContext } from '../hooks/use-minute-of-day'
 import { LIGHT_WAIT_LIMIT_MS } from '../hooks/use-scene-images'
 import { toMinuteOfDay } from '../lib/daylight'
-import { VACANT_SEAT_LIGHT_LEVEL } from '../lib/vacant-seat-light'
+import { ROOM_NIGHT_LIGHT } from '../lib/room-night-light'
 import { monitorColor } from '../styles/MonitorPalette.styles'
 import type { Seat } from '../types/api'
 import type { ClockTime, RoomLayout } from '../types/room-layout'
@@ -235,22 +235,34 @@ describe('seat lights and loading', () => {
 		expect(litKinds(2)).toEqual(['warm', 'light'])
 	})
 
-	test('keeps a faint light at vacant seats at night, dimmer than an occupied seat', async () => {
-		const { container } = render(monitor({ seats: [seat(1)] }))
-		await load(container, NIGHT_OFF, LIGHT_1)
-		const opacityOf = (src: string) =>
-			Number(getComputedStyle(image(container, src)).opacity)
+	test('lights an occupied seat fully and leaves a vacant seat unlit at night', async () => {
+		const lightsOf = (seatId: number) =>
+			screen
+				.getAllByTestId(`seat-light-${seatId}`)
+				.map((light) => [
+					light.dataset.kind,
+					Number(getComputedStyle(light).opacity),
+				])
+		const view = render(monitor({ seats: [seat(1)] }))
+		await load(
+			view.container,
+			NIGHT_OFF,
+			LIGHT_1,
+			url('warm-2'),
+			url('light-2'),
+		)
+		expect(lightsOf(1)).toEqual([['light', 1]])
+		expect(lightsOf(2)).toEqual([
+			['warm', 0],
+			['light', 0],
+		])
 
-		expect(screen.getByTestId('lamps')).toBeVisible()
-		expect(opacityOf(LIGHT_1)).toBe(1)
-		expect(opacityOf(url('light-2'))).toBe(VACANT_SEAT_LIGHT_LEVEL.light)
-		expect(opacityOf(url('warm-2'))).toBe(VACANT_SEAT_LIGHT_LEVEL.warm)
-	})
-
-	test('leaves vacant seats a weak light, but never as bright as an occupied seat or the lampshade', () => {
-		expect(VACANT_SEAT_LIGHT_LEVEL.light).toBeGreaterThan(0)
-		expect(VACANT_SEAT_LIGHT_LEVEL.light).toBeLessThanOrEqual(0.5)
-		expect(VACANT_SEAT_LIGHT_LEVEL.warm).toBe(0)
+		view.rerender(monitor({ seats: [seat(2)] }))
+		expect(lightsOf(1)).toEqual([['light', 0]])
+		expect(lightsOf(2)).toEqual([
+			['warm', 1],
+			['light', 1],
+		])
 	})
 
 	test('matches people to lights in rooms whose seat numbers do not start at 1', () => {
@@ -665,6 +677,30 @@ describe('images through the day', () => {
 		expect(screen.getByTestId('lamps').style.opacity).toBe('')
 		expect(image(container, LIGHT_1)).toBe(light)
 		expect(light.outerHTML).toBe(before)
+	})
+
+	test('adds the weak light of the whole room at night, following the lights of the seats', async () => {
+		const nightLight = () => screen.getByTestId('room-night-light')
+		const { container, rerender } = render(monitor({ time: '22:00' }))
+		await load(container, NIGHT_OFF)
+		expect(nightLight()).toBeVisible()
+		expect(Number(nightLight().style.opacity)).toBe(ROOM_NIGHT_LIGHT.level)
+		expect(getComputedStyle(nightLight()).backgroundColor).toBe(
+			'rgb(64, 40, 16)',
+		)
+		// opacity を付けた灯りの層の中では絵と混ざらないため、部屋の絵と同じ層に置く。
+		expect(nightLight().parentElement).toBe(screen.getByTestId('scene'))
+		expect(screen.getByTestId('lamps')).not.toContainElement(nightLight())
+
+		rerender(monitor({ time: '17:45' }))
+		await load(container, url('1715'), url('1815'))
+		expect(Number(nightLight().style.opacity)).toBeCloseTo(
+			ROOM_NIGHT_LIGHT.level * 0.5,
+		)
+
+		rerender(monitor({ time: '12:00' }))
+		await load(container, url('day'))
+		expect(nightLight()).not.toBeVisible()
 	})
 
 	const fail = (container: HTMLElement, ...sources: string[]) => {
