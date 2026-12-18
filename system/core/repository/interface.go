@@ -47,11 +47,9 @@ type Repository interface {
 	CreateUser(ctx context.Context, tx *firestore.Transaction, userID string, userData UserDoc) error
 	UpdateUserLastEnteredDate(tx *firestore.Transaction, userID string, enteredDate time.Time) error
 	UpdateUserLastExitedDate(tx *firestore.Transaction, userID string, exitedDate time.Time) error
-	UpdateUserRankVisible(tx *firestore.Transaction, userID string, rankVisible bool) error
 	UpdateUserDefaultStudyMin(tx *firestore.Transaction, userID string, defaultStudyMin int) error
 	UpdateUserFavoriteColor(tx *firestore.Transaction, userID string, colorCode string) error
 	UpdateUserTotalTime(tx *firestore.Transaction, userID string, newTotalTimeSec int, newDailyTotalTimeSec int) error
-	UpdateUserRankPoint(tx *firestore.Transaction, userID string, rp int) error
 	UpdateUserLastRPProcessed(tx *firestore.Transaction, userID string, date time.Time) error
 	UpdateUserIsContinuousActiveAndCurrentActivityStateStarted(ctx context.Context, tx *firestore.Transaction, userID string, isContinuousActive bool, currentActivityStateStarted time.Time) error
 

@@ -1,7 +1,6 @@
 import { css } from '@emotion/react'
 import { seatNumberInk } from '../lib/cumulative-work-colors'
 import { fontFamily } from '../lib/fonts'
-import { rankBadgeBackground } from '../lib/rank-appearance'
 import { monitorColor } from './MonitorPalette.styles'
 import {
 	seatRegularFontWeight,
@@ -121,7 +120,6 @@ const badges = css`
 
 export const generalBadges = css`
 	${badges}
-	--rank-inline-padding: ${seatPx(5)};
 
 	top: ${seatPx(6)};
 	right: ${seatPx(8)};
@@ -130,10 +128,9 @@ export const generalBadges = css`
 	font-size: ${seatPx(14)};
 `
 
-/** 3桁の番号札と、休憩中・R10 が並んでも重ならない間隔にする。 */
+/** 3桁の番号札と、休憩中・★が並んでも重ならない間隔にする。 */
 export const memberBadges = css`
 	${badges}
-	--rank-inline-padding: ${seatPx(7)};
 
 	top: ${seatPx(8)};
 	right: ${seatPx(12)};
@@ -155,21 +152,6 @@ export const breakBadge = css`
 
 export const starsBadge = css`
 	color: var(--seat-ink-sub);
-`
-
-export const rankBadge = css`
-	display: flex;
-	align-items: center;
-	gap: ${seatPx(2)};
-	padding: ${seatPx(1)} var(--rank-inline-padding);
-	border-radius: 999px;
-	background-color: ${rankBadgeBackground};
-`
-
-export const rankBadgeCrown = css`
-	width: 1em;
-	height: 1em;
-	flex: none;
 `
 
 export const generalBody = css`

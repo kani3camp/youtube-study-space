@@ -111,7 +111,7 @@ function supportMessage(error: unknown) {
 		code === 'PRIVACY_RECONSENT_REQUIRED' ||
 		code === 'POLICY_VERSION_OUTDATED'
 	)
-		return `プライバシーポリシーと利用規約が更新されています。${supportRestart}`
+		return `プライバシーポリシーまたは利用規約が更新されています。${supportRestart}`
 	if (code.startsWith('SUPPORT_')) return message(error)
 	if (code === 'RATE_LIMITED')
 		return `確認できませんでした。少し待ってから、${supportRestart}`
@@ -692,7 +692,7 @@ export function createApp(
 							{(state.error === 'PRIVACY_RECONSENT_REQUIRED' ||
 								state.error === 'POLICY_VERSION_OUTDATED') && (
 								<p role="alert">
-									プライバシーポリシーと利用規約が更新されています。内容をご確認のうえ、あらためて同意してください。
+									プライバシーポリシーまたは利用規約が更新されています。内容をご確認のうえ、あらためて同意してください。
 								</p>
 							)}
 							{runtime.unavailable && (

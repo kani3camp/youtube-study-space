@@ -40,7 +40,6 @@ export type SeatFixture = {
 	work: string
 	menu?: boolean
 	isBreak?: boolean
-	rank?: number
 	stars?: number
 	elapsedMin?: number
 	remainingMin?: number
@@ -56,7 +55,6 @@ export const createSeatFixture = ({
 	work,
 	menu = false,
 	isBreak = false,
-	rank,
 	stars = 0,
 	elapsedMin = 30,
 	remainingMin = 60,
@@ -74,8 +72,6 @@ export const createSeatFixture = ({
 		appearance: {
 			schema_version: 2,
 			top_bar_color: color,
-			rank: rank ?? 1,
-			rank_visible: rank !== undefined,
 			num_stars: stars,
 		},
 		menu_code: menu ? 'coffee' : '',
@@ -102,7 +98,7 @@ export const fixtureRooms = {
 		pageIndex: 2,
 		seats: [
 			{ id: 1, color: '#FFC880', name: 'さくら', work: '英単語', menu: true },
-			{ id: 2, color: '#9DFF7F', name: 'そら', work: '数学の過去問', rank: 6 },
+			{ id: 2, color: '#9DFF7F', name: 'そら', work: '数学の過去問', stars: 6 },
 			{ id: 4, color: '#80D0FF', name: 'しずく', work: '卒論の執筆' },
 			{
 				id: 5,
@@ -132,7 +128,7 @@ export const fixtureRooms = {
 				color: '#9DFF7F',
 				name: 'そら',
 				work: '数学の過去問',
-				rank: 6,
+				stars: 6,
 				menu: true,
 				isBreak: true,
 			},
@@ -182,11 +178,11 @@ export const fixtureRooms = {
 		pageIndex: 0,
 		seats: [
 			{ id: 2, color: '#FFC880', name: 'さくら', work: '英単語', menu: true },
-			{ id: 3, color: '#9DFF7F', name: 'そら', work: '数学の過去問', rank: 6 },
+			{ id: 3, color: '#9DFF7F', name: 'そら', work: '数学の過去問', stars: 6 },
 			{ id: 5, color: '#FFF', name: 'ことり', work: '' },
 			{ id: 7, color: '#80D0FF', name: 'しずく', work: '卒論の執筆' },
 			{ id: 8, color: '#FFFB7F', name: 'たぬき', work: '休憩', isBreak: true },
-			{ id: 10, color: '#FF9580', name: 'あおい', work: '簿記2級', rank: 2 },
+			{ id: 10, color: '#FF9580', name: 'あおい', work: '簿記2級', stars: 2 },
 			{ id: 12, color: '#D0FF80', name: 'ゆず', work: 'TOEICリスニング' },
 			{ id: 13, color: '#FFD4CC', name: 'もち', work: '読書', menu: true },
 			{
@@ -194,7 +190,7 @@ export const fixtureRooms = {
 				color: '#C880FF',
 				name: 'みかん',
 				work: 'コーディング',
-				rank: 9,
+				stars: 9,
 			},
 			{ id: 19, color: '#80FFC8', name: 'ペンギン', work: '資格試験の勉強' },
 			{
@@ -214,7 +210,7 @@ export const fixtureRooms = {
 				stars: 2,
 			},
 			{ id: 29, color: '#80FF95', name: 'すず', work: '確定申告' },
-			{ id: 32, color: '#FFFB7F', name: 'つばめ', work: '物理', rank: 4 },
+			{ id: 32, color: '#FFFB7F', name: 'つばめ', work: '物理', stars: 4 },
 			{ id: 34, color: '#FFD4CC', name: 'こむぎ', work: '' },
 			{ id: 36, color: '#80FFFB', name: 'かえで', work: '日記', menu: true },
 			{ id: 38, color: '#FF9580', name: 'ほたる', work: 'プレゼン資料作成' },
@@ -230,7 +226,7 @@ export const fixtureRooms = {
 				color: '#C880FF',
 				name: 'みかん',
 				work: 'コーディング',
-				rank: 9,
+				stars: 9,
 			},
 			{
 				id: 2,
@@ -240,7 +236,7 @@ export const fixtureRooms = {
 				stars: 2,
 			},
 			{ id: 4, color: '#FFFFFF', name: 'くじら', work: '読書', menu: true },
-			{ id: 5, color: '#FFFB7F', name: 'つばめ', work: '物理', rank: 4 },
+			{ id: 5, color: '#FFFB7F', name: 'つばめ', work: '物理', stars: 4 },
 			{ id: 7, color: '#80FFC8', name: 'ペンギン', work: '資格試験の勉強' },
 			{ id: 8, color: '#80FFFB', name: 'かえで', work: '日記' },
 			{ id: 10, color: '#FFD4CC', name: 'こむぎ', work: '' },
@@ -257,7 +253,7 @@ export const fixtureRooms = {
 				color: '#80D0FF',
 				name: 'ながいなまえのひとです',
 				work: 'データベーススペシャリスト試験の午後問題',
-				rank: 8,
+				stars: 8,
 			},
 			{ id: 4, color: '#9DFF7F', name: 'そら', work: '数学の過去問' },
 			{
@@ -282,7 +278,7 @@ export const fixtureRooms = {
 		pageIndex: 4,
 		seats: [
 			{ id: 1, color: '#FFC880', name: 'はる', work: '読書', menu: true },
-			{ id: 2, color: '#80D0FF', name: 'みずき', work: '英語', rank: 5 },
+			{ id: 2, color: '#80D0FF', name: 'みずき', work: '英語', stars: 5 },
 			{
 				id: 4,
 				color: '#9DFF7F',
@@ -312,7 +308,7 @@ export const fixtureRooms = {
 				color: '#80D0FF',
 				name: 'さくら',
 				work: '英語長文の音読',
-				rank: 7,
+				stars: 7,
 				elapsedMin: 84,
 				remainingMin: 36,
 			},
@@ -438,7 +434,7 @@ const crowdedSeatVariants: Omit<SeatFixture, 'id'>[] = [
 		color: '#FF9580',
 		name: 'ながいなまえのひとです',
 		work: 'データベーススペシャリスト試験の午後問題',
-		rank: 10,
+		stars: 12,
 		elapsedMin: 605,
 		remainingMin: 715,
 	},
@@ -447,7 +443,7 @@ const crowdedSeatVariants: Omit<SeatFixture, 'id'>[] = [
 		name: 'たぬき',
 		work: 'ひと休み',
 		isBreak: true,
-		rank: 10,
+		stars: 12,
 		elapsedMin: 131,
 		remainingMin: 49,
 	},
@@ -462,7 +458,7 @@ const crowdedSeatVariants: Omit<SeatFixture, 'id'>[] = [
 		color: '#9DFF7F',
 		name: 'そら',
 		work: '数学の過去問',
-		rank: 10,
+		stars: 12,
 		menu: true,
 	},
 	{

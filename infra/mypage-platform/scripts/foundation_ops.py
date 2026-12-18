@@ -468,6 +468,8 @@ def plan_without_deletions(plan):
 
 
 def validate_plan(plan):
+    # 版の差し替えは、削除を取り除く前のPlan全体で唯一の変更でなければならない。
+    runtime_contract.validate_secret_rotation_scope(plan)
     checked, deletions = plan_without_deletions(plan)
     value, _ = runtime_contract.declared(plan)
     if deletions and value is not None:
@@ -481,7 +483,7 @@ def require_deletion_opt_in(env, deletions):
 
 
 def publish_plan_summary(env, plan, deletions=()):
-    """固定資源種別・操作・件数と検証済みの削除アドレスをJob Summaryへ公開する。"""
+    """固定資源種別・操作・件数と、検証済みの削除アドレス・Secret版の差し替えをJob Summaryへ公開する。"""
     if not env.get("GITHUB_STEP_SUMMARY"):
         return
     # 種別は期待資源か検証済みの削除アドレスから求め、Planのtypeや設定値は使わない。
@@ -514,6 +516,12 @@ def publish_plan_summary(env, plan, deletions=()):
     if deletions:
         lines += ["", "### MyPage deletion targets", "", f"Standalone deletes: **{len(deletions)}**", ""]
         lines += [f"- `{address}`" for address in deletions]
+    rotations = runtime_contract.secret_version_changes(plan)
+    if rotations:
+        # 差し替える番号固定のSecret版。env名と版番号だけを出し、値・Secret IDは出さない。
+        lines += ["", "### Pinned Secret version changes", "",
+                  "| Environment variable | Before | After |", "| --- | ---: | ---: |"]
+        lines += [f"| `{item['env']}` | {item['before']} | {item['after']} |" for item in rotations]
     lines += ["", "Drift is an observation count; it does not imply a planned write."]
     with open(env["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as stream:
         stream.write("\n".join(lines) + "\n")

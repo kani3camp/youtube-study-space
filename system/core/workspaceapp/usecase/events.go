@@ -19,8 +19,6 @@ type SeatMoved struct {
 	ToIsMemberSeat   bool
 	WorkName         string
 	WorkedTimeSec    int
-	AddedRP          int
-	RankVisible      bool
 	UntilExitMin     int
 }
 
