@@ -577,7 +577,7 @@ func normalizeWorkNameTrendRankings(rankings []repository.WorkNameTrendRanking) 
 // 誤って名前を削るほうが例が残るより害が大きいため、取り除くのは印がはっきりしたものだけにする。
 // 全角・半角どちらのかっこでも、かっこ内が次のいずれかで始まるものを外す。
 //   - 「例」の直後に全角・半角のコロンか空白が続く、または「例」だけ（「（例：英単語）」「（例 英単語）」「（例）」）
-//   - 「例えば」「たとえば」
+//   - 「例えば」「たとえば」の直後に読点・カンマ・コロン・空白が続く（「（例えば、英単語）」）
 //
 // 英語の印（「e.g.」「for example」「eg」など）は、「ガンプラ（EG）」のように名前そのものと区別しきれず、
 // 誤って削る害が例が残る害より大きいため、外さない。英語の例のかっこ書きは生成の指示で防ぐ。
@@ -630,9 +630,11 @@ func trailingParenthesisStart(s string) (int, bool) {
 func isExampleMarkerContent(inner string) bool {
 	inner = strings.TrimSpace(inner)
 
-	// 「例えば」は名前そのものの語としてかっこの先頭に来ることがないため、区切りなしでも印とみなす。
-	if strings.HasPrefix(inner, "例えば") || strings.HasPrefix(inner, "たとえば") {
-		return true
+	// 「たとえばぼくが死んだら」のような曲名・作品名もあるため、「例えば」「たとえば」も直後が区切りのときだけ印とみなす。
+	for _, marker := range []string{"例えば", "たとえば"} {
+		if rest, ok := strings.CutPrefix(inner, marker); ok {
+			return startsWithMarkerDelimiter(rest, "、，,:：")
+		}
 	}
 	// 「例」は「例外」「例題」などの語の先頭でもあるため、直後が区切りのときだけ印とみなす。
 	if rest, ok := strings.CutPrefix(inner, "例"); ok {
