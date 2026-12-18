@@ -110,6 +110,8 @@ export type ProductionTemplateDiffSummary = {
 	unchangedResourceIds: ReadonlySet<string>
 	unchangedResourceTypes: ReadonlyMap<string, string>
 	arnReferenceDependents: ReadonlyMap<string, ReadonlyMap<string, ReadonlySet<string>>>
+	// 合成側と適用済みの両方で型が AWS::CDK::Metadata で、Properties.Analytics の文字列だけが異なるリソース。
+	changedCdkMetadataIds: ReadonlySet<string>
 }
 
 export type PreparedChangeSet = {
@@ -432,6 +434,27 @@ const isPureUnchangedSfnPolicy = (deployed: unknown, synthesized: unknown): bool
 	return util.isDeepStrictEqual(deployed, synthesized)
 }
 
+// CDK が合成時に付ける利用状況の記録（CDKMetadata）。Properties.Analytics には合成した Node.js の版などが入るため、
+// コードを変えなくても Node.js の版を上げるだけで値が変わる。AWS::CDK::Metadata は AWS 側の実体を持たず、
+// 更新しても他のリソースに影響しないので、本番の検査では「両側とも AWS::CDK::Metadata 型で、
+// Properties が Analytics の文字列 1 つだけ、それ以外の属性（Condition / Metadata / DependsOn 等）は完全一致」
+// のときに限り、Analytics の値の違いを許す。判定は論理 ID ではなく両側の Type で行う。
+const CDK_METADATA_RESOURCE_TYPE = 'AWS::CDK::Metadata'
+
+const hasOnlyAnalyticsProperty = (resource: Record<string, unknown>): boolean => {
+	const properties = resource.Properties
+	if (!isRecord(properties)) return false
+	const keys = Object.keys(properties)
+	return keys.length === 1 && keys[0] === 'Analytics' && typeof properties.Analytics === 'string'
+}
+
+const isCdkMetadataAnalyticsOnlyChange = (deployed: unknown, synthesized: unknown): boolean => {
+	if (!isRecord(deployed) || !isRecord(synthesized)) return false
+	if (deployed.Type !== CDK_METADATA_RESOURCE_TYPE || synthesized.Type !== CDK_METADATA_RESOURCE_TYPE) return false
+	if (!hasOnlyAnalyticsProperty(deployed) || !hasOnlyAnalyticsProperty(synthesized)) return false
+	return util.isDeepStrictEqual(withoutKey(deployed, 'Properties'), withoutKey(synthesized, 'Properties'))
+}
+
 const DAILY_BATCH_SFN_LOGICAL_ID = 'dailybatchsfn40EFB89E'
 // dailybatchsfn40EFB89E の完了通知（notify-on-success-sns）に含まれる既知の日本語 Message / Subject のみ。
 // CloudFormation の GetTemplate はこれら非 ASCII 文字を '?' に置き換えて返すため、この 2 か所の値位置についてのみ
@@ -587,6 +610,7 @@ export const compareProductionTemplates = (
 		unchangedResourceIds: new Set(),
 		unchangedResourceTypes: new Map(),
 		arnReferenceDependents: new Map(),
+		changedCdkMetadataIds: new Set(),
 	}
 	if (!isRecord(deployedTemplate) || !isRecord(synthesizedTemplate)) return empty
 	if (!isRecord(deployedTemplate.Resources) || !isRecord(synthesizedTemplate.Resources)) return empty
@@ -623,6 +647,7 @@ export const compareProductionTemplates = (
 	const unchangedSfnPolicyIds = new Set<string>()
 	const unchangedResourceIds = new Set<string>()
 	const unchangedResourceTypes = new Map<string, string>()
+	const changedCdkMetadataIds = new Set<string>()
 
 	for (const logicalId of synthesizedIds) {
 		const deployedRes = deployedTemplate.Resources[logicalId]
@@ -677,11 +702,16 @@ export const compareProductionTemplates = (
 			}
 			return empty
 		}
+		if (util.isDeepStrictEqual(deployedRes, synthesizedRes)) {
+			continue
+		}
+		if (isCdkMetadataAnalyticsOnlyChange(deployedRes, synthesizedRes)) {
+			changedCdkMetadataIds.add(logicalId)
+			continue
+		}
 		// 許可リスト外の全リソースは全属性（DeletionPolicy / UpdateReplacePolicy / DependsOn / Metadata / Properties 等）
 		// を含めて完全一致でなければ拒否する。
-		if (!util.isDeepStrictEqual(deployedRes, synthesizedRes)) {
-			return empty
-		}
+		return empty
 	}
 
 	return {
@@ -692,6 +722,7 @@ export const compareProductionTemplates = (
 		unchangedResourceIds,
 		unchangedResourceTypes,
 		arnReferenceDependents: collectArnReferenceDependents(synthesizedTemplate.Resources, unchangedResourceIds),
+		changedCdkMetadataIds,
 	}
 }
 
@@ -725,6 +756,7 @@ export const inspectProductionTemplateDiff = (
 		unchangedResourceIds: new Set(),
 		unchangedResourceTypes: new Map(),
 		arnReferenceDependents: new Map(),
+		changedCdkMetadataIds: new Set(),
 	}
 	if (!isRecord(templateDiffs)) return empty
 	const stackNames = Object.keys(templateDiffs)
@@ -783,6 +815,7 @@ export const inspectProductionTemplateDiff = (
 		unchangedResourceIds: new Set(),
 		unchangedResourceTypes: new Map(),
 		arnReferenceDependents: new Map(),
+		changedCdkMetadataIds: new Set(),
 	}
 }
 
@@ -1076,6 +1109,28 @@ export const validateProductionChangeSet = (
 			}
 			if (!hasPolicyDocumentReference || !summary.unchangedSfnPolicyIds.has(logicalId)) {
 				reject('sfn policy template document was modified')
+			}
+			continue
+		}
+
+		// テンプレート比較で「両側とも AWS::CDK::Metadata 型、Analytics の値だけが違う」と確かめたリソースに限り、
+		// Properties.Analytics の直接の変更だけを許す（置換・他の属性・他のプロパティ・参照による変更は拒否）。
+		if (summary.changedCdkMetadataIds.has(logicalId)) {
+			if (
+				rc.ResourceType !== CDK_METADATA_RESOURCE_TYPE ||
+				(rc.Replacement !== undefined && rc.Replacement !== 'False') ||
+				!scope!.every((s) => s === 'Properties')
+			) {
+				reject('disallowed cdk metadata change')
+			}
+			for (const detail of details!) {
+				if (
+					detail.Target?.Attribute !== 'Properties' ||
+					detail.Target?.Name !== 'Analytics' ||
+					detail.ChangeSource !== 'DirectModification'
+				) {
+					reject('cdk metadata change must be limited to Properties.Analytics')
+				}
 			}
 			continue
 		}
