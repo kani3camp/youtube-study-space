@@ -8,7 +8,7 @@ import (
 	"io"
 	"log/slog"
 	"strings"
-	"unicode"
+
 	"unicode/utf8"
 
 	"cloud.google.com/go/firestore"
@@ -575,12 +575,12 @@ func normalizeWorkNameTrendRankings(rankings []repository.WorkNameTrendRanking) 
 // 例は examples に別で保存されるため、ジャンル名に重ねて持たない（AI が指示を守らなかった場合の保険）。
 //
 // 誤って名前を削るほうが例が残るより害が大きいため、取り除くのは印がはっきりしたものだけにする。
-// 全角・半角どちらのかっこでも、かっこ内が次のいずれかで始まるものを外す。
-//   - 「例」の直後に全角・半角のコロンか空白が続く、または「例」だけ（「（例：英単語）」「（例 英単語）」「（例）」）
-//   - 「例えば」「たとえば」の直後に読点・カンマ・コロン・空白が続く（「（例えば、英単語）」）
+// 全角・半角どちらのかっこでも、かっこ内が「例」とコロン（全角・半角。間の空白は可）で始まるもの
+// （「（例：英単語、TOEIC）」）だけを外す。
 //
-// 英語の印（「e.g.」「for example」「eg」など）は、「ガンプラ（EG）」のように名前そのものと区別しきれず、
-// 誤って削る害が例が残る害より大きいため、外さない。英語の例のかっこ書きは生成の指示で防ぐ。
+// 「例えば」「たとえば」で始まるかっこ書きや英語の印（「e.g.」など）は、「たとえば、愛」「ガンプラ（EG）」の
+// ような作品名・名前そのものと区別しきれず、誤って削る害が例が残る害より大きいため、外さない。
+// これらの例のかっこ書きは生成の指示で防ぐ。
 //
 // 「C++（競プロ）」「Java（例外処理・ログ設計）」のような名前そのもののかっこ書きは残す。
 // 取り除いた結果が空になる場合は空文字を返す。呼び出し側が元の名前へ戻す。
@@ -626,28 +626,13 @@ func trailingParenthesisStart(s string) (int, bool) {
 	return 0, false
 }
 
-// isExampleMarkerContent は、かっこの中身が「例の印」で始まるかを返す。
+// isExampleMarkerContent は、かっこの中身が「例」とコロンで始まるかを返す。
+// 「例外」「例題」などの語や、区切りのない「例」は印とみなさない。
 func isExampleMarkerContent(inner string) bool {
-	inner = strings.TrimSpace(inner)
-
-	// 「たとえばぼくが死んだら」のような曲名・作品名もあるため、「例えば」「たとえば」も直後が区切りのときだけ印とみなす。
-	for _, marker := range []string{"例えば", "たとえば"} {
-		if rest, ok := strings.CutPrefix(inner, marker); ok {
-			return startsWithMarkerDelimiter(rest, "、，,:：")
-		}
+	rest, ok := strings.CutPrefix(strings.TrimSpace(inner), "例")
+	if !ok {
+		return false
 	}
-	// 「例」は「例外」「例題」などの語の先頭でもあるため、直後が区切りのときだけ印とみなす。
-	if rest, ok := strings.CutPrefix(inner, "例"); ok {
-		return startsWithMarkerDelimiter(rest, ":：")
-	}
-	return false
-}
-
-// startsWithMarkerDelimiter は、rest が空か、先頭が空白または delimiters のいずれかかを返す。
-func startsWithMarkerDelimiter(rest string, delimiters string) bool {
-	if rest == "" {
-		return true
-	}
-	next, _ := utf8.DecodeRuneInString(rest)
-	return unicode.IsSpace(next) || strings.ContainsRune(delimiters, next)
+	rest = strings.TrimSpace(rest)
+	return strings.HasPrefix(rest, ":") || strings.HasPrefix(rest, "：")
 }
