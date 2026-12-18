@@ -954,6 +954,8 @@ export const validateProductionChangeSetParameters = (
 
 const ALLOWED_LAMBDA_SCOPES = new Set(['Properties', 'Metadata'])
 const ALLOWED_BATCH_REPLACEMENTS = new Set(['True', 'False', 'Conditional'])
+const ALLOWED_CDK_METADATA_REPLACEMENTS = new Set(['False', 'Conditional'])
+const ALLOWED_CDK_METADATA_RECREATIONS = new Set(['Never', 'Conditionally'])
 
 // CloudFormation の実際の DescribeChangeSet 結果とテンプレート差分の両方を突き合わせ、
 // 許可対象以外の変更（新規作成・削除・ネットワーク・その他 IAM・Lambda 権限・API・シークレット・
@@ -1114,11 +1116,14 @@ export const validateProductionChangeSet = (
 		}
 
 		// テンプレート比較で「両側とも AWS::CDK::Metadata 型、Analytics の値だけが違う」と確かめたリソースに限り、
-		// Properties.Analytics の直接の変更だけを許す（置換・他の属性・他のプロパティ・参照による変更は拒否）。
+		// Properties.Analytics の直接の変更だけを許す。CloudFormation は AWS::CDK::Metadata の Analytics の変更を
+		// Replacement=Conditional / RequiresRecreation=Conditionally / Evaluation=Static / ChangeSource=DirectModification
+		// として返す（DEV の実測）。AWS::CDK::Metadata は AWS 側の実体を持たないので、Conditional も許す。
+		// Replacement=True、RequiresRecreation=Always、他の属性・プロパティ、参照による変更（CausingEntity あり）は拒否する。
 		if (summary.changedCdkMetadataIds.has(logicalId)) {
 			if (
 				rc.ResourceType !== CDK_METADATA_RESOURCE_TYPE ||
-				(rc.Replacement !== undefined && rc.Replacement !== 'False') ||
+				!ALLOWED_CDK_METADATA_REPLACEMENTS.has(rc.Replacement ?? 'False') ||
 				!scope!.every((s) => s === 'Properties')
 			) {
 				reject('disallowed cdk metadata change')
@@ -1127,9 +1132,12 @@ export const validateProductionChangeSet = (
 				if (
 					detail.Target?.Attribute !== 'Properties' ||
 					detail.Target?.Name !== 'Analytics' ||
-					detail.ChangeSource !== 'DirectModification'
+					!ALLOWED_CDK_METADATA_RECREATIONS.has(detail.Target?.RequiresRecreation ?? '') ||
+					detail.Evaluation !== 'Static' ||
+					detail.ChangeSource !== 'DirectModification' ||
+					detail.CausingEntity !== undefined
 				) {
-					reject('cdk metadata change must be limited to Properties.Analytics')
+					reject('cdk metadata change must be limited to a static Properties.Analytics update')
 				}
 			}
 			continue
