@@ -32,6 +32,11 @@ export type Menu = {
 	code: string
 	name: string
 	image: string
+	/**
+	 * 一覧（menu.json）に明記された番号。
+	 * Firestore の `menu` から読んだ品にはなく、その場合は並び順（1始まり）を番号とする。
+	 */
+	number?: number
 }
 
 export type SetDesiredMaxSeatsResponse = {

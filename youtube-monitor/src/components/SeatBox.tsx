@@ -13,6 +13,7 @@ import {
 } from 'react'
 import { useMeasuredText } from '../hooks/use-measured-text'
 import { validateString } from '../lib/common'
+import { isRemoteMenuImage } from '../lib/menu-image'
 import {
 	fitSingleLineSize,
 	fitWorkNameSize,
@@ -190,6 +191,7 @@ const DisplayName: FC<DisplayNameProps> = ({
 			alt="menu item"
 			src={menuImageSrc}
 			onError={onMenuImageError}
+			unoptimized={isRemoteMenuImage(menuImageSrc)}
 			css={memberOnly ? styles.memberMenuImage : styles.generalMenuImage}
 			width={30}
 			height={30}

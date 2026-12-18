@@ -15,6 +15,8 @@ import {
 	longestGenreTrend,
 	longNameMenuItems,
 	longNameTrend,
+	overlongNameMenuItems,
+	threeDigitMenuItems,
 } from '../dev/monitor-fixtures'
 import { startStoryClock } from '../dev/story-clock'
 import type { TextTone, TimeTheme } from '../lib/time-theme'
@@ -32,6 +34,8 @@ type MonitorStoryProps = {
 	crowdedPageIndex?: number
 	trend?: 'normal' | 'long' | 'longest' | 'empty'
 	longText?: boolean
+	/** メニュー欄の見本。未指定は Firestore の menu と同じ、並び順の番号。 */
+	menu?: keyof typeof menus
 }
 
 const trends = {
@@ -39,6 +43,13 @@ const trends = {
 	long: longNameTrend,
 	longest: longestGenreTrend,
 	empty: emptyTrend,
+}
+
+/** 一覧（menu.json）から読んだときの見本。番号は一覧に明記された値で、販売中が0件なら空。 */
+const menus = {
+	threeDigits: threeDigitMenuItems,
+	overlongNames: overlongNameMenuItems,
+	nothingOnSale: [],
 }
 
 const MonitorStory: FC<MonitorStoryProps> = ({
@@ -49,6 +60,7 @@ const MonitorStory: FC<MonitorStoryProps> = ({
 	crowdedPageIndex,
 	trend = 'normal',
 	longText = false,
+	menu,
 }) => {
 	// 席の入室・退室時刻は見本の時計から作るため、時刻を変えたときも作り直す。
 	// biome-ignore lint/correctness/useExhaustiveDependencies: startsAt は現在時刻を通して結果を変える
@@ -64,7 +76,9 @@ const MonitorStory: FC<MonitorStoryProps> = ({
 			// 時間帯や時刻を選び直したら、30秒の変化を待たずに変わり終えた画面を見せる。
 			key={`${timeTheme}-${textTone}-${startsAt}`}
 			presentation={{ timeTheme, textTone, contrastBridge: false }}
-			menuItems={longText ? longNameMenuItems : fixtureMenuItems}
+			menuItems={
+				menu ? menus[menu] : longText ? longNameMenuItems : fixtureMenuItems
+			}
 			bgm={
 				longText ? (
 					<BgmLabel
@@ -99,6 +113,7 @@ const meta = {
 	argTypes: {
 		room: { control: 'select', options: fixtureRoomNames },
 		trend: { control: 'select', options: Object.keys(trends) },
+		menu: { control: 'select', options: [undefined, ...Object.keys(menus)] },
 		crowdedPageIndex: {
 			control: { type: 'number', min: 0, max: 28, step: 1 },
 		},
@@ -250,4 +265,19 @@ export const CrowdedMember: Story = {
 export const EmptyTrend: Story = {
 	name: '作業トレンドの集計前',
 	args: { trend: 'empty' },
+}
+
+export const MenuThreeDigitNumbers: Story = {
+	name: 'メニュー欄・3桁の番号（一覧の番号）',
+	args: { menu: 'threeDigits' },
+}
+
+export const MenuOverlongNames: Story = {
+	name: 'メニュー欄・長い品名（一覧の番号）',
+	args: { menu: 'overlongNames' },
+}
+
+export const MenuNothingOnSale: Story = {
+	name: 'メニュー欄・販売中0件（一覧の番号）',
+	args: { menu: 'nothingOnSale' },
 }
