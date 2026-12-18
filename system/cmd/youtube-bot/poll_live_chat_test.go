@@ -114,7 +114,7 @@ func TestPollLiveChatPageResumesFromSavedTokenAfterHTTP500(t *testing.T) {
 	// HTTP 500: エラーを返し、取得位置を保存せず、返信もしない。
 	pageToken, err := app.GetNextPageToken(ctx, nil)
 	require.NoError(t, err)
-	_, _, err = pollLiveChatPage(ctx, app, ngWords, pageToken)
+	_, _, err = pollLiveChatPage(ctx, app, ngWords, false, pageToken)
 	var apiErr *googleapi.Error
 	require.ErrorAs(t, err, &apiErr)
 	assert.Equal(t, http.StatusInternalServerError, apiErr.Code)
@@ -124,7 +124,7 @@ func TestPollLiveChatPageResumesFromSavedTokenAfterHTTP500(t *testing.T) {
 	// 復旧後: 同じ取得位置で再取得し、新着分に1回だけ返信して取得位置を進める。
 	pageToken, err = app.GetNextPageToken(ctx, nil)
 	require.NoError(t, err)
-	_, pollingIntervalMillis, err := pollLiveChatPage(ctx, app, ngWords, pageToken)
+	_, pollingIntervalMillis, err := pollLiveChatPage(ctx, app, ngWords, false, pageToken)
 	require.NoError(t, err)
 	assert.Equal(t, 2000, pollingIntervalMillis)
 	assert.Equal(t, int32(2), listCalls.Load())

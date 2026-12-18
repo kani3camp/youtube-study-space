@@ -239,12 +239,16 @@ func serveBot(ctx context.Context, config bootConfig, unattended bool, app *work
 	stopChatHintJudge := app.StartChatHintJudge(ctx, os.Getenv)
 	defer stopChatHintJudge()
 
+	// DEV のテスト配信だけ、チャットした全員をメンバーとして扱う（認証情報と Firestore の接続先がどちらも DEV のときだけ有効）。
+	treatAllChatAsMembers := configureDevTreatAllChatAsMembersForConnection(ctx, os.Getenv(DevTreatAllChatAsMembersEnv), config.clientOption, app.Repository.FirestoreClient())
+
 	loop := chatLoop{
-		app:                app,
-		ngWordConfig:       ngWordConfig,
-		checkMaxSeats:      func(ctx context.Context) { checkDesiredMaxSeats(ctx, app) },
-		maxSeatsInterval:   time.Duration(app.Configs.Constants.CheckDesiredMaxSeatsIntervalSec) * time.Second,
-		minPollingInterval: time.Duration(app.Configs.Constants.SleepIntervalMilli) * time.Millisecond,
+		app:                   app,
+		ngWordConfig:          ngWordConfig,
+		treatAllChatAsMembers: treatAllChatAsMembers,
+		checkMaxSeats:         func(ctx context.Context) { checkDesiredMaxSeats(ctx, app) },
+		maxSeatsInterval:      time.Duration(app.Configs.Constants.CheckDesiredMaxSeatsIntervalSec) * time.Second,
+		minPollingInterval:    time.Duration(app.Configs.Constants.SleepIntervalMilli) * time.Millisecond,
 	}
 	loop.run(ctx, stopCtx)
 
@@ -285,11 +289,13 @@ type chatApp interface {
 
 // chatLoop は、チャットを取得して処理するループ。
 type chatLoop struct {
-	app                chatApp
-	ngWordConfig       workspaceapp.NGWordConfig
-	checkMaxSeats      func(ctx context.Context)
-	maxSeatsInterval   time.Duration
-	minPollingInterval time.Duration
+	app          chatApp
+	ngWordConfig workspaceapp.NGWordConfig
+	// treatAllChatAsMembers が true のとき、発言者を YouTube API の値にかかわらずメンバーとして ProcessMessage へ渡す。
+	treatAllChatAsMembers bool
+	checkMaxSeats         func(ctx context.Context)
+	maxSeatsInterval      time.Duration
+	minPollingInterval    time.Duration
 }
 
 // run は stopCtx がキャンセルされるまでチャットの取得と処理を繰り返す。
@@ -333,7 +339,7 @@ func (l *chatLoop) run(ctx, stopCtx context.Context) {
 		}
 
 		// fetch and process chat messages
-		lastChatFetched, pollingIntervalMillis, err := pollLiveChatPage(ctx, l.app, l.ngWordConfig, pageToken)
+		lastChatFetched, pollingIntervalMillis, err := pollLiveChatPage(ctx, l.app, l.ngWordConfig, l.treatAllChatAsMembers, pageToken)
 		if err != nil {
 			chatNotice.failed(ctx, err)
 			waitSeconds := CalculateRetryIntervalSec(RetryIntervalCalculationBase, chatNotice.count)
@@ -353,7 +359,7 @@ func (l *chatLoop) run(ctx, stopCtx context.Context) {
 
 // pollLiveChatPage は pageToken の位置からチャットを1ページ取得し、取得位置を保存してからメッセージを処理する。
 // 取得に失敗したときは取得位置を保存せず、メッセージも処理しない。呼び出し元は保存済みの同じ取得位置から再試行する。
-func pollLiveChatPage(ctx context.Context, app chatApp, ngWordConfig workspaceapp.NGWordConfig, pageToken string) (time.Time, int, error) {
+func pollLiveChatPage(ctx context.Context, app chatApp, ngWordConfig workspaceapp.NGWordConfig, treatAllChatAsMembers bool, pageToken string) (time.Time, int, error) {
 	chatMessages, nextPageToken, pollingIntervalMillis, err := app.ListLiveChatMessages(ctx, pageToken)
 	if err != nil {
 		return time.Time{}, 0, fmt.Errorf("fetch live chat page: %w", err)
@@ -389,7 +395,7 @@ func pollLiveChatPage(ctx context.Context, app chatApp, ngWordConfig workspaceap
 		profileImageURL := youtubebot.ExtractAuthorProfileImageURL(chatMessage)
 		isModerator := youtubebot.IsChatMessageByModerator(chatMessage)
 		isOwner := youtubebot.IsChatMessageByOwner(chatMessage)
-		isMember := isOwner || youtubebot.IsChatMessageByMember(chatMessage)
+		isMember := chatAuthorIsMember(youtubebot.IsChatMessageByMember(chatMessage), isOwner, treatAllChatAsMembers)
 		if err := app.ProcessMessage(ctx, ngWordConfig, message, channelID, displayName, profileImageURL, isModerator, isOwner, isMember); err != nil {
 			app.MessageToOwnerWithError(ctx, "error in ProcessMessage()", err)
 		}
