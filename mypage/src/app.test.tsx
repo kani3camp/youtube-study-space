@@ -508,14 +508,31 @@ describe('app interactive flows', () => {
 		})
 		await flush()
 		expect(button('ログアウトを再試行')).toBeNull()
-		const start = button('YouTubeで本人確認を始める')
-		expect(start?.disabled).toBe(true)
-		for (const consent of document.querySelectorAll<HTMLInputElement>(
-			'main input[type="checkbox"]',
-		))
-			await act(async () => {
-				consent.click()
-			})
+		// 依頼の本人確認では、チェックボックスの代わりに、両文書へのリンクを添えたボタン1つで同意する。
+		expect(document.querySelector('main input[type="checkbox"]')).toBeNull()
+		const start = button('同意して本人確認を始める')
+		expect(start?.disabled).toBe(false)
+		const consent = start?.previousElementSibling
+		expect(consent?.textContent).toBe(
+			'プライバシーポリシーと利用規約をご確認ください。「同意して本人確認を始める」を押すと、両方に同意してGoogleの認証画面へ進みます。',
+		)
+		expect(
+			[...(consent?.querySelectorAll('a') ?? [])].map((link) =>
+				link.getAttribute('href'),
+			),
+		).toEqual(['/privacy', '/terms'])
+		// 同意しない人には、YouTubeを使わずに連絡できる窓口を示す。
+		const alternative = start?.nextElementSibling
+		expect(alternative?.textContent).toBe(
+			'同意しない場合や、Google連携を解除済みなどでこの方法を利用できない場合は、お問い合わせからご連絡ください。個別の確認方法をご案内します。',
+		)
+		expect(alternative?.querySelector('a')?.getAttribute('href')).toBe(
+			'/contact',
+		)
+		// 押す前には、何も送らない。
+		expect(
+			request.mock.calls.filter(([path]) => path === '/api/auth/youtube/start'),
+		).toHaveLength(0)
 		await act(async () => {
 			start?.click()
 		})
@@ -524,8 +541,13 @@ describe('app interactive flows', () => {
 			([path]) => path === '/api/auth/youtube/start',
 		)
 		expect(started).toHaveLength(1)
-		expect(JSON.parse(String(started[0]?.[1]?.body))).toMatchObject({
+		// ボタンを押した時点で、通常のログインと同じ同意の項目と現在の版を送る。
+		expect(JSON.parse(String(started[0]?.[1]?.body))).toEqual({
 			supportChallenge: challenge,
+			privacyPolicyVersion: 'p1',
+			privacyAccepted: true,
+			termsVersion: 't1',
+			termsAccepted: true,
 		})
 		expect(started[0]?.[1]?.headers).not.toHaveProperty('Authorization')
 	})
