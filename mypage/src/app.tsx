@@ -613,9 +613,11 @@ export function createApp(
 			)
 		if (state.phase === 'authenticated' && !search.logout && !supportMode)
 			return <Navigate to="/mypage" />
+		// 依頼の本人確認では、両文書へのリンクを添えたボタンを押すことが同意になる。
+		// 押した時点で、通常のログインと同じく同意の項目と現在の版を送る。
+		const consented = supportMode || (privacy && terms)
 		const start = async () => {
-			if (controller.current || !privacy || !terms || search.supportInvalid)
-				return
+			if (controller.current || !consented || search.supportInvalid) return
 			const current = new AbortController()
 			controller.current = current
 			setBusy(true)
@@ -652,13 +654,6 @@ export function createApp(
 							? 'ご依頼の本人確認のため、対象のYouTubeチャンネルをGoogleの認証手続きで確認します。確認が終わりましたら、ご依頼に対応します。'
 							: 'YouTubeチャンネルを確認して、自分の作業記録を表示します。Googleアカウントのメールアドレスではなく、確認したYouTubeチャンネルが作業部屋のアカウントになります。'}
 					</p>
-					{supportMode && (
-						<p>
-							Google連携を解除済みなどでログインや本人確認を利用できない場合は、まず
-							<Link to="/contact">お問い合わせ</Link>
-							からご連絡ください。個別の確認方法をご案内します。
-						</p>
-					)}
 					{state.phase === 'restricted' && !supportMode && (
 						<p className="notice" role="status">
 							現在のチャンネルではマイページを利用できません。新しくYouTubeチャンネルを確認してログインできます。
@@ -727,34 +722,43 @@ export function createApp(
 									本人確認リンクが無効です。お問い合わせから新しいリンクをご依頼ください。
 								</p>
 							)}
-							<label className="consent-label">
-								<input
-									type="checkbox"
-									checked={privacy}
-									onChange={(e) => setPrivacy(e.target.checked)}
-								/>
-								<span>
-									<Link to="/privacy">プライバシーポリシー</Link>
-									を確認し、同意します
-								</span>
-							</label>
-							<label className="consent-label">
-								<input
-									type="checkbox"
-									checked={terms}
-									onChange={(e) => setTerms(e.target.checked)}
-								/>
-								<span>
-									<Link to="/terms">利用規約</Link>を確認し、同意します
-								</span>
-							</label>
+							{supportMode ? (
+								<p>
+									<Link to="/privacy">プライバシーポリシー</Link>と
+									<Link to="/terms">利用規約</Link>
+									をご確認ください。「同意して本人確認を始める」を押すと、両方に同意してGoogleの認証画面へ進みます。
+								</p>
+							) : (
+								<>
+									<label className="consent-label">
+										<input
+											type="checkbox"
+											checked={privacy}
+											onChange={(e) => setPrivacy(e.target.checked)}
+										/>
+										<span>
+											<Link to="/privacy">プライバシーポリシー</Link>
+											を確認し、同意します
+										</span>
+									</label>
+									<label className="consent-label">
+										<input
+											type="checkbox"
+											checked={terms}
+											onChange={(e) => setTerms(e.target.checked)}
+										/>
+										<span>
+											<Link to="/terms">利用規約</Link>を確認し、同意します
+										</span>
+									</label>
+								</>
+							)}
 							<button
 								className="button primary full-width"
 								type="button"
 								onClick={() => void start()}
 								disabled={
-									!privacy ||
-									!terms ||
+									!consented ||
 									busy ||
 									!!runtime.unavailable ||
 									!!search.supportInvalid
@@ -763,9 +767,16 @@ export function createApp(
 								{busy
 									? '手続きを開始しています…'
 									: supportMode
-										? 'YouTubeで本人確認を始める'
+										? '同意して本人確認を始める'
 										: 'YouTubeでログイン'}
 							</button>
+							{supportMode && (
+								<p>
+									同意しない場合や、Google連携を解除済みなどでこの方法を利用できない場合は、
+									<Link to="/contact">お問い合わせ</Link>
+									からご連絡ください。個別の確認方法をご案内します。
+								</p>
+							)}
 							{error && <p role="alert">{error}</p>}
 						</>
 					)}
