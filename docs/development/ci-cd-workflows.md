@@ -352,12 +352,14 @@ PR Plan を DEV 手動 Plan に統合する #1527 の取り込み後、以下の
 
 コード変更だけでは既存 GCP WIF の初回限定条件は変わりません。統合ブランチ取り込み後、認証済み管理端末から DEV の 2 つの provider condition を更新してください（AWS trust・権限・SA・PROD は変更せず、手動 dispatch の初回限定条件も維持します）。
 
-Core の condition は、オーナーだけの `bootstrap_normal_ops.OWNER_CONDITION` と、4.6 の委任の節を加えた `DELEGATED_CONDITION` の 2 つです。このスクリプトは既定（`CORE_DELEGATION=keep`）で、現在の Core の condition の委任の有無を保ちます。オーナー経路の復旧で委任の節を加えることも、有効な委任を外すこともありません。委任を加えるのは 4.6 の手順 2（`CORE_DELEGATION=delegated`）、外すのは 4.6 の停止（`CORE_DELEGATION=owner-only`）だけです。予定の 2 つと一致せず、委任の痕跡（`terraform-dev.yml` や委任先の ID・login）を含む condition は、`keep` では更新せずに止まるため、`owner-only` か `delegated` を明示します。
+Core と MyPage の condition は、どちらもオーナーだけの値（Core は `bootstrap_normal_ops.OWNER_CONDITION`、MyPage は `MYPAGE_TARGET=development` の `foundation_contract.py provider-condition owner-only`。どちらも #1873 以前と同じ）と、4.6 の委任の節を加えた値（`DELEGATED_CONDITION` / `provider-condition delegated`）の 2 つです。スクリプトは委任の扱い `WIF_DELEGATION` の明示を求め（省略や未知の値では何も読まずに止まります）、同じ扱いを両 provider に使います。`keep` は両 provider の現在の委任の有無をそれぞれ保ち、オーナー経路の復旧で委任の節を加えることも、有効な委任を外すこともありません。委任を加えるのは 4.6 の手順 2（`delegated`）、外すのは 4.6 の停止（`owner-only`）だけです。予定の 2 つと一致せず委任の痕跡（`terraform-dev.yml` や委任先の ID・login）を含む condition が一つでもあると、`keep` ではどちらも更新せずに止まるため、`owner-only` か `delegated` を明示します。
+
+スクリプトは、両 provider の読み取り（`describe`）と更新後の値の判定（Core は `desired_condition`、MyPage は `provider-condition <扱い>` に現在値を標準入力で渡す）を、最初の更新より前にすべて済ませます。読み取りや判定が一つでも失敗した場合（非 0 の終了。途中まで出力していても使いません）、空の値を返した場合、判定できない場合は、どちらも更新せずに `nothing was updated` で止まります。更新するのは予定の値と現在値が異なる provider だけで、`update-oidc` は condition だけを変えます（attribute mapping・SA の権限・AWS trust・PROD は変えません）。
 
 ```bash
-# リポジトリルートで実行: 現在のソースから condition を生成し、更新後に完全一致を検証
-# CORE_DELEGATION: keep（既定。委任の有無を保つ）/ owner-only（4.6 の停止）/ delegated（4.6 の手順 2）
-CORE_DELEGATION=keep python3 - <<'PY'
+# リポジトリルートで実行: 両 provider を読んで更新後の値を先に決め、異なるものだけ更新して完全一致を読み戻す
+# WIF_DELEGATION（必須）: keep（委任の有無を保つ）/ owner-only（4.6 の停止）/ delegated（4.6 の手順 2）
+WIF_DELEGATION=keep python3 - <<'PY'
 import os
 import subprocess
 import sys
@@ -366,24 +368,87 @@ sys.path.insert(0, 'infra/gcp/scripts')
 import bootstrap_normal_ops as core
 
 project = 'test-youtube-study-space'
-mode = os.environ['CORE_DELEGATION']
+pools = ('terraform-normal', 'mypage-foundation')
+mode = os.environ.get('WIF_DELEGATION')
+if mode not in core.MODES:
+    raise SystemExit('WIF_DELEGATION must be keep, owner-only or delegated; nothing was updated')
 command = ['gcloud', 'iam', 'workload-identity-pools', 'providers']
-for pool in ('terraform-normal', 'mypage-foundation'):
-    scope = ['github-actions', '--project=' + project, '--location=global', '--workload-identity-pool=' + pool]
+mypage = [sys.executable, 'infra/mypage-platform/scripts/foundation_contract.py', 'provider-condition']
+mypage_env = os.environ | {'MYPAGE_TARGET': 'development'}
+failures = (subprocess.CalledProcessError, OSError, ValueError)
+
+
+def scope(pool):
+    return ['github-actions', '--project=' + project, '--location=global', '--workload-identity-pool=' + pool]
+
+
+def nonempty(value, what):
+    if not value.strip():
+        raise ValueError('empty ' + what)
+    return value.strip()
+
+
+def describe(pool):
+    # check_output: a non-zero exit discards any partial output.
+    return nonempty(subprocess.check_output(
+        [*command, 'describe', *scope(pool), '--format=value(attributeCondition)'], text=True), pool + ' condition')
+
+
+def planned(pool, current, wanted):
     if pool == 'terraform-normal':
-        current = subprocess.check_output([*command, 'describe', *scope, '--format=value(attributeCondition)'], text=True).strip()
-        condition = core.desired_condition(current, mode)
+        return core.desired_condition(current, wanted)
+    return nonempty(subprocess.check_output([*mypage, wanted], input=current or '', text=True, env=mypage_env),
+                    'MyPage provider-condition ' + wanted)
+
+
+# 1. Read both and decide every value before any update.
+try:
+    before = {pool: describe(pool) for pool in pools}
+    desired = {pool: planned(pool, before[pool], mode) for pool in pools}
+    known = {pool: {planned(pool, None, name): name for name in ('owner-only', 'delegated')} for pool in pools}
+except failures as error:
+    raise SystemExit('WIF condition not decided (' + type(error).__name__ + '); nothing was updated')
+
+
+def dev_caller(pool, actual):
+    return {'delegated': 'present', 'owner-only': 'absent'}.get(known[pool].get(actual), 'unknown')
+
+
+def report(pool):
+    try:
+        actual = describe(pool)
+    except failures:
+        return pool + ': now=unreadable; dev_caller=unknown'
+    names = [name for name, value in (('before', before[pool]), ('planned', desired[pool])) if actual == value]
+    return pool + ': now=' + ('+'.join(names) or 'other') + '; dev_caller=' + dev_caller(pool, actual)
+
+
+# 2. Update only what differs, then read each back.
+for pool in pools:
+    try:
+        if desired[pool] != before[pool]:
+            subprocess.run([*command, 'update-oidc', *scope(pool), '--attribute-condition=' + desired[pool], '--quiet'], check=True)
+        actual = describe(pool)
+    except failures as error:
+        actual, reason = None, type(error).__name__
     else:
-        condition = subprocess.check_output([sys.executable, 'infra/mypage-platform/scripts/foundation_contract.py', 'provider-condition'],
-            text=True, env=os.environ | {'MYPAGE_TARGET': 'development'}).strip()
-    subprocess.run([*command, 'update-oidc', *scope, '--attribute-condition=' + condition, '--quiet'], check=True)
-    actual = subprocess.check_output([*command, 'describe', *scope, '--format=value(attributeCondition)'], text=True).strip()
-    if actual != condition:
-        raise SystemExit('WIF condition readback mismatch: ' + pool)
-    state = '; dev_caller=' + ('present' if core.delegation(actual) == 'delegated' else 'absent') if pool == 'terraform-normal' else ''
-    print(pool + ': condition readback PASS' + state)
+        reason = 'readback mismatch'
+    if actual != desired[pool]:
+        print('WIF condition update stopped at ' + pool + ' (' + reason + '); re-read both providers:', file=sys.stderr)
+        for each in pools:
+            print('  ' + report(each), file=sys.stderr)
+        raise SystemExit('do not continue; see 4.5「途中で止まったとき」')
+    unchanged = ' (unchanged)' if actual == before[pool] else ''
+    print(pool + ': condition readback PASS' + unchanged + '; dev_caller=' + dev_caller(pool, actual))
 PY
 ```
+
+**途中で止まったとき。** 更新を始めた後に止まった場合（2 件目の `update-oidc` の失敗や、読み戻しの不一致）、スクリプトは両 provider を読み直し、それぞれの現在値が変更前（`before`）・予定（`planned`）・それ以外（`other`）・読めない（`unreadable`）のどれかと、委任の節の有無（`dev_caller`）を表示して止まります。`update-oidc` が失敗を返しても反映済みのことがあるため、この表示（または同じ `describe`）で判断します。両方が `PASS` になるまで、4.6 の後続（AWS State role・ポリシーの変更）にも PR Plan の再実行確認にも進みません。
+
+- 原因を解消したら、同じ `WIF_DELEGATION` で再実行します。判定は現在値からやり直し、予定どおりの provider は更新しません（`keep` で反映済みの Core も同じ値のまま）。
+- 4.6 の手順 2（`delegated`）を取りやめる場合は、`WIF_DELEGATION=owner-only` で両方をオーナーだけの値に戻します（手順 2 の前に両方がオーナーだけの値であることを確かめているため、変更前と同じになります）。
+- 停止（`owner-only`）が途中で止まった場合は、4.6 の停止のとおり caller と reusable のポリシーから `chee-su` を外し済みであることを確かめてから、同じ `owner-only` で再実行します。
+- `other` や `unreadable` が残る場合は、控えておいた変更前の定義と突き合わせて予定外の変更の原因を調べ、決まるまで更新しません。
 
 `bootstrap_normal_ops.py` の再実行も、既定で Core の委任の有無を保ちます（`--wif-delegation=owner-only` で外す。加える指定はありません）。
 
@@ -398,13 +463,13 @@ PY
 オーナーの既存の非 `main` ブランチからの Core 手動実行、Core / MyPage のオーナー PR Plan、MyPage の既存手動実行・image build の条件を維持します。共有 Environment を一律に `dev` に制限すると、既存の実行元 ref や `refs/pull/<n>/merge` を使う経路が止まります。保護を確認できない間は、新入口を未登録のまま全体ブロック下に置き、Terraform の委任用 trust の反映と委任先の許可を保留します。
 
 1. **オーナー限定で登録**。対象ポリシーと DEV trust の変更前の定義を控えます。`terraform-dev.yml` の `workflow_dispatch` をオーナーだけに許す個別ポリシーを作り、対象パス・actor・event・`active` を読み戻します。その後に限り、`.github/workflows/terraform-dev.yml` を「Block unregistered workflows」の除外リストに追加します。除外リストを読み戻し、3.6 の checker から Terraform の未登録指定を外して照合します。`terraform.yml` の「Restrict Terraform execution」は維持します。
-2. **GCP WIF 2 件**。Core（`terraform-normal`）と MyPage（`mypage-foundation`）の provider condition を、4.5 のスクリプトを `CORE_DELEGATION=delegated` にして同じ SHA から更新し、予定した条件との完全一致を読み戻します。Core に委任の節を加える操作はこの手順だけです。Core は `python3 infra/gcp/scripts/enable_normal_integration.py --verify-gcp` でも照合します（`dev_caller=present`）。
-3. **AWS State role 4 件**。Core の `youtube-study-space-terraform-dev-plan` / `-apply` は `python3 infra/gcp/scripts/enable_normal_integration.py --print-aws-trust plan|apply`、MyPage の `youtube-study-space-mypage-dev-plan` / `-apply` は [MyPage 基盤の手順](../../infra/mypage-platform/README.md) で候補を生成します。既存の節・文を保持し、`terraform-dev.yml` 専用の文だけが加わることを確認して反映します。適用後の trust を候補と照合し、Core は `--verify-aws` の `dev_caller=plan=present,apply=present` も確認します。
+2. **GCP WIF 2 件**。先に同じ SHA から 4.5 のスクリプトを `WIF_DELEGATION=keep` で実行し、両 provider が `dev_caller=absent` の `PASS`（オーナーだけの値）であることを確かめます。続けて `WIF_DELEGATION=delegated` で Core（`terraform-normal`）と MyPage（`mypage-foundation`）の provider condition を更新し、予定した条件との完全一致を読み戻します（両方 `dev_caller=present`）。委任の節を加える操作はこの手順だけです。Core は `python3 infra/gcp/scripts/enable_normal_integration.py --verify-gcp` でも照合します（`dev_caller=present`）。途中で止まった場合は 4.5 の「途中で止まったとき」に従い、両方が `PASS` になるまで手順 3 に進みません。
+3. **AWS State role 4 件**。最初の `aws iam update-assume-role-policy` より前に、4 件すべての現在の trust を読み、候補を生成して差分を確かめます。Core の `youtube-study-space-terraform-dev-plan` / `-apply` は `python3 infra/gcp/scripts/enable_normal_integration.py --print-aws-trust plan|apply`、MyPage の `youtube-study-space-mypage-dev-plan` / `-apply` は [MyPage 基盤の手順](../../infra/mypage-platform/README.md) の `trust-policy <AWS アカウント ID> plan|apply delegated`（DEV は委任の扱いの明示が必須）で候補を生成し、MyPage は現在の trust が同じコマンドの `owner-only` の出力と一致することも確かめます。既存のオーナーの経路を保ち、`terraform-dev.yml` 専用の文だけが加わることを確認して 1 件ずつ反映します。適用後の trust を候補と照合し、Core は `--verify-aws` の `dev_caller=plan=present,apply=present` も確認します。生成・照合のどれかが失敗した場合は 1 件も更新しません。反映の途中で失敗や読み戻しの不一致が起きた場合は後続を止め、4 件すべてを読み直して変更前か候補かを確かめます。原因を解消して同じ候補で残りを反映するか、取りやめる場合は反映済みの role を変更前の定義（MyPage は `owner-only` の出力）に戻して読み戻します。
 4. **オーナーによる確認**。オーナーが `dev` から `Terraform DEV` の `operation=plan` を `component=core` と `component=mypage` で各 1 回実行し、対象 SHA、認証、native Plan、契約検査を確認します。既存のオーナー経路が有効で、DEV の MyPage の削除承認が引き続きオーナー限定であることも確かめます。
 5. **委任先の許可は最後**。Secret 配布の保護が引き続き有効であることを再確認してから、`gcp-terraform-authenticated.yml` と `mypage-foundation-authenticated.yml` だけに、オーナーと `chee-su` の `workflow_call` を許す個別保護を作成します。読み戻して有効であることを確認した後に、共有の「Protect authenticated reusable workflows」からこの 2 本だけを外します。個別・共有ポリシーの対象と重複時の実効保護を確認し、最後に `terraform-dev.yml` の `workflow_dispatch` に `chee-su` を加えます。各更新後に GET で確認し、他の reusable と `pull_request` の許可範囲を維持します。途中失敗や読み戻し不一致があれば後続を止め、変更済みの範囲を確定します。
 6. **委任先による確認**。`chee-su` で `gh workflow run terraform-dev.yml --ref dev -f operation=plan -f component=core`（続けて `component=mypage`）を実行し、対象 SHA・`workflow_dispatch`・actor と triggering actor・attempt 1 と Plan の成功を確認します。Apply と MyPage の削除は、実際に変更が必要な作業で別途確認します。
 
-停止時はまず caller の `workflow_dispatch` から `chee-su` を外して読み戻し、対象 Run の進行中・承認待ちを確認して必要に応じてキャンセルします。続けて 2 本の reusable から `chee-su` を外し、DEV 専用 caller の文・節だけを AWS State role 4 件と GCP WIF 2 件から外して復旧値を読み戻します（Core の GCP は 4.5 のスクリプトを `CORE_DELEGATION=owner-only` で実行。Core の `--verify-aws` は `dev_caller=plan=absent,apply=absent`、`--verify-gcp` は `dev_caller=absent`、MyPage の GCP は provider の condition を復旧値と比較）。発行済みの一時資格情報は有効期限まで残り得ます。
+停止時はまず caller の `workflow_dispatch` から `chee-su` を外して読み戻し、対象 Run の進行中・承認待ちを確認して必要に応じてキャンセルします。続けて 2 本の reusable から `chee-su` を外し、DEV 専用 caller の文・節だけを AWS State role 4 件と GCP WIF 2 件から外して復旧値を読み戻します（GCP の 2 件は 4.5 のスクリプトを `WIF_DELEGATION=owner-only` で実行し、両方 `dev_caller=absent` の `PASS` を確認。Core は `--verify-gcp` の `dev_caller=absent` と `--verify-aws` の `dev_caller=plan=absent,apply=absent`、MyPage の AWS は 2 role とも `trust-policy <AWS アカウント ID> plan|apply owner-only` の出力との一致を確認。途中で止まった場合は 4.5 の「途中で止まったとき」と手順 3 の扱いに従います）。発行済みの一時資格情報は有効期限まで残り得ます。
 
 ポリシーを戻す場合、reusable は共有のオーナー限定保護を復元して有効と確認してから個別保護を外します。新 caller を再び未登録にする場合は、除外リストから外して全体ブロックを確認してから個別保護を外します。入口がツリーに残る間は 3.6 の未登録指定で確認します。復旧後もオーナーの既存経路と Secret の配布保護を確認します。
 

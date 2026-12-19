@@ -172,9 +172,18 @@ class TerraformDevWorkflowTest(unittest.TestCase):
         # MyPage accepts terraform-dev.yml in its own change (#1897). Before it, the MyPage
         # preflight rejects this caller before any credential and the MyPage trust does not name it;
         # after it, both admit it. Either way the caller, the preflight and the trust agree.
+        # After #1897 the trust names the caller only in its delegated form (the explicit 4.6 step), never in
+        # the owner-only form that initial build and recovery keep.
         contract = foundation_contract()
-        condition = contract.provider_condition()
-        trust = json.dumps([contract.trust_policy('123456789012', kind) for kind in ('plan', 'apply')])
+        if hasattr(contract, 'provider_conditions'):
+            condition = contract.provider_conditions()['delegated']
+            trust = json.dumps([contract.trust_policies('123456789012', kind)['delegated'] for kind in ('plan', 'apply')])
+            owner_only = json.dumps([contract.provider_conditions()['owner-only']] +
+                                    [contract.trust_policies('123456789012', kind)['owner-only'] for kind in ('plan', 'apply')])
+            self.assertNotIn(DEV_CALLER, owner_only)
+        else:
+            condition = contract.provider_condition()
+            trust = json.dumps([contract.trust_policy('123456789012', kind) for kind in ('plan', 'apply')])
         named = DEV_CALLER in condition
         self.assertEqual(DEV_CALLER in trust, named)
         for actor in (OWNER, DELEGATE):
