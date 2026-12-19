@@ -34,6 +34,9 @@ func TestContainsSensitiveTextRejectsJoinedSeparators(t *testing.T) {
 		"英語の長文。数学も", "第3章.練習問題", "数学。世界史 30分", "e.g. 数学", "e.g.数学", "1.a の問題",
 		// 数字が区切りをはさんで続くもの（短い IPv4 アドレス・版の番号）。小数の例外に当たらない。
 		"サーバー 10.0.0.1 の設定", "10.0.0.1", "1.2.3 の範囲 30分", "1.5.3", "3.5.1時間",
+		// スキームのない IPv6・ポート付きのホスト名。時刻も同じ形なので送らない。
+		"::1", "::1 を見る 35分", "fe80::1", "fe80::1 の設定 35分", "localhost:8080", "localhost:8080 を開く 35分",
+		"localhost：8080", "fe80::", "10:30 まで数学", "英語：長文",
 	} {
 		assert.True(t, ContainsSensitiveText(text), text)
 	}
@@ -43,7 +46,7 @@ func TestContainsSensitiveTextRejectsJoinedSeparators(t *testing.T) {
 func TestContainsSensitiveTextSendsTextWithoutJoinedSeparators(t *testing.T) {
 	for _, text := range []string{
 		"数学", "英語の長文", "資格の勉強 30分", "1.5時間 数学", "math 1.5h", "３．５時間 数学", "3.5 hours studied",
-		"宿題を終える。 30分", "宿題を終える。", ".com だけ", "3.5時間。", "1.5 と 2.5", "か\u3099いこ\u3099の勉強 30分",
+		"宿題を終える。 30分", "宿題を終える。", ".com だけ", "3.5時間。", "1.5 と 2.5", "質問: 席は?", "数学...", "参加したい :)", "か\u3099いこ\u3099の勉強 30分",
 	} {
 		assert.False(t, ContainsSensitiveText(text), text)
 	}

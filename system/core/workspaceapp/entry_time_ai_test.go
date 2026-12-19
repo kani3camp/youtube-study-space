@@ -782,6 +782,9 @@ func TestEntryTimeAI_DoesNotAskAboutOtherEntries(t *testing.T) {
 		{name: "区切りをはさむふつうの文", viewer: viewerA, message: "!in 英語の長文。数学も 35分", wantEntry: []entry{{"A", "英語の長文。数学も 35分", 120}}},
 		{name: "章と節", viewer: viewerA, message: "!in 第3章.練習問題 35分", wantEntry: []entry{{"A", "第3章.練習問題 35分", 120}}},
 		{name: "短い IPv4 アドレス", viewer: viewerA, message: "!in 10.0.0.1 の設定 35分", wantEntry: []entry{{"A", "10.0.0.1 の設定 35分", 120}}},
+		{name: "IPv6 のループバック", viewer: viewerA, message: "!in ::1 を見る 35分", wantEntry: []entry{{"A", "::1 を見る 35分", 120}}},
+		{name: "IPv6 のリンクローカル", viewer: viewerA, message: "!in fe80::1 の設定 35分", wantEntry: []entry{{"A", "fe80::1 の設定 35分", 120}}},
+		{name: "ポート付きのホスト名", viewer: viewerA, message: "!in localhost:8080 を開く 35分", wantEntry: []entry{{"A", "localhost:8080 を開く 35分", 120}}},
 		{name: "通知だけの NG ワード", viewer: viewerA, message: "!in 要注意 35分", wantEntry: []entry{{"A", "要注意 35分", 120}}, setup: func(h *entryTimeHarness) {
 			h.ngWords = NewNGWordConfig(nil, nil, []string{"要注意"}, nil)
 		}},
