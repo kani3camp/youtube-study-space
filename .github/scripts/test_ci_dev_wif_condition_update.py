@@ -4,7 +4,8 @@
 （keep / owner-only / delegated）の明示を求め、両方の読み取りと更新後の値の判定を最初の更新より前に済ませること、
 判定できないとき（読み取りの失敗・途中までの出力・空の値・委任の痕跡を含む未知の値・MyPage の CLI が扱いを受け付けない）は
 1 件も更新しないこと、更新が途中で止まったら両方を読み直して状態を表示し非 0 で止まることを固定する。
-MyPage の扱いの明示（#1897）が入る前のツリーでは、どの扱いでも 1 件も更新せずに止まることを確かめる。
+MyPage の候補を出す foundation_trust.py（#1897）が入る前のツリーでは、どの扱いでも 1 件も更新せずに止まることを確かめる。
+偽の gcloud は、MyPage の keep で foundation_trust.py 自身が行う読み取り（describe --format=json）にも同じ状態で答える。
 使われる場面: CI Repository ワークフローの contracts 検査(.github/ci-validation/validate.sh が `unittest discover -p 'test_ci_*.py'` で実行)。
 失敗したとき: CI Repository が失敗し、PRをマージできない。
 """
@@ -41,6 +42,7 @@ flags = dict(arg.split('=', 1) for arg in rest if arg.startswith('--') and '=' i
 if rest[0] != 'github-actions' or flags.get('--project') != 'test-youtube-study-space' or flags.get('--location') != 'global':
     sys.exit(91)
 pool = flags['--workload-identity-pool']
+name = 'projects/48101442817/locations/global/workloadIdentityPools/' + pool + '/providers/github-actions'
 path = os.environ['FAKE_STATE']
 with open(path) as file:
     state = json.load(file)
@@ -48,16 +50,19 @@ faults = state['faults']
 state['calls'].append([verb, pool])
 code = 0
 if verb == 'describe':
-    if flags.get('--format') != 'value(attributeCondition)':
+    if flags.get('--format') != 'json':
         sys.exit(92)
     updated = pool in state['updated']
+    provider = {'name': name, 'state': 'ACTIVE', 'attributeCondition': state['conditions'][pool]}
+    if updated and pool in faults.get('readback', {}):
+        provider['attributeCondition'] = faults['readback'][pool]
+    elif pool in faults.get('describe', {}):
+        provider = faults['describe'][pool]  # a whole replacement response, e.g. without attributeCondition
     if pool in faults.get('describe_fail', []) or (updated and pool in faults.get('describe_fail_after_update', [])):
-        print(state['conditions'][pool][:12])  # partial output before a failure
+        print(json.dumps(provider)[:30])  # partial output before a failure
         code = 1
-    elif updated and pool in faults.get('readback', {}):
-        print(faults['readback'][pool])
     else:
-        print(faults.get('describe', {}).get(pool, state['conditions'][pool]))
+        print(json.dumps(provider))
 else:
     if '--quiet' not in rest:
         sys.exit(93)
@@ -108,7 +113,7 @@ class DevWifConditionUpdateTest(unittest.TestCase):
         cls.script = section_script()
         core = load_core()
         mypage = load_mypage()
-        cls.explicit = hasattr(mypage, 'provider_conditions')
+        cls.explicit = (ROOT / 'infra/mypage-platform/scripts/foundation_trust.py').exists()
         cls.values = {'terraform-normal': dict(core.CONDITIONS)}
         if cls.explicit:
             cls.values['mypage-foundation'] = mypage.provider_conditions()
@@ -129,7 +134,7 @@ class DevWifConditionUpdateTest(unittest.TestCase):
 
     def need_explicit(self):
         if not self.explicit:
-            self.skipTest('MyPage provider-condition has no explicit delegation mode in this tree (before #1897)')
+            self.skipTest('this tree has no MyPage foundation_trust.py (before #1897)')
 
     def value(self, pool, mode):
         return self.values[pool][mode]
@@ -168,7 +173,7 @@ class DevWifConditionUpdateTest(unittest.TestCase):
 
     def test_before_explicit_mypage_modes_every_mode_updates_nothing(self):
         if self.explicit:
-            self.skipTest('this tree has the explicit MyPage delegation modes (#1897)')
+            self.skipTest('this tree has the MyPage foundation_trust.py (#1897)')
         conditions = {'terraform-normal': STALE, 'mypage-foundation': self.value('mypage-foundation', 'owner-only')}
         for mode in MODES:
             with self.subTest(mode=mode):
@@ -220,8 +225,14 @@ class DevWifConditionUpdateTest(unittest.TestCase):
             # A failed read, even with partial output, or an empty read is never used.
             ('delegated', owner, {'describe_fail': ['mypage-foundation']}),
             ('delegated', owner, {'describe_fail': ['terraform-normal']}),
-            ('delegated', owner, {'describe': {'mypage-foundation': ''}}),
-            ('keep', {'terraform-normal': STALE, 'mypage-foundation': STALE}, {'describe': {'mypage-foundation': ' '}}),
+            # An existing provider whose condition is missing, null or blank is a failed read, never uncreated.
+            ('delegated', owner, {'describe': {'mypage-foundation': {'name': 'x', 'state': 'ACTIVE'}}}),
+            ('keep', {'terraform-normal': STALE, 'mypage-foundation': STALE},
+             {'describe': {'mypage-foundation': {'name': 'x', 'state': 'ACTIVE', 'attributeCondition': ' '}}}),
+            ('keep', {'terraform-normal': STALE, 'mypage-foundation': STALE},
+             {'describe': {'terraform-normal': {'name': 'x', 'state': 'ACTIVE', 'attributeCondition': None}}}),
+            ('owner-only', owner, {'describe': {'terraform-normal': {}}}),
+            ('owner-only', owner, {'describe': {'terraform-normal': []}}),
         )
         for mode, conditions, faults in cases:
             with self.subTest(mode=mode, faults=faults, conditions=sorted(conditions.values())[0][:20]):

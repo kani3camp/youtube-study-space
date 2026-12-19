@@ -125,18 +125,21 @@ def delegation(actual):
 def desired_condition(actual, mode='keep'):
     """更新後の condition。keep は委任を加えも外しもしない。
 
-    keep で現在値が予定のどちらとも一致しない場合（provider が未作成、または #1873 以前の古いオーナー条件）は
-    オーナーだけにする。委任の痕跡（DEV 専用 caller や委任先の ID・login）を含む未知の値は、委任を黙って
-    外さないよう停止し、owner-only か delegated の明示を求める。
+    actual は、provider が本当に未作成（不存在を確かめた）なら None、存在すれば読み取った condition。
+    keep で現在値が予定のどちらとも一致しない場合（未作成、または #1873 以前の古いオーナー条件）は
+    オーナーだけにする。空・空白・文字列以外は読み取りの失敗と区別できないため止まる。委任の痕跡
+    （DEV 専用 caller や委任先の ID・login）を含む未知の値は、委任を黙って外さないよう停止し、owner-only か
+    delegated の明示を求める。
     """
     need(mode in MODES)
     if mode != 'keep':
         return CONDITIONS[mode]
+    need(actual is None or (isinstance(actual, str) and actual.strip() != ''))
     current = delegation(actual)
     if current:
         return CONDITIONS[current]
     markers = [terraform_actors.DEV_CALLER_NAME, *terraform_actors.delegated(), *terraform_actors.delegated().values()]
-    need(actual is None or (isinstance(actual, str) and not any(marker in actual for marker in markers)))
+    need(actual is None or not any(marker in actual for marker in markers))
     return OWNER_CONDITION
 
 
@@ -241,11 +244,18 @@ def bootstrap():
     # 未知の委任条件で停止する際に Apply ロールだけが更新されないよう、書き込み前に検査する。
     pool = 'terraform-normal'
     pool_exists = gcloud('iam', 'workload-identity-pools', 'describe', pool, '--location=global', missing=True)
+    need(pool_exists is None or bool(pool_exists))  # 空の応答は不存在ではなく読み取りの失敗
     provider = None
     if pool_exists:
         provider = gcloud('iam', 'workload-identity-pools', 'providers', 'describe', 'github-actions',
             '--workload-identity-pool=' + pool, '--location=global', missing=True)
-    normal_condition = desired_condition(provider.get('attributeCondition') if provider else None, mode)
+    current = None
+    if provider is not None:
+        # describe が成功した既存の provider は未作成と扱わない。空の応答や condition の欠落は keep で止まる。
+        need(bool(provider))
+        current = provider.get('attributeCondition')
+        current = '' if current is None else current  # 欠落・null も None（未作成）にしない
+    normal_condition = desired_condition(current, mode)
     for kind, allowed in permissions.items():
         if kind == 'plan':
             continue
@@ -260,7 +270,7 @@ def bootstrap():
     if not pool_exists:
         gcloud('iam', 'workload-identity-pools', 'create', pool, '--location=global', '--display-name=Terraform DEV normal')
     mapping = ','.join(k + '=' + v for k, v in MAPPING.items())
-    gcloud('iam', 'workload-identity-pools', 'providers', 'update-oidc' if provider else 'create-oidc',
+    gcloud('iam', 'workload-identity-pools', 'providers', 'update-oidc' if provider is not None else 'create-oidc',
         'github-actions', '--workload-identity-pool=' + pool, '--location=global',
         '--issuer-uri=https://token.actions.githubusercontent.com', '--attribute-mapping=' + mapping,
         '--attribute-condition=' + normal_condition)

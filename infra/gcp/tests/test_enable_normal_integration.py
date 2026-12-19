@@ -518,6 +518,13 @@ class WifDelegationModeTest(unittest.TestCase):
             with self.subTest(current=str(current)[-60:]), self.assertRaises(ValueError):
                 bootstrap.desired_condition(current)
 
+    def test_keep_never_reads_an_empty_condition_as_an_uncreated_provider(self):
+        # Only None (absence confirmed) is uncreated; an empty or blank read of an existing provider stops.
+        for current in ('', ' ', '\n\t'):
+            with self.subTest(current=repr(current)), self.assertRaises(ValueError):
+                bootstrap.desired_condition(current)
+            self.assertEqual(bootstrap.desired_condition(current, 'owner-only'), bootstrap.OWNER_CONDITION)
+
     def test_explicit_modes_add_or_remove_only_the_delegation_clause(self):
         for current in (None, LEGACY_OWNER_CONDITION, bootstrap.OWNER_CONDITION, bootstrap.DELEGATED_CONDITION):
             with self.subTest(current=current and current[-40:]):
@@ -537,8 +544,11 @@ class WifDelegationModeTest(unittest.TestCase):
             with self.subTest(argv=argv), self.assertRaises(ValueError):
                 bootstrap.wif_delegation(argv)
 
-    def run_bootstrap_until_provider_update(self, current, argv=(), *, reject_before_write=False):
-        """Drive bootstrap() with read fakes and return the condition it would write to the provider."""
+    def run_bootstrap_until_provider_update(self, current, argv=(), *, reject_before_write=False, provider=None, pool=None):
+        """Drive bootstrap() with read fakes and return the condition it would write to the provider.
+
+        provider / pool override the describe responses (e.g. {} or a provider without attributeCondition).
+        """
         apply_member = 'serviceAccount:terraform-dev-normal-apply@' + bootstrap.PROJECT + '.iam.gserviceaccount.com'
         plan_member = 'serviceAccount:terraform-dev-normal-plan@' + bootstrap.PROJECT + '.iam.gserviceaccount.com'
         policy = {'bindings': [
@@ -546,6 +556,7 @@ class WifDelegationModeTest(unittest.TestCase):
             {'role': 'projects/' + bootstrap.PROJECT + '/roles/terraformNormalApply', 'members': [apply_member]},
             {'role': 'projects/' + bootstrap.PROJECT + '/roles/monitorAuthConfigWrite', 'members': [apply_member]}]}
         written = []
+        verbs = self.provider_verbs = []
 
         class Written(Exception):
             pass
@@ -564,13 +575,16 @@ class WifDelegationModeTest(unittest.TestCase):
             if args[:3] == ('iam', 'roles', 'update') or args[:3] == ('iam', 'service-accounts', 'describe'):
                 return {'email': args[3]}
             if args[:3] == ('iam', 'workload-identity-pools', 'describe'):
-                return {'name': 'pool'}
+                return {'name': 'pool'} if pool is None else pool
             if args[:4] == ('iam', 'workload-identity-pools', 'providers', 'describe'):
+                if provider is not None:
+                    return provider
                 return None if current is None else {'attributeCondition': current}
             if args[:4] in (('iam', 'workload-identity-pools', 'providers', 'update-oidc'),
                             ('iam', 'workload-identity-pools', 'providers', 'create-oidc')):
                 written.extend(a.removeprefix('--attribute-condition=') for a in args
                                if a.startswith('--attribute-condition='))
+                verbs.append(args[3])
                 raise Written
             raise AssertionError('unexpected call before the provider update: ' + repr(args[:4]))
 
@@ -596,6 +610,25 @@ class WifDelegationModeTest(unittest.TestCase):
         # Removing the delegation is an explicit choice.
         self.assertEqual(self.run_bootstrap_until_provider_update(
             bootstrap.DELEGATED_CONDITION, ['--wif-delegation=owner-only']), bootstrap.OWNER_CONDITION)
+
+    def test_an_existing_provider_without_a_readable_condition_is_never_treated_as_uncreated(self):
+        # keep stops before any write; it never falls back to the owner-only initial value or create-oidc.
+        for provider in ({'name': 'p'}, {'name': 'p', 'attributeCondition': ''}, {'name': 'p', 'attributeCondition': ' '},
+                         {'name': 'p', 'attributeCondition': None}):
+            with self.subTest(provider=provider):
+                self.run_bootstrap_until_provider_update(None, provider=provider, reject_before_write=True)
+        # An empty describe response is a failed read in every mode, for the provider and for the pool.
+        for argv in ((), ['--wif-delegation=owner-only']):
+            with self.subTest(argv=argv):
+                self.run_bootstrap_until_provider_update(None, argv, provider={}, reject_before_write=True)
+                self.run_bootstrap_until_provider_update(None, argv, pool={}, reject_before_write=True)
+        # An explicit owner-only still restores an existing provider in place (update, never create).
+        self.assertEqual(self.run_bootstrap_until_provider_update(
+            None, ['--wif-delegation=owner-only'], provider={'name': 'p'}), bootstrap.OWNER_CONDITION)
+        self.assertEqual(self.provider_verbs, ['update-oidc'])
+        # A provider confirmed absent (NOT_FOUND) is created with the owner-only value.
+        self.assertEqual(self.run_bootstrap_until_provider_update(None), bootstrap.OWNER_CONDITION)
+        self.assertEqual(self.provider_verbs, ['create-oidc'])
 
 
 if __name__ == "__main__":

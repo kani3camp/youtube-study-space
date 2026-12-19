@@ -352,14 +352,15 @@ PR Plan を DEV 手動 Plan に統合する #1527 の取り込み後、以下の
 
 コード変更だけでは既存 GCP WIF の初回限定条件は変わりません。統合ブランチ取り込み後、認証済み管理端末から DEV の 2 つの provider condition を更新してください（AWS trust・権限・SA・PROD は変更せず、手動 dispatch の初回限定条件も維持します）。
 
-Core と MyPage の condition は、どちらもオーナーだけの値（Core は `bootstrap_normal_ops.OWNER_CONDITION`、MyPage は `MYPAGE_TARGET=development` の `foundation_contract.py provider-condition owner-only`。どちらも #1873 以前と同じ）と、4.6 の委任の節を加えた値（`DELEGATED_CONDITION` / `provider-condition delegated`）の 2 つです。スクリプトは委任の扱い `WIF_DELEGATION` の明示を求め（省略や未知の値では何も読まずに止まります）、同じ扱いを両 provider に使います。`keep` は両 provider の現在の委任の有無をそれぞれ保ち、オーナー経路の復旧で委任の節を加えることも、有効な委任を外すこともありません。委任を加えるのは 4.6 の手順 2（`delegated`）、外すのは 4.6 の停止（`owner-only`）だけです。予定の 2 つと一致せず委任の痕跡（`terraform-dev.yml` や委任先の ID・login）を含む condition が一つでもあると、`keep` ではどちらも更新せずに止まるため、`owner-only` か `delegated` を明示します。
+Core と MyPage の condition は、どちらもオーナーだけの値（Core は `bootstrap_normal_ops.OWNER_CONDITION`、MyPage は `MYPAGE_TARGET=development` の `foundation_trust.py provider-condition owner-only`。どちらも #1873 以前と同じ）と、4.6 の委任の節を加えた値（`DELEGATED_CONDITION` / `provider-condition delegated`）の 2 つです。スクリプトは委任の扱い `WIF_DELEGATION` の明示を求め（省略や未知の値では何も読まずに止まります）、同じ扱いを両 provider に使います。`keep` は両 provider の現在の委任の有無をそれぞれ保ち、オーナー経路の復旧で委任の節を加えることも、有効な委任を外すこともありません。委任を加えるのは 4.6 の手順 2（`delegated`）、外すのは 4.6 の停止（`owner-only`）だけです。予定の 2 つと一致せず委任の痕跡（`terraform-dev.yml` や委任先の ID・login）を含む condition が一つでもあると、`keep` ではどちらも更新せずに止まるため、`owner-only` か `delegated` を明示します。
 
-スクリプトは、両 provider の読み取り（`describe`）と更新後の値の判定（Core は `desired_condition`、MyPage は `provider-condition <扱い>` に現在値を標準入力で渡す）を、最初の更新より前にすべて済ませます。読み取りや判定が一つでも失敗した場合（非 0 の終了。途中まで出力していても使いません）、空の値を返した場合、判定できない場合は、どちらも更新せずに `nothing was updated` で止まります。更新するのは予定の値と現在値が異なる provider だけで、`update-oidc` は condition だけを変えます（attribute mapping・SA の権限・AWS trust・PROD は変えません）。
+スクリプトは、両 provider の読み取り（`describe`）と更新後の値の判定（Core は `desired_condition`、MyPage は `foundation_trust.py provider-condition <扱い>`。`keep` では `foundation_trust.py` 自身が現在の provider を読みます）を、最初の更新より前にすべて済ませます。読み取りや判定が一つでも失敗した場合（非 0 の終了。途中まで出力していても使いません）、condition が欠落・空・空白の場合（既存の provider を未作成とは扱いません）、判定できない場合は、どちらも更新せずに `nothing was updated` で止まります。更新するのは予定の値と現在値が異なる provider だけで、`update-oidc` は condition だけを変えます（attribute mapping・SA の権限・AWS trust・PROD は変えません）。
 
 ```bash
 # リポジトリルートで実行: 両 provider を読んで更新後の値を先に決め、異なるものだけ更新して完全一致を読み戻す
 # WIF_DELEGATION（必須）: keep（委任の有無を保つ）/ owner-only（4.6 の停止）/ delegated（4.6 の手順 2）
 WIF_DELEGATION=keep python3 - <<'PY'
+import json
 import os
 import subprocess
 import sys
@@ -373,7 +374,7 @@ mode = os.environ.get('WIF_DELEGATION')
 if mode not in core.MODES:
     raise SystemExit('WIF_DELEGATION must be keep, owner-only or delegated; nothing was updated')
 command = ['gcloud', 'iam', 'workload-identity-pools', 'providers']
-mypage = [sys.executable, 'infra/mypage-platform/scripts/foundation_contract.py', 'provider-condition']
+mypage = [sys.executable, 'infra/mypage-platform/scripts/foundation_trust.py', 'provider-condition']
 mypage_env = os.environ | {'MYPAGE_TARGET': 'development'}
 failures = (subprocess.CalledProcessError, OSError, ValueError)
 
@@ -389,15 +390,17 @@ def nonempty(value, what):
 
 
 def describe(pool):
-    # check_output: a non-zero exit discards any partial output.
-    return nonempty(subprocess.check_output(
-        [*command, 'describe', *scope(pool), '--format=value(attributeCondition)'], text=True), pool + ' condition')
+    # check_output: a non-zero exit discards any partial output. A missing or blank condition is a failed read.
+    provider = json.loads(subprocess.check_output([*command, 'describe', *scope(pool), '--format=json'], text=True))
+    condition = provider.get('attributeCondition') if isinstance(provider, dict) else None
+    return nonempty(condition if isinstance(condition, str) else '', pool + ' condition')
 
 
 def planned(pool, current, wanted):
     if pool == 'terraform-normal':
         return core.desired_condition(current, wanted)
-    return nonempty(subprocess.check_output([*mypage, wanted], input=current or '', text=True, env=mypage_env),
+    # keep reads the provider itself; owner-only / delegated only print the candidate.
+    return nonempty(subprocess.check_output([*mypage, wanted], stdin=subprocess.DEVNULL, text=True, env=mypage_env),
                     'MyPage provider-condition ' + wanted)
 
 
