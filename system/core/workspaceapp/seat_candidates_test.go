@@ -101,26 +101,29 @@ func TestPrioritizeNearSeatCandidates(t *testing.T) {
 
 	t.Run("3割ちょうどの判定は端数で切り上げず、137席では41席までが対象", func(t *testing.T) {
 		const maxSeats = 137
-		build := func(n int) []int {
-			ids := make([]int, 0, n)
-			for i := 0; i < n; i++ {
-				ids = append(ids, 1+i*3) // 互いに離して置く
-			}
-			return ids
+		atBoundary := make([]int, 0, 42)
+		for id := 1; id <= 118; id += 3 {
+			atBoundary = append(atBoundary, id)
 		}
-		for _, tt := range []struct {
-			occupied int
-			wantNear bool
-		}{{41, true}, {42, false}} {
-			used := build(tt.occupied)
-			input := shuffledVacant(maxSeats, used, 9)
-			got := prioritizeNearSeatCandidates(slices.Clone(input), seatDocsOf(used...), maxSeats)
-			if tt.wantNear {
-				assert.NotEqual(t, input, got, "%d席が埋まっていれば並び替える", tt.occupied)
-			} else {
-				assert.Equal(t, input, got, "%d席が埋まっていれば並び替えない", tt.occupied)
+		atBoundary = append(atBoundary, 125)
+		input := shuffledVacant(maxSeats, atBoundary, 9)
+		got := prioritizeNearSeatCandidates(slices.Clone(input), seatDocsOf(atBoundary...), maxSeats)
+
+		// 118以下の空席はすべて誰かの隣。118と125の間では119・124が隣で、130以降は遠い。
+		wantNear := []int{120, 121, 122, 123, 127, 128, 129}
+		var wantRest []int
+		for _, id := range input {
+			if !slices.Contains(wantNear, id) {
+				wantRest = append(wantRest, id)
 			}
 		}
+		require.Len(t, got, len(input))
+		assert.ElementsMatch(t, wantNear, got[:len(wantNear)])
+		assert.ElementsMatch(t, wantRest, got[len(wantNear):])
+
+		overBoundary := append(atBoundary, 137)
+		input = shuffledVacant(maxSeats, overBoundary, 9)
+		assert.Equal(t, input, prioritizeNearSeatCandidates(slices.Clone(input), seatDocsOf(overBoundary...), maxSeats))
 	})
 
 	t.Run("混んでいるときは従来と同じ順序のまま", func(t *testing.T) {
