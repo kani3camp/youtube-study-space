@@ -79,7 +79,8 @@ a {
 button {
 	cursor: pointer;
 }
-button:disabled {
+button:disabled,
+button[aria-disabled="true"] {
 	cursor: default;
 	opacity: 0.65;
 }
@@ -984,6 +985,16 @@ h2 {
 }
 .public-page p {
 	margin-block: 14px;
+}
+.home-english {
+	margin-top: 32px;
+	padding-top: 16px;
+	border-top: 1px solid var(--color-line);
+}
+.home-english p {
+	margin-block: 8px;
+	color: var(--color-muted);
+	font-size: 13px;
 }
 .login-card {
 	max-width: 580px;

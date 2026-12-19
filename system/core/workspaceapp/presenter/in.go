@@ -19,16 +19,12 @@ func BuildInMessage(res usecase.Result, displayName string) string {
 		case usecase.MenuOrdered:
 			order.WriteString(i18nmsg.CommandInOrdered(e.MenuName, e.CountAfter))
 		case usecase.SeatMoved:
-			rpEarned := ""
-			if e.RankVisible && e.AddedRP != 0 {
-				rpEarned = i18nmsg.CommandRpEarned(e.AddedRP)
-			}
 			prevSeat := SeatIDStr(e.FromSeatID, e.FromIsMemberSeat)
 			nextSeat := SeatIDStr(e.ToSeatID, e.ToIsMemberSeat)
 			if workName := strings.TrimSpace(e.WorkName); workName != "" {
-				builder.WriteString(i18nmsg.CommandInSeatMove(displayName, workName, prevSeat, nextSeat, e.WorkedTimeSec/60, rpEarned, e.UntilExitMin))
+				builder.WriteString(i18nmsg.CommandInSeatMove(displayName, workName, prevSeat, nextSeat, e.WorkedTimeSec/60, e.UntilExitMin))
 			} else {
-				builder.WriteString(i18nmsg.CommandInSeatMoveNoWork(displayName, prevSeat, nextSeat, e.WorkedTimeSec/60, rpEarned, e.UntilExitMin))
+				builder.WriteString(i18nmsg.CommandInSeatMoveNoWork(displayName, prevSeat, nextSeat, e.WorkedTimeSec/60, e.UntilExitMin))
 			}
 		case usecase.SeatEntered:
 			seat := SeatIDStr(e.SeatID, e.IsMemberSeat)

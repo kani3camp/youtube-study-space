@@ -105,8 +105,6 @@ describe('SeatBox profile image', () => {
 		appearance: {
 			schema_version: 2,
 			top_bar_color: '#5BD27D',
-			rank: 1,
-			rank_visible: false,
 			num_stars: 0,
 		},
 		menu_code: '',
@@ -176,8 +174,6 @@ describe('SeatBox ordered menu image', () => {
 		appearance: {
 			schema_version: 2,
 			top_bar_color: '#5BD27D',
-			rank: 1,
-			rank_visible: false,
 			num_stars: 0,
 		},
 		menu_code: 'coffee',

@@ -458,6 +458,348 @@ describe('app interactive flows', () => {
 		expect(document.body.textContent).not.toContain(requestRef)
 	})
 
+	const supportChannel = {
+		purpose: 'support',
+		supportPurpose: 'delete',
+		displayName: 'Synthetic channel',
+		handle: '@synthetic',
+		avatarUrl: null,
+		confirmationRef: 'a'.repeat(64),
+	}
+	const supportRestart = '届いた本人確認リンクをもう一度開いてください。'
+	const failure = (code: string, httpStatus: number) =>
+		Response.json({ error: { code } }, { status: httpStatus })
+	const mainText = () => document.querySelector('main')?.textContent ?? ''
+
+	it('starts the support verification without the saved login even after a failed logout', async () => {
+		const { session, setUID } = sessionFixture()
+		setUID('synthetic')
+		session.signOut = vi.fn(async () => {
+			throw new Error('synthetic failure')
+		})
+		const { services } = consentFixture()
+		const challenge = 'c'.repeat(64)
+		const request = vi.fn<typeof fetch>(async (path) => {
+			if (path === '/api/public/mypage-status') return status(false)
+			if (path === '/api/auth/session/complete')
+				return new Response(null, { status: 204 })
+			if (String(path).startsWith('/api/mypage')) return Response.json(fixture)
+			if (path === '/api/auth/youtube/start')
+				return failure('TEMPORARY_UNAVAILABLE', 503)
+			throw new Error(`unexpected request: ${String(path)}`)
+		})
+		const runtime = makeRuntime(session, request)
+		const router = await renderApp({ entry: '/mypage', runtime, services })
+		await flush(20)
+		await act(async () => {
+			await runtime.memory.logout()
+		})
+		await flush()
+		// 通常のログインでは、ログアウトの再試行だけを案内する。
+		expect(router.state.location.pathname).toBe('/login')
+		expect(button('ログアウトを再試行')).toBeTruthy()
+		expect(button('YouTubeでログイン')).toBeNull()
+
+		await act(async () => {
+			await router.navigate({
+				to: '/login',
+				search: { supportChallenge: challenge },
+			})
+		})
+		await flush()
+		expect(button('ログアウトを再試行')).toBeNull()
+		// 依頼の本人確認では、チェックボックスの代わりに、両文書へのリンクを添えたボタン1つで同意する。
+		expect(document.querySelector('main input[type="checkbox"]')).toBeNull()
+		const start = button('同意して本人確認を始める')
+		expect(start?.disabled).toBe(false)
+		const consent = start?.previousElementSibling
+		expect(consent?.textContent).toBe(
+			'プライバシーポリシーと利用規約をご確認ください。「同意して本人確認を始める」を押すと、両方に同意してGoogleの認証画面へ進みます。',
+		)
+		expect(
+			[...(consent?.querySelectorAll('a') ?? [])].map((link) =>
+				link.getAttribute('href'),
+			),
+		).toEqual(['/privacy', '/terms'])
+		// 同意しない人には、YouTubeを使わずに連絡できる窓口を示す。
+		const alternative = start?.nextElementSibling
+		expect(alternative?.textContent).toBe(
+			'同意しない場合や、Google連携を解除済みなどでこの方法を利用できない場合は、お問い合わせからご連絡ください。個別の確認方法をご案内します。',
+		)
+		expect(alternative?.querySelector('a')?.getAttribute('href')).toBe(
+			'/contact',
+		)
+		// 押す前には、何も送らない。
+		expect(
+			request.mock.calls.filter(([path]) => path === '/api/auth/youtube/start'),
+		).toHaveLength(0)
+		await act(async () => {
+			start?.click()
+		})
+		await flush()
+		const started = request.mock.calls.filter(
+			([path]) => path === '/api/auth/youtube/start',
+		)
+		expect(started).toHaveLength(1)
+		// ボタンを押した時点で、通常のログインと同じ同意の項目と現在の版を送る。
+		expect(JSON.parse(String(started[0]?.[1]?.body))).toEqual({
+			supportChallenge: challenge,
+			privacyPolicyVersion: 'p1',
+			privacyAccepted: true,
+			termsVersion: 't1',
+			termsAccepted: true,
+		})
+		expect(started[0]?.[1]?.headers).not.toHaveProperty('Authorization')
+	})
+
+	it('keeps the support verification disabled and sends nothing when the request link is invalid', async () => {
+		const { session } = sessionFixture()
+		const { services } = consentFixture()
+		const request = vi.fn<typeof fetch>(async (path) => {
+			if (path === '/api/public/mypage-status') return status(false)
+			if (path === '/api/auth/session/complete')
+				return new Response(null, { status: 204 })
+			if (String(path).startsWith('/api/mypage')) return Response.json(fixture)
+			throw new Error(`unexpected request: ${String(path)}`)
+		})
+		const runtime = makeRuntime(session, request)
+		await renderApp({
+			entry: '/login?supportInvalid=true',
+			runtime,
+			services,
+		})
+		await flush(20)
+		expect(mainText()).toContain('本人確認リンクが無効です。')
+		// 依頼の入口は同意済みとして扱われるため、開始を止めるのは無効リンクの判定だけである。
+		const start = button('同意して本人確認を始める')
+		expect(start?.disabled).toBe(true)
+		await act(async () => {
+			start?.click()
+		})
+		await flush()
+		expect(
+			request.mock.calls.filter(([path]) => path === '/api/auth/youtube/start'),
+		).toHaveLength(0)
+	})
+
+	it('retries a temporary channel failure in place and still requires the explicit support confirmation', async () => {
+		const { session } = sessionFixture()
+		const { services } = consentFixture()
+		let available = false
+		let checking: Promise<void> | null = null
+		const request = vi.fn<typeof fetch>(async (path) => {
+			if (path === '/api/public/mypage-status') return status(false)
+			if (path === '/api/auth/youtube/channel') {
+				await checking
+				return available
+					? Response.json(supportChannel)
+					: failure('TEMPORARY_UNAVAILABLE', 503)
+			}
+			throw new Error(`unexpected request: ${String(path)}`)
+		})
+		const runtime = makeRuntime(session, request)
+		const router = await renderApp({
+			entry: '/login/channel-confirm',
+			runtime,
+			services,
+		})
+		await flush()
+		const channelRequests = () =>
+			request.mock.calls.filter(
+				([path]) => path === '/api/auth/youtube/channel',
+			).length
+		expect(channelRequests()).toBe(1)
+		const announced = document.querySelector('main [role="alert"]')
+		const progress = document.querySelector('main [role="status"]')
+		expect(announced?.textContent).toContain('もう一度お試しください')
+		expect(progress?.textContent).toBe('')
+		// 用途はまだ分からないので、ログインと依頼の両方の道を残す。
+		expect(document.querySelector('main a[href="/contact"]')).toBeTruthy()
+		expect(link('ログインからやり直す')).toBeTruthy()
+		// 自動の読み込みが失敗しただけでは、フォーカスを動かさない。
+		expect(document.activeElement).toBe(document.body)
+		let release = () => {}
+		checking = new Promise((resolve) => {
+			release = resolve
+		})
+		const retry = button('再試行')
+		retry?.focus()
+		await act(async () => {
+			retry?.click()
+		})
+		expect(retry?.getAttribute('aria-disabled')).toBe('true')
+		// ブラウザは、disabledになったボタンからフォーカスを外す。
+		expect(retry?.disabled).toBe(false)
+		await act(async () => {
+			retry?.click()
+		})
+		release()
+		await flush()
+		expect(channelRequests()).toBe(2)
+		expect(button('再試行')).toBe(retry)
+		expect(document.activeElement).toBe(retry)
+		// 再失敗も読み上げられるよう、同じ通知用の要素に文を入れ直す。
+		expect(document.querySelector('main [role="alert"]')).toBe(announced)
+		expect(document.querySelector('main [role="status"]')).toBe(progress)
+		expect(announced?.textContent).toContain('もう一度お試しください')
+		available = true
+		const heading = document.querySelector<HTMLElement>('main h1')
+		const focus = vi.spyOn(heading as HTMLElement, 'focus')
+		await act(async () => {
+			button('再試行')?.click()
+		})
+		await flush()
+		expect(channelRequests()).toBe(3)
+		expect(router.state.location.pathname).toBe('/login/channel-confirm')
+		expect(mainText()).toContain('保存データの削除依頼')
+		expect(button('この依頼の本人確認を完了する')).toBeTruthy()
+		expect(button('再試行')).toBeNull()
+		// 完了ボタンへフォーカスが移ると、続けて押したキーで完了してしまう。
+		expect(retry?.isConnected).toBe(false)
+		expect(focus).toHaveBeenCalledOnce()
+		expect(focus).toHaveBeenCalledWith({ preventScroll: true })
+		expect(document.activeElement).toBe(document.querySelector('main h1'))
+		expect(link('ログインからやり直す')).toBeNull()
+		expect(request.mock.calls.map(([path]) => path)).not.toContain(
+			'/api/auth/youtube/confirm',
+		)
+	})
+
+	it('does not move focus when the channel loads on its own or the user has already moved on', async () => {
+		const { session } = sessionFixture()
+		const { services } = consentFixture()
+		let available = true
+		let checking: Promise<void> | null = null
+		const request = vi.fn<typeof fetch>(async (path) => {
+			if (path === '/api/public/mypage-status') return status(false)
+			await checking
+			return available
+				? Response.json(supportChannel)
+				: failure('TEMPORARY_UNAVAILABLE', 503)
+		})
+		const open = async () => {
+			await renderApp({
+				entry: '/login/channel-confirm',
+				runtime: makeRuntime(session, request),
+				services,
+			})
+			await flush()
+		}
+		await open()
+		expect(button('この依頼の本人確認を完了する')).toBeTruthy()
+		expect(document.activeElement).toBe(document.body)
+		act(() => activeRoot?.unmount())
+		activeContainer?.remove()
+
+		available = false
+		await open()
+		let release = () => {}
+		checking = new Promise((resolve) => {
+			release = resolve
+		})
+		available = true
+		await act(async () => {
+			button('再試行')?.click()
+		})
+		const elsewhere = document.querySelector<HTMLElement>('footer a')
+		elsewhere?.focus()
+		release()
+		await flush()
+		expect(button('この依頼の本人確認を完了する')).toBeTruthy()
+		expect(elsewhere).toBeTruthy()
+		expect(document.activeElement).toBe(elsewhere)
+	})
+
+	it('does not offer an in-place retry after the confirmation page was interrupted', async () => {
+		const { session } = sessionFixture()
+		const { services } = consentFixture()
+		const request = vi.fn<typeof fetch>(async (path) =>
+			path === '/api/public/mypage-status'
+				? status(false)
+				: failure('TEMPORARY_UNAVAILABLE', 503),
+		)
+		const runtime = makeRuntime(session, request)
+		await renderApp({ entry: '/login/channel-confirm', runtime, services })
+		await flush()
+		expect(button('再試行')).toBeTruthy()
+		await act(async () => {
+			window.dispatchEvent(new Event('pagehide'))
+		})
+		expect(button('再試行')).toBeNull()
+		expect(mainText()).toContain('確認が中断されました')
+		expect(document.querySelector('main a[href="/contact"]')).toBeTruthy()
+	})
+
+	it.each([
+		{ code: 'OAUTH_TRANSACTION_EXPIRED', httpStatus: 410 },
+		{ code: 'OAUTH_TRANSACTION_CHANGED', httpStatus: 409 },
+		{ code: 'PRIVACY_RECONSENT_REQUIRED', httpStatus: 403 },
+		{ code: 'POLICY_VERSION_OUTDATED', httpStatus: 409 },
+		{ code: 'RATE_LIMITED', httpStatus: 429 },
+		{ code: 'TEMPORARY_UNAVAILABLE', httpStatus: 503 },
+	])(
+		'sends a support confirmation that failed with $code back to the request link, not to the login',
+		async ({ code, httpStatus }) => {
+			const { session } = sessionFixture()
+			const { services } = consentFixture()
+			const request = vi.fn<typeof fetch>(async (path) => {
+				if (path === '/api/public/mypage-status') return status(false)
+				if (path === '/api/auth/youtube/channel')
+					return Response.json(supportChannel)
+				if (path === '/api/auth/youtube/confirm')
+					return failure(code, httpStatus)
+				throw new Error(`unexpected request: ${String(path)}`)
+			})
+			const runtime = makeRuntime(session, request)
+			await renderApp({ entry: '/login/channel-confirm', runtime, services })
+			await flush()
+			await act(async () => {
+				button('この依頼の本人確認を完了する')?.click()
+			})
+			await flush()
+			expect(mainText()).toContain(supportRestart)
+			expect(mainText()).not.toContain('ログイン')
+			expect(document.querySelector('main a[href="/contact"]')).toBeTruthy()
+			// 結果が分からない確認を、画面から自動でも手動でも送り直さない。
+			expect(button('再試行')).toBeNull()
+			expect(
+				request.mock.calls.filter(
+					([path]) => path === '/api/auth/youtube/confirm',
+				),
+			).toHaveLength(1)
+		},
+	)
+
+	it('keeps the request link guidance when an expired transaction returns to the login page', async () => {
+		const { session } = sessionFixture()
+		const { services } = consentFixture()
+		const request = vi.fn<typeof fetch>(async (path) =>
+			path === '/api/public/mypage-status'
+				? status(false)
+				: failure('OAUTH_TRANSACTION_EXPIRED', 410),
+		)
+		const runtime = makeRuntime(session, request)
+		const router = await renderApp({
+			entry: '/login/channel-confirm',
+			runtime,
+			services,
+		})
+		await flush()
+		expect(router.state.location.pathname).toBe('/login')
+		expect(mainText()).toContain(supportRestart)
+		expect(document.querySelector('main a[href="/contact"]')).toBeTruthy()
+	})
+
+	it('does not mention requests on the login page after an ordinary login failure', async () => {
+		const { session } = sessionFixture()
+		const { services } = consentFixture()
+		const runtime = makeRuntime(session, async () => status(false))
+		await renderApp({ entry: '/login?error=oauth_denied', runtime, services })
+		await flush()
+		expect(button('YouTubeでログイン')).toBeTruthy()
+		expect(mainText()).not.toContain(supportRestart)
+	})
+
 	it('turns a service restriction into the public notice without private data', async () => {
 		const { session } = sessionFixture()
 		const { port, services } = consentFixture()
@@ -601,7 +943,7 @@ describe('app interactive flows', () => {
 			expect(document.body.textContent).not.toContain('おかえりなさい')
 			expect(document.body.textContent).not.toContain('読書')
 			expect(document.body.textContent).toContain(
-				'プライバシーポリシーと利用規約が更新されています。',
+				'プライバシーポリシーまたは利用規約が更新されています。',
 			)
 			const start = button('YouTubeでログイン')
 			expect(start?.disabled).toBe(true)
@@ -644,6 +986,139 @@ describe('app interactive flows', () => {
 			expect(document.body.textContent).toContain('読書')
 		},
 	)
+
+	it.each(['/mypage', '/login', '/mypage/account'])(
+		'keeps the saved login when its check fails temporarily at %s and recovers with the retry button',
+		async (entry) => {
+			vi.useFakeTimers()
+			try {
+				const { session, setUID } = sessionFixture()
+				setUID('synthetic')
+				const { services } = consentFixture()
+				let available = false
+				let checking: Promise<void> | null = null
+				const request = vi.fn<typeof fetch>(async (path) => {
+					if (path === '/api/public/mypage-status') return status(false)
+					if (path === '/api/auth/session/complete') {
+						await checking
+						if (!available) throw new TypeError('synthetic offline')
+						return new Response(null, { status: 204 })
+					}
+					if (String(path).startsWith('/api/mypage'))
+						return Response.json(fixture)
+					throw new Error(`unexpected request: ${String(path)}`)
+				})
+				const runtime = makeRuntime(session, request)
+				const router = await renderApp({ entry, runtime, services })
+				await act(async () => {
+					await vi.advanceTimersByTimeAsync(5_000)
+				})
+				expect(session.signOut).not.toHaveBeenCalled()
+				expect(router.state.location.pathname).toBe(entry)
+				expect(document.querySelector('main h1')?.textContent).toBe(
+					'ログイン状態を確認できませんでした',
+				)
+				expect(document.body.textContent).not.toContain('読書')
+				expect(button('ログアウト')).toBeTruthy()
+				// 再失敗と、待ち時間中に押したときの案内を、同じ通知用の要素で伝える。
+				const note = document.querySelector('main section [role="status"]')
+				expect(note?.textContent).toBe('')
+				// 確認中も失敗した後も、操作していたボタンにフォーカスを残す。
+				let release = () => {}
+				checking = new Promise((resolve) => {
+					release = resolve
+				})
+				const retry = button('再試行')
+				retry?.focus()
+				await act(async () => {
+					retry?.click()
+				})
+				expect(note?.textContent).toBe('確認しています…')
+				expect(retry?.getAttribute('aria-disabled')).toBe('true')
+				// ブラウザは、disabledになったボタンからフォーカスを外す。
+				expect(retry?.disabled).toBe(false)
+				release()
+				await flush(20)
+				expect(document.activeElement).toBe(retry)
+				expect(retry?.getAttribute('aria-disabled')).toBe('false')
+				expect(note?.textContent).toBe('まだ確認できませんでした。')
+				const requested = request.mock.calls.length
+				await act(async () => {
+					button('再試行')?.click()
+				})
+				await flush(20)
+				expect(request.mock.calls).toHaveLength(requested)
+				expect(note?.textContent).toBe(
+					'まだ確認できません。少し待ってから、もう一度お試しください。',
+				)
+				expect(note?.isConnected).toBe(true)
+				await act(async () => {
+					await vi.advanceTimersByTimeAsync(2_000)
+				})
+				available = true
+				await act(async () => {
+					button('再試行')?.click()
+				})
+				await flush(20)
+				expect(document.body.textContent).not.toContain(
+					'ログイン状態を確認できませんでした',
+				)
+				expect(router.state.location.pathname).toBe(
+					entry === '/mypage/account' ? entry : '/mypage',
+				)
+			} finally {
+				vi.useRealTimers()
+			}
+		},
+	)
+
+	it.each([
+		{ code: 'AUTH_REQUIRED', httpStatus: 401 },
+		{ code: 'WEB_ACCOUNT_REQUIRED', httpStatus: 409 },
+	])(
+		'explains on the login page why $code ended the saved login',
+		async ({ code, httpStatus }) => {
+			const { session, setUID } = sessionFixture()
+			setUID('synthetic')
+			const { services } = consentFixture()
+			const request = vi.fn<typeof fetch>(async (path) => {
+				if (path === '/api/public/mypage-status') return status(false)
+				if (path === '/api/auth/session/complete')
+					return Response.json({ error: { code } }, { status: httpStatus })
+				throw new Error(`unexpected request: ${String(path)}`)
+			})
+			const runtime = makeRuntime(session, request)
+			const router = await renderApp({ entry: '/mypage', runtime, services })
+			await flush(20)
+			expect(session.signOut).toHaveBeenCalledOnce()
+			expect(router.state.location.pathname).toBe('/login')
+			expect(document.querySelector('main [role="alert"]')?.textContent).toBe(
+				'ログインの有効期限が切れたか、ログイン状態が解除されました。もう一度ログインしてください。',
+			)
+		},
+	)
+
+	it.each([
+		['oauth_denied', 'Googleでの確認がキャンセルされました。'],
+		['oauth_scope_insufficient', '許可がオフになっていました。'],
+		['channel_unavailable', 'YouTubeチャンネルを確認できませんでした。'],
+		['channel_ambiguous', 'YouTubeチャンネルを1つに特定できませんでした。'],
+		['oauth_transaction_expired', '手続きの有効期限が切れました。'],
+		['oauth_state_invalid', '別の画面でやり直されています。'],
+		['oauth_failed', 'ログインを完了できませんでした。'],
+		['constructor', 'ログインを完了できませんでした。'],
+	])('explains the login failure %s without its code', async (code, text) => {
+		const { session } = sessionFixture()
+		const { services } = consentFixture()
+		const runtime = makeRuntime(session, async () => status(false))
+		await renderApp({ entry: `/login?error=${code}`, runtime, services })
+		await flush()
+		const alerts = [...document.querySelectorAll('main [role="alert"]')]
+		expect(alerts).toHaveLength(1)
+		expect(alerts[0]?.textContent).toContain(text)
+		expect(document.body.textContent).not.toContain(code)
+		expect(button('YouTubeでログイン')).toBeTruthy()
+	})
 
 	it('keeps keyboard focus on the login heading after the maintenance check replaces the pending page', async () => {
 		const { session } = sessionFixture()

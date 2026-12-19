@@ -13,16 +13,12 @@ func TestGetSeatAppearance(t *testing.T) {
 	tests := []struct {
 		name          string
 		totalStudySec int
-		rankVisible   bool
-		rp            int
 		favoriteColor string
 		expected      repository.SeatAppearance
 	}{
 		{
-			name:          "rank hidden without favorite color",
+			name:          "累計時間の色だけが決まり、ランクは固定値になる",
 			totalStudySec: 3600 * 3,
-			rankVisible:   false,
-			rp:            0,
 			expected: repository.SeatAppearance{
 				SchemaVersion: SeatAppearanceSchemaVersion,
 				TopBarColor:   ColorHours0To5,
@@ -32,37 +28,20 @@ func TestGetSeatAppearance(t *testing.T) {
 			},
 		},
 		{
-			name:          "rank visible still uses cumulative study color",
-			totalStudySec: 3600 * 3,
-			rankVisible:   true,
-			rp:            15000,
-			expected: repository.SeatAppearance{
-				SchemaVersion: SeatAppearanceSchemaVersion,
-				TopBarColor:   ColorHours0To5,
-				Rank:          2,
-				RankVisible:   true,
-				NumStars:      0,
-			},
-		},
-		{
-			name:          "favorite color wins after 1000 hours",
+			name:          "1000時間を超えるとお気に入りの色と星になる",
 			totalStudySec: 3600 * 1001,
-			rankVisible:   true,
-			rp:            45000,
 			favoriteColor: "#123456",
 			expected: repository.SeatAppearance{
 				SchemaVersion: SeatAppearanceSchemaVersion,
 				TopBarColor:   "#123456",
-				Rank:          5,
-				RankVisible:   true,
+				Rank:          1,
+				RankVisible:   false,
 				NumStars:      1,
 			},
 		},
 		{
-			name:          "favorite color unavailable below 1000 hours",
+			name:          "1000時間未満ではお気に入りの色は使えない",
 			totalStudySec: 3600 * 999,
-			rankVisible:   false,
-			rp:            0,
 			favoriteColor: "#FF00FF",
 			expected: repository.SeatAppearance{
 				SchemaVersion: SeatAppearanceSchemaVersion,
@@ -76,7 +55,7 @@ func TestGetSeatAppearance(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			result, err := GetSeatAppearance(tt.totalStudySec, tt.rankVisible, tt.rp, tt.favoriteColor)
+			result, err := GetSeatAppearance(tt.totalStudySec, tt.favoriteColor)
 			assert.NoError(t, err)
 			assert.Equal(t, tt.expected, result)
 		})
@@ -84,59 +63,8 @@ func TestGetSeatAppearance(t *testing.T) {
 }
 
 func TestGetSeatAppearanceRejectsNegativeStudyTime(t *testing.T) {
-	_, err := GetSeatAppearance(-3600, false, 0, "")
+	_, err := GetSeatAppearance(-3600, "")
 	assert.Error(t, err)
-}
-
-func TestGetSeatAppearanceTopBarDoesNotDependOnRankVisibility(t *testing.T) {
-	const totalStudySec = 3600 * 1001
-	const favoriteColor = "#123456"
-
-	rankHidden, err := GetSeatAppearance(totalStudySec, false, 45000, favoriteColor)
-	assert.NoError(t, err)
-	rankVisible, err := GetSeatAppearance(totalStudySec, true, 45000, favoriteColor)
-	assert.NoError(t, err)
-
-	assert.Equal(t, favoriteColor, rankHidden.TopBarColor)
-	assert.Equal(t, rankHidden.TopBarColor, rankVisible.TopBarColor)
-	assert.Equal(t, rankHidden.Rank, rankVisible.Rank)
-	assert.Equal(t, rankHidden.NumStars, rankVisible.NumStars)
-	assert.False(t, rankHidden.RankVisible)
-	assert.True(t, rankVisible.RankVisible)
-}
-
-func TestRankByRP(t *testing.T) {
-	tests := []struct {
-		rp   int
-		rank int
-	}{
-		{rp: 0, rank: 1},
-		{rp: 9999, rank: 1},
-		{rp: 10000, rank: 2},
-		{rp: 19999, rank: 2},
-		{rp: 20000, rank: 3},
-		{rp: 29999, rank: 3},
-		{rp: 30000, rank: 4},
-		{rp: 39999, rank: 4},
-		{rp: 40000, rank: 5},
-		{rp: 49999, rank: 5},
-		{rp: 50000, rank: 6},
-		{rp: 59999, rank: 6},
-		{rp: 60000, rank: 7},
-		{rp: 69999, rank: 7},
-		{rp: 70000, rank: 8},
-		{rp: 79999, rank: 8},
-		{rp: 80000, rank: 9},
-		{rp: 89999, rank: 9},
-		{rp: 90000, rank: 10},
-		{rp: 99999, rank: 10},
-	}
-
-	for _, tt := range tests {
-		t.Run(strconv.Itoa(tt.rp), func(t *testing.T) {
-			assert.Equal(t, tt.rank, RankByRP(tt.rp))
-		})
-	}
 }
 
 func TestCanUseFavoriteColor(t *testing.T) {

@@ -22,6 +22,10 @@ const (
 	FavoriteColorAvailableThresholdHours = 1000
 	SeatAppearanceSchemaVersion          = 2
 
+	// seatAppearanceFixedRank は、廃止したランクの代わりに席の rank へ書く固定値。
+	// 席の rank は 1〜10 の整数でなければ配信画面が読み込めない版があるため、最小値を書く。
+	seatAppearanceFixedRank = 1
+
 	ColorHours0To5      = "#FFF"
 	ColorHours5To10     = "#FFD4CC"
 	ColorHours10To20    = "#FF9580"
@@ -55,9 +59,10 @@ const (
 	ColorNameFrom1000  = "ピンク"
 )
 
-func GetSeatAppearance(totalStudySec int, rankVisible bool, rp int, favoriteColor string) (repository.SeatAppearance, error) {
-	// totalStudySec must be non-negative even when rank is visible because V2 always
-	// derives its canonical top bar from cumulative study time.
+// GetSeatAppearance は、席の見た目を累計の作業時間とお気に入りの色から決める。
+// ランクポイント・ランク表示は廃止したため、席の rank と rank-visible は常に固定値を書く。
+// 配信画面（youtube-monitor）の読み込みがこの2項目を要求する版が残っていても、席の一覧を読めるようにするためである。
+func GetSeatAppearance(totalStudySec int, favoriteColor string) (repository.SeatAppearance, error) {
 	topBarColor, err := TotalStudySecToColorCode(totalStudySec)
 	if err != nil {
 		return repository.SeatAppearance{}, err
@@ -69,22 +74,10 @@ func GetSeatAppearance(totalStudySec int, rankVisible bool, rp int, favoriteColo
 	return repository.SeatAppearance{
 		SchemaVersion: SeatAppearanceSchemaVersion,
 		TopBarColor:   topBarColor,
-		Rank:          RankByRP(rp),
-		RankVisible:   rankVisible,
+		Rank:          seatAppearanceFixedRank,
+		RankVisible:   false,
 		NumStars:      TotalStudySecToNumStars(totalStudySec),
 	}, nil
-}
-
-// RankByRP converts the existing 10,000-point RP bands to R1-R10.
-// Callers must provide normalized RP in [0, 99999]; behavior outside that range is not contracted.
-func RankByRP(rp int) int {
-	if rp < 1e4 {
-		return 1
-	}
-	if rp >= 9e4 {
-		return 10
-	}
-	return rp/1e4 + 1
 }
 
 func CanUseFavoriteColor(totalStudySec int) bool {

@@ -24,9 +24,11 @@ import { PublicFooter } from './components/public-footer'
 import { SiteHeader } from './components/site-header'
 import { ContactPage } from './contact'
 import {
+	isTemporaryFailure,
 	RequestError,
 	type RestrictionCode,
 	restrictionFrom,
+	SESSION_UNCONFIRMED,
 } from './features/mypage/memory'
 import { MyPageView } from './features/mypage/view'
 import { PublicHome } from './home'
@@ -46,6 +48,33 @@ type LoginSearch = {
 	supportInvalid?: boolean
 }
 type ContactSearch = { supportError?: boolean }
+// APIのコールバックが /login?error= に付けるコードごとの、短い理由と次の操作。
+const loginErrorMessages = new Map([
+	[
+		'oauth_denied',
+		'Googleでの確認がキャンセルされました。ログインするには、もう一度お試しください。',
+	],
+	[
+		'oauth_scope_insufficient',
+		'YouTubeチャンネルを確認する許可がオフになっていました。もう一度やり直し、Googleの画面で許可してください。',
+	],
+	[
+		'channel_unavailable',
+		'選んだGoogleアカウントでYouTubeチャンネルを確認できませんでした。配信のチャットで使っているアカウントを選び直してください。',
+	],
+	[
+		'channel_ambiguous',
+		'YouTubeチャンネルを1つに特定できませんでした。別のアカウントかチャンネルを選び直してください。',
+	],
+	[
+		'oauth_transaction_expired',
+		'手続きの有効期限が切れました。もう一度最初からやり直してください。',
+	],
+	[
+		'oauth_state_invalid',
+		'手続きの有効期限が切れたか、別の画面でやり直されています。もう一度最初からやり直してください。',
+	],
+])
 const supportOAuthErrors = new Set([
 	'oauth_failed',
 	'oauth_state_invalid',
@@ -67,6 +96,28 @@ const supportPurposeLabel = {
 }
 const CookieSettings = createContext<() => void>(() => {})
 
+const supportRestart =
+	'届いた本人確認リンクをもう一度開いてください。開けない場合は、お問い合わせからご連絡ください。'
+
+// 依頼の本人確認では、通常のログインをやり直しても手続きが進まないため、依頼側のやり直し方を示す。
+// confirmは結果が分からない失敗でも送り直さず、リンクから新しく確認する。
+function supportMessage(error: unknown) {
+	const code = error instanceof RequestError ? error.code : ''
+	if (code === 'OAUTH_TRANSACTION_EXPIRED')
+		return `本人確認の有効期限が切れました。${supportRestart}`
+	if (code.startsWith('OAUTH_TRANSACTION_'))
+		return `本人確認の有効期限が切れたか、別の画面でやり直されています。${supportRestart}`
+	if (
+		code === 'PRIVACY_RECONSENT_REQUIRED' ||
+		code === 'POLICY_VERSION_OUTDATED'
+	)
+		return `プライバシーポリシーまたは利用規約が更新されています。${supportRestart}`
+	if (code.startsWith('SUPPORT_')) return message(error)
+	if (code === 'RATE_LIMITED')
+		return `確認できませんでした。少し待ってから、${supportRestart}`
+	return `本人確認を完了できませんでした。${supportRestart}`
+}
+
 function message(error: unknown) {
 	const code = error instanceof RequestError ? error.code : ''
 	if (
@@ -75,7 +126,7 @@ function message(error: unknown) {
 	)
 		return '最新のプライバシーポリシーと利用規約を確認し、もう一度ログインしてください。'
 	if (code === 'SUPPORT_CHANNEL_MISMATCH')
-		return '依頼の対象チャンネルと一致しません。窓口から案内された本人確認リンクを使って、対象のチャンネルを確認してください。'
+		return '依頼の対象チャンネルと一致しません。届いた本人確認リンクをもう一度開き、対象のチャンネルを選び直してください。'
 	if (code === 'SUPPORT_CHALLENGE_INVALID')
 		return '本人確認リンクが無効か、有効期限が切れています。お問い合わせから新しいリンクをご依頼ください。'
 	if (code === 'RATE_LIMITED')
@@ -182,6 +233,56 @@ export function createApp(
 			</section>
 		)
 	}
+	// 保存済みのログインを一時的に確認できないときの案内。個人データは出さない。
+	function SessionUnconfirmed() {
+		const state = useMemory()
+		const [note, setNote] = useState('')
+		const wasBusy = useRef(false)
+		useEffect(() => {
+			if (wasBusy.current && !state.busy) setNote('まだ確認できませんでした。')
+			wasBusy.current = state.busy
+		}, [state.busy])
+		return (
+			<main className="main-content public-page">
+				<section
+					className="card login-card"
+					aria-labelledby="session-unconfirmed-heading"
+				>
+					<h1 id="session-unconfirmed-heading">
+						ログイン状態を確認できませんでした
+					</h1>
+					<p role="alert">
+						ログインは解除されていません。通信状況を確認するか、少し待ってからもう一度お試しください。
+					</p>
+					<div className="hero-links">
+						<button
+							className="button primary"
+							type="button"
+							// disabledにするとフォーカスが外れる。確認中の二重送信はruntimeが防ぐ。
+							aria-disabled={state.busy}
+							onClick={() => {
+								if (!runtime.retrySession())
+									setNote(
+										'まだ確認できません。少し待ってから、もう一度お試しください。',
+									)
+							}}
+						>
+							再試行
+						</button>
+						<button
+							className="button"
+							type="button"
+							onClick={() => void runtime.memory.logout()}
+						>
+							ログアウト
+						</button>
+					</div>
+					{/* 押した結果を必ず画面と読み上げで伝える。文が変わるたびに読まれるよう、要素は残す。 */}
+					<p role="status">{state.busy ? '確認しています…' : note}</p>
+				</section>
+			</main>
+		)
+	}
 	function Root() {
 		const [cookieOpen, setCookieOpen] = useState(false)
 		const [receipt, setReceipt] = useState<{
@@ -238,6 +339,7 @@ export function createApp(
 		const publicChrome =
 			pathname !== '/mypage' ||
 			auth.phase === 'restricted' ||
+			auth.error === SESSION_UNCONFIRMED ||
 			maintenance.phase !== 'normal'
 		const supportLogin =
 			pathname === '/login' &&
@@ -498,6 +600,8 @@ export function createApp(
 			return <Navigate to="/maintenance" replace />
 		if (!supportMode && maintenance.phase !== 'normal')
 			return <MaintenanceGatePending />
+		if (!supportMode && state.error === SESSION_UNCONFIRMED)
+			return <SessionUnconfirmed />
 		if (
 			!supportMode &&
 			(state.phase === 'bootstrapping' || state.phase === 'signing-out')
@@ -509,9 +613,11 @@ export function createApp(
 			)
 		if (state.phase === 'authenticated' && !search.logout && !supportMode)
 			return <Navigate to="/mypage" />
+		// 依頼の本人確認では、両文書へのリンクを添えたボタンを押すことが同意になる。
+		// 押した時点で、通常のログインと同じく同意の項目と現在の版を送る。
+		const consented = supportMode || (privacy && terms)
 		const start = async () => {
-			if (controller.current || !privacy || !terms || search.supportInvalid)
-				return
+			if (controller.current || !consented || search.supportInvalid) return
 			const current = new AbortController()
 			controller.current = current
 			setBusy(true)
@@ -523,7 +629,13 @@ export function createApp(
 				if (controller.current === current && !current.signal.aborted)
 					location.assign(url)
 			} catch (e) {
-				if (controller.current === current) setError(message(e))
+				if (controller.current === current)
+					// 開始前の一時的な失敗は、この画面のボタンからそのままやり直せる。
+					setError(
+						supportMode && !isTemporaryFailure(e)
+							? supportMessage(e)
+							: message(e),
+					)
 			} finally {
 				if (controller.current === current) {
 					controller.current = null
@@ -539,22 +651,16 @@ export function createApp(
 					</h1>
 					<p>
 						{supportMode
-							? 'ご依頼の本人確認のため、対象のYouTubeチャンネルをGoogleの認証手続きで確認します。確認が終わりましたら、窓口でご依頼に対応します。'
+							? 'ご依頼の本人確認のため、対象のYouTubeチャンネルをGoogleの認証手続きで確認します。確認が終わりましたら、ご依頼に対応します。'
 							: 'YouTubeチャンネルを確認して、自分の作業記録を表示します。Googleアカウントのメールアドレスではなく、確認したYouTubeチャンネルが作業部屋のアカウントになります。'}
 					</p>
-					{supportMode && (
-						<p>
-							Google連携を解除済みなどでログインや本人確認を利用できない場合は、まず
-							<Link to="/contact">お問い合わせ窓口</Link>
-							へご連絡ください。個別の確認方法をご案内します。
-						</p>
-					)}
 					{state.phase === 'restricted' && !supportMode && (
 						<p className="notice" role="status">
 							現在のチャンネルではマイページを利用できません。新しくYouTubeチャンネルを確認してログインできます。
 						</p>
 					)}
-					{state.error === 'LOGOUT_FAILED' ? (
+					{/* 依頼の本人確認は既存のセッションを使わないため、ログアウトの失敗で止めない。 */}
+					{state.error === 'LOGOUT_FAILED' && !supportMode ? (
 						<>
 							<p role="alert">
 								ログアウトを完了できませんでした。もう一度お試しください。
@@ -571,13 +677,22 @@ export function createApp(
 						<>
 							{search.error && (
 								<p className="notice" role="alert">
-									ログインを完了できませんでした。もう一度お試しください。
+									{loginErrorMessages.get(search.error) ??
+										'ログインを完了できませんでした。もう一度お試しください。'}
 								</p>
 							)}
+							{!search.error &&
+								!supportMode &&
+								(state.error === 'AUTH_REQUIRED' ||
+									state.error === 'WEB_ACCOUNT_REQUIRED') && (
+									<p className="notice" role="alert">
+										ログインの有効期限が切れたか、ログイン状態が解除されました。もう一度ログインしてください。
+									</p>
+								)}
 							{(state.error === 'PRIVACY_RECONSENT_REQUIRED' ||
 								state.error === 'POLICY_VERSION_OUTDATED') && (
 								<p role="alert">
-									プライバシーポリシーと利用規約が更新されています。内容をご確認のうえ、あらためて同意してください。
+									プライバシーポリシーまたは利用規約が更新されています。内容をご確認のうえ、あらためて同意してください。
 								</p>
 							)}
 							{runtime.unavailable && (
@@ -587,6 +702,16 @@ export function createApp(
 										: '現在ログインをご利用いただけません。しばらくしてからお試しください。'}
 								</p>
 							)}
+							{/* 期限切れなどで手続きの用途が分からなくなると、依頼の本人確認からもここへ戻る。 */}
+							{!supportMode &&
+								(search.error === 'oauth_state_invalid' ||
+									search.error === 'oauth_transaction_expired') && (
+									<p>
+										ご依頼の本人確認の途中だった場合は、届いた本人確認リンクをもう一度開いてください。開けない場合は、
+										<Link to="/contact">お問い合わせ</Link>
+										からご連絡ください。
+									</p>
+								)}
 							{supportMode && (
 								<p role="status">
 									この操作は依頼の本人確認です。保存データの削除やログインの解除は、この画面では実行しません。
@@ -597,34 +722,43 @@ export function createApp(
 									本人確認リンクが無効です。お問い合わせから新しいリンクをご依頼ください。
 								</p>
 							)}
-							<label className="consent-label">
-								<input
-									type="checkbox"
-									checked={privacy}
-									onChange={(e) => setPrivacy(e.target.checked)}
-								/>
-								<span>
-									<Link to="/privacy">プライバシーポリシー</Link>
-									を確認し、同意します
-								</span>
-							</label>
-							<label className="consent-label">
-								<input
-									type="checkbox"
-									checked={terms}
-									onChange={(e) => setTerms(e.target.checked)}
-								/>
-								<span>
-									<Link to="/terms">利用規約</Link>を確認し、同意します
-								</span>
-							</label>
+							{supportMode ? (
+								<p>
+									<Link to="/privacy">プライバシーポリシー</Link>と
+									<Link to="/terms">利用規約</Link>
+									をご確認ください。「同意して本人確認を始める」を押すと、両方に同意してGoogleの認証画面へ進みます。
+								</p>
+							) : (
+								<>
+									<label className="consent-label">
+										<input
+											type="checkbox"
+											checked={privacy}
+											onChange={(e) => setPrivacy(e.target.checked)}
+										/>
+										<span>
+											<Link to="/privacy">プライバシーポリシー</Link>
+											を確認し、同意します
+										</span>
+									</label>
+									<label className="consent-label">
+										<input
+											type="checkbox"
+											checked={terms}
+											onChange={(e) => setTerms(e.target.checked)}
+										/>
+										<span>
+											<Link to="/terms">利用規約</Link>を確認し、同意します
+										</span>
+									</label>
+								</>
+							)}
 							<button
 								className="button primary full-width"
 								type="button"
 								onClick={() => void start()}
 								disabled={
-									!privacy ||
-									!terms ||
+									!consented ||
 									busy ||
 									!!runtime.unavailable ||
 									!!search.supportInvalid
@@ -633,9 +767,16 @@ export function createApp(
 								{busy
 									? '手続きを開始しています…'
 									: supportMode
-										? 'YouTubeで本人確認を始める'
+										? '同意して本人確認を始める'
 										: 'YouTubeでログイン'}
 							</button>
+							{supportMode && (
+								<p>
+									同意しない場合や、Google連携を解除済みなどでこの方法を利用できない場合は、
+									<Link to="/contact">お問い合わせ</Link>
+									からご連絡ください。個別の確認方法をご案内します。
+								</p>
+							)}
 							{error && <p role="alert">{error}</p>}
 						</>
 					)}
@@ -646,7 +787,28 @@ export function createApp(
 	function ChannelConfirm() {
 		const state = useMemory()
 		const maintenance = useMaintenance()
-		const [supportFlow, setSupportFlow] = useState(false)
+		const [flow, setFlow] = useState<'unknown' | 'login' | 'support'>('unknown')
+		const supportFlow = flow === 'support'
+		const [retry, setRetry] = useState<'ready' | 'checking' | null>(null)
+		const reload = useRef<() => void>(() => {})
+		const main = useRef<HTMLElement>(null)
+		const retried = useRef(false)
+		// 利用者が押した「再試行」が結果の表示で消えたら、見出しから読み進められるようにする。
+		// 別の場所へ移ったフォーカスは動かさず、スクロールもしない。
+		useLayoutEffect(() => {
+			if (retry === 'checking') return
+			const heading = main.current?.querySelector('h1')
+			if (
+				retried.current &&
+				retry === null &&
+				heading &&
+				document.activeElement === document.body
+			) {
+				heading.tabIndex = -1
+				heading.focus({ preventScroll: true })
+			}
+			retried.current = false
+		}, [retry])
 		const receipt = useContext(SupportReceipt)
 		const [channel, setChannel] = useState<ChannelConfirmation | null>(null)
 		const [error, setError] = useState<string | null>(null)
@@ -683,6 +845,7 @@ export function createApp(
 				hasChannel = false
 				setChannel(null)
 				setBusy(false)
+				setRetry(null)
 				confirming.current = false
 				if (markInterrupted)
 					setError(
@@ -701,6 +864,7 @@ export function createApp(
 				const c = new AbortController()
 				controller.current = c
 				setError(null)
+				setRetry((previous) => previous && 'checking')
 				void runtime
 					.channel(c.signal)
 					.then((data) => {
@@ -708,7 +872,8 @@ export function createApp(
 						channelGeneration.current = runtime.memory.generation
 						kind = data.purpose
 						supportConfirmation.current = data.purpose === 'support'
-						setSupportFlow(data.purpose === 'support')
+						setFlow(data.purpose)
+						setRetry(null)
 						if (data.purpose === 'support') {
 							hasChannel = true
 							setChannel(data)
@@ -729,6 +894,7 @@ export function createApp(
 					.catch((e) => {
 						if (disposed || c.signal.aborted || controller.current !== c) return
 						controller.current = null
+						setRetry(null)
 						if (
 							runtime.maintenance.getSnapshot().phase === 'active' ||
 							(e instanceof RequestError && e.code === 'MAINTENANCE_ACTIVE')
@@ -752,7 +918,8 @@ export function createApp(
 							})
 						} else {
 							if (e instanceof RequestError && e.code.startsWith('SUPPORT_'))
-								setSupportFlow(true)
+								setFlow('support')
+							if (isTemporaryFailure(e)) setRetry('ready')
 							setError(message(e))
 						}
 					})
@@ -783,6 +950,7 @@ export function createApp(
 			}
 			window.addEventListener('pagehide', pagehide)
 			window.addEventListener('pageshow', pageshow)
+			reload.current = load
 			load()
 			return () => {
 				disposed = true
@@ -833,7 +1001,10 @@ export function createApp(
 					}
 					const restriction = restrictionFrom(e)
 					if (restriction) setRestriction(restriction)
-					else setError(message(e))
+					else
+						setError(
+							channel.purpose === 'support' ? supportMessage(e) : message(e),
+						)
 					setBusy(false)
 					confirming.current = false
 				}
@@ -844,7 +1015,10 @@ export function createApp(
 		if (maintenance.phase !== 'normal' && channel?.purpose !== 'support')
 			return <MaintenanceGatePending />
 		return (
-			<main className="main-content public-page channel-confirm-page">
+			<main
+				ref={main}
+				className="main-content public-page channel-confirm-page"
+			>
 				{activeRestriction ? (
 					<RestrictionNotice code={activeRestriction} />
 				) : (
@@ -889,9 +1063,33 @@ export function createApp(
 								</button>
 							</>
 						) : (
-							<p role={error ? 'alert' : 'status'}>
-								{error ?? 'チャンネルを確認しています…'}
-							</p>
+							<>
+								{/* 読み上げが落ちないよう、roleを切り替えず要素を分けて残す。 */}
+								<p role="status">{!error && 'チャンネルを確認しています…'}</p>
+								<p role="alert">{error}</p>
+								{retry && (
+									<button
+										// 要素が完了ボタンに使い回されると、フォーカスごと移り、続けて押した
+										// キーで本人確認を完了してしまう。keyで別の要素にする。
+										key="retry"
+										className="button primary full-width"
+										type="button"
+										// disabledにするとフォーカスが外れる。確認中の二重送信はloadが防ぐ。
+										aria-disabled={retry === 'checking'}
+										onClick={() => {
+											retried.current = true
+											reload.current()
+										}}
+									>
+										{retry === 'checking' ? '確認しています…' : '再試行'}
+									</button>
+								)}
+							</>
+						)}
+						{flow === 'unknown' && error && (
+							<Link className="manage-link" to="/contact">
+								ご依頼の本人確認の場合は、お問い合わせへ
+							</Link>
 						)}
 						{supportFlow ? (
 							<Link className="manage-link" to="/contact">
@@ -926,6 +1124,7 @@ export function createApp(
 					<RestrictionNotice code={state.error as RestrictionCode} />
 				</main>
 			)
+		if (state.error === SESSION_UNCONFIRMED) return <SessionUnconfirmed />
 		return (
 			<MyPageView
 				state={state}
@@ -950,6 +1149,7 @@ export function createApp(
 					<RestrictionNotice code={state.error as RestrictionCode} />
 				</main>
 			)
+		if (state.error === SESSION_UNCONFIRMED) return <SessionUnconfirmed />
 		if (state.phase !== 'authenticated')
 			return (
 				<main className="main-content public-page">

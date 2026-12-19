@@ -230,7 +230,7 @@ func (app *WorkspaceApp) ExitAllUsersInRoom(ctx context.Context, isMemberRoom bo
 				}
 
 				// 退室処理
-				_, _, err = app.exitRoom(ctx, tx, isMemberRoom, seat, &userDoc, workSegments)
+				_, err = app.exitRoom(ctx, tx, isMemberRoom, seat, &userDoc, workSegments)
 				if err != nil {
 					return fmt.Errorf("failed to exitRoom for %s: %w", app.ProcessedUserID, err)
 				}
@@ -682,7 +682,7 @@ func (app *WorkspaceApp) GetUserRealtimeSeatAppearance(ctx context.Context, tx *
 	if err != nil {
 		return repository.SeatAppearance{}, fmt.Errorf("in GetUserRealtimeTotalStudyDurations(): %w", err)
 	}
-	seatAppearance, err := utils.GetSeatAppearance(int(totalStudyDuration.Seconds()), userDoc.RankVisible, userDoc.RankPoint, userDoc.FavoriteColor)
+	seatAppearance, err := utils.GetSeatAppearance(int(totalStudyDuration.Seconds()), userDoc.FavoriteColor)
 	if err != nil {
 		return repository.SeatAppearance{}, fmt.Errorf("in GetSeatAppearance(): %w", err)
 	}
@@ -766,6 +766,7 @@ func (app *WorkspaceApp) enterRoom(
 	menuCode string,
 	state repository.SeatState,
 	isContinuousActive bool,
+	lastActiveAt time.Time, // 入室する前の最後の活動（utils.LastActiveAt）。連続の状態が古いかの判定に使う
 	breakStartedAt time.Time, // set when moving seat
 	breakUntil time.Time, // set when moving seat
 	enterDate time.Time,
@@ -824,8 +825,10 @@ func (app *WorkspaceApp) enterRoom(
 	if err := app.Repository.CreateUserActivityDoc(ctx, tx, enterActivity); err != nil {
 		return 0, fmt.Errorf("in CreateUserActivityDoc: %w", err)
 	}
-	// 久しぶりの入室であれば、isContinuousActiveをtrueに更新
-	if !isContinuousActive {
+	// 久しぶりの入室であれば、isContinuousActiveをtrueに更新。
+	// 連続中の状態が残っていても、最後の活動が一昨日以前なら、休んだ日をまたいで日数を数えないよう開始日を置き直す
+	// （日次処理が連続の状態を戻す前に入室した場合や、日次処理が動かなかった場合）。
+	if !isContinuousActive || utils.ContinuousActiveLapsed(lastActiveAt, enterDate) {
 		if err := app.Repository.UpdateUserIsContinuousActiveAndCurrentActivityStateStarted(ctx, tx, userID, true, enterDate); err != nil {
 			return 0, fmt.Errorf("in UpdateUserIsContinuousActiveAndCurrentActivityStateStarted: %w", err)
 		}
@@ -845,7 +848,7 @@ func (app *WorkspaceApp) exitRoom(
 	previousSeat repository.SeatDoc,
 	previousUserDoc *repository.UserDoc,
 	previousWorkSegments []repository.WorkSegmentDoc,
-) (int, int, error) {
+) (int, error) {
 	return app.exitRoomAt(ctx, tx, isMemberSeat, previousSeat, previousUserDoc, previousWorkSegments, app.currentTime())
 }
 
@@ -859,12 +862,12 @@ func (app *WorkspaceApp) exitRoomAt(
 	previousUserDoc *repository.UserDoc,
 	previousWorkSegments []repository.WorkSegmentDoc,
 	exitDate time.Time,
-) (int, int, error) {
+) (int, error) {
 	// DeleteSeatや活動記録の書き込み前に準備する。
 	// 同じ境界を準備済みの呼び出し元（注文と移動を伴うIn）は、トランザクションに固定した計画を再利用する。
 	workSegment, err := previousSeat.GenerateWorkSegment(exitDate, isMemberSeat)
 	if err != nil {
-		return 0, 0, fmt.Errorf("generate exit interval: %w", err)
+		return 0, fmt.Errorf("generate exit interval: %w", err)
 	}
 
 	// 作業時間を計算
@@ -893,7 +896,7 @@ func (app *WorkspaceApp) exitRoomAt(
 
 	// 退室処理
 	if err := app.Repository.DeleteSeat(ctx, tx, previousSeat.SeatID, isMemberSeat); err != nil {
-		return 0, 0, fmt.Errorf("in DeleteSeat: %w", err)
+		return 0, fmt.Errorf("in DeleteSeat: %w", err)
 	}
 
 	// DEPRECATED: activityログ記録
@@ -905,15 +908,15 @@ func (app *WorkspaceApp) exitRoomAt(
 		TakenAt:      exitDate,
 	}
 	if err := app.Repository.CreateUserActivityDoc(ctx, tx, exitActivity); err != nil {
-		return 0, 0, fmt.Errorf("in CreateUserActivityDoc: %w", err)
+		return 0, fmt.Errorf("in CreateUserActivityDoc: %w", err)
 	}
 	// work segmentログ記録
 	if err := app.Repository.CreateWorkSegmentDoc(ctx, tx, workSegment); err != nil {
-		return 0, 0, fmt.Errorf("in CreateWorkSegmentDoc: %w", err)
+		return 0, fmt.Errorf("in CreateWorkSegmentDoc: %w", err)
 	}
 	// 退室時刻を記録
 	if err := app.Repository.UpdateUserLastExitedDate(tx, previousSeat.UserID, exitDate); err != nil {
-		return 0, 0, fmt.Errorf("in UpdateUserLastExitedDate: %w", err)
+		return 0, fmt.Errorf("in UpdateUserLastExitedDate: %w", err)
 	}
 
 	// 検算：addedWorkedTimeSec
@@ -976,21 +979,11 @@ func (app *WorkspaceApp) exitRoomAt(
 
 	// 累計作業時間を更新
 	if err := app.UpdateTotalWorkTime(tx, previousSeat.UserID, previousUserDoc, addedWorkedTimeSec, addedDailyWorkedTimeSec); err != nil {
-		return 0, 0, fmt.Errorf("in UpdateTotalWorkTime: %w", err)
+		return 0, fmt.Errorf("in UpdateTotalWorkTime: %w", err)
 	}
-	// RP更新
-	netStudyDuration := time.Duration(addedWorkedTimeSec) * time.Second
-	newRP, err := utils.CalcNewRPExitRoom(netStudyDuration, previousSeat.WorkName != "", previousUserDoc.IsContinuousActive, previousUserDoc.CurrentActivityStateStarted, exitDate, previousUserDoc.RankPoint)
-	if err != nil {
-		return 0, 0, fmt.Errorf("in CalcNewRPExitRoom: %w", err)
-	}
-	if err := app.Repository.UpdateUserRankPoint(tx, previousSeat.UserID, newRP); err != nil {
-		return 0, 0, fmt.Errorf("in UpdateUserRP: %w", err)
-	}
-	addedRP := newRP - previousUserDoc.RankPoint
 
 	slog.InfoContext(ctx, "room exit completed")
-	return addedWorkedTimeSec, addedRP, nil
+	return addedWorkedTimeSec, nil
 }
 
 // systemSeatMove は、長時間入室制限や座席数の削減などシステム都合の席移動の条件を表す。
@@ -1030,7 +1023,7 @@ func (app *WorkspaceApp) moveSeat(
 	previousUserDoc *repository.UserDoc,
 	previousWorkSegments []repository.WorkSegmentDoc,
 	boundary ...time.Time,
-) (int, int, int, error) {
+) (int, int, error) {
 	jstNow := app.currentTime()
 	if len(boundary) == 1 {
 		jstNow = boundary[0]
@@ -1038,13 +1031,13 @@ func (app *WorkspaceApp) moveSeat(
 
 	// 値チェック
 	if targetSeatID == previousSeat.SeatID && beforeIsMemberSeat == afterIsMemberSeat {
-		return 0, 0, 0, errors.New("targetSeatID == previousSeat.SeatID && beforeIsMemberSeat == afterIsMemberSeat")
+		return 0, 0, errors.New("targetSeatID == previousSeat.SeatID && beforeIsMemberSeat == afterIsMemberSeat")
 	}
 
 	// 退室
-	workedTimeSec, addedRP, err := app.exitRoomAt(ctx, tx, beforeIsMemberSeat, previousSeat, previousUserDoc, previousWorkSegments, jstNow)
+	workedTimeSec, err := app.exitRoomAt(ctx, tx, beforeIsMemberSeat, previousSeat, previousUserDoc, previousWorkSegments, jstNow)
 	if err != nil {
-		return 0, 0, 0, fmt.Errorf("in exitRoom for %s: %w", app.ProcessedUserID, err)
+		return 0, 0, fmt.Errorf("in exitRoom for %s: %w", app.ProcessedUserID, err)
 	}
 
 	// 入室の準備
@@ -1061,10 +1054,9 @@ func (app *WorkspaceApp) moveSeat(
 		workMin = previousSeat.RemainingWorkMin(jstNow)
 	}
 	newTotalStudyDuration := time.Duration(previousUserDoc.TotalStudySec+workedTimeSec) * time.Second
-	newRP := previousUserDoc.RankPoint + addedRP
-	newSeatAppearance, err := utils.GetSeatAppearance(int(newTotalStudyDuration.Seconds()), previousUserDoc.RankVisible, newRP, previousUserDoc.FavoriteColor)
+	newSeatAppearance, err := utils.GetSeatAppearance(int(newTotalStudyDuration.Seconds()), previousUserDoc.FavoriteColor)
 	if err != nil {
-		return 0, 0, 0, fmt.Errorf("in GetSeatAppearance: %w", err)
+		return 0, 0, fmt.Errorf("in GetSeatAppearance: %w", err)
 	}
 
 	// 入室
@@ -1082,12 +1074,13 @@ func (app *WorkspaceApp) moveSeat(
 		previousSeat.MenuCode,
 		previousSeat.State,
 		previousUserDoc.IsContinuousActive,
+		jstNow, // 席を移る人は、いま入室中（活動中）である
 		previousSeat.CurrentStateStartedAt,
 		previousSeat.CurrentStateUntil,
 		jstNow)
 	if err != nil {
-		return 0, 0, 0, fmt.Errorf("failed to enterRoom for %s: %w", previousSeat.UserID, err)
+		return 0, 0, fmt.Errorf("failed to enterRoom for %s: %w", previousSeat.UserID, err)
 	}
 
-	return workedTimeSec, addedRP, untilExitMin, nil
+	return workedTimeSec, untilExitMin, nil
 }
