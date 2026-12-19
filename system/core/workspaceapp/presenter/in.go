@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	i18nmsg "app.modules/core/i18n/typed"
+	"app.modules/core/utils"
 	"app.modules/core/workspaceapp/usecase"
 )
 
@@ -12,6 +13,7 @@ import (
 func BuildInMessage(res usecase.Result, displayName string) string {
 	var builder strings.Builder
 	var order strings.Builder
+	var outHint string
 	for _, event := range res.Events {
 		switch e := event.(type) {
 		case usecase.OrderLimitExceeded:
@@ -33,8 +35,12 @@ func BuildInMessage(res usecase.Result, displayName string) string {
 			} else {
 				builder.WriteString(i18nmsg.CommandInStartNoWork(displayName, e.UntilExitMin, seat))
 			}
+			if e.IsFirstEntry {
+				outHint = i18nmsg.CommandInFirstEntryOutHint(utils.OutCommand)
+			}
 		}
 	}
 	builder.WriteString(order.String())
+	builder.WriteString(outHint)
 	return builder.String()
 }

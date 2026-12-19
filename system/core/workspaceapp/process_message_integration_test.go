@@ -222,7 +222,7 @@ func TestProcessMessageSessionFromEnterToExit(t *testing.T) {
 		atMin                int
 		message, reply, seat string
 	}{
-		{0, "!2 work 数学 min 60 order 1", "@花 さんが作業を始めました🔥（作業内容：\"数学\"、最大60分、2番席）紅茶の注文を受け付けました🍽（本日1回目）", "2番 work「数学」black-tea 入室12:00 退室13:00 状態12:00-13:00"},
+		{0, "!2 work 数学 min 60 order 1", "@花 さんが作業を始めました🔥（作業内容：\"数学\"、最大60分、2番席）紅茶の注文を受け付けました🍽（本日1回目）終わるときは「!out」で退室できます🚪", "2番 work「数学」black-tea 入室12:00 退室13:00 状態12:00-13:00"},
 		{20, "!change w 英語 m 90", "@花 さん、作業内容を\"英語\"に更新しました✍️（2番席）入室時間を90分に変更しました。現在20分入室中、自動退室まで残り70分です⏱️", "2番 work「英語」black-tea 入室12:00 退室13:30 状態12:00-13:30"},
 		{30, "!break 15", "@花 さんが休憩します☕（最大15分、2番席）", "2番 break「英語」black-tea 入室12:00 退室13:30 状態12:30-12:45"},
 		{35, "!more 5", "@花 さん、休憩時間を5分延長しました。作業再開まで残り15分です☕現在35分入室中、自動退室まで残り55分です⏳", "2番 break「英語」black-tea 入室12:00 退室13:30 状態12:30-12:50"},
@@ -281,6 +281,31 @@ func TestProcessMessageRegistersUserOnFirstMessageOnly(t *testing.T) {
 		r.now = r.now.Add(24 * time.Hour)
 	}
 	assert.Len(t, readAll[repository.UserDoc](r, repository.USERS, firestore.DocumentID), 1)
+}
+
+// 退室の方法の一言は、初めて入室したときの返信にだけ足し、退室した後の入室には足さない。一般席とメンバー席で同じ扱いにする。
+// 発言だけで利用者として登録済みでも、入室したことがなければ初めての入室とする。
+func TestProcessMessageSuggestsOutOnlyOnFirstEntry(t *testing.T) {
+	r := newChatRoom(t)
+	const hint = "終わるときは「!out」で退室できます🚪"
+	for _, tc := range []struct {
+		user    chatUser
+		command string
+	}{
+		{chatViewer, "!1"},
+		{chatMember, "/1"},
+	} {
+		_, err := r.say(tc.user, "こんにちは") // コマンドでない発言は、登録だけして返信しない
+		require.NoError(t, err)
+		first := r.mustSay(tc.user, tc.command)
+		assert.True(t, strings.HasSuffix(first, hint), "初めての入室: %s", first)
+		r.now = r.now.Add(10 * time.Minute)
+		r.mustSay(tc.user, "!out")
+		r.now = r.now.Add(10 * time.Minute)
+		again := r.mustSay(tc.user, tc.command)
+		assert.Contains(t, again, "作業を始めました")
+		assert.NotContains(t, again, hint, "2回目の入室")
+	}
 }
 
 // enterTargets は、発言者とは別の2人を、一般席1番とメンバー席1番に座らせ、10分進める。
@@ -481,13 +506,13 @@ func TestProcessMessageFailedCommitLeavesNothingAndCanBeRetried(t *testing.T) {
 	}{
 		{
 			"!1 登録に失敗", "CreateUser", chatViewer, chatViewer, func(*chatRoom) {},
-			`@花 さんが作業を始めました🔥（作業内容："登録に失敗"、最大120分、1番席）`,
+			`@花 さんが作業を始めました🔥（作業内容："登録に失敗"、最大120分、1番席）終わるときは「!out」で退室できます🚪`,
 			"1番 work「登録に失敗」 入室12:15 退室14:15 状態12:15-14:15 | なし | 1番 enter-room 12:15 | なし | 累計0秒 本日0秒 既定0分 色なし 入室12:15 退室なし",
 			nil, 0,
 		},
 		{
 			"!2 作業 order 1", "CreateSeat", chatViewer, chatViewer, registered,
-			`@花 さんが作業を始めました🔥（作業内容："作業"、最大120分、2番席）紅茶の注文を受け付けました🍽（本日1回目）`,
+			`@花 さんが作業を始めました🔥（作業内容："作業"、最大120分、2番席）紅茶の注文を受け付けました🍽（本日1回目）終わるときは「!out」で退室できます🚪`,
 			"2番 work「作業」black-tea 入室12:15 退室14:15 状態12:15-14:15 | なし | 2番 enter-room 12:15 | 2番 black-tea 12:15 | 累計0秒 本日0秒 既定0分 色なし 入室12:15 退室なし",
 			nil, 0,
 		},
@@ -635,7 +660,7 @@ func TestProcessMessageSameVacantSeatIsTakenByOneUser(t *testing.T) {
 	require.NoError(t, errs[loser])
 	assert.Equal(t, "1番 work「同時の作業」 入室12:00 退室14:00 状態12:00-14:00", first.seatOf(users[winner]))
 	assert.Empty(t, first.seatOf(users[loser]))
-	assert.Equal(t, []string{fmt.Sprintf("@%s さんが作業を始めました🔥（作業内容：\"同時の作業\"、最大120分、1番席）", users[winner].name)}, replies[winner])
+	assert.Equal(t, []string{fmt.Sprintf("@%s さんが作業を始めました🔥（作業内容：\"同時の作業\"、最大120分、1番席）終わるときは「!out」で退室できます🚪", users[winner].name)}, replies[winner])
 	assert.Equal(t, []string{fmt.Sprintf("@%s さん、その番号の席は今は使えません。他の空いている席を選ぶか、「!in」で席を指定せずに入室してください🪑", users[loser].name)}, replies[loser])
 	assert.Len(t, readAll[repository.UserActivityDoc](first, repository.UserActivities, repository.TakenAtDocProperty), 1, "入室の記録は座れた人の1件だけ")
 }

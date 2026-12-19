@@ -33,6 +33,8 @@
 # start-no-work（作業名なし）: 0: Username, 1: Until Exit, 2: Seat
 "start" = "@{0} さんが作業を始めました🔥（作業内容：\"{1}\"、最大{2}分、{3}番席）"
 "start-no-work" = "@{0} さんが作業を始めました🔥（最大{1}分、{2}番席）"
+# 初めて入室した人の返信の末尾にだけ足す: 0: OutCommand
+"first-entry-out-hint" = "終わるときは「{0}」で退室できます🚪"
 "member-seat-forbidden" = "@{0} さん、メンバー限定席に座るには、メンバー登録が必要です🍀"
 "membership-disabled" = "@{0} さん、現在メンバーシップ機能は利用できません"
 "ordered" = "{0}の注文を受け付けました🍽（本日{1}回目）" # 0: menuName, 1: orderNum

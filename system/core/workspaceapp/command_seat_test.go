@@ -57,7 +57,7 @@ func TestSystem_In(t *testing.T) {
 		currentSeatDeleted            bool
 		seatMoved                     bool
 		expectedReplyMessage          string
-		// userDoc は、指定したときだけ ReadUser の結果に使う（既定は連続中でない利用者）。
+		// userDoc は、指定したときだけ ReadUser の結果に使う（既定は、入室したことがあり、連続中でない利用者）。
 		userDoc *repository.UserDoc
 		// streakStartWrites は、指定したときだけ、連続の状態（連続中か、その開始日）を書く回数を検証する。
 		streakStartWrites *int
@@ -330,6 +330,30 @@ func TestSystem_In(t *testing.T) {
 			streakStartWrites:    new(0),
 			expectedReplyMessage: "@テストユーザー さんが作業を始めました🔥（作業内容：\"テスト作業\"、最大30分、1番席）",
 		},
+		{
+			name:                 "一度も入室したことがない利用者の入室には、退室の方法を足す",
+			constantsConfig:      repository.ConstantsConfigDoc{MaxSeats: 10},
+			commandDetails:       inCommandForStreakTest(),
+			userDoc:              &repository.UserDoc{DefaultStudyMin: 100},
+			expectedReplyMessage: "@テストユーザー さんが作業を始めました🔥（作業内容：\"テスト作業\"、最大30分、1番席）終わるときは「!out」で退室できます🚪",
+		},
+		{
+			name: "一度も入室したことがない利用者がメンバー席に入室したときも、退室の方法を足す",
+			constantsConfig: repository.ConstantsConfigDoc{
+				YoutubeMembershipEnabled: true,
+				MemberMaxSeats:           1,
+			},
+			commandDetails: utils.CommandDetails{
+				CommandType: utils.In,
+				InOption: utils.InOption{
+					MinWorkOrderOption: &utils.MinWorkOrderOption{},
+					IsMemberSeat:       true,
+				},
+			},
+			userIsMember:         true,
+			userDoc:              &repository.UserDoc{DefaultStudyMin: 100},
+			expectedReplyMessage: "@テストユーザー さんが作業を始めました🔥（最大100分、VIP1番席）終わるときは「!out」で退室できます🚪",
+		},
 	}
 
 	for _, tt := range inTestCases {
@@ -360,6 +384,8 @@ func TestSystem_In(t *testing.T) {
 				DefaultStudyMin:    100,
 				RankVisible:        false,
 				IsContinuousActive: false,
+				LastEntered:        fixedNow.AddDate(0, 0, -7),
+				LastExited:         fixedNow.AddDate(0, 0, -7).Add(time.Hour),
 			}
 			if tt.userDoc != nil {
 				inUserDoc = *tt.userDoc

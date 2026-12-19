@@ -350,6 +350,8 @@ func (app *WorkspaceApp) enterOrMoveSeat(ctx context.Context, inOption *utils.In
 				IsMemberSeat: isTargetMemberSeat,
 				WorkName:     option.MinWorkOrderOption.WorkName,
 				UntilExitMin: untilExitMin,
+				// 前回の入室日時は入室のたびに記録するので、未記録なら初めての入室。userDoc は enterRoom が書き換える前の値。
+				IsFirstEntry: userDoc.LastEntered.IsZero(),
 			})
 		}
 		return nil
