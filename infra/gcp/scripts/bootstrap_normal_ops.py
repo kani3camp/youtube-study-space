@@ -238,6 +238,14 @@ def bootstrap():
     apply_roles = plan_read_access.grants(current_policy, apply_member)
     need(apply_roles == {f'projects/{PROJECT}/roles/terraformNormalApply',
                          f'projects/{PROJECT}/roles/monitorAuthConfigWrite'})
+    # 未知の委任条件で停止する際に Apply ロールだけが更新されないよう、書き込み前に検査する。
+    pool = 'terraform-normal'
+    pool_exists = gcloud('iam', 'workload-identity-pools', 'describe', pool, '--location=global', missing=True)
+    provider = None
+    if pool_exists:
+        provider = gcloud('iam', 'workload-identity-pools', 'providers', 'describe', 'github-actions',
+            '--workload-identity-pool=' + pool, '--location=global', missing=True)
+    normal_condition = desired_condition(provider.get('attributeCondition') if provider else None, mode)
     for kind, allowed in permissions.items():
         if kind == 'plan':
             continue
@@ -249,15 +257,10 @@ def bootstrap():
     runtime = 'terraform-dev-workload@' + PROJECT + '.iam.gserviceaccount.com'
     if not gcloud('iam', 'service-accounts', 'describe', runtime, missing=True):
         gcloud('iam', 'service-accounts', 'create', 'terraform-dev-workload', '--display-name=Terraform DEV workload runtime')
-    pool = 'terraform-normal'
-    existing = gcloud('iam', 'workload-identity-pools', 'describe', pool, '--location=global', missing=True)
-    if not existing:
+    if not pool_exists:
         gcloud('iam', 'workload-identity-pools', 'create', pool, '--location=global', '--display-name=Terraform DEV normal')
     mapping = ','.join(k + '=' + v for k, v in MAPPING.items())
-    existing = gcloud('iam', 'workload-identity-pools', 'providers', 'describe', 'github-actions',
-        '--workload-identity-pool=' + pool, '--location=global', missing=True)
-    normal_condition = desired_condition(existing.get('attributeCondition') if existing else None, mode)
-    gcloud('iam', 'workload-identity-pools', 'providers', 'update-oidc' if existing else 'create-oidc',
+    gcloud('iam', 'workload-identity-pools', 'providers', 'update-oidc' if provider else 'create-oidc',
         'github-actions', '--workload-identity-pool=' + pool, '--location=global',
         '--issuer-uri=https://token.actions.githubusercontent.com', '--attribute-mapping=' + mapping,
         '--attribute-condition=' + normal_condition)

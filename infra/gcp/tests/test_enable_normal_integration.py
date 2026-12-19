@@ -537,7 +537,7 @@ class WifDelegationModeTest(unittest.TestCase):
             with self.subTest(argv=argv), self.assertRaises(ValueError):
                 bootstrap.wif_delegation(argv)
 
-    def run_bootstrap_until_provider_update(self, current, argv=()):
+    def run_bootstrap_until_provider_update(self, current, argv=(), *, reject_before_write=False):
         """Drive bootstrap() with read fakes and return the condition it would write to the provider."""
         apply_member = 'serviceAccount:terraform-dev-normal-apply@' + bootstrap.PROJECT + '.iam.gserviceaccount.com'
         plan_member = 'serviceAccount:terraform-dev-normal-plan@' + bootstrap.PROJECT + '.iam.gserviceaccount.com'
@@ -559,6 +559,8 @@ class WifDelegationModeTest(unittest.TestCase):
                 return {'includedPermissions': ['resourcemanager.projects.get']}
             if args[:2] == ('projects', 'get-iam-policy'):
                 return policy
+            if reject_before_write and 'describe' not in args:
+                self.fail('unexpected write before rejection: ' + repr(args[:4]))
             if args[:3] == ('iam', 'roles', 'update') or args[:3] == ('iam', 'service-accounts', 'describe'):
                 return {'email': args[3]}
             if args[:3] == ('iam', 'workload-identity-pools', 'describe'):
@@ -573,10 +575,16 @@ class WifDelegationModeTest(unittest.TestCase):
             raise AssertionError('unexpected call before the provider update: ' + repr(args[:4]))
 
         with patch.object(bootstrap, 'gcloud', side_effect=cloud), \
-                patch.object(sys, 'argv', ['bootstrap', *argv]), self.assertRaises(Written):
+                patch.object(sys, 'argv', ['bootstrap', *argv]), self.assertRaises(ValueError if reject_before_write else Written):
             bootstrap.bootstrap()
+        if reject_before_write:
+            return
         self.assertEqual(len(written), 1)
         return written[0]
+
+    def test_unknown_delegation_stops_bootstrap_before_any_write(self):
+        self.run_bootstrap_until_provider_update(
+            bootstrap.DELEGATED_CONDITION + ' && true', reject_before_write=True)
 
     def test_bootstrap_never_adds_and_never_silently_drops_the_delegation(self):
         for current, expected in ((None, bootstrap.OWNER_CONDITION),
