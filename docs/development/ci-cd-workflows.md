@@ -354,7 +354,7 @@ PR Plan を DEV 手動 Plan に統合する #1527 の取り込み後、以下の
 
 Core と MyPage の condition は、どちらもオーナーだけの値（Core は `bootstrap_normal_ops.OWNER_CONDITION`、MyPage は `MYPAGE_TARGET=development` の `foundation_trust.py provider-condition owner-only`。どちらも #1873 以前と同じ）と、4.6 の委任の節を加えた値（`DELEGATED_CONDITION` / `provider-condition delegated`）の 2 つです。スクリプトは委任の扱い `WIF_DELEGATION` の明示を求め（省略や未知の値では何も読まずに止まります）、同じ扱いを両 provider に使います。`keep` は両 provider の現在の委任の有無をそれぞれ保ち、オーナー経路の復旧で委任の節を加えることも、有効な委任を外すこともありません。委任を加えるのは 4.6 の手順 2（`delegated`）、外すのは 4.6 の停止（`owner-only`）だけです。予定の 2 つと一致せず委任の痕跡（`terraform-dev.yml` や委任先の ID・login）を含む condition が一つでもあると、`keep` ではどちらも更新せずに止まるため、`owner-only` か `delegated` を明示します。
 
-スクリプトは、両 provider の読み取り（`describe`）と更新後の値の判定（Core は `desired_condition`、MyPage は `foundation_trust.py provider-condition <扱い>`。`keep` では `foundation_trust.py` 自身が現在の provider を読みます）を、最初の更新より前にすべて済ませます。読み取りや判定が一つでも失敗した場合（非 0 の終了。途中まで出力していても使いません）、condition が欠落・空・空白の場合（既存の provider を未作成とは扱いません）、判定できない場合は、どちらも更新せずに `nothing was updated` で止まります。更新するのは予定の値と現在値が異なる provider だけで、`update-oidc` は condition だけを変えます（attribute mapping・SA の権限・AWS trust・PROD は変えません）。
+スクリプトは、両 provider の読み取り（`describe`）と更新後の値の判定（Core は `desired_condition`、MyPage は `foundation_trust.py provider-condition <扱い>`）を、最初の更新より前にすべて済ませます。判定には、このスクリプトが読んだ値だけを使います。MyPage の `keep` では `foundation_trust.py` が provider を読み直すため、このスクリプトが読んだ値を `--expect-current-stdin` で渡し、読み直した値と 1 文字も違わないときだけ候補を受け取ります。2 回の取得の間に値が変わった場合（オーナーだけの値と委任の値の入れ替わりや、委任の痕跡を含む未知の値からの変化など）は、どちらから作った候補も使わず、両 provider とも更新せずに止まります。読み取りや判定が一つでも失敗した場合（非 0 の終了。途中まで出力していても使いません）、condition が欠落・空・空白の場合（既存の provider を未作成とは扱いません）、判定できない場合は、どちらも更新せずに `nothing was updated` で止まります。更新するのは予定の値と現在値が異なる provider だけで、`update-oidc` は condition だけを変えます（attribute mapping・SA の権限・AWS trust・PROD は変えません）。
 
 ```bash
 # リポジトリルートで実行: 両 provider を読んで更新後の値を先に決め、異なるものだけ更新して完全一致を読み戻す
@@ -386,11 +386,12 @@ def scope(pool):
 def nonempty(value, what):
     if not value.strip():
         raise ValueError('empty ' + what)
-    return value.strip()
+    return value
 
 
 def describe(pool):
     # check_output: a non-zero exit discards any partial output. A missing or blank condition is a failed read.
+    # The condition is kept exactly as read, so that a second read can be compared with it character for character.
     provider = json.loads(subprocess.check_output([*command, 'describe', *scope(pool), '--format=json'], text=True))
     condition = provider.get('attributeCondition') if isinstance(provider, dict) else None
     return nonempty(condition if isinstance(condition, str) else '', pool + ' condition')
@@ -399,9 +400,12 @@ def describe(pool):
 def planned(pool, current, wanted):
     if pool == 'terraform-normal':
         return core.desired_condition(current, wanted)
-    # keep reads the provider itself; owner-only / delegated only print the candidate.
-    return nonempty(subprocess.check_output([*mypage, wanted], stdin=subprocess.DEVNULL, text=True, env=mypage_env),
-                    'MyPage provider-condition ' + wanted)
+    # owner-only / delegated only print the candidate. keep reads the provider again and prints a candidate only
+    # when that read equals the value read here (current); a different second read fails, so nothing is updated.
+    keep = wanted == 'keep'
+    output = subprocess.check_output([*mypage, wanted, *(['--expect-current-stdin'] if keep else [])],
+                                     input=current if keep else '', text=True, env=mypage_env)
+    return nonempty(output, 'MyPage provider-condition ' + wanted).strip()
 
 
 # 1. Read both and decide every value before any update.

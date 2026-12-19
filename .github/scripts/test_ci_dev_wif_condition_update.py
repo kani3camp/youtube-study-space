@@ -2,10 +2,11 @@
 
 目的: Core（terraform-normal）と MyPage（mypage-foundation）の 2 つの provider について、委任の扱い
 （keep / owner-only / delegated）の明示を求め、両方の読み取りと更新後の値の判定を最初の更新より前に済ませること、
-判定できないとき（読み取りの失敗・途中までの出力・空の値・委任の痕跡を含む未知の値・MyPage の CLI が扱いを受け付けない）は
-1 件も更新しないこと、更新が途中で止まったら両方を読み直して状態を表示し非 0 で止まることを固定する。
+判定できないとき（読み取りの失敗・途中までの出力・空の値・委任の痕跡を含む未知の値・MyPage の CLI が扱いを受け付けない・
+MyPage の keep で foundation_trust.py が読み直した値がこのスクリプトの読んだ値と違う）は 1 件も更新しないこと、更新が途中で止まったら両方を読み直して状態を表示し非 0 で止まることを固定する。
 MyPage の候補を出す foundation_trust.py（#1897）が入る前のツリーでは、どの扱いでも 1 件も更新せずに止まることを確かめる。
-偽の gcloud は、MyPage の keep で foundation_trust.py 自身が行う読み取り（describe --format=json）にも同じ状態で答える。
+偽の gcloud は、MyPage の keep で foundation_trust.py 自身が行う読み取り（describe --format=json）にも同じ状態で答え、
+最初の describe の直後に値を変えて、2 回の取得の間の変化も再現する。
 使われる場面: CI Repository ワークフローの contracts 検査(.github/ci-validation/validate.sh が `unittest discover -p 'test_ci_*.py'` で実行)。
 失敗したとき: CI Repository が失敗し、PRをマージできない。
 """
@@ -63,6 +64,9 @@ if verb == 'describe':
         code = 1
     else:
         print(json.dumps(provider))
+    # Someone else changes the condition right after the first read of this pool.
+    if pool in faults.get('change_after_first_describe', {}) and state['calls'].count(['describe', pool]) == 1:
+        state['conditions'][pool] = faults['change_after_first_describe'][pool]
 else:
     if '--quiet' not in rest:
         sys.exit(93)
@@ -239,6 +243,32 @@ class DevWifConditionUpdateTest(unittest.TestCase):
                 result, state = self.run_script(mode, conditions, **faults)
                 self.assert_nothing_updated(result, state)
                 self.assertEqual(state['conditions'], conditions)
+
+    def test_keep_never_decides_mypage_from_a_second_read_that_differs(self):
+        self.need_explicit()
+        # Each change between this script's read and foundation_trust.py's read would make a candidate that differs
+        # from the value read here: adding a delegation, removing one, or dropping an unknown marked condition.
+        # Core is stale and would need an update too, so nothing at all may be written.
+        mypage = self.values['mypage-foundation']
+        for first, second in ((mypage['owner-only'], mypage['delegated']), (mypage['delegated'], mypage['owner-only']),
+                              (MARKED, mypage['owner-only'])):
+            conditions = {'terraform-normal': STALE, 'mypage-foundation': first}
+            with self.subTest(first=first[-24:], second=second[-24:]):
+                result, state = self.run_script('keep', conditions,
+                                                change_after_first_describe={'mypage-foundation': second})
+                self.assert_nothing_updated(result, state)
+                self.assertIn('WIF condition not decided (CalledProcessError)', result.stderr)
+                self.assertEqual(state['conditions'], {'terraform-normal': STALE, 'mypage-foundation': second})
+                self.assertEqual(state['calls'].count(['describe', 'mypage-foundation']), 2)
+        # An unchanged second read still lets keep repair the stale Core value and keep MyPage as it is.
+        for current, caller in (('owner-only', 'absent'), ('delegated', 'present')):
+            conditions = {'terraform-normal': STALE, 'mypage-foundation': mypage[current]}
+            with self.subTest(unchanged=current):
+                result, state = self.run_script('keep', conditions,
+                                                change_after_first_describe={'mypage-foundation': mypage[current]})
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(self.updates(state), ['terraform-normal'])
+                self.assertIn('mypage-foundation: condition readback PASS (unchanged); dev_caller=' + caller, result.stdout)
 
     def test_a_failed_second_update_reports_both_providers_and_a_rerun_completes(self):
         self.need_explicit()
