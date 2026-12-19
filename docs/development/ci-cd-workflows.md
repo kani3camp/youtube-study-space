@@ -153,7 +153,7 @@ GitHub Actions のワークフローを「人間が実行したいユースケ�
 2. 適用時は `operation=apply` に加えて `allow_mypage_deletions` をオンにします（既定はオフのため削除を含む Plan で停止します）。`component=all` で Core にも変更がある場合は Core Apply が MyPage の承認待ちより先に進むため、MyPage の削除だけを承認・適用するときは `component=mypage` を使います。
 3. 同じ Run の **Review MyPage Terraform deletion Plan** が承認待ちになったら、依存する MyPage Plan の要約を確認して Actions の **Review deployments** で承認します。Apply は Plan 作成から 30 分以内に再生成し、State・コミット・Plan の HMAC 照合が一致した保存済み Plan のみ適用します（却下・未承認・期限切れ・照合不一致時は停止し、再試行は新しい Run を手動起動します）。
 
-初回実行前にリポジトリオーナーが GitHub Settings → Environments で `mypage-dev-delete-approval`（本番有効化時は `mypage-prod-delete-approval`）を作成し、Required reviewers 登録・管理者バイパス無効化・Deployment branches 固定（DEV: `dev`、PROD: `main`）を設定してください。1 人運用の場合は自分を reviewer にして Prevent self-review をオフにします。Secrets やクラウド権限は置かず承認記録専用として使い、ワークフローが GitHub API でレビュールールと承認記録を確認し、承認者がオーナー（不変の ID と login）であることも照合します（`Terraform DEV` で AI 用アカウントが起動した Run でも同じです。設定不備や API 障害、オーナー以外の承認では停止します）。
+初回実行前にリポジトリオーナーが GitHub Settings → Environments で `mypage-dev-delete-approval`（本番有効化時は `mypage-prod-delete-approval`）を作成し、Required reviewers 登録・管理者バイパス無効化・Deployment branches 固定（DEV: `dev`、PROD: `main`）を設定してください。1 人運用の場合は自分を reviewer にして Prevent self-review をオフにします。Secrets やクラウド権限は置かず承認記録専用として使い、ワークフローが GitHub API でレビュールールと承認記録を確認します。DEV では、承認者がオーナー（不変の ID と login）であることも照合します（`Terraform DEV` で AI 用アカウントが起動した Run でも同じです。設定不備や API 障害、オーナー以外の承認では停止します）。
 
 ### 3.3 API と Maintenance Operator のイメージ分離
 
