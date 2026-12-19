@@ -541,6 +541,25 @@ func TestReportRetriesUndeliveredNoticeWhenAnotherRunUpdatesAnotherField(t *test
 	assert.Contains(t, sent[0], "10:06 配信監視: 配信中の枠がありません。異常が6分続いています")
 }
 
+// 送れなかった通知の記録を戻すとき、送っている間にほかの回が後の時刻で保存していたら、保存の時刻を前に戻さない。
+func TestReportRevertKeepsLaterSavedAtOfAnotherRun(t *testing.T) {
+	w := newWatch(t)
+	assert.Empty(t, w.run(noBroadcast, 5))
+	// 10:05 の初報を送っている間に、10:06 に始まった別の回が確認に失敗し、10:06 の記録を保存する。初報は届かない。
+	w.sendErr = errSynthetic
+	w.duringNextSend = func() {
+		w.now = w.now.Add(time.Minute)
+		w.scene = apiDown
+		w.check()
+		w.scene = noBroadcast
+		w.now = w.now.Add(-time.Minute)
+	}
+	w.check()
+	require.Empty(t, w.sent)
+	assert.Equal(t, 0, w.state.Problem.Count, "送れなかった初報は、知らせていない記録に戻す")
+	assert.Equal(t, w.now.Add(time.Minute), w.state.SavedAt, "ほかの回が保存した後の時刻を残す")
+}
+
 // 保存できた記録が矛盾していたり、未来の時刻だったりするときは、記録がないものとしてすぐに知らせ、記録を作り直す。
 func TestReportDiscardsInconsistentState(t *testing.T) {
 	now := newWatch(t).now
