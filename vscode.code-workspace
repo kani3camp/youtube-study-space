@@ -29,10 +29,6 @@
 			"path": "tools/figma-plugin/room-layout-analyzer"
 		},
 		{
-			"name": "menu-image-generator",
-			"path": "tools/menu-image-generator"
-		},
-		{
 			"name": "room-image-prompt",
 			"path": "tools/room-image-prompt"
 		},
