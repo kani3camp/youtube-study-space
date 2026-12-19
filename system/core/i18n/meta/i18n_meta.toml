@@ -26,6 +26,7 @@ seat-move = ["username: string", "workName: string", "fromSeat: string", "toSeat
 seat-move-no-work = ["username: string", "fromSeat: string", "toSeat: string", "workedMin: int", "untilExitMin: int"]
 start = ["username: string", "workName: string", "untilExitMin: int", "seat: string"]
 start-no-work = ["username: string", "untilExitMin: int", "seat: string"]
+first-entry-out-hint = ["outCommand: string"]
 member-seat-forbidden = ["username: string"]
 membership-disabled = ["username: string"]
 ordered = ["menuName: string", "orderNum: int64"]

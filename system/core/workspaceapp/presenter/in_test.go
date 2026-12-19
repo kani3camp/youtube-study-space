@@ -62,6 +62,18 @@ func TestBuildInMessage_SeatEntered(t *testing.T) {
 			event:    usecase.SeatEntered{SeatID: 1, WorkName: "", UntilExitMin: 100},
 			expected: "@太郎 님이 작업을 시작했습니다🔥（최대 100분, 1번 좌석）",
 		},
+		{
+			name:     "ja 初めての入室",
+			lang:     i18n.LanguageJA,
+			event:    usecase.SeatEntered{SeatID: 1, WorkName: "英語", UntilExitMin: 100, IsFirstEntry: true},
+			expected: "@太郎 さんが作業を始めました🔥（作業内容：\"英語\"、最大100分、1番席）終わるときは「!out」で退室できます🚪",
+		},
+		{
+			name:     "ko 初めての入室",
+			lang:     i18n.LanguageKO,
+			event:    usecase.SeatEntered{SeatID: 1, WorkName: "", UntilExitMin: 100, IsFirstEntry: true},
+			expected: "@太郎 님이 작업을 시작했습니다🔥（최대 100분, 1번 좌석）작업을 마칠 때는 「!out」 명령어로 퇴장할 수 있습니다🚪",
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -70,6 +82,16 @@ func TestBuildInMessage_SeatEntered(t *testing.T) {
 			assert.Equal(t, tt.expected, got)
 		})
 	}
+}
+
+// 初めての入室の一言は、同時に受け付けた注文の返信より後ろ（返信の末尾）に置く。
+func TestBuildInMessage_FirstEntryHintFollowsOrder(t *testing.T) {
+	useLanguage(t, i18n.LanguageJA)
+	got := presenter.BuildInMessage(usecase.Result{Events: []usecase.Event{
+		usecase.MenuOrdered{MenuName: "紅茶", CountAfter: 1},
+		usecase.SeatEntered{SeatID: 1, UntilExitMin: 100, IsFirstEntry: true},
+	}}, "太郎")
+	assert.Equal(t, "@太郎 さんが作業を始めました🔥（最大100分、1番席）紅茶の注文を受け付けました🍽（本日1回目）終わるときは「!out」で退室できます🚪", got)
 }
 
 func TestBuildInMessage_SeatMoved(t *testing.T) {
