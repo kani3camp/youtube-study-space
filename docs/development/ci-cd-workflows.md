@@ -218,7 +218,7 @@ GitHub Settings → Actions → Policies（2026-10-31 オーナー設定。AWS C
 
 ### 3.7 デプロイ経路の変更の目印（Deploy Path Guard）
 
-`dev` は必須承認数 0 で、オーナーの Approve を求めるのは `.github/CODEOWNERS` に一致するパスだけです。そこで、デプロイ経路に関わるファイルを変更した PR を CI でも目立たせて、見落としを防ぎます。**このガードはマージを止めません。**
+`dev` は必須承認数 0 で、GitHub のルールセットがオーナーの Approve を強制するのは `.github/CODEOWNERS` に一致するパスだけです。そこで、デプロイ経路に関わるファイルを変更した PR を CI でも目立たせて、見落としを防ぎます。**このガードはマージを止めません。**
 
 これとは別に、[`.github/CODEOWNERS`](../../.github/CODEOWNERS) は、[`AGENTS.md`](../../AGENTS.md) の Merge boundary のオーナーの Approve が要るカテゴリのうち、エージェントの指示、CI/CD・インフラ・配備、認可・セキュリティルール、削除の専用実装と文書のパスをオーナーに割り当てます。GitHub がオーナーの Approve までマージを止めるのは、ルールセットで `require_code_owner_review` を有効にした対象ブランチだけです。
 
