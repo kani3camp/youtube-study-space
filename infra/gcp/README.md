@@ -38,14 +38,14 @@ Core GCP と MyPage は別々の Terraform State のまま同じ `Terraform` ワ
 
 ### 認証境界と対象ソースの指定ルール
 
-認証付き DEV 操作の資格情報境界はクラウド trust の本人検査です。GCP WIF / AWS OIDC はオーナーの不変 actor ID・repository・初回実行（WIF 更新反映後の DEV PR Plan 再実行を除く）・同一 ref の正規ワークフローを検証し、DEV ではオーナーの非 `main` ブランチからの手動 dispatch とオーナーの PR Plan を許可します（PR / fork・tag・`main` での DEV 操作や、手動 Plan/Apply の再実行は拒否、本番は保護された `main` のみ。DEV PR Plan の再実行は現行 WIF では拒否され、WIF 更新反映後に上記条件で許可されます）。DEV の Environment（`terraform-dev-plan` / `terraform-dev-apply`）自体はブランチ制限なし（`No restriction`）ですが、Secret には設定値のみを置き、クラウド資格情報は actor 検査で保護しています。
+認証付き DEV 操作の資格情報境界はクラウド trust の本人検査です。GCP WIF / AWS OIDC はオーナーの不変 actor ID・repository・初回実行（WIF 更新反映後の DEV PR Plan 再実行を除く）・同一 ref の正規ワークフローを検証し、DEV ではオーナーの非 `main` ブランチからの手動 dispatch とオーナーの PR Plan を許可します（PR / fork・tag・`main` での DEV 操作や、手動 Plan/Apply の再実行は拒否、本番は保護された `main` のみ。DEV PR Plan の再実行は現行 WIF では拒否され、WIF 更新反映後に上記条件で許可されます）。既存のオーナー経路は `terraform-dev-plan` / `terraform-dev-apply` のブランチを一律に `dev` に限定せずに使います。GitHub Actions Secret の `GCP_TERRAFORM_MANAGED_INPUTS_JSON` には保存済み Plan の照合に使う `plan_integrity_key` が含まれます。Secret の配布はクラウド資格情報の発行とは別に保護します。
 
 DEV の手動 Plan/Apply をオーナー以外のアカウント（委任先、現在は AI 用アカウント `chee-su`）にも許すときは、DEV 専用の入口 `Terraform DEV`（[`terraform-dev.yml`](../../.github/workflows/terraform-dev.yml)）だけを使います。`terraform.yml`（PR Plan・手動 Plan/Apply・本番）はオーナーだけのままです。
 
 - `terraform-dev.yml` は `workflow_dispatch` だけで、入力は `operation=plan|apply`・`component=all|core|mypage`・`allow_mypage_deletions` です。対象は DEV 固定で、`dev` ブランチからの初回実行（`run_attempt == 1`、起動者 = actor）に限り、対象ソースは実行元の `dev` のコミット自身です（`source_branch` / `source_sha` はありません）。
 - 起動できるアカウントは [`terraform_actors.py`](scripts/terraform_actors.py) の `DEV_ACTORS`（オーナーと委任先。不変の数値 ID と login の組）です。資格情報なしの検査・保存済み Plan の照合・`normal-operations.json`・MyPage の削除承認は `terraform.yml` と同じ reusable を使います。
 - 委任先が使える入口は、Actions のポリシー・認証前の検査・クラウド trust（`terraform-dev.yml@refs/heads/dev` の `workflow_ref` / `sub` の完全一致）の 3 か所で同じに固定します。`dev` 以外のブランチ・PR Plan・再実行・本番・`terraform.yml` からの実行は、どの経路でも委任先には通りません。`dev` はルールセットで PR とオーナーの Approve（`infra/`・`.github/` は CODEOWNERS）を経たコードだけになるため、委任先が実行する HCL と実行器はオーナーがレビュー済みのものに限られます。
-- DEV の Environment は branch で制限しないため、委任先が自分のブランチで書き換えた `terraform-dev.yml` も、Actions のポリシー上は起動でき、DEV Environment の Secret（資格情報ではない設定値）に届きます。クラウド資格情報は trust が `dev` の入口に固定しているので取得できません。DEV Environment の Secret に機微な値を足すときは、この前提を確認してください。
+- 委任先が変更できる別ブランチ・PR のジョブへの Secret 配布を防ぐ保護と、既存のオーナー手動実行・PR Plan の維持を確認するまで、委任用の登録・trust 更新・許可を保留します。[DEV 専用の Terraform 入口を有効にする手順](../../docs/development/ci-cd-workflows.md#46-dev-専用の-terraform-入口を有効にするowner)
 
 | `source_branch` | `source_sha` | 使用するソース（DEV `component=core` のみ指定可） |
 | --- | --- | --- |
@@ -107,7 +107,7 @@ GitHub Secretは値を読み戻せないため名前と更新時刻を確認し�
 
 ### DEVのEnvironment設定と本人起動
 
-DEVの両Environmentは`deployment_branch_policy`を`null`（No restriction）にします。本人・正規workflowパス・同ref/SHA・非mainなどの共通検証はクラウドtrustとpreflightで維持します。
+既存のオーナー経路の初期設定では、DEVの両Environmentの `deployment_branch_policy` は `null`（No restriction）です。本人・正規workflowパス・同ref/SHA・非mainなどの検証はクラウドtrustとpreflightで維持します。委任用に確認した Secret 配布保護が変更される場合は、委任を停止し、保護を再確認してから再開します。
 
 通常のPlan/ApplyはActionsから実行するため、ローカルのAWS/GCP loginやTerraformは不要です。設定の確認・復旧は次の管理用コマンドを使用できます。
 

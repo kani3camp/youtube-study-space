@@ -8,8 +8,9 @@ PR ではオーナーがマージ前に次を実行する。
     gh api repos/kani3camp/youtube-study-space/actions/policies/10289 \
       | python3 .github/scripts/check_workflow_policy_registration.py
 
-未登録のワークフローがあれば exit 1。除外リストにだけある項目は、ポリシーが全ブランチに
-効くため他ブランチ（main など）で必要な場合があり、情報として表示するだけにする。
+既定では未登録のワークフローがあれば exit 1。後日登録する入口がある場合は
+--expect-unregistered で未登録のパスの全件を指定できる（3.6）。除外リストにだけある
+項目は、他ブランチ（main など）で必要な場合があるため情報として表示する。
 """
 import argparse
 import json
@@ -32,12 +33,15 @@ def compare(policy, workflows):
         raise ValueError(f'expected the "{POLICY_NAME}" policy JSON')
     if policy.get('enforcement') != 'active':
         raise ValueError(f'policy enforcement is {policy.get("enforcement")!r}, expected active')
-    paths = (policy.get('conditions') or {}).get('workflow_path') or {}
+    conditions = policy.get('conditions')
+    if not isinstance(conditions, dict) or not isinstance(conditions.get('workflow_path'), dict):
+        raise ValueError('conditions.workflow_path is missing or invalid')
+    paths = conditions['workflow_path']
     if paths.get('include'):
         raise ValueError('workflow_path.include is set; this check assumes the policy targets every workflow')
     excluded = paths.get('exclude')
-    if not isinstance(excluded, list):
-        raise ValueError('workflow_path.exclude is missing')
+    if not isinstance(excluded, list) or not all(isinstance(path, str) for path in excluded):
+        raise ValueError('workflow_path.exclude must be a list of paths')
     excluded = set(excluded)
     return sorted(set(workflows) - excluded), sorted(excluded - set(workflows))
 
@@ -45,6 +49,8 @@ def compare(policy, workflows):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument('policy_json', nargs='?', help='policy JSON file (default: stdin)')
+    parser.add_argument('--expect-unregistered', action='append', default=[], metavar='PATH',
+                        help='require exactly these repository-relative paths to be unregistered (repeatable)')
     args = parser.parse_args(argv)
     try:
         text = Path(args.policy_json).read_text() if args.policy_json else sys.stdin.read()
@@ -54,11 +60,20 @@ def main(argv=None):
         return 2
     for path in extra:
         print(f'info: excluded but not in this tree: {path}')
-    for path in unregistered:
+    expected = set(args.expect_unregistered)
+    missing = set(unregistered)
+    for path in sorted(missing & expected):
+        print(f'info: intentionally unregistered (startup_failure): {path}')
+    for path in sorted(missing - expected):
         print(f'error: not in the "{POLICY_NAME}" exclude list (startup_failure): {path}', file=sys.stderr)
-    if unregistered:
+    for path in sorted(expected - missing):
+        print(f'error: expected unregistered path is registered or absent from this tree: {path}', file=sys.stderr)
+    if missing != expected:
         return 1
-    print(f'All workflows in this tree are registered in "{POLICY_NAME}".')
+    if expected:
+        print('All other workflows in this tree are registered.')
+    else:
+        print(f'All workflows in this tree are registered in "{POLICY_NAME}".')
     return 0
 
 

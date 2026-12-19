@@ -22,7 +22,7 @@ controllerは `infra/gcp/scripts/terraform_normal_ops.py`、運用入口と設�
 | 境界 | 実装 |
 | --- | --- |
 | PR/fork/actor/branch/SHA | owner immutable ID・初回本人dispatch・有効な非mainのcontrol ref・同ref/SHAのcaller/reusableをcredentials前に検査。DEV専用caller（`terraform-dev.yml`）は[`terraform_actors.py`](../scripts/terraform_actors.py)の`DEV_ACTORS`（ownerと委任先）の、control refが`refs/heads/dev`の初回dispatchだけで、対象sourceは実行元のcommit自身に限る（branch・SHAの選択とPR Planはない）。委任先は`terraform.yml`を使えない。ownerの同一repository PRはDEVのPR Plan（Plan Environment・lockなし・commitmentなし）だけを許可。DEVの対象sourceはbranchだけ、SHAだけ、両方省略で選択でき、preflightで確定したSHAを全jobへ固定。両方指定時はbranch HEADとの一致が必須 |
-| Environment Secret | DEV Plan/Apply Environmentはbranchで制限しない（No restriction）。Secretは資格情報ではない設定値だけで、資格情報の境界はAWS/GCP trustの本人検査。forkのPRにはSecretが渡らない |
+| Environment Secret | `GCP_TERRAFORM_MANAGED_INPUTS_JSON` は保存済み Plan の照合に使う `plan_integrity_key` を含む。GitHub による Secret 配布は AWS/GCP trust とは別の境界。fork の PR には Secret が渡らない。委任先が変更できる ref への配布を防げることを確認するまで、[DEV 委任の有効化](../../../docs/development/ci-cd-workflows.md#46-dev-専用の-terraform-入口を有効にするowner)を保留する |
 | OIDC | 既存AWS 7-claim subjectとGCP WIFによる本人・repository・Environment・正規workflow等の検証を維持。DEV専用callerはWIFの別の節とAWS roleの別の文で、`terraform-dev.yml@refs/heads/dev`の`workflow_ref`/`sub`の完全一致と`DEV_ACTORS`のactor IDだけを許可する（WIFは`run_attempt == '1'`も要求する。AWS STSは`run_attempt`を判別しないため、初回限定はcredentials前の検査とWIFが担う）。ownerの節・文は変えない。OIDCのref/SHAはEnvironmentで許可したcontrol planeのrefとSHAであり、対象source branchに置き換えない |
 | ソース | 別checkoutの同一repo・固定SHAからDEV rootとmoduleのHCL・入力・配備データをコピー。source側のworkflow／実行器は使わない。別repo・dirty checkout・symlink・未追跡の入力を拒否 |
 | 事前検査 | `terraform.yml`のselect jobが資格情報なしで対象SHAを確定（DEV Coreだけ別ブランチ／SHAを選べる。MyPageと本番は実行元のcommit）。`ci-gcp-terraform.yml`はそのSHAのソースとテストをcheckoutし、実行元からビルドした非rootコンテナ内で実行。runner環境・Actionsトークン・コマンドファイル・Dockerソケットは渡さず、ホスト側ソースはread-only。Environment Secret/OIDCなし・checkout認証情報の永続化なし。成功後だけ同じSHAを認証付きreusableへ渡す。実行元のworkflow・resolver・認証付き実行器は置き換えない |
@@ -72,7 +72,7 @@ duplicate key・nonfinite・overflow・入れ子wrapper拒否を検査します�
 | DEV通常操作 | workflowの実行元はownerの任意の非main branch（PR PlanはownerのPR）。対象sourceは同一repoの任意branchまたは40桁SHAで選択。データとして選ぶだけのbranchは登録しない。DEV専用caller（`terraform-dev.yml`）は`dev`だけで、対象sourceは実行元のcommit |
 | Production通常操作 | **`main`固定**。GCP通常専用WIF/SA、PROD backend role・GitHub 2 Environmentの独立保護と実Plan/Apply認証が必要 |
 
-DEVは本人起動をクラウドtrustで要求し、Environmentはbranchで制限しません。Productionのmain-only branch policyは維持します。
+既存の DEV オーナー経路は本人起動をクラウド trust で要求します。オーナーの任意の非 `main` ブランチからの手動実行や、同一リポジトリの PR Plan を維持するため、共有 Environment を一律に `dev` に制限しません。Production の main-only branch policy は維持します。
 DEVの対象branchだけを指定した場合、Environmentもクラウド資格情報も使わないpreflightでHEADを一度だけ解決し、job outputのSHAで後続のcheckoutを固定します。SHAだけの場合は、固定repoの`refs/heads/*`だけを新しい一時bare repositoryへfetchし、通常ブランチ履歴からの到達性を検証します。取得は深さを制限せず、blob本文・tag・PR専用refは対象にしません。元checkoutのshallow境界や古いref、commit APIで取得できるという理由だけでは許可せず、検証失敗・取得失敗時は停止します。本人dispatchのbranch contextで既知の実行元SHAは追加fetch不要です。両方省略ならworkflow起動時の実行元SHA、両方指定ならHEADとの一致を確認します。Plan/Apply jobは確定SHAの欠落・不正値・明示指定SHAとの不一致を拒否し、branchを再解決しません。
 確定SHAはSummaryへ出力します。別のApply実行で確認済みPlanと同じコミットを使うには、branchを空欄にし、SHAだけを指定します。別runでbranchだけを指定するとHEADを新しく解決するため、前のPlanと同じSHAになる保証はありません。Productionは対象sourceの指定を受け付けません（`source_branch`・`source_sha`は空欄にする。指定すると`Terraform`の選択段階で拒否）。実行元`main`の`github.sha`を自動で固定し、手入力させません。
 Environmentのbranch policy・required reviewers・admin bypass等の実設定は、管理APIで確認してください。

@@ -39,6 +39,8 @@ class WorkflowPolicyRegistrationTest(unittest.TestCase):
             policy([], enforcement='disabled'),
             policy([], conditions={'workflow_path': {'exclude': [], 'include': ['.github/workflows/ci.yml']}}),
             policy([], conditions={}),
+            policy([], conditions={'workflow_path': ['invalid']}),
+            policy([{}]),
             [],
         ):
             with self.subTest(document=document), self.assertRaises(ValueError):
@@ -55,6 +57,30 @@ class WorkflowPolicyRegistrationTest(unittest.TestCase):
             result = subprocess.run([sys.executable, str(SCRIPT), str(path)], capture_output=True, text=True)
             self.assertEqual(result.returncode, 1)
             self.assertIn(workflows[0], result.stderr)
+
+    def test_cli_requires_exactly_the_intentionally_unregistered_paths(self):
+        first, second, *registered = check.repository_workflows()
+        command = [sys.executable, str(SCRIPT),
+                   '--expect-unregistered', first, '--expect-unregistered', second]
+        cases = (
+            (registered, 0, 'All other workflows'),
+            (registered[1:], 1, registered[0]),
+            (registered + [first], 1, first),
+        )
+        for exclusions, status, message in cases:
+            with self.subTest(status=status, message=message):
+                result = subprocess.run(command, input=json.dumps(policy(exclusions)), capture_output=True, text=True)
+                self.assertEqual(result.returncode, status, result.stderr)
+                self.assertIn(message, result.stdout if status == 0 else result.stderr)
+                self.assertNotIn('All workflows in this tree are registered', result.stdout)
+
+    def test_cli_rejects_invalid_policy_even_with_an_expected_missing_path(self):
+        result = subprocess.run(
+            [sys.executable, str(SCRIPT), '--expect-unregistered', check.repository_workflows()[0]],
+            input=json.dumps(policy([{}])), capture_output=True, text=True,
+        )
+        self.assertEqual(result.returncode, 2)
+        self.assertIn('workflow_path.exclude must be a list of paths', result.stderr)
 
 
 if __name__ == '__main__':
