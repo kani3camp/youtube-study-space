@@ -6,6 +6,8 @@ import * as path from 'node:path'
 // - RUN を含むステージはすべてビルドするホスト側（--platform=$BUILDPLATFORM）で動く
 // - 最後のステージ（実行イメージ）には RUN がない
 // - Go の GOARCH はビルドの対象（TARGETARCH）から決まり、固定値や上書きできる ARG にしない
+// - GOARCH を決める前に ARG TARGETARCH を宣言し、ビルドの RUN で arm64 以外を拒む
+// - 最後のステージはビルドの対象（linux/arm64）のまま（--platform=$BUILDPLATFORM にしない）
 // どれかが崩れると、deploy ジョブでイメージのビルドが失敗するか、別アーキテクチャのバイナリが入る。
 const DOCKERFILE_FARGATE = path.resolve(__dirname, '../../system/Dockerfile.fargate')
 
@@ -54,6 +56,7 @@ const crossCompileViolations = (content: string): string[] => {
 		const hasRun = stage.instructions.some((instruction) => instruction.keyword === 'RUN')
 		if (index === stages.length - 1) {
 			if (hasRun) violations.push('最後のステージに RUN がある')
+			if (BUILD_PLATFORM.test(stage.from)) violations.push('最後のステージが --platform=$BUILDPLATFORM になっている')
 			return
 		}
 		if (hasRun && !BUILD_PLATFORM.test(stage.from)) {
@@ -74,9 +77,18 @@ const crossCompileViolations = (content: string): string[] => {
 				violations.push(`GOARCH が TARGETARCH から決まっていない: ${instruction.keyword} ${instruction.args}`)
 			}
 		}
-		const declaresTarget = stage.instructions.some((instruction) =>
+		const targetIndex = stage.instructions.findIndex((instruction) =>
 			instruction.keyword === 'ARG' && instruction.args.trim() === 'TARGETARCH')
-		if (!declaresTarget) violations.push('GOARCH を使うステージで ARG TARGETARCH を（既定値なしで）宣言していない')
+		const goarchIndex = stage.instructions.findIndex((instruction) =>
+			instruction.keyword !== 'ARG' && /(^|\s)GOARCH=/.test(instruction.args))
+		if (targetIndex < 0) {
+			violations.push('GOARCH を使うステージで ARG TARGETARCH を（既定値なしで）宣言していない')
+		} else if (goarchIndex >= 0 && targetIndex > goarchIndex) {
+			violations.push('ARG TARGETARCH の宣言が GOARCH を決める行より後ろにある')
+		}
+		const rejectsNonArm64 = stage.instructions.some((instruction) =>
+			instruction.keyword === 'RUN' && /test "\$GOARCH" = arm64 &&/.test(instruction.args))
+		if (!rejectsNonArm64) violations.push('ビルドの RUN で GOARCH が arm64 であることを確かめていない')
 	}
 	return violations
 }
@@ -91,7 +103,7 @@ describe('Dockerfile.fargate cross-compiles the arm64 batch image without emulat
 			'FROM golang:1@sha256:0 AS build',
 			'ARG TARGETARCH',
 			'ENV GOARCH=${TARGETARCH}',
-			'RUN go build -o /out/batch ./cmd/batch',
+			'RUN test "$GOARCH" = arm64 && go build -o /out/batch ./cmd/batch',
 			'FROM distroless@sha256:1',
 			'COPY --from=build /out/batch /app/batch',
 		].join('\n')
@@ -103,7 +115,7 @@ describe('Dockerfile.fargate cross-compiles the arm64 batch image without emulat
 			'FROM --platform=$BUILDPLATFORM golang:1@sha256:0 AS build',
 			'ARG TARGETARCH',
 			'ENV GOARCH=${TARGETARCH}',
-			'RUN go build -o /out/batch ./cmd/batch',
+			'RUN test "$GOARCH" = arm64 && go build -o /out/batch ./cmd/batch',
 			'FROM distroless@sha256:1',
 			'COPY --from=build /out/batch /app/batch',
 			'RUN \\',
@@ -117,7 +129,7 @@ describe('Dockerfile.fargate cross-compiles the arm64 batch image without emulat
 			'FROM --platform=$BUILDPLATFORM golang:1@sha256:0 AS build',
 			'ARG GOARCH=arm64',
 			'ENV CGO_ENABLED=0 GOARCH=${GOARCH}',
-			'RUN go build -o /out/batch ./cmd/batch',
+			'RUN test "$GOARCH" = arm64 && go build -o /out/batch ./cmd/batch',
 			'FROM distroless@sha256:1',
 			'COPY --from=build /out/batch /app/batch',
 		].join('\n')
@@ -125,6 +137,33 @@ describe('Dockerfile.fargate cross-compiles the arm64 batch image without emulat
 			'GOARCH を ARG にしている（ビルド引数で上書きできる）',
 			'GOARCH が TARGETARCH から決まっていない: ENV CGO_ENABLED=0 GOARCH=${GOARCH}',
 			'GOARCH を使うステージで ARG TARGETARCH を（既定値なしで）宣言していない',
+		])
+	})
+
+	test('the checker rejects a final stage moved to the build platform', () => {
+		const hostFinal = [
+			'FROM --platform=$BUILDPLATFORM golang:1@sha256:0 AS build',
+			'ARG TARGETARCH',
+			'ENV GOARCH=${TARGETARCH}',
+			'RUN test "$GOARCH" = arm64 && go build -o /out/batch ./cmd/batch',
+			'FROM --platform=$BUILDPLATFORM distroless@sha256:1',
+			'COPY --from=build /out/batch /app/batch',
+		].join('\n')
+		expect(crossCompileViolations(hostFinal)).toEqual(['最後のステージが --platform=$BUILDPLATFORM になっている'])
+	})
+
+	test('the checker rejects TARGETARCH declared after GOARCH and a missing arm64 guard', () => {
+		const lateTarget = [
+			'FROM --platform=$BUILDPLATFORM golang:1@sha256:0 AS build',
+			'ENV GOARCH=${TARGETARCH}',
+			'ARG TARGETARCH',
+			'RUN go build -o /out/batch ./cmd/batch',
+			'FROM distroless@sha256:1',
+			'COPY --from=build /out/batch /app/batch',
+		].join('\n')
+		expect(crossCompileViolations(lateTarget)).toEqual([
+			'ARG TARGETARCH の宣言が GOARCH を決める行より後ろにある',
+			'ビルドの RUN で GOARCH が arm64 であることを確かめていない',
 		])
 	})
 })

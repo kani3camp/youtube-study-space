@@ -16,13 +16,14 @@ RUN --mount=type=cache,target=/go/pkg/mod go mod download
 COPY . .
 
 # Build for linux/${TARGETARCH} (the --platform of the build), static, no cgo.
-# TARGETARCH is set by BuildKit; an empty value would silently build for the host, so fail instead.
+# The batch task definition runs on ARM64 only, so any other TARGETARCH (empty, or an explicit
+# --build-arg override) fails the build instead of shipping a binary for another architecture.
 ARG TARGETARCH
 ARG BUILD_TARGET=./cmd/batch
 ENV CGO_ENABLED=0 GOOS=linux GOARCH=${TARGETARCH} GOCACHE=/root/.cache/go-build
 RUN --mount=type=cache,target=/go/pkg/mod \
   --mount=type=cache,target=/root/.cache/go-build \
-  test -n "$GOARCH" && go build -tags timetzdata -trimpath -ldflags="-s -w" -o /out/batch ${BUILD_TARGET}
+  test "$GOARCH" = arm64 && go build -tags timetzdata -trimpath -ldflags="-s -w" -o /out/batch ${BUILD_TARGET}
 
 FROM gcr.io/distroless/static-debian12:nonroot@sha256:afa5c872c891853ca7fcf1f12c3edb23f7eeef36189728842dd51042ff57f7ab
 WORKDIR /app
