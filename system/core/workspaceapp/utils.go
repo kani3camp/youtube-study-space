@@ -283,8 +283,12 @@ func (app *WorkspaceApp) ListLiveChatMessages(ctx context.Context, position repo
 // 知らせるのは、何の処理の返信か・文字数・エラーの種類だけで、連続して失敗しても初報・まとめ・復旧の3種類に抑える。
 // LogReplyFailures を呼んだ後は、オーナーへ直接知らせず、同じ項目を ERROR ログに残す。
 func (app *WorkspaceApp) MessageToLiveChat(ctx context.Context, message string) {
+	app.sendLiveChatReply(ctx, message, app.LiveChatBot.PostMessage)
+}
+
+func (app *WorkspaceApp) sendLiveChatReply(ctx context.Context, message string, post func(context.Context, string) error) {
 	ctx, skipRecorder := youtubebot.WithPostSkipRecorder(ctx)
-	err := app.LiveChatBot.PostMessage(ctx, message)
+	err := post(ctx, message)
 	if err == nil {
 		// 配信が終わっていて投稿しなかったときも PostMessage は nil を返す。投稿できていないため、復旧とは数えない。
 		if skipRecorder.Skipped() {

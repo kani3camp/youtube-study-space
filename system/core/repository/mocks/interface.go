@@ -128,6 +128,21 @@ func (m *MockRepository) EXPECT() *MockRepositoryMockRecorder {
 	return m.recorder
 }
 
+// ClaimMemberWelcome mocks base method.
+func (m *MockRepository) ClaimMemberWelcome(ctx context.Context, eventID string, expireAt time.Time) (bool, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "ClaimMemberWelcome", ctx, eventID, expireAt)
+	ret0, _ := ret[0].(bool)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// ClaimMemberWelcome indicates an expected call of ClaimMemberWelcome.
+func (mr *MockRepositoryMockRecorder) ClaimMemberWelcome(ctx, eventID, expireAt any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ClaimMemberWelcome", reflect.TypeOf((*MockRepository)(nil).ClaimMemberWelcome), ctx, eventID, expireAt)
+}
+
 // CountUserOrdersOfTheDay mocks base method.
 func (m *MockRepository) CountUserOrdersOfTheDay(ctx context.Context, userID string, date time.Time) (int64, error) {
 	m.ctrl.T.Helper()

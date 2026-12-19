@@ -3,6 +3,7 @@ package i18n_test
 import (
 	"sync"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -10,7 +11,29 @@ import (
 	"app.modules/core/i18n"
 	engine "app.modules/core/i18n/internal/engine"
 	i18nmsg "app.modules/core/i18n/typed"
+	"app.modules/core/utils"
+	"app.modules/core/youtubebot"
 )
+
+func TestMembershipWelcomeFitsOneLiveChatPostInEveryLocale(t *testing.T) {
+	require.NoError(t, i18n.LoadLocaleFolderFS())
+	t.Cleanup(func() { i18n.SetDefaultLanguage(i18n.LanguageJA) })
+	for _, tc := range []struct {
+		lang  i18n.Language
+		thank string
+	}{
+		{i18n.LanguageJA, "ありがとうございます"},
+		{i18n.LanguageKO, "감사합니다"},
+	} {
+		t.Run(string(tc.lang), func(t *testing.T) {
+			i18n.SetDefaultLanguage(tc.lang)
+			message := i18nmsg.MembershipWelcome(utils.MemberInCommand)
+			assert.Contains(t, message, tc.thank)
+			assert.Contains(t, message, utils.MemberInCommand)
+			assert.LessOrEqual(t, utf8.RuneCountInString(message), youtubebot.MaxLiveChatMessageLength)
+		})
+	}
+}
 
 func TestI18nRealWorldUsage(t *testing.T) {
 	i18n.SetDefaultLanguage(i18n.LanguageJA)

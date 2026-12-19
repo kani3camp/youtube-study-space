@@ -146,6 +146,12 @@
       "collectionGroup": "work-months",
       "fieldPath": "days",
       "indexes": []
+    },
+    {
+      "collectionGroup": "member-welcome-claims",
+      "fieldPath": "expireAt",
+      "ttl": true,
+      "indexes": []
     }
   ]
 }
