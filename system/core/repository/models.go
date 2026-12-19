@@ -113,6 +113,36 @@ type LiveChatPosition struct {
 	PageToken  string
 }
 
+// LiveStreamWatchNotice は、続いている1つの異常と、それを知らせた記録。異常がないときはゼロ値。
+type LiveStreamWatchNotice struct {
+	Since          time.Time `firestore:"since"` // 最初に見つけた時刻
+	LastNotifiedAt time.Time `firestore:"last-notified-at"`
+	NotifiedKind   string    `firestore:"notified-kind"` // 最後に知らせた異常の種類
+	Count          int       `firestore:"count"`         // 同じ種類の異常を知らせた回数。0 のときは、まだ知らせていない
+}
+
+// LiveStreamWatchStateDoc は、配信監視の Lambda が次の回へ引き継ぐ通知の記録（config/live-stream-watch-state）。
+// 異常がないときはゼロ値。サーバーだけが読み書きする。
+type LiveStreamWatchStateDoc struct {
+	Problem      LiveStreamWatchNotice `firestore:"problem"`       // 配信の異常
+	CheckFailure LiveStreamWatchNotice `firestore:"check-failure"` // 確認そのものの失敗
+	SavedAt      time.Time             `firestore:"saved-at"`
+}
+
+// ErrLiveStreamWatchStateChanged は、配信監視の記録が、読んだ後にほかの回に書き換えられていたことを表す。
+var ErrLiveStreamWatchStateChanged = errors.New("live stream watch state changed")
+
+// Equal は、時刻を time.Equal で比べる（Firestore から読んだ時刻は UTC になるため、== では比べられない）。
+func (n LiveStreamWatchNotice) Equal(other LiveStreamWatchNotice) bool {
+	return n.Since.Equal(other.Since) && n.LastNotifiedAt.Equal(other.LastNotifiedAt) &&
+		n.NotifiedKind == other.NotifiedKind && n.Count == other.Count
+}
+
+// Equal は、記録の中身が同じかを返す。
+func (s LiveStreamWatchStateDoc) Equal(other LiveStreamWatchStateDoc) bool {
+	return s.Problem.Equal(other.Problem) && s.CheckFailure.Equal(other.CheckFailure) && s.SavedAt.Equal(other.SavedAt)
+}
+
 type SeatState string
 
 const (

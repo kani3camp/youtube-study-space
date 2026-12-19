@@ -501,6 +501,21 @@ func (mr *MockRepositoryMockRecorder) ReadLiveChatPosition(ctx any) *gomock.Call
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ReadLiveChatPosition", reflect.TypeOf((*MockRepository)(nil).ReadLiveChatPosition), ctx)
 }
 
+// ReadLiveStreamWatchState mocks base method.
+func (m *MockRepository) ReadLiveStreamWatchState(ctx context.Context) (repository.LiveStreamWatchStateDoc, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "ReadLiveStreamWatchState", ctx)
+	ret0, _ := ret[0].(repository.LiveStreamWatchStateDoc)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// ReadLiveStreamWatchState indicates an expected call of ReadLiveStreamWatchState.
+func (mr *MockRepositoryMockRecorder) ReadLiveStreamWatchState(ctx any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ReadLiveStreamWatchState", reflect.TypeOf((*MockRepository)(nil).ReadLiveStreamWatchState), ctx)
+}
+
 // ReadMemberSeats mocks base method.
 func (m *MockRepository) ReadMemberSeats(ctx context.Context) ([]repository.SeatDoc, error) {
 	m.ctrl.T.Helper()
@@ -664,6 +679,20 @@ func (m *MockRepository) ReadWorkStateSegmentsBySessionID(ctx context.Context, s
 func (mr *MockRepositoryMockRecorder) ReadWorkStateSegmentsBySessionID(ctx, sessionID any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ReadWorkStateSegmentsBySessionID", reflect.TypeOf((*MockRepository)(nil).ReadWorkStateSegmentsBySessionID), ctx, sessionID)
+}
+
+// ReplaceLiveStreamWatchState mocks base method.
+func (m *MockRepository) ReplaceLiveStreamWatchState(ctx context.Context, expected, next repository.LiveStreamWatchStateDoc) error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "ReplaceLiveStreamWatchState", ctx, expected, next)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// ReplaceLiveStreamWatchState indicates an expected call of ReplaceLiveStreamWatchState.
+func (mr *MockRepositoryMockRecorder) ReplaceLiveStreamWatchState(ctx, expected, next any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ReplaceLiveStreamWatchState", reflect.TypeOf((*MockRepository)(nil).ReplaceLiveStreamWatchState), ctx, expected, next)
 }
 
 // ResetDailyTotalStudyTime mocks base method.

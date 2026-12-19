@@ -29,6 +29,10 @@ type Repository interface {
 	UpdateLiveChatPosition(ctx context.Context, position LiveChatPosition) error
 	SwitchLiveChat(ctx context.Context, liveChatID string) error
 
+	// Live Stream Watch Operations
+	ReadLiveStreamWatchState(ctx context.Context) (LiveStreamWatchStateDoc, error)
+	ReplaceLiveStreamWatchState(ctx context.Context, expected, next LiveStreamWatchStateDoc) error
+
 	// Seat Operations
 	ReadGeneralSeats(ctx context.Context) ([]SeatDoc, error)
 	ReadMemberSeats(ctx context.Context) ([]SeatDoc, error)

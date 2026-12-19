@@ -14,7 +14,6 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
-	"app.modules/core/guardians"
 	"app.modules/core/repository"
 	"app.modules/core/studyspaceerror"
 	"app.modules/core/timeutil"
@@ -358,14 +357,6 @@ func (app *WorkspaceApp) CheckLongTimeSitting(ctx context.Context, isMemberRoom 
 	}
 
 	return app.OrganizeDBForceMove(ctx, seatsSnapshot, isMemberRoom)
-}
-
-func (app *WorkspaceApp) CheckLiveStreamStatus(ctx context.Context) error {
-	checker := guardians.NewLiveStreamChecker(app.Repository, app.LiveChatBot, app.alertOwnerBot)
-	if err := checker.Check(ctx); err != nil {
-		return fmt.Errorf("check live stream status: %w", err)
-	}
-	return nil
 }
 
 func (app *WorkspaceApp) GetUserIDsToProcessRP(ctx context.Context) ([]string, error) {
