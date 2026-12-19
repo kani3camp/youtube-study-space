@@ -5,6 +5,7 @@ import subprocess
 import sys
 
 import plan_read_access
+import terraform_actors
 
 PROJECT = 'test-youtube-study-space'
 REPO = 'kani3camp/youtube-study-space'
@@ -42,12 +43,15 @@ WORKFLOWS = 'kani3camp/youtube-study-space/.github/workflows/'
 PR_REF = '^refs/pull/[1-9][0-9]{0,8}/merge$'
 
 
-def condition(callers=('terraform.yml',)):
-    """DEV normal provider: the owner's manual dispatch, or the owner's PR Plan.
+def clauses(callers=('terraform.yml',)):
+    """DEV normal provider clauses: the owner's terraform.yml dispatch and PR Plan, and the DEV-only caller.
 
     A PR runs its own (owner-written) workflow code with the manual Plan
     Environment and identity, so the PR clause admits only `terraform-dev-plan`:
     Apply stays dispatch-only. `callers` lets the transition keep ci.yml.
+    The DEV-only caller (terraform_actors.DEV_CALLER) admits terraform_actors.DEV_ACTORS,
+    the owner and the delegates, only for its first manual dispatch from DEV_REF:
+    no other branch or caller, no PR, no retry. A delegate appears in no other clause.
     """
     if len(callers) == 1:
         caller = "assertion.workflow_ref == '" + WORKFLOWS + callers[0] + "@' + assertion.ref"
@@ -68,15 +72,72 @@ def condition(callers=('terraform.yml',)):
         "assertion.environment == 'terraform-dev-plan'",
         "assertion.run_attempt.matches('^[1-9][0-9]*$')",
     ])
+    # DEV専用callerはDEV_REF（dev）のterraform-dev.ymlの初回dispatchだけ。refを式で受けず固定値で照合する。
+    ref = terraform_actors.DEV_REF
+    actors = " || ".join(
+        "(assertion.actor_id == '" + actor_id + "' && assertion.actor == '" + login + "')"
+        for actor_id, login in sorted(terraform_actors.DEV_ACTORS.items()))
+    dev_caller = " && ".join([
+        "(" + actors + ")",
+        "assertion.ref == '" + ref + "'", "assertion.event_name == 'workflow_dispatch'",
+        "assertion.workflow_ref == '" + terraform_actors.DEV_CALLER + "'",
+        "assertion.job_workflow_ref == '" + WORKFLOWS + "gcp-terraform-authenticated.yml@" + ref + "'",
+        "assertion.run_attempt == '1'",
+        "assertion.environment in ['terraform-dev-plan', 'terraform-dev-apply']",
+    ])
+    return {'dispatch': dispatch, 'pull_request': pull_request, 'dev_caller': dev_caller}
+
+
+def condition(callers=('terraform.yml',), *, dev_caller=False):
+    """The owner's clauses keep their owner actor; the DEV-only caller clause is a separate OR, only when asked.
+
+    dev_caller=False is the owner-only condition reviewed before #1873 (initial build and recovery);
+    dev_caller=True adds the delegation clause, which only §4.6 of the workflow design enables.
+    """
+    parts = clauses(callers)
+    owner = " && ".join([
+        "((" + parts['dispatch'] + ") || (" + parts['pull_request'] + "))",
+        "assertion.actor_id == '" + terraform_actors.OWNER_ID + "'",
+        "assertion.actor == '" + terraform_actors.OWNER_LOGIN + "'",
+    ])
+    admitted = "((" + owner + ") || (" + parts['dev_caller'] + "))" if dev_caller else owner
     return " && ".join([
         "assertion.repository_id == '340900071'", "assertion.repository_owner_id == '54093651'",
-        "((" + dispatch + ") || (" + pull_request + "))",
-        "assertion.actor_id == '54093651'", "assertion.actor == 'kani3camp'",
+        admitted,
         "assertion.workflow_sha == assertion.sha", "assertion.job_workflow_sha == assertion.sha",
     ])
 
 
-CONDITION = condition()
+# 初期構築・復旧の既定はオーナーだけ。委任の節は、Secret 配布の保護を確かめた後に4.6で明示して加える。
+OWNER_CONDITION = condition()
+DELEGATED_CONDITION = condition(dev_caller=True)
+CONDITIONS = {'owner-only': OWNER_CONDITION, 'delegated': DELEGATED_CONDITION}
+# keep: 現在の委任の有無を保つ（初期構築・既存オーナー経路の復旧）。owner-only: 委任の節を外す（停止）。
+# delegated: 委任の節を加える（4.6 の有効化だけ）。
+MODES = ('keep', 'owner-only', 'delegated')
+
+
+def delegation(actual):
+    """現在の condition が予定した 2 つのどちらと完全一致するか（'owner-only' / 'delegated'）。どちらでもなければ None。"""
+    return next((mode for mode, value in CONDITIONS.items() if actual == value), None)
+
+
+def desired_condition(actual, mode='keep'):
+    """更新後の condition。keep は委任を加えも外しもしない。
+
+    keep で現在値が予定のどちらとも一致しない場合（provider が未作成、または #1873 以前の古いオーナー条件）は
+    オーナーだけにする。委任の痕跡（DEV 専用 caller や委任先の ID・login）を含む未知の値は、委任を黙って
+    外さないよう停止し、owner-only か delegated の明示を求める。
+    """
+    need(mode in MODES)
+    if mode != 'keep':
+        return CONDITIONS[mode]
+    current = delegation(actual)
+    if current:
+        return CONDITIONS[current]
+    markers = [terraform_actors.DEV_CALLER_NAME, *terraform_actors.delegated(), *terraform_actors.delegated().values()]
+    need(actual is None or (isinstance(actual, str) and not any(marker in actual for marker in markers)))
+    return OWNER_CONDITION
 
 
 def need(value):
@@ -132,7 +193,20 @@ def gcloud(*args, missing=False):
     return run(['gcloud', *args, *scope, '--format=json', '--quiet'], missing=missing)
 
 
+def wif_delegation(argv):
+    """初期構築・復旧での委任の扱い。既定は keep（現在の委任の有無を保つ）。
+
+    委任を加える delegated はここでは受け付けない（4.6 の手順だけが加える）。
+    """
+    values = [a.removeprefix('--wif-delegation=') for a in argv if a.startswith('--wif-delegation=')]
+    need(len(values) <= 1 and set(argv) - {'--check'} <= {'--wif-delegation=' + v for v in values})
+    mode = values[0] if values else 'keep'
+    need(mode in ('keep', 'owner-only'))
+    return mode
+
+
 def bootstrap():
+    mode = wif_delegation(sys.argv[1:])
     project = gcloud('projects', 'describe', PROJECT)
     need(project['projectId'] == PROJECT and project['lifecycleState'] == 'ACTIVE')
     number = project['projectNumber']
@@ -148,6 +222,7 @@ def bootstrap():
     if '--check' in sys.argv:
         print(json.dumps({'project': PROJECT, 'roles': permissions,
             'wif_branch_authorization': 'owner-any-non-main-branch-or-owner-pr-plan',
+            'wif_delegation': mode,
             'runtime_sa': 'terraform-dev-workload',
             'github_environments': ['terraform-dev-plan', 'terraform-dev-apply']}, indent=2))
         return
@@ -163,6 +238,14 @@ def bootstrap():
     apply_roles = plan_read_access.grants(current_policy, apply_member)
     need(apply_roles == {f'projects/{PROJECT}/roles/terraformNormalApply',
                          f'projects/{PROJECT}/roles/monitorAuthConfigWrite'})
+    # 未知の委任条件で停止する際に Apply ロールだけが更新されないよう、書き込み前に検査する。
+    pool = 'terraform-normal'
+    pool_exists = gcloud('iam', 'workload-identity-pools', 'describe', pool, '--location=global', missing=True)
+    provider = None
+    if pool_exists:
+        provider = gcloud('iam', 'workload-identity-pools', 'providers', 'describe', 'github-actions',
+            '--workload-identity-pool=' + pool, '--location=global', missing=True)
+    normal_condition = desired_condition(provider.get('attributeCondition') if provider else None, mode)
     for kind, allowed in permissions.items():
         if kind == 'plan':
             continue
@@ -174,15 +257,10 @@ def bootstrap():
     runtime = 'terraform-dev-workload@' + PROJECT + '.iam.gserviceaccount.com'
     if not gcloud('iam', 'service-accounts', 'describe', runtime, missing=True):
         gcloud('iam', 'service-accounts', 'create', 'terraform-dev-workload', '--display-name=Terraform DEV workload runtime')
-    pool = 'terraform-normal'
-    existing = gcloud('iam', 'workload-identity-pools', 'describe', pool, '--location=global', missing=True)
-    if not existing:
+    if not pool_exists:
         gcloud('iam', 'workload-identity-pools', 'create', pool, '--location=global', '--display-name=Terraform DEV normal')
-    normal_condition = CONDITION
     mapping = ','.join(k + '=' + v for k, v in MAPPING.items())
-    existing = gcloud('iam', 'workload-identity-pools', 'providers', 'describe', 'github-actions',
-        '--workload-identity-pool=' + pool, '--location=global', missing=True)
-    gcloud('iam', 'workload-identity-pools', 'providers', 'update-oidc' if existing else 'create-oidc',
+    gcloud('iam', 'workload-identity-pools', 'providers', 'update-oidc' if provider else 'create-oidc',
         'github-actions', '--workload-identity-pool=' + pool, '--location=global',
         '--issuer-uri=https://token.actions.githubusercontent.com', '--attribute-mapping=' + mapping,
         '--attribute-condition=' + normal_condition)

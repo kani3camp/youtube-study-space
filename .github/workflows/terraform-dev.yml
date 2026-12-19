@@ -1,0 +1,288 @@
+name: Terraform DEV
+run-name: "${{ format('Terraform DEV / {0} / {1}{2}', inputs.operation, inputs.component, inputs.allow_mypage_deletions && ' / allow MyPage deletions' || '') }}"
+
+# DEV-only manual Plan / Apply of the Core GCP root and the MyPage root, for the
+# DEV allowlist (infra/gcp/scripts/terraform_actors.py: the owner and the
+# delegated AI account). It is a separate caller so that GitHub's Actions policy,
+# the cloud trust (exact workflow_ref / sub) and the preflight checks can admit
+# the delegate here without touching terraform.yml, which stays owner-only for
+# PR Plans, manual runs and Production.
+# Fixed: DEV, workflow_dispatch from refs/heads/dev, run attempt 1, the
+# dispatching account is the actor, and the source is the dispatched dev commit
+# itself (no source_branch / source_sha). It reuses the same credentialless
+# validation and authenticated reusable workflows as terraform.yml, so saved-plan
+# verification, normal-operations.json review and MyPage deletion approval stay.
+on:
+  workflow_dispatch:
+    inputs:
+      operation:
+        description: plan only, or plan then apply
+        required: true
+        default: plan
+        type: choice
+        options:
+          - plan
+          - apply
+      component:
+        description: Terraform roots to operate on
+        required: true
+        default: all
+        type: choice
+        options:
+          - all
+          - core
+          - mypage
+      allow_mypage_deletions:
+        description: MyPage Terraform の削除を許可する（Plan 確認後にオーナーの承認が必要）
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+# Shares the DEV lock of terraform.yml and the MyPage DEV deploys
+# (docs/development/ci-cd-workflows.md 3.5).
+concurrency:
+  group: mypage-dev-cloud-run
+  cancel-in-progress: false
+
+jobs:
+  select:
+    name: Validate DEV Terraform Request
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      validation_sha: ${{ steps.source.outputs.validation_sha }}
+    steps:
+      - name: Record dispatch inputs
+        env:
+          DISPATCH_INPUTS: operation component allow_mypage_deletions
+          DISPATCH_VALUE_OPERATION: ${{ inputs.operation }}
+          DISPATCH_DEFAULT_OPERATION: plan
+          DISPATCH_VALUE_COMPONENT: ${{ inputs.component }}
+          DISPATCH_DEFAULT_COMPONENT: all
+          DISPATCH_VALUE_ALLOW_MYPAGE_DELETIONS: ${{ inputs.allow_mypage_deletions }}
+          DISPATCH_DEFAULT_ALLOW_MYPAGE_DELETIONS: 'false'
+        # Records only the inputs listed in DISPATCH_INPUTS, before any credential.
+        # Values arrive through env only and are escaped for a Markdown table.
+        # continue-on-error: recording never changes whether the run proceeds.
+        continue-on-error: true
+        run: |
+          python3 -I - <<'PY'
+          import os
+          import re
+          import unicodedata
+
+          VISIBLE = {'\n': 'n', '\r': 'r', '\t': 't'}
+
+          def cell(value):
+              if value is None:
+                  return '（定義なし）'
+              if value == '':
+                  return '（空文字）'
+              out = []
+              for char in value:
+                  if char in VISIBLE:
+                      out.append('&#92;' + VISIBLE[char])
+                  elif unicodedata.category(char) in ('Cc', 'Cf', 'Cs', 'Co', 'Cn', 'Zl', 'Zp'):
+                      out.append('&#92;u{%04x}' % ord(char))
+                  elif char.isascii() and not char.isalnum() and char != ' ':
+                      out.append('&#%d;' % ord(char))
+                  else:
+                      out.append(char)
+              return '<code>' + ''.join(out) + '</code>'
+
+          names = os.environ['DISPATCH_INPUTS'].split()
+          lines = ['## 手動実行の入力値', '', '| 入力 | 値 | 既定値 |', '| --- | --- | --- |']
+          for name in names:
+              if not re.fullmatch(r'[a-z][a-z0-9_]*', name):
+                  raise SystemExit('Unsupported input name: ' + name)
+              key = name.upper()
+              value = os.environ['DISPATCH_VALUE_' + key]
+              lines.append('| `%s` | %s | %s |' % (name, cell(value), cell(os.environ.get('DISPATCH_DEFAULT_' + key))))
+          lines += ['', '実行コンテキスト（選択入力ではありません）', '', '| 項目 | 値 |', '| --- | --- |']
+          for name in ('event_name', 'ref', 'sha', 'actor', 'triggering_actor', 'run_attempt'):
+              lines.append('| `%s` | %s |' % (name, cell(os.environ.get('GITHUB_' + name.upper(), ''))))
+          with open(os.environ['GITHUB_STEP_SUMMARY'], 'a', encoding='utf-8') as summary:
+              summary.write('\n'.join(lines) + '\n\n')
+          PY
+      - name: Checkout trusted controller
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      # Before any credential: only an allowlisted actor's initial dispatch of
+      # this caller from refs/heads/dev passes. The cloud trust pins the same.
+      - name: Require an approved actor's initial dispatch from dev and a supported selection
+        env:
+          OPERATION: ${{ inputs.operation }}
+          COMPONENT: ${{ inputs.component }}
+        run: |
+          set -euo pipefail
+          python3 -I infra/gcp/scripts/terraform_actors.py dev-dispatch || {
+            echo "::error::Terraform DEV runs only as an approved actor's initial dispatch from refs/heads/dev."
+            exit 1
+          }
+          case "${OPERATION}:${COMPONENT}" in
+            plan:all|plan:core|plan:mypage|apply:all|apply:core|apply:mypage) ;;
+            *) echo "::error::Unsupported operation or component"; exit 1 ;;
+          esac
+      # The controller checkout supplies the resolver; the source is the
+      # dispatched dev commit itself, so no branch or other SHA is resolved.
+      - name: Pin the validation and Terraform source commit
+        id: source
+        env:
+          NORMAL_TARGET: dev
+          NORMAL_MODE: ${{ inputs.operation == 'apply' && 'normal-apply' || 'normal-plan' }}
+          NORMAL_EXPECTED_SHA: ''
+          NORMAL_SOURCE_BRANCH: ''
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 .github/scripts/terraform_source_pin.py
+
+  validate:
+    name: Credentialless Terraform Validation
+    needs: select
+    uses: ./.github/workflows/ci-gcp-terraform.yml
+    with:
+      source_sha: ${{ needs.select.outputs.validation_sha }}
+
+  core-plan:
+    name: Core Plan
+    needs: [select, validate]
+    if: ${{ inputs.operation == 'plan' && (inputs.component == 'all' || inputs.component == 'core') }}
+    permissions:
+      contents: read
+      id-token: write
+    uses: ./.github/workflows/gcp-terraform-authenticated.yml
+    with:
+      target: dev
+      mode: normal-plan
+      expected_sha: ${{ needs.select.outputs.validation_sha }}
+      source_branch: ''
+    secrets:
+      GCP_TERRAFORM_NORMAL_WIF_PROVIDER: ${{ secrets.GCP_TERRAFORM_NORMAL_WIF_PROVIDER }}
+      GCP_TERRAFORM_NORMAL_SERVICE_ACCOUNT: ${{ secrets.GCP_TERRAFORM_NORMAL_SERVICE_ACCOUNT }}
+      AWS_TERRAFORM_BACKEND_ROLE_ARN: ${{ secrets.AWS_TERRAFORM_BACKEND_ROLE_ARN }}
+      AWS_TERRAFORM_BACKEND_ROLE_ID: ${{ secrets.AWS_TERRAFORM_BACKEND_ROLE_ID }}
+      AWS_TERRAFORM_STATE_BUCKET: ${{ secrets.AWS_TERRAFORM_STATE_BUCKET }}
+      AWS_TERRAFORM_STATE_ACCOUNT_ID: ${{ secrets.AWS_TERRAFORM_STATE_ACCOUNT_ID }}
+      GCP_TERRAFORM_MANAGED_INPUTS_JSON: ${{ secrets.GCP_TERRAFORM_MANAGED_INPUTS_JSON }}
+
+  mypage-plan:
+    name: MyPage Plan
+    needs: [select, validate]
+    if: ${{ inputs.component == 'all' || inputs.component == 'mypage' }}
+    permissions:
+      contents: read
+      id-token: write
+    uses: ./.github/workflows/mypage-foundation-authenticated.yml
+    with:
+      target: development
+      mode: desired-plan
+      expected_sha: ${{ github.sha }}
+      operation: ${{ inputs.operation }}
+      allow_deletions: ${{ inputs.allow_mypage_deletions }}
+    secrets:
+      MYPAGE_STATE_BUCKET: ${{ secrets.MYPAGE_STATE_BUCKET }}
+      MYPAGE_STATE_ACCOUNT: ${{ secrets.MYPAGE_STATE_ACCOUNT }}
+      MYPAGE_BACKEND_ROLE_ARN: ${{ secrets.MYPAGE_BACKEND_ROLE_ARN }}
+      MYPAGE_BACKEND_ROLE_ID: ${{ secrets.MYPAGE_BACKEND_ROLE_ID }}
+      MYPAGE_GCP_WIF_PROVIDER: ${{ secrets.MYPAGE_GCP_WIF_PROVIDER }}
+      MYPAGE_GCP_SERVICE_ACCOUNT: ${{ secrets.MYPAGE_GCP_SERVICE_ACCOUNT }}
+      MYPAGE_PLAN_HMAC_KEY: ${{ secrets.MYPAGE_PLAN_HMAC_KEY }}
+      MYPAGE_RUNTIME_SETTINGS_JSON: ${{ secrets.MYPAGE_RUNTIME_SETTINGS_JSON }}
+
+  # Same order as terraform.yml: the MyPage preflight Plan runs before Core Apply
+  # when MyPage is selected, and !cancelled() prevents cancellation from starting an Apply.
+  core-apply:
+    name: Core Apply
+    needs: [select, validate, mypage-plan]
+    if: ${{ !cancelled() && inputs.operation == 'apply' && (inputs.component == 'all' || inputs.component == 'core') && needs.validate.result == 'success' && (needs.mypage-plan.result == 'success' || needs.mypage-plan.result == 'skipped') }}
+    permissions:
+      contents: read
+      id-token: write
+    uses: ./.github/workflows/gcp-terraform-authenticated.yml
+    with:
+      target: dev
+      mode: normal-apply
+      expected_sha: ${{ needs.select.outputs.validation_sha }}
+      source_branch: ''
+    secrets:
+      GCP_TERRAFORM_NORMAL_WIF_PROVIDER: ${{ secrets.GCP_TERRAFORM_NORMAL_WIF_PROVIDER }}
+      GCP_TERRAFORM_NORMAL_SERVICE_ACCOUNT: ${{ secrets.GCP_TERRAFORM_NORMAL_SERVICE_ACCOUNT }}
+      AWS_TERRAFORM_BACKEND_ROLE_ARN: ${{ secrets.AWS_TERRAFORM_BACKEND_ROLE_ARN }}
+      AWS_TERRAFORM_BACKEND_ROLE_ID: ${{ secrets.AWS_TERRAFORM_BACKEND_ROLE_ID }}
+      AWS_TERRAFORM_STATE_BUCKET: ${{ secrets.AWS_TERRAFORM_STATE_BUCKET }}
+      AWS_TERRAFORM_STATE_ACCOUNT_ID: ${{ secrets.AWS_TERRAFORM_STATE_ACCOUNT_ID }}
+      GCP_TERRAFORM_MANAGED_INPUTS_JSON: ${{ secrets.GCP_TERRAFORM_MANAGED_INPUTS_JSON }}
+
+  mypage-apply:
+    name: MyPage Apply
+    needs: [select, core-plan, mypage-plan, core-apply]
+    if: ${{ !cancelled() && inputs.operation == 'apply' && (inputs.component == 'all' || inputs.component == 'mypage') && needs.mypage-plan.result == 'success' && (needs.core-plan.result == 'success' || needs.core-plan.result == 'skipped') && (needs.core-apply.result == 'success' || (inputs.component == 'mypage' && needs.core-apply.result == 'skipped')) }}
+    permissions:
+      contents: read
+      id-token: write
+    uses: ./.github/workflows/mypage-foundation-authenticated.yml
+    with:
+      target: development
+      mode: desired-apply
+      expected_sha: ${{ github.sha }}
+      allow_deletions: ${{ inputs.allow_mypage_deletions }}
+    secrets:
+      MYPAGE_STATE_BUCKET: ${{ secrets.MYPAGE_STATE_BUCKET }}
+      MYPAGE_STATE_ACCOUNT: ${{ secrets.MYPAGE_STATE_ACCOUNT }}
+      MYPAGE_BACKEND_ROLE_ARN: ${{ secrets.MYPAGE_BACKEND_ROLE_ARN }}
+      MYPAGE_BACKEND_ROLE_ID: ${{ secrets.MYPAGE_BACKEND_ROLE_ID }}
+      MYPAGE_GCP_WIF_PROVIDER: ${{ secrets.MYPAGE_GCP_WIF_PROVIDER }}
+      MYPAGE_GCP_SERVICE_ACCOUNT: ${{ secrets.MYPAGE_GCP_SERVICE_ACCOUNT }}
+      MYPAGE_PLAN_HMAC_KEY: ${{ secrets.MYPAGE_PLAN_HMAC_KEY }}
+      MYPAGE_RUNTIME_SETTINGS_JSON: ${{ secrets.MYPAGE_RUNTIME_SETTINGS_JSON }}
+
+  gate:
+    name: Terraform DEV Gate
+    if: ${{ always() }}
+    needs: [select, validate, core-plan, mypage-plan, core-apply, mypage-apply]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      OPERATION: ${{ inputs.operation }}
+      COMPONENT: ${{ inputs.component }}
+      SELECT_RESULT: ${{ needs.select.result }}
+      VALIDATE_RESULT: ${{ needs.validate.result }}
+      CORE_PLAN_RESULT: ${{ needs.core-plan.result }}
+      MYPAGE_PLAN_RESULT: ${{ needs.mypage-plan.result }}
+      CORE_APPLY_RESULT: ${{ needs.core-apply.result }}
+      MYPAGE_APPLY_RESULT: ${{ needs.mypage-apply.result }}
+    steps:
+      - name: Require every selected Plan and Apply to succeed
+        run: |
+          set -euo pipefail
+          fail() { echo "::error::$1"; exit 1; }
+          [[ "${SELECT_RESULT}" == "success" && "${VALIDATE_RESULT}" == "success" ]] || fail "Selection or credentialless validation did not succeed"
+          case "${OPERATION}" in
+            apply) apply=true ;;
+            plan) apply=false ;;
+            *) fail "Unsupported operation" ;;
+          esac
+          core=false
+          mypage=false
+          if [[ "${COMPONENT}" == "all" || "${COMPONENT}" == "core" ]]; then core=true; fi
+          if [[ "${COMPONENT}" == "all" || "${COMPONENT}" == "mypage" ]]; then mypage=true; fi
+          # expect <name> <selected> <result>: selected jobs must succeed, others must skip.
+          expect() {
+            if [[ "$2" == "true" ]]; then
+              [[ "$3" == "success" ]] || fail "$1 must succeed"
+            else
+              [[ "$3" == "skipped" ]] || fail "$1 must not run"
+            fi
+          }
+          if [[ "${core}" == true && "${apply}" == false ]]; then core_plan=true; else core_plan=false; fi
+          expect "Core Plan" "${core_plan}" "${CORE_PLAN_RESULT}"
+          expect "MyPage Plan" "${mypage}" "${MYPAGE_PLAN_RESULT}"
+          if [[ "${core}" == true && "${apply}" == true ]]; then core_apply=true; else core_apply=false; fi
+          if [[ "${mypage}" == true && "${apply}" == true ]]; then mypage_apply=true; else mypage_apply=false; fi
+          expect "Core Apply" "${core_apply}" "${CORE_APPLY_RESULT}"
+          expect "MyPage Apply" "${mypage_apply}" "${MYPAGE_APPLY_RESULT}"
