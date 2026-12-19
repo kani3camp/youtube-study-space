@@ -345,11 +345,30 @@ class PrivateInputsTest(unittest.TestCase):
                 self.assertNotIn('370935761', condition)
                 self.assertEqual('pull_request' in condition, target == 'development')
                 self.assertLessEqual(len(condition.strip()), 4096)
-        provider = subprocess.run([sys.executable, '-I', 'infra/mypage-platform/scripts/foundation_contract.py',
-                                   'provider-condition'], cwd=ROOT, capture_output=True, text=True,
+        # The foundation provider (shared with image builds) does admit the Deploy callers. Read it through the
+        # function rather than the CLI, whose arguments differ before and after the DEV delegation change (#1897).
+        script = ('import sys; sys.path.insert(0, "infra/mypage-platform/scripts"); import foundation_contract as c; '
+                  'print(c.provider_condition()); print("DEV_CALLER=" + str(getattr(c, "DEV_CALLER", None)))')
+        provider = subprocess.run([sys.executable, '-I', '-c', script], cwd=ROOT, capture_output=True, text=True,
                                   env={'PATH': os.environ.get('PATH', os.defpath), 'MYPAGE_TARGET': 'development'})
-        # The foundation provider (shared with image builds) does admit the Deploy callers.
+        self.assertEqual(provider.returncode, 0, provider.stderr)
         self.assertIn('deploy-mypage-api.yml', provider.stdout)
+        # --delegated adds only the DEV entry for DEV_ACTORS, and only where that entry exists (never production).
+        has_dev_caller = 'DEV_CALLER=None' not in provider.stdout
+        for target in ('development', 'production'):
+            result = subprocess.run([sys.executable, '-I', 'infra/mypage-platform/scripts/foundation_contract.py',
+                                     'input-reader-condition', '--delegated'], cwd=ROOT, capture_output=True, text=True,
+                                    env={'PATH': os.environ.get('PATH', os.defpath), 'MYPAGE_TARGET': target})
+            with self.subTest(target=target, delegated=True):
+                if target == 'development' and has_dev_caller:
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertIn('terraform-dev.yml', result.stdout)
+                    self.assertIn('370935761', result.stdout)
+                    self.assertNotIn('deploy-mypage-', result.stdout)
+                    self.assertLessEqual(len(result.stdout.strip()), 4096)
+                else:
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertEqual(result.stdout, '')
 
     def test_core_reader_mirrors_the_reviewed_normal_conditions(self):
         values = bootstrap.conditions('core-dev')
