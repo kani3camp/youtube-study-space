@@ -63,6 +63,8 @@ Dockerfile*                                   @kani3camp
 /firebase/firestore.rules                     @kani3camp
 /firebase/firestore.rules.test.mjs            @kani3camp
 *.rules                                       @kani3camp
+# 配備する Rules のファイルを指定する設定
+firebase.json                                 @kani3camp
 
 # ---- プライバシー削除・保持の文書
 /docs/privacy/                                @kani3camp
