@@ -40,7 +40,12 @@ Core GCP と MyPage は別々の Terraform State のまま同じ `Terraform` ワ
 
 認証付き DEV 操作の資格情報境界はクラウド trust の本人検査です。GCP WIF / AWS OIDC はオーナーの不変 actor ID・repository・初回実行（WIF 更新反映後の DEV PR Plan 再実行を除く）・同一 ref の正規ワークフローを検証し、DEV ではオーナーの非 `main` ブランチからの手動 dispatch とオーナーの PR Plan を許可します（PR / fork・tag・`main` での DEV 操作や、手動 Plan/Apply の再実行は拒否、本番は保護された `main` のみ。DEV PR Plan の再実行は現行 WIF では拒否され、WIF 更新反映後に上記条件で許可されます）。DEV の Environment（`terraform-dev-plan` / `terraform-dev-apply`）自体はブランチ制限なし（`No restriction`）ですが、Secret には設定値のみを置き、クラウド資格情報は actor 検査で保護しています。
 
-オーナー以外に DEV の手動 Plan/Apply を許可するアカウント（委任先）は [`terraform_actors.py`](scripts/terraform_actors.py) の許可リストで決めます（現在は AI 用アカウント `chee-su`。本番はオーナーだけ）。委任先は `dev` ブランチの `terraform.yml` の初回 `workflow_dispatch` だけを使え、対象ソースは実行元のコミット自身に限ります（`source_branch` / `source_sha` は空欄。`dev` 以外のブランチ・PR Plan・再実行・本番は、WIF / AWS trust と認証前の検査の両方で拒否）。`dev` はルールセットで PR とオーナーの Approve（`infra/`・`.github/` は CODEOWNERS）を経たコードだけになるため、委任先が実行する HCL と実行器はオーナーがレビュー済みのものに限られます。削除・置換は通常どおりコミット内の `normal-operations.json` との完全一致が必要です。
+DEV の手動 Plan/Apply をオーナー以外のアカウント（委任先、現在は AI 用アカウント `chee-su`）にも許すときは、DEV 専用の入口 `Terraform DEV`（[`terraform-dev.yml`](../../.github/workflows/terraform-dev.yml)）だけを使います。`terraform.yml`（PR Plan・手動 Plan/Apply・本番）はオーナーだけのままです。
+
+- `terraform-dev.yml` は `workflow_dispatch` だけで、入力は `operation=plan|apply`・`component=all|core|mypage`・`allow_mypage_deletions` です。対象は DEV 固定で、`dev` ブランチからの初回実行（`run_attempt == 1`、起動者 = actor）に限り、対象ソースは実行元の `dev` のコミット自身です（`source_branch` / `source_sha` はありません）。
+- 起動できるアカウントは [`terraform_actors.py`](scripts/terraform_actors.py) の `DEV_ACTORS`（オーナーと委任先。不変の数値 ID と login の組）です。資格情報なしの検査・保存済み Plan の照合・`normal-operations.json`・MyPage の削除承認は `terraform.yml` と同じ reusable を使います。
+- 委任先が使える入口は、Actions のポリシー・認証前の検査・クラウド trust（`terraform-dev.yml@refs/heads/dev` の `workflow_ref` / `sub` の完全一致）の 3 か所で同じに固定します。`dev` 以外のブランチ・PR Plan・再実行・本番・`terraform.yml` からの実行は、どの経路でも委任先には通りません。`dev` はルールセットで PR とオーナーの Approve（`infra/`・`.github/` は CODEOWNERS）を経たコードだけになるため、委任先が実行する HCL と実行器はオーナーがレビュー済みのものに限られます。
+- DEV の Environment は branch で制限しないため、委任先が自分のブランチで書き換えた `terraform-dev.yml` も、Actions のポリシー上は起動でき、DEV Environment の Secret（資格情報ではない設定値）に届きます。クラウド資格情報は trust が `dev` の入口に固定しているので取得できません。DEV Environment の Secret に機微な値を足すときは、この前提を確認してください。
 
 | `source_branch` | `source_sha` | 使用するソース（DEV `component=core` のみ指定可） |
 | --- | --- | --- |
@@ -116,7 +121,9 @@ python3 infra/gcp/scripts/enable_normal_integration.py --apply
 
 既存のAWS 7-claim subjectとGCP WIFは、本人のimmutable actor ID、repository、Environment、正規caller/reusable等を検証します。DEVのcloud trustのcallerは`terraform.yml`だけです（旧`ci.yml`のclaimは2026-11-01に削除済み）。管理スクリプトはこれを読み取り検証し、書き換えません。対象source branchをOIDCのworkflow refへ入れません。
 
-委任先の trust は、GCP WIF では `bootstrap_normal_ops.CONDITION` の委任先の節（`ref == refs/heads/dev` 固定）、AWS State role ではオーナーの文と別の 1 文（`sub` は `refs/heads/dev` の完全一致、`actor_id` は委任先）です。AWS の文は `--print-aws-trust plan|apply` が現在の trust を監査したうえで委任先の文を加えた文書を出力するので（AWS は変更しない）、オーナーがそれを `aws iam update-assume-role-policy` で反映し、`--verify-aws` で読み戻します（出力の `delegate=plan=present,apply=present`）。
+`terraform-dev.yml` の trust は、オーナーの既存の節・文とは別に置きます。GCP WIF では `bootstrap_normal_ops.CONDITION` の DEV 専用 caller の節（`ref == refs/heads/dev`、`workflow_ref == terraform-dev.yml@refs/heads/dev`、`run_attempt == '1'`、`DEV_ACTORS` の ID と login の組）、AWS State role ではオーナーの文と別の 1 文（`sub` は `terraform-dev.yml@refs/heads/dev` の完全一致、`actor_id` は `DEV_ACTORS` の ID の配列）です。オーナーの節・文は変えません（DEV 専用 caller の節を除いた WIF condition は #1873 以前の文字列と一致することをテストで確かめています）。AWS STS は `aud`・`sub`・`actor_id` を照合しますが、`run_attempt` や再実行者は判別しません。初回実行に限ることと起動者 = actor は、資格情報の取得前の検査（`terraform_normal_ops.context`）と GCP WIF が担います。
+
+AWS の文は `--print-aws-trust plan|apply` が現在の trust を監査したうえで DEV 専用 caller の文を加えた文書を出力するので（AWS は変更しない）、オーナーがそれを `aws iam update-assume-role-policy` で反映し、`--verify-aws` で読み戻します（出力の `dev_caller=plan=present,apply=present`）。反映の順序は [workflow 設計 4.6](../../docs/development/ci-cd-workflows.md#46-dev-専用の-terraform-入口を有効にするowner) を参照してください。
 
 `--verify-aws` / `--verify-gcp`は読み取り監査です。`--apply`もAWS IAM・GCP WIF・Terraform State・業務資源・本番・Environment secrets/variablesを更新しません。失敗時は固定のphaseだけを表示し、資格情報やAPIエラー本文を出力しません。
 

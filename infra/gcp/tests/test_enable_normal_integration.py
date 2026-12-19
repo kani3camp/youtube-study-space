@@ -2,6 +2,7 @@
 """DEVの本人限定・任意ブランチ実行とPR Plan、Environmentのbranch制限解除の範囲を検証する。"""
 from copy import deepcopy
 from contextlib import redirect_stdout
+import hashlib
 import io
 from pathlib import Path
 import sys
@@ -56,33 +57,52 @@ class BranchAuthorizationTest(unittest.TestCase):
         self.assertIn("' + assertion.ref", condition)
         self.assertIn("assertion.repository_id == '340900071'", condition)
         self.assertIn("assertion.job_workflow_sha == assertion.sha", condition)
-        # The owner's clauses name no branch; only the delegate's clause pins refs/heads/dev.
+        # The owner's clauses name no branch; only the DEV-only caller clause pins refs/heads/dev.
         for name in ('dispatch', 'pull_request'):
             self.assertNotIn("refs/heads/dev", clauses[name])
-        self.assertEqual(condition.count("refs/heads/dev"), clauses['delegated'].count("refs/heads/dev"))
+        self.assertEqual(condition.count("refs/heads/dev"), clauses['dev_caller'].count("refs/heads/dev"))
         self.assertNotIn("integration/gcp-terraform-normal-ops", condition)
 
-    def test_gcp_delegate_clause_is_the_first_dev_dispatch_of_terraform_yml_only(self):
+    def owner_condition(self):
+        clauses = bootstrap.clauses()
+        owner = " && ".join(["((" + clauses['dispatch'] + ") || (" + clauses['pull_request'] + "))",
+                             "assertion.actor_id == '54093651'", "assertion.actor == 'kani3camp'"])
+        return owner, clauses['dev_caller']
+
+    def test_owner_clauses_are_byte_identical_to_the_owner_only_condition(self):
+        # The existing owner path is not widened: removing the DEV-only caller OR yields
+        # exactly the owner-only condition reviewed before #1873 (1172 characters).
+        owner, dev_caller = self.owner_condition()
+        condition = bootstrap.CONDITION
+        self.assertEqual(condition.count("((" + owner + ") || (" + dev_caller + "))"), 1)
+        before = condition.replace("((" + owner + ") || (" + dev_caller + "))", owner)
+        self.assertEqual(len(before), 1172)
+        self.assertEqual(hashlib.sha256(before.encode()).hexdigest(),
+                         "0c8313338c7b0fe3b0b0500c72c36d435549ad4aacc616fa0bc1d3fe613a8681")
+        self.assertNotIn('370935761', owner)
+        self.assertNotIn('terraform-dev.yml', owner)
+
+    def test_gcp_dev_caller_clause_is_the_first_dev_dispatch_of_terraform_dev_yml_only(self):
         self.assertEqual(terraform_actors.delegated(), {'370935761': 'chee-su'})
-        self.assertEqual(terraform_actors.delegated('prod'), {})
-        self.assertEqual(terraform_actors.DISPATCH_ACTORS['prod'], {'54093651': 'kani3camp'})
-        delegated = bootstrap.clauses()['delegated']
+        self.assertEqual(terraform_actors.DEV_ACTORS, {'54093651': 'kani3camp', '370935761': 'chee-su'})
+        _, dev_caller = self.owner_condition()
         workflows = 'kani3camp/youtube-study-space/.github/workflows/'
-        for clause in ("(assertion.actor_id == '370935761' && assertion.actor == 'chee-su')",
+        for clause in ("((assertion.actor_id == '370935761' && assertion.actor == 'chee-su') || "
+                       "(assertion.actor_id == '54093651' && assertion.actor == 'kani3camp'))",
                        "assertion.ref == 'refs/heads/dev'", "assertion.event_name == 'workflow_dispatch'",
-                       "assertion.workflow_ref == '" + workflows + "terraform.yml@refs/heads/dev'",
+                       "assertion.workflow_ref == '" + workflows + "terraform-dev.yml@refs/heads/dev'",
                        "assertion.job_workflow_ref == '" + workflows + "gcp-terraform-authenticated.yml@refs/heads/dev'",
                        "assertion.run_attempt == '1'",
                        "assertion.environment in ['terraform-dev-plan', 'terraform-dev-apply']"):
-            self.assertIn(clause, delegated)
-        # No PR, no ref taken from the token, no retry, no Production Environment.
-        for absent in ('pull_request', 'assertion.ref.', "+ assertion.ref", 'matches(', 'terraform-prod', '54093651'):
-            self.assertNotIn(absent, delegated)
-        # The delegate never reaches the owner's clauses, and the owner check still guards them.
-        condition = bootstrap.CONDITION
-        owner = condition[:condition.index(delegated)]
-        self.assertNotIn('370935761', owner)
-        self.assertIn("assertion.actor_id == '54093651' && assertion.actor == 'kani3camp') || (" + delegated + ")", condition)
+            self.assertIn(clause, dev_caller)
+        # No PR, no ref taken from the token, no retry, no Production Environment, never terraform.yml.
+        for absent in ('pull_request', 'assertion.ref.', "+ assertion.ref", 'matches(', 'terraform-prod',
+                       '/terraform.yml@'):
+            self.assertNotIn(absent, dev_caller)
+        # The delegate appears only in the DEV-only caller clause.
+        self.assertEqual(bootstrap.CONDITION.count('370935761'), 1)
+        self.assertEqual(bootstrap.CONDITION.count('terraform-dev.yml'), 1)
+        self.assertLessEqual(len(bootstrap.CONDITION), 4096)
 
     def test_gcp_pr_clause_admits_only_the_plan_environment_from_terraform_yml(self):
         condition = bootstrap.CONDITION
@@ -98,9 +118,11 @@ class BranchAuthorizationTest(unittest.TestCase):
         self.assertIn("assertion.run_attempt == '1'", dispatch)
         self.assertNotIn("assertion.run_attempt == '1'", pull_request)
         self.assertIn("assertion.run_attempt.matches('^[1-9][0-9]*$')", pull_request)
-        # Owner and repository limits apply to both clauses.
+        # Owner and repository limits apply to both clauses (the owner ID also appears,
+        # paired with its login, in the separate DEV-only caller clause).
+        _, dev_caller = self.owner_condition()
         for clause in ("assertion.actor_id == '54093651'", "assertion.repository_id == '340900071'"):
-            self.assertEqual(condition.count(clause), 1)
+            self.assertEqual(condition.count(clause) - dev_caller.count(clause), 1)
             self.assertNotIn(clause, dispatch)
             self.assertNotIn(clause, pull_request)
 
@@ -214,26 +236,32 @@ class BranchAuthorizationTest(unittest.TestCase):
             with self.subTest(invalid=invalid), self.assertRaises(op.Stop):
                 op.audit_aws_role(candidate, "apply")
 
-    def test_aws_trust_may_add_only_the_exact_delegate_statement(self):
+    def test_aws_trust_may_add_only_the_exact_dev_caller_statement(self):
         for kind in ("plan", "apply"):
             document = role(kind)["AssumeRolePolicyDocument"]
             original = deepcopy(document)
             self.assertFalse(op.audit_aws_role(document, kind))
-            updated = op.with_delegate(document, kind)
+            updated = op.with_dev_caller(document, kind)
             self.assertEqual(document, original)  # rendering never mutates the readback
             self.assertTrue(op.audit_aws_role(updated, kind))
-            self.assertEqual(op.with_delegate(updated, kind), updated)  # idempotent
-            owner, delegate = updated["Statement"]
+            self.assertEqual(op.with_dev_caller(updated, kind), updated)  # idempotent
+            owner, dev_caller = updated["Statement"]
+            # The owner statement (terraform.yml, owner actor) is kept byte for byte.
             self.assertEqual(owner, original["Statement"][0])
-            self.assertEqual(delegate["Condition"], {"StringEquals": {
+            subject = op.custom_subject(kind, "refs/heads/dev", "terraform-dev.yml")
+            self.assertIn("workflow_ref:kani3camp/youtube-study-space/.github/workflows/terraform-dev.yml@refs/heads/dev", subject)
+            self.assertEqual(dev_caller["Condition"], {"StringEquals": {
                 op.ISSUER + ":aud": "sts.amazonaws.com",
-                op.ISSUER + ":sub": op.custom_subject(kind, "refs/heads/dev"),
-                op.ISSUER + ":actor_id": "370935761"}})
-            self.assertEqual(delegate["Principal"], owner["Principal"])
+                op.ISSUER + ":sub": subject,
+                op.ISSUER + ":actor_id": ["370935761", "54093651"]}})
+            self.assertEqual(dev_caller["Principal"], owner["Principal"])
             for mutate in (
                 lambda s: s["Condition"].update(StringLike={op.ISSUER + ":sub": op.custom_subject(kind, op.LEGACY_AWS_REF)}),
-                lambda s: s["Condition"]["StringEquals"].update({op.ISSUER + ":actor_id": ["370935761", "1"]}),
-                lambda s: s["Condition"]["StringEquals"].update({op.ISSUER + ":sub": op.custom_subject(kind, "refs/heads/feature")}),
+                lambda s: s["Condition"]["StringEquals"].update({op.ISSUER + ":actor_id": ["370935761", "54093651", "1"]}),
+                lambda s: s["Condition"]["StringEquals"].update({op.ISSUER + ":actor_id": "370935761"}),
+                # The delegate never gets the owner's terraform.yml subject.
+                lambda s: s["Condition"]["StringEquals"].update({op.ISSUER + ":sub": op.custom_subject(kind, "refs/heads/dev")}),
+                lambda s: s["Condition"]["StringEquals"].update({op.ISSUER + ":sub": subject.replace("refs/heads/dev", "refs/heads/feature")}),
                 lambda s: s["Condition"]["StringEquals"].update({op.ISSUER + ":sub": op.custom_subject("plan", op.PR_AWS_REF, event_name="pull_request")}),
                 lambda s: s["Condition"]["StringEquals"].pop(op.ISSUER + ":actor_id"),
                 lambda s: s["Principal"].update(Federated="arn:aws:iam::999999999999:oidc-provider/token.actions.githubusercontent.com"),
@@ -243,9 +271,21 @@ class BranchAuthorizationTest(unittest.TestCase):
                 with self.subTest(kind=kind, index=mutate), self.assertRaises(op.Stop):
                     op.audit_aws_role(invalid, kind)
             twice = deepcopy(updated)
-            twice["Statement"].append(deepcopy(delegate))
+            twice["Statement"].append(deepcopy(dev_caller))
             with self.assertRaises(op.Stop):
                 op.audit_aws_role(twice, kind)
+            # The owner statement may not gain the delegate's actor ID either.
+            widened = deepcopy(updated)
+            widened["Statement"][0]["Condition"]["StringEquals"][op.ISSUER + ":actor_id"] = ["54093651", "370935761"]
+            with self.assertRaises(op.Stop):
+                op.audit_aws_role(widened, kind)
+
+    def test_dev_caller_subject_is_dispatch_from_dev_only(self):
+        for args in (("plan", "refs/heads/feature/x", "terraform-dev.yml"),
+                     ("plan", op.LEGACY_AWS_REF, "terraform-dev.yml"),
+                     ("plan", op.PR_AWS_REF, "terraform-dev.yml", "pull_request")):
+            with self.subTest(args=args), self.assertRaises(op.Stop):
+                op.custom_subject(*args)
 
     def test_render_aws_trust_reads_only(self):
         with patch.object(op, "aws", side_effect=[{"Account": ACCOUNT}, {"Role": role("apply")}]) as aws, \
@@ -370,7 +410,7 @@ class BranchAuthorizationTest(unittest.TestCase):
                 {"Account": ACCOUNT}, {"Role": aws_role_plan},
                 {"Account": ACCOUNT}, {"Role": aws_role_apply}]), redirect_stdout(io.StringIO()) as log:
             op.verify_aws()
-        self.assertIn("delegate=plan=absent,apply=absent", log.getvalue())
+        self.assertIn("dev_caller=plan=absent,apply=absent", log.getvalue())
 
         provider = {"state": "ACTIVE",
                     "oidc": {"issuerUri": "https://token.actions.githubusercontent.com"},

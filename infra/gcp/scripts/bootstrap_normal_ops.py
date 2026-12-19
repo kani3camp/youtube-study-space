@@ -44,13 +44,14 @@ PR_REF = '^refs/pull/[1-9][0-9]{0,8}/merge$'
 
 
 def clauses(callers=('terraform.yml',)):
-    """DEV normal provider clauses: the owner's manual dispatch, the owner's PR Plan, and a delegate's dev dispatch.
+    """DEV normal provider clauses: the owner's terraform.yml dispatch and PR Plan, and the DEV-only caller.
 
     A PR runs its own (owner-written) workflow code with the manual Plan
     Environment and identity, so the PR clause admits only `terraform-dev-plan`:
     Apply stays dispatch-only. `callers` lets the transition keep ci.yml.
-    A delegate (terraform_actors.delegated) gets only the first manual dispatch
-    of terraform.yml from DELEGATED_REF: no other branch, no PR, no retry.
+    The DEV-only caller (terraform_actors.DEV_CALLER) admits terraform_actors.DEV_ACTORS,
+    the owner and the delegates, only for its first manual dispatch from DEV_REF:
+    no other branch or caller, no PR, no retry. A delegate appears in no other clause.
     """
     if len(callers) == 1:
         caller = "assertion.workflow_ref == '" + WORKFLOWS + callers[0] + "@' + assertion.ref"
@@ -71,23 +72,24 @@ def clauses(callers=('terraform.yml',)):
         "assertion.environment == 'terraform-dev-plan'",
         "assertion.run_attempt.matches('^[1-9][0-9]*$')",
     ])
-    # 委任先はDELEGATED_REF（dev）のterraform.ymlの初回dispatchだけ。refを式で受けず固定値で照合する。
-    ref = terraform_actors.DELEGATED_REF
-    delegates = " || ".join(
+    # DEV専用callerはDEV_REF（dev）のterraform-dev.ymlの初回dispatchだけ。refを式で受けず固定値で照合する。
+    ref = terraform_actors.DEV_REF
+    actors = " || ".join(
         "(assertion.actor_id == '" + actor_id + "' && assertion.actor == '" + login + "')"
-        for actor_id, login in sorted(terraform_actors.delegated().items()))
-    delegated = " && ".join([
-        "(" + delegates + ")",
+        for actor_id, login in sorted(terraform_actors.DEV_ACTORS.items()))
+    dev_caller = " && ".join([
+        "(" + actors + ")",
         "assertion.ref == '" + ref + "'", "assertion.event_name == 'workflow_dispatch'",
-        "assertion.workflow_ref == '" + WORKFLOWS + "terraform.yml@" + ref + "'",
+        "assertion.workflow_ref == '" + terraform_actors.DEV_CALLER + "'",
         "assertion.job_workflow_ref == '" + WORKFLOWS + "gcp-terraform-authenticated.yml@" + ref + "'",
         "assertion.run_attempt == '1'",
         "assertion.environment in ['terraform-dev-plan', 'terraform-dev-apply']",
     ])
-    return {'dispatch': dispatch, 'pull_request': pull_request, 'delegated': delegated}
+    return {'dispatch': dispatch, 'pull_request': pull_request, 'dev_caller': dev_caller}
 
 
 def condition(callers=('terraform.yml',)):
+    """The owner's clauses keep their owner actor; the DEV-only caller clause is a separate OR."""
     parts = clauses(callers)
     owner = " && ".join([
         "((" + parts['dispatch'] + ") || (" + parts['pull_request'] + "))",
@@ -96,7 +98,7 @@ def condition(callers=('terraform.yml',)):
     ])
     return " && ".join([
         "assertion.repository_id == '340900071'", "assertion.repository_owner_id == '54093651'",
-        "((" + owner + ") || (" + parts['delegated'] + "))",
+        "((" + owner + ") || (" + parts['dev_caller'] + "))",
         "assertion.workflow_sha == assertion.sha", "assertion.job_workflow_sha == assertion.sha",
     ])
 

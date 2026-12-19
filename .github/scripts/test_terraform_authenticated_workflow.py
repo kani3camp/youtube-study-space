@@ -31,6 +31,7 @@ class TerraformAuthenticatedWorkflowTest(unittest.TestCase):
         values.update(changes)
         values['NORMAL_TARGET'] = values['TARGET']
         values['NORMAL_MODE'] = values['MODE']
+        values = {key: value for key, value in values.items() if value is not None}  # None: unset
         with tempfile.TemporaryDirectory() as directory:
             output = Path(directory) / 'outputs'
             result = subprocess.run(['bash', '-c', script], cwd=ROOT,
@@ -62,31 +63,61 @@ class TerraformAuthenticatedWorkflowTest(unittest.TestCase):
                     self.assertNotEqual(result.returncode, 0)
                     self.assertEqual(result.outputs, '')
 
-    def test_dev_delegate_preflight_admits_only_the_first_dev_dispatch(self):
-        # The AI account (infra/gcp/scripts/terraform_actors.py) reaches DEV only from refs/heads/dev.
-        delegate = {'GITHUB_ACTOR': 'chee-su', 'GITHUB_ACTOR_ID': '370935761', 'GITHUB_TRIGGERING_ACTOR': 'chee-su',
-                    'NORMAL_EXPECTED_SHA': 'a' * 40}
-        for mode in ('normal-plan', 'normal-apply'):
-            result = self.run_preflight(MODE=mode, **delegate)
-            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+    DEV_CALLER = 'kani3camp/youtube-study-space/.github/workflows/terraform-dev.yml@refs/heads/dev'
+    DELEGATE = {'GITHUB_ACTOR': 'chee-su', 'GITHUB_ACTOR_ID': '370935761', 'GITHUB_TRIGGERING_ACTOR': 'chee-su'}
+
+    def test_terraform_yml_preflight_stays_owner_only_for_the_delegate(self):
         main = 'kani3camp/youtube-study-space/.github/workflows/terraform.yml@refs/heads/main'
-        feature = 'refs/heads/feature/x'
         pr = 'refs/pull/42/merge'
         for change in (
-            {'GITHUB_REF': feature, 'GITHUB_WORKFLOW_REF': 'kani3camp/youtube-study-space/.github/workflows/terraform.yml@' + feature},
-            {'TARGET': 'prod', 'GITHUB_REF': 'refs/heads/main', 'GITHUB_WORKFLOW_REF': main},
-            {'TARGET': 'prod', 'MODE': 'normal-apply', 'GITHUB_REF': 'refs/heads/main', 'GITHUB_WORKFLOW_REF': main},
+            {'MODE': 'normal-plan'}, {'MODE': 'normal-apply'},
+            {'TARGET': 'prod', 'GITHUB_REF': 'refs/heads/main', 'GITHUB_WORKFLOW_REF': main, 'NORMAL_EXPECTED_SHA': 'a' * 40},
             {'MODE': 'pr-plan', 'GITHUB_EVENT_NAME': 'pull_request', 'GITHUB_REF': pr, 'NORMAL_PR_NUMBER': '42',
              'GITHUB_WORKFLOW_REF': 'kani3camp/youtube-study-space/.github/workflows/terraform.yml@' + pr,
-             'NORMAL_PR_HEAD_REPOSITORY': 'kani3camp/youtube-study-space'},
-            {'GITHUB_RUN_ATTEMPT': '2'}, {'GITHUB_TRIGGERING_ACTOR': 'kani3camp'},
-            {'GITHUB_ACTOR': 'kani3camp'}, {'NORMAL_SOURCE_BRANCH': 'feature/x'},
-            {'NORMAL_EXPECTED_SHA': 'b' * 40},
+             'NORMAL_PR_HEAD_REPOSITORY': 'kani3camp/youtube-study-space', 'NORMAL_EXPECTED_SHA': 'a' * 40},
         ):
             with self.subTest(change=change):
-                result = self.run_preflight(**(delegate | change))
+                result = self.run_preflight(**(self.DELEGATE | change))
                 self.assertNotEqual(result.returncode, 0)
                 self.assertEqual(result.outputs, '')
+
+    def test_dev_caller_preflight_admits_only_an_allowlisted_first_dev_dispatch(self):
+        # terraform-dev.yml admits infra/gcp/scripts/terraform_actors.py DEV_ACTORS from refs/heads/dev only.
+        owner = {'GITHUB_ACTOR': 'kani3camp', 'GITHUB_ACTOR_ID': '54093651', 'GITHUB_TRIGGERING_ACTOR': 'kani3camp'}
+        for actor in (self.DELEGATE, owner):
+            context = actor | {'GITHUB_WORKFLOW_REF': self.DEV_CALLER, 'NORMAL_EXPECTED_SHA': 'a' * 40}
+            for mode in ('normal-plan', 'normal-apply'):
+                result = self.run_preflight(MODE=mode, **context)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            feature = 'refs/heads/feature/x'
+            pr = 'refs/pull/42/merge'
+            for change in (
+                {'GITHUB_REF': feature},
+                {'GITHUB_REF': feature, 'GITHUB_WORKFLOW_REF': self.DEV_CALLER.replace('refs/heads/dev', feature)},
+                {'TARGET': 'prod'}, {'TARGET': 'prod', 'MODE': 'normal-apply', 'GITHUB_REF': 'refs/heads/main'},
+                {'MODE': 'pr-plan', 'GITHUB_EVENT_NAME': 'pull_request', 'GITHUB_REF': pr, 'NORMAL_PR_NUMBER': '42',
+                 'NORMAL_PR_HEAD_REPOSITORY': 'kani3camp/youtube-study-space'},
+                {'GITHUB_EVENT_NAME': 'pull_request'},
+                {'GITHUB_RUN_ATTEMPT': '2'}, {'GITHUB_TRIGGERING_ACTOR': 'someone-else'},
+                {'GITHUB_ACTOR_ID': '999999999'}, {'NORMAL_SOURCE_BRANCH': 'feature/x'},
+                {'NORMAL_EXPECTED_SHA': 'b' * 40},
+            ):
+                with self.subTest(actor=actor['GITHUB_ACTOR'], change=change):
+                    result = self.run_preflight(**(context | change))
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertEqual(result.outputs, '')
+
+    def test_unregistered_actor_with_missing_login_never_passes_either_caller(self):
+        # An unregistered ID and an absent login must not compare equal as two missing values.
+        for caller in (self.DEV_CALLER, 'kani3camp/youtube-study-space/.github/workflows/terraform.yml@refs/heads/dev'):
+            for actor_id in ('999999999', '370935761', '54093651'):
+                with self.subTest(caller=caller, actor_id=actor_id):
+                    for login in (None, ''):
+                        result = self.run_preflight(GITHUB_WORKFLOW_REF=caller, GITHUB_ACTOR_ID=actor_id,
+                                                    GITHUB_ACTOR=login, GITHUB_TRIGGERING_ACTOR=login,
+                                                    NORMAL_EXPECTED_SHA='a' * 40)
+                        self.assertNotEqual(result.returncode, 0)
+                        self.assertEqual(result.outputs, '')
 
     def test_owner_pr_plans_dev_only_without_selecting_a_source(self):
         ref = 'refs/pull/42/merge'

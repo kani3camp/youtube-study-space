@@ -48,13 +48,14 @@ class ProductionBootstrap(unittest.TestCase):
         self.assertNotIn("feature/gcp-terraform-iac", condition)
         self.assertEqual(prod.MAPPING, dev.MAPPING)
         self.assertEqual(prod.PROJECT, "youtube-study-space")
-        # DEV delegates (terraform_actors.delegated) never reach Production trust or its AWS role audit.
+        # DEV delegates and the DEV-only caller (terraform_actors) never reach Production trust or its AWS role audit.
         import production_backend_packet
         import terraform_actors
-        self.assertEqual(terraform_actors.DISPATCH_ACTORS["prod"], {"54093651": "kani3camp"})
-        for actor_id, login in terraform_actors.delegated().items():
-            for value in (prod.CONDITION, prod.subject("plan"), prod.subject("apply"),
-                          json.dumps([production_backend_packet.trust_policy("123456789012", kind) for kind in ("plan", "apply")])):
+        values = (prod.CONDITION, prod.subject("plan"), prod.subject("apply"),
+                  json.dumps([production_backend_packet.trust_policy("123456789012", kind) for kind in ("plan", "apply")]))
+        for value in values:
+            self.assertNotIn(terraform_actors.DEV_CALLER_NAME, value)
+            for actor_id, login in terraform_actors.delegated().items():
                 self.assertNotIn(actor_id, value)
                 self.assertNotIn(login, value)
 

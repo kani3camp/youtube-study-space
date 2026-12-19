@@ -111,13 +111,19 @@ def pr_context(env, role=None):
     return target
 
 
-def delegated_context(env, role):
-    """A delegate (terraform_actors.delegated) runs only DEV from DELEGATED_REF on that commit itself.
+def dev_caller(env):
+    """Whether this run claims the DEV-only caller (terraform-dev.yml on terraform_actors.DEV_REF)."""
+    return env.get('GITHUB_WORKFLOW_REF') == terraform_actors.DEV_CALLER
 
-    The WIF/AWS trust pins the ref, so this workflow code is the reviewed dev code;
-    it also refuses another source branch/SHA, whose HCL the delegate could write.
+
+def dev_caller_context(env, role):
+    """terraform-dev.yml: DEV only, from DEV_REF, by an allowlisted actor, on that commit itself.
+
+    The WIF/AWS trust pins this caller and ref, so this workflow code is the reviewed dev code;
+    it also refuses another source branch/SHA, whose HCL the dispatching account could write.
     """
-    need(env.get('NORMAL_TARGET') == 'dev' and env.get('GITHUB_REF') == terraform_actors.DELEGATED_REF)
+    need(env.get('NORMAL_TARGET') == 'dev' and env.get('GITHUB_REF') == terraform_actors.DEV_REF)
+    need(terraform_actors.is_dev_actor(env.get('GITHUB_ACTOR_ID'), env.get('GITHUB_ACTOR')))
     need(not env.get('NORMAL_SOURCE_BRANCH'))
     sha = env.get('GITHUB_SHA')
     need(env.get('NORMAL_EXPECTED_SHA') in ('', None, sha))
@@ -136,13 +142,16 @@ def context(env, role=None):
     need(all(env.get(k) == v for k, v in exact.items()))
     target = env.get('NORMAL_TARGET')
     need(target in PROJECTS and env.get('NORMAL_MODE') in MODES)
-    # Initial run: the dispatching account is the actor. The owner keeps every
-    # existing path; a delegate is DEV-only (delegated_context).
-    actor_id, login = env.get('GITHUB_ACTOR_ID'), env.get('GITHUB_ACTOR')
-    need(env.get('GITHUB_TRIGGERING_ACTOR') == login)
-    if not terraform_actors.is_owner(actor_id, login):
-        need(terraform_actors.is_delegate(target, actor_id, login))
-        delegated_context(env, role)
+    # Initial run: the dispatching account is the actor. terraform.yml stays
+    # owner-only; terraform-dev.yml admits terraform_actors.DEV_ACTORS on DEV only.
+    login = env.get('GITHUB_ACTOR')
+    need(type(login) is str and env.get('GITHUB_TRIGGERING_ACTOR') == login)
+    if dev_caller(env):
+        dev_caller_context(env, role)
+        caller = terraform_actors.DEV_CALLER.removesuffix(terraform_actors.DEV_REF)
+    else:
+        need(terraform_actors.is_owner(env.get('GITHUB_ACTOR_ID'), login))
+        caller = CALLER
     if target == 'dev':
         ref = development_ref(env.get('GITHUB_REF'))
         selected_source.validate_selector(env)
@@ -154,8 +163,8 @@ def context(env, role=None):
         need(env.get('GITHUB_REF') == ref)
         need(not env.get('NORMAL_SOURCE_BRANCH'))
         need(not env.get('NORMAL_SOURCE_SHA'))
-    # terraform.yml is the only Terraform caller for both DEV and PROD (#1500).
-    need(env.get('GITHUB_WORKFLOW_REF') == CALLER + ref)
+    # terraform.yml calls DEV and PROD (#1500); terraform-dev.yml calls DEV from DEV_REF only.
+    need(env.get('GITHUB_WORKFLOW_REF') == caller + ref)
     need(re.fullmatch('[0-9a-f]{40}', env.get('GITHUB_SHA', '')) is not None)
     if target == 'prod':
         need(env.get('NORMAL_EXPECTED_SHA') == env['GITHUB_SHA'])
@@ -649,13 +658,14 @@ def oidc(env):
     expected = {
         'repository_id': '340900071', 'repository_owner_id': '54093651',
         'environment': 'terraform-' + target + '-' + env['NORMAL_ROLE'], 'ref': ref,
-        'workflow_ref': CALLER + ref,
+        # context() admitted terraform-dev.yml only on DEV_REF; every other run is terraform.yml.
+        'workflow_ref': (terraform_actors.DEV_CALLER if not pr and dev_caller(env) else CALLER + ref),
         'job_workflow_ref': REUSABLE + ref,
         'event_name': 'pull_request' if pr else 'workflow_dispatch',
     }
     subject = ':'.join(f'{k}:{v.replace(":", "%3A")}' for k, v in expected.items())
     need(claims.get('sub') == subject and all(claims.get(k) == v for k, v in expected.items()))
-    # context() admitted this actor for the target (the owner, or a DEV delegate on its ref).
+    # context() admitted this actor for the caller (terraform.yml: the owner; terraform-dev.yml: DEV_ACTORS).
     need(all(claims.get(k) == v for k, v in {
         'actor_id': env['GITHUB_ACTOR_ID'], 'actor': env['GITHUB_ACTOR'], 'run_attempt': env['GITHUB_RUN_ATTEMPT'],
         'run_id': env['GITHUB_RUN_ID'], 'workflow_sha': env['GITHUB_SHA'],

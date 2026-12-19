@@ -231,56 +231,90 @@ class Contracts(unittest.TestCase):
                 ops.context(v, "plan")
 
 
-    def delegate_env(self, role='plan'):
-        return env(role) | {'GITHUB_ACTOR': 'chee-su', 'GITHUB_ACTOR_ID': '370935761',
-                            'GITHUB_TRIGGERING_ACTOR': 'chee-su'}
+    DEV_CALLER = 'kani3camp/youtube-study-space/.github/workflows/terraform-dev.yml@refs/heads/dev'
+    DELEGATE = {'GITHUB_ACTOR': 'chee-su', 'GITHUB_ACTOR_ID': '370935761', 'GITHUB_TRIGGERING_ACTOR': 'chee-su'}
 
-    def test_dev_delegate_runs_only_the_dev_commit_itself_and_never_production(self):
+    def dev_caller_env(self, role='plan', **actor):
+        return env(role) | {'GITHUB_WORKFLOW_REF': self.DEV_CALLER} | (actor or self.DELEGATE)
+
+    def test_terraform_yml_stays_owner_only_for_every_target_and_mode(self):
+        main = ops.CALLER + 'refs/heads/main'
         for role in ('plan', 'apply'):
-            delegate = self.delegate_env(role)
-            self.assertEqual(ops.context(delegate, role), 'dev')
+            with self.subTest(role=role):
+                self.assertEqual(ops.context(env(role), role), 'dev')
+                with self.assertRaises(ValueError):
+                    ops.context(env(role) | self.DELEGATE, role)
+                production = env(role) | {'NORMAL_TARGET': 'prod', 'GITHUB_REF': 'refs/heads/main',
+                                          'GITHUB_WORKFLOW_REF': main, 'NORMAL_SOURCE_SHA': ''}
+                with self.assertRaises(ValueError):
+                    ops.context(production | self.DELEGATE)
+        with self.assertRaises(ValueError):
+            ops.context(self.pr_env() | self.DELEGATE, 'plan')
+
+    def test_unregistered_actor_with_missing_login_is_never_admitted(self):
+        # dict.get(unknown) is None and a missing login is None: never treat them as a match.
+        for caller in (ops.CALLER + 'refs/heads/dev', self.DEV_CALLER):
+            for value in ({'GITHUB_ACTOR_ID': '999999999'}, {'GITHUB_ACTOR_ID': '370935761'},
+                          {'GITHUB_ACTOR_ID': '54093651'}, {}):
+                e = env('plan') | {'GITHUB_WORKFLOW_REF': caller} | value
+                del e['GITHUB_ACTOR'], e['GITHUB_TRIGGERING_ACTOR']
+                with self.subTest(caller=caller, value=value), self.assertRaises(ValueError):
+                    ops.context(e, 'plan')
+        self.assertFalse(ops.terraform_actors.is_dev_actor('999999999', None))
+        self.assertFalse(ops.terraform_actors.is_dev_actor(None, None))
+        self.assertFalse(ops.terraform_actors.is_owner(None, None))
+
+    def test_dev_caller_runs_only_the_dev_commit_itself_and_never_production(self):
+        owner = {k: env()[k] for k in ('GITHUB_ACTOR', 'GITHUB_ACTOR_ID', 'GITHUB_TRIGGERING_ACTOR')}
+        for actor in (self.DELEGATE, owner):
+            for role in ('plan', 'apply'):
+                with self.subTest(actor=actor['GITHUB_ACTOR'], role=role):
+                    self.assertEqual(ops.context(self.dev_caller_env(role, **actor), role), 'dev')
         # The select job (no role) and the preflight see no pinned source yet.
         for expected in ('', 'a' * 40):
-            preflight = self.delegate_env() | {'NORMAL_EXPECTED_SHA': expected}
+            preflight = self.dev_caller_env() | {'NORMAL_EXPECTED_SHA': expected}
             del preflight['NORMAL_SOURCE_SHA']
             self.assertEqual(ops.context(preflight), 'dev')
-        workflow = ops.CALLER + 'refs/heads/feature/x'
-        main = ops.CALLER + 'refs/heads/main'
-        for key, bad in (
-            # Only refs/heads/dev: never another branch, even one the owner may use.
-            ('GITHUB_REF', 'refs/heads/feature/x'), ('GITHUB_WORKFLOW_REF', workflow),
-            # Never another source branch or SHA (its HCL would be unreviewed).
-            ('NORMAL_SOURCE_BRANCH', 'feature/x'), ('NORMAL_SOURCE_BRANCH', 'dev'),
-            ('NORMAL_EXPECTED_SHA', 'b' * 40), ('NORMAL_SOURCE_SHA', 'b' * 40),
-            # Initial run of the same account only.
-            ('GITHUB_TRIGGERING_ACTOR', 'kani3camp'), ('GITHUB_ACTOR', 'kani3camp'),
-            ('GITHUB_RUN_ATTEMPT', '2'),
-        ):
-            with self.subTest(key=key, bad=bad), self.assertRaises(ValueError):
-                ops.context(self.delegate_env() | {key: bad}, 'plan')
-        jobs_without_pin = self.delegate_env()
+        feature = 'refs/heads/feature/x'
+        dev_caller_prefix = self.DEV_CALLER.removesuffix('refs/heads/dev')
+        for actor in (self.DELEGATE, owner):
+            for key, bad in (
+                # Only refs/heads/dev: never another branch, even one the owner may use with terraform.yml.
+                ('GITHUB_REF', feature), ('GITHUB_WORKFLOW_REF', dev_caller_prefix + feature),
+                # Never another source branch or SHA (its HCL would be unreviewed).
+                ('NORMAL_SOURCE_BRANCH', 'feature/x'), ('NORMAL_SOURCE_BRANCH', 'dev'),
+                ('NORMAL_EXPECTED_SHA', 'b' * 40), ('NORMAL_SOURCE_SHA', 'b' * 40),
+                # Initial run of the same account only.
+                ('GITHUB_TRIGGERING_ACTOR', 'someone-else'), ('GITHUB_RUN_ATTEMPT', '2'),
+                ('GITHUB_ACTOR_ID', '999999999'), ('GITHUB_EVENT_NAME', 'pull_request'),
+            ):
+                with self.subTest(actor=actor['GITHUB_ACTOR'], key=key, bad=bad), self.assertRaises(ValueError):
+                    ops.context(self.dev_caller_env(**actor) | {key: bad}, 'plan')
+        # A delegate's ID never pairs with the owner's login, or the reverse.
+        for mixed in ({'GITHUB_ACTOR': 'kani3camp', 'GITHUB_TRIGGERING_ACTOR': 'kani3camp'},
+                      {'GITHUB_ACTOR_ID': '54093651'}):
+            with self.subTest(mixed=mixed), self.assertRaises(ValueError):
+                ops.context(self.dev_caller_env() | mixed, 'plan')
+        jobs_without_pin = self.dev_caller_env()
         del jobs_without_pin['NORMAL_SOURCE_SHA']
         with self.assertRaises(ValueError):
             ops.context(jobs_without_pin, 'plan')
-        production = self.delegate_env() | {'NORMAL_TARGET': 'prod', 'GITHUB_REF': 'refs/heads/main',
-                                            'GITHUB_WORKFLOW_REF': main, 'NORMAL_SOURCE_SHA': ''}
-        ops.context(production | {k: env()[k] for k in ('GITHUB_ACTOR', 'GITHUB_ACTOR_ID', 'GITHUB_TRIGGERING_ACTOR')}, 'plan')
-        for role in ('plan', 'apply'):
-            with self.subTest(target='prod', role=role), self.assertRaises(ValueError):
-                ops.context(production, role)
-        # A delegate never gets the owner's PR Plan.
-        with self.assertRaises(ValueError):
-            ops.context(self.pr_env() | {'GITHUB_ACTOR': 'chee-su', 'GITHUB_ACTOR_ID': '370935761',
-                                         'GITHUB_TRIGGERING_ACTOR': 'chee-su'}, 'plan')
+        for actor in (self.DELEGATE, owner):
+            production = self.dev_caller_env(**actor) | {'NORMAL_TARGET': 'prod', 'NORMAL_SOURCE_SHA': ''}
+            for role in (None, 'plan', 'apply'):
+                with self.subTest(target='prod', role=role), self.assertRaises(ValueError):
+                    ops.context(production, role)
 
-    def test_dev_delegate_oidc_expects_its_own_actor_claims(self):
+    def test_dev_caller_oidc_expects_its_own_caller_and_actor_claims(self):
         ref = 'refs/heads/dev'
         expected = {'repository_id': '340900071', 'repository_owner_id': '54093651',
-                    'environment': 'terraform-dev-plan', 'ref': ref, 'workflow_ref': ops.CALLER + ref,
+                    'environment': 'terraform-dev-plan', 'ref': ref, 'workflow_ref': self.DEV_CALLER,
                     'job_workflow_ref': ops.REUSABLE + ref, 'event_name': 'workflow_dispatch'}
-        claims = expected | {'sub': ':'.join(k + ':' + v.replace(':', '%3A') for k, v in expected.items()),
-                             'actor_id': '370935761', 'actor': 'chee-su', 'run_attempt': '1',
+        def claims_for(values, actor_id, actor):
+            return values | {'sub': ':'.join(k + ':' + v.replace(':', '%3A') for k, v in values.items()),
+                             'actor_id': actor_id, 'actor': actor, 'run_attempt': '1',
                              'run_id': '1234', 'workflow_sha': 'a' * 40, 'job_workflow_sha': 'a' * 40}
+        claims = claims_for(expected, '370935761', 'chee-su')
         def token(value):
             body = base64.urlsafe_b64encode(json.dumps(value).encode()).decode().rstrip('=')
             response = Mock()
@@ -288,15 +322,22 @@ class Contracts(unittest.TestCase):
             response.__exit__ = Mock(return_value=False)
             response.read = Mock(return_value=json.dumps({'value': 'h.' + body + '.s'}).encode())
             return response
-        e = self.delegate_env() | {'ACTIONS_ID_TOKEN_REQUEST_URL': 'https://example.invalid/?x=1',
-                                   'ACTIONS_ID_TOKEN_REQUEST_TOKEN': 't'}
+        request = {'ACTIONS_ID_TOKEN_REQUEST_URL': 'https://example.invalid/?x=1', 'ACTIONS_ID_TOKEN_REQUEST_TOKEN': 't'}
+        e = self.dev_caller_env() | request
         with patch.object(ops.common.urllib.request, 'urlopen', return_value=token(claims)):
             ops.oidc(e)
-        for key, bad in (('actor_id', '54093651'), ('actor', 'kani3camp')):
-            with self.subTest(key=key), patch.object(ops.common.urllib.request, 'urlopen',
-                                                     return_value=token(claims | {key: bad})), \
+        # The terraform.yml subject (the owner's caller) never satisfies a terraform-dev.yml run.
+        owner_caller = claims_for(expected | {'workflow_ref': ops.CALLER + ref}, '370935761', 'chee-su')
+        for bad in (claims | {'actor_id': '54093651'}, claims | {'actor': 'kani3camp'}, owner_caller):
+            with self.subTest(bad=bad), patch.object(ops.common.urllib.request, 'urlopen',
+                                                     return_value=token(bad)), \
                     self.assertRaises(ValueError):
                 ops.oidc(e)
+        # And a terraform.yml run never accepts a terraform-dev.yml token.
+        with patch.object(ops.common.urllib.request, 'urlopen',
+                          return_value=token(claims_for(expected, '54093651', 'kani3camp'))), \
+                self.assertRaises(ValueError):
+            ops.oidc(env('plan') | request)
 
     def pr_env(self, target='dev'):
         ref = 'refs/pull/42/merge'

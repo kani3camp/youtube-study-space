@@ -59,6 +59,8 @@
         ".github/workflows/*-authenticated.yaml",
         ".github/workflows/terraform.yml",
         ".github/workflows/terraform.yaml",
+        ".github/workflows/terraform-dev.yml",
+        ".github/workflows/terraform-dev.yaml",
         ".github/workflows/mypage-maintenance.yml",
         ".github/workflows/mypage-maintenance.yaml"
       ]
