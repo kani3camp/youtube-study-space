@@ -18,10 +18,15 @@ export type GitHubDeployActor = {
 	login: string
 }
 
+// DEV だけをデプロイする専用の入口（最上位 workflow）。callerWorkflow（オーナー専用・DEV と本番）とは
+// 別の workflow_ref を持つので、信頼ポリシーでは別の statement になり、本番の信頼には現れない。
+export type GitHubDevelopmentCaller = {
+	workflow: string
+	allowedActors: GitHubDeployActor[]
+}
+
 export type GitHubDeployTarget = {
 	githubEnvironment: string
-	// 環境ごとの許可リスト。本番はリポジトリのオーナーだけ（allowedActorIds が強制する）。
-	allowedActors: GitHubDeployActor[]
 	diffGithubEnvironment?: string
 	ref: string
 	// 信頼スタックの適用先と、ワークフローがデプロイする先（認証前の変数検査・認証後の STS 照合）を固定する。
@@ -42,8 +47,11 @@ export type GitHubDeployTargets = {
 	repository: string
 	repositoryId: string
 	repositoryOwnerId: string
+	ownerActorId: string
+	ownerLogin: string
 	callerWorkflow: string
 	reusableWorkflow: string
+	developmentCaller: GitHubDevelopmentCaller
 	eventName: string
 	subjectClaimKeys: string[]
 	stackName: string
@@ -64,6 +72,7 @@ export const githubSubject = (
 	config: GitHubDeployTargets,
 	target: GitHubDeployTarget,
 	environmentName: string = target.githubEnvironment,
+	callerWorkflow: string = config.callerWorkflow,
 ): string => {
 	const workflows = `${config.repository}/.github/workflows/`
 	const claims: Record<string, string> = {
@@ -71,7 +80,7 @@ export const githubSubject = (
 		repository_owner_id: config.repositoryOwnerId,
 		environment: environmentName,
 		ref: target.ref,
-		workflow_ref: `${workflows}${config.callerWorkflow}@${target.ref}`,
+		workflow_ref: `${workflows}${callerWorkflow}@${target.ref}`,
 		job_workflow_ref: `${workflows}${config.reusableWorkflow}@${target.ref}`,
 		event_name: config.eventName,
 	}
@@ -86,36 +95,70 @@ export const githubSubject = (
 		.join(':')
 }
 
+const ACTOR_ID = /^[1-9][0-9]{0,19}$/
+const ACTOR_LOGIN = /^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/
+const WORKFLOW_FILE = /^[a-z0-9][a-z0-9-]*\.yml$/
+
+// JSON から読んだ値が、指定したキーだけを持つ（配列や null でない）オブジェクトか。
+const isRecordWithKeys = (value: unknown, keys: string[]): value is Record<string, unknown> =>
+	typeof value === 'object' &&
+	value !== null &&
+	!Array.isArray(value) &&
+	Object.keys(value).length === keys.length &&
+	keys.every((key) => Object.prototype.hasOwnProperty.call(value, key))
+
 /**
- * 信頼ポリシーの actor_id と認証前の検査に使う、対象環境の許可 actor ID。
+ * DEV 専用の入口と、そこから初回起動してよい actor の数値 ID（信頼ポリシーの actor_id）を返す。
  *
- * どの環境もオーナーを含み、本番はオーナーだけであることを合成時に強制する
- * （正本の JSON を書き換えて本番の信頼を広げると、合成とテストが失敗する）。
+ * 正本の JSON は型の保証なしに読むため、認証前の検査（.github/scripts/aws_cdk_deploy.py の
+ * development_caller）と同じ規則で値の型とキーの集合まで確かめる。どれかに外れたら合成を止める。
+ * - actor は id と login の 2 つのキーだけを持つオブジェクトで、どちらも文字列（数値の ID は拒否する）。
+ * - id・login はそれぞれ重複せず、先頭はリポジトリのオーナー（ownerActorId / ownerLogin）。
+ * - workflow はオーナー専用の入口・reusable と別のファイル名。
  */
-export const allowedActorIds = (
+export const developmentCaller = (
 	config: GitHubDeployTargets,
-	target: GitHubDeployTarget,
-): string[] => {
-	const actors = target.allowedActors
+): { workflow: string; actorIds: string[] } => {
+	const caller: unknown = config.developmentCaller
+	if (!isRecordWithKeys(caller, ['workflow', 'allowedActors'])) {
+		throw new Error('Unsupported development caller')
+	}
+	const { workflow, allowedActors } = caller
 	if (
-		!Array.isArray(actors) ||
-		actors.length === 0 ||
-		!actors.every(
-			(actor) =>
-				/^[1-9][0-9]{0,19}$/.test(actor.id) &&
-				/^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/.test(actor.login),
-		)
+		typeof workflow !== 'string' ||
+		!WORKFLOW_FILE.test(workflow) ||
+		workflow === config.callerWorkflow ||
+		workflow === config.reusableWorkflow
 	) {
+		throw new Error('Unsupported development caller workflow')
+	}
+	if (!Array.isArray(allowedActors) || allowedActors.length === 0) {
 		throw new Error('Unsupported allowed actors')
 	}
-	const ids = actors.map((actor) => actor.id)
-	if (new Set(ids).size !== ids.length || ids[0] !== config.repositoryOwnerId) {
+	const ids: string[] = []
+	const logins: string[] = []
+	for (const actor of allowedActors as unknown[]) {
+		if (
+			!isRecordWithKeys(actor, ['id', 'login']) ||
+			typeof actor.id !== 'string' ||
+			typeof actor.login !== 'string' ||
+			!ACTOR_ID.test(actor.id) ||
+			!ACTOR_LOGIN.test(actor.login)
+		) {
+			throw new Error('Unsupported allowed actors')
+		}
+		ids.push(actor.id)
+		logins.push(actor.login)
+	}
+	if (
+		new Set(ids).size !== ids.length ||
+		new Set(logins).size !== logins.length ||
+		ids[0] !== config.ownerActorId ||
+		logins[0] !== config.ownerLogin
+	) {
 		throw new Error('Allowed actors must start with the repository owner and be unique')
 	}
-	if (isProductionTarget(config, target) && ids.length !== 1) {
-		throw new Error('Production admits only the repository owner')
-	}
-	return ids
+	return { workflow, actorIds: ids }
 }
 
 const sameTargetIdentity = (

@@ -1,10 +1,11 @@
 name: AWS CDK Authenticated
 
-# Called only by deploy-aws-cdk.yml. The AWS role trusts the exact custom OIDC
-# subject (Environment, ref, caller workflow_ref, this job_workflow_ref and
-# workflow_dispatch) plus an actor_id from the environment's allowedActors
-# (production: the owner only), and may only assume the CDK bootstrap roles.
-# See aws-cdk/README.md and aws-cdk/deploy/github-deploy-targets.json.
+# Called only by deploy-aws-cdk.yml (owner only; development and production)
+# and deploy-aws-cdk-dev.yml (development only). The AWS role trusts the exact
+# custom OIDC subject (Environment, ref, caller workflow_ref, this
+# job_workflow_ref and workflow_dispatch) plus the actor_id allowed for that
+# caller, and may only assume the CDK bootstrap roles. See aws-cdk/README.md and
+# aws-cdk/deploy/github-deploy-targets.json.
 on:
   workflow_call:
     inputs:
@@ -52,7 +53,7 @@ jobs:
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
-      - name: Verify owner dispatch, ref, workflow and SHA
+      - name: Verify caller workflow, actor, ref and SHA
         id: context
         run: python3 -I .github/scripts/aws_cdk_deploy.py context
 

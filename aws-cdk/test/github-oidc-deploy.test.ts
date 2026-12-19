@@ -7,7 +7,7 @@ import { Template } from 'aws-cdk-lib/assertions'
 import { configureApp } from '../lib/app'
 import { AwsCdkStack } from '../lib/aws-cdk-stack'
 import {
-	allowedActorIds,
+	developmentCaller,
 	githubSubject,
 	loadGitHubDeployTargets,
 	productionRoles,
@@ -89,7 +89,7 @@ describe('GitHubOidcDeployStack (development)', () => {
 		expect(role.PermissionsBoundary).toBeUndefined()
 	})
 
-	test('trusts only the exact dev Environment subject, audience and the dev actor allowlist', () => {
+	test('trusts the owner-only caller for the owner and the DEV-only caller for its allowlist', () => {
 		const expectedSubject = [
 			'repository_id:340900071',
 			'repository_owner_id:54093651',
@@ -101,27 +101,47 @@ describe('GitHubOidcDeployStack (development)', () => {
 		].join(':')
 		expect(githubSubject(config, dev)).toBe(expectedSubject)
 
+		const expectedDevCallerSubject = expectedSubject.replace(
+			'workflow_ref:kani3camp/youtube-study-space/.github/workflows/deploy-aws-cdk.yml@',
+			'workflow_ref:kani3camp/youtube-study-space/.github/workflows/deploy-aws-cdk-dev.yml@',
+		)
+		expect(expectedDevCallerSubject).not.toBe(expectedSubject)
+		expect(githubSubject(config, dev, dev.githubEnvironment, 'deploy-aws-cdk-dev.yml')).toBe(
+			expectedDevCallerSubject,
+		)
+
 		const statements = role.AssumeRolePolicyDocument.Statement
-		expect(statements).toHaveLength(1)
-		const [trust] = statements
-		expect(trust.Effect).toBe('Allow')
-		expect(trust.Action).toBe('sts:AssumeRoleWithWebIdentity')
-		expect(Object.keys(trust.Principal)).toEqual(['Federated'])
+		expect(statements).toHaveLength(2)
+		const [ownerTrust, devCallerTrust] = statements
+		for (const trust of statements) {
+			expect(trust.Effect).toBe('Allow')
+			expect(trust.Action).toBe('sts:AssumeRoleWithWebIdentity')
+			expect(Object.keys(trust.Principal)).toEqual(['Federated'])
+			expect(JSON.stringify(trust.Condition)).not.toMatch(/[*?]/)
+			const [, created, existing] = trust.Principal.Federated['Fn::If']
+			expect(created).toEqual({ 'Fn::GetAtt': ['GitHubOidcProvider', 'Arn'] })
+			expect(render(existing)).toBe(
+				`arn:\${AWS::Partition}:iam::${DEV_ACCOUNT}:oidc-provider/${ISSUER}`,
+			)
+		}
 		// 完全一致だけ。StringLike やワイルドカード、他の演算子は使わない。
-		expect(trust.Condition).toEqual({
+		// オーナー専用の入口（deploy-aws-cdk.yml）は、DEV でもオーナー 1 人の文字列のまま。
+		expect(ownerTrust.Condition).toEqual({
 			StringEquals: {
 				[`${ISSUER}:aud`]: 'sts.amazonaws.com',
 				[`${ISSUER}:sub`]: expectedSubject,
-				// オーナーと AI 用アカウント（chee-su）のどちらか。StringEquals の配列は OR になる。
+				[`${ISSUER}:actor_id`]: '54093651',
+			},
+		})
+		// DEV 専用の入口（deploy-aws-cdk-dev.yml）だけが、オーナーと AI 用アカウント（chee-su）を許す。
+		// StringEquals の配列は OR で、sub が入口を固定するので、許可リストは旧入口へ広がらない。
+		expect(devCallerTrust.Condition).toEqual({
+			StringEquals: {
+				[`${ISSUER}:aud`]: 'sts.amazonaws.com',
+				[`${ISSUER}:sub`]: expectedDevCallerSubject,
 				[`${ISSUER}:actor_id`]: ['54093651', '370935761'],
 			},
 		})
-		expect(JSON.stringify(trust.Condition)).not.toMatch(/[*?]/)
-		const [, created, existing] = trust.Principal.Federated['Fn::If']
-		expect(created).toEqual({ 'Fn::GetAtt': ['GitHubOidcProvider', 'Arn'] })
-		expect(render(existing)).toBe(
-			`arn:\${AWS::Partition}:iam::${DEV_ACCOUNT}:oidc-provider/${ISSUER}`,
-		)
 	})
 
 	test('allows only sts:AssumeRole on the four CDK bootstrap roles', () => {
@@ -262,10 +282,19 @@ describe('GitHubOidcDeployStack (production)', () => {
 				[`${ISSUER}:actor_id`]: '54093651',
 			},
 		})
-		// 本番の信頼はオーナー 1 人の文字列のまま（AI 用アカウントを含まない）。
-		expect(JSON.stringify(template)).not.toContain('370935761')
 		expect(JSON.stringify(deployTrust.Condition)).not.toMatch(/[*?]/)
 		expect(JSON.stringify(diffTrust.Condition)).not.toMatch(/[*?]/)
+	})
+
+	test('never trusts the DEV-only caller or its delegated account', () => {
+		// 本番の各ロールの信頼はオーナー専用の入口の statement 1 つだけ。
+		for (const trusted of [deployRole, diffRole]) {
+			expect(trusted.AssumeRolePolicyDocument.Statement).toHaveLength(1)
+		}
+		const text = JSON.stringify(template)
+		expect(text).not.toContain(config.developmentCaller.workflow)
+		expect(text).not.toContain('370935761')
+		expect(text).not.toContain('chee-su')
 	})
 
 	test('deploy role and diff role assume strictly separated least-privilege roles (never admin bootstrap deploy)', () => {
@@ -1121,7 +1150,11 @@ describe('AwsCdkGitHubExecutionProd (least-privilege execution role and SFN perm
 				'//iam.googleapis.com/projects/906336399194/locations/global/workloadIdentityPools/aws-runtime/providers/aws-provider',
 			GcpWifServiceAccountEmail: 'youtube-study-space@appspot.gserviceaccount.com',
 		})
-		for (const workflow of [config.callerWorkflow, config.reusableWorkflow]) {
+		for (const workflow of [
+			config.callerWorkflow,
+			config.developmentCaller.workflow,
+			config.reusableWorkflow,
+		]) {
 			expect(fs.existsSync(path.resolve(__dirname, '../../.github/workflows', workflow))).toBe(true)
 		}
 	})
@@ -1185,39 +1218,46 @@ describe('CDK app stack selection', () => {
 	})
 })
 
-describe('allowedActorIds', () => {
-	const owner = { id: '54093651', login: 'kani3camp' }
-	const ai = { id: '370935761', login: 'chee-su' }
-	const withActors = (name: 'development' | 'production', allowedActors: typeof owner[]) => {
-		const copy = JSON.parse(JSON.stringify(config)) as typeof config
-		copy.targets[name].allowedActors = allowedActors
-		return { copy, target: copy.targets[name] }
+describe('developmentCaller', () => {
+	type InvalidCase = { case: string; developmentCaller: unknown }
+	// 認証前の検査（.github/scripts/test_ci_aws_cdk_deploy.py）も同じ一覧を読み、同じ値を拒否する。
+	const invalidCases = JSON.parse(
+		fs.readFileSync(path.resolve(__dirname, 'fixtures/development-caller-invalid.json'), 'utf8'),
+	) as InvalidCase[]
+	const withCaller = (value: unknown, omit = false) => {
+		const copy = JSON.parse(JSON.stringify(config)) as Record<string, unknown>
+		if (omit) delete copy.developmentCaller
+		else copy.developmentCaller = value
+		return copy as unknown as typeof config
 	}
 
-	test('admits the owner and the AI account on development, and only the owner on production', () => {
-		expect(allowedActorIds(config, dev)).toEqual(['54093651', '370935761'])
-		expect(allowedActorIds(config, prod)).toEqual(['54093651'])
+	test('reads the DEV-only caller and its owner-first allowlist', () => {
+		expect(developmentCaller(config)).toEqual({
+			workflow: 'deploy-aws-cdk-dev.yml',
+			actorIds: ['54093651', '370935761'],
+		})
 	})
 
-	test('refuses to synthesize a production trust that admits anyone but the owner', () => {
-		for (const actors of [[owner, ai], [ai], []]) {
-			const { copy, target } = withActors('production', actors)
-			expect(() => allowedActorIds(copy, target)).toThrow()
-			expect(
-				() =>
-					new GitHubOidcDeployStack(new cdk.App(), target.trustStackName, {
-						config: copy,
-						target,
-						bootstrapQualifier: 'hnb659fds',
-					}),
-			).toThrow()
-		}
-	})
+	test.each(invalidCases.map((invalid) => [invalid.case, invalid.developmentCaller]))(
+		'rejects %s and refuses to synthesize either trust stack',
+		(_name, value) => {
+			const copy = withCaller(value)
+			expect(() => developmentCaller(copy)).toThrow()
+			for (const name of ['development', 'production'] as const) {
+				const target = copy.targets[name]
+				expect(
+					() =>
+						new GitHubOidcDeployStack(new cdk.App(), target.trustStackName, {
+							config: copy,
+							target,
+							bootstrapQualifier: 'hnb659fds',
+						}),
+				).toThrow()
+			}
+		},
+	)
 
-	test('requires the owner first and unique, well-formed actors', () => {
-		for (const actors of [[ai, owner], [owner, owner], [owner, { id: 'x', login: 'chee-su' }]]) {
-			const { copy, target } = withActors('development', actors)
-			expect(() => allowedActorIds(copy, target)).toThrow()
-		}
+	test('rejects a contract without the DEV-only caller', () => {
+		expect(() => developmentCaller(withCaller(undefined, true))).toThrow()
 	})
 })

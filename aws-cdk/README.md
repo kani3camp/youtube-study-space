@@ -77,7 +77,7 @@ pnpm cdk:deploy AwsCdkStack --profile soraride-prod --require-approval never --p
 
 ## GitHub Actions からのデプロイ（OIDC）
 
-DEV および本番の `AwsCdkStack` は、GitHub Actions の `Deploy AWS CDK`（[`deploy-aws-cdk.yml`](../.github/workflows/deploy-aws-cdk.yml)）から長期の AWS 認証情報なしでデプロイできる。手元からの `pnpm cdk:deploy`（上記）も引き続き使える。
+DEV および本番の `AwsCdkStack` は、GitHub Actions の `Deploy AWS CDK`（[`deploy-aws-cdk.yml`](../.github/workflows/deploy-aws-cdk.yml)、オーナー専用）から長期の AWS 認証情報なしでデプロイできる。DEV だけは、DEV 専用の入口 `Deploy AWS CDK (development)`（[`deploy-aws-cdk-dev.yml`](../.github/workflows/deploy-aws-cdk-dev.yml)）からも、オーナーと AI 用アカウントがデプロイできる（[DEV 専用の入口](#dev-専用の入口deploy-aws-cdk-devyml)）。手元からの `pnpm cdk:deploy`（上記）も引き続き使える。
 
 本番の自動デプロイは、共有 CDK bootstrap の管理者実行ロールを使わず、**既存の画像 Lambda 7 本の `Code.ImageUri` 更新と、既存の `DailyBatchTaskDefinition` の `ContainerDefinitions[0].Image` 更新だけ**に限定している。これに連動する 4 つの Step Functions インラインポリシーの参照再評価（`Evaluation` は `Dynamic` / `Static` のいずれもありうる）と、変更済み Lambda の `.Arn` を `Fn::GetAtt` で参照する既存下流リソースの動的伝播は、対象リソースのテンプレート本文が完全に無変更の場合に限って許容する。CDK が合成時に付ける `AWS::CDK::Metadata`（`CDKMetadata`）は、`Properties.Analytics` に合成した Node.js の版などが入り、コードを変えなくても Node.js の版を上げるだけで値が変わる。そのため、適用済みと合成側の両方で型が `AWS::CDK::Metadata`、`Properties` が `Analytics` の文字列 1 つだけで、ほかの属性が完全一致する場合に限り、`Analytics` の値の直接変更を許容する（論理 ID ではなく型で判定する）。CloudFormation はこの変更を `Replacement=Conditional`・`RequiresRecreation=Conditionally`・`Evaluation=Static`・`ChangeSource=DirectModification` として返すため（DEV での実測）、変更セットでは `Replacement` が `False` / `Conditional` / 未指定、`RequiresRecreation` が `Never` / `Conditionally`、`Evaluation=Static`、`CausingEntity` なしの `Properties.Analytics` の変更に限って許し、`Replacement=True` や `RequiresRecreation=Always` は拒否する。`AWS::CDK::Metadata` は AWS 側の実体を持たないため、`Conditional` でも稼働中のリソースは置き換わらない。新規リソースの作成・削除・ネットワーク・その他 IAM・Lambda 権限・API Gateway・Secrets Manager・EventBridge Scheduler・マクロ/ネストスタックの静的変更は変更セット実行前に拒否する（管理者が手元から適用する）。
 
@@ -87,12 +87,12 @@ DEV および本番の `AwsCdkStack` は、GitHub Actions の `Deploy AWS CDK`�
 
 | 境界 | 実装 |
 | --- | --- |
-| 起動 | `workflow_dispatch` だけ。`pull_request` / `pull_request_target` / `push` からは AWS 認証へ到達しない。資格情報は reusable の [`aws-cdk-authenticated.yml`](../.github/workflows/aws-cdk-authenticated.yml) の中だけで取得する |
+| 起動 | `workflow_dispatch` だけ。`pull_request` / `pull_request_target` / `push` からは AWS 認証へ到達しない。入口は、オーナー専用で DEV と本番を選べる `deploy-aws-cdk.yml` と、DEV だけの `deploy-aws-cdk-dev.yml` の 2 つ。どちらも資格情報は同じ reusable の [`aws-cdk-authenticated.yml`](../.github/workflows/aws-cdk-authenticated.yml) の中だけで取得する |
 | デプロイ先の固定 | DEV（`657533259235`）および本番（`652333062396`）と `ap-northeast-1` を正本に固定し、次の 4 か所で使う。(1) 信頼スタック・本番実行ロールスタックは CDK の `env` とロール ARN にこの値を持ち、他のアカウント・リージョンの資格情報では CDK が適用を拒否する。(2) Environment の変数（アカウント ID・ロール ARN・リージョン）が正本と一致しなければ認証前に止める。(3) 認証後は `sts get-caller-identity` で正本のアカウントの対象ロールであること、`AWS_REGION` / `AWS_DEFAULT_REGION` が正本のリージョンであることを確かめる。(4) CDK（toolkit-lib）には正本のリージョンを既定リージョン（`--region` 相当）と `AWS_REGION` / `AWS_DEFAULT_REGION` で明示して渡す |
-| 認証前の検査 | [`aws_cdk_deploy.py`](../.github/scripts/aws_cdk_deploy.py) が、対象環境の許可リスト（[起動できるアカウント](#起動できるアカウント)）にある actor の初回 `workflow_dispatch`・repository/owner の数値 ID・ref（DEV は `dev`、本番は `main`）・呼び出し元 workflow・SHA と、承認 SHA を検査する。本番 `deploy` では全実行で `approved_sha` が実行コミットと一致することを必須とし、`approve_security_changes=true` は拒否する |
+| 認証前の検査 | [`aws_cdk_deploy.py`](../.github/scripts/aws_cdk_deploy.py) が、入口の workflow とその入口で許された actor の初回 `workflow_dispatch`（数値 ID と起動者の login の組）・repository/owner の数値 ID・ref（DEV は `dev`、本番は `main`）・SHA と、承認 SHA を検査する。`deploy-aws-cdk.yml` はオーナーだけ、`deploy-aws-cdk-dev.yml` は DEV だけでその許可リストの actor だけを通す。本番 `deploy` では全実行で `approved_sha` が実行コミットと一致することを必須とし、`approve_security_changes=true` は拒否する。DEV の `approve_security_changes=true` は `deploy-aws-cdk.yml`（オーナー）でだけ受け付ける |
 | 認証後の本番スタック検査 | 本番では認証直後（`aws_cdk_deploy.py identity`）にモード別の専用 stack ロール（`diff` は `youtube-study-space-aws-cdk-stack-diff-prod`、`deploy` は `youtube-study-space-aws-cdk-stack-prod`）を引き受け、`AwsCdkStack` の現行 `RoleARN` が専用の制限実行ロール（`youtube-study-space-aws-cdk-cfn-exec-prod`）に切り替わっていることを確認する。既定の管理者 bootstrap 実行ロールのままなら即座に停止する |
 | 実行ロールの権限の確認 | 本番の `diff` と `deploy` は、合成したテンプレートのイメージ更新に必要な権限・コードのポリシー・AWS に適用済みのポリシーの 3 つが一致し、実行ロールにほかのポリシーや Permissions Boundary が付いていないことを確かめる（[`production-execution-requirements.ts`](lib/production-execution-requirements.ts)）。`diff` は差分の結果に続けて、`deploy` は変更セットを作る前に、一致しなければ `FAILURE execution-role-unverified` で失敗する。詳しくは[実行ロールの権限を変えるとき](#実行ロールの権限を変えるとき) |
-| OIDC 信頼 | `aud = sts.amazonaws.com`、リポジトリのカスタム `sub`（`repository_id`・`repository_owner_id`・`environment`・`ref`・`workflow_ref`・`job_workflow_ref`・`event_name`）、対象環境の許可リストにある `actor_id`（本番はオーナーだけ）を `StringEquals` で完全一致させる。ワイルドカードは使わない。`sub` に `environment`・`workflow_ref`・`job_workflow_ref` が入るため、本番の `diff`（`aws-cdk-prod-diff`）と `deploy`（`aws-cdk-prod-deploy`）の 2 ロールは OIDC 信頼条件で完全に分離される |
+| OIDC 信頼 | `aud = sts.amazonaws.com`、リポジトリのカスタム `sub`（`repository_id`・`repository_owner_id`・`environment`・`ref`・`workflow_ref`・`job_workflow_ref`・`event_name`）、`actor_id` を `StringEquals` で完全一致させる。ワイルドカードは使わない。`deploy-aws-cdk.yml` の `workflow_ref` を持つ statement は、DEV・本番とも `actor_id` がオーナー 1 人。DEV のロールだけに、`deploy-aws-cdk-dev.yml` の `workflow_ref` を持つ statement を別に置き、その `actor_id` を DEV 専用の入口の許可リスト（配列は OR）にする。`sub` に `environment`・`workflow_ref`・`job_workflow_ref` が入るため、本番の `diff`（`aws-cdk-prod-diff`）と `deploy`（`aws-cdk-prod-deploy`）の 2 ロールは OIDC 信頼条件で完全に分離される |
 | IAM 権限（DEV） | GitHub が引き受けるロール（`youtube-study-space-aws-cdk-deploy-dev`）は、DEV アカウント・リージョンの CDK bootstrap ロール（`deploy` / `file-publishing` / `image-publishing` / `lookup`）への `sts:AssumeRole` だけを持つ |
 | IAM 権限（本番） | 共有 CDK bootstrap は変更しない。本番 Terraform（[認証・実行境界](../infra/gcp/docs/terraform-authentication-boundary.md)）と同様に、スタック変更を実行しない `diff` と適用の `deploy` で Environment・OIDC ロール・stack ロール・S3 テンプレート配置経路を分離する。`diff` 用ロール（`youtube-study-space-aws-cdk-diff-prod`）は共有 bootstrap ロールを一切引き受けず、diff 専用テンプレート公開ロール（`youtube-study-space-aws-cdk-file-diff-prod`、bootstrap バケットの `cdk-diff/*.json` への `PutObject` と同プレフィックスの `ListBucket` のみ、削除権限・`*.zip`・ルート `*.json` への権限は一切なし）と diff 専用 stack ロール（`youtube-study-space-aws-cdk-stack-diff-prod`、`cdk-diff-change-set-*` の `CreateChangeSet`（`RoleArn`・`TemplateUrl=cdk-diff/*.json` 限定、`ChangeSetType=IMPORT` 拒否）・`DescribeChangeSet`・`DeleteChangeSet` と `AwsCdkStack` の参照、専用実行ロール 1 つの設定の読み取り（`iam:GetRole`・`iam:ListRolePolicies`・`iam:ListAttachedRolePolicies`・`iam:GetRolePolicy`）のみで `ExecuteChangeSet`・`gha-*` は一切なし）だけを引き受ける。`deploy` 用ロール（`youtube-study-space-aws-cdk-deploy-prod`）は `file-publishing` / `image-publishing` と `deploy` 専用 stack ロール（`youtube-study-space-aws-cdk-stack-prod`、`AwsCdkStack` の `gha-*` 変更セットの作成・参照・一覧・削除・実行、`CreateChangeSet` 時の `RoleArn`・`TemplateUrl`（bootstrap バケット `*.json` 限定・`cdk-diff/*` 明示拒否）・`ChangeSetType=IMPORT` 拒否、`iam:PassRole` と設定の読み取り（`diff` と同じ 4 つ）は専用実行ロールのみ）を引き受ける。専用実行ロールは別スタック（`AwsCdkGitHubExecutionProd`）で管理し、実リソース ARN を公開リポジトリに列挙せず手元の `list-stack-resources` から論理 ID と型の許可リストで読み込む |
 | GitHub Environment | DEV は `aws-cdk-dev-deploy`（`dev` ブランチのみ）。本番は `diff` 用の `aws-cdk-prod-diff`（`main` ブランチのみ・実行権限なし、`cdk-diff/*.json` 配置と `cdk-diff-change-set-*` 作成/削除のみ）と `deploy` 用の `aws-cdk-prod-deploy`（`main` ブランチのみ・承認必須・管理者バイパス禁止）に分離する。Secret は置かず、識別子だけを各 Environment の変数に置く |
@@ -147,7 +147,7 @@ CDK の出力には、デプロイ済みテンプレートとの差分本文（�
 
 **DEV 環境:**
 
-CDK の `deploy` ロールは CloudFormation に `cfn-exec-role` を渡す。既定の bootstrap ではこのロールが AdministratorAccess を持つため、DEV のワークフローからのデプロイはアカウント内の任意のリソースを変更できる。また `deploy` ロールは `AwsCdkStack` 以外のスタックも操作できる。DEV はワークフローとテンプレートを `dev` ブランチで管理し、`deploy` ロールの引き受けを上記の `sub` に限定することで抑えている（今後の縮小は [#1740](https://github.com/kani3camp/youtube-study-space/issues/1740)）。DEV の `mode=deploy` は確認プロンプトで判定した変更セットと実行する変更セットを Run ごとに一意な名前 `gha-<run id>-<run attempt>` で結び付けている。
+CDK の `deploy` ロールは CloudFormation に `cfn-exec-role` を渡す。既定の bootstrap ではこのロールが AdministratorAccess を持つため、DEV のワークフローからのデプロイはアカウント内の任意のリソースを変更できる。DEV 専用の入口から AI 用アカウントが起動した場合も同じで、デプロイするのはレビュー済みの `dev` のテンプレートだが、権限を広げない変更（リソースの追加・削除を含む）は承認なしで適用される。また `deploy` ロールは `AwsCdkStack` 以外のスタックも操作できる。DEV はワークフローとテンプレートを `dev` ブランチで管理し、`deploy` ロールの引き受けを上記の `sub` に限定することで抑えている（今後の縮小は [#1740](https://github.com/kani3camp/youtube-study-space/issues/1740)）。DEV の `mode=deploy` は確認プロンプトで判定した変更セットと実行する変更セットを Run ごとに一意な名前 `gha-<run id>-<run attempt>` で結び付けている。
 
 **本番環境（信頼前提・緩和済みの脅威と残存リスク）:**
 
@@ -254,6 +254,8 @@ AWS の IAM と GitHub の設定を変更するため、DEV アカウントの�
    2. `deploy-aws-cdk.yml` を「Restrict manual AWS CDK deploy」の対象にする（owner / `workflow_dispatch`）。
    3. 1・2 のあとで、2 つを「Block unregistered workflows」の除外リストに加える。除外リストにないと `startup_failure` で起動しない。
 
+   DEV 専用の入口（`deploy-aws-cdk-dev.yml`）の登録は、[有効にする手順](#有効にする手順オーナーdev-へのマージ後)で行う。
+
    既存のポリシーを `PUT repos/kani3camp/youtube-study-space/actions/policies/<id>` で更新するときは、全体が置き換わってもよいように、`GET` で取得した `name`・`enforcement`・`conditions`・`rules` をすべて残したうえで対象のパスだけを足して送る。新しいポリシーは `POST repos/kani3camp/youtube-study-space/actions/policies` で作る。登録後は次で確かめる。
 
    ```bash
@@ -289,30 +291,62 @@ gh workflow run deploy-aws-cdk.yml --ref main -f environment=production -f mode=
 
 - 本番の `deploy` は全実行で `approved_sha=<40 桁の SHA>` が必須で、`approve_security_changes=true` は常に拒否される。変更セットは `execute: false` で作成し、許可範囲（既存 Lambda 7 本の `Code.ImageUri` 更新・既存 `DailyBatchTaskDefinition` の `ContainerDefinitions[0].Image` 更新・連動する 4 SFN `IAM::Policy` の無改変参照・変更済み Lambda の `.Arn` から実テンプレートの参照閉包で連鎖する既存下流リソースの無改変動的伝播・`CDKMetadata` の `Analytics` だけの更新）に収まることを、プロパティ値なしの `DescribeChangeSet` の全件（値つきの応答は変わらないリソースも含むことがあるため使わない）とテンプレート差分の両方で検証したうえで、検証済みの変更セット ARN だけを `execute-change-set` で実行する。範囲外の変更が含まれる場合は実行せず `FAILURE disallowed-production-change` で終了する。
 - パラメータは `deploy/github-deploy-targets.json` の対象環境の値を渡す。`AlarmEmail` は渡さず、CloudFormation の前回値を使う（手元で `--parameters AlarmEmail=...` を指定して変更する）。
-- Re-run は使わない。許可リストにある actor の初回実行だけを許可しているため、やり直すときは新しく起動する。
+- Re-run は使わない。許された actor の初回実行だけを許可しているため、やり直すときは新しく起動する。
 
-### 起動できるアカウント
+### DEV 専用の入口（deploy-aws-cdk-dev.yml）
 
-workflow を初回起動してよい GitHub アカウントは、正本の各環境の `allowedActors`（不変の数値 ID と login の組）で決める。
+DEV の `AwsCdkStack` を、オーナーに加えて AI 用アカウントからも diff / deploy するための入口。誰が使えるかは正本 [`deploy/github-deploy-targets.json`](deploy/github-deploy-targets.json) の `developmentCaller`（`workflow` と、不変の数値 ID と login の組の `allowedActors`）で決める。
 
-| 環境 | 許可するアカウント |
-| --- | --- |
-| DEV（`development`） | オーナー（`kani3camp`）と AI 用アカウント（`chee-su`） |
-| 本番（`production`） | オーナーだけ |
+| 入口 | 対象 | 起動できるアカウント | セキュリティ変更の承認 |
+| --- | --- | --- | --- |
+| `deploy-aws-cdk.yml` | DEV・本番 | オーナーだけ（`ownerActorId` / `ownerLogin`） | DEV でだけ使える |
+| `deploy-aws-cdk-dev.yml` | DEV だけ | オーナーと AI 用アカウント（`chee-su`、ID `370935761`） | 使えない（入力がなく、認証前の検査も拒否する） |
 
-- 信頼スタックの `actor_id` 条件、認証前の検査（`aws_cdk_deploy.py`）の両方が同じリストを読む。リストはオーナーで始まり、本番にオーナー以外を書くと合成も認証前の検査も失敗する（[`allowedActorIds`](lib/github-deploy-targets.ts)）。本番の信頼ポリシーは 1 人の文字列のままで、合成結果は変わらない。
-- 起動元の制限（`dev` ブランチ・`deploy-aws-cdk.yml` の `workflow_dispatch`・初回実行）と Environment `aws-cdk-dev-deploy`（`dev` ブランチのみ）は、どのアカウントにも同じに効く。
-- DEV のセキュリティ変更の承認（`approve_security_changes=true`）は、権限を広げる変更の保護なので、オーナーだけが使える（AI 用アカウントが付けると認証前に `security-approval-requires-owner` で止まる）。
-- リストを変えたら、DEV は `dev` へのマージ後にオーナーが信頼スタックを再適用するまで新しいアカウントは認証できない（`CreateGitHubOidcProvider` は渡さない）。
+```text
+gh workflow run deploy-aws-cdk-dev.yml --ref dev -f mode=diff
+gh workflow run deploy-aws-cdk-dev.yml --ref dev -f mode=deploy
+```
 
-  ```text
-  cd aws-cdk
-  aws sso login --profile soraride-dev
-  pnpm cdk:diff AwsCdkGitHubDeployDev -c githubOidcTrust=true --profile soraride-dev
-  pnpm cdk:deploy AwsCdkGitHubDeployDev -c githubOidcTrust=true --profile soraride-dev
-  ```
+- 入力は `mode`（`diff` / `deploy`）だけ。対象環境は DEV に固定し、`approve_security_changes=false`・`approved_sha` は空のまま reusable に渡す。権限を広げる変更（`SECURITY_CHANGES`）は `FAILURE security-approval-required` で止まるので、オーナーが内容を確かめてから `deploy-aws-cdk.yml` で承認する。
+- 次の条件をすべて満たす実行だけが資格情報を得る。どれかに外れると、最初の `select` ジョブと、Environment より前の `aws_cdk_deploy.py context`（認証直前にもう一度）で止まる。
+  - `refs/heads/dev` の `deploy-aws-cdk-dev.yml`（`GITHUB_WORKFLOW_REF`）からの `workflow_dispatch` で、実行するコミットは起動時点の `dev` の SHA（`expected_sha` と一致）。
+  - `run_attempt == 1`。actor の数値 ID が許可リストにあり、起動者（`triggering_actor`）がその ID と組の login。
+- AWS の信頼でも、AI 用アカウントの `actor_id` は `deploy-aws-cdk-dev.yml` の `workflow_ref` を持つ DEV の statement にだけある。`deploy-aws-cdk.yml` から AI 用アカウントが起動しても、本番のロールでも、STS が拒否する。AWS の信頼は `run_attempt` を判別しないため、初回限定は認証前の検査が担う。
+- 許可リストは型とキーの集合まで検査する。actor は `id` と `login` の 2 つの文字列だけを持ち（数値の ID・欠けたキー・余分なキーは拒否）、ID と login はそれぞれ重複せず、先頭はオーナー。`workflow` はオーナー専用の入口や reusable と別のファイル名。外れると信頼スタックの合成（[`developmentCaller`](lib/github-deploy-targets.ts)）も認証前の検査（`development_caller`）も失敗する。2 つの検査は同じ不正な値の一覧（[`test/fixtures/development-caller-invalid.json`](test/fixtures/development-caller-invalid.json)）をテストで共有する。
+- 同時実行は `deploy-aws-cdk.yml` と同じ group（`aws-cdk-development`）で直列になる。
 
-- GitHub 側の Actions の実行保護（[workflow 設計 3.6](../docs/development/ci-cd-workflows.md#36-actions-の実行保護オーナー設定)）も、`deploy-aws-cdk.yml`（`workflow_dispatch`）と `aws-cdk-authenticated.yml`（`workflow_call`）で同じアカウントを許可している必要がある。
+#### 有効にする手順（オーナー、`dev` へのマージ後）
+
+信頼は `refs/heads/dev` の定義に固定されるため、コードが `dev` に入ってから行う。AWS の信頼を先に更新して読み戻し、GitHub の起動の許可を最後に足す（起動の許可が先だと、信頼が古いまま起動して認証で失敗するだけで、安全側に倒れる）。
+
+1. DEV の信頼スタックを更新する。アカウント `657533259235`・リージョン `ap-northeast-1` を確かめ、`CreateGitHubOidcProvider` は渡さない。
+
+   ```text
+   cd aws-cdk
+   aws sso login --profile soraride-dev
+   aws sts get-caller-identity --profile soraride-dev
+   pnpm cdk:diff AwsCdkGitHubDeployDev -c githubOidcTrust=true --profile soraride-dev
+   pnpm cdk:deploy AwsCdkGitHubDeployDev -c githubOidcTrust=true --profile soraride-dev
+   aws iam get-role --role-name youtube-study-space-aws-cdk-deploy-dev --query Role.AssumeRolePolicyDocument --profile soraride-dev
+   ```
+
+   diff は、`youtube-study-space-aws-cdk-deploy-dev` の信頼に `deploy-aws-cdk-dev.yml` の statement が 1 つ増えることだけのはず。既存の `deploy-aws-cdk.yml` の statement（オーナー 1 人）が変わる差分や、それ以外の差分が出たら適用しない。本番の `AwsCdkGitHubDeployProd`、`AwsCdkGitHubExecutionProd`、`AwsCdkStack` は触らない。
+2. Actions の実行保護（[workflow 設計 3.6](../docs/development/ci-cd-workflows.md#36-actions-の実行保護オーナー設定)）に、次の順で登録する。どのポリシーも、更新は直前に `GET` した `name`・`enforcement`・`conditions`・`rules` を残して対象だけを変える。
+   1. `deploy-aws-cdk-dev.yml` を対象にするポリシー（オーナーと `chee-su` / `workflow_dispatch`）を新しく作る。`deploy-aws-cdk.yml` の「Restrict manual AWS CDK deploy」はオーナーだけのまま変えない。
+   2. reusable の `aws-cdk-authenticated.yml` を、オーナーと `chee-su` に `workflow_call` を許すポリシーで保護する。「Protect authenticated reusable workflows」はほかの認証付き reusable（Terraform・MyPage）も対象にしているので、ここに `chee-su` を足さない。先に `aws-cdk-authenticated.yml` だけを対象にした新しいポリシーを作り、そのあとで共有のポリシーの対象から `aws-cdk-authenticated.yml` を外す（逆の順だと、対象が保護されない時間ができる）。重なったポリシーの扱いは実際の設定で確かめ、表せない場合は有効にしない。
+   3. 最後に `deploy-aws-cdk-dev.yml` を「Block unregistered workflows」の除外リストに加え、登録漏れがないことを確かめる。
+
+      ```bash
+      gh api repos/kani3camp/youtube-study-space/actions/policies/10289 \
+        | python3 .github/scripts/check_workflow_policy_registration.py
+      ```
+
+3. 確かめる。
+   - `chee-su` で `gh workflow run deploy-aws-cdk-dev.yml --ref dev -f mode=diff` が、DEV のロールでの認証から diff まで成功する（Job Summary の `actor`・`triggering_actor` が `chee-su`、`run_attempt` が `1`）。
+   - `chee-su` の `deploy-aws-cdk.yml` の起動は、Actions の保護で起動しないか、認証前に `actor` で止まる。`dev` 以外の ref からの `deploy-aws-cdk-dev.yml` は認証前に止まる。
+   - オーナーの `deploy-aws-cdk.yml`（DEV・本番の diff）が従来どおり動く。
+
+戻し方: 1 つ目に `deploy-aws-cdk-dev.yml` のポリシーから `chee-su` を外す（新しい起動が止まる）。恒久的に戻すときは、`developmentCaller` と `deploy-aws-cdk-dev.yml` を消すコードを `dev` に入れてから 1 と同じ手順で信頼スタックを更新し、`deploy-aws-cdk.yml` の statement だけに戻ったことを読み戻す。分けたポリシーは、共有のポリシーが `aws-cdk-authenticated.yml` を再び対象にしてから片付ける。発行済みの一時資格情報は、信頼を戻しても有効期限（最長 1 時間）まで失効しない。
 
 ### 本番の初回設定と移行手順（オーナーが一度だけ行う）
 

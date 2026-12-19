@@ -30,6 +30,13 @@ deploy = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(deploy)
 CONFIG = deploy.load_config()
 CALLER = CONFIG['callerWorkflow']
+DEV_CALLER = CONFIG['developmentCaller']['workflow']
+WORKFLOW_PREFIX = 'kani3camp/youtube-study-space/.github/workflows/'
+OWNER = {'GITHUB_ACTOR_ID': '54093651', 'GITHUB_TRIGGERING_ACTOR': 'kani3camp'}
+AI = {'GITHUB_ACTOR_ID': '370935761', 'GITHUB_TRIGGERING_ACTOR': 'chee-su'}
+# aws-cdk/test/github-oidc-deploy.test.ts も同じ一覧を読み、信頼ポリシーの合成で同じ値を拒否する。
+INVALID_DEV_CALLERS = json.loads(
+    (ROOT / 'aws-cdk/test/fixtures/development-caller-invalid.json').read_text(encoding='utf-8'))
 REUSABLE = CONFIG['reusableWorkflow']
 PINNED = re.compile(r'^[A-Za-z0-9_.-]+/[A-Za-z0-9_./-]+@[0-9a-f]{40}$')
 DEV_ACCOUNT = '657533259235'
@@ -75,11 +82,13 @@ def index_of(steps, predicate):
 class AwsCdkDeployWorkflowTest(unittest.TestCase):
     def setUp(self):
         self.caller = load(WORKFLOWS / CALLER)
+        self.dev_caller = load(WORKFLOWS / DEV_CALLER)
         self.reusable = load(WORKFLOWS / REUSABLE)
 
     def test_only_manual_dispatch_reaches_the_reusable_workflow(self):
-        self.assertEqual(set(self.caller['on']), {'workflow_dispatch'})
-        self.assertEqual(self.caller['permissions'], {'contents': 'read'})
+        for caller in (self.caller, self.dev_caller):
+            self.assertEqual(set(caller['on']), {'workflow_dispatch'})
+            self.assertEqual(caller['permissions'], {'contents': 'read'})
         self.assertEqual(set(self.reusable['on']), {'workflow_call'})
         self.assertEqual(self.reusable['permissions'], {'contents': 'read'})
         callers = []
@@ -87,7 +96,7 @@ class AwsCdkDeployWorkflowTest(unittest.TestCase):
             for name, job in load(path)['jobs'].items():
                 if job.get('uses') == './.github/workflows/' + REUSABLE:
                     callers.append((path.name, name))
-        self.assertEqual(callers, [(CALLER, 'cdk')])
+        self.assertEqual(sorted(callers), sorted([(CALLER, 'cdk'), (DEV_CALLER, 'cdk')]))
 
     def test_dispatch_choices_and_branch_pin_match_the_deploy_contract(self):
         inputs = self.caller['on']['workflow_dispatch']['inputs']
@@ -108,6 +117,58 @@ class AwsCdkDeployWorkflowTest(unittest.TestCase):
         self.assertEqual(cdk['with']['expected_sha'], '${{ github.sha }}')
         self.assertEqual(self.caller['jobs']['validate']['uses'], './.github/workflows/ci-infra.yml')
 
+    def test_development_caller_deploys_only_development_without_security_approval(self):
+        # DEV 専用の入口は mode だけを受け付け、対象環境・承認を入力から選ばせない。
+        inputs = self.dev_caller['on']['workflow_dispatch']['inputs']
+        self.assertEqual(set(inputs), {'mode'})
+        self.assertEqual(inputs['mode']['options'], list(deploy.MODES))
+        self.assertEqual(inputs['mode']['default'], 'diff')
+        jobs = self.dev_caller['jobs']
+        self.assertEqual(set(jobs), {'select', 'validate', 'cdk'})
+        self.assertEqual(jobs['validate']['uses'], './.github/workflows/ci-infra.yml')
+        self.assertEqual(jobs['validate']['needs'], 'select')
+        cdk = jobs['cdk']
+        self.assertEqual(cdk['uses'], './.github/workflows/' + REUSABLE)
+        self.assertEqual(set(cdk['needs']), {'select', 'validate'})
+        self.assertEqual(cdk['permissions'], {'contents': 'read', 'id-token': 'write'})
+        self.assertNotIn('secrets', cdk)
+        self.assertIn('!cancelled()', cdk['if'])
+        for need in cdk['needs']:
+            self.assertIn('needs.' + need + ".result == 'success'", cdk['if'])
+        self.assertEqual(cdk['with'], {
+            'environment': 'development', 'mode': '${{ inputs.mode }}', 'approve_security_changes': False,
+            'approved_sha': '', 'expected_sha': '${{ github.sha }}'})
+        self.assertNotIn('secrets', str(self.dev_caller))
+        self.assertNotIn('vars.', str(self.dev_caller))
+
+    def test_development_caller_select_job_admits_only_the_allowlisted_first_dispatch_from_dev(self):
+        # 認証前の検査（aws_cdk_deploy.py context）と同じ組を、CDK の検証より前の select でも要求する。
+        script = next(step['run'] for step in self.dev_caller['jobs']['select']['steps']
+                      if step.get('name', '').startswith('Require'))
+        _, actors = deploy.development_caller(CONFIG)
+        pairs = '|'.join(f'{actor_id}:{login}:1' for actor_id, login in actors.items())
+        self.assertIn('\n  ' + pairs + ') ;;', re.sub(r'\n +', '\n  ', script))
+
+        def passes(ref='refs/heads/dev', mode='diff', actor_id='370935761', login='chee-su', attempt='1'):
+            env = {'PATH': os.environ['PATH'], 'GITHUB_REF': ref, 'MODE': mode, 'GITHUB_ACTOR_ID': actor_id,
+                   'GITHUB_TRIGGERING_ACTOR': login, 'GITHUB_RUN_ATTEMPT': attempt}
+            return subprocess.run(['bash', '-c', script], env=env, capture_output=True, text=True).returncode == 0
+
+        for mode in deploy.MODES:
+            self.assertTrue(passes(mode=mode))
+            self.assertTrue(passes(mode=mode, actor_id='54093651', login='kani3camp'))
+        for changes in ({'ref': 'refs/heads/main'}, {'ref': 'refs/pull/1/merge'}, {'ref': 'refs/heads/dev2'},
+                        {'mode': 'destroy'}, {'mode': ''}, {'attempt': '2'},
+                        {'actor_id': '370935761', 'login': 'kani3camp'}, {'actor_id': '54093651', 'login': 'chee-su'},
+                        {'actor_id': '1', 'login': 'someone'}, {'actor_id': '', 'login': ''}):
+            with self.subTest(changes=changes):
+                self.assertFalse(passes(**changes))
+
+    def test_owner_only_caller_keeps_its_dispatch_contract(self):
+        # 旧入口（deploy-aws-cdk.yml）は DEV と本番を選べ、セキュリティ変更の承認もここでだけ受け付ける。
+        inputs = self.caller['on']['workflow_dispatch']['inputs']
+        self.assertEqual(set(inputs), {'environment', 'mode', 'approve_security_changes', 'approved_sha'})
+
     def test_pre_auth_synth_in_the_deploy_path_publishes_only_a_fixed_failure(self):
         # deploy の認証前検証（ci-infra.yml）では、合成したテンプレートと synth のエラー本文を公開ログに出さない。
         # 通常の PR の CI は従来どおり出力する。Environment の vars / secrets は synth の入力に入らない。
@@ -126,7 +187,8 @@ class AwsCdkDeployWorkflowTest(unittest.TestCase):
             for name, job in load(path)['jobs'].items():
                 if job.get('uses') == './.github/workflows/ci-infra.yml':
                     callers[(path.name, name)] = job.get('with')
-        self.assertEqual(callers, {(CALLER, 'validate'): {'quiet_synth': True}, ('ci.yml', 'infra'): None})
+        self.assertEqual(callers, {(CALLER, 'validate'): {'quiet_synth': True},
+                                   (DEV_CALLER, 'validate'): {'quiet_synth': True}, ('ci.yml', 'infra'): None})
         steps = steps_of(infra['jobs']['aws-cdk-test'])
         synth = [s for s in steps if 'cdk:synth' in s.get('run', '')]
         self.assertEqual([s.get('if') for s in synth],
@@ -175,7 +237,7 @@ class AwsCdkDeployWorkflowTest(unittest.TestCase):
             self.assertNotRegex(str(step), r'(?i)qemu|binfmt')
 
     def test_every_action_is_pinned_to_a_commit(self):
-        for workflow in (self.caller, self.reusable):
+        for workflow in (self.caller, self.dev_caller, self.reusable):
             for job in workflow['jobs'].values():
                 for step in job.get('steps', []):
                     if 'uses' in step:
@@ -189,7 +251,7 @@ class AwsCdkDeployWorkflowTest(unittest.TestCase):
         credentialed = {path.name for path in WORKFLOWS.glob('*.yml')
                         if any(job.get('permissions', {}).get('id-token') == 'write'
                                for job in load(path)['jobs'].values())}
-        self.assertTrue({CALLER, REUSABLE} <= credentialed)
+        self.assertTrue({CALLER, DEV_CALLER, REUSABLE} <= credentialed)
         for name in sorted(credentialed):
             with self.subTest(workflow=name):
                 self.assertTrue(any(fnmatch.fnmatch('.github/workflows/' + name, p) for p in patterns))
@@ -269,47 +331,106 @@ class AwsCdkDeployGuardTest(unittest.TestCase):
             with self.subTest(changes=changes), self.assertRaises(deploy.Stop):
                 deploy.check_context(good_env(**changes), CONFIG)
 
-    def test_actor_allowlist_admits_the_ai_account_on_development_only(self):
-        # development はオーナーと AI 用アカウント（chee-su）、production はオーナーだけ。
-        self.assertEqual(deploy.allowed_actors(CONFIG, CONFIG['targets']['development']),
-                         {'54093651': 'kani3camp', '370935761': 'chee-su'})
-        self.assertEqual(deploy.allowed_actors(CONFIG, CONFIG['targets']['production']),
-                         {'54093651': 'kani3camp'})
-        ai = {'GITHUB_ACTOR_ID': '370935761', 'GITHUB_TRIGGERING_ACTOR': 'chee-su'}
-        for mode in deploy.MODES:
-            with self.subTest(mode=mode):
-                self.assertIs(deploy.check_context(good_env(AWS_CDK_MODE=mode, **ai), CONFIG),
-                              CONFIG['targets']['development'])
-        prod = {'AWS_CDK_TARGET': 'production', 'GITHUB_REF': 'refs/heads/main',
-                'GITHUB_WORKFLOW_REF': 'kani3camp/youtube-study-space/.github/workflows/' + CALLER + '@refs/heads/main'}
-        deploy.check_context(good_env(AWS_CDK_MODE='diff', **prod), CONFIG)
-        for changes in (
-            # 本番は diff / deploy のどちらも AI 用アカウントを拒否する。
-            prod | ai | {'AWS_CDK_MODE': 'diff'},
-            prod | ai | {'AWS_CDK_MODE': 'deploy', 'AWS_CDK_APPROVED_SHA': 'a' * 40},
-            # ID と login の組み合わせが入れ替わった実行（初回でない起動）も拒否する。
-            {'GITHUB_ACTOR_ID': '370935761', 'GITHUB_TRIGGERING_ACTOR': 'kani3camp'},
-            {'GITHUB_ACTOR_ID': '54093651', 'GITHUB_TRIGGERING_ACTOR': 'chee-su'},
-            # DEV でも、権限を広げる変更の承認はオーナーだけ。
-            ai | {'AWS_CDK_APPROVE_SECURITY_CHANGES': 'true', 'AWS_CDK_APPROVED_SHA': 'a' * 40},
-        ):
-            with self.subTest(changes=changes), self.assertRaises(deploy.Stop):
-                deploy.check_context(good_env(**changes), CONFIG)
-        deploy.check_context(good_env(AWS_CDK_APPROVE_SECURITY_CHANGES='true', AWS_CDK_APPROVED_SHA='a' * 40), CONFIG)
+    def assert_stops(self, reason, env, config=CONFIG):
+        with self.assertRaises(deploy.Stop) as stopped:
+            deploy.check_context(env, config)
+        self.assertEqual(str(stopped.exception), reason)
 
-    def test_allowlist_outside_the_rules_stops_before_credentials(self):
-        # 正本の JSON を書き換えて本番に AI 用アカウントを足す・オーナーを外すと、認証前に止まる。
-        owner = {'id': '54093651', 'login': 'kani3camp'}
-        ai = {'id': '370935761', 'login': 'chee-su'}
-        for name, actors in (
-            ('production', [owner, ai]), ('production', [ai]), ('production', []),
-            ('development', [ai, owner]), ('development', [owner, owner]),
-            ('development', [owner, {'id': '370935761'}]), ('development', [owner, {'id': 'x', 'login': 'y'}]),
+    def dev_caller_env(self, **changes):
+        return good_env(**({'GITHUB_WORKFLOW_REF': WORKFLOW_PREFIX + DEV_CALLER + '@refs/heads/dev'} | changes))
+
+    def test_development_caller_admits_its_allowlist_for_development_diff_and_deploy(self):
+        self.assertEqual(deploy.development_caller(CONFIG),
+                         (DEV_CALLER, {'54093651': 'kani3camp', '370935761': 'chee-su'}))
+        for actor in (OWNER, AI):
+            for mode in deploy.MODES:
+                with self.subTest(actor=actor, mode=mode):
+                    target = deploy.check_context(self.dev_caller_env(AWS_CDK_MODE=mode, **actor), CONFIG)
+                    self.assertIs(target, CONFIG['targets']['development'])
+                    self.assertEqual(deploy.mode_environment(target, mode), 'aws-cdk-dev-deploy')
+
+    def test_owner_only_caller_rejects_the_delegated_account_on_every_target(self):
+        prod = {'AWS_CDK_TARGET': 'production', 'GITHUB_REF': 'refs/heads/main',
+                'GITHUB_WORKFLOW_REF': WORKFLOW_PREFIX + CALLER + '@refs/heads/main'}
+        for changes in (
+            AI | {'AWS_CDK_MODE': 'diff'}, AI | {'AWS_CDK_MODE': 'deploy'},
+            prod | AI | {'AWS_CDK_MODE': 'diff'},
+            prod | AI | {'AWS_CDK_MODE': 'deploy', 'AWS_CDK_APPROVED_SHA': 'a' * 40},
         ):
+            with self.subTest(changes=changes):
+                self.assert_stops('actor', good_env(**changes))
+        # オーナーは旧入口で DEV・本番・セキュリティ変更の承認を従来どおり使える。
+        deploy.check_context(good_env(AWS_CDK_MODE='diff', **prod), CONFIG)
+        deploy.check_context(good_env(AWS_CDK_APPROVE_SECURITY_CHANGES='true', AWS_CDK_APPROVED_SHA='a' * 40),
+                             CONFIG)
+
+    def test_development_caller_never_reaches_production_or_another_ref(self):
+        for actor in (OWNER, AI):
+            for changes in (
+                # 本番を指定しても、DEV 専用の入口は本番の ref・workflow_ref のどちらでも通らない。
+                {'AWS_CDK_TARGET': 'production', 'AWS_CDK_MODE': 'diff', 'GITHUB_REF': 'refs/heads/main',
+                 'GITHUB_WORKFLOW_REF': WORKFLOW_PREFIX + DEV_CALLER + '@refs/heads/main'},
+                {'AWS_CDK_TARGET': 'production', 'AWS_CDK_MODE': 'deploy', 'AWS_CDK_APPROVED_SHA': 'a' * 40,
+                 'GITHUB_REF': 'refs/heads/main', 'GITHUB_WORKFLOW_REF': WORKFLOW_PREFIX + DEV_CALLER + '@refs/heads/main'},
+                {'AWS_CDK_TARGET': 'production', 'AWS_CDK_MODE': 'diff'},
+            ):
+                with self.subTest(actor=actor, changes=changes), self.assertRaises(deploy.Stop):
+                    deploy.check_context(self.dev_caller_env(**(changes | actor)), CONFIG)
+            for ref in ('refs/heads/main', 'refs/heads/feature', 'refs/pull/1/merge'):
+                with self.subTest(actor=actor, ref=ref):
+                    self.assert_stops('ref', self.dev_caller_env(
+                        GITHUB_REF=ref, GITHUB_WORKFLOW_REF=WORKFLOW_PREFIX + DEV_CALLER + '@' + ref, **actor))
+            # sub に入る workflow_ref が DEV 専用の入口でも、ほかの ref の定義は使わせない。
+            self.assert_stops('workflow', self.dev_caller_env(
+                GITHUB_WORKFLOW_REF=WORKFLOW_PREFIX + DEV_CALLER + '@refs/heads/main', **actor))
+            for workflow in ('ci.yml', 'deploy-aws-cdk-dev.yaml', REUSABLE):
+                with self.subTest(actor=actor, workflow=workflow):
+                    self.assert_stops('workflow', good_env(
+                        GITHUB_WORKFLOW_REF=WORKFLOW_PREFIX + workflow + '@refs/heads/dev', **actor))
+
+    def test_development_caller_requires_a_matching_first_dispatch(self):
+        for changes in ({'GITHUB_ACTOR_ID': '370935761', 'GITHUB_TRIGGERING_ACTOR': 'kani3camp'},
+                        {'GITHUB_ACTOR_ID': '54093651', 'GITHUB_TRIGGERING_ACTOR': 'chee-su'},
+                        {'GITHUB_ACTOR_ID': '370935761', 'GITHUB_TRIGGERING_ACTOR': 'CHEE-SU'}):
+            with self.subTest(changes=changes):
+                self.assert_stops('triggering-actor', self.dev_caller_env(**changes))
+        for changes in ({'GITHUB_ACTOR_ID': '1', 'GITHUB_TRIGGERING_ACTOR': 'someone'},
+                        {'GITHUB_ACTOR_ID': '', 'GITHUB_TRIGGERING_ACTOR': ''},
+                        {'GITHUB_ACTOR_ID': ' 370935761', 'GITHUB_TRIGGERING_ACTOR': 'chee-su'}):
+            with self.subTest(changes=changes):
+                self.assert_stops('actor', self.dev_caller_env(**changes))
+        self.assert_stops('run-attempt', self.dev_caller_env(GITHUB_RUN_ATTEMPT='2', **AI))
+        for event in ('pull_request', 'pull_request_target', 'push', 'workflow_call'):
+            with self.subTest(event=event):
+                self.assert_stops('event', self.dev_caller_env(GITHUB_EVENT_NAME=event, **AI))
+        self.assert_stops('sha', self.dev_caller_env(AWS_CDK_EXPECTED_SHA='b' * 40, **AI))
+
+    def test_security_approval_is_owner_only_through_the_owner_only_caller(self):
+        # 権限を広げる変更の承認は、DEV 専用の入口では誰が起動しても受け付けない（入口の定義にも入力がない）。
+        approve = {'AWS_CDK_APPROVE_SECURITY_CHANGES': 'true', 'AWS_CDK_APPROVED_SHA': 'a' * 40}
+        for actor in (OWNER, AI):
+            with self.subTest(actor=actor):
+                self.assert_stops('security-approval-requires-owner', self.dev_caller_env(**(approve | actor)))
+        self.assert_stops('actor', good_env(**(approve | AI)))
+        deploy.check_context(good_env(**approve), CONFIG)
+
+    def test_malformed_development_caller_contract_stops_every_caller_before_credentials(self):
+        # 正本の JSON が規則から外れたら、DEV 専用の入口だけでなくオーナー専用の入口も認証前に止める（fail closed）。
+        self.assertGreater(len(INVALID_DEV_CALLERS), 0)
+        for invalid in INVALID_DEV_CALLERS:
             config = json.loads(json.dumps(CONFIG))
-            config['targets'][name]['allowedActors'] = actors
-            with self.subTest(target=name, actors=actors), self.assertRaises(deploy.Stop):
-                deploy.allowed_actors(config, config['targets'][name])
+            config['developmentCaller'] = invalid['developmentCaller']
+            with self.subTest(case=invalid['case']):
+                with self.assertRaises(deploy.Stop):
+                    deploy.development_caller(config)
+                with self.assertRaises(deploy.Stop):
+                    deploy.check_context(self.dev_caller_env(**AI), config)
+                with self.assertRaises(deploy.Stop):
+                    deploy.check_context(good_env(), config)
+        config = json.loads(json.dumps(CONFIG))
+        del config['developmentCaller']
+        with self.assertRaises(deploy.Stop):
+            deploy.development_caller(config)
 
     def test_security_approval_is_bound_to_this_commit(self):
         target, mode, approve = deploy.selection(good_env(
