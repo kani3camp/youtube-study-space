@@ -122,6 +122,7 @@
 [hint]
 "add-prefix" = "「{0}」처럼 「!」로 시작해서 입력해주세요✍️" # 0: Example
 "in-seat-number" = "좌석을 직접 고르려면 「{0}」, 좌석을 자동으로 배정받으려면 「{1}」를 입력해주세요🪑" # 0: SeatCommand, 1: InCommand
+"first-chat-welcome" = "어서 오세요👋 자리에 앉으려면 「{0}」이나 「{0} 수학」을 보내 주세요. 빈 좌석에 이름이 표시됩니다. 끝나면 「{1}」을 입력해주세요" # 0: InCommand, 1: OutCommand
 
 [parse]
 "isolated-!" = "느낌표는 옆 문자와 붙여서 사용하세요 ✍️"
