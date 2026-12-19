@@ -220,25 +220,34 @@ def provider_details() -> dict:
                   "--location=global")
 
 
-def check_provider(value: dict) -> None:
+def check_provider(value: dict) -> bool:
+    """DEVのWIFを読み取り監査し、DEV専用callerの節があるかを返す。
+
+    条件はオーナーだけ（config.OWNER_CONDITION）か、それにDEV専用callerの節を加えたもの
+    （config.DELEGATED_CONDITION）のどちらかと完全一致すること。委任の停止後もこの監査で読み戻せる。
+    """
     need(value.get("state") == "ACTIVE")
     need(value.get("oidc", {}).get("issuerUri")
          == "https://token.actions.githubusercontent.com")
     need(value.get("attributeMapping") == config.MAPPING)
     # 本人起動・非mainのbranch ref・同ref/SHAのworkflow、本人のPR Plan、DEV専用callerのdevからの初回手動実行を
     # WIF自身が検証する。条件は完全一致で読み取る。
-    need(value.get('attributeCondition') == config.CONDITION)
+    mode = config.delegation(value.get('attributeCondition'))
+    need(mode is not None)
     condition = value["attributeCondition"]
     # 個別branch名はDEV専用callerの節の固定refだけ（本人の節はbranch名を持たない）。
-    need(condition.count(terraform_actors.DEV_REF) == config.clauses()['dev_caller'].count(terraform_actors.DEV_REF)
+    expected = config.clauses()['dev_caller'].count(terraform_actors.DEV_REF) if mode == 'delegated' else 0
+    need(condition.count(terraform_actors.DEV_REF) == expected
          and "integration/gcp-terraform-normal-ops" not in condition)
+    return mode == 'delegated'
 
 
 def verify_gcp() -> None:
     global PHASE
     PHASE = "gcp_wif_readback"
-    check_provider(provider_details())
-    print("NORMAL_BRANCH_ACCESS: GCP_WIF_READBACK_PASS; mutation=0")
+    present = check_provider(provider_details())
+    print("NORMAL_BRANCH_ACCESS: GCP_WIF_READBACK_PASS; dev_caller="
+          + ("present" if present else "absent") + "; mutation=0")
 
 
 def verify_oidc_template() -> None:

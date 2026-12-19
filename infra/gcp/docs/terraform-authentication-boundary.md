@@ -88,6 +88,7 @@ Environment reviewは実行時の確認を加える別の制御です。必要�
 
 1. 対象project/account/ref/Environmentと、Plan/Applyの実identityを確認する。
 2. GCP WIFのissuer・attribute mapping/condition、SA trust、project roleをbootstrap定義と照合する。ownerの節には個別branch名を入れず、same-ref workflow条件とbranch-shaped refだけを保持する。個別branch名（`refs/heads/dev`）はDEV専用callerの節の固定refだけに置く。
+   DEV専用callerの節は、Secret配布の保護を確認した後の委任の有効化でだけ加える。初期構築・復旧は現在の委任の有無を保つ（`bootstrap_normal_ops.desired_condition`）。
    user-managed keyがないこと、runtime SAに不要なproject roleがないこと、actAsの付与先が限定されていることも確認する。
    権限数やpermission一覧は `bootstrap_normal_ops.py --check` とIAMの実値から確認する。
 3. AWS backend roleの対象State/lock key、PlanのState書込禁止、Applyの環境限定書込、S3のVersioning・暗号化・公開アクセス遮断を確認する。

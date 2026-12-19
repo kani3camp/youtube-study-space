@@ -74,6 +74,34 @@ class WorkflowPolicyRegistrationTest(unittest.TestCase):
                 self.assertIn(message, result.stdout if status == 0 else result.stderr)
                 self.assertNotIn('All workflows in this tree are registered', result.stdout)
 
+    def test_empty_or_whitespace_exclusions_are_rejected_but_other_branch_paths_stay_informational(self):
+        tree = ['.github/workflows/ci.yml']
+        for bad in ('', ' ', '\t\n', ' .github/workflows/ci.yml', '.github/workflows/ci.yml '):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                check.compare(policy(tree + [bad]), tree)
+        self.assertEqual(check.compare(policy(tree + ['.github/workflows/main-only.yml']), tree),
+                         ([], ['.github/workflows/main-only.yml']))
+
+    def test_cli_rejects_empty_or_whitespace_entries_instead_of_passing(self):
+        workflows = check.repository_workflows()
+        for bad in ('', '   '):
+            with self.subTest(bad=bad):
+                result = subprocess.run([sys.executable, str(SCRIPT)], input=json.dumps(policy(workflows + [bad])),
+                                        capture_output=True, text=True)
+                self.assertEqual(result.returncode, 2, result.stdout)
+                self.assertIn('empty or whitespace-padded', result.stderr)
+                self.assertNotIn('registered', result.stdout)
+                result = subprocess.run([sys.executable, str(SCRIPT), '--expect-unregistered', bad],
+                                        input=json.dumps(policy(workflows)), capture_output=True, text=True)
+                self.assertEqual(result.returncode, 2, result.stdout)
+                self.assertIn('--expect-unregistered', result.stderr)
+        # A legitimate path used only on another branch keeps the check green (informational).
+        result = subprocess.run([sys.executable, str(SCRIPT)],
+                                input=json.dumps(policy(workflows + ['.github/workflows/main-only.yml'])),
+                                capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('info: excluded but not in this tree: .github/workflows/main-only.yml', result.stdout)
+
     def test_cli_rejects_invalid_policy_even_with_an_expected_missing_path(self):
         result = subprocess.run(
             [sys.executable, str(SCRIPT), '--expect-unregistered', check.repository_workflows()[0]],

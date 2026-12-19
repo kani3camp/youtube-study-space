@@ -48,9 +48,9 @@ def environment(role, restricted=True):
 
 class BranchAuthorizationTest(unittest.TestCase):
     def test_gcp_condition_is_branch_name_agnostic(self):
-        condition = bootstrap.CONDITION
+        condition = bootstrap.DELEGATED_CONDITION
         clauses = bootstrap.clauses()
-        self.assertLessEqual(len(bootstrap.condition(op.CALLERS)), 4096)
+        self.assertLessEqual(len(bootstrap.condition(op.CALLERS, dev_caller=True)), 4096)
         self.assertIn("assertion.ref.startsWith('refs/heads/')", condition)
         self.assertIn("assertion.ref != 'refs/heads/main'", condition)
         self.assertIn("assertion.workflow_ref == 'kani3camp/youtube-study-space/.github/workflows/terraform.yml@' + assertion.ref", condition)
@@ -73,7 +73,7 @@ class BranchAuthorizationTest(unittest.TestCase):
         # The existing owner path is not widened: removing the DEV-only caller OR yields
         # exactly the owner-only condition reviewed before #1873 (1172 characters).
         owner, dev_caller = self.owner_condition()
-        condition = bootstrap.CONDITION
+        condition = bootstrap.DELEGATED_CONDITION
         self.assertEqual(condition.count("((" + owner + ") || (" + dev_caller + "))"), 1)
         before = condition.replace("((" + owner + ") || (" + dev_caller + "))", owner)
         self.assertEqual(len(before), 1172)
@@ -81,6 +81,10 @@ class BranchAuthorizationTest(unittest.TestCase):
                          "0c8313338c7b0fe3b0b0500c72c36d435549ad4aacc616fa0bc1d3fe613a8681")
         self.assertNotIn('370935761', owner)
         self.assertNotIn('terraform-dev.yml', owner)
+        # The owner-only default (initial build and recovery) is that same pre-#1873 string.
+        self.assertEqual(bootstrap.OWNER_CONDITION, before)
+        for marker in ('370935761', 'chee-su', 'terraform-dev.yml'):
+            self.assertNotIn(marker, bootstrap.OWNER_CONDITION)
 
     def test_gcp_dev_caller_clause_is_the_first_dev_dispatch_of_terraform_dev_yml_only(self):
         self.assertEqual(terraform_actors.delegated(), {'370935761': 'chee-su'})
@@ -100,12 +104,12 @@ class BranchAuthorizationTest(unittest.TestCase):
                        '/terraform.yml@'):
             self.assertNotIn(absent, dev_caller)
         # The delegate appears only in the DEV-only caller clause.
-        self.assertEqual(bootstrap.CONDITION.count('370935761'), 1)
-        self.assertEqual(bootstrap.CONDITION.count('terraform-dev.yml'), 1)
-        self.assertLessEqual(len(bootstrap.CONDITION), 4096)
+        self.assertEqual(bootstrap.DELEGATED_CONDITION.count('370935761'), 1)
+        self.assertEqual(bootstrap.DELEGATED_CONDITION.count('terraform-dev.yml'), 1)
+        self.assertLessEqual(len(bootstrap.DELEGATED_CONDITION), 4096)
 
     def test_gcp_pr_clause_admits_only_the_plan_environment_from_terraform_yml(self):
-        condition = bootstrap.CONDITION
+        condition = bootstrap.DELEGATED_CONDITION
         dispatch, pull_request = bootstrap.clauses()['dispatch'], bootstrap.clauses()['pull_request']
         self.assertIn("assertion.event_name == 'workflow_dispatch'", dispatch)
         self.assertIn("assertion.event_name == 'pull_request'", pull_request)
@@ -415,7 +419,7 @@ class BranchAuthorizationTest(unittest.TestCase):
         provider = {"state": "ACTIVE",
                     "oidc": {"issuerUri": "https://token.actions.githubusercontent.com"},
                     "attributeMapping": bootstrap.MAPPING,
-                    "attributeCondition": bootstrap.CONDITION}
+                    "attributeCondition": bootstrap.DELEGATED_CONDITION}
         with patch.object(op, "provider_details", return_value=provider):
             op.verify_gcp()
 
@@ -423,27 +427,45 @@ class BranchAuthorizationTest(unittest.TestCase):
         provider = {"state": "ACTIVE",
                     "oidc": {"issuerUri": "https://token.actions.githubusercontent.com"},
                     "attributeMapping": bootstrap.MAPPING,
-                    "attributeCondition": bootstrap.CONDITION}
+                    "attributeCondition": bootstrap.DELEGATED_CONDITION}
         op.check_provider(provider)
         with self.assertRaises(op.Stop):
             op.check_provider(provider | {
-                "attributeCondition": bootstrap.CONDITION + " && assertion.ref == 'refs/heads/dev'"})
+                "attributeCondition": bootstrap.DELEGATED_CONDITION + " && assertion.ref == 'refs/heads/dev'"})
 
     def test_gcp_readback_admits_only_terraform_yml_and_rejects_the_retired_dual_caller(self):
         # The retired ci.yml caller was removed from the DEV trust; re-adding it must fail the audit.
-        condition = bootstrap.CONDITION
-        self.assertEqual(condition, bootstrap.condition(op.CALLERS))
+        condition = bootstrap.DELEGATED_CONDITION
+        self.assertEqual(condition, bootstrap.condition(op.CALLERS, dev_caller=True))
         self.assertNotIn('ci.yml', condition)
         provider = {'state': 'ACTIVE', 'oidc': {'issuerUri': 'https://token.actions.githubusercontent.com'},
                     'attributeMapping': bootstrap.MAPPING, 'attributeCondition': condition}
         op.check_provider(provider)
         for invalid in (bootstrap.condition(('ci.yml', 'terraform.yml')),
+                        bootstrap.condition(('ci.yml', 'terraform.yml'), dev_caller=True),
                         condition.replace("assertion.actor_id == '54093651'", 'true'),
                         condition.replace('terraform.yml@', 'attacker.yml@'),
                         condition.replace('refs/heads/', 'refs/'),
                         condition.replace("assertion.environment == 'terraform-dev-plan'",
                                           "assertion.environment == 'terraform-dev-apply'"),
-                        bootstrap.CONDITION.replace('terraform.yml@', 'ci.yml@')):
+                        bootstrap.DELEGATED_CONDITION.replace('terraform.yml@', 'ci.yml@')):
+            with self.assertRaises(op.Stop):
+                op.check_provider(provider | {'attributeCondition': invalid})
+
+    def test_gcp_readback_reports_whether_the_delegation_clause_is_present(self):
+        provider = {'state': 'ACTIVE', 'oidc': {'issuerUri': 'https://token.actions.githubusercontent.com'},
+                    'attributeMapping': bootstrap.MAPPING}
+        for condition, present in ((bootstrap.OWNER_CONDITION, 'absent'),
+                                   (bootstrap.DELEGATED_CONDITION, 'present')):
+            with self.subTest(present=present), redirect_stdout(io.StringIO()) as log, \
+                    patch.object(op, 'provider_details', return_value=provider | {'attributeCondition': condition}):
+                op.verify_gcp()
+            self.assertIn('dev_caller=' + present + '; mutation=0', log.getvalue())
+        # A stopped delegation (owner-only) stays auditable, but the owner path is never loosened
+        # and a named branch never enters the owner-only condition.
+        for invalid in (bootstrap.OWNER_CONDITION.replace("assertion.actor_id == '54093651'", 'true'),
+                        bootstrap.OWNER_CONDITION + " && assertion.ref == 'refs/heads/dev'",
+                        bootstrap.OWNER_CONDITION.replace('terraform.yml@', 'ci.yml@')):
             with self.assertRaises(op.Stop):
                 op.check_provider(provider | {'attributeCondition': invalid})
 
@@ -466,6 +488,106 @@ class BranchAuthorizationTest(unittest.TestCase):
                 op.main()
         self.assertEqual(op.PHASE, "github_oidc_template")
         self.assertNotIn("PRIVATE_CANARY", output.getvalue())
+
+
+LEGACY_OWNER_CONDITION = bootstrap.OWNER_CONDITION.replace(
+    "assertion.run_attempt.matches('^[1-9][0-9]*$')", "assertion.run_attempt == '1'")
+
+
+class WifDelegationModeTest(unittest.TestCase):
+    """Owner-only initial build/recovery never adds the delegation clause, and never silently drops it."""
+
+    def test_keep_preserves_the_current_delegation_state(self):
+        self.assertNotEqual(LEGACY_OWNER_CONDITION, bootstrap.OWNER_CONDITION)
+        for current, expected in ((None, bootstrap.OWNER_CONDITION),
+                                  (bootstrap.OWNER_CONDITION, bootstrap.OWNER_CONDITION),
+                                  # 4.5: refreshing an older owner condition stays owner-only.
+                                  (LEGACY_OWNER_CONDITION, bootstrap.OWNER_CONDITION),
+                                  (bootstrap.DELEGATED_CONDITION, bootstrap.DELEGATED_CONDITION)):
+            with self.subTest(current=current and current[-40:]):
+                self.assertEqual(bootstrap.desired_condition(current), expected)
+                self.assertEqual(bootstrap.desired_condition(current, 'keep'), expected)
+
+    def test_keep_stops_on_an_unknown_condition_with_delegation_traces(self):
+        delegated = bootstrap.DELEGATED_CONDITION
+        for current in (delegated.replace("assertion.run_attempt == '1'", "assertion.run_attempt == '2'"),
+                        LEGACY_OWNER_CONDITION + " || assertion.workflow_ref == 'x/terraform-dev.yml@refs/heads/dev'",
+                        LEGACY_OWNER_CONDITION + " || assertion.actor_id == '370935761'",
+                        LEGACY_OWNER_CONDITION + " || assertion.actor == 'chee-su'",
+                        123, ''.encode()):
+            with self.subTest(current=str(current)[-60:]), self.assertRaises(ValueError):
+                bootstrap.desired_condition(current)
+
+    def test_explicit_modes_add_or_remove_only_the_delegation_clause(self):
+        for current in (None, LEGACY_OWNER_CONDITION, bootstrap.OWNER_CONDITION, bootstrap.DELEGATED_CONDITION):
+            with self.subTest(current=current and current[-40:]):
+                self.assertEqual(bootstrap.desired_condition(current, 'owner-only'), bootstrap.OWNER_CONDITION)
+                self.assertEqual(bootstrap.desired_condition(current, 'delegated'), bootstrap.DELEGATED_CONDITION)
+        for mode in ('', 'Delegated', 'present', None):
+            with self.subTest(mode=mode), self.assertRaises(ValueError):
+                bootstrap.desired_condition(bootstrap.OWNER_CONDITION, mode)
+
+    def test_bootstrap_accepts_only_keep_or_owner_only(self):
+        self.assertEqual(bootstrap.wif_delegation([]), 'keep')
+        self.assertEqual(bootstrap.wif_delegation(['--check']), 'keep')
+        self.assertEqual(bootstrap.wif_delegation(['--wif-delegation=owner-only']), 'owner-only')
+        self.assertEqual(bootstrap.wif_delegation(['--check', '--wif-delegation=keep']), 'keep')
+        for argv in (['--wif-delegation=delegated'], ['--wif-delegation='], ['--wif-delegation', 'owner-only'],
+                     ['--wif-delegation=keep', '--wif-delegation=owner-only'], ['--unknown']):
+            with self.subTest(argv=argv), self.assertRaises(ValueError):
+                bootstrap.wif_delegation(argv)
+
+    def run_bootstrap_until_provider_update(self, current, argv=()):
+        """Drive bootstrap() with read fakes and return the condition it would write to the provider."""
+        apply_member = 'serviceAccount:terraform-dev-normal-apply@' + bootstrap.PROJECT + '.iam.gserviceaccount.com'
+        plan_member = 'serviceAccount:terraform-dev-normal-plan@' + bootstrap.PROJECT + '.iam.gserviceaccount.com'
+        policy = {'bindings': [
+            {'role': bootstrap.plan_read_access.ROLE, 'members': [plan_member]},
+            {'role': 'projects/' + bootstrap.PROJECT + '/roles/terraformNormalApply', 'members': [apply_member]},
+            {'role': 'projects/' + bootstrap.PROJECT + '/roles/monitorAuthConfigWrite', 'members': [apply_member]}]}
+        written = []
+
+        class Written(Exception):
+            pass
+
+        def cloud(*args, missing=False):
+            if args[:2] == ('projects', 'describe'):
+                return {'projectId': bootstrap.PROJECT, 'lifecycleState': 'ACTIVE', 'projectNumber': '123'}
+            if args[:3] == ('iam', 'roles', 'describe'):
+                if args[3] == bootstrap.plan_read_access.ROLE_ID:
+                    return {'stage': 'GA', 'includedPermissions': bootstrap.plan_read_access.definition()['includedPermissions']}
+                return {'includedPermissions': ['resourcemanager.projects.get']}
+            if args[:2] == ('projects', 'get-iam-policy'):
+                return policy
+            if args[:3] == ('iam', 'roles', 'update') or args[:3] == ('iam', 'service-accounts', 'describe'):
+                return {'email': args[3]}
+            if args[:3] == ('iam', 'workload-identity-pools', 'describe'):
+                return {'name': 'pool'}
+            if args[:4] == ('iam', 'workload-identity-pools', 'providers', 'describe'):
+                return None if current is None else {'attributeCondition': current}
+            if args[:4] in (('iam', 'workload-identity-pools', 'providers', 'update-oidc'),
+                            ('iam', 'workload-identity-pools', 'providers', 'create-oidc')):
+                written.extend(a.removeprefix('--attribute-condition=') for a in args
+                               if a.startswith('--attribute-condition='))
+                raise Written
+            raise AssertionError('unexpected call before the provider update: ' + repr(args[:4]))
+
+        with patch.object(bootstrap, 'gcloud', side_effect=cloud), \
+                patch.object(sys, 'argv', ['bootstrap', *argv]), self.assertRaises(Written):
+            bootstrap.bootstrap()
+        self.assertEqual(len(written), 1)
+        return written[0]
+
+    def test_bootstrap_never_adds_and_never_silently_drops_the_delegation(self):
+        for current, expected in ((None, bootstrap.OWNER_CONDITION),
+                                  (LEGACY_OWNER_CONDITION, bootstrap.OWNER_CONDITION),
+                                  (bootstrap.OWNER_CONDITION, bootstrap.OWNER_CONDITION),
+                                  (bootstrap.DELEGATED_CONDITION, bootstrap.DELEGATED_CONDITION)):
+            with self.subTest(current=current and current[-40:]):
+                self.assertEqual(self.run_bootstrap_until_provider_update(current), expected)
+        # Removing the delegation is an explicit choice.
+        self.assertEqual(self.run_bootstrap_until_provider_update(
+            bootstrap.DELEGATED_CONDITION, ['--wif-delegation=owner-only']), bootstrap.OWNER_CONDITION)
 
 
 if __name__ == "__main__":

@@ -88,22 +88,56 @@ def clauses(callers=('terraform.yml',)):
     return {'dispatch': dispatch, 'pull_request': pull_request, 'dev_caller': dev_caller}
 
 
-def condition(callers=('terraform.yml',)):
-    """The owner's clauses keep their owner actor; the DEV-only caller clause is a separate OR."""
+def condition(callers=('terraform.yml',), *, dev_caller=False):
+    """The owner's clauses keep their owner actor; the DEV-only caller clause is a separate OR, only when asked.
+
+    dev_caller=False is the owner-only condition reviewed before #1873 (initial build and recovery);
+    dev_caller=True adds the delegation clause, which only §4.6 of the workflow design enables.
+    """
     parts = clauses(callers)
     owner = " && ".join([
         "((" + parts['dispatch'] + ") || (" + parts['pull_request'] + "))",
         "assertion.actor_id == '" + terraform_actors.OWNER_ID + "'",
         "assertion.actor == '" + terraform_actors.OWNER_LOGIN + "'",
     ])
+    admitted = "((" + owner + ") || (" + parts['dev_caller'] + "))" if dev_caller else owner
     return " && ".join([
         "assertion.repository_id == '340900071'", "assertion.repository_owner_id == '54093651'",
-        "((" + owner + ") || (" + parts['dev_caller'] + "))",
+        admitted,
         "assertion.workflow_sha == assertion.sha", "assertion.job_workflow_sha == assertion.sha",
     ])
 
 
-CONDITION = condition()
+# 初期構築・復旧の既定はオーナーだけ。委任の節は、Secret 配布の保護を確かめた後に4.6で明示して加える。
+OWNER_CONDITION = condition()
+DELEGATED_CONDITION = condition(dev_caller=True)
+CONDITIONS = {'owner-only': OWNER_CONDITION, 'delegated': DELEGATED_CONDITION}
+# keep: 現在の委任の有無を保つ（初期構築・既存オーナー経路の復旧）。owner-only: 委任の節を外す（停止）。
+# delegated: 委任の節を加える（4.6 の有効化だけ）。
+MODES = ('keep', 'owner-only', 'delegated')
+
+
+def delegation(actual):
+    """現在の condition が予定した 2 つのどちらと完全一致するか（'owner-only' / 'delegated'）。どちらでもなければ None。"""
+    return next((mode for mode, value in CONDITIONS.items() if actual == value), None)
+
+
+def desired_condition(actual, mode='keep'):
+    """更新後の condition。keep は委任を加えも外しもしない。
+
+    keep で現在値が予定のどちらとも一致しない場合（provider が未作成、または #1873 以前の古いオーナー条件）は
+    オーナーだけにする。委任の痕跡（DEV 専用 caller や委任先の ID・login）を含む未知の値は、委任を黙って
+    外さないよう停止し、owner-only か delegated の明示を求める。
+    """
+    need(mode in MODES)
+    if mode != 'keep':
+        return CONDITIONS[mode]
+    current = delegation(actual)
+    if current:
+        return CONDITIONS[current]
+    markers = [terraform_actors.DEV_CALLER_NAME, *terraform_actors.delegated(), *terraform_actors.delegated().values()]
+    need(actual is None or (isinstance(actual, str) and not any(marker in actual for marker in markers)))
+    return OWNER_CONDITION
 
 
 def need(value):
@@ -159,7 +193,20 @@ def gcloud(*args, missing=False):
     return run(['gcloud', *args, *scope, '--format=json', '--quiet'], missing=missing)
 
 
+def wif_delegation(argv):
+    """初期構築・復旧での委任の扱い。既定は keep（現在の委任の有無を保つ）。
+
+    委任を加える delegated はここでは受け付けない（4.6 の手順だけが加える）。
+    """
+    values = [a.removeprefix('--wif-delegation=') for a in argv if a.startswith('--wif-delegation=')]
+    need(len(values) <= 1 and set(argv) - {'--check'} <= {'--wif-delegation=' + v for v in values})
+    mode = values[0] if values else 'keep'
+    need(mode in ('keep', 'owner-only'))
+    return mode
+
+
 def bootstrap():
+    mode = wif_delegation(sys.argv[1:])
     project = gcloud('projects', 'describe', PROJECT)
     need(project['projectId'] == PROJECT and project['lifecycleState'] == 'ACTIVE')
     number = project['projectNumber']
@@ -175,6 +222,7 @@ def bootstrap():
     if '--check' in sys.argv:
         print(json.dumps({'project': PROJECT, 'roles': permissions,
             'wif_branch_authorization': 'owner-any-non-main-branch-or-owner-pr-plan',
+            'wif_delegation': mode,
             'runtime_sa': 'terraform-dev-workload',
             'github_environments': ['terraform-dev-plan', 'terraform-dev-apply']}, indent=2))
         return
@@ -205,10 +253,10 @@ def bootstrap():
     existing = gcloud('iam', 'workload-identity-pools', 'describe', pool, '--location=global', missing=True)
     if not existing:
         gcloud('iam', 'workload-identity-pools', 'create', pool, '--location=global', '--display-name=Terraform DEV normal')
-    normal_condition = CONDITION
     mapping = ','.join(k + '=' + v for k, v in MAPPING.items())
     existing = gcloud('iam', 'workload-identity-pools', 'providers', 'describe', 'github-actions',
         '--workload-identity-pool=' + pool, '--location=global', missing=True)
+    normal_condition = desired_condition(existing.get('attributeCondition') if existing else None, mode)
     gcloud('iam', 'workload-identity-pools', 'providers', 'update-oidc' if existing else 'create-oidc',
         'github-actions', '--workload-identity-pool=' + pool, '--location=global',
         '--issuer-uri=https://token.actions.githubusercontent.com', '--attribute-mapping=' + mapping,

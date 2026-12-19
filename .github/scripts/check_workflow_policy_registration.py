@@ -10,7 +10,8 @@ PR ではオーナーがマージ前に次を実行する。
 
 既定では未登録のワークフローがあれば exit 1。後日登録する入口がある場合は
 --expect-unregistered で未登録のパスの全件を指定できる（3.6）。除外リストにだけある
-項目は、他ブランチ（main など）で必要な場合があるため情報として表示する。
+項目は、他ブランチ（main など）で必要な場合があるため情報として表示する。ただし空文字・
+空白だけ・前後に空白のある項目は、どのワークフローとも一致しない設定の不備として exit 2 にする。
 """
 import argparse
 import json
@@ -25,6 +26,10 @@ def repository_workflows(root=ROOT):
     workflows = root / '.github/workflows'
     return sorted(path.relative_to(root).as_posix() for path in workflows.iterdir()
                   if path.is_file() and path.suffix in {'.yml', '.yaml'})
+
+
+def valid_path(path):
+    return isinstance(path, str) and path != '' and path == path.strip()
 
 
 def compare(policy, workflows):
@@ -42,6 +47,11 @@ def compare(policy, workflows):
     excluded = paths.get('exclude')
     if not isinstance(excluded, list) or not all(isinstance(path, str) for path in excluded):
         raise ValueError('workflow_path.exclude must be a list of paths')
+    # 空文字・空白だけ・前後に空白のある項目はどのワークフローとも一致せず、他ブランチ用の
+    # 正当なパスとも区別できない。情報表示に流さず、設定の不備として止める。
+    invalid = [path for path in excluded if not valid_path(path)]
+    if invalid:
+        raise ValueError(f'workflow_path.exclude has empty or whitespace-padded entries: {invalid!r}')
     excluded = set(excluded)
     return sorted(set(workflows) - excluded), sorted(excluded - set(workflows))
 
@@ -52,6 +62,10 @@ def main(argv=None):
     parser.add_argument('--expect-unregistered', action='append', default=[], metavar='PATH',
                         help='require exactly these repository-relative paths to be unregistered (repeatable)')
     args = parser.parse_args(argv)
+    invalid = [path for path in args.expect_unregistered if not valid_path(path)]
+    if invalid:
+        print(f'error: --expect-unregistered needs a repository-relative path: {invalid!r}', file=sys.stderr)
+        return 2
     try:
         text = Path(args.policy_json).read_text() if args.policy_json else sys.stdin.read()
         unregistered, extra = compare(json.loads(text), repository_workflows())
