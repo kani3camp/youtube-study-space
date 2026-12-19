@@ -218,7 +218,9 @@ GitHub Settings → Actions → Policies（2026-10-31 オーナー設定。AWS C
 
 ### 3.7 デプロイ経路の変更の目印（Deploy Path Guard）
 
-`dev` は必須承認数 0 で CODEOWNERS もなく、PR の多くはオーナーと同じアカウントでエージェントが作るため、承認を必須にしても歯止めになりません。そこで、デプロイ経路に関わるファイルを変更した PR を CI で目立たせて、見落としを防ぎます。**マージは止めません。**
+`dev` は必須承認数 0 で、PR の多くはオーナーと同じアカウントでエージェントが作るため、承認を必須にしても歯止めになりません。そこで、デプロイ経路に関わるファイルを変更した PR を CI で目立たせて、見落としを防ぎます。**このガードはマージを止めません。**
+
+これとは別に、[`.github/CODEOWNERS`](../../.github/CODEOWNERS) は、[`AGENTS.md`](../../AGENTS.md) の Merge boundary の人間専用カテゴリのうち、エージェントの指示、CI/CD・インフラ・配備、認可・セキュリティルール、削除の専用実装と文書のパスをオーナーに割り当てます。GitHub がオーナーの Approve までマージを止めるのは、ルールセットで `require_code_owner_review` を有効にした対象ブランチだけです。
 
 - **仕組み**: `ci.yml` の `Deploy Path Guard` ジョブが PR の差分（`base...head`、改名は元のパスも対象）を [`deploy-paths.json`](../../.github/scripts/deploy-paths.json) と照らし合わせ、該当すれば次を出します。判定は [`deploy_path_guard.py`](../../.github/scripts/deploy_path_guard.py) が行い、[`test_ci_deploy_path_guard.py`](../../.github/scripts/test_ci_deploy_path_guard.py) で検証しています。
   - warning アノテーション（全体で 1 件と、ファイルごとに最大 9 件。ファイルごとのものは PR の「Files changed」にも表示されます）

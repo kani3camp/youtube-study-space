@@ -174,7 +174,7 @@ Changes to storage, forwarding, archival, or deletion must also be checked again
 | --- | --- |
 | [ci-system.yml](../../.github/workflows/ci-system.yml) | Go lint・テスト、生成ファイル、Firestore Emulator |
 | [ci-frontend.yml](../../.github/workflows/ci-frontend.yml) | YouTube Monitor・MyPage・Docs Site の検査とビルド |
-| [ci-tools.yml](../../.github/workflows/ci-tools.yml) | Room Image Prompt・Menu Image Generator・Video Maker Simulator・Figma plugin・Formal Spec |
+| [ci-tools.yml](../../.github/workflows/ci-tools.yml) | Room Image Prompt・Video Maker Simulator・Figma plugin・Formal Spec |
 | [ci-infra.yml](../../.github/workflows/ci-infra.yml) | AWS CDK のテストと synth（デプロイなし） |
 | [ci-repository.yml](../../.github/workflows/ci-repository.yml) | ベースイメージ報告テスト・Node 型定義ポリシー・文書リンク・CI 契約・actionlint |
 | [ci-gcp-terraform.yml](../../.github/workflows/ci-gcp-terraform.yml) | Core GCP Terraform / MyPage platform / MyPage OAuth TTL の認証なし IaC 検証（`ci.yml` は自分の commit、`terraform.yml` は Plan/Apply 対象の固定 commit を渡す） |
