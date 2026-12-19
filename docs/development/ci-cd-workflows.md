@@ -209,26 +209,25 @@ GitHub Settings → Actions → Policies（2026-10-31 オーナー設定。AWS C
 | Protect authenticated reusable workflows | 資格情報を扱う reusable（`gcp-terraform-authenticated.yml`・`mypage-*-authenticated.yml`・`aws-cdk-authenticated.yml`） | owner / `workflow_call` |
 | Block unregistered workflows | 除外リストにない全ワークフロー | なし（起動不可） |
 
+この節でいう資格情報は、AWS / GCP への認証に使うアクセスキーやトークンを指します。GitHub Actions の DEV Environment にも保存済み Plan の照合鍵などの秘密を置くため、委任先が変更できる別ブランチ・PR への配布を、登録済みワークフローも含めて 3.2 と 4.6 の条件に従い保護します。
+
 > [!IMPORTANT]
 > 通常のワークフロー追加・改名では、オーナーが個別の実行保護を先に有効化して読み戻し、同じ PR のマージ前に「Block unregistered workflows」の除外リストへ登録します。削除・改名で旧パスを外すときは、他ブランチでの利用を確認し、全体ブロックを確認してから個別保護を外します。
 >
 > DEV 専用の `deploy-aws-cdk-dev.yml` と `terraform-dev.yml` は、例外として最終 PR を `dev` にマージした後に登録します。登録まで全体ブロックを維持します（`startup_failure`）。CDK は [有効にする手順](../../aws-cdk/README.md#有効にする手順オーナーdev-へのマージ後) に従い、DEV trust の読み戻し、caller と reusable の個別保護の確認、除外登録の順に進めます。Terraform は 4.6 に従い、オーナー限定保護の読み戻し、除外登録、DEV trust の読み戻しとオーナー確認、委任先の許可の順に進めます。いずれの入口も、委任先が変更できる ref のジョブへ 3.2 の Secret が配布されないことを確認してから開きます。
+>
+> ポリシーは認証なしの CI から読めないため、オーナーがポリシー名と ID を照合し、対象ツリーのルートで実行します。パイプを使うときは Bash の `set -o pipefail` などで API 側の終了も確認してください。
+>
+> 登録 checker は通常、全件登録済みで終了コード `0` です。DEV 専用入口が未登録であるべき段階では、対象ツリーに存在し、まだ登録しないパスだけを `--expect-unregistered .github/workflows/deploy-aws-cdk-dev.yml` または `--expect-unregistered .github/workflows/terraform-dev.yml` で指定します。両方あるときはオプションを繰り返します。終了コード `0` は、その時点で指定したパスだけが未登録という判定です。例えば CDK の登録後も Terraform の保留中は、全件検査は `1`、Terraform だけを指定した検査は `0` になります。CDK の登録後の検査にもこの判定を使います。
+>
+> 予定外の未登録、予定より早い登録、指定パスがツリーにない場合は終了コード `1`、JSON の読み取りやポリシーの検証に失敗すると `2` です。除外リストにだけあるパスは他ブランチ用の場合があるため情報表示します。API と checker の両方の成功を確認し、予定外の差分や取得失敗があれば次へ進まず調査します。予定された未登録を解消するためだけに登録を早めないでください。checker が照合するのは除外リストです。全体ブロックと個別保護が実際に効くことは、`enforcement`・対象パス・actor・event・重複するルールを管理設定の読み戻しで確認します。
+>
+> ```bash
+> gh api repos/kani3camp/youtube-study-space/actions/policies/10289 \
+>   | python3 .github/scripts/check_workflow_policy_registration.py
+> ```
 
-ポリシーは認証なしの CI から読めないため、オーナーがポリシー名と ID を照合し、対象ツリーのルートで実行します。
-
-```bash
-(
-  set -o pipefail
-  gh api repos/kani3camp/youtube-study-space/actions/policies/10289 \
-    | python3 .github/scripts/check_workflow_policy_registration.py
-)
-```
-
-通常は全件登録済みで終了コード `0` です。上記の例外が未登録であるべき段階では、対象ツリーに存在し、まだ登録しないパスだけを `--expect-unregistered .github/workflows/deploy-aws-cdk-dev.yml` または `--expect-unregistered .github/workflows/terraform-dev.yml` で指定します。両方あるときはオプションを繰り返します。終了コード `0` は、その時点で指定したパスだけが未登録という判定です。例えば CDK の登録後も Terraform の保留中は、全件検査は `1`、Terraform だけを指定した検査は `0` になります。CDK の登録後の検査にもこの判定を使います。
-
-不足・余分な未登録、予定より早い登録、指定パスがツリーにない場合は終了コード `1`、JSON の読み取りやポリシーの検証に失敗すると `2` です。除外リストにだけあるパスは他ブランチ用の場合があるため情報表示します。API と checker の両方の成功を確認し、予定外の差分や取得失敗があれば次へ進まず調査します。予定された未登録を解消するためだけに登録を早めないでください。checker が照合するのは除外リストです。全体ブロックと個別保護が実際に効くことは、`enforcement`・対象パス・actor・event・重複するルールを管理設定の読み戻しで確認します。
-
-登録済みの `ci.yml` などの定義が別ブランチで変わる場合も、Secret の配布は別途保護する必要があります（3.2、4.6）。なお参照されていても呼ばれない reusable（`main` の `ci.yml` が参照する撤去済み `gcp-user-activity-schema-audit.yml`）は起動の妨げになりません。
+これにより協力者や外部 PR が新しいワークフローを追加して起動することや、制限対象をオーナー以外が起動することを防げます。既存 `ci.yml` などの書き換え自体は防げませんが、その場合も DEV Environment の Secret に資格情報はなく、クラウド資格情報は trust の actor 検査で取得できません（3.2）。なお参照されていても呼ばれない reusable（`main` の `ci.yml` が参照する撤去済み `gcp-user-activity-schema-audit.yml`）は起動の妨げになりません。
 
 ### 3.7 デプロイ経路の変更の目印（Deploy Path Guard）
 
