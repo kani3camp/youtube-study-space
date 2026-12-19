@@ -259,7 +259,8 @@ class SourceBoundary(unittest.TestCase):
                 self.assertFalse((root / 'checkout/.github').exists())
                 self.assertFalse((root / 'checkout/infra/gcp/environments/prod').exists())
                 baseline = {'tfvars': {'project_id': ops.PROJECT}, 'plan_integrity_key': 'a' * 64}
-                with patch.object(ops, 'staged_input', return_value='staged'), patch.object(ops.common, 'decode_input_transport', return_value=baseline):
+                with patch.object(ops, 'staged_input', return_value='staged'), patch.object(ops, 'split_key_source', return_value=False), \
+                        patch.object(ops.common, 'decode_input_transport', return_value=baseline):
                     tfvars, _ = ops.inputs(e)
                 self.assertEqual(tfvars['marker'], 'source')
                 self.assertEqual(ops.review('dev', e), {'google_pubsub_topic.reviewed': ['delete']})

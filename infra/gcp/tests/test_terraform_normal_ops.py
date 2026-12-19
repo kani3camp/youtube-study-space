@@ -472,6 +472,50 @@ class Contracts(unittest.TestCase):
                     with self.assertRaises(ValueError):
                         ops.staged_input(other)
 
+    def test_secret_manager_keeps_the_key_in_its_own_secret_and_a_pr_plan_has_none(self):
+        """On Secret Manager the wire carries no key; the key secret is staged for dispatch only."""
+        keyless = json.dumps({'schema_version': 'gcp-migration-inputs-v1', 'manifest': {},
+                              'tfvars': {'project_id': ops.PROJECT}}).encode()
+        wire = ops.common.encode_input_transport(keyless, keyless=True)
+        wire = (wire if isinstance(wire, bytes) else wire.encode()).decode()
+        full = json.dumps({'schema_version': 'gcp-migration-inputs-v1', 'manifest': {},
+                           'tfvars': {'project_id': ops.PROJECT}, 'plan_integrity_key': 'cd' * 32}).encode()
+        module = ops.private_inputs_module()
+        spec = dict(module.TARGETS['core-dev'], source=module.SECRET_MANAGER)
+        versions = {'normal_inputs': '1', 'plan_integrity_key': '1'}
+        with patch.dict(module.TARGETS, {'core-dev': spec}), patch.object(ops, 'private_inputs_module', return_value=module), \
+                patch.object(ops.selected_source, 'read_file', return_value=None):
+            for key in ('ab' * 32, 'AB' * 32, 'ab' * 31, 'ab' * 32 + '\n', ''):
+                with self.subTest(key=key), tempfile.TemporaryDirectory() as temporary:
+                    e = env('plan') | {'RUNNER_TEMP': temporary}
+                    root = ops.private(e)
+                    root.mkdir(mode=0o700)
+                    module.write_manifest(root, module.manifest('core-dev', 'plan', 'workflow_dispatch', module.SECRET_MANAGER,
+                                                                {'normal_inputs': wire, 'plan_integrity_key': key}, versions))
+                    output = io.StringIO()
+                    with patch.dict(os.environ, e, clear=True), patch.object(sys, 'argv', ['ops', 'inputs']), redirect_stdout(output):
+                        code = ops.main()
+                    if key == 'ab' * 32:
+                        self.assertEqual(code, 0)
+                        self.assertEqual(ops.inputs(e), ({'project_id': ops.PROJECT}, bytes.fromhex(key)))
+                        self.assertEqual(output.getvalue(), '::add-mask::' + key + '\n')
+                    else:
+                        self.assertEqual(code, 1)
+                        self.assertNotIn('::add-mask::', output.getvalue())
+            with tempfile.TemporaryDirectory() as temporary:
+                e = env('plan') | {'RUNNER_TEMP': temporary, 'NORMAL_MODE': 'pr-plan'}
+                root = ops.private(e)
+                root.mkdir(mode=0o700)
+                module.write_manifest(root, module.manifest('core-dev', 'plan', 'pull_request', module.SECRET_MANAGER,
+                                                            {'normal_inputs': wire}, {'normal_inputs': '1'}))
+                self.assertEqual(ops.inputs(e), ({'project_id': ops.PROJECT}, None))
+                # A full wire (key inside) is not the Secret Manager format and stops.
+                (root / module.MANIFEST).unlink()
+                module.write_manifest(root, module.manifest('core-dev', 'plan', 'pull_request', module.SECRET_MANAGER,
+                                                            {'normal_inputs': full.decode()}, {'normal_inputs': '1'}))
+                with self.assertRaises(ValueError):
+                    ops.inputs(e)
+
     def test_phase_diagnostics_reject_private_or_injected_names_before_output(self):
         for value in (CANARY, 'native-plan\n::warning::' + CANARY, '', None):
             with self.subTest(value=value), redirect_stdout(io.StringIO()) as output:

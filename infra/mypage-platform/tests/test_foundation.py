@@ -9,6 +9,7 @@ from copy import deepcopy
 from contextlib import redirect_stderr, redirect_stdout
 import io
 import json
+import os
 from pathlib import Path
 import sys
 import tempfile
@@ -350,6 +351,51 @@ class FoundationTest(unittest.TestCase):
                     self.assertFalse((root / 'runtime-settings.json').exists())
                 # The import is decided only after the credentialed Service lookup.
                 self.assertFalse((root / 'source/environments/dev/owner-public-invoker-import.tf').exists())
+
+    def test_plan_key_that_could_escape_the_log_mask_is_rejected_before_any_output(self):
+        """The key is joined raw to `::add-mask::`, so only one printable ASCII line may reach it."""
+        value = json.loads((ROOT / 'infra/mypage-platform/environments/dev/tests/runtime-settings.fixture.json').read_text())
+        env = {
+            'GITHUB_REPOSITORY': c.REPOSITORY, 'GITHUB_REPOSITORY_ID': '340900071',
+            'GITHUB_REPOSITORY_OWNER_ID': '54093651', 'GITHUB_EVENT_NAME': 'workflow_dispatch',
+            'GITHUB_ACTOR': 'kani3camp', 'GITHUB_ACTOR_ID': '54093651', 'GITHUB_TRIGGERING_ACTOR': 'kani3camp',
+            'GITHUB_RUN_ATTEMPT': '1', 'GITHUB_REF': c.REF, 'GITHUB_WORKFLOW_REF': c.CALLER,
+            'TF_WORKSPACE': 'default', 'GITHUB_SHA': 'a' * 40, 'MYPAGE_EXPECTED_SHA': 'a' * 40,
+            'MYPAGE_MODE': 'desired-plan', 'MYPAGE_ROLE': 'plan', 'MYPAGE_STATE_ACCOUNT': '123456789012',
+            'MYPAGE_GCP_WIF_PROVIDER': 'projects/' + value['project_number'] + '/locations/global/workloadIdentityPools/mypage-foundation/providers/github-actions',
+        }
+        inputs = ops.private_inputs_module()
+        source = inputs.TARGETS['mypage-dev']['source']
+        secret = 'SYNTHETICKEYPARTONE' + 'x' * 16
+        tail = 'SYNTHETICKEYPARTTWO' + 'y' * 16
+        bad = {'newline': secret + '\n' + tail, 'carriage-return': secret + '\r' + tail, 'crlf': secret + '\r\n' + tail,
+               'workflow-escape': secret + '%0A' + tail, 'percent': secret + '%' + tail, 'space': secret + ' ' + tail,
+               'tab': secret + '\t' + tail, 'nul': secret + '\x00' + tail, 'unicode-separator': secret + '\u2028' + tail,
+               'non-ascii': secret + 'é' + tail, 'trailing-newline': secret + tail + '\n', 'too-long': secret * 40}
+        good = 'Base64+/Like_Key-' + 'Z' * 20 + '=='
+        for name, key in (*bad.items(), ('good', good)):
+            with self.subTest(case=name), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory) / 'private'
+                root.mkdir(mode=0o700)
+                staged = {'plan_hmac_key': key, 'runtime_settings': None}
+                versions = {item: inputs.TARGETS['mypage-dev']['inputs'][item]['version'] for item in staged}
+                inputs.write_manifest(root, inputs.manifest('mypage-dev', 'plan', 'workflow_dispatch', source, staged,
+                                                            versions if source == inputs.SECRET_MANAGER else {}))
+                out, err = io.StringIO(), io.StringIO()
+                with patch.object(ops, 'directory', return_value=root), patch.dict(os.environ, env, clear=True), \
+                        patch.object(sys, 'argv', ['foundation_ops.py', 'inputs']), redirect_stdout(out), redirect_stderr(err):
+                    code = ops.main()
+                printed = out.getvalue() + err.getvalue()
+                if name == 'good':
+                    self.assertEqual(code, 0, printed)
+                    self.assertEqual(out.getvalue().splitlines()[0], '::add-mask::' + good)
+                    continue
+                self.assertEqual(code, 1)
+                self.assertIn('check=private-inputs-plan-key', err.getvalue())
+                self.assertNotIn('::add-mask::', printed)
+                # No fragment of the synthetic key reaches the public log.
+                for fragment in ('SYNTHETICKEY', 'x' * 8, 'y' * 8):
+                    self.assertNotIn(fragment, printed)
 
     def plan_error_entries(self, native):
         private = 'private-command-output-and-credential-marker'

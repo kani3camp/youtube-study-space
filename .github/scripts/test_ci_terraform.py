@@ -21,6 +21,8 @@ MYPAGE_SECRETS = {'MYPAGE_STATE_BUCKET', 'MYPAGE_STATE_ACCOUNT', 'MYPAGE_BACKEND
                   'MYPAGE_BACKEND_ROLE_ID', 'MYPAGE_GCP_WIF_PROVIDER',
                   'MYPAGE_GCP_SERVICE_ACCOUNT', 'MYPAGE_PLAN_HMAC_KEY',
                   'MYPAGE_RUNTIME_SETTINGS_JSON'}
+# A MyPage PR Plan builds no commitment, so the Plan HMAC key never reaches it (even on the legacy path).
+MYPAGE_PR_SECRETS = MYPAGE_SECRETS - {'MYPAGE_PLAN_HMAC_KEY'}
 
 
 class TerraformWorkflowTest(unittest.TestCase):
@@ -64,6 +66,9 @@ class TerraformWorkflowTest(unittest.TestCase):
             (['infra/gcp/scripts/plan_read_access.py'], 'true', 'true'),
             (['.github/ci-validation/plan_policy.py'], 'true', 'true'),
             (['.github/scripts/terraform_install.py'], 'true', 'true'),
+            # The shared private-input source/version pins select both roots, not only Core.
+            (['.github/scripts/terraform_private_inputs.py'], 'true', 'true'),
+            (['.github/scripts/terraform_private_inputs.py', 'docs/README.md'], 'true', 'true'),
             (['.github/workflows/gcp-terraform-authenticated.yml'], 'true', 'false'),
             (['.github/workflows/mypage-foundation-authenticated.yml'], 'false', 'true'),
             (['.github/scripts/terraform_plan_summary.py', 'docs/README.md'], 'true', 'false'),
@@ -103,7 +108,7 @@ class TerraformWorkflowTest(unittest.TestCase):
         self.assertFalse((ROOT / '.github/workflows/terraform-pr-plan.yml').exists())
         for name, uses, target, mode, secrets in (
             ('pr-plan-core', 'gcp-terraform-authenticated.yml', 'dev', 'pr-plan', CORE_SECRETS),
-            ('pr-plan-mypage', 'mypage-foundation-authenticated.yml', 'development', 'desired-plan', MYPAGE_SECRETS),
+            ('pr-plan-mypage', 'mypage-foundation-authenticated.yml', 'development', 'desired-plan', MYPAGE_PR_SECRETS),
         ):
             job = self.jobs[name]
             with self.subTest(job=name):

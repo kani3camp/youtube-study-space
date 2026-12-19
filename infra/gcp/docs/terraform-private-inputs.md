@@ -14,7 +14,8 @@ GitHub には、認証を始めるための公開可能な識別情報、Environ
 
 | 入力 | 対象 | 中身 | Secret Manager の Secret | 読める job |
 | --- | --- | --- | --- | --- |
-| managed inputs（旧 `GCP_TERRAFORM_MANAGED_INPUTS_JSON`） | Core DEV / PROD | `schema_version`・private baseline の `tfvars`・`manifest`・`plan_integrity_key`（Plan / Apply の照合鍵）。wire 形式と 48 KiB の上限は従来どおり | `terraform-core-normal-inputs` | 手動 Plan / Apply。DEV はオーナーの PR Plan も（従来どおり `tfvars` が要るため） |
+| managed inputs（旧 `GCP_TERRAFORM_MANAGED_INPUTS_JSON`） | Core DEV / PROD | `schema_version`・private baseline の `tfvars`・`manifest`。wire 形式と 48 KiB の上限は従来どおり。Secret Manager では `plan_integrity_key` を含めない（旧経路の wire には従来どおり含む） | `terraform-core-normal-inputs` | 手動 Plan / Apply。DEV はオーナーの PR Plan も（従来どおり `tfvars` が要るため） |
+| Plan / Apply の照合鍵（旧経路では managed inputs の `plan_integrity_key`） | Core DEV / PROD | 32 バイトの小文字 hex 64 桁（改行なし） | `terraform-core-plan-integrity-key` | 手動 Plan / Apply だけ。PR Plan は commitment を作らないので読まない |
 | Plan 照合鍵（旧 `MYPAGE_PLAN_HMAC_KEY`） | MyPage DEV / PROD | Plan / Apply の commitment の鍵（32 文字以上） | `terraform-mypage-plan-hmac-key` | 手動 Plan / Apply だけ。PR Plan は commitment を作らないので読まない |
 | 実行設定（旧 `MYPAGE_RUNTIME_SETTINGS_JSON`） | MyPage DEV / PROD | image の digest・source SHA、project 番号、Web アプリ ID、公開 origin、3 つの Secret の版番号など（OAuth / YouTube の本文は含まない） | `terraform-mypage-runtime-settings` | 手動 Plan / Apply。DEV はオーナーの PR Plan も |
 
@@ -29,8 +30,8 @@ GitHub には、認証を始めるための公開可能な識別情報、Environ
 1. 認証前の検査: Core は `terraform_normal_ops.py stage`、MyPage は `foundation_ops.py preflight`。actor・ref・SHA・caller・Environment・source checkout を、資格情報も非公開入力もない状態で確かめ、0700 の非公開ディレクトリを作ります。
 2. 取得元の選択: `terraform_private_inputs.py source` が、このファイルに固定した取得元（`secret-manager` か `github-environment`）を出力し、次の 2 つの step のどちらか一方だけが動きます。
 3. Secret Manager から取得（`fetch`）: GitHub の OIDC トークンを読取用 pool の audience で受け取り、claims（Environment・caller・reusable・ref・SHA・actor・run）を確かめてから Google STS で交換し、固定した数値版だけを読みます。CRC32C と版の名前を照合し、非公開ディレクトリ内の 0600 のファイル 1 つに書きます。トークンはメモリにだけ置きます。
-   旧経路（`stage-legacy`）は移行期間だけのもので、オーナーの `terraform.yml` からだけ Environment Secret を同じファイルに置きます。Secret Manager の取得に失敗しても旧経路には切り替えません。
-4. 入力の検証: Core は `terraform_normal_ops.py inputs`、MyPage は `foundation_ops.py inputs`。置かれたファイルの対象・役割・イベント・版を照合し、wire・鍵・実行設定を検証して、鍵をログのマスクに登録します。
+   旧経路（`stage-legacy`）は移行期間だけのもので、オーナーの `terraform.yml` からだけ Environment Secret を同じファイルに置きます。Secret Manager の取得に失敗しても旧経路には切り替えません。MyPage の PR Plan には、旧経路でも `MYPAGE_PLAN_HMAC_KEY` を渡しません。Core の旧経路は鍵を wire の中に持つので、PR Plan からの分離は Secret Manager への切替で実現します。
+4. 入力の検証: Core は `terraform_normal_ops.py inputs`、MyPage は `foundation_ops.py inputs`。置かれたファイルの対象・役割・イベント・版を照合し、wire・鍵・実行設定を検証して、鍵をログのマスクに登録します。マスクの登録（`::add-mask::`）には鍵を生のまま連結するので、鍵は 1 行の表示可能な ASCII に限ります。MyPage の Plan 照合鍵は空白・`%`・改行などの制御文字・非 ASCII を含むと、何も出力せずに停止します（`%` は workflow command のエスケープとして解釈され、マスクが鍵と一致しなくなるため）。
 5. Terraform 用の OIDC 検査、AWS State の role 引受け、GCP の Terraform 用 SA の認証、Plan / Apply。
 6. cleanup（always）が非公開ディレクトリごと消します。
 
@@ -46,8 +47,8 @@ image build の job（`image_build`）は手順 2〜4 を持たず、その iden
 | `mypage-prod` | `youtube-study-space` | `mypage-tf-inputs` / `github-actions` | 同上（本番は PR を含めない） |
 
 - サービスアカウントは使いません。pool の主体 `principal://iam.googleapis.com/projects/<番号>/locations/global/workloadIdentityPools/<pool>/subject/340900071:<Environment>:<event>`（`google.subject` の対応付けは `terraform_private_inputs.MAPPING`）に、Secret 単位で `roles/secretmanager.secretAccessor` だけを付けます。pool 全体の `principalSet` は使いません。
-- PR の主体（`:pull_request`）は Plan の Environment だけで、MyPage の Plan 照合鍵には付けません。
-- 既存の Terraform 用 SA（`terraform-*-normal-*`）と MyPage の `mypage-foundation-*`（Apply は image build と共用）には本文の読取権限を付けません。`bootstrap_private_inputs.py --check` がプロジェクトの付与も含めて確かめます。
+- PR の主体（`:pull_request`）は Plan の Environment だけで、Core と MyPage の照合鍵には付けません。
+- 既存の Terraform 用 SA（`terraform-*-normal-*`）と MyPage の `mypage-foundation-*`（Apply は image build と共用）には本文の読取権限を付けません。`bootstrap_private_inputs.py --check` が project と上位の付与も含めて確かめます（下の「切替の停止要件」）。
 
 ## 版の固定
 
@@ -60,18 +61,19 @@ image build の job（`image_build`）は手順 2〜4 を持たず、その iden
 推奨順は DEV Core → DEV MyPage → PROD Core → PROD MyPage です。各組を準備しても、取得元を切り替える PR が入るまで既存の経路は変わりません。
 
 1. 原本を用意する: GitHub の Environment Secret は読み戻せません。管理端末で、採用済みの原本と配備記録から作ります。ファイルは checkout の外に 0600 で置き、値をコマンド引数・シェル履歴・チャット・公開ログに出しません。
-   - Core: 採用済みの原本から `schema_version`・`tfvars`・`manifest` を保ち、`plan_integrity_key` だけを新しい暗号学的乱数（32 バイトの小文字 hex 64 桁）に替えます。リポジトリの `normal.tfvars.json` では代用できません。
-   - MyPage の Plan 照合鍵: 新しい独立した乱数（32 バイトの hex を推奨）。4 組それぞれ別の鍵にし、同じ組の Plan / Apply だけが共有します。
+   - Core の managed inputs: 採用済みの原本から `schema_version`・`tfvars`・`manifest` を保ち、`plan_integrity_key` を除いた wire にします。リポジトリの `normal.tfvars.json` では代用できません。
+   - Core の照合鍵: 旧い鍵は使わず、新しい暗号学的乱数（32 バイトの小文字 hex 64 桁、改行なし）を別のファイルにします。例: `(umask 077; python3 -c 'import secrets, sys; sys.stdout.write(secrets.token_hex(32))' > "$CORE_KEY_FILE")`。
+   - MyPage の Plan 照合鍵: 新しい独立した乱数（32 バイトの hex を推奨。改行を付けない）。32〜1024 文字の、空白と `%` を除く表示可能な ASCII だけが通ります。4 組それぞれ別の鍵にし、同じ組の Plan / Apply だけが共有します。
    - MyPage の実行設定: 承認済みの原本と配備記録から作り、OAuth の Secret 版など現行の値と照合します。本文は不要です。古い控えや復旧用スクリプトの固定値は、そのまま使わず現行の値と再照合します。
 2. 原本を手元で検査する（クラウドに接続しない。リポジトリのルートで実行）:
 
    ```bash
-   # Core: 既存の decoder で wire を検査する
-   python3 - "$CORE_INPUTS_FILE" <<'PY'
-   import sys; sys.path.insert(0, 'infra/gcp/scripts')
+   # Core: 鍵を除いた wire と、別ファイルの鍵を検査する（wire を作るときは encode_input_transport(raw, keyless=True)）
+   python3 - "$CORE_INPUTS_FILE" "$CORE_KEY_FILE" <<'PY'
+   import re, sys; sys.path.insert(0, 'infra/gcp/scripts')
    import terraform_runtime as r
-   value = r.decode_input_transport(open(sys.argv[1], 'rb').read())
-   assert len(value['plan_integrity_key']) == 64; print('core inputs: ok')
+   r.decode_input_transport(open(sys.argv[1], 'rb').read(), keyless=True)
+   assert re.fullmatch('[0-9a-f]{64}', open(sys.argv[2]).read()); print('core inputs: ok')
    PY
    # MyPage: 現行の validator で実行設定を検査する（DEV の例。本番は MYPAGE_TARGET=production）
    MYPAGE_TARGET=development python3 - "$RUNTIME_SETTINGS_FILE" "$MYPAGE_GCP_WIF_PROVIDER" <<'PY'
@@ -82,6 +84,8 @@ image build の job（`image_build`）は手順 2〜4 を持たず、その iden
    ```
 
 3. 読取主体と Secret の容器を作る（gcloud の本人ログイン）。`--apply` は API の有効化、pool / provider、Secret の容器、accessor の追加だけを行い、本文には触れません。
+   - 対象のすべて（project・API・pool・pool 内の全 provider・Secret とその IAM・版・project と上位の IAM・付与されたロールの権限）を読んで検証し終えるまで、1 件も書きません。予定外の状態（余計な accessor、条件付きの付与、condition の無い・正本と違う provider、別の provider、無効な pool、`allowedAudiences` や `jwksJson` の設定、読めないロール）は書く前に `STOP; reason=...` で止まり、自動では直しません。直してから再実行します。
+   - 書き込みの途中で失敗すると `PARTIAL` で、終わった段階・失敗した段階・未着手の段階を出して止まります。同じコマンドを再実行すると、読み直した状態から残りだけを書きます。
 
    ```bash
    python3 infra/gcp/scripts/bootstrap_private_inputs.py --target core-dev --apply
@@ -91,13 +95,28 @@ image build の job（`image_build`）は手順 2〜4 を持たず、その iden
 
    ```bash
    gcloud secrets versions add terraform-core-normal-inputs --project=test-youtube-study-space --data-file="$CORE_INPUTS_FILE"
+   gcloud secrets versions add terraform-core-plan-integrity-key --project=test-youtube-study-space --data-file="$CORE_KEY_FILE"
    ```
 
-5. 読み戻す。`PASS` で、provider の condition、Secret ごとの accessor、固定した版が有効であることを確かめます（本文は読みません）。版がまだ無いと `PENDING`（終了コード 2）です。
+5. 読み戻す（本文は読みません）。終了コードは次のとおりです。
+   - `0`（`PASS (automatic checks only)`）: pool・provider・Secret ごとの accessor・固定した版、project と上位の付与を自動で確かめた範囲で問題がない。続けて出る `OWNER-CONFIRMATION-REQUIRED` の項目は、自動では確かめていません。
+   - `2`（`PENDING`）: 固定した版がまだ有効でない。
+   - `3`（`BLOCKED`）: 操作しているオーナー以外に、本文の読取・IAM の付け直し・読取用 WIF の変更・成り済ましの権限が project か上位で付いている（`BLOCKING-GRANT` に主体と分類。人・グループの値は伏せる）。
+   - `1`（`STOP` / `NOT READY` / `PARTIAL`）: 予定外の状態、読取の失敗、`--check` で作るものが残っている、書き込みの途中の失敗。
 
    ```bash
    python3 infra/gcp/scripts/bootstrap_private_inputs.py --target core-dev --check
    ```
+
+## 切替の停止要件
+
+取得元を `secret-manager` に切り替える PR は、その対象について次をすべて満たすまで出しません。満たせない間は旧経路のままにします。
+
+1. `bootstrap_private_inputs.py --check` が `0`（PASS）。`BLOCKED`・`PENDING`・`STOP` の間は切り替えません。
+2. `OWNER-CONFIRMATION-REQUIRED` の各項目（IAM Deny と principal access boundary、service account や pool など個別の資源の IAM、それらを経由した成り済まし）を、オーナーが確かめて Issue に記録している。
+3. DEV と PROD を独立に確かめている。片方の結果で、もう片方を確かめたことにしません。
+
+自動の検査は project と上位（folder / organization）の IAM の付与だけを見ます。業務側の identity が IAM を付け直せる権限（Terraform の Apply SA の `secretmanager.secrets.setIamPolicy` や project IAM の編集）、読取用 WIF の pool / provider を変えられる権限、上位から継承した付与を、確かめないまま PASS とは扱いません。現在の権限では、DEV Core の Apply と `mypage-foundation-apply`（image build と共用）が該当し、`BLOCKED` になる見込みです。解消の方法（既存の権限を減らす、IAM Deny、非公開入力を別の project に置く）は別の判断で、まだ実施していません。
 
 ## 取得元の切替
 
@@ -121,7 +140,7 @@ image build の job（`image_build`）は手順 2〜4 を持たず、その iden
 ## 鍵・設定の更新
 
 1. 新しい版を追加する（準備の手順 1・2・4）。鍵は新しい乱数にし、漏えいの疑いがある鍵には戻しません。
-2. `version` を更新する PR を出し、PROD はリリースで `main` に入れます。
+2. `version` を更新する PR を出し、PROD はリリースで `main` に入れます。Core の照合鍵は `plan_integrity_key` の `version` だけを、managed inputs は `normal_inputs` の `version` だけを更新します。
 3. 新しい run の Plan で `versions=` と Plan の結果を確かめます。手動 Plan を Apply に流用せず、Apply は新しい run で再 Plan されます。
 4. 復旧の猶予期間の後、古い版を無効化します（`gcloud secrets versions disable <版> --secret=<名前> --project=<project>`）。
 
@@ -133,7 +152,7 @@ image build の job（`image_build`）は手順 2〜4 を持たず、その iden
 
 ## 残るリスク
 
-- Terraform の Apply identity は資源の IAM を変えられます（DEV Core Apply の `secretmanager.secrets.setIamPolicy`、MyPage の `mypage-foundation-apply` のプロジェクト IAM 編集。後者は image build と共用）。レビュー済みの HCL や配備コードがこの権限で自分に読取権限を付ければ、本文を読めます。直接の付与は無く、`--check` が付与の有無を確かめますが、権限昇格そのものは防げません。分離を強めるには、非公開入力を別の project に置くか、IAM Deny policy で対象 Secret の IAM 変更を禁じる必要があります（未実施）。
+- Terraform の Apply identity は資源の IAM を変えられます（DEV Core Apply の `secretmanager.secrets.setIamPolicy`、MyPage の `mypage-foundation-apply` のプロジェクト IAM 編集。後者は image build と共用）。レビュー済みの HCL や配備コードがこの権限で自分に読取権限を付ければ、本文を読めます。`--check` はこの権限を `BLOCKED` として報告し、確認済みとは扱いません（上の「切替の停止要件」）。分離を強めるには、既存の権限を減らすか、非公開入力を別の project に置くか、IAM Deny policy で対象 Secret の IAM 変更を禁じる必要があります（未実施・別の判断）。
 
 ## 旧経路の削除条件
 

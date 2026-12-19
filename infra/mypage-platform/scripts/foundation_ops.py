@@ -199,9 +199,15 @@ def staged_inputs(env):
         contract.need(False, "private-inputs-staged")
 
 
+# ログのマスク（`::add-mask::<鍵>`）に生のまま連結するので、1行の表示可能なASCIIだけを受け付ける。
+# 改行・制御文字があると2行目以降がマスクされずに公開ログへ出る。`%` は workflow command の
+# エスケープ（%0A など）として解釈され、登録されるマスクが鍵と一致しなくなる。空白・非ASCIIも拒否する。
+PLAN_HMAC_KEY = re.compile(r"[!-$&-~]{32,1024}")
+
+
 def plan_hmac_key(env):
     key = staged_inputs(env).get("plan_hmac_key")
-    contract.need(type(key) is str and len(key) >= 32, "private-inputs-plan-key")
+    contract.need(type(key) is str and PLAN_HMAC_KEY.fullmatch(key) is not None, "private-inputs-plan-key")
     return key
 
 

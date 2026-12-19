@@ -28,6 +28,7 @@ import bootstrap_normal_ops as core_dev  # noqa: E402
 import bootstrap_private_inputs as bootstrap  # noqa: E402
 
 PAYLOADS = {'terraform-core-normal-inputs': '{"private":"core-wire-marker"}',
+            'terraform-core-plan-integrity-key': 'private-core-key-marker',
             'terraform-mypage-plan-hmac-key': 'private-hmac-marker-' + 'k' * 32,
             'terraform-mypage-runtime-settings': '{"private":"runtime-marker"}'}
 FEDERATED = 'private-federated-access-token-marker'
@@ -51,6 +52,112 @@ class Response:
 
     def __exit__(self, *_):
         return False
+
+
+def run_bootstrap(cloud, target, *, apply=False, mode='keep'):
+    out, err = io.StringIO(), io.StringIO()
+    with redirect_stdout(out), redirect_stderr(err):
+        try:
+            code = bootstrap.bootstrap(target, apply=apply, mode=mode, cloud=bootstrap.Cloud(cloud))
+        except ValueError as error:
+            print('PRIVATE_INPUTS_BOOTSTRAP: STOP; reason=' + str(error), file=sys.stderr)
+            code = 1
+    return code, out.getvalue(), err.getvalue()
+
+
+EVERY_RISKY = sorted(set().union(*bootstrap.RISKY.values()))
+
+
+class FakeCloud:
+    """gcloud の代わり。状態を持ち、書き込みを記録する（Google の表示名の上限も再現する）。"""
+
+    def __init__(self, target):
+        self.spec = inputs.TARGETS[target]
+        self.owner = 'owner-operator@example.invalid'
+        self.writes, self.fail_at = [], None
+        self.services, self.pool, self.providers, self.secrets = set(), None, {}, {}
+        self.ancestors = [{'type': 'project', 'id': self.spec['project'],
+                           'policy': {'bindings': [{'role': 'roles/owner', 'members': ['user:' + self.owner]},
+                                                   {'role': 'roles/viewer', 'members': [
+                                                       'serviceAccount:mypage-foundation-plan@x.iam.gserviceaccount.com']}]}}]
+        self.roles = {'roles/owner': EVERY_RISKY, 'roles/viewer': ['resourcemanager.projects.get'],
+                      bootstrap.ACCESSOR: ['secretmanager.versions.access'],
+                      'roles/resourcemanager.projectIamAdmin': ['resourcemanager.projects.setIamPolicy'],
+                      'roles/iam.workloadIdentityPoolAdmin': ['iam.workloadIdentityPoolProviders.update'],
+                      'organizations/1/roles/tokens': ['iam.serviceAccounts.getAccessToken']}
+
+    def make_pool(self, **changes):
+        self.pool = {'name': 'projects/' + self.spec['project_number'] + '/locations/global/workloadIdentityPools/' + self.spec['pool'],
+                     'state': 'ACTIVE', 'disabled': False} | changes
+
+    def make_provider(self, *, condition, mapping=None, disabled=False, **oidc):
+        if self.pool is None:
+            self.make_pool()
+        value = {'name': inputs.provider(self.spec), 'state': 'ACTIVE', 'disabled': disabled,
+                 'oidc': {'issuerUri': bootstrap.ISSUER} | oidc, 'attributeMapping': mapping or dict(inputs.MAPPING)}
+        if condition is not None:
+            value['attributeCondition'] = condition
+        self.providers['github-actions'] = value
+
+    def add_versions(self):
+        for name in inputs.secret_inputs(self.spec):
+            item = self.spec['inputs'][name]
+            if item['version'] is not None:
+                self.secrets[item['secret']]['versions'][item['version']] = 'ENABLED'
+
+    def write(self, args):
+        if self.fail_at is not None and len(self.writes) == self.fail_at:
+            raise RuntimeError('injected')
+        self.writes.append(args)
+
+    def __call__(self, argv):
+        assert argv[0] == 'gcloud' and argv[-2:] == ['--format=json', '--quiet'], argv
+        args = [item for item in argv[1:-2] if not item.startswith('--project=')]
+        flags = dict(item[2:].split('=', 1) for item in argv[1:-2] if item.startswith('--') and '=' in item)
+        number = self.spec['project_number']
+        if args[:2] == ['projects', 'describe']:
+            return {'projectId': self.spec['project'], 'projectNumber': number, 'lifecycleState': 'ACTIVE'}
+        if args[:2] == ['auth', 'list']:
+            return [{'account': self.owner, 'status': 'ACTIVE'}]
+        if args[:2] == ['services', 'list']:
+            return [{'config': {'name': name}} for name in sorted(self.services)]
+        if args[:2] == ['services', 'enable']:
+            self.write(argv[1:-2]); self.services.add(args[2]); return {}
+        if args[:3] == ['iam', 'workload-identity-pools', 'describe']:
+            return self.pool
+        if args[:3] == ['iam', 'workload-identity-pools', 'create']:
+            if len(flags['display-name']) > 32:
+                raise RuntimeError('INVALID_ARGUMENT: display name')
+            self.write(argv[1:-2]); self.make_pool(); return {}
+        if args[:4] == ['iam', 'workload-identity-pools', 'providers', 'list']:
+            return list(self.providers.values())
+        if args[:4] == ['iam', 'workload-identity-pools', 'providers', 'describe']:
+            return self.providers.get(args[4])
+        if args[:3] == ['iam', 'workload-identity-pools', 'providers'] and args[3] in ('create-oidc', 'update-oidc'):
+            self.write(argv[1:-2])
+            mapping = dict(item.split('=', 1) for item in flags['attribute-mapping'].split(','))
+            self.make_provider(condition=flags['attribute-condition'], mapping=mapping)
+            return {}
+        if args[:2] == ['secrets', 'describe']:
+            return {'name': 'projects/' + number + '/secrets/' + args[2]} if args[2] in self.secrets else None
+        if args[:2] == ['secrets', 'create']:
+            self.write(argv[1:-2]); self.secrets[args[2]] = {'members': set(), 'versions': {}}; return {}
+        if args[:2] == ['secrets', 'get-iam-policy']:
+            secret = self.secrets[args[2]]
+            bindings = ([{'role': bootstrap.ACCESSOR, 'members': sorted(secret['members'])}] if secret['members'] else [])
+            return {'etag': 'x', 'bindings': bindings + secret.get('extra', [])}
+        if args[:2] == ['secrets', 'add-iam-policy-binding']:
+            self.write(argv[1:-2]); self.secrets[args[2]]['members'].add(flags['member']); return {}
+        if args[:3] == ['secrets', 'versions', 'describe']:
+            state = self.secrets[flags['secret']]['versions'].get(args[3])
+            return None if state is None else {'name': 'projects/' + number + '/secrets/' + flags['secret'] + '/versions/' + args[3], 'state': state}
+        if args[:2] == ['projects', 'get-ancestors-iam-policy']:
+            return self.ancestors
+        if args[:3] == ['iam', 'roles', 'describe']:
+            role = args[3] if args[3].startswith('roles/') else (
+                ('projects/' + flags['project'] if 'project' in flags else 'organizations/' + flags['organization']) + '/roles/' + args[3])
+            return {'includedPermissions': self.roles[role]} if role in self.roles else None
+        raise AssertionError(args)
 
 
 class PrivateInputsTest(unittest.TestCase):
@@ -152,8 +259,8 @@ class PrivateInputsTest(unittest.TestCase):
                     self.assertTrue(version is None and item.get('optional') is True
                                     or isinstance(version, str) and version.isdigit() and not version.startswith('0'))
                     self.assertTrue(item['secret'].startswith('terraform-'))
-                    # Production and every Plan HMAC key are dispatch-only; a PR never reads a key.
-                    if name.endswith('prod') or key == 'plan_hmac_key':
+                    # Production and every Plan/Apply key are dispatch-only; a PR never reads a key.
+                    if name.endswith('prod') or key in ('plan_hmac_key', 'plan_integrity_key'):
                         self.assertEqual(item['events'], (inputs.DISPATCH,))
                     for member in inputs.accessors(spec, key):
                         self.assertTrue(member.startswith('principal://iam.googleapis.com/projects/' + spec['project_number'] +
@@ -161,7 +268,15 @@ class PrivateInputsTest(unittest.TestCase):
                         self.assertNotIn('principalSet', member)
                         self.assertFalse(member.endswith('-apply:pull_request'))
         # MyPage never reads a Terraform managed-inputs secret, and Core never reads MyPage's.
-        self.assertEqual(set(inputs.TARGETS['core-dev']['inputs']), {'normal_inputs'})
+        self.assertEqual(set(inputs.TARGETS['core-dev']['inputs']), {'normal_inputs', 'plan_integrity_key'})
+        # Core's key is a separate secret only on Secret Manager; the legacy wire still carries it.
+        for name in ('core-dev', 'core-prod'):
+            spec = inputs.TARGETS[name]
+            self.assertEqual(spec['inputs']['plan_integrity_key']['sources'], (inputs.SECRET_MANAGER,))
+            self.assertNotIn('legacy', spec['inputs']['plan_integrity_key'])
+            self.assertEqual(inputs.wanted(spec, inputs.GITHUB_ENVIRONMENT, inputs.DISPATCH), ['normal_inputs'])
+            self.assertEqual(inputs.wanted(spec, inputs.SECRET_MANAGER, inputs.DISPATCH), ['normal_inputs', 'plan_integrity_key'])
+        self.assertEqual(inputs.wanted(inputs.TARGETS['core-dev'], inputs.SECRET_MANAGER, inputs.PULL_REQUEST), ['normal_inputs'])
         self.assertEqual(set(inputs.TARGETS['mypage-dev']['inputs']), {'plan_hmac_key', 'runtime_settings'})
 
     # --- Secret Manager read --------------------------------------------------
@@ -245,6 +360,34 @@ class PrivateInputsTest(unittest.TestCase):
         self.assertFalse(any('terraform-mypage-plan-hmac-key' in url for url, _ in calls))
         with patch.dict(inputs.TARGETS['mypage-dev'], {'source': inputs.SECRET_MANAGER}):
             self.assertEqual(set(inputs.read_staged(self.private, 'mypage-dev', 'plan', 'pull_request')), {'runtime_settings'})
+
+    def test_core_pr_plan_reads_the_keyless_inputs_but_never_the_plan_key(self):
+        env = self.env('core-dev', event='pull_request')
+        urlopen, calls = self.fake_cloud(env)
+        code, _, err = self.run_cli(['fetch', str(self.private)], env, urlopen, {'core-dev': inputs.SECRET_MANAGER})
+        self.assertEqual(code, 0, err)
+        self.assertFalse(any('terraform-core-plan-integrity-key' in url for url, _ in calls))
+        self.assertTrue(any('terraform-core-normal-inputs' in url for url, _ in calls))
+        with patch.dict(inputs.TARGETS['core-dev'], {'source': inputs.SECRET_MANAGER}):
+            self.assertEqual(inputs.read_staged(self.private, 'core-dev', 'plan', 'pull_request'),
+                             {'normal_inputs': PAYLOADS['terraform-core-normal-inputs']})
+        # The accessors of the key never include a PR subject; the keyless inputs keep the DEV PR Plan subject.
+        spec = inputs.TARGETS['core-dev']
+        self.assertFalse(any(m.endswith(':pull_request') for m in inputs.accessors(spec, 'plan_integrity_key')))
+        self.assertIn(inputs.principal(spec, 'plan', 'pull_request'), inputs.accessors(spec, 'normal_inputs'))
+        # A dispatch on Secret Manager stages both; the legacy path stages only the wire (key inside, as before).
+        (self.private / inputs.MANIFEST).unlink()
+        env = self.env('core-dev')
+        urlopen, calls = self.fake_cloud(env)
+        self.assertEqual(self.run_cli(['fetch', str(self.private)], env, urlopen, {'core-dev': inputs.SECRET_MANAGER})[0], 0)
+        with patch.dict(inputs.TARGETS['core-dev'], {'source': inputs.SECRET_MANAGER}):
+            self.assertEqual(set(inputs.read_staged(self.private, 'core-dev', 'plan', 'workflow_dispatch')),
+                             {'normal_inputs', 'plan_integrity_key'})
+        (self.private / inputs.MANIFEST).unlink()
+        legacy = self.env('core-dev', LEGACY_NORMAL_INPUTS='legacy-wire')
+        self.assertEqual(self.run_cli(['stage-legacy', str(self.private)], legacy, None, {'core-dev': inputs.GITHUB_ENVIRONMENT})[0], 0)
+        with patch.dict(inputs.TARGETS['core-dev'], {'source': inputs.GITHUB_ENVIRONMENT}):
+            self.assertEqual(inputs.read_staged(self.private, 'core-dev', 'plan', 'workflow_dispatch'), {'normal_inputs': 'legacy-wire'})
 
     def test_only_a_reviewed_optional_unset_skips_the_read(self):
         runtime = dict(inputs.TARGETS['mypage-dev']['inputs']['runtime_settings'], version=None)
@@ -377,37 +520,147 @@ class PrivateInputsTest(unittest.TestCase):
         if 'delegated' in values:
             self.assertIn('terraform-dev.yml', values['delegated'])
         self.assertEqual(bootstrap.conditions('core-prod'), {'owner-only': bootstrap.prod.CONDITION})
-        # keep: an unknown or changed condition is never silently replaced.
         owner = values['owner-only']
         self.assertEqual(bootstrap.desired_condition('core-dev', None, 'keep'), owner)
-        self.assertEqual(bootstrap.desired_condition('core-dev', owner, 'keep'), owner)
-        with self.assertRaises(ValueError):
-            bootstrap.desired_condition('core-dev', owner + ' || true', 'keep')
+        self.assertEqual(bootstrap.desired_condition('core-dev', {'attributeCondition': owner}, 'keep'), owner)
+        # An unknown, changed or missing condition is never replaced, not even by an explicit mode.
+        for existing in ({'attributeCondition': owner + ' || true'}, {}, {'attributeCondition': ''}):
+            for mode in ('keep', 'owner-only'):
+                with self.subTest(existing=existing, mode=mode), self.assertRaises(ValueError):
+                    bootstrap.desired_condition('core-dev', existing, mode)
         with self.assertRaises(ValueError):
             bootstrap.desired_condition('core-prod', None, 'delegated')
 
-    def test_secret_policy_allows_only_this_targets_exact_accessors(self):
-        spec = inputs.TARGETS['mypage-dev']
-        members = inputs.accessors(spec, 'plan_hmac_key')
-        good = {'bindings': [{'role': bootstrap.ACCESSOR, 'members': members}]}
-        bootstrap.check_secret_policy(good, members)
-        foundation = 'serviceAccount:mypage-foundation-apply@test-youtube-study-space.iam.gserviceaccount.com'
-        pool = 'principalSet://iam.googleapis.com/projects/48101442817/locations/global/workloadIdentityPools/mypage-tf-inputs/*'
-        for bad in ({'bindings': [{'role': bootstrap.ACCESSOR, 'members': members + [foundation]}]},
-                    {'bindings': [{'role': bootstrap.ACCESSOR, 'members': members[:1]}]},
-                    {'bindings': [{'role': bootstrap.ACCESSOR, 'members': [pool]}]},
-                    {'bindings': [{'role': bootstrap.ACCESSOR, 'members': members},
-                                  {'role': 'roles/secretmanager.admin', 'members': [foundation]}]},
-                    {'bindings': [{'role': bootstrap.ACCESSOR, 'members': members, 'condition': {'expression': 'true'}}]}):
-            with self.subTest(bad=bad), self.assertRaises(ValueError):
-                bootstrap.check_secret_policy(bad, members)
-        roles = {'roles/run.admin': {'includedPermissions': ['run.services.get']},
-                 'roles/secretmanager.secretAccessor': {'includedPermissions': ['secretmanager.versions.access']}}
-        ok = {'bindings': [{'role': 'roles/run.admin', 'members': [foundation]}]}
-        bootstrap.readers_without_access('test-youtube-study-space', ok, roles.__getitem__)
-        leaked = {'bindings': [{'role': 'roles/secretmanager.secretAccessor', 'members': [foundation]}]}
+    def test_bootstrap_commands_meet_google_limits_and_readback_passes_for_every_target(self):
+        for target in inputs.TARGETS:
+            with self.subTest(target=target):
+                cloud = FakeCloud(target)
+                code, out, err = run_bootstrap(cloud, target, apply=True)
+                # Versions are added by the owner afterwards, so a fresh setup ends PENDING.
+                self.assertEqual(code, 2, err)
+                self.assertIn('PENDING', out)
+                spec = inputs.TARGETS[target]
+                kinds = [tuple(args[:4]) for args in cloud.writes]
+                self.assertEqual(kinds.count(('services', 'enable', 'iam.googleapis.com', '--project=' + spec['project'])), 1)
+                for args in cloud.writes:
+                    flags = dict(item[2:].split('=', 1) for item in args if item.startswith('--') and '=' in item)
+                    self.assertLessEqual(len(flags.get('display-name', '')), 32)
+                    self.assertLessEqual(len(flags.get('attribute-condition', '')), 4096)
+                    if args[:3] == ['iam', 'workload-identity-pools', 'create']:
+                        self.assertRegex(args[3], r'^[a-z0-9][a-z0-9-]{2,30}[a-z0-9]$')
+                        self.assertTrue(flags['display-name'])
+                    if args[:2] == ['secrets', 'add-iam-policy-binding']:
+                        self.assertEqual((flags['role'], flags['condition']), (bootstrap.ACCESSOR, 'None'))
+                        self.assertNotIn('principalSet', flags['member'])
+                # The PR principal never reaches a key secret (Core or MyPage).
+                for name, item in spec['inputs'].items():
+                    if 'key' in name:
+                        self.assertFalse(any(m.endswith(':pull_request') for m in cloud.secrets.get(item['secret'], {}).get('members', ())))
+                # A second run reads the same state and writes nothing.
+                before = len(cloud.writes)
+                self.assertEqual(run_bootstrap(cloud, target)[0], 2)
+                self.assertEqual(len(cloud.writes), before)
+                cloud.add_versions()
+                code, out, _ = run_bootstrap(cloud, target)
+                self.assertEqual(code, 0)
+                self.assertIn('PASS (automatic checks only)', out)
+                for line in bootstrap.OWNER_CONFIRMATIONS:
+                    self.assertIn('OWNER-CONFIRMATION-REQUIRED: ' + line, out)
+        # The display name Google rejects (over 32 characters) is refused before any write.
         with self.assertRaises(ValueError):
-            bootstrap.readers_without_access('test-youtube-study-space', leaked, roles.__getitem__)
+            bootstrap.validate_write('mypage-prod', ['iam', 'workload-identity-pools', 'create', 'mypage-tf-inputs',
+                                                     '--location=global', '--display-name=Terraform private inputs (mypage-prod)'])
+
+    def test_bootstrap_writes_nothing_until_every_object_is_read_and_verified(self):
+        owner = bootstrap.conditions('mypage-dev')['owner-only']
+        spec = inputs.TARGETS['mypage-dev']
+        foundation = 'serviceAccount:mypage-foundation-apply@test-youtube-study-space.iam.gserviceaccount.com'
+        pool_set = 'principalSet://iam.googleapis.com/projects/48101442817/locations/global/workloadIdentityPools/mypage-tf-inputs/*'
+        cases = {
+            'extra-accessor': lambda c: c.secrets.update({'terraform-mypage-plan-hmac-key': {'members': {foundation}, 'versions': {}}}),
+            'pool-wide-accessor': lambda c: c.secrets.update({'terraform-mypage-runtime-settings': {'members': {pool_set}, 'versions': {}}}),
+            'other-role': lambda c: c.secrets.update({'terraform-mypage-plan-hmac-key': {'members': set(), 'versions': {},
+                                                                                         'extra': [{'role': 'roles/secretmanager.admin', 'members': [foundation]}]}}),
+            'conditional': lambda c: c.secrets.update({'terraform-mypage-plan-hmac-key': {'members': set(), 'versions': {},
+                                                                                         'extra': [{'role': bootstrap.ACCESSOR, 'members': inputs.accessors(spec, 'plan_hmac_key'),
+                                                                                                    'condition': {'expression': 'true'}}]}}),
+            'provider-without-condition': lambda c: c.make_provider(condition=None),
+            'provider-empty-condition': lambda c: c.make_provider(condition=''),
+            'provider-unexpected-condition': lambda c: c.make_provider(condition=owner + ' || true'),
+            'provider-audience': lambda c: c.make_provider(condition=owner, allowedAudiences=['sts.amazonaws.com']),
+            'provider-jwks': lambda c: c.make_provider(condition=owner, jwksJson='{"keys":[]}'),
+            'provider-mapping': lambda c: c.make_provider(condition=owner, mapping={'google.subject': 'assertion.sub'}),
+            'provider-disabled': lambda c: c.make_provider(condition=owner, disabled=True),
+            'other-provider': lambda c: (c.make_provider(condition=owner), c.providers.update({'other': {'name': inputs.provider(spec).replace('github-actions', 'other')}})),
+            'pool-disabled': lambda c: c.make_pool(disabled=True),
+            'pool-deleted': lambda c: c.make_pool(state='DELETED'),
+            'unreadable-role': lambda c: c.ancestors[0]['policy']['bindings'].append({'role': 'projects/test-youtube-study-space/roles/unknown', 'members': [foundation]}),
+            'unreadable-ancestors': lambda c: setattr(c, 'ancestors', None),
+        }
+        for name, change in cases.items():
+            for mode in ('keep', 'owner-only'):
+                with self.subTest(case=name, mode=mode):
+                    cloud = FakeCloud('mypage-dev')  # services, pool and secrets are missing too: writes would be planned.
+                    change(cloud)
+                    code, out, err = run_bootstrap(cloud, 'mypage-dev', apply=True, mode=mode)
+                    self.assertEqual(code, 1)
+                    self.assertIn('STOP', err)
+                    self.assertEqual(cloud.writes, [])
+
+    def test_bootstrap_partial_failure_reports_progress_and_a_rerun_recovers(self):
+        cloud = FakeCloud('core-dev')
+        cloud.fail_at = 4
+        code, out, err = run_bootstrap(cloud, 'core-dev', apply=True)
+        self.assertEqual(code, 1)
+        self.assertIn('PARTIAL', err)
+        self.assertIn('completed: enable iam.googleapis.com; enable sts.googleapis.com; enable secretmanager.googleapis.com; create pool core-tf-inputs', err)
+        self.assertIn('failed: create provider', err)
+        self.assertEqual(len(cloud.writes), 4)
+        cloud.fail_at = None
+        code, _, err = run_bootstrap(cloud, 'core-dev', apply=True)
+        self.assertEqual(code, 2, err)
+        resumed = cloud.writes[4:]
+        self.assertEqual(resumed[0][:5], ['iam', 'workload-identity-pools', 'providers', 'create-oidc', 'github-actions'])
+        self.assertFalse(any(args[:2] == ['services', 'enable'] for args in resumed))
+        # Check mode never writes and says what is missing.
+        fresh = FakeCloud('core-prod')
+        code, _, err = run_bootstrap(fresh, 'core-prod')
+        self.assertEqual(code, 1)
+        self.assertIn('NOT READY', err)
+        self.assertEqual(fresh.writes, [])
+
+    def test_bootstrap_blocks_when_others_can_read_regrant_change_the_reader_or_impersonate(self):
+        spec = inputs.TARGETS['mypage-dev']
+        pr_principal = ('principalSet://iam.googleapis.com/projects/48101442817/locations/global/workloadIdentityPools/'
+                        'mypage-foundation/attribute.environment/mypage-dev-plan')
+        apply_sa = 'serviceAccount:mypage-foundation-apply@test-youtube-study-space.iam.gserviceaccount.com'
+        for name, binding, folder, expected in (
+            ('pr-principal-reader', {'role': bootstrap.ACCESSOR, 'members': [pr_principal]}, False, 'payload-read'),
+            ('apply-sa-regrant', {'role': 'roles/resourcemanager.projectIamAdmin', 'members': [apply_sa]}, False, 'iam-regrant'),
+            ('conditional-wif-admin', {'role': 'roles/iam.workloadIdentityPoolAdmin', 'members': [apply_sa],
+                                       'condition': {'expression': 'request.time < timestamp("2000-01-01T00:00:00Z")'}}, False,
+             'reader-wif-change'),
+            ('inherited-token-creator', {'role': 'organizations/1/roles/tokens', 'members': ['user:someone@example.invalid']}, True,
+             'impersonation'),
+        ):
+            with self.subTest(case=name):
+                cloud = FakeCloud('mypage-dev')
+                run_bootstrap(cloud, 'mypage-dev', apply=True)
+                cloud.add_versions()
+                if folder:
+                    cloud.ancestors.append({'type': 'organization', 'id': '1', 'policy': {'bindings': [binding]}})
+                else:
+                    cloud.ancestors[0]['policy']['bindings'].append(binding)
+                writes = len(cloud.writes)
+                code, out, _ = run_bootstrap(cloud, 'mypage-dev')
+                self.assertEqual(code, 3)
+                self.assertIn('BLOCKED', out)
+                self.assertIn('-> ' + expected, out)
+                self.assertNotIn('someone@example.invalid', out)
+                self.assertNotIn(cloud.owner, out)
+                self.assertNotIn('PASS', out)
+                self.assertEqual(len(cloud.writes), writes)
+        self.assertTrue(spec)
 
     # --- workflow order ---------------------------------------------------------
 

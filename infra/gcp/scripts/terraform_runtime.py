@@ -23,6 +23,9 @@ INPUT_WIRE_BYTES = 48 * 1024
 INPUT_SCHEMA = 'gcp-migration-inputs-v1'
 PACKED_INPUT_SCHEMA = 'gcp-migration-inputs-packed-v1'
 INPUT_FIELDS = frozenset({'schema_version', 'tfvars', 'manifest', 'plan_integrity_key'})
+# Secret Manager keeps the Plan/Apply key in its own secret (never granted to a
+# PR Plan), so that wire carries every field except the key.
+KEYLESS_INPUT_FIELDS = INPUT_FIELDS - {'plan_integrity_key'}
 VERSION = (ROOT / 'infra/gcp/.terraform-version').read_text().strip()
 
 
@@ -77,16 +80,16 @@ def write(path, raw):
         os.fsync(stream.fileno())
 
 
-def input_value(raw):
+def input_value(raw, keyless=False):
     need(type(raw) is bytes and 0 < len(raw) <= MAX_BYTES)
     value = decode(raw.decode('utf-8'))
     canonical(value)  # Reject exponent overflow as well as JSON NaN/Infinity.
-    need(type(value) is dict and set(value) == INPUT_FIELDS
+    need(type(value) is dict and set(value) == (KEYLESS_INPUT_FIELDS if keyless else INPUT_FIELDS)
          and value['schema_version'] == INPUT_SCHEMA)
     return value
 
 
-def decode_input_transport(raw):
+def decode_input_transport(raw, keyless=False):
     """Decode one bounded transport; all admission/HMAC uses the original value."""
     try:
         need(type(raw) is bytes and 0 < len(raw) <= INPUT_WIRE_BYTES)
@@ -103,18 +106,18 @@ def decode_input_transport(raw):
             need(0 < len(raw) <= MAX_BYTES and stream.eof
                  and not stream.unused_data and not stream.unconsumed_tail)
         # A second wrapper (or any unknown schema/field) is rejected here.
-        return input_value(raw)
+        return input_value(raw, keyless)
     except (ValueError, TypeError, UnicodeError, RecursionError, zlib.error):
         raise ValueError('Terraform runtime contract rejected') from None
 
 
-def encode_input_transport(raw):
+def encode_input_transport(raw, keyless=False):
     """Offline lossless transport encoder; never modifies the reviewed input file."""
     try:
-        expected = input_value(raw)
+        expected = input_value(raw, keyless)
         packed = canonical({'schema_version': PACKED_INPUT_SCHEMA, 'codec': 'zlib+base64',
                             'payload': base64.b64encode(zlib.compress(raw, 9)).decode('ascii')})
-        need(len(packed) <= INPUT_WIRE_BYTES and decode_input_transport(packed) == expected)
+        need(len(packed) <= INPUT_WIRE_BYTES and decode_input_transport(packed, keyless) == expected)
         return packed
     except (ValueError, TypeError, UnicodeError, RecursionError, zlib.error):
         raise ValueError('Terraform runtime contract rejected') from None

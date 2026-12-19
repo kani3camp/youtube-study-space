@@ -54,6 +54,8 @@ PROD = {'project': 'youtube-study-space', 'project_number': '906336399194'}
 # 対象ごとの固定値。`version` は Secret の数値版（`latest` は使わない）。`None` は「意図的に未設定」で、
 # `optional` の入力（MyPage の初回基盤構築の実行設定）だけに許す。`events` はその入力を読めるイベント。
 # `legacy` は旧経路で値を受け取る環境変数名（workflow が GitHub Environment Secret から渡す）。
+# `sources` はその入力を持つ取得元（省略時は両方）。Core の Plan 照合鍵は Secret Manager では managed inputs と
+# 別の Secret に置き、PR の主体には付与しない（PR Plan は照合鍵を使わない）。旧経路では従来どおり wire の中にある。
 # 削除条件: 4 対象すべてが `secret-manager` になり旧 Environment Secret を撤去したら、`github-environment`
 # と `legacy`・workflow の旧経路 step・reusable の旧 Secret 宣言を消す（infra/gcp/docs/terraform-private-inputs.md）。
 TARGETS = {
@@ -64,6 +66,9 @@ TARGETS = {
         'inputs': {
             'normal_inputs': {'secret': 'terraform-core-normal-inputs', 'version': '1',
                               'events': (DISPATCH, PULL_REQUEST), 'legacy': 'LEGACY_NORMAL_INPUTS'},
+            # Secret Manager では wire から鍵を除き、鍵だけを別の Secret にする。PR Plan は commitment を作らないので読まない。
+            'plan_integrity_key': {'secret': 'terraform-core-plan-integrity-key', 'version': '1',
+                                   'events': (DISPATCH,), 'sources': (SECRET_MANAGER,)},
         },
     },
     'core-prod': PROD | {
@@ -73,6 +78,9 @@ TARGETS = {
         'inputs': {
             'normal_inputs': {'secret': 'terraform-core-normal-inputs', 'version': '1',
                               'events': (DISPATCH,), 'legacy': 'LEGACY_NORMAL_INPUTS'},
+            # Secret Manager では wire から鍵を除き、鍵だけを別の Secret にする。PR Plan は commitment を作らないので読まない。
+            'plan_integrity_key': {'secret': 'terraform-core-plan-integrity-key', 'version': '1',
+                                   'events': (DISPATCH,), 'sources': (SECRET_MANAGER,)},
         },
     },
     'mypage-dev': DEV | {
@@ -136,6 +144,17 @@ def principal(spec, role, event):
     """Secret の accessor に付与する唯一の形。pool の広い principalSet は使わない。"""
     return ('principal://iam.googleapis.com/projects/' + spec['project_number'] + '/locations/global/workloadIdentityPools/' +
             spec['pool'] + '/subject/' + subject(spec, role, event))
+
+
+def wanted(spec, source, event):
+    """取得元 `source` で、イベント `event` の job が読む入力名（固定値だけから決まる）。"""
+    return sorted(key for key, item in spec['inputs'].items()
+                  if event in item['events'] and source in item.get('sources', SOURCES))
+
+
+def secret_inputs(spec):
+    """Secret Manager に置く入力名（読取主体の準備と読み戻しの対象）。"""
+    return sorted(key for key, item in spec['inputs'].items() if SECRET_MANAGER in item.get('sources', SOURCES))
 
 
 def accessors(spec, name):
@@ -309,9 +328,9 @@ def fetch(env, raw_directory):
     name = env['PRIVATE_INPUTS_TARGET']
     need(spec['source'] == SECRET_MANAGER, 'source')
     directory = private_directory(env, raw_directory)
-    wanted = {key: item for key, item in spec['inputs'].items() if event in item['events']}
     values, versions, token = {}, {}, None
-    for key, item in sorted(wanted.items()):
+    for key in wanted(spec, SECRET_MANAGER, event):
+        item = spec['inputs'][key]
         if item['version'] is None:
             # 意図的な未設定は、このファイルで `optional` の入力に明示したときだけ。取得の失敗は未設定にしない。
             need(item.get('optional') is True, 'source')
@@ -340,9 +359,8 @@ def stage_legacy(env, raw_directory):
     need(env.get('GITHUB_ACTOR_ID') == OWNER_ID and env.get('GITHUB_ACTOR') == 'kani3camp', 'legacy')
     directory = private_directory(env, raw_directory)
     values = {}
-    for key, item in sorted(spec['inputs'].items()):
-        if event not in item['events']:
-            continue
+    for key in wanted(spec, GITHUB_ENVIRONMENT, event):
+        item = spec['inputs'][key]
         value = env.get(item['legacy'], '')
         need(type(value) is str and len(value.encode()) <= MAX_PAYLOAD, 'legacy')
         if value == '':
@@ -381,7 +399,7 @@ def read_staged(directory, target, role, event):
     need(value['format'] == FORMAT and value['target'] == target and value['role'] == role and value['event'] == event,
          'manifest')
     need(value['source'] == spec['source'], 'manifest')
-    expected = {key for key, item in spec['inputs'].items() if event in item['events']}
+    expected = set(wanted(spec, value['source'], event))
     values = value['values']
     need(type(values) is dict and set(values) == expected, 'manifest')
     for key, item in values.items():

@@ -60,8 +60,8 @@ GitHubの `terraform-prod-plan` / `terraform-prod-apply` はmain-only Selected b
 移行専用job、controller、空State initializer、E2E dispatch helperはありません。
 通常Plan/ApplyはState欠損時に停止し、自動初期化しません。State復旧は[専用runbook](state-account-recovery.md)を使用します。
 
-既存の入力との互換性のため（Secret Managerの`terraform-core-normal-inputs`も同じwire）、`gcp-migration-inputs-v1` / `gcp-migration-inputs-packed-v1`というwire名、
-`schema_version` / `tfvars` / `manifest` / `plan_integrity_key`の4fieldは保持します。通常実行は固定manifestをimport許可に使いません。
+既存の入力との互換性のため、`gcp-migration-inputs-v1` / `gcp-migration-inputs-packed-v1`というwire名、
+`schema_version` / `tfvars` / `manifest` / `plan_integrity_key`の4fieldは保持します。Secret Managerの`terraform-core-normal-inputs`は`plan_integrity_key`を除いた同じwireで、鍵はPR Planに付与しない`terraform-core-plan-integrity-key`に置きます（[非公開入力](terraform-private-inputs.md)）。通常実行は固定manifestをimport許可に使いません。
 `terraform_runtime.py`が48KiBのwire、4MiBの展開上限、canonical Base64、単一zlib stream、
 duplicate key・nonfinite・overflow・入れ子wrapper拒否を検査します。圧縮は秘匿化ではなく、両Environmentの入力は一致させます。
 
