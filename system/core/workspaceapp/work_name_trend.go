@@ -8,6 +8,7 @@ import (
 	"io"
 	"log/slog"
 	"strings"
+	"unicode/utf8"
 
 	"cloud.google.com/go/firestore"
 	"github.com/openai/openai-go/v2" // imported as openai
@@ -304,7 +305,8 @@ func newWorkNameTrendResponseParams(userInput string) responses.ResponseNewParam
 		Store: openai.Bool(false),
 		Instructions: openai.String(`作業内容の一覧を改行区切りで入力します。
 作業内容のトレンドのジャンルをランキング形式で上位5個を列挙してください。
-ランキングでは、そのジャンル名、代表的な作業項目（例）を含めるようにしてください。
+ランキングの各項目には、ジャンル名（genre）と、代表的な作業項目（examples）を別々に入れてください。
+genre は「語学」「プログラミング」のような短い分類名だけにしてください。「（例：英単語、TOEIC）」のような例やかっこ書きは genre に付けず、作業項目は examples にだけ入れてください。
 ただし、トレンドになっているとは言い難いものは、無理にランキングする必要はありません。
 絵文字だけの作業内容もありますが、絵文字から意味を推測してください。
 その他、作業内容の意味がわかりづらいものは集計では無視してください。
@@ -333,7 +335,7 @@ func newWorkNameTrendResponseParams(userInput string) responses.ResponseNewParam
 										},
 										"genre": map[string]interface{}{
 											"type":        "string",
-											"description": "ジャンル名",
+											"description": "ジャンル名。短い分類名だけを入れる。作業項目の例やかっこ書き（例：…）は含めず、例は examples に入れる",
 										},
 										"count": map[string]interface{}{
 											"type":        "integer",
@@ -342,7 +344,7 @@ func newWorkNameTrendResponseParams(userInput string) responses.ResponseNewParam
 										},
 										"examples": map[string]interface{}{
 											"type":        "array",
-											"description": "代表的な作業項目抽出例",
+											"description": "代表的な作業項目の例。ジャンル名には含めず、ここにだけ入れる",
 											"minItems":    1,
 											"maxItems":    5,
 											"items": map[string]interface{}{
@@ -504,9 +506,16 @@ func parseWorkNameTrendRankings(outputText string) ([]repository.WorkNameTrendRa
 			examples = append(examples, *example)
 		}
 
+		genre := *item.Genre
+		// ジャンル名が例のかっこだけで、外すと空になる場合は、外す前の名前で保存する。
+		// 応答全体を捨てると、画面が古いトレンドのまま止まる害のほうが大きいため。
+		if stripped := stripTrailingExampleParentheticals(genre); stripped != "" {
+			genre = stripped
+		}
+
 		rankings = append(rankings, repository.WorkNameTrendRanking{
 			Rank:     rank,
-			Genre:    *item.Genre,
+			Genre:    genre,
 			Count:    *item.Count,
 			Examples: examples,
 		})
@@ -559,4 +568,70 @@ func normalizeWorkNameTrendRankings(rankings []repository.WorkNameTrendRanking) 
 		return []repository.WorkNameTrendRanking{}
 	}
 	return rankings
+}
+
+// stripTrailingExampleParentheticals は、ジャンル名の末尾に付いた「例を示すかっこ書き」だけを取り除く。
+// 例は examples に別で保存されるため、ジャンル名に重ねて持たない（AI が指示を守らなかった場合の保険）。
+//
+// 誤って名前を削るほうが例が残るより害が大きいため、取り除くのは印がはっきりしたものだけにする。
+// 全角・半角どちらのかっこでも、かっこ内が「例」とコロン（全角・半角。間の空白は可）で始まるもの
+// （「（例：英単語、TOEIC）」）だけを外す。
+//
+// 「例えば」「たとえば」で始まるかっこ書きや英語の印（「e.g.」など）は、「たとえば、愛」「ガンプラ（EG）」の
+// ような作品名・名前そのものと区別しきれず、誤って削る害が例が残る害より大きいため、外さない。
+// これらの例のかっこ書きは生成の指示で防ぐ。
+//
+// 「C++（競プロ）」「Java（例外処理・ログ設計）」のような名前そのもののかっこ書きは残す。
+// 取り除いた結果が空になる場合は空文字を返す。呼び出し側が元の名前へ戻す。
+func stripTrailingExampleParentheticals(genre string) string {
+	s := strings.TrimSpace(genre)
+	for {
+		open, ok := trailingParenthesisStart(s)
+		if !ok {
+			return s
+		}
+		inner := s[open:]
+		// inner は「(…)」全体。先頭と末尾の1文字（かっこ）を除く。
+		_, openSize := utf8.DecodeRuneInString(inner)
+		_, closeSize := utf8.DecodeLastRuneInString(inner)
+		if !isExampleMarkerContent(inner[openSize : len(inner)-closeSize]) {
+			return s
+		}
+		s = strings.TrimSpace(s[:open])
+	}
+}
+
+// trailingParenthesisStart は、末尾が閉じかっこのとき、対応する開きかっこのバイト位置を返す。
+// 全角・半角のかっこは同じ種類として数え、入れ子にも対応する。対応が取れない場合は false を返す。
+func trailingParenthesisStart(s string) (int, bool) {
+	last, _ := utf8.DecodeLastRuneInString(s)
+	if last != ')' && last != '）' {
+		return 0, false
+	}
+	depth := 0
+	for i := len(s); i > 0; {
+		r, size := utf8.DecodeLastRuneInString(s[:i])
+		i -= size
+		switch r {
+		case ')', '）':
+			depth++
+		case '(', '（':
+			depth--
+			if depth == 0 {
+				return i, true
+			}
+		}
+	}
+	return 0, false
+}
+
+// isExampleMarkerContent は、かっこの中身が「例」とコロンで始まるかを返す。
+// 「例外」「例題」などの語や、区切りのない「例」は印とみなさない。
+func isExampleMarkerContent(inner string) bool {
+	rest, ok := strings.CutPrefix(strings.TrimSpace(inner), "例")
+	if !ok {
+		return false
+	}
+	rest = strings.TrimSpace(rest)
+	return strings.HasPrefix(rest, ":") || strings.HasPrefix(rest, "：")
 }

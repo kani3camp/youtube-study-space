@@ -5,7 +5,7 @@ package mypage
 // 本文を改訂して再同意を求めるときに上げ、mypage/src/public-policy-config.ts の
 // POLICY_VERSIONS も同じ値にする（mypage/src/public-policy-config.test.ts で照合する）。
 const (
-	CurrentPrivacyPolicyVersion = "v2"
+	CurrentPrivacyPolicyVersion = "v3"
 	CurrentTermsVersion         = "v1"
 )
 
