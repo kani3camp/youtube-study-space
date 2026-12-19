@@ -330,11 +330,14 @@ def trust_policy(account, kind, *, dev_caller=False):
     return policy
 
 
-# GCP WIF / AWS trust の委任の扱い（Core の bootstrap_normal_ops と同じ 3 つ）。
-# keep: 現在の委任の有無を保つ（初期構築・オーナー経路の復旧の既定。委任を加えも外しもしない）。
+# GCP WIF / AWS trust の委任の扱い（Core の bootstrap_normal_ops の 3 つに、初期構築の initial を加えた 4 つ）。
+# keep: 読み取りに成功した現在値の委任の有無を保つ（オーナー経路の復旧。委任を加えも外しもしない。未作成では止まる）。
+# initial: 未作成の資源の初期構築。不存在を独立に確かめたときだけオーナーだけの値。
 # owner-only: 委任の節・文を外す（停止）。delegated: 加える（Secret 配布の保護を確かめた後の、workflow 設計 4.6 の
 # 明示の操作だけ。DEV だけ）。
+# keep と initial は現在の資源の読み取りが要るため、このモジュールではなく foundation_trust.py が扱う。
 DELEGATION_MODES = ("keep", "owner-only", "delegated")
+READBACK_MODES = ("keep", "initial")
 
 
 def provider_conditions():
@@ -361,19 +364,23 @@ def delegation_mode(candidates, actual):
 def desired_delegation(candidates, actual, mode="keep"):
     """更新後の値。keep は現在の委任の有無を保ち、委任を新しく加えることも、有効な委任を外すこともない。
 
-    keep で現在値が予定のどれとも一致しない場合、未作成（None）か委任の痕跡（DEV 専用 caller や委任先の ID・login）を
-    含まない古いオーナー条件ならオーナーだけにする。痕跡を含む未知の値は、委任を黙って外したり残したりしないよう
-    停止し、owner-only か delegated の明示を求める。
+    keep の actual は、読み取りに成功した現在値だけ（foundation_trust.py）。未作成・空・空白・型の違う値は、
+    取得の失敗と区別できないため受け付けずに止まる（未作成からの初期構築は initial の明示だけ）。現在値が予定の
+    どれとも一致しない場合、委任の痕跡（DEV 専用 caller や委任先の ID・login）を含まない古いオーナー条件なら
+    オーナーだけにする。痕跡を含む未知の値は、委任を黙って外したり残したりしないよう停止し、owner-only か
+    delegated の明示を求める。
     """
     need(mode in DELEGATION_MODES and (mode == "keep" or mode in candidates), "delegation-mode")
     if mode != "keep":
         return candidates[mode]
+    need(type(actual) is type(candidates["owner-only"]) and
+         (actual.strip() != "" if isinstance(actual, str) else bool(actual)), "delegation-current-empty")
     current = delegation_mode(candidates, actual)
     if current:
         return candidates[current]
     text = actual if isinstance(actual, str) else json.dumps(actual)
     markers = [DEV_CALLER_NAME, *delegated_actors(), *delegated_actors().values()]
-    need(actual is None or not any(marker in text for marker in markers), "delegation-unknown")
+    need(not any(marker in text for marker in markers), "delegation-unknown")
     return candidates["owner-only"]
 
 
@@ -569,36 +576,29 @@ def commitment(plan, state_version, sha, key):
 
 
 def cli_mode(arguments):
-    """CLI の委任の扱い。DEV では keep / owner-only / delegated の明示が必須（省略すると判定できないため止まる）。
+    """CLI の委任の扱い。DEV では owner-only / delegated の明示が必須（省略すると判定できないため止まる）。
 
-    本番は委任がないため省略してよい（owner-only と同じ）。
+    本番は委任がないため省略してよい（owner-only と同じ）。keep と initial は現在の資源の読み取りが要るため、
+    このモジュールでは扱わず、標準入力も読まずに止まる（foundation_trust.py を使う）。
     """
     need(len(arguments) <= 1, "foundation-contract-command")
     if not arguments:
         need(TARGET == "production", "delegation-mode-required")
         return "owner-only"
+    need(arguments[0] not in READBACK_MODES, "delegation-readback-required")
     return arguments[0]
-
-
-def cli_current(mode, parse):
-    """keep のときだけ、現在値を標準入力から読む（空なら未作成）。他の mode は標準入力を読まない。"""
-    if mode != "keep":
-        return None
-    import sys
-    text = sys.stdin.read().strip()
-    return parse(text) if text else None
 
 
 if __name__ == "__main__":
     import sys
-    # Print-only helper for the owner; it performs no cloud call. keep reads the current value from stdin
-    # (gcloud ... describe --format='value(attributeCondition)' / aws iam get-role --query Role.AssumeRolePolicyDocument).
+    # Print-only helper for the owner; it performs no cloud call and reads no current value.
+    # keep / initial (which read the current resource) are foundation_trust.py.
     arguments = sys.argv[1:]
     if arguments[:1] == ["provider-condition"]:
         mode = cli_mode(arguments[1:])
-        print(desired_delegation(provider_conditions(), cli_current(mode, str), mode))
+        print(desired_delegation(provider_conditions(), None, mode))
     elif len(arguments) in {3, 4} and arguments[0] == "trust-policy" and arguments[2] in {"plan", "apply"}:
         mode = cli_mode(arguments[3:])
-        print(json.dumps(desired_delegation(trust_policies(arguments[1], arguments[2]), cli_current(mode, json.loads), mode), indent=2))
+        print(json.dumps(desired_delegation(trust_policies(arguments[1], arguments[2]), None, mode), indent=2))
     else:
         need(False, "foundation-contract-command")

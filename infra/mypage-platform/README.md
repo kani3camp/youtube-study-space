@@ -31,18 +31,29 @@ MyPage の Cloud Run API 基盤・実行権限を管理するための Terraform
 - オーナーの同一リポジトリ PR で MyPage ルートが変更されると DEV を対象に `-lock=false` で PR Plan を実行します。手動 Plan と同じ `mypage-foundation-authenticated.yml` の `foundation_plan` と `mypage-dev-plan` 環境（`mypage-foundation-plan` SA・`mypage-foundation` pool・Plan 用 AWS role）を共用し、Apply は手動 dispatch のみに限定します（DEV trust は 2026-10-31 更新済み、plan contract の判定のみ表示して commitment は残しません）。
 - DEV の MyPage Plan / Apply を AI 用アカウント `chee-su`（委任先）にも許す入口は、DEV 専用の `Terraform DEV`（`terraform-dev.yml`、`dev` からの初回の `workflow_dispatch` だけ）です。起動できるのは [`foundation_contract.py`](scripts/foundation_contract.py) の `DEV_ACTORS`（オーナーと委任先）で、`terraform.yml`（手動 Plan / Apply・PR Plan・本番）と image build（`Deploy MyPage API` / `Deploy Maintenance Operator`）はオーナーだけのままです。委任の trust は、GCP WIF では `provider-condition delegated` の出力の最後の節（`terraform-dev.yml@refs/heads/dev` の Plan / Apply の 2 つの `sub` だけ、`run_attempt == "1"`）、AWS の Plan / Apply role では `trust-policy <AWS アカウント ID> plan|apply delegated` の出力の最後の文（同じ `sub` の完全一致と `DEV_ACTORS` の `actor_id`）です。`owner-only` の出力は #1873 以前のオーナーだけの値と同じです。オーナーの既存の節と Apply role の既存の文は変えません。委任の Plan role だけは、IAM の trust policy の既定の上限（空白を除いて 2048 文字）に収めるため、オーナーの手動 Plan と PR Plan の 2 つの文を、許す範囲を変えずに 1 つのオーナー限定の文（`actor_id` はオーナーだけ、`StringLike` の `sub` に手動 Plan の完全一致の値と PR のパターン）にまとめます。`trust-policy` は上限を超える出力を出さずに止まります。AWS STS は `run_attempt` を判別しないため、初回実行に限ることと起動者 = actor は、資格情報の取得前の検査（`foundation_contract.context`）と GCP WIF が担います。DEV で削除を含む Apply は、起動したアカウントにかかわらず `mypage-dev-delete-approval` でオーナーが承認する必要があり、ワークフローは承認記録の承認者がオーナー（不変の ID と login）であることも確かめます（委任先のない本番は、従来どおり Environment の required reviewers の承認で進みます）。
 - `terraform-dev.yml` の有効化は、Core と MyPage のコードが `dev` に入った後に [workflow 設計 4.6](../../docs/development/ci-cd-workflows.md) の順で行います。ただし DEV の Environment `mypage-dev-plan` / `mypage-dev-apply` には `MYPAGE_PLAN_HMAC_KEY` などの Secret があり、現在は branch 制限なしです（[Development Foundation 構築](docs/development-foundation.md)）。Actions のポリシー（workflow 設計 3.6）はワークフローのパスごとに起動者とイベントを絞り、ref は固定しないため、委任先を登録すると、委任先が自分のブランチで書き換えた `terraform-dev.yml` と reusable からもこの Environment を使えます。その ref ではクラウドの trust が拒否しても、Environment の Secret は読めます。委任先が `dev` 以外の ref からそれらの Secret に届かないことをオーナーが確認するまでは、有効化（Actions のポリシーへの委任先の登録と、下の trust の更新）をしません。
-- DEV の `provider-condition` と `trust-policy` は、委任の扱いの明示が必須です（省略すると何も出力せずに止まります）。Core の `bootstrap_normal_ops` と同じく、`keep` は現在の値を標準入力から読み、委任の有無を保ちます。予定した値（`owner-only` / `delegated`）のどちらとも一致しない場合、未作成（空の入力）か委任の痕跡（`terraform-dev.yml` や委任先の ID・login）を含まない古い値ならオーナーだけの値を出し、痕跡を含む値では止まります。初期構築やオーナー経路の復旧は `keep` を使い、委任を新しく加えません。委任を加える `delegated` は、Secret 配布の保護を確かめた後の [workflow 設計 4.6](../../docs/development/ci-cd-workflows.md) の有効化だけ、外す `owner-only` は停止だけで使います。本番は委任がないため、省略しても `owner-only` と同じ値を出し、`delegated` は止まります。
+- MyPage の GCP WIF（`mypage-foundation` / `github-actions`）と AWS State role（Plan / Apply）の trust の候補は、[`foundation_trust.py`](scripts/foundation_trust.py) で作ります。委任の扱い（`keep` / `initial` / `owner-only` / `delegated`）の明示が必須です。どのモードもクラウドへ書き込まず、候補は検査がすべて成功したときだけ標準出力に 1 回出ます。失敗したときは標準出力に何も出さず、検査の名前を標準エラーに出して終了コード 1 で止まります。
+  - `keep`（オーナー経路の復旧・image build の caller の更新）: スクリプト自身が `gcloud ... providers describe --format=json` / `aws iam get-role --output json` で現在の値を読み、委任の有無を保ちます。候補を作るのは、終了コード 0 で出力の全体が JSON として読め、名前（GCP は `state` が `ACTIVE` の対象の provider、AWS は対象のアカウントの role の ARN）が一致し、値が空でないときだけです。取得の失敗（途中まで出力してからの失敗を含む）・空・空白・不正な出力・未作成では止まります。どれも「未作成」と区別できず、オーナーだけの値を出すと有効な委任を外してしまうためです。予定した値（`owner-only` / `delegated`）と一致しない読み取り値は、委任の痕跡（`terraform-dev.yml` や委任先の ID・login）がなければオーナーだけの値にし、痕跡があれば止まります（`owner-only` か `delegated` を明示します）。
+  - `initial`（初期構築）: 未作成の資源にだけ使います。取得が不存在（GCP は `NOT_FOUND`、AWS は `NoSuchEntity`）を返し、権限エラーではなく、さらに別の一覧でも不存在を確かめたときだけ、オーナーだけの値を出します。一覧は、GCP では削除済みを含む provider の一覧（pool も未作成なら pool の一覧）、AWS では `sts get-caller-identity` で対象のアカウントを確かめたうえでの role の全件の一覧（続きの印が残る一覧は不完全として止まる）です。資源がある・一覧を取得できない場合は止まります。
+  - `owner-only`（停止）と `delegated`（[workflow 設計 4.6](../../docs/development/ci-cd-workflows.md) の有効化だけ。Secret 配布の保護を確かめた後）は、現在の値を読まず、認証なしで明示した値を出します。委任を加えるのは `delegated` だけで、`keep` と `initial` は委任を新しく加えません。
+  - 本番は委任がないため `delegated` は止まり、ほかのモードはオーナーだけの値を出します。[`foundation_contract.py`](scripts/foundation_contract.py) の `provider-condition` / `trust-policy` は現在の値を読まない出力専用で、`owner-only` / `delegated`（本番は省略可）だけを出し、`keep` / `initial` は標準入力も読まずに止まります。
 
   ```bash
-  # リポジトリルートで実行。keep は現在の値を標準入力から読む（DEV の GCP WIF と AWS role の例）
-  gcloud iam workload-identity-pools providers describe github-actions --project=test-youtube-study-space \
-    --location=global --workload-identity-pool=mypage-foundation --format='value(attributeCondition)' \
-    | MYPAGE_TARGET=development python3 infra/mypage-platform/scripts/foundation_contract.py provider-condition keep
-  aws iam get-role --role-name youtube-study-space-mypage-dev-plan --query Role.AssumeRolePolicyDocument \
-    | MYPAGE_TARGET=development python3 infra/mypage-platform/scripts/foundation_contract.py trust-policy <AWS アカウント ID> plan keep
+  # リポジトリルートで、認証済みの管理端末で実行（読み取りだけ。反映はしない）。keep: 現在の値の委任の有無を保つ
+  MYPAGE_TARGET=development python3 infra/mypage-platform/scripts/foundation_trust.py provider-condition keep
+  MYPAGE_TARGET=development python3 infra/mypage-platform/scripts/foundation_trust.py trust-policy <AWS アカウント ID> plan keep
+  MYPAGE_TARGET=development python3 infra/mypage-platform/scripts/foundation_trust.py trust-policy <AWS アカウント ID> apply keep
   ```
 
-- 有効化では、MyPage の AWS role 2 件を `MYPAGE_TARGET=development python3 infra/mypage-platform/scripts/foundation_contract.py trust-policy <AWS アカウント ID> plan|apply delegated` の出力で置き換えます。`aws iam get-role` の現在の trust との差分が、Apply role では最後に `terraform-dev.yml` の文が 1 つ加わるだけ、Plan role ではそれに加えてオーナーの 2 つの文が上のとおり 1 つにまとまるだけ（`actor_id` はオーナーのまま、`sub` は手動 Plan の値と PR のパターンの 2 つだけ）であることを確かめてから反映し、読み戻しが出力と一致することを確認します（GCP WIF は 4.5 のスクリプトで Core と同時に更新します）。戻すときは `owner-only` の出力（#1873 以前のオーナーの文だけ）に戻し、読み戻しが出力と一致することを確認します。
+  ```bash
+  # 初期構築（未作成の資源だけ）。不存在を別の一覧でも確かめたときだけ、オーナーだけの値を出す
+  MYPAGE_TARGET=development python3 infra/mypage-platform/scripts/foundation_trust.py provider-condition initial
+  MYPAGE_TARGET=development python3 infra/mypage-platform/scripts/foundation_trust.py trust-policy <AWS アカウント ID> plan initial
+  MYPAGE_TARGET=development python3 infra/mypage-platform/scripts/foundation_trust.py trust-policy <AWS アカウント ID> apply initial
+  ```
+
+  候補をファイルに保存して反映に使うときは、`python3 ... > 候補.tmp && mv 候補.tmp 候補` のように成功したときだけ保存し、失敗で空になったファイルを反映に使わないようにします。
+
+- 有効化では、MyPage の AWS role 2 件を `MYPAGE_TARGET=development python3 infra/mypage-platform/scripts/foundation_trust.py trust-policy <AWS アカウント ID> plan|apply delegated` の出力で置き換えます。`aws iam get-role` の現在の trust との差分が、Apply role では最後に `terraform-dev.yml` の文が 1 つ加わるだけ、Plan role ではそれに加えてオーナーの 2 つの文が上のとおり 1 つにまとまるだけ（`actor_id` はオーナーのまま、`sub` は手動 Plan の値と PR のパターンの 2 つだけ）であることを確かめてから反映し、読み戻しが出力と一致することを確認します（GCP WIF は 4.5 のスクリプトで Core と同時に更新します）。戻すときは `owner-only` の出力（#1873 以前のオーナーの文だけ）に戻し、読み戻しが出力と一致することを確認します。
 - 手動実行の MyPage Plan（Apply 内の Plan 権限ジョブを含む）は Plan 契約・所有権・State バージョンの検証に成功すると、Job Summary に宣言範囲（Runtime / Public invoker）、操作別件数と `Resource type / Actions / Count` 表を表示します。削除を含む場合は受入済み Terraform アドレスと削除件数も、番号固定の Secret 版を差し替える場合は環境変数名と版番号の前後も出しますが、クラウド側の名前・ID・Secret の値・その他の設定値・outputs・commitment は非公開です（なお `drift` は観測件数であり適用予定の変更件数ではありません。PR Plan は従来の件数表示を維持します）。
 
 ### 宣言範囲を決めるのは Terraform 外の事実だけ

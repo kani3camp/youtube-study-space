@@ -872,16 +872,15 @@ class FoundationTest(unittest.TestCase):
             self.assertEqual(policy['Statement'][0]['Condition']['StringEquals']['token.actions.githubusercontent.com:actor_id'], '54093651')
 
     def test_keep_never_adds_a_delegation_and_keeps_an_enabled_one_or_stops(self):
-        # Initial build and the owner's recovery use keep: it neither adds the DEV-only caller nor drops an
-        # enabled one. Only an explicit owner-only / delegated changes it (workflow design 4.5 / 4.6).
+        # The owner's recovery uses keep: it neither adds the DEV-only caller nor drops an enabled one. Only an
+        # explicit owner-only / delegated changes it (workflow design 4.5 / 4.6); initial is foundation_trust.py.
         gcp = c.provider_conditions()
         aws = {kind: c.trust_policies('123456789012', kind) for kind in ('plan', 'apply')}
         self.assertEqual(gcp, {'owner-only': c.provider_condition(), 'delegated': c.provider_condition(dev_caller=True)})
         for candidates in (gcp, *aws.values()):
             owner, delegated = candidates['owner-only'], candidates['delegated']
             with self.subTest(candidates=type(owner).__name__):
-                # Not yet created, owner-only and delegated: keep returns the same mode.
-                self.assertEqual(c.desired_delegation(candidates, None), owner)
+                # owner-only and delegated: keep returns the same mode.
                 self.assertEqual(c.desired_delegation(candidates, deepcopy(owner)), owner)
                 self.assertEqual(c.desired_delegation(candidates, deepcopy(delegated)), delegated)
                 self.assertEqual(c.delegation_mode(candidates, deepcopy(delegated)), 'delegated')
@@ -893,6 +892,13 @@ class FoundationTest(unittest.TestCase):
                 for mode in ('', 'enable', None, 'Delegated'):
                     with self.subTest(mode=mode), self.assertRaisesRegex(c.ContractError, 'delegation-mode'):
                         c.desired_delegation(candidates, owner, mode)
+        # keep never reads a missing, empty, blank or wrongly typed value as "not yet created": a failed read
+        # looks the same, and the owner-only value would drop an enabled delegation.
+        for candidates, absent in ((gcp, (None, '', ' ', '\n\t', {}, ['x'])),
+                                   *((aws[kind], (None, {}, '', '{}', [], gcp['owner-only'])) for kind in aws)):
+            for actual in absent:
+                with self.subTest(actual=repr(actual)[:30]), self.assertRaisesRegex(c.ContractError, 'delegation-current-empty'):
+                    c.desired_delegation(candidates, actual)
         # An older owner condition without any trace of the delegation is replaced by the owner-only one.
         legacy = c.provider_condition().replace('assertion.run_attempt == "1"', 'assertion.run_attempt == "2"')
         self.assertEqual(c.desired_delegation(gcp, legacy), gcp['owner-only'])
@@ -921,7 +927,9 @@ class FoundationTest(unittest.TestCase):
             with self.subTest(kind=kind), self.assertRaisesRegex(c.ContractError, 'delegation-unknown'):
                 c.desired_delegation(aws[kind], actual)
 
-    def test_cli_requires_an_explicit_dev_delegation_and_keep_reads_the_current_value(self):
+    def test_contract_cli_prints_only_explicit_modes_and_never_reads_a_current_value(self):
+        # foundation_contract.py stays print-only: keep / initial need a read of the current resource, which is
+        # foundation_trust.py. Piping a current value into it must not produce a candidate.
         def run(args, stdin='', target='development'):
             return subprocess.run([sys.executable, 'foundation_contract.py', *args], input=stdin,
                                   cwd=ROOT / 'infra/mypage-platform/scripts', env=os.environ | {'MYPAGE_TARGET': target},
@@ -942,25 +950,24 @@ class FoundationTest(unittest.TestCase):
                 # Explicit modes do not read stdin.
                 for mode, value in candidates.items():
                     self.assertEqual(parse(run([*args, mode], stdin='not read').stdout), value)
-                # keep: empty stdin (not yet created) and owner-only keep the owner; delegated stays delegated.
-                for current, expected in (('', 'owner-only'), (show(candidates['owner-only']), 'owner-only'),
-                                          (show(candidates['delegated']), 'delegated')):
-                    result = run([*args, 'keep'], stdin=current + '\n')
-                    self.assertEqual(result.returncode, 0, result.stderr)
-                    self.assertEqual(parse(result.stdout), candidates[expected])
-                result = run([*args, 'keep'], stdin=show(candidates['delegated']).replace('kani3camp', 'chee-su').replace('54093651', '370935761'))
-                self.assertNotEqual(result.returncode, 0)
-                self.assertEqual(result.stdout, '')
-                self.assertIn('delegation-unknown', result.stderr)
-                for bad in ([*args, 'enable'], [*args, 'keep', 'extra']):
-                    self.assertNotEqual(run(bad).returncode, 0)
+                # keep / initial print nothing whatever stdin holds (empty, the delegated value, or nothing at all).
+                for mode in ('keep', 'initial'):
+                    for current in ('', show(candidates['delegated']), show(candidates['owner-only'])):
+                        result = run([*args, mode], stdin=current)
+                        self.assertNotEqual(result.returncode, 0)
+                        self.assertEqual(result.stdout, '')
+                        self.assertIn('delegation-readback-required', result.stderr)
+                for bad in ([*args, 'enable'], [*args, 'owner-only', 'extra']):
+                    result = run(bad)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertEqual(result.stdout, '')
         # Production has no delegation: the mode may be omitted, and delegated is refused.
         script = ("import json, foundation_contract as c; "
                   "print(json.dumps({'condition': c.provider_condition(), 'plan': c.trust_policy('123456789012', 'plan')}))")
         production = json.loads(subprocess.run([sys.executable, '-c', script], cwd=ROOT / 'infra/mypage-platform/scripts',
                                                env=os.environ | {'MYPAGE_TARGET': 'production'},
                                                capture_output=True, text=True, check=True).stdout)
-        for mode in ([], ['owner-only'], ['keep']):
+        for mode in ([], ['owner-only']):
             self.assertEqual(run(['provider-condition', *mode], target='production').stdout.strip(), production['condition'])
             self.assertEqual(json.loads(run(['trust-policy', '123456789012', 'plan', *mode], target='production').stdout),
                              production['plan'])
