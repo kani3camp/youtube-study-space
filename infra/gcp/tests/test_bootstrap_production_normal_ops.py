@@ -115,7 +115,6 @@ class ProductionBootstrap(unittest.TestCase):
     def test_production_github_environment_requires_main_branch(self):
         names = ["main"]
         required = {
-            "GCP_TERRAFORM_MANAGED_INPUTS_JSON",
             "AWS_TERRAFORM_BACKEND_ROLE_ARN",
             "AWS_TERRAFORM_BACKEND_ROLE_ID",
             "AWS_TERRAFORM_STATE_BUCKET",
@@ -134,6 +133,21 @@ class ProductionBootstrap(unittest.TestCase):
                 return {"secrets": [{"name": name} for name in required]}
             return github_env()
         with patch.object(prod, "gh", side_effect=gh):
+            prod.preflight_github()
+        # Recovery after the Secret Manager switch never needs the old managed inputs secret,
+        # and a re-created one is rejected once core-prod reads Secret Manager.
+        required.add(prod.LEGACY_INPUTS_SECRET)
+        for source, accepted in (("github-environment", True), ("secret-manager", False)):
+            with self.subTest(source=source), patch.object(prod, "private_inputs_source", return_value=source), \
+                    patch.object(prod, "gh", side_effect=gh):
+                if accepted:
+                    prod.preflight_github()
+                else:
+                    with self.assertRaises(ValueError):
+                        prod.preflight_github()
+        required.discard(prod.LEGACY_INPUTS_SECRET)
+        with patch.object(prod, "private_inputs_source", return_value="secret-manager"), \
+                patch.object(prod, "gh", side_effect=gh):
             prod.preflight_github()
         names[:] = ["dev"]
         with patch.object(prod, "gh", side_effect=gh), self.assertRaises(ValueError):

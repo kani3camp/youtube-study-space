@@ -42,6 +42,7 @@ on:
         required: false
       AWS_TERRAFORM_STATE_ACCOUNT_ID:
         required: false
+      # Legacy owner path only (removal condition: infra/gcp/docs/terraform-private-inputs.md).
       GCP_TERRAFORM_MANAGED_INPUTS_JSON:
         required: false
 
@@ -216,10 +217,33 @@ jobs:
           path: .terraform-source
           sparse-checkout: infra/gcp
           persist-credentials: false
-      - name: Validate private Terraform inputs before credentials
-        env:
-          NORMAL_INPUTS_JSON: ${{ secrets.GCP_TERRAFORM_MANAGED_INPUTS_JSON }}
+      - name: Check the Terraform request before any credential
         run: python3 infra/gcp/scripts/terraform_normal_ops.py stage
+      # Private inputs come from the source pinned in terraform_private_inputs.py
+      # (reviewed code, same SHA for Plan and Apply). Exactly one of the next two
+      # steps runs; a failed Secret Manager read stops and never falls back.
+      - name: Select private input source
+        id: private_source
+        env:
+          PRIVATE_INPUTS_TARGET: core-${{ inputs.target }}
+        run: python3 -I .github/scripts/terraform_private_inputs.py source
+      - name: Read pinned private inputs from Secret Manager
+        if: ${{ steps.private_source.outputs.source == 'secret-manager' }}
+        env:
+          PRIVATE_INPUTS_TARGET: core-${{ inputs.target }}
+          PRIVATE_INPUTS_ROLE: plan
+        run: python3 -I .github/scripts/terraform_private_inputs.py fetch "$RUNNER_TEMP/gcp-normal-private"
+      # Removal condition: every target reads Secret Manager and the Environment
+      # secret is deleted (infra/gcp/docs/terraform-private-inputs.md).
+      - name: Stage private inputs from the GitHub Environment (legacy owner path)
+        if: ${{ steps.private_source.outputs.source == 'github-environment' }}
+        env:
+          PRIVATE_INPUTS_TARGET: core-${{ inputs.target }}
+          PRIVATE_INPUTS_ROLE: plan
+          LEGACY_NORMAL_INPUTS: ${{ secrets.GCP_TERRAFORM_MANAGED_INPUTS_JSON }}
+        run: python3 -I .github/scripts/terraform_private_inputs.py stage-legacy "$RUNNER_TEMP/gcp-normal-private"
+      - name: Validate private Terraform inputs before Terraform credentials
+        run: python3 infra/gcp/scripts/terraform_normal_ops.py inputs
       - name: Mask identity fragments
         shell: bash
         env:
@@ -262,7 +286,6 @@ jobs:
       - name: Plan Terraform
         id: normal
         env:
-          NORMAL_INPUTS_JSON: ${{ secrets.GCP_TERRAFORM_MANAGED_INPUTS_JSON }}
           GCP_ACCESS_TOKEN: ${{ steps.normal_gcp.outputs.access_token }}
         run: python3 infra/gcp/scripts/terraform_normal_ops.py execute
       - name: Remove private Terraform files
@@ -310,10 +333,33 @@ jobs:
           path: .terraform-source
           sparse-checkout: infra/gcp
           persist-credentials: false
-      - name: Validate private Terraform inputs before credentials
-        env:
-          NORMAL_INPUTS_JSON: ${{ secrets.GCP_TERRAFORM_MANAGED_INPUTS_JSON }}
+      - name: Check the Terraform request before any credential
         run: python3 infra/gcp/scripts/terraform_normal_ops.py stage
+      # Private inputs come from the source pinned in terraform_private_inputs.py
+      # (reviewed code, same SHA for Plan and Apply). Exactly one of the next two
+      # steps runs; a failed Secret Manager read stops and never falls back.
+      - name: Select private input source
+        id: private_source
+        env:
+          PRIVATE_INPUTS_TARGET: core-${{ inputs.target }}
+        run: python3 -I .github/scripts/terraform_private_inputs.py source
+      - name: Read pinned private inputs from Secret Manager
+        if: ${{ steps.private_source.outputs.source == 'secret-manager' }}
+        env:
+          PRIVATE_INPUTS_TARGET: core-${{ inputs.target }}
+          PRIVATE_INPUTS_ROLE: apply
+        run: python3 -I .github/scripts/terraform_private_inputs.py fetch "$RUNNER_TEMP/gcp-normal-private"
+      # Removal condition: every target reads Secret Manager and the Environment
+      # secret is deleted (infra/gcp/docs/terraform-private-inputs.md).
+      - name: Stage private inputs from the GitHub Environment (legacy owner path)
+        if: ${{ steps.private_source.outputs.source == 'github-environment' }}
+        env:
+          PRIVATE_INPUTS_TARGET: core-${{ inputs.target }}
+          PRIVATE_INPUTS_ROLE: apply
+          LEGACY_NORMAL_INPUTS: ${{ secrets.GCP_TERRAFORM_MANAGED_INPUTS_JSON }}
+        run: python3 -I .github/scripts/terraform_private_inputs.py stage-legacy "$RUNNER_TEMP/gcp-normal-private"
+      - name: Validate private Terraform inputs before Terraform credentials
+        run: python3 infra/gcp/scripts/terraform_normal_ops.py inputs
       - name: Mask identity fragments
         shell: bash
         env:
@@ -356,7 +402,6 @@ jobs:
       - name: Prepare independent native Plan
         id: prepared
         env:
-          NORMAL_INPUTS_JSON: ${{ secrets.GCP_TERRAFORM_MANAGED_INPUTS_JSON }}
           GCP_ACCESS_TOKEN: ${{ steps.normal_gcp.outputs.access_token }}
         run: python3 infra/gcp/scripts/terraform_normal_ops.py prepare
       # Compare per-job HMAC outputs in the GitHub expression engine only.
@@ -379,7 +424,6 @@ jobs:
         id: normal
         if: ${{ steps.prepared.outputs.digest == needs.normal_plan.outputs.digest && steps.prepared.outputs.digest != '' }}
         env:
-          NORMAL_INPUTS_JSON: ${{ secrets.GCP_TERRAFORM_MANAGED_INPUTS_JSON }}
           GCP_ACCESS_TOKEN: ${{ steps.normal_gcp.outputs.access_token }}
           NORMAL_PLAN_TIME: ${{ needs.normal_plan.outputs.plan_time }}
         run: python3 infra/gcp/scripts/terraform_normal_ops.py apply

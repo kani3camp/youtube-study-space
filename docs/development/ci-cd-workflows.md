@@ -137,7 +137,7 @@ GitHub Actions のワークフローを「人間が実行したいユースケ�
   - WIF condition と AWS trust は手動 dispatch 条件に PR 用条件を OR で加えます（`event_name == 'pull_request'`、`ref` が `refs/pull/<n>/merge` の形式、`workflow_ref == terraform.yml@` + `assertion.ref`、`job_workflow_ref` が同じ reusable の `@` + `assertion.ref`、Plan Environment 限定、repository / owner ID / actor は共通、GCP WIF のみ手動は `run_attempt == 1` で PR 節は正整数の attempt を許可）。
   - オーナーが最初に起動した DEV PR Plan に限り、GitHub が再実行を許可する write 権限保持者による **Re-run jobs / Re-run failed jobs** を許可します。初回の不変 `actor_id` は維持して PR 経路では `GITHUB_TRIGGERING_ACTOR` を制限しませんが、他者が最初に起動した Run はオーナーが再実行しても通りません。OIDC の `run_attempt` は今回の実行値と一致させ、コミット追加による `synchronize`（別 Run・attempt 1）と同一コミットの再実行（attempt 2 以降）を区別します。
   - `-lock=false` で実行するため、手動 Plan/Apply を待たせません（Apply は必ず fresh Plan を作成します）。
-- 同一リポジトリの PR ではワークフロー定義自体が PR 作成者の管理下にあるため、trust で実行コードを固定できません。そこで実行できる actor をオーナー（`actor_id == 54093651`）に限定し、write 権限を持つ協力者の PR では PR Plan を失敗させてオーナーが手動 Plan を実行します（協力者のジョブが DEV Environment の Secret を読めても、クラウド資格情報は actor 検査で取得できません）。AI エージェントなどの actor を追加する場合は、追加する claim と理由を PR で明示してから trust を広げます。
+- 同一リポジトリの PR ではワークフロー定義自体が PR 作成者の管理下にあるため、trust で実行コードを固定できません。そこで実行できる actor をオーナー（`actor_id == 54093651`）に限定し、write 権限を持つ協力者の PR では PR Plan を失敗させてオーナーが手動 Plan を実行します（協力者のジョブが DEV Environment の Secret を読めても、クラウド資格情報は actor 検査で取得できません。Secret Manager へ切り替えた対象の非公開入力も、読取主体の actor 検査で読めません）。AI エージェントなどの actor を追加する場合は、追加する claim と理由を PR で明示してから trust を広げます。
 - 結果は Job Summary と check に値を含まない要約（resource type・操作・件数）のみ出し、plan ファイル・JSON・artifact・PR コメントは残しません（State 由来の値を PR 作成者の管理下にあるコードの外へ持ち出さないためです。詳細確認にはオーナーが手動 Plan を実行します）。
 - クラウド trust の `actor` は初回起動者であり再実行者を示さないため、この運用は信頼する write 権限保持者に「オーナー起動の DEV Plan の再実行」を委ねる前提です。write 権限の誤付与やアカウント侵害時には同じ SHA/ref のコードを再実行して DEV State や構成を参照され得るほか、外部依存・private inputs・クラウド状態は初回から変わり得ます。協力者自身が起動した PR Run の許可や手動 Plan/Apply・PROD の緩和は含みません。
 
@@ -146,6 +146,11 @@ GitHub Actions のワークフローを「人間が実行したいユースケ�
 - 「plan ジョブ → apply ジョブ内で独立して再 Plan → 保存した Plan とソース・State の HMAC digest 一致時のみ `terraform apply <plan-file>`」の方式を維持します（PR の plan ファイルは後日 Apply に使いません）。
 - `source SHA`・`environment`・`component` は dispatch 入力と `github.sha` で固定し、plan / apply ジョブ間で一致を検査します。
 - Apply は `workflow_dispatch` のみとし、Apply identity は既存のものを使って PR Plan identity とは共有しません。Production Apply は `terraform-prod-apply`（将来の `mypage-prod-apply` を含む）に required reviewers を設定して承認必須とします。
+
+#### 非公開入力（Plan 照合鍵・managed inputs・MyPage の実行設定）
+
+- 各 Plan / Apply job は、認証前の検査 → 非公開入力の取得 → 入力の検証 → Terraform 用の AWS / GCP 認証の順に進みます。取得元は対象（Core / MyPage × DEV / PROD）ごとに [`terraform_private_inputs.py`](../../.github/scripts/terraform_private_inputs.py) で固定し、`secret-manager` の対象は専用 WIF pool の主体が Secret 単位の読取権限で固定版を読みます。取得の失敗は停止し、旧 Environment Secret へ自動では切り替えません。
+- 旧経路（`github-environment`）は移行期間だけで、オーナーの `terraform.yml` からだけ使えます。DEV 専用入口と image build は使えません。DEV の委任（4.6）は DEV の Core と MyPage を Secret Manager に切り替え、旧 Secret を撤去した後に行います。手順・読取主体・鍵更新・復旧は [Terraform の非公開入力](../../infra/gcp/docs/terraform-private-inputs.md) が正本です。
 
 #### MyPage の削除を含む Plan
 

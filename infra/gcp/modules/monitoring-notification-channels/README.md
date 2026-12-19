@@ -6,7 +6,7 @@ Both roots own an existing operator-created channel by import at `module.notific
 
 ## Current inputs and operation
 
-The authenticated workflow reads `GCP_TERRAFORM_MANAGED_INPUTS_JSON` from the matching Plan/Apply GitHub Environments. Maintain the environment-specific values in that payload's `tfvars`:
+The authenticated workflow reads the Core managed inputs from the source pinned for each environment ([private inputs](../../docs/terraform-private-inputs.md): the Secret Manager secret `terraform-core-normal-inputs`, or the legacy `GCP_TERRAFORM_MANAGED_INPUTS_JSON` Environment secret while that environment is not yet switched). Maintain the environment-specific values in that payload's `tfvars`:
 
 - `manage_primary_email`: keep ownership selected for an already managed channel.
 - `primary_email_address`: private destination address.

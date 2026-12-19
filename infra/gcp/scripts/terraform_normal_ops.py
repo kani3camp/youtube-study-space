@@ -153,11 +153,39 @@ def private(env):
     return root
 
 
+def private_inputs_module():
+    # The reader/stager shared with MyPage; its manifest format and pinned
+    # versions are reviewed code at this control SHA.
+    import importlib.util
+    path = REPO / '.github/scripts/terraform_private_inputs.py'
+    spec = importlib.util.spec_from_file_location('terraform_private_inputs', path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def staged_input(env):
+    """The managed inputs staged in this job's private dir after the credentialless checks.
+
+    terraform_private_inputs.py put them there from the pinned Secret Manager
+    version (or the explicit legacy owner path). Nothing falls back to step env.
+    """
+    module = private_inputs_module()
+    event = 'pull_request' if env.get('NORMAL_MODE') == 'pr-plan' else 'workflow_dispatch'
+    try:
+        values = module.read_staged(private(env), 'core-' + env['NORMAL_TARGET'], env['NORMAL_ROLE'], event)
+    except module.Stop:
+        need(False)
+    value = values.get('normal_inputs')
+    need(type(value) is str and value != '')
+    return value
+
+
 def inputs(env):
     # Keep the adopted 31-resource selection/private inventory, without coupling
     # ordinary development to the migration manifest or resource-type catalog.
     project = target_project(env)
-    value = common.decode_input_transport(env.get('NORMAL_INPUTS_JSON', '').encode())
+    value = common.decode_input_transport(staged_input(env).encode())
     need(type(value['tfvars']) is dict and value['tfvars'].get('project_id') == project)
     need(re.fullmatch('[0-9a-f]{64}', value.get('plan_integrity_key', '')) is not None)
     raw = selected_source.read_file(env, REPO, 'infra/gcp/environments/' + env['NORMAL_TARGET'] + '/normal.tfvars.json')
@@ -850,14 +878,22 @@ def main():
             if env['NORMAL_MODE'] != 'pr-plan':
                 selected_source.publish(env, selected_source.resolve(env))
         elif operation == 'stage':
+            # Credentialless: the request, source checkout and review file only.
+            # Private inputs are read after this and validated by 'inputs'.
             context(env, env['NORMAL_ROLE'])
             if selected_source.separate_checkout(env):
                 selected_source.verify_checkout(env, REPO, common.run)
-            inputs(env)
             review(env['NORMAL_TARGET'], env)
             root = private(env)
             need(not root.exists())
             root.mkdir(mode=0o700)
+        elif operation == 'inputs':
+            # Before any Terraform/State credential: the staged private inputs
+            # must decode and belong to this target. The key is masked for
+            # every later step; it is never printed otherwise.
+            context(env, env['NORMAL_ROLE'])
+            _, key = inputs(env)
+            print('::add-mask::' + key.hex(), flush=True)
         elif operation == 'oidc':
             oidc(env)
         elif operation == 'execute':

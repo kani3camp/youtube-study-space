@@ -2,7 +2,7 @@
 """MyPage基盤のTerraform Planを作り、検査し、承認後に適用するための実行役。元のクラウド出力は非公開のまま保つ。
 
 目的: 検査を通ったPlanだけを同じ内容のまま適用し、公開する要約には値や名前を出さない。未知のリソースや削除が紛れ込む事故を防ぐ。
-使われる場面: MyPage Foundation Authenticated ワークフロー(.github/workflows/mypage-foundation-authenticated.yml)の preflight・oidc・execute・apply・cleanup の各ステップ。image_ops.py や read_metrics_live.py からも部品として読み込まれる。
+使われる場面: MyPage Foundation Authenticated ワークフロー(.github/workflows/mypage-foundation-authenticated.yml)の preflight・inputs・oidc・execute・apply・cleanup の各ステップ。image_ops.py や read_metrics_live.py からも部品として読み込まれる。
 失敗したとき: 基盤のPlanまたはApplyが中断される。自動の再試行はしない。
 なくした場合: MyPage基盤のPlan・Applyワークフローが動かなくなる。
 """
@@ -164,7 +164,6 @@ def preflight(env):
     need(env.get("MYPAGE_GCP_SERVICE_ACCOUNT") == expected_sa)
     need(re.fullmatch(r"projects/[0-9]+/locations/global/workloadIdentityPools/mypage-foundation/providers/github-actions",
                       env.get("MYPAGE_GCP_WIF_PROVIDER", "")))
-    need(len(env.get("MYPAGE_PLAN_HMAC_KEY", "")) >= 32)
     root = directory(env)
     need(not root.exists())
     root.mkdir(mode=0o700)
@@ -173,10 +172,52 @@ def preflight(env):
                "encrypt": True, "use_lockfile": True, "workspace_key_prefix": contract.WORKSPACE_PREFIX,
                "allowed_account_ids": [env["MYPAGE_STATE_ACCOUNT"]]}
     (root / "backend.json").write_bytes(contract.canonical(backend))
+    # 非公開入力（Plan照合鍵・実行設定）はこの後のstepが置き、inputsが検証する。
+    print("Environment-bound foundation preflight passed; no cloud credentials requested yet.")
+
+
+def private_inputs_module():
+    # Core と共有する取得・配置の部品。manifest の形式と固定の数値版は、このSHAのレビュー済みコード。
+    import importlib.util
+    path = REPO / ".github/scripts/terraform_private_inputs.py"
+    spec = importlib.util.spec_from_file_location("terraform_private_inputs", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def staged_inputs(env):
+    """このjobの非公開ディレクトリに置かれた入力（Secret Managerの固定版、または明示した旧経路）。
+
+    環境変数からは読まない。値がNoneなのは、レビュー済みの固定設定で「意図的に未設定」とした入力だけ。
+    """
+    module = private_inputs_module()
+    target = "mypage-dev" if contract.TARGET == "development" else "mypage-prod"
+    try:
+        return module.read_staged(directory(env), target, env["MYPAGE_ROLE"], env.get("GITHUB_EVENT_NAME"))
+    except module.Stop:
+        contract.need(False, "private-inputs-staged")
+
+
+def plan_hmac_key(env):
+    key = staged_inputs(env).get("plan_hmac_key")
+    contract.need(type(key) is str and len(key) >= 32, "private-inputs-plan-key")
+    return key
+
+
+def validate_inputs(env):
+    """Terraform用のAWS / GCP認証より前に、置かれた非公開入力を検証し、実行設定をvar-fileにする。"""
+    kind = env["MYPAGE_ROLE"]
+    contract.context(env, kind)
+    root = directory(env)
+    need(root.is_dir() and not root.is_symlink())
+    if not contract.is_pr(env):
+        # PR Planはcommitmentを作らないので、照合鍵を読まない（置かれてもいない）。
+        print("::add-mask::" + plan_hmac_key(env), flush=True)
     value = runtime_settings(env)
     if value is not None:
         (root / "runtime-settings.json").write_bytes(contract.canonical({"runtime_settings": value}))
-    print("Environment-bound foundation preflight passed; no cloud credentials requested yet.")
+    print("Private foundation inputs validated; Terraform credentials not requested yet.")
 
 
 def oidc(env, *, image=False):
@@ -281,11 +322,15 @@ def reject_unowned_resources(env, plan):
 
 
 def runtime_settings(env):
-    """Environmentの実行設定を返す。未設定（初回構築でSecret値・imageがまだ無い）ならNone。"""
-    raw = env.get("MYPAGE_RUNTIME_SETTINGS_JSON", "")
-    if raw == "":
+    """置かれた実行設定を返す。意図的な未設定（初回構築でSecret値・imageがまだ無い）ならNone。"""
+    return parse_runtime_settings(staged_inputs(env).get("runtime_settings"), env)
+
+
+def parse_runtime_settings(raw, env):
+    """rawがNone（固定設定で明示した未設定）ならNone。文字列は空を含めて検証し、未設定とはみなさない。"""
+    if raw is None:
         return None
-    need(len(raw.encode()) <= 65536)
+    need(type(raw) is str and 0 < len(raw.encode()) <= 65536)
     def pairs(items):
         result = {}
         for key, value in items:
@@ -293,6 +338,7 @@ def runtime_settings(env):
             result[key] = value
         return result
     parsed = json.loads(raw, object_pairs_hook=pairs)
+    need(type(parsed) is dict)
     # Environment secrets may retain these retired keys. Drop them before
     # validating or writing tfvars; all other unknown fields stay fail-closed.
     # The consent versions are source constants (system/core/mypage/policy.go).
@@ -603,7 +649,7 @@ def prepare(env):
     if kind == "plan":
         publish_plan_summary(env, plan, deletions)
     require_deletion_opt_in(env, deletions)
-    digest = contract.commitment(plan, version, env["GITHUB_SHA"], env["MYPAGE_PLAN_HMAC_KEY"])
+    digest = contract.commitment(plan, version, env["GITHUB_SHA"], plan_hmac_key(env))
     (root / "prepared.json").write_bytes(contract.canonical({"sha256": hashlib.sha256(saved.read_bytes()).hexdigest(), "source": env["GITHUB_SHA"]}))
     if value is not None and value["read_metrics_from_revision"]:
         (root / "metrics-state-version.json").write_bytes(contract.canonical(version))
@@ -666,6 +712,8 @@ def main():
                 shutil.rmtree(path)
         elif command == "preflight":
             preflight(os.environ)
+        elif command == "inputs":
+            validate_inputs(os.environ)
         elif command == "oidc":
             oidc(os.environ)
         elif command == "execute":

@@ -60,7 +60,7 @@
 | `MYPAGE_BACKEND_ROLE_ARN` / `MYPAGE_BACKEND_ROLE_ID` | Plan または Apply 専用ロールの ARN / RoleId |
 | `MYPAGE_GCP_WIF_PROVIDER` | Dev プロジェクト番号の `mypage-foundation/providers/github-actions` |
 | `MYPAGE_GCP_SERVICE_ACCOUNT` | `mypage-foundation-plan@...` または `mypage-foundation-apply@...` |
-| `MYPAGE_PLAN_HMAC_KEY` | Plan / Apply で共有する 32 文字以上の乱数キー（他用途へ流用しない） |
+| `MYPAGE_PLAN_HMAC_KEY` | Plan / Apply で共有する 32 文字以上の乱数キー（他用途へ流用しない）。取得元が `secret-manager` の対象では Environment に置かず、Secret Manager の `terraform-mypage-plan-hmac-key` に置く（[非公開入力](../../gcp/docs/terraform-private-inputs.md)） |
 
 ---
 

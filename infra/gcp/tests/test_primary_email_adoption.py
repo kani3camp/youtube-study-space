@@ -131,12 +131,12 @@ class PrimaryEmailAdoption(unittest.TestCase):
     def test_public_inputs_cannot_select_the_adoption_or_carry_its_private_values(self):
         transport = {'schema_version': 'gcp-migration-inputs-v1', 'manifest': {}, 'plan_integrity_key': 'a' * 64,
                      'tfvars': {'project_id': PROJECT}}
-        environment = {'NORMAL_TARGET': 'prod', 'NORMAL_INPUTS_JSON': json.dumps(transport)}
-        with patch.object(ops.common, 'decode_input_transport', return_value=transport), \
+        environment = {'NORMAL_TARGET': 'prod'}
+        with patch.object(ops, 'staged_input', return_value='staged'), patch.object(ops.common, 'decode_input_transport', return_value=transport), \
                 patch.object(ops.selected_source, 'read_file', return_value=b'{}'):
             self.assertEqual(ops.inputs(environment)[0], {'project_id': PROJECT})
         for key in sorted(adoption.PRIVATE_KEYS):
-            with self.subTest(key=key), patch.object(ops.common, 'decode_input_transport', return_value=transport), \
+            with self.subTest(key=key), patch.object(ops, 'staged_input', return_value='staged'), patch.object(ops.common, 'decode_input_transport', return_value=transport), \
                     patch.object(ops.selected_source, 'read_file', return_value=json.dumps({key: True}).encode()), \
                     self.assertRaises(ValueError):
                 ops.inputs(environment)

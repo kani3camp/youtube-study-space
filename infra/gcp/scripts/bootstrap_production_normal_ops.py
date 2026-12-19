@@ -199,11 +199,25 @@ def preflight_github():
              and all(item.get("type") in ("branch", None) for item in rules))
         names = [item.get("name") for item in rules]
         need(names == ["main"])  # Main is the sole PROD Environment branch.
-        secrets = gh(base + "/secrets")
-        need({"GCP_TERRAFORM_MANAGED_INPUTS_JSON",
-              "AWS_TERRAFORM_BACKEND_ROLE_ARN", "AWS_TERRAFORM_BACKEND_ROLE_ID",
-              "AWS_TERRAFORM_STATE_BUCKET", "AWS_TERRAFORM_STATE_ACCOUNT_ID"}
-             <= {s.get("name") for s in secrets.get("secrets", [])})
+        secrets = {s.get("name") for s in gh(base + "/secrets").get("secrets", [])}
+        need({"AWS_TERRAFORM_BACKEND_ROLE_ARN", "AWS_TERRAFORM_BACKEND_ROLE_ID",
+              "AWS_TERRAFORM_STATE_BUCKET", "AWS_TERRAFORM_STATE_ACCOUNT_ID"} <= secrets)
+        # The managed inputs are never required here: after the Secret Manager
+        # switch, recovery must not depend on (or re-create) the old secret.
+        need(private_inputs_source() != "secret-manager" or LEGACY_INPUTS_SECRET not in secrets)
+
+
+LEGACY_INPUTS_SECRET = "GCP_TERRAFORM_MANAGED_INPUTS_JSON"
+
+
+def private_inputs_source():
+    """core-prod の非公開入力の取得元（.github/scripts/terraform_private_inputs.py の固定値）。"""
+    import importlib.util
+    path = Path(__file__).resolve().parents[3] / ".github/scripts/terraform_private_inputs.py"
+    spec = importlib.util.spec_from_file_location("terraform_private_inputs", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module.TARGETS["core-prod"]["source"]
 
 
 def production_permissions(catalog, baseline):

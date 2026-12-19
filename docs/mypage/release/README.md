@@ -189,7 +189,7 @@ Go 変更の必須検査は [AGENTS.md](../../../AGENTS.md) に従い生成後�
   - 手動実行は実行ブランチの HEAD を配備するため、HEAD が進んでいると同じコミットから画面を配備できません。そのときや、原因を直すまで利用者を止めたくないときは、`Deploy MyPage API` の `mode=deploy-existing` で、公開中の画面と同じ同意版の既知の digest と source SHA に API を戻します（[手動配備・ロールバック](backend-ci.md#手動配備ロールバック)）。原因を直してから、あらためて API、画面の順で配備します。
   - 揃えた後は、すでに開いている旧版のタブを再読み込みしてもらい、実ブラウザで両方の経路（ログインの開始と、依頼の本人確認のリンク）を確認します。
 - Backend は旧環境変数 `MYPAGE_PRIVACY_VERSION` / `MYPAGE_TERMS_VERSION` を参照せず、Terraform もこの 2 変数を Cloud Run に設定しません。既存の Service に残っている場合、次の基盤 Plan は 2 変数だけを外す in-place update を計画し、Plan 契約はこの更新だけを許可します（image・他の環境変数とその順序・Secret 参照・権限・トラフィックの変更や置換が混ざれば停止します。2 変数が消えた後は該当しないため、許可は一度で失効します）。この Apply は新しいリビジョンを作るため、実行中は `Deploy MyPage API` を走らせないでください。
-- GitHub Environment の `MYPAGE_RUNTIME_SETTINGS_JSON` に残る旧 `privacy_version` / `terms_version` は読み込み時に除外されるため、編集は不要です。
+- 実行設定（`MYPAGE_RUNTIME_SETTINGS_JSON`）に残る旧 `privacy_version` / `terms_version` は読み込み時に除外されるため、編集は不要です。
 - 同意版が変わると、旧版で同意したアカウントは次回ログイン時に再同意を求められます（DEV の旧版は `dev-draft-*-30102f3`、本番のプライバシーポリシーの旧版は `v1` と `v2`）。ログイン中の利用者は、ページを開き直したとき、または次のマイページ取得で `PRIVACY_RECONSENT_REQUIRED` を受け、ログアウトしてログイン画面で更新の案内とあらためての同意を求められます。同意を記録した後は、同じアカウントで続けて使えます。
 
 ### 静的配信キャッシュの仕様

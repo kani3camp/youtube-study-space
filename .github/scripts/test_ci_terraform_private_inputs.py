@@ -1,0 +1,440 @@
+"""Terraform の非公開入力の取得（.github/scripts/terraform_private_inputs.py）と、それを使う認証付き workflow の順序をテストする。
+
+目的: Plan 照合鍵・managed inputs・MyPage の実行設定が、認証前の検査より先や、Terraform 用の AWS / GCP 認証の後に
+読まれる、取得の失敗が旧経路や「未設定」に化ける、値やトークンがログ・ファイルに残る、image build の identity が
+読める、といった退行を防ぐ。オーナーの読取主体の用意（infra/gcp/scripts/bootstrap_private_inputs.py）の判定も見る。
+使われる場面: CI Repository の contracts 検査（.github/ci-validation/validate.sh の `unittest discover -p 'test_ci_*.py'`）。
+失敗したとき: CI Repository が失敗し、PR をマージできない。
+なくした場合: 非公開入力の取得順・fallback 禁止・Secret 単位の付与の契約が自動では検査されなくなる。
+"""
+import base64
+from contextlib import redirect_stderr, redirect_stdout
+import io
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+from test_ci_workflows import ROOT, load
+
+import terraform_private_inputs as inputs
+
+sys.path.insert(0, str(ROOT / 'infra/gcp/scripts'))
+import bootstrap_normal_ops as core_dev  # noqa: E402
+import bootstrap_private_inputs as bootstrap  # noqa: E402
+
+PAYLOADS = {'terraform-core-normal-inputs': '{"private":"core-wire-marker"}',
+            'terraform-mypage-plan-hmac-key': 'private-hmac-marker-' + 'k' * 32,
+            'terraform-mypage-runtime-settings': '{"private":"runtime-marker"}'}
+FEDERATED = 'private-federated-access-token-marker'
+REQUEST_TOKEN = 'private-actions-request-token-marker'
+
+
+def jwt(claims):
+    body = base64.urlsafe_b64encode(json.dumps(claims).encode()).decode().rstrip('=')
+    return 'header.' + body + '.signature-marker'
+
+
+class Response:
+    def __init__(self, value):
+        self.raw = json.dumps(value).encode()
+
+    def read(self, _limit=None):
+        return self.raw
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        return False
+
+
+class PrivateInputsTest(unittest.TestCase):
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temporary.cleanup)
+        self.runner_temp = Path(self.temporary.name)
+        self.private = self.runner_temp / 'gcp-normal-private'
+        self.private.mkdir(mode=0o700)
+
+    def env(self, target='core-dev', role='plan', event='workflow_dispatch', **changes):
+        spec = inputs.TARGETS[target]
+        ref = 'refs/pull/7/merge' if event == 'pull_request' else ('refs/heads/main' if target.endswith('prod') else 'refs/heads/dev')
+        values = {'PRIVATE_INPUTS_TARGET': target, 'PRIVATE_INPUTS_ROLE': role, 'GITHUB_EVENT_NAME': event,
+                  'GITHUB_REPOSITORY': inputs.REPOSITORY, 'GITHUB_REPOSITORY_ID': '340900071',
+                  'GITHUB_REPOSITORY_OWNER_ID': '54093651', 'GITHUB_SHA': 'a' * 40, 'GITHUB_REF': ref,
+                  'GITHUB_WORKFLOW_REF': inputs.WORKFLOWS + 'terraform.yml@' + ref,
+                  'GITHUB_ACTOR': 'kani3camp', 'GITHUB_ACTOR_ID': '54093651', 'GITHUB_RUN_ID': '99',
+                  'GITHUB_RUN_ATTEMPT': '1', 'RUNNER_TEMP': str(self.runner_temp),
+                  'ACTIONS_ID_TOKEN_REQUEST_URL': 'https://token.invalid/request?x=1',
+                  'ACTIONS_ID_TOKEN_REQUEST_TOKEN': REQUEST_TOKEN}
+        values['_claims'] = {
+            'aud': 'https://iam.googleapis.com/' + inputs.provider(spec),
+            'iss': 'https://token.actions.githubusercontent.com', 'repository_id': '340900071',
+            'repository_owner_id': '54093651', 'repository': inputs.REPOSITORY,
+            'environment': spec['environments'][role], 'event_name': event, 'ref': ref, 'sha': 'a' * 40,
+            'workflow_sha': 'a' * 40, 'job_workflow_sha': 'a' * 40,
+            'job_workflow_ref': inputs.WORKFLOWS + spec['reusable'] + '@' + ref,
+            'workflow_ref': values['GITHUB_WORKFLOW_REF'], 'actor_id': '54093651', 'run_id': '99', 'run_attempt': '1'}
+        values.update(changes)
+        return values
+
+    def fake_cloud(self, env, *, sts=200, access=200, payloads=None, crc=None, name=None, claims=None):
+        """Return (urlopen, calls). Each call is (url, body or None)."""
+        calls = []
+        payloads = PAYLOADS if payloads is None else payloads
+        spec = inputs.TARGETS[env['PRIVATE_INPUTS_TARGET']]
+
+        def urlopen(request, timeout=None):
+            url = request.full_url
+            calls.append((url, request.data))
+            if url.startswith('https://token.invalid/'):
+                self.assertEqual(request.get_header('Authorization'), 'Bearer ' + REQUEST_TOKEN)
+                return Response({'value': jwt(claims or env['_claims'])})
+            if url == 'https://sts.googleapis.com/v1/token':
+                if sts != 200:
+                    raise inputs.urllib.error.HTTPError(url, sts, 'private-sts-reason', None, io.BytesIO(b'private-body'))
+                body = json.loads(request.data)
+                self.assertEqual(body['audience'], '//iam.googleapis.com/' + inputs.provider(spec))
+                return Response({'access_token': FEDERATED, 'token_type': 'Bearer'})
+            self.assertEqual(request.get_header('Authorization'), 'Bearer ' + FEDERATED)
+            if access != 200:
+                raise inputs.urllib.error.HTTPError(url, access, 'private-access-reason', None, io.BytesIO(b'private-body'))
+            secret = url.split('/secrets/')[1].split('/versions/')[0]
+            version = url.split('/versions/')[1].removesuffix(':access')
+            data = payloads[secret].encode()
+            return Response({'name': name or ('projects/' + spec['project_number'] + '/secrets/' + secret + '/versions/' + version),
+                             'payload': {'data': base64.b64encode(data).decode(),
+                                         'dataCrc32c': str(inputs.crc32c(data) if crc is None else crc)}})
+        return urlopen, calls
+
+    def run_cli(self, argv, env, urlopen=None, sources=None):
+        out, err = io.StringIO(), io.StringIO()
+        patches = [patch.object(inputs.urllib.request, 'urlopen', side_effect=urlopen or self.fail_network)]
+        for target, source in (sources or {}).items():
+            patches.append(patch.dict(inputs.TARGETS[target], {'source': source}))
+        for item in patches:
+            item.start()
+        try:
+            with redirect_stdout(out), redirect_stderr(err):
+                code = inputs.main(['terraform_private_inputs.py', *argv], {k: v for k, v in env.items() if not k.startswith('_')})
+        finally:
+            for item in reversed(patches):
+                item.stop()
+        return code, out.getvalue(), err.getvalue()
+
+    def fail_network(self, *_args, **_kwargs):
+        raise AssertionError('no network call expected')
+
+    def assert_nothing_private(self, *texts):
+        for text in texts:
+            for marker in (*PAYLOADS.values(), FEDERATED, REQUEST_TOKEN, 'signature-marker', 'private-'):
+                self.assertNotIn(marker, text)
+
+    # --- fixed configuration -------------------------------------------------
+
+    def test_targets_pin_numeric_versions_per_secret_and_keep_pr_and_production_bounded(self):
+        self.assertEqual(set(inputs.TARGETS), {'core-dev', 'core-prod', 'mypage-dev', 'mypage-prod'})
+        sys.path.insert(0, str(ROOT / 'infra/mypage-platform/scripts'))
+        import foundation_contract
+        for name, spec in inputs.TARGETS.items():
+            with self.subTest(target=name):
+                self.assertIn(spec['source'], inputs.SOURCES)
+                mypage = foundation_contract.TARGETS['production' if name.endswith('prod') else 'development']
+                self.assertEqual((spec['project'], spec['project_number']), (mypage['project'], mypage['project_number']))
+                self.assertEqual(spec['pool'], name.split('-')[0] + '-tf-inputs')
+                for key, item in spec['inputs'].items():
+                    version = item['version']
+                    self.assertTrue(version is None and item.get('optional') is True
+                                    or isinstance(version, str) and version.isdigit() and not version.startswith('0'))
+                    self.assertTrue(item['secret'].startswith('terraform-'))
+                    # Production and every Plan HMAC key are dispatch-only; a PR never reads a key.
+                    if name.endswith('prod') or key == 'plan_hmac_key':
+                        self.assertEqual(item['events'], (inputs.DISPATCH,))
+                    for member in inputs.accessors(spec, key):
+                        self.assertTrue(member.startswith('principal://iam.googleapis.com/projects/' + spec['project_number'] +
+                                                          '/locations/global/workloadIdentityPools/' + spec['pool'] + '/subject/340900071:'))
+                        self.assertNotIn('principalSet', member)
+                        self.assertFalse(member.endswith('-apply:pull_request'))
+        # MyPage never reads a Terraform managed-inputs secret, and Core never reads MyPage's.
+        self.assertEqual(set(inputs.TARGETS['core-dev']['inputs']), {'normal_inputs'})
+        self.assertEqual(set(inputs.TARGETS['mypage-dev']['inputs']), {'plan_hmac_key', 'runtime_settings'})
+
+    # --- Secret Manager read --------------------------------------------------
+
+    def test_fetch_reads_only_the_pinned_versions_and_writes_one_private_file(self):
+        for target in ('core-dev', 'mypage-prod'):
+            with self.subTest(target=target):
+                directory = self.runner_temp / (target + '-private')
+                directory.mkdir(mode=0o700)
+                env = self.env(target)
+                urlopen, calls = self.fake_cloud(env)
+                code, out, err = self.run_cli(['fetch', str(directory)], env, urlopen, {target: inputs.SECRET_MANAGER})
+                self.assertEqual(code, 0, err)
+                self.assert_nothing_private(out, err)
+                self.assertEqual(sorted(p.name for p in directory.iterdir()), [inputs.MANIFEST])
+                manifest = directory / inputs.MANIFEST
+                self.assertEqual(manifest.stat().st_mode & 0o777, 0o600)
+                spec = inputs.TARGETS[target]
+                urls = [url for url, _ in calls]
+                self.assertEqual(urls[1], 'https://sts.googleapis.com/v1/token')
+                expected = sorted('https://secretmanager.googleapis.com/v1/projects/' + spec['project'] + '/secrets/' + item['secret'] +
+                                  '/versions/' + item['version'] + ':access' for item in spec['inputs'].values())
+                self.assertEqual(sorted(urls[2:]), expected)
+                with patch.dict(inputs.TARGETS[target], {'source': inputs.SECRET_MANAGER}):
+                    values = inputs.read_staged(directory, target, 'plan', 'workflow_dispatch')
+                self.assertEqual(values, {key: PAYLOADS[item['secret']] for key, item in spec['inputs'].items()})
+                # Tokens stay in memory: nothing but the manifest exists and it holds no token.
+                for marker in (FEDERATED, REQUEST_TOKEN, 'signature-marker'):
+                    self.assertNotIn(marker, manifest.read_text())
+
+    def test_every_read_failure_stops_without_a_manifest_or_private_diagnostics(self):
+        cases = {
+            'exchange': dict(sts=403),
+            'access': dict(access=403),
+            'payload': dict(crc=1),
+        }
+        for phase, change in cases.items():
+            with self.subTest(phase=phase):
+                env = self.env('mypage-dev')
+                urlopen, _ = self.fake_cloud(env, **change)
+                code, out, err = self.run_cli(['fetch', str(self.private)], env, urlopen, {'mypage-dev': inputs.SECRET_MANAGER})
+                self.assertEqual(code, 1)
+                self.assertIn('phase=' + phase, err)
+                self.assert_nothing_private(out, err)
+                self.assertFalse((self.private / inputs.MANIFEST).exists())
+        env = self.env('mypage-dev')
+        for name, payloads in (('wrong-version', None), ('empty', dict(PAYLOADS, **{'terraform-mypage-runtime-settings': ''}))):
+            with self.subTest(case=name):
+                urlopen, _ = self.fake_cloud(env, payloads=payloads,
+                                             name='projects/48101442817/secrets/terraform-mypage-plan-hmac-key/versions/2' if payloads is None else None)
+                code, _, err = self.run_cli(['fetch', str(self.private)], env, urlopen, {'mypage-dev': inputs.SECRET_MANAGER})
+                self.assertEqual(code, 1)
+                self.assertIn('phase=payload', err)
+                self.assertFalse((self.private / inputs.MANIFEST).exists())
+
+    def test_claims_for_another_environment_or_caller_never_reach_google_sts(self):
+        env = self.env('core-dev', role='apply')
+        for key, value in (('environment', 'terraform-dev-plan'), ('job_workflow_ref', inputs.WORKFLOWS + 'evil.yml@refs/heads/dev'),
+                           ('workflow_ref', inputs.WORKFLOWS + 'evil.yml@refs/heads/dev'), ('repository_id', '1'),
+                           ('aud', 'sts.amazonaws.com')):
+            with self.subTest(claim=key):
+                urlopen, calls = self.fake_cloud(env, claims=env['_claims'] | {key: value})
+                code, _, err = self.run_cli(['fetch', str(self.private)], env, urlopen, {'core-dev': inputs.SECRET_MANAGER})
+                self.assertEqual(code, 1)
+                self.assertIn('phase=claims', err)
+                self.assertNotIn('https://sts.googleapis.com/v1/token', [url for url, _ in calls])
+
+    def test_production_and_apply_never_read_for_a_pull_request(self):
+        for target, role in (('core-prod', 'plan'), ('mypage-prod', 'plan'), ('core-dev', 'apply'), ('mypage-dev', 'apply')):
+            with self.subTest(target=target, role=role):
+                env = self.env(target, role=role, event='pull_request')
+                code, _, err = self.run_cli(['fetch', str(self.private)], env, None, {target: inputs.SECRET_MANAGER})
+                self.assertEqual(code, 1)
+                self.assertIn('phase=context', err)
+
+    def test_pr_plan_reads_runtime_settings_but_never_the_mypage_plan_key(self):
+        env = self.env('mypage-dev', event='pull_request')
+        urlopen, calls = self.fake_cloud(env)
+        code, _, err = self.run_cli(['fetch', str(self.private)], env, urlopen, {'mypage-dev': inputs.SECRET_MANAGER})
+        self.assertEqual(code, 0, err)
+        self.assertFalse(any('terraform-mypage-plan-hmac-key' in url for url, _ in calls))
+        with patch.dict(inputs.TARGETS['mypage-dev'], {'source': inputs.SECRET_MANAGER}):
+            self.assertEqual(set(inputs.read_staged(self.private, 'mypage-dev', 'plan', 'pull_request')), {'runtime_settings'})
+
+    def test_only_a_reviewed_optional_unset_skips_the_read(self):
+        runtime = dict(inputs.TARGETS['mypage-dev']['inputs']['runtime_settings'], version=None)
+        key = dict(inputs.TARGETS['mypage-dev']['inputs']['plan_hmac_key'], version=None)
+        env = self.env('mypage-dev', event='pull_request')
+        with patch.dict(inputs.TARGETS['mypage-dev']['inputs'], {'runtime_settings': runtime}):
+            code, _, err = self.run_cli(['fetch', str(self.private)], env, None, {'mypage-dev': inputs.SECRET_MANAGER})
+            self.assertEqual(code, 0, err)
+            with patch.dict(inputs.TARGETS['mypage-dev'], {'source': inputs.SECRET_MANAGER}):
+                self.assertEqual(inputs.read_staged(self.private, 'mypage-dev', 'plan', 'pull_request'), {'runtime_settings': None})
+        (self.private / inputs.MANIFEST).unlink()
+        with patch.dict(inputs.TARGETS['mypage-dev']['inputs'], {'plan_hmac_key': key}):
+            code, _, err = self.run_cli(['fetch', str(self.private)], self.env('mypage-dev'), None, {'mypage-dev': inputs.SECRET_MANAGER})
+        self.assertEqual(code, 1)
+        self.assertIn('phase=source', err)
+
+    # --- explicit source, no fallback ---------------------------------------
+
+    def test_sources_are_exclusive_and_a_failed_read_never_uses_the_legacy_secret(self):
+        env = self.env('core-dev', LEGACY_NORMAL_INPUTS='legacy-private-value')
+        urlopen, _ = self.fake_cloud(env, access=403)
+        code, _, _ = self.run_cli(['fetch', str(self.private)], env, urlopen, {'core-dev': inputs.SECRET_MANAGER})
+        self.assertEqual(code, 1)
+        self.assertFalse((self.private / inputs.MANIFEST).exists())
+        code, _, err = self.run_cli(['stage-legacy', str(self.private)], env, None, {'core-dev': inputs.SECRET_MANAGER})
+        self.assertEqual(code, 1)
+        self.assertIn('phase=source', err)
+        code, _, err = self.run_cli(['fetch', str(self.private)], env, None, {'core-dev': inputs.GITHUB_ENVIRONMENT})
+        self.assertEqual(code, 1)
+        self.assertIn('phase=source', err)
+        with tempfile.NamedTemporaryFile('r') as output:
+            code, _, _ = self.run_cli(['source'], env | {'GITHUB_OUTPUT': output.name}, None, {'core-dev': inputs.SECRET_MANAGER})
+            self.assertEqual((code, output.read()), (0, 'source=secret-manager\n'))
+
+    def test_legacy_path_is_only_the_owners_terraform_caller(self):
+        env = self.env('mypage-dev', LEGACY_PLAN_HMAC_KEY='k' * 32, LEGACY_RUNTIME_SETTINGS='')
+        code, _, err = self.run_cli(['stage-legacy', str(self.private)], env, None, {'mypage-dev': inputs.GITHUB_ENVIRONMENT})
+        self.assertEqual(code, 0, err)
+        with patch.dict(inputs.TARGETS['mypage-dev'], {'source': inputs.GITHUB_ENVIRONMENT}):
+            # The legacy empty runtime settings keep their meaning (base-only); the key is required.
+            self.assertEqual(inputs.read_staged(self.private, 'mypage-dev', 'plan', 'workflow_dispatch'),
+                             {'plan_hmac_key': 'k' * 32, 'runtime_settings': None})
+        for change in ({'GITHUB_WORKFLOW_REF': inputs.WORKFLOWS + 'terraform-dev.yml@refs/heads/dev'},
+                       {'GITHUB_ACTOR_ID': '370935761', 'GITHUB_ACTOR': 'chee-su'},
+                       {'LEGACY_PLAN_HMAC_KEY': ''}):
+            with self.subTest(change=sorted(change)):
+                (self.private / inputs.MANIFEST).unlink(missing_ok=True)
+                code, _, err = self.run_cli(['stage-legacy', str(self.private)], env | change, None,
+                                            {'mypage-dev': inputs.GITHUB_ENVIRONMENT})
+                self.assertEqual(code, 1)
+                self.assertFalse((self.private / inputs.MANIFEST).exists())
+
+    # --- private directory and staged file -----------------------------------
+
+    def test_private_directory_and_staged_file_are_owner_only(self):
+        env = self.env('core-dev', LEGACY_NORMAL_INPUTS='x')
+        loose = self.runner_temp / 'loose'
+        loose.mkdir(mode=0o755)
+        loose.chmod(0o755)
+        nested = self.private / 'nested'
+        nested.mkdir(mode=0o700)
+        link = self.runner_temp / 'link'
+        link.symlink_to(self.private)
+        for directory in (loose, nested, link, Path('relative')):
+            with self.subTest(directory=directory.name):
+                code, _, err = self.run_cli(['stage-legacy', str(directory)], env, None, {'core-dev': inputs.GITHUB_ENVIRONMENT})
+                self.assertEqual(code, 1)
+                self.assertIn('phase=directory', err)
+        code, _, _ = self.run_cli(['stage-legacy', str(self.private)], env, None, {'core-dev': inputs.GITHUB_ENVIRONMENT})
+        self.assertEqual(code, 0)
+        code, _, err = self.run_cli(['stage-legacy', str(self.private)], env, None, {'core-dev': inputs.GITHUB_ENVIRONMENT})
+        self.assertEqual(code, 1)  # never overwritten
+        with patch.dict(inputs.TARGETS['core-dev'], {'source': inputs.GITHUB_ENVIRONMENT}):
+            for target, role, event in (('core-prod', 'plan', 'workflow_dispatch'), ('core-dev', 'apply', 'workflow_dispatch'),
+                                        ('core-dev', 'plan', 'pull_request')):
+                with self.subTest(target=target, role=role, event=event), self.assertRaises(inputs.Stop):
+                    inputs.read_staged(self.private, target, role, event)
+            (self.private / inputs.MANIFEST).chmod(0o644)
+            with self.assertRaises(inputs.Stop):
+                inputs.read_staged(self.private, 'core-dev', 'plan', 'workflow_dispatch')
+        (self.private / inputs.MANIFEST).chmod(0o600)
+        with patch.dict(inputs.TARGETS['core-dev'], {'source': inputs.SECRET_MANAGER}), self.assertRaises(inputs.Stop):
+            inputs.read_staged(self.private, 'core-dev', 'plan', 'workflow_dispatch')
+
+    # --- reader identity conditions ------------------------------------------
+
+    def test_mypage_reader_admits_terraform_callers_but_never_image_builds(self):
+        for target in ('development', 'production'):
+            result = subprocess.run([sys.executable, '-I', 'infra/mypage-platform/scripts/foundation_contract.py',
+                                     'input-reader-condition'], cwd=ROOT, capture_output=True, text=True,
+                                    env={'PATH': os.environ.get('PATH', os.defpath), 'MYPAGE_TARGET': target})
+            with self.subTest(target=target):
+                self.assertEqual(result.returncode, 0, result.stderr)
+                condition = result.stdout
+                self.assertNotIn('deploy-mypage-', condition)
+                self.assertIn('terraform.yml', condition)
+                self.assertIn('"54093651"', condition)
+                self.assertNotIn('370935761', condition)
+                self.assertEqual('pull_request' in condition, target == 'development')
+                self.assertLessEqual(len(condition.strip()), 4096)
+        provider = subprocess.run([sys.executable, '-I', 'infra/mypage-platform/scripts/foundation_contract.py',
+                                   'provider-condition'], cwd=ROOT, capture_output=True, text=True,
+                                  env={'PATH': os.environ.get('PATH', os.defpath), 'MYPAGE_TARGET': 'development'})
+        # The foundation provider (shared with image builds) does admit the Deploy callers.
+        self.assertIn('deploy-mypage-api.yml', provider.stdout)
+
+    def test_core_reader_mirrors_the_reviewed_normal_conditions(self):
+        values = bootstrap.conditions('core-dev')
+        self.assertEqual(values['owner-only'], core_dev.condition())
+        self.assertNotIn('370935761', values['owner-only'])
+        if 'delegated' in values:
+            self.assertIn('terraform-dev.yml', values['delegated'])
+        self.assertEqual(bootstrap.conditions('core-prod'), {'owner-only': bootstrap.prod.CONDITION})
+        # keep: an unknown or changed condition is never silently replaced.
+        owner = values['owner-only']
+        self.assertEqual(bootstrap.desired_condition('core-dev', None, 'keep'), owner)
+        self.assertEqual(bootstrap.desired_condition('core-dev', owner, 'keep'), owner)
+        with self.assertRaises(ValueError):
+            bootstrap.desired_condition('core-dev', owner + ' || true', 'keep')
+        with self.assertRaises(ValueError):
+            bootstrap.desired_condition('core-prod', None, 'delegated')
+
+    def test_secret_policy_allows_only_this_targets_exact_accessors(self):
+        spec = inputs.TARGETS['mypage-dev']
+        members = inputs.accessors(spec, 'plan_hmac_key')
+        good = {'bindings': [{'role': bootstrap.ACCESSOR, 'members': members}]}
+        bootstrap.check_secret_policy(good, members)
+        foundation = 'serviceAccount:mypage-foundation-apply@test-youtube-study-space.iam.gserviceaccount.com'
+        pool = 'principalSet://iam.googleapis.com/projects/48101442817/locations/global/workloadIdentityPools/mypage-tf-inputs/*'
+        for bad in ({'bindings': [{'role': bootstrap.ACCESSOR, 'members': members + [foundation]}]},
+                    {'bindings': [{'role': bootstrap.ACCESSOR, 'members': members[:1]}]},
+                    {'bindings': [{'role': bootstrap.ACCESSOR, 'members': [pool]}]},
+                    {'bindings': [{'role': bootstrap.ACCESSOR, 'members': members},
+                                  {'role': 'roles/secretmanager.admin', 'members': [foundation]}]},
+                    {'bindings': [{'role': bootstrap.ACCESSOR, 'members': members, 'condition': {'expression': 'true'}}]}):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                bootstrap.check_secret_policy(bad, members)
+        roles = {'roles/run.admin': {'includedPermissions': ['run.services.get']},
+                 'roles/secretmanager.secretAccessor': {'includedPermissions': ['secretmanager.versions.access']}}
+        ok = {'bindings': [{'role': 'roles/run.admin', 'members': [foundation]}]}
+        bootstrap.readers_without_access('test-youtube-study-space', ok, roles.__getitem__)
+        leaked = {'bindings': [{'role': 'roles/secretmanager.secretAccessor', 'members': [foundation]}]}
+        with self.assertRaises(ValueError):
+            bootstrap.readers_without_access('test-youtube-study-space', leaked, roles.__getitem__)
+
+    # --- workflow order ---------------------------------------------------------
+
+    def test_reusables_read_private_inputs_after_checks_and_before_terraform_credentials(self):
+        jobs = {('gcp-terraform-authenticated.yml', 'normal_plan'): ('terraform_normal_ops.py', 'stage', 'plan'),
+                ('gcp-terraform-authenticated.yml', 'normal_apply'): ('terraform_normal_ops.py', 'stage', 'apply'),
+                ('mypage-foundation-authenticated.yml', 'foundation_plan'): ('foundation_ops.py', 'preflight', 'plan'),
+                ('mypage-foundation-authenticated.yml', 'foundation_apply'): ('foundation_ops.py', 'preflight', 'apply')}
+        legacy = {'GCP_TERRAFORM_MANAGED_INPUTS_JSON', 'MYPAGE_PLAN_HMAC_KEY', 'MYPAGE_RUNTIME_SETTINGS_JSON'}
+        for (name, job_name), (executor, check, role) in jobs.items():
+            job = load(ROOT / '.github/workflows' / name)['jobs'][job_name]
+            steps = job['steps']
+            with self.subTest(workflow=name, job=job_name):
+                for key in legacy:
+                    self.assertNotIn('secrets.' + key, json.dumps(job.get('env', {})))
+
+                def index(predicate):
+                    found = [i for i, step in enumerate(steps) if predicate(step)]
+                    self.assertEqual(len(found), 1)
+                    return found[0]
+
+                run = lambda text: (lambda step: text in step.get('run', ''))
+                uses = lambda text: (lambda step: text in step.get('uses', ''))
+                order = [index(run(executor + ' ' + check)), index(run('terraform_private_inputs.py source')),
+                         index(run('terraform_private_inputs.py fetch')), index(run('terraform_private_inputs.py stage-legacy')),
+                         index(run(executor + ' inputs')), index(run(executor + ' oidc')),
+                         index(uses('aws-actions/configure-aws-credentials')), index(uses('google-github-actions/auth'))]
+                self.assertEqual(order, sorted(order))
+                fetch, stage = steps[order[2]], steps[order[3]]
+                self.assertEqual(fetch['if'], "${{ steps.private_source.outputs.source == 'secret-manager' }}")
+                self.assertEqual(stage['if'], "${{ steps.private_source.outputs.source == 'github-environment' }}")
+                self.assertEqual(fetch['env']['PRIVATE_INPUTS_ROLE'], role)
+                self.assertEqual(stage['env']['PRIVATE_INPUTS_ROLE'], role)
+                self.assertNotIn('secrets.', json.dumps(fetch))
+                self.assertTrue(fetch['run'].startswith('python3 -I '))
+                # Only the explicit legacy step may read the old Environment secrets.
+                for i, step in enumerate(steps):
+                    if i != order[3]:
+                        self.assertFalse(any('secrets.' + key in json.dumps(step) for key in legacy), step.get('name'))
+        image = load(ROOT / '.github/workflows/mypage-foundation-authenticated.yml')['jobs']['image_build']
+        self.assertNotIn('terraform_private_inputs', json.dumps(image))
+        self.assertFalse(any('secrets.' + key in json.dumps(image) for key in legacy))
+        for deploy in ('deploy-mypage-api.yml', 'deploy-mypage-maintenance.yml'):
+            text = (ROOT / '.github/workflows' / deploy).read_text()
+            self.assertFalse(legacy & {word for word in legacy if word in text}, deploy)
+
+
+if __name__ == '__main__':
+    unittest.main()

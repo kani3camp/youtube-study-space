@@ -249,14 +249,14 @@ class ProductionNormalOps(unittest.TestCase):
         self.assertFalse(ops.initial_production_noop(env, partial, value, counts))
 
     def test_prod_private_inputs_cannot_select_dev_project(self):
-        with patch.object(ops.common, "decode_input_transport",
+        with patch.object(ops, "staged_input", return_value="staged"), patch.object(ops.common, "decode_input_transport",
                           return_value={"tfvars": {"project_id": PROD, "existing_resources": ["dataset"]},
                                         "plan_integrity_key": "0" * 64}):
             values, key = ops.inputs(context())
             self.assertEqual(values["project_id"], PROD)
             self.assertEqual(values["existing_resources"], ["dataset"])
             self.assertEqual(len(key), 32)
-        with patch.object(ops.common, "decode_input_transport",
+        with patch.object(ops, "staged_input", return_value="staged"), patch.object(ops.common, "decode_input_transport",
                           return_value={"tfvars": {"project_id": DEV},
                                         "plan_integrity_key": "0" * 64}):
             with self.assertRaises(ValueError):
