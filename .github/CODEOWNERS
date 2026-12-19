@@ -16,6 +16,10 @@
 # ---- エージェントの指示・ルール・スキル
 /.github/copilot-instructions.md              @kani3camp
 /.github/instructions/                        @kani3camp
+/.github/agents/                              @kani3camp
+/.github/hooks/                               @kani3camp
+/.github/copilot/                             @kani3camp
+/.github/skills/                              @kani3camp
 AGENTS*.md                                    @kani3camp
 CLAUDE*.md                                    @kani3camp
 GEMINI.md                                     @kani3camp
@@ -36,6 +40,7 @@ SKILL.md                                      @kani3camp
 /.github/ci-validation/                       @kani3camp
 /.github/codeql/                              @kani3camp
 /.github/dependabot.yml                       @kani3camp
+/.node-version                                @kani3camp
 /aws-cdk/                                     @kani3camp
 /infra/                                       @kani3camp
 Dockerfile*                                   @kani3camp
@@ -58,6 +63,7 @@ Dockerfile*                                   @kani3camp
 /mypage/src/release-config*                   @kani3camp
 /mypage/src/hosting*                          @kani3camp
 /mypage/src/prepare-hosting.test.ts           @kani3camp
+/mypage/src/public-policy-config.ts           @kani3camp
 
 # ---- 認可・セキュリティルール
 /firebase/firestore.rules                     @kani3camp
