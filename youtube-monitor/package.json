@@ -44,7 +44,7 @@
 		"@biomejs/biome": "2.6.11",
 		"@chromatic-com/storybook": "^5.6.1",
 		"@storybook/addon-docs": "^10.6.1",
-		"@storybook/addon-onboarding": "^10.6.1",
+		"@storybook/addon-onboarding": "^10.6.10",
 		"@storybook/addon-themes": "^10.6.10",
 		"@storybook/nextjs-vite": "^10.6.1",
 		"@testing-library/jest-dom": "^8.0.0",
