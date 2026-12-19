@@ -27,6 +27,7 @@ type fakeChatApp struct {
 	process  func(message string)
 
 	tokenReads, lists   int
+	activeMarks         int
 	savedPositions      []repository.LiveChatPosition
 	processed           []string
 	delayed             []string // 遅れて処理する印（workspaceapp.WithDelayedMessage）が付いた ctx で処理した発言
@@ -48,6 +49,8 @@ func (a *fakeChatApp) SaveLiveChatPosition(_ context.Context, position repositor
 	a.savedPositions = append(a.savedPositions, position)
 	return nil
 }
+
+func (a *fakeChatApp) MarkBotActive(context.Context) { a.activeMarks++ }
 
 func (a *fakeChatApp) ListLiveChatMessages(_ context.Context, position repository.LiveChatPosition) (youtubebot.LiveChatPage, error) {
 	a.lists++

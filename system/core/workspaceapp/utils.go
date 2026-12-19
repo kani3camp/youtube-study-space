@@ -120,6 +120,19 @@ func (app *WorkspaceApp) SaveLiveChatPosition(ctx context.Context, position repo
 	return nil
 }
 
+// markBotActiveTimeout は、動いていることの記録1回の期限。記録が詰まっても、チャットの再試行や停止を長く待たせない。
+const markBotActiveTimeout = 10 * time.Second
+
+// MarkBotActive は、取得位置を保存しない回にも、Bot が動いていることを配信監視へ伝える。
+// 書けなくても Bot の処理には影響しないため、ログにだけ残す。
+func (app *WorkspaceApp) MarkBotActive(ctx context.Context) {
+	ctx, cancel := context.WithTimeout(ctx, markBotActiveTimeout)
+	defer cancel()
+	if err := app.Repository.MarkBotActive(ctx); err != nil {
+		slog.WarnContext(ctx, "failed to mark the bot active", logging.ErrorClassAttrs("mark_active_failed", err)...)
+	}
+}
+
 // CurrentSeat はユーザーが現在座っている席を返す。IsUserInRoom と同じくトランザクション内で検索する。
 func (app *WorkspaceApp) CurrentSeat(ctx context.Context, tx *firestore.Transaction, userID string, isMemberSeat bool) (repository.SeatDoc, error) {
 	seat, err := app.Repository.ReadSeatWithUserID(ctx, tx, userID, isMemberSeat)

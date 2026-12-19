@@ -102,8 +102,10 @@ func TestFirestoreRepository_LiveStreamWatchStateRoundTrip(t *testing.T) {
 		Problem: repository.LiveStreamWatchNotice{
 			Since: found, LastNotifiedAt: found.Add(5 * time.Minute), NotifiedKind: "no_broadcast", Count: 1,
 		},
-		CheckFailure: repository.LiveStreamWatchNotice{Since: found.Add(time.Hour)},
-		SavedAt:      found.Add(time.Hour),
+		CheckFailure:     repository.LiveStreamWatchNotice{Since: found.Add(time.Hour)},
+		BotStopped:       repository.LiveStreamWatchNotice{Since: found.Add(2 * time.Minute)},
+		NoBroadcastSince: found,
+		SavedAt:          found.Add(time.Hour),
 	}
 	require.NoError(t, controller.ReplaceLiveStreamWatchState(ctx, repository.LiveStreamWatchStateDoc{}, state))
 	got, err = controller.ReadLiveStreamWatchState(ctx)
@@ -791,4 +793,43 @@ func TestFirestoreRepository_LiveChatPositionChangesAsPair(t *testing.T) {
 	got, err := controller.ReadCredentialsConfig(ctx, nil)
 	require.NoError(t, err)
 	assert.Equal(t, initial.YoutubeBotRefreshToken, got.YoutubeBotRefreshToken)
+}
+
+// Bot が動いている時刻は、取得位置が変わらない保存でも進み、Bot の取得ではない配信の切り替えでは進まない。
+func TestFirestoreRepository_BotActiveAtAdvancesOnlyWithPolling(t *testing.T) {
+	integrationtest.RequireFirestoreEmulator(t)
+	integrationtest.ResetFirestore(t)
+	controller := newTestRepository(t)
+	ctx := context.Background()
+	position := repository.LiveChatPosition{LiveChatID: "chat", PageToken: "same-token"}
+	ref := controller.FirestoreClient().Collection(repository.CONFIG).Doc(repository.CredentialsConfigDocName)
+	// 前の版の Bot が残した、時刻の項目がない文書。
+	_, err := ref.Set(ctx, map[string]any{
+		repository.LiveChatIDDocProperty: position.LiveChatID, repository.NextPageTokenDocProperty: position.PageToken,
+	})
+	require.NoError(t, err)
+	activeAt := func() time.Time {
+		t.Helper()
+		got, err := controller.ReadCredentialsConfig(ctx, nil)
+		require.NoError(t, err)
+		return got.BotActiveAt
+	}
+	assert.Zero(t, activeAt())
+
+	require.NoError(t, controller.UpdateLiveChatPosition(ctx, position))
+	first := activeAt()
+	assert.WithinDuration(t, time.Now(), first, time.Minute)
+
+	require.NoError(t, controller.UpdateLiveChatPosition(ctx, position))
+	second := activeAt()
+	assert.True(t, second.After(first), "同じ取得位置の保存でも進む")
+
+	require.NoError(t, controller.SwitchLiveChat(ctx, "new-chat"))
+	assert.Equal(t, second, activeAt())
+
+	require.NoError(t, controller.MarkBotActive(ctx))
+	assert.True(t, activeAt().After(second))
+	got, err := controller.ReadLiveChatPosition(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, repository.LiveChatPosition{LiveChatID: "new-chat", PageToken: ""}, got)
 }
