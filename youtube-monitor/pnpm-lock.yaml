@@ -46,8 +46,8 @@ importers:
         specifier: ^10.6.1
         version: 10.6.1(storybook@10.6.10(@types/react@18.3.28)(react@18.3.1))
       '@storybook/addon-themes':
-        specifier: ^10.6.1
-        version: 10.6.1(storybook@10.6.10(@types/react@18.3.28)(react@18.3.1))
+        specifier: ^10.6.10
+        version: 10.6.10(storybook@10.6.10(@types/react@18.3.28)(react@18.3.1))
       '@storybook/nextjs-vite':
         specifier: ^10.6.1
         version: 10.6.1(@babel/core@7.29.7)(@types/react-dom@18.3.7(@types/react@18.3.28))(@types/react@18.3.28)(next@16.5.0(@babel/core@7.29.7)(@types/node@24.19.5)(react-dom@18.3.1(react@18.3.1))(react@18.3.1)(sass@1.108.2))(react-dom@18.3.1(react@18.3.1))(react@18.3.1)(rollup@4.70.0)(storybook@10.6.10(@types/react@18.3.28)(react@18.3.1))(typescript@5.9.3)(vite@8.4.1(@types/node@24.19.5)(esbuild@0.28.2)(jiti@2.6.1)(sass@1.108.2)(terser@5.51.4))
@@ -1677,10 +1677,10 @@ packages:
     peerDependencies:
       storybook: ^10.6.1
 
-  '@storybook/addon-themes@10.6.1':
-    resolution: {integrity: sha512-SVZSM+mIiyK56d/3mRpRwPkAlpr9fdSSz/XpkT6fzI1PYFWDGSdElu2YmauzhaFGnlmAKL//tmXVvHXD4qCkIQ==}
+  '@storybook/addon-themes@10.6.10':
+    resolution: {integrity: sha512-Kcb1oGlEkqESTqy8SORXl160osZhCgb7lj1zT+7Ngn/QQ1kmzcgSYbs872N7LYdeWZT9GuMHBumgOswQXhDmcg==}
     peerDependencies:
-      storybook: ^10.6.1
+      storybook: ^10.6.10
 
   '@storybook/builder-vite@10.6.1':
     resolution: {integrity: sha512-kUMRRRS4MpJdxOLhrlQX3cpMYi2vVB3tIIRXyqWmAjVM6xT7OZ1SCQEMFPP+S3ToRqaYWZQb8aBqrJucbbYufA==}
@@ -4573,7 +4573,7 @@ snapshots:
     dependencies:
       storybook: 10.6.10(@types/react@18.3.28)(react@18.3.1)
 
-  '@storybook/addon-themes@10.6.1(storybook@10.6.10(@types/react@18.3.28)(react@18.3.1))':
+  '@storybook/addon-themes@10.6.10(storybook@10.6.10(@types/react@18.3.28)(react@18.3.1))':
     dependencies:
       storybook: 10.6.10(@types/react@18.3.28)(react@18.3.1)
       ts-dedent: 2.3.0
