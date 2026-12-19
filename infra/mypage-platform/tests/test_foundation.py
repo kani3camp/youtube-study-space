@@ -630,20 +630,25 @@ class FoundationTest(unittest.TestCase):
                 c.context(env | {'MYPAGE_IMAGE_COMPONENT': bad, 'GITHUB_WORKFLOW_REF': c.CALLER}, 'apply', image=True)
         with self.assertRaises(ValueError):
             c.subject('apply', 'push')
-        # DEV Apply: the owner's terraform.yml / image statement, then the separate DEV_CALLER statement.
-        apply = c.trust_policy('123456789012', 'apply')['Statement']
+        # DEV Apply: the owner's terraform.yml / image statement, then (delegated only) the separate
+        # DEV_CALLER statement.
+        self.assertEqual(c.trust_policy('123456789012', 'apply')['Statement'],
+                         c.trust_policy('123456789012', 'apply', dev_caller=True)['Statement'][:1])
+        apply = c.trust_policy('123456789012', 'apply', dev_caller=True)['Statement']
         self.assertEqual(len(apply), 2)
         self.assertEqual(apply[0]['Condition']['StringEquals']['token.actions.githubusercontent.com:sub'], c.subject('apply'))
         self.assertEqual(apply[1]['Condition']['StringEquals']['token.actions.githubusercontent.com:sub'],
                          c.subject('apply', workflow=c.DEV_CALLER))
 
     def test_provider_condition_pairs_each_environment_caller_and_exact_subject(self):
-        condition = c.provider_condition()
+        condition = c.provider_condition(dev_caller=True)
         self.assertLessEqual(len(condition), c.CONDITION_LIMIT)
-        # The second clause is the owner's PR Plan (test_pr_plan.py), the last the DEV-only caller.
+        # The second clause is the owner's PR Plan (test_pr_plan.py), the last the DEV-only caller,
+        # which only the delegated condition carries.
         tail = ' || (' + c.dev_caller_clause() + ')'
         self.assertTrue(condition.endswith(tail))
         owner = condition[:-len(tail)]
+        self.assertEqual(owner, c.provider_condition())
         self.assertTrue(owner.startswith('(') and owner.count(') || (') == 1)
         dispatch = condition[1:condition.index(') || (')]
         prefix, listed = dispatch.split(' && assertion.sub in ')
@@ -670,22 +675,31 @@ class FoundationTest(unittest.TestCase):
                 'MYPAGE_MODE': 'desired-plan'} | changes
 
     def test_owner_clauses_and_statements_are_unchanged_by_the_dev_caller(self):
-        # Removing the DEV-only caller clause yields exactly the owner-only DEV condition
-        # reviewed before #1873 (2646 characters); the owner's AWS statements keep one actor.
-        # The DEV Apply owner statement is the one reviewed before #1873; the DEV Plan owner
-        # statements are merged into one with the same meaning (test_trust_admits_only_*).
-        apply_owner = c.trust_policy('123456789012', 'apply')['Statement'][0]
+        # The owner-only DEV condition is exactly the one reviewed before #1873 (2646 characters), and
+        # removing the DEV-only caller clause from the delegated condition yields it. The owner's AWS
+        # statements keep one actor. The DEV Apply owner statement is the one reviewed before #1873; in
+        # the delegated trust the DEV Plan owner statements are merged into one with the same meaning
+        # (test_trust_admits_only_*).
+        apply_owner = c.trust_policy('123456789012', 'apply', dev_caller=True)['Statement'][0]
         self.assertEqual(hashlib.sha256(json.dumps(apply_owner, sort_keys=True).encode()).hexdigest(),
                          '3efe6e0975eba2f708c8d509e34d43c10a314060d3a34f77d8837215fc8f7711')
-        condition = c.provider_condition()
-        before = condition.removesuffix(' || (' + c.dev_caller_clause() + ')')
+        before = c.provider_condition()
+        self.assertEqual(c.provider_condition(dev_caller=True), before + ' || (' + c.dev_caller_clause() + ')')
         self.assertEqual(len(before), 2646)
         self.assertEqual(hashlib.sha256(before.encode()).hexdigest(),
                          '7dc59ceaf50480716485a1140d4a44da981f733ddabec91f25a27525d9dcdd96')
         self.assertNotIn('370935761', before)
         self.assertNotIn(c.DEV_CALLER_NAME, before)
+        # The owner-only DEV trust is the one reviewed before #1873, byte for byte (Plan: the owner's
+        # manual Plan and PR Plan statements; Apply: the owner's statement).
+        self.assertEqual([hashlib.sha256(json.dumps(c.trust_policy('123456789012', kind), sort_keys=True).encode()).hexdigest()
+                          for kind in ('plan', 'apply')],
+                         ['d1196b2e55472d3bcfd27e4662131b17ef4914440b77130c4c710a83991454e7',
+                          'a4ae36d10ee9e2fc06d810ac488019fb04b1d6b289ee7b64fdbc80932d7ab61c'])
         for kind in ('plan', 'apply'):
-            statements = c.trust_policy('123456789012', kind)['Statement']
+            self.assertNotIn(c.DEV_CALLER_NAME, json.dumps(c.trust_policy('123456789012', kind)))
+            self.assertNotIn('370935761', json.dumps(c.trust_policy('123456789012', kind)))
+            statements = c.trust_policy('123456789012', kind, dev_caller=True)['Statement']
             for statement in statements[:-1]:
                 self.assertEqual(statement['Condition']['StringEquals']['token.actions.githubusercontent.com:actor_id'], '54093651')
                 self.assertNotIn(c.DEV_CALLER_NAME, json.dumps(statement))
@@ -705,10 +719,15 @@ class FoundationTest(unittest.TestCase):
                             ('owner', 'dev-plan'), ('delegate', 'dev-plan')},
                    'apply': {('owner', 'manual-apply'), ('owner', 'dev-apply'), ('delegate', 'dev-apply')}}
         for kind, expected in allowed.items():
-            policy = c.trust_policy('123456789012', kind)
+            policy = c.trust_policy('123456789012', kind, dev_caller=True)
             admitted = {(who, name) for who, actor_id in actors.items() for name, sub in subjects.items()
                         if sts_allows(policy, {'aud': 'sts.amazonaws.com', 'sub': sub, 'actor_id': actor_id})}
             self.assertEqual(admitted, expected, kind)
+            # The owner-only trust admits exactly the owner's paths: no DEV_CALLER subject for anyone.
+            owner_only = c.trust_policy('123456789012', kind)
+            admitted = {(who, name) for who, actor_id in actors.items() for name, sub in subjects.items()
+                        if sts_allows(owner_only, {'aud': 'sts.amazonaws.com', 'sub': sub, 'actor_id': actor_id})}
+            self.assertEqual(admitted, {item for item in expected if not item[1].startswith('dev-')}, kind)
             # aud, sub and actor_id are each required.
             for claims in ({'aud': 'other', 'sub': subjects['dev-' + kind], 'actor_id': delegate},
                            {'aud': 'sts.amazonaws.com', 'sub': subjects['dev-' + kind]},
@@ -719,16 +738,17 @@ class FoundationTest(unittest.TestCase):
     def test_trust_policies_fit_the_iam_default_quota_and_reject_an_oversized_one(self):
         self.assertEqual(c.TRUST_POLICY_LIMIT, 2048)
         for kind in ('plan', 'apply'):
-            printed = subprocess.run([sys.executable, 'foundation_contract.py', 'trust-policy', '123456789012', kind],
-                                     cwd=ROOT / 'infra/mypage-platform/scripts', env=os.environ | {'MYPAGE_TARGET': 'development'},
-                                     capture_output=True, text=True, check=True).stdout
-            # IAM counts the policy without whitespace; the printed policy is the one applied.
-            self.assertEqual(len(re.sub(r'\s', '', printed)), c.trust_policy_length(json.loads(printed)))
-            self.assertLessEqual(c.trust_policy_length(json.loads(printed)), c.TRUST_POLICY_LIMIT, kind)
+            for mode in ('owner-only', 'delegated'):
+                printed = subprocess.run([sys.executable, 'foundation_contract.py', 'trust-policy', '123456789012', kind, mode],
+                                         cwd=ROOT / 'infra/mypage-platform/scripts', env=os.environ | {'MYPAGE_TARGET': 'development'},
+                                         capture_output=True, text=True, check=True).stdout
+                # IAM counts the policy without whitespace; the printed policy is the one applied.
+                self.assertEqual(len(re.sub(r'\s', '', printed)), c.trust_policy_length(json.loads(printed)))
+                self.assertLessEqual(c.trust_policy_length(json.loads(printed)), c.TRUST_POLICY_LIMIT, (kind, mode))
         # A larger DEV_ACTORS list that would exceed the quota is refused instead of printed.
         many = c.DEV_ACTORS | {str(100000000 + n): 'synthetic-' + str(n) for n in range(40)}
         with patch.object(c, 'DEV_ACTORS', many), self.assertRaisesRegex(c.ContractError, 'trust-policy-length'):
-            c.trust_policy('123456789012', 'plan')
+            c.trust_policy('123456789012', 'plan', dev_caller=True)
 
     def test_dev_caller_reaches_only_its_own_terraform_plan_and_apply_subjects(self):
         self.assertEqual(c.DEV_ACTORS, {'54093651': 'kani3camp', '370935761': 'chee-su'})
@@ -752,9 +772,9 @@ class FoundationTest(unittest.TestCase):
             self.assertIn(part, prefix)
         self.assertNotIn('pull_request', clause)
         # The delegate appears only in the DEV-only caller clause and statement.
-        self.assertEqual(c.provider_condition().count('370935761'), 1)
+        self.assertEqual(c.provider_condition(dev_caller=True).count('370935761'), 1)
         for kind in ('plan', 'apply'):
-            statements = c.trust_policy('123456789012', kind)['Statement']
+            statements = c.trust_policy('123456789012', kind, dev_caller=True)['Statement']
             dev = statements[-1]['Condition']['StringEquals']
             self.assertEqual(dev, {'token.actions.githubusercontent.com:aud': 'sts.amazonaws.com',
                                    'token.actions.githubusercontent.com:sub': c.subject(kind, workflow=c.DEV_CALLER),
@@ -851,6 +871,108 @@ class FoundationTest(unittest.TestCase):
             self.assertEqual(len(policy['Statement']), 1)
             self.assertEqual(policy['Statement'][0]['Condition']['StringEquals']['token.actions.githubusercontent.com:actor_id'], '54093651')
 
+    def test_keep_never_adds_a_delegation_and_keeps_an_enabled_one_or_stops(self):
+        # Initial build and the owner's recovery use keep: it neither adds the DEV-only caller nor drops an
+        # enabled one. Only an explicit owner-only / delegated changes it (workflow design 4.5 / 4.6).
+        gcp = c.provider_conditions()
+        aws = {kind: c.trust_policies('123456789012', kind) for kind in ('plan', 'apply')}
+        self.assertEqual(gcp, {'owner-only': c.provider_condition(), 'delegated': c.provider_condition(dev_caller=True)})
+        for candidates in (gcp, *aws.values()):
+            owner, delegated = candidates['owner-only'], candidates['delegated']
+            with self.subTest(candidates=type(owner).__name__):
+                # Not yet created, owner-only and delegated: keep returns the same mode.
+                self.assertEqual(c.desired_delegation(candidates, None), owner)
+                self.assertEqual(c.desired_delegation(candidates, deepcopy(owner)), owner)
+                self.assertEqual(c.desired_delegation(candidates, deepcopy(delegated)), delegated)
+                self.assertEqual(c.delegation_mode(candidates, deepcopy(delegated)), 'delegated')
+                self.assertIsNone(c.delegation_mode(candidates, None))
+                # The explicit modes ignore the current value.
+                for actual in (None, owner, delegated):
+                    self.assertEqual(c.desired_delegation(candidates, actual, 'owner-only'), owner)
+                    self.assertEqual(c.desired_delegation(candidates, actual, 'delegated'), delegated)
+                for mode in ('', 'enable', None, 'Delegated'):
+                    with self.subTest(mode=mode), self.assertRaisesRegex(c.ContractError, 'delegation-mode'):
+                        c.desired_delegation(candidates, owner, mode)
+        # An older owner condition without any trace of the delegation is replaced by the owner-only one.
+        legacy = c.provider_condition().replace('assertion.run_attempt == "1"', 'assertion.run_attempt == "2"')
+        self.assertEqual(c.desired_delegation(gcp, legacy), gcp['owner-only'])
+        legacy_trust = deepcopy(aws['apply']['owner-only'])
+        legacy_trust['Statement'][0]['Condition']['StringEquals']['token.actions.githubusercontent.com:sub'] += '-old'
+        self.assertEqual(c.desired_delegation(aws['apply'], legacy_trust), aws['apply']['owner-only'])
+        # An unknown value carrying the DEV-only caller or a delegate stops: keep cannot tell whether the
+        # delegation is enabled, so it never silently drops nor keeps it.
+        unknown = [gcp['delegated'] + ' ', gcp['owner-only'] + ' || (assertion.actor_id == "370935761")',
+                   gcp['owner-only'].replace('kani3camp', 'chee-su'), 'terraform-dev.yml']
+        for actual in unknown:
+            with self.subTest(actual=actual[-40:]), self.assertRaisesRegex(c.ContractError, 'delegation-unknown'):
+                c.desired_delegation(gcp, actual)
+        # The merged owner-only Plan statement without the DEV-only caller is an owner trust with no trace of
+        # the delegation, so keep returns the owner-only trust reviewed before #1873.
+        merged = deepcopy(aws['plan']['delegated'])
+        del merged['Statement'][-1]
+        self.assertEqual(c.desired_delegation(aws['plan'], merged), aws['plan']['owner-only'])
+        # The DEV-only caller statement next to the unmerged owner Plan statements, or with a changed actor
+        # list, is not one of the planned trusts.
+        extra = deepcopy(aws['plan']['owner-only'])
+        extra['Statement'].append(deepcopy(aws['plan']['delegated']['Statement'][-1]))
+        narrowed = deepcopy(aws['apply']['delegated'])
+        narrowed['Statement'][-1]['Condition']['StringEquals']['token.actions.githubusercontent.com:actor_id'] = ['370935761']
+        for kind, actual in (('plan', extra), ('apply', narrowed)):
+            with self.subTest(kind=kind), self.assertRaisesRegex(c.ContractError, 'delegation-unknown'):
+                c.desired_delegation(aws[kind], actual)
+
+    def test_cli_requires_an_explicit_dev_delegation_and_keep_reads_the_current_value(self):
+        def run(args, stdin='', target='development'):
+            return subprocess.run([sys.executable, 'foundation_contract.py', *args], input=stdin,
+                                  cwd=ROOT / 'infra/mypage-platform/scripts', env=os.environ | {'MYPAGE_TARGET': target},
+                                  capture_output=True, text=True)
+        owner, delegated = c.provider_condition(), c.provider_condition(dev_caller=True)
+        commands = {'provider-condition': (['provider-condition'], lambda out: out.strip(), lambda v: v,
+                                           {'owner-only': owner, 'delegated': delegated})}
+        for kind in ('plan', 'apply'):
+            commands['trust-policy ' + kind] = (['trust-policy', '123456789012', kind], json.loads, json.dumps,
+                                                c.trust_policies('123456789012', kind))
+        for name, (args, parse, show, candidates) in commands.items():
+            with self.subTest(command=name):
+                # DEV without a mode cannot tell whether the delegation is enabled: it prints nothing and stops.
+                result = run(args)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(result.stdout, '')
+                self.assertIn('delegation-mode-required', result.stderr)
+                # Explicit modes do not read stdin.
+                for mode, value in candidates.items():
+                    self.assertEqual(parse(run([*args, mode], stdin='not read').stdout), value)
+                # keep: empty stdin (not yet created) and owner-only keep the owner; delegated stays delegated.
+                for current, expected in (('', 'owner-only'), (show(candidates['owner-only']), 'owner-only'),
+                                          (show(candidates['delegated']), 'delegated')):
+                    result = run([*args, 'keep'], stdin=current + '\n')
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(parse(result.stdout), candidates[expected])
+                result = run([*args, 'keep'], stdin=show(candidates['delegated']).replace('kani3camp', 'chee-su').replace('54093651', '370935761'))
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(result.stdout, '')
+                self.assertIn('delegation-unknown', result.stderr)
+                for bad in ([*args, 'enable'], [*args, 'keep', 'extra']):
+                    self.assertNotEqual(run(bad).returncode, 0)
+        # Production has no delegation: the mode may be omitted, and delegated is refused.
+        script = ("import json, foundation_contract as c; "
+                  "print(json.dumps({'condition': c.provider_condition(), 'plan': c.trust_policy('123456789012', 'plan')}))")
+        production = json.loads(subprocess.run([sys.executable, '-c', script], cwd=ROOT / 'infra/mypage-platform/scripts',
+                                               env=os.environ | {'MYPAGE_TARGET': 'production'},
+                                               capture_output=True, text=True, check=True).stdout)
+        for mode in ([], ['owner-only'], ['keep']):
+            self.assertEqual(run(['provider-condition', *mode], target='production').stdout.strip(), production['condition'])
+            self.assertEqual(json.loads(run(['trust-policy', '123456789012', 'plan', *mode], target='production').stdout),
+                             production['plan'])
+        for args in (['provider-condition', 'delegated'], ['trust-policy', '123456789012', 'plan', 'delegated']):
+            result = run(args, target='production')
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn('delegation-mode', result.stderr)
+        script = "import foundation_contract as c; c.provider_condition(dev_caller=True)"
+        result = subprocess.run([sys.executable, '-c', script], cwd=ROOT / 'infra/mypage-platform/scripts',
+                                env=os.environ | {'MYPAGE_TARGET': 'production'}, capture_output=True, text=True)
+        self.assertIn('dev-caller-target', result.stderr)
+
     def test_exact_actor_ref_and_sha_before_credentials(self):
         env = {'GITHUB_REPOSITORY': c.REPOSITORY, 'GITHUB_REPOSITORY_ID': '340900071',
                'GITHUB_REPOSITORY_OWNER_ID': '54093651', 'GITHUB_EVENT_NAME': 'workflow_dispatch',
@@ -876,15 +998,17 @@ class FoundationTest(unittest.TestCase):
             self.assertEqual('s3:PutObject' in state['Action'], kind == 'apply')
             self.assertEqual(lock['Resource'], state['Resource'] + '.tflock')
             self.assertFalse(any('*' in value for value in listing['Condition']['StringEquals']['s3:prefix']))
-            condition = c.trust_policy('123456789012', kind)['Statement'][0]['Condition']
-            conditions = condition['StringEquals']
-            self.assertEqual(conditions['token.actions.githubusercontent.com:actor_id'], '54093651')
-            # DEV Plan lists the owner's exact manual subject first, before the PR pattern (test_pr_plan.py).
-            exact = (condition['StringLike']['token.actions.githubusercontent.com:sub'][0] if kind == 'plan'
-                     else conditions['token.actions.githubusercontent.com:sub'])
-            self.assertEqual(exact, c.subject(kind))
-            self.assertIn(c.REF, exact)
-            self.assertNotIn('*', json.dumps(conditions))
+            for dev_caller in (False, True):
+                condition = c.trust_policy('123456789012', kind, dev_caller=dev_caller)['Statement'][0]['Condition']
+                conditions = condition['StringEquals']
+                self.assertEqual(conditions['token.actions.githubusercontent.com:actor_id'], '54093651')
+                # The delegated DEV Plan lists the owner's exact manual subject first, before the PR pattern
+                # (test_pr_plan.py).
+                exact = (condition['StringLike']['token.actions.githubusercontent.com:sub'][0] if kind == 'plan' and dev_caller
+                         else conditions['token.actions.githubusercontent.com:sub'])
+                self.assertEqual(exact, c.subject(kind))
+                self.assertIn(c.REF, exact)
+                self.assertNotIn('*', json.dumps(conditions))
 
     def test_state_absence_requires_a_successful_exact_prefix_listing(self):
         env = {'MYPAGE_STATE_BUCKET': 'synthetic-state-bucket', 'MYPAGE_STATE_ACCOUNT': '123456789012'}

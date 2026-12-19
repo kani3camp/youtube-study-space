@@ -60,9 +60,16 @@ class PrPlanTest(unittest.TestCase):
             c.context(pr_env(), 'plan', image=True)
 
     def test_only_the_plan_role_trusts_the_pr_and_every_claim_but_the_pr_number_is_fixed(self):
-        statements = c.trust_policy('123456789012', 'plan')['Statement']
-        # One owner-only statement for the owner's dispatch and PR Plan, then the separate DEV-only
-        # caller (test_foundation.py).
+        # Owner-only (before #1873): the owner's exact dispatch statement, then the owner's PR pattern.
+        dispatch, pr = c.trust_policy('123456789012', 'plan')['Statement']
+        self.assertEqual(dispatch['Condition']['StringEquals']['token.actions.githubusercontent.com:sub'], c.subject('plan'))
+        self.assertNotIn('StringLike', dispatch['Condition'])
+        self.assertEqual(pr['Condition']['StringLike'], {'token.actions.githubusercontent.com:sub':
+                                                         c.pr_subject('42').replace('refs/pull/42/merge', 'refs/pull/*/merge')})
+        self.assertEqual(pr['Condition']['StringEquals']['token.actions.githubusercontent.com:actor_id'], '54093651')
+        # Delegated: one owner-only statement for the owner's dispatch and PR Plan, then the separate
+        # DEV-only caller (test_foundation.py).
+        statements = c.trust_policy('123456789012', 'plan', dev_caller=True)['Statement']
         self.assertEqual(len(statements), 2)
         self.assertNotIn('pull_request', json.dumps(statements[1]))
         trust = statements[0]['Condition']
@@ -78,7 +85,8 @@ class PrPlanTest(unittest.TestCase):
         self.assertIn('event_name:pull_request', subject)
         self.assertEqual(trust['StringEquals']['token.actions.githubusercontent.com:actor_id'], '54093651')
         # Apply stays dispatch-only.
-        apply = c.trust_policy('123456789012', 'apply')['Statement']
+        self.assertEqual(len(c.trust_policy('123456789012', 'apply')['Statement']), 1)
+        apply = c.trust_policy('123456789012', 'apply', dev_caller=True)['Statement']
         self.assertEqual(len(apply), 2)
         for statement in apply:
             self.assertNotIn('StringLike', statement['Condition'])
@@ -87,10 +95,11 @@ class PrPlanTest(unittest.TestCase):
             c.backend_policy('example-bucket', 'pr-plan')
 
     def test_provider_condition_binds_the_pr_to_the_plan_environment_and_its_own_ref(self):
-        condition = c.provider_condition()
+        condition = c.provider_condition(dev_caller=True)
         self.assertLessEqual(len(condition), c.CONDITION_LIMIT)
         tail = ' || (' + c.dev_caller_clause() + ')'
         self.assertTrue(condition.endswith(tail))
+        self.assertEqual(condition.removesuffix(tail), c.provider_condition())
         # The DEV-only caller clause never admits a PR (test_foundation.py).
         self.assertNotIn('pull_request', tail)
         dispatch, pull_request = condition.removesuffix(tail).split(') || (')

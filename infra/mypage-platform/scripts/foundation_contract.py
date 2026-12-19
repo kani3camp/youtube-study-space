@@ -210,8 +210,12 @@ def subject(kind, event_name="workflow_dispatch", workflow=CALLER):
 CONDITION_LIMIT = 4096
 
 
-def provider_condition():
+def provider_condition(*, dev_caller=False):
     """Exact condition for the owner-managed `mypage-foundation` WIF provider.
+
+    dev_caller=False is the owner-only condition reviewed before #1873 (initial build and the owner's
+    recovery); dev_caller=True appends the DEV-only caller clause, which only the explicit `delegated`
+    step of the workflow design 4.6 applies (DEV only).
 
     Dispatch: the custom `sub` already pins Environment, ref, caller, reusable
     and event, so each allowed (Environment, caller) pair is one exact `sub`.
@@ -243,7 +247,9 @@ def provider_condition():
                     " && assertion.job_workflow_ref == " + json.dumps(WORKFLOWS + REUSABLE_NAME + "@") + " + assertion.ref" +
                     " && assertion.workflow_sha == assertion.job_workflow_sha")
     # Production trust stays main-only and owner-only: a PR never plans Production.
-    condition = "(" + dispatch + ") || (" + pull_request + ") || (" + dev_caller_clause() + ")" if TARGET == "development" else dispatch
+    condition = "(" + dispatch + ") || (" + pull_request + ")" if TARGET == "development" else dispatch
+    if dev_caller:
+        condition += " || (" + dev_caller_clause() + ")"
     need(len(condition) <= CONDITION_LIMIT, "provider-condition-length")
     return condition
 
@@ -277,29 +283,41 @@ def trust_policy_length(policy):
     return len(re.sub(r"\s", "", json.dumps(policy)))
 
 
-def trust_policy(account, kind):
+def trust_policy(account, kind, *, dev_caller=False):
+    """AWS State role trust. dev_caller=False is the owner-only trust reviewed before #1873; dev_caller=True
+    adds the DEV-only caller statement (DEV only, the explicit `delegated` step of the workflow design 4.6)."""
     need(re.fullmatch(r"[0-9]{12}", account))
+    need(kind in {"plan", "apply"}, "trust-kind")
+    need(not dev_caller or TARGET == "development", "dev-caller-target")
     principal = {"Federated": f"arn:aws:iam::{account}:oidc-provider/token.actions.githubusercontent.com"}
     aud = {"token.actions.githubusercontent.com:aud": "sts.amazonaws.com"}
 
     def statement(condition):
         return {"Effect": "Allow", "Action": "sts:AssumeRoleWithWebIdentity", "Principal": principal, "Condition": condition}
 
-    if kind == "plan" and TARGET == "development":
+    owner = {"StringEquals": aud | {"token.actions.githubusercontent.com:sub": subject(kind),
+                                    # 変更されないactorの照合はSTSでも行う。ワークフロー内の検査だけでは変更できてしまう。
+                                    "token.actions.githubusercontent.com:actor_id": OWNER_ID}}
+    # The PR number varies, so only it is a wildcard. Production stays main-only.
+    pattern = pr_subject("1").replace("refs/pull/1/merge", "refs/pull/*/merge")
+    if not dev_caller:
+        # Apply is dispatch-only; the DEV Plan also admits the owner's PR Plan in a second statement.
+        statements = [statement(owner)]
+        if kind == "plan" and TARGET == "development":
+            statements.append(statement({"StringEquals": aud | {"token.actions.githubusercontent.com:actor_id": OWNER_ID},
+                                         "StringLike": {"token.actions.githubusercontent.com:sub": pattern}}))
+    elif kind == "plan":
         # The owner's manual Plan and PR Plan share one owner-only statement: the same aud and owner
         # actor_id, and a `sub` list of the exact manual subject and the PR pattern. The PR number varies,
         # so only it is a wildcard; the manual subject has none, so StringLike matches it exactly.
         exact = subject(kind)
         need("*" not in exact and "?" not in exact, "trust-exact-subject")
-        pattern = pr_subject("1").replace("refs/pull/1/merge", "refs/pull/*/merge")
         statements = [statement({"StringEquals": aud | {"token.actions.githubusercontent.com:actor_id": OWNER_ID},
                                  "StringLike": {"token.actions.githubusercontent.com:sub": [exact, pattern]}})]
     else:
-        # Apply is dispatch-only and Production stays main-only: a single exact owner statement.
-        statements = [statement({"StringEquals": aud | {"token.actions.githubusercontent.com:sub": subject(kind),
-                                                        # 変更されないactorの照合はSTSでも行う。ワークフロー内の検査だけでは変更できてしまう。
-                                                        "token.actions.githubusercontent.com:actor_id": OWNER_ID}})]
-    if TARGET == "development":
+        # Apply is dispatch-only: the owner's exact statement stays as it is.
+        statements = [statement(owner)]
+    if dev_caller:
         # DEV_CALLER is a separate statement, so the owner's statement keeps its single actor and DEV_ACTORS
         # reach only the exact DEV_CALLER subject. AWS STS checks aud, sub and actor_id but not run_attempt
         # or who re-ran the job; the initial-run and dispatcher = actor checks are context() before any
@@ -310,6 +328,53 @@ def trust_policy(account, kind):
     policy = {"Version": "2012-10-17", "Statement": statements}
     need(trust_policy_length(policy) <= TRUST_POLICY_LIMIT, "trust-policy-length")
     return policy
+
+
+# GCP WIF / AWS trust の委任の扱い（Core の bootstrap_normal_ops と同じ 3 つ）。
+# keep: 現在の委任の有無を保つ（初期構築・オーナー経路の復旧の既定。委任を加えも外しもしない）。
+# owner-only: 委任の節・文を外す（停止）。delegated: 加える（Secret 配布の保護を確かめた後の、workflow 設計 4.6 の
+# 明示の操作だけ。DEV だけ）。
+DELEGATION_MODES = ("keep", "owner-only", "delegated")
+
+
+def provider_conditions():
+    """予定した provider condition（mode → 値）。本番には委任がないため owner-only だけ。"""
+    values = {"owner-only": provider_condition()}
+    if TARGET == "development":
+        values["delegated"] = provider_condition(dev_caller=True)
+    return values
+
+
+def trust_policies(account, kind):
+    """予定した AWS State role の trust（mode → 値）。本番には委任がないため owner-only だけ。"""
+    values = {"owner-only": trust_policy(account, kind)}
+    if TARGET == "development":
+        values["delegated"] = trust_policy(account, kind, dev_caller=True)
+    return values
+
+
+def delegation_mode(candidates, actual):
+    """actual が予定した値のどれと完全一致するか（'owner-only' / 'delegated'）。どれでもなければ None。"""
+    return next((mode for mode, value in candidates.items() if actual == value), None)
+
+
+def desired_delegation(candidates, actual, mode="keep"):
+    """更新後の値。keep は現在の委任の有無を保ち、委任を新しく加えることも、有効な委任を外すこともない。
+
+    keep で現在値が予定のどれとも一致しない場合、未作成（None）か委任の痕跡（DEV 専用 caller や委任先の ID・login）を
+    含まない古いオーナー条件ならオーナーだけにする。痕跡を含む未知の値は、委任を黙って外したり残したりしないよう
+    停止し、owner-only か delegated の明示を求める。
+    """
+    need(mode in DELEGATION_MODES and (mode == "keep" or mode in candidates), "delegation-mode")
+    if mode != "keep":
+        return candidates[mode]
+    current = delegation_mode(candidates, actual)
+    if current:
+        return candidates[current]
+    text = actual if isinstance(actual, str) else json.dumps(actual)
+    markers = [DEV_CALLER_NAME, *delegated_actors(), *delegated_actors().values()]
+    need(actual is None or not any(marker in text for marker in markers), "delegation-unknown")
+    return candidates["owner-only"]
 
 
 def backend_policy(bucket, kind):
@@ -503,13 +568,37 @@ def commitment(plan, state_version, sha, key):
     return hmac.new(key.encode(), canonical({"plan": stable, "state_version": state_version, "source": sha}), hashlib.sha256).hexdigest()
 
 
+def cli_mode(arguments):
+    """CLI の委任の扱い。DEV では keep / owner-only / delegated の明示が必須（省略すると判定できないため止まる）。
+
+    本番は委任がないため省略してよい（owner-only と同じ）。
+    """
+    need(len(arguments) <= 1, "foundation-contract-command")
+    if not arguments:
+        need(TARGET == "production", "delegation-mode-required")
+        return "owner-only"
+    return arguments[0]
+
+
+def cli_current(mode, parse):
+    """keep のときだけ、現在値を標準入力から読む（空なら未作成）。他の mode は標準入力を読まない。"""
+    if mode != "keep":
+        return None
+    import sys
+    text = sys.stdin.read().strip()
+    return parse(text) if text else None
+
+
 if __name__ == "__main__":
     import sys
-    # Print-only helper for the owner; it performs no cloud call.
+    # Print-only helper for the owner; it performs no cloud call. keep reads the current value from stdin
+    # (gcloud ... describe --format='value(attributeCondition)' / aws iam get-role --query Role.AssumeRolePolicyDocument).
     arguments = sys.argv[1:]
-    if arguments == ["provider-condition"]:
-        print(provider_condition())
-    elif len(arguments) == 3 and arguments[0] == "trust-policy" and arguments[2] in {"plan", "apply"}:
-        print(json.dumps(trust_policy(arguments[1], arguments[2]), indent=2))
+    if arguments[:1] == ["provider-condition"]:
+        mode = cli_mode(arguments[1:])
+        print(desired_delegation(provider_conditions(), cli_current(mode, str), mode))
+    elif len(arguments) in {3, 4} and arguments[0] == "trust-policy" and arguments[2] in {"plan", "apply"}:
+        mode = cli_mode(arguments[3:])
+        print(json.dumps(desired_delegation(trust_policies(arguments[1], arguments[2]), cli_current(mode, json.loads), mode), indent=2))
     else:
         need(False, "foundation-contract-command")
