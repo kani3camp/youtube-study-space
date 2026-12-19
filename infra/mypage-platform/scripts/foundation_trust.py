@@ -4,7 +4,9 @@ trust の候補を、委任の扱いに従って1つだけ出力する、オー�
 目的: 現在の値を読むときは、取得に成功して中身も照合できた値だけを候補の生成に使う。取得の失敗・空・空白・不正な出力・
 部分的な出力のあとの失敗を「未作成」と取り違えて、有効な委任を外す値（オーナーだけの値）を成功として出さない。
 使われる場面: オーナーが認証済みの管理端末で実行する（infra/mypage-platform/README.md と workflow 設計 4.5 / 4.6）。
-  keep: 現在の値を読み、委任の有無を保つ（オーナー経路の復旧。未作成なら止まる）。
+  keep: 現在の値を読み、委任の有無を保つ（オーナー経路の復旧。未作成なら止まる）。provider-condition keep に
+    --expect-current-stdin を付けると、呼び出し元が先に読んだ condition を標準入力で受け取り、自分の取得値と厳密に
+    一致するときだけ候補を出す（workflow 設計 4.5。呼び出し元の判定と別の取得の値を混ぜない）。
   initial: 初期構築。取得の不存在の応答に加え、一覧で不存在を独立に確かめたときだけ、オーナーだけの値。
   owner-only / delegated: 明示した値（読み取りはせず、認証も要らない）。delegated は DEV だけ。
 失敗したとき: 標準出力には何も出さず、検査の名前だけを標準エラーに出して終了コード 1 で止まる。
@@ -27,6 +29,8 @@ MODES = ("keep", "initial", "owner-only", "delegated")
 GCP_MISSING, GCP_DENIED = "NOT_FOUND", "PERMISSION_DENIED"
 AWS_MISSING, AWS_DENIED = "(NoSuchEntity)", "AccessDenied"
 MISSING = object()
+# provider-condition keep だけに付けられる。呼び出し元が先に読んだ condition を標準入力で受け取って突き合わせる。
+EXPECT_CURRENT = "--expect-current-stdin"
 
 
 def pool_name():
@@ -45,8 +49,9 @@ def role_name(kind):
 def read(tool, arguments, *, missing=None, denied=None):
     """読み取りの結果。終了コード 0 で標準出力の全体が JSON のときだけ、その値を返す。
 
-    missing を指定したときだけ、終了コードが 0 以外で標準エラーに missing があり denied がない応答を MISSING として返す。
-    それ以外の失敗（部分的な出力のあとの失敗を含む）は、出力を使わずに止まる。
+    missing を指定したときだけ、終了コードが 0 以外で標準出力が空、標準エラーに missing があり denied がない応答を
+    MISSING として返す。標準出力に何か出たあとの失敗は、不存在の印があっても未作成とせず止まる（初期構築を、
+    途中まで値を返した資源に使わない）。それ以外の失敗も、出力を使わずに止まる。
     """
     executable = (shutil.which(tool + ".cmd") or shutil.which(tool)) if os.name == "nt" else shutil.which(tool)
     c.need(executable is not None, "trust-read-tool")
@@ -55,7 +60,8 @@ def read(tool, arguments, *, missing=None, denied=None):
     except (OSError, subprocess.SubprocessError):
         c.need(False, "trust-read-command")
     if result.returncode != 0:
-        c.need(missing is not None and missing in result.stderr and denied not in result.stderr, "trust-read-command")
+        c.need(missing is not None and result.stdout == "" and missing in result.stderr and denied not in result.stderr,
+               "trust-read-command")
         return MISSING
     try:
         return json.loads(result.stdout)
@@ -131,15 +137,33 @@ def confirm_role_absent(account, kind):
     c.need(all(role["RoleName"] != name for role in listed["Roles"]), "trust-initial-exists")
 
 
+def expected_condition():
+    """呼び出し元が先に読んだ condition（標準入力の全体をそのまま。空・空白は受け付けない）。"""
+    try:
+        expected = sys.stdin.read()
+    except (OSError, ValueError):
+        c.need(False, "trust-expected-current")
+    c.need(expected.strip() != "", "trust-expected-current")
+    return expected
+
+
 def candidate(arguments):
     """候補の値。読み取りと照合がすべて成功したときだけ返す（途中の失敗は ContractError）。"""
-    if len(arguments) == 2 and arguments[0] == "provider-condition":
+    if len(arguments) in {2, 3} and arguments[0] == "provider-condition":
         mode, candidates = arguments[1], c.provider_conditions()
         c.need(mode in MODES, "delegation-mode")
+        expect = len(arguments) == 3
+        c.need(not expect or (arguments[2] == EXPECT_CURRENT and mode == "keep"), "foundation-trust-command")
         if mode == "initial":
             confirm_provider_absent()
             return candidates["owner-only"]
-        return c.desired_delegation(candidates, current_condition() if mode == "keep" else None, mode)
+        if mode != "keep":
+            return c.desired_delegation(candidates, None, mode)
+        expected = expected_condition() if expect else None
+        current = current_condition()
+        # 呼び出し元の判定に使った値と、この取得の値が 1 文字でも違えば、どちらから作った候補も出さない。
+        c.need(not expect or current == expected, "trust-read-changed")
+        return c.desired_delegation(candidates, current, mode)
     if len(arguments) == 4 and arguments[0] == "trust-policy" and arguments[2] in {"plan", "apply"}:
         account, kind, mode = arguments[1:]
         candidates = c.trust_policies(account, kind)

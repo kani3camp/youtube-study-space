@@ -1,7 +1,8 @@
 """MyPage基盤の trust の候補を作る foundation_trust.py を、文書のコマンドのまま偽の gcloud / aws で動かしてテストする。
 
 目的: 取得の失敗・空・空白・不正な出力・部分的な出力のあとの失敗を未作成と取り違え、有効な委任を外すオーナーだけの値を
-成功として出す不具合と、初期構築の不存在を権限エラーや不完全な一覧から推測する不具合を検出する。
+成功として出す不具合と、初期構築の不存在を権限エラー・不完全な一覧・途中まで値を返した失敗から推測する不具合、
+呼び出し元（workflow 設計 4.5）が先に読んだ condition と別の取得の値から候補を作る不具合を検出する。
 使われる場面: infra/mypage-platform/scripts/check-local.sh の `unittest discover`。CI GCP Terraform の terraform-tests(validate.sh 経由)。
 失敗したとき: CI GCP Terraform が失敗し、PRをマージできない。
 なくした場合: 復旧や初期構築の手順が、読み取りに失敗したときにも候補を出すようになっても、自動では検出されない。
@@ -160,6 +161,67 @@ class FoundationTrustTest(unittest.TestCase):
             with self.subTest(name):
                 self.assert_stops('provider-condition keep', [{'tool': 'gcloud', 'match': GCP_DESCRIBE, **response}], check)
 
+    def run_expect(self, args, rules, stdin):
+        """workflow 設計 4.5 と同じく、先に読んだ condition を標準入力で渡して foundation_trust.py を実行する。"""
+        self.spec.write_text(json.dumps(rules))
+        self.log.write_text('')
+        env = os.environ | {'MYPAGE_TARGET': 'development', 'FAKE_CLOUD_SPEC': str(self.spec), 'FAKE_CLOUD_LOG': str(self.log),
+                            'PATH': str(Path(self.work.name) / 'bin') + os.pathsep + os.environ['PATH']}
+        result = subprocess.run([sys.executable, str(SCRIPTS / 'foundation_trust.py'), *args], cwd=ROOT, env=env,
+                                input=stdin, capture_output=True, text=True, timeout=60)
+        calls = [json.loads(line) for line in self.log.read_text().splitlines()]
+        self.assertFalse([call for call in calls if WRITES & set(call[1:])], calls)
+        return result, calls
+
+    def test_keep_with_an_expected_condition_decides_only_from_an_identical_read(self):
+        gcp = c.provider_conditions()
+        legacy = gcp['owner-only'].replace('assertion.run_attempt == "1"', 'assertion.run_attempt == "2"')
+        marked = gcp['owner-only'] + ' || (assertion.actor == "chee-su")'
+        args = ['provider-condition', 'keep', t.EXPECT_CURRENT]
+
+        def describe(condition):
+            return [{'tool': 'gcloud', 'match': GCP_DESCRIBE, **reply(provider(condition))}]
+        # The same value read twice: the candidate keeps that value's delegation.
+        for current, expected in ((gcp['owner-only'], gcp['owner-only']), (gcp['delegated'], gcp['delegated']),
+                                  (legacy, gcp['owner-only'])):
+            with self.subTest(current=current[-30:]):
+                result, calls = self.run_expect(args, describe(current), current)
+                self.assertEqual((result.returncode, result.stdout), (0, expected + '\n'), result.stderr)
+                self.assertEqual(len(calls), 1)
+        # The caller decided from one value, this read returned another: neither candidate is printed.
+        # Each of these would otherwise be a valid keep candidate that changes the delegation behind the caller's back.
+        for name, (caller, current) in {
+                'owner-only, then delegated': (gcp['owner-only'], gcp['delegated']),
+                'delegated, then owner-only': (gcp['delegated'], gcp['owner-only']),
+                'unknown with a delegation marker, then owner-only': (marked, gcp['owner-only']),
+                'owner-only, then an old owner value': (gcp['owner-only'], legacy),
+                'a trailing newline': (gcp['owner-only'] + '\n', gcp['owner-only']),
+                'surrounding blanks': (' ' + gcp['owner-only'], gcp['owner-only'])}.items():
+            with self.subTest(name):
+                result, calls = self.run_expect(args, describe(current), caller)
+                self.assertEqual((result.returncode, result.stdout), (1, ''))
+                self.assertIn('foundation-trust: trust-read-changed', result.stderr)
+                self.assertEqual(len(calls), 1)
+        # A failed read still stops on its own, even when the expected value would match.
+        result, _ = self.run_expect(args, [{'tool': 'gcloud', 'match': GCP_DESCRIBE,
+                                            **reply(raw=json.dumps(provider(gcp['owner-only'])), rc=42)}], gcp['owner-only'])
+        self.assertEqual((result.returncode, result.stdout), (1, ''))
+        self.assertIn('foundation-trust: trust-read-command', result.stderr)
+        # No expected value, or the flag outside provider-condition keep: nothing is read and nothing is printed.
+        for flagged, stdin, check in (
+                (args, '', 'trust-expected-current'),
+                (args, ' \n', 'trust-expected-current'),
+                (['provider-condition', 'owner-only', t.EXPECT_CURRENT], gcp['owner-only'], 'foundation-trust-command'),
+                (['provider-condition', 'delegated', t.EXPECT_CURRENT], gcp['owner-only'], 'foundation-trust-command'),
+                (['provider-condition', 'initial', t.EXPECT_CURRENT], gcp['owner-only'], 'foundation-trust-command'),
+                (['provider-condition', 'keep', '--expect-current'], gcp['owner-only'], 'foundation-trust-command'),
+                (['trust-policy', ACCOUNT, 'plan', 'keep', t.EXPECT_CURRENT], '{}', 'foundation-trust-command')):
+            with self.subTest(args=flagged, stdin=stdin):
+                result, calls = self.run_expect(flagged, describe(gcp['owner-only']), stdin)
+                self.assertEqual((result.returncode, result.stdout), (1, ''))
+                self.assertIn('foundation-trust: ' + check, result.stderr)
+                self.assertEqual(calls, [])
+
     def test_keep_prints_only_after_a_successful_read_of_the_role(self):
         for kind in ('plan', 'apply'):
             key = f'trust-policy <AWS アカウント ID> {kind} keep'
@@ -208,6 +270,16 @@ class FoundationTrustTest(unittest.TestCase):
             'describe not found and denied': [{'tool': 'gcloud', 'match': GCP_DESCRIBE, **reply(rc=1, stderr=NOT_FOUND + DENIED)},
                                               {'tool': 'gcloud', 'match': GCP_PROVIDERS, **reply([])}],
             'describe fails otherwise': [{'tool': 'gcloud', 'match': GCP_DESCRIBE, **reply(rc=42)}],
+            # A failure after part of a value is never an absence, even with the not-found marker and a confirming list.
+            'describe not found after part of a value': [
+                {'tool': 'gcloud', 'match': GCP_DESCRIBE, **reply(raw='{"name": "' + t.provider_name(), rc=1, stderr=NOT_FOUND)},
+                {'tool': 'gcloud', 'match': GCP_PROVIDERS, **reply([other])}],
+            'describe not found after a blank line': [
+                {'tool': 'gcloud', 'match': GCP_DESCRIBE, **reply(raw='\n', rc=1, stderr=NOT_FOUND)},
+                {'tool': 'gcloud', 'match': GCP_PROVIDERS, **reply([other])}],
+            'provider list not found after part of it': [
+                missing, {'tool': 'gcloud', 'match': GCP_PROVIDERS, **reply(raw='[{"name": ', rc=1, stderr=NOT_FOUND)},
+                {'tool': 'gcloud', 'match': GCP_POOLS, **reply([{'name': pools_prefix + 'other'}])}],
             'list denied': [missing, {'tool': 'gcloud', 'match': GCP_PROVIDERS, **reply(rc=1, stderr=DENIED)}],
             'list fails after part of it': [missing, {'tool': 'gcloud', 'match': GCP_PROVIDERS, **reply(raw='[{"name": ', rc=42)}],
             'list is part of it': [missing, {'tool': 'gcloud', 'match': GCP_PROVIDERS, **reply(raw='[{"name": ')}],
@@ -253,6 +325,8 @@ class FoundationTrustTest(unittest.TestCase):
                 'get-role not found and denied': [identity, dict(missing, **reply(rc=254, stderr=NO_ROLE + AWS_DENIED)),
                                                   {'tool': 'aws', 'match': roles, **reply(listed)}],
                 'get-role fails otherwise': [identity, dict(missing, **reply(rc=42))],
+                'get-role not found after part of a value': [identity, dict(missing, **reply(raw='{"Role": {', rc=254, stderr=NO_ROLE)),
+                                                             {'tool': 'aws', 'match': roles, **reply(listed)}],
                 'list denied': [identity, missing, {'tool': 'aws', 'match': roles, **reply(rc=254, stderr=AWS_DENIED)}],
                 'list fails after part of it': [identity, missing, {'tool': 'aws', 'match': roles, **reply(raw='{"Roles": [', rc=255)}],
                 'list is part of it': [identity, missing, {'tool': 'aws', 'match': roles, **reply(raw='{"Roles": [')}],
