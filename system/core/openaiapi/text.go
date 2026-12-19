@@ -14,27 +14,29 @@ const longDigitRunDigits = 7
 // schemePattern は、スキームのある URL（`https://`）。ドメインのないもの（`mailto:` を除く `xxx://`）も拾う。
 var schemePattern = regexp.MustCompile(`(?i)[a-z][a-z0-9+.\-]*://`)
 
-// ContainsSensitiveText は、URL・ドメイン名・IP アドレス・メールアドレス・`@`・長い数字の並びを含む文かを返す。
+// ContainsSensitiveText は、URL・ドメイン名・IP アドレス・パス・メールアドレス・`@`・長い数字の並びを含む文かを返す。
 // 含む文は、個人に結び付く情報の可能性があるため外部へ送らない。
+// `\` は、1文字でも含めば送らない。UNC パス（`\\study-nas\materials`）のように、ドットのないホスト名を含むことがあるため。
 //
 // 調べる前に NFKC でそろえる。全角の英数字・記号（`．`・`：`・`＠`）や、見た目の似た文字（`․` U+2024・`﹒` U+FE52・`｡` U+FF61）を、
 // 呼び出し元（時間の読み取り・案内の判定）が正規化しているかによらず、同じ文字として扱うため。
 func ContainsSensitiveText(text string) bool {
 	normalized := norm.NFKC.String(text)
 	return strings.Contains(normalized, "@") || schemePattern.MatchString(normalized) ||
-		hasJoinedSeparator(normalized) || hasLongDigitRun(normalized)
+		strings.Contains(normalized, `\`) || hasJoinedSeparator(normalized) || hasLongDigitRun(normalized)
 }
 
-// hasJoinedSeparator は、ホスト名やアドレスの区切りになる文字（`.`・`。`・`:`）を、文字にはさまれた形で含む文かを返す。
+// hasJoinedSeparator は、ホスト名・アドレス・パスの区切りになる文字（`.`・`。`・`:`・`/`）を、文字にはさまれた形で含む文かを返す。
 // 区切りは、ドメイン名の区切りとして IDNA が認める4種（`.`・`。`・`．`・`｡`。NFKC でそろえた後は `.` と `。`）と、
-// IPv6 アドレスやポート番号の区切りの `:`。続けて並んだ区切りは、まとめて1つの並びとして扱う。
+// IPv6 アドレスやポート番号の区切りの `:`、パスの区切りの `/`。続けて並んだ区切りは、まとめて1つの並びとして扱う。
 //
 // ドメインやアドレスかどうかは見分けない。トップレベルドメインの一覧にない名前（`nas.local`）、一覧より新しいトップレベルドメイン、
 // 助詞やハイフンを続けて書いたもの（`例え.みんなの資料`・`example.com-資料`）、国際化ドメインの多様な文字、
-// IPv6（`fe80::1`）やポート付きのホスト名（`localhost:8080`）など、見分けようとすると取りこぼしが残るため。
-// 送らなければ AI を使わないだけで利用者に害はないので、ふつうの文（`英語の長文。数学も`）や時刻（`10:30`）も送らない側に倒す。
+// IPv6（`fe80::1`）、ポート付きのホスト名（`localhost:8080`）、パス（`nas/share`）など、見分けようとすると取りこぼしが残るため。
+// 送らなければ AI を使わないだけで利用者に害はないので、ふつうの文（`英語の長文。数学も`・`数学/英語`）や時刻（`10:30`）も
+// 送らない側に倒す。
 //   - 区切りの並びの両側に、空白以外の文字があれば含むとみなす。
-//   - `:` が2個以上続く並び（IPv6 の省略 `::`）は、片側だけに文字があっても含むとみなす（`::1`）。
+//   - 同じ区切りの並びに `:` が2個以上ある並び（IPv6 の省略 `::`）は、片側だけに文字があっても含むとみなす（`::1`）。
 //   - 例外は、区切りが `.` 1個だけの小数（`1.5h`・`3.5時間`）だけとする。数字が区切りをはさんで続くもの（`10.0.0.1`・`1.2.3`）は、
 //     IP アドレスや番号の可能性があるため例外にしない。
 func hasJoinedSeparator(text string) bool {
@@ -58,7 +60,7 @@ func hasJoinedSeparator(text string) bool {
 }
 
 func isSeparator(r rune) bool {
-	return r == '.' || r == '\u3002' || r == ':'
+	return r == '.' || r == '\u3002' || r == ':' || r == '/'
 }
 
 // separatorRunEnd は、start から続けて並んだ区切りの最後の位置を返す。

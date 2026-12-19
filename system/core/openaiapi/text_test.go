@@ -37,6 +37,9 @@ func TestContainsSensitiveTextRejectsJoinedSeparators(t *testing.T) {
 		// スキームのない IPv6・ポート付きのホスト名。時刻も同じ形なので送らない。
 		"::1", "::1 を見る 35分", "fe80::1", "fe80::1 の設定 35分", "localhost:8080", "localhost:8080 を開く 35分",
 		"localhost：8080", "fe80::", "10:30 まで数学", "英語：長文",
+		// UNC パスとパス。`\` は1文字でも、`/` は両側に文字があれば送らない。
+		`\\study-nas\materials`, `\\study-nas\materials 35分`, `＼＼study-nas＼materials`, `C:\資料`, `a\b`,
+		"nas/share", "nas/share 35分", "a/b", "数学/英語",
 	} {
 		assert.True(t, ContainsSensitiveText(text), text)
 	}
@@ -46,7 +49,7 @@ func TestContainsSensitiveTextRejectsJoinedSeparators(t *testing.T) {
 func TestContainsSensitiveTextSendsTextWithoutJoinedSeparators(t *testing.T) {
 	for _, text := range []string{
 		"数学", "英語の長文", "資格の勉強 30分", "1.5時間 数学", "math 1.5h", "３．５時間 数学", "3.5 hours studied",
-		"宿題を終える。 30分", "宿題を終える。", ".com だけ", "3.5時間。", "1.5 と 2.5", "質問: 席は?", "数学...", "参加したい :)", "か\u3099いこ\u3099の勉強 30分",
+		"宿題を終える。 30分", "宿題を終える。", ".com だけ", "3.5時間。", "1.5 と 2.5", "質問: 席は?", "数学...", "参加したい :)", "数学 / 英語", "目標 30分 /日", "か\u3099いこ\u3099の勉強 30分",
 	} {
 		assert.False(t, ContainsSensitiveText(text), text)
 	}
