@@ -184,11 +184,11 @@ describe('public policy rendering', () => {
 			'<li>利用者が入力した作業名をもとに、作業の種類ごとの件数を時間帯別に集計し、特定の利用者を識別できない形で、運営内部で本サービスの改善に使うため</li>',
 		)
 	})
-	it('applies to live chat participants who only use the commands', () => {
+	it('applies to everyone who posts in the live chat or supports the channel, not only command users', () => {
 		const html = markup(<PrivacyPolicy config={unset} />)
 		const about = html.split('<h2>第1節')[1]?.split('<h2>第2節')[0]
 		expect(about).toContain(
-			'このポリシーは、マイページを利用する方だけでなく、YouTubeのライブ配信のチャットで本サービスのコマンド（「!in」など）を使う方にも適用されます。',
+			'このポリシーは、マイページを利用する方だけでなく、本サービスのYouTubeのライブ配信のチャットに投稿する方（本サービスのコマンドを使わない方を含みます）や、メンバーシップへの加入・スーパーチャットなどの支援を行う方にも適用されます。',
 		)
 	})
 	it('discloses moderation notifications to Discord, their retention and deletion', () => {
@@ -201,13 +201,31 @@ describe('public policy rendering', () => {
 		expect(notifications).toContain(
 			'Discord（米国のDiscord Inc.が提供するチャットサービス）',
 		)
-		for (const item of ['チャンネルの表示名', '発言の本文', '作業名'])
-			expect(notifications).toContain(item)
+		// 宛先ごとの通知の項目は docs/privacy/bot-discord-notification-inventory.md の棚卸しに合わせる。
+		const [toModerators, toOperator] = (
+			notifications?.split('<p>運営者向けの通知</p>') ?? []
+		).map((part) => part.split('<p>モデレーター向けの通知</p>').at(-1) ?? '')
+		expect(toModerators).toContain(
+			'<li>発言の本文またはチャンネルの表示名が、あらかじめ定めた言葉に一致したとき（投稿者をブロックした場合と、確認のために知らせる場合）：一致した言葉、チャンネルの表示名、チャンネルID（チャンネルのURL）、発言の本文、日時</li>',
+		)
+		// モデレーター向けの !report の写しには、チャンネルIDを入れない。
+		expect(toModerators).toContain(
+			'<li>運営者への連絡のコマンド（「!report」）が使われたとき：チャンネルの表示名、連絡の本文</li>',
+		)
+		expect(toModerators).toContain(
+			'操作したモデレーターの表示名、対象の席番号、チャンネルの表示名、チャンネルID（チャンネルのURL）、作業名、入室時間。席の確認では、自動で退室するまでの時間も含みます',
+		)
+		expect(toOperator).toContain(
+			'<li>運営者への連絡のコマンド（「!report」）が使われたとき：チャンネルの表示名、チャンネルID、連絡の本文</li>',
+		)
+		expect(toOperator).toContain(
+			'YouTubeから受け取った支援の情報の全体（種類、日時、金額、メッセージID、チャンネルの表示名、チャンネルID（チャンネルのURL）、プロフィール画像のURL、コメントなど）',
+		)
 		const services = html.split('<h2>第9節')[1]?.split('<h2>第10節')[0]
 		expect(services).toContain('<li>Discord</li>')
 		const retention = html.split('<h2>第10節')[1]?.split('<h2>第11節')[0]
 		expect(retention).toContain(
-			'は、Discord上に保存されます。自動では削除されず、運営に不要になったものを運営者が削除します。',
+			'は、Discord上に保存されます。通知は自動では削除されないため、チャンネルの表示名、チャンネルID、発言の本文など、YouTubeから取得した情報を含む通知は、運営者が取得から30日以内に削除します。',
 		)
 		const deletion = html
 			.split('第12節 保存データの削除')[1]
@@ -222,11 +240,13 @@ describe('public policy rendering', () => {
 			.split('<h3 id="ai-processing">AIサービスへの送信</h3>')[1]
 			?.split('<h3 id="operator-notifications">')[0]
 		expect(sending).toContain(
-			'OpenAIは米国の事業者で、送信した情報は米国で取り扱われます。この送信は、個人情報の保護に関する法律に定める外国にある第三者への提供（取り扱いを委託する場合を含みます）に当たる場合があります。',
+			'OpenAIは米国の事業者です。送信した情報は米国で取り扱われる場合があります。この送信は、個人情報の保護に関する法律に定める外国にある第三者への提供（取り扱いを委託する場合を含みます）に当たる場合があります。',
 		)
 		expect(sending).toContain('法令で定める情報は、ご請求に応じて提供します。')
 		const safeguards = html.split('<h2>第14節')[1]?.split('<h2')[0]
-		expect(safeguards).toContain('外的環境の把握：')
+		expect(safeguards).toContain(
+			'国外で情報を取り扱う場合の安全管理（外的環境の把握）：',
+		)
 		expect(safeguards).toContain(
 			'米国の個人情報の保護に関する制度を把握したうえで、安全管理のための措置を講じます。',
 		)

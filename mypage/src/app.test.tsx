@@ -921,6 +921,33 @@ describe('app interactive flows', () => {
 		},
 	)
 
+	it.each(['/Privacy', '/TERMS', '/privacy/', '/Terms/'])(
+		'hides the MyPage entry on every path the router matches to a policy page: %s',
+		async (entry) => {
+			const { session } = sessionFixture()
+			const { services } = consentFixture()
+			const request = vi.fn<typeof fetch>(async (path) => {
+				if (path === '/api/public/mypage-status') return status(false)
+				throw new Error(`unexpected request: ${String(path)}`)
+			})
+			const router = await renderApp({
+				entry,
+				runtime: makeRuntime(session, request),
+				services,
+			})
+			await flush()
+			expect(
+				router.state.matches.some(
+					(match) => match.routeId === '/privacy' || match.routeId === '/terms',
+				),
+			).toBe(true)
+			const header = document.querySelector('.site-header')
+			expect(header?.textContent).toContain('オンライン作業部屋')
+			expect(header?.textContent).not.toContain('マイページ')
+			expect(header?.querySelector('a')).toBeNull()
+		},
+	)
+
 	it.each([
 		{ scene: 'reopens the page', rejectedBy: '/api/auth/session/complete' },
 		{ scene: 'keeps the page open', rejectedBy: '/api/mypage' },
