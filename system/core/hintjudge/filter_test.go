@@ -21,7 +21,14 @@ func TestClassify_SendsOnlyOrdinaryMessages(t *testing.T) {
 		{"a_few_separated_numbers_are_allowed", "in 117 for 30 min", "in 117 for 30 min"},
 		{"digits_split_by_words_are_not_a_run", "090 and 1234 and 5678", "090 and 1234 and 5678"},
 		{"sentence_with_a_decimal_number", "3.5 hours studied", "3.5 hours studied"},
+		{"decimal_hours_in_japanese", "1.5時間 数学", "1.5時間 数学"},
+		{"sentence_ending_with_a_japanese_period", "宿題を終える。", "宿題を終える。"},
+		{"slash_with_spaces", "数学 / 英語", "数学 / 英語"},
+		{"price_after_a_space", "ランチ ¥500 で数学", "ランチ ¥500 で数学"},
 		{"keycap_next_to_words", "1️⃣ 番に座りたい", "1️⃣ 番に座りたい"},
+		{"ordinary_work_name", "資格の勉強 30分", "資格の勉強 30分"},
+		{"sentence_ending_with_a_period", "英語の長文を読んだ。", "英語の長文を読んだ。"},
+		{"period_followed_by_a_space", "英語の長文。 数学も", "英語の長文。 数学も"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -58,6 +65,22 @@ func TestClassify_NeverSends(t *testing.T) {
 		{name: "201_runes", text: strings.Repeat("あ", 201), want: SkipTooLong},
 		{name: "url_with_scheme", text: "ここ見て https://example.com/path", want: SkipSensitive},
 		{name: "url_without_scheme", text: "example.com を見てね", want: SkipSensitive},
+		{name: "idn_label_ending_with_a_combining_mark", text: "हिन्दी.com を見てね", want: SkipSensitive},
+		{name: "idn_label_ending_with_a_geresh", text: "אב׳.com を見てね", want: SkipSensitive},
+		{name: "idn_with_an_ideographic_full_stop", text: "ตัวอย่าง。ไทย を見てね", want: SkipSensitive},
+		{name: "name_outside_the_public_suffix_list", text: "nas.local/資料を見てね", want: SkipSensitive},
+		{name: "tld_followed_by_a_particle", text: "例え.みんなの資料を見てね", want: SkipSensitive},
+		{name: "tld_followed_by_a_hyphen", text: "example.com-資料を見てね", want: SkipSensitive},
+		{name: "joined_period_in_an_ordinary_sentence", text: "英語の長文。数学も", want: SkipSensitive},
+		{name: "chapter_and_section", text: "第3章.練習問題", want: SkipSensitive},
+		{name: "short_ipv4_address", text: "10.0.0.1 を見てね", want: SkipSensitive},
+		{name: "ipv6_loopback", text: "::1", want: SkipSensitive},
+		{name: "ipv6_link_local", text: "fe80::1 を見てね", want: SkipSensitive},
+		{name: "host_with_a_port", text: "localhost:8080 を見てね", want: SkipSensitive},
+		{name: "unc_path", text: `\\study-nas\materials を見てね`, want: SkipSensitive},
+		{name: "path", text: "nas/share を見てね", want: SkipSensitive},
+		{name: "unc_path_with_yen_signs", text: "¥¥study-nas¥materials を見てね", want: SkipSensitive},
+		{name: "lookalike_dot_without_normalization", text: "例え\u2024com を見てね", want: SkipSensitive},
 		{name: "url_www", text: "www.example を見てね", want: SkipSensitive},
 		{name: "short_url", text: "youtu.be/abc", want: SkipSensitive},
 		{name: "email", text: "連絡は taro.sample@example.org まで", want: SkipSensitive},
@@ -102,14 +125,4 @@ func TestClassify_NeverSends(t *testing.T) {
 			assert.Empty(t, cleaned)
 		})
 	}
-}
-
-func TestHasLongDigitRun(t *testing.T) {
-	assert.False(t, hasLongDigitRun("123456"), "6 digits")
-	assert.True(t, hasLongDigitRun("1234567"), "7 digits")
-	assert.False(t, hasLongDigitRun("117 abc 4567"), "a word breaks the run")
-	assert.True(t, hasLongDigitRun("123  456  789"), "separators in a row do not break the run")
-	assert.True(t, hasLongDigitRun("090 - 1234 - 5678"))
-	assert.False(t, hasLongDigitRun("12-34-56"), "6 digits across separators")
-	assert.True(t, hasLongDigitRun("12-34-56-78"), "8 digits across separators")
 }

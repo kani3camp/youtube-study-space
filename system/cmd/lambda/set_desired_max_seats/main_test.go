@@ -2,14 +2,18 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"net/http"
 	"testing"
 
+	"github.com/aws/aws-lambda-go/events"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
 
 	"app.modules/core/repository"
 	mock_repository "app.modules/core/repository/mocks"
+	"app.modules/core/seatcapacity"
 )
 
 func TestSyncDesiredSeats(t *testing.T) {
@@ -67,4 +71,25 @@ func TestSyncDesiredSeats(t *testing.T) {
 
 		require.ErrorIs(t, err, errWrite)
 	})
+}
+
+// 上限を超える希望席数は、Firestore などへ接続する前に断る。
+func TestSetDesiredMaxSeats_RejectsSeatsOverLimit(t *testing.T) {
+	// 断られずに先へ進んだときも、実際の環境へ接続せずに失敗させる。
+	t.Setenv("GOOGLE_CLOUD_PROJECT", "")
+	over := seatcapacity.MaxSeats + 1
+	for _, params := range []SetMaxSeatsParams{
+		{DesiredMaxSeats: over, DesiredMemberMaxSeats: 51},
+		{DesiredMaxSeats: 137, DesiredMemberMaxSeats: over},
+		{DesiredMaxSeats: over},
+	} {
+		body, err := json.Marshal(params)
+		require.NoError(t, err)
+
+		response, err := SetDesiredMaxSeats(context.Background(), events.APIGatewayProxyRequest{Body: string(body)})
+
+		require.NoError(t, err)
+		require.Equal(t, http.StatusBadRequest, response.StatusCode)
+		require.JSONEq(t, `{"result":"error","message":"desired seats exceed the limit"}`, response.Body)
+	}
 }

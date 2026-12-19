@@ -85,6 +85,51 @@ func TestFirestoreRepository_UpdateDesiredSeatsWritesBothFieldsOnly(t *testing.T
 	assert.Equal(t, 300, got.MaxWorkTimeMin)
 }
 
+// 配信監視の記録は、保存前はゼロ値として読め、保存した値と、異常がなくなったあとのゼロ値をそのまま読み戻せる。
+// 置き換えは、読んだときの記録のままのときだけ行う（日本時間の時刻で比べても、読み戻した UTC の時刻と一致する）。
+func TestFirestoreRepository_LiveStreamWatchStateRoundTrip(t *testing.T) {
+	integrationtest.RequireFirestoreEmulator(t)
+	integrationtest.ResetFirestore(t)
+	controller := newTestRepository(t)
+	ctx := context.Background()
+
+	got, err := controller.ReadLiveStreamWatchState(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, repository.LiveStreamWatchStateDoc{}, got)
+
+	found := time.Date(2026, 8, 2, 18, 0, 0, 123456000, time.FixedZone("JST", 9*60*60))
+	state := repository.LiveStreamWatchStateDoc{
+		Problem: repository.LiveStreamWatchNotice{
+			Since: found, LastNotifiedAt: found.Add(5 * time.Minute), NotifiedKind: "no_broadcast", Count: 1,
+		},
+		CheckFailure:     repository.LiveStreamWatchNotice{Since: found.Add(time.Hour)},
+		BotStopped:       repository.LiveStreamWatchNotice{Since: found.Add(2 * time.Minute)},
+		NoBroadcastSince: found,
+		SavedAt:          found.Add(time.Hour),
+	}
+	require.NoError(t, controller.ReplaceLiveStreamWatchState(ctx, repository.LiveStreamWatchStateDoc{}, state))
+	got, err = controller.ReadLiveStreamWatchState(ctx)
+	require.NoError(t, err)
+	assert.True(t, state.Equal(got))
+
+	// 読んだ後に書き換えられた記録は、置き換えない。
+	stale := repository.LiveStreamWatchStateDoc{}
+	err = controller.ReplaceLiveStreamWatchState(ctx, stale, repository.LiveStreamWatchStateDoc{SavedAt: found})
+	require.ErrorIs(t, err, repository.ErrLiveStreamWatchStateChanged)
+	got, err = controller.ReadLiveStreamWatchState(ctx)
+	require.NoError(t, err)
+	assert.True(t, state.Equal(got))
+
+	require.NoError(t, controller.ReplaceLiveStreamWatchState(ctx, got, repository.LiveStreamWatchStateDoc{}))
+	got, err = controller.ReadLiveStreamWatchState(ctx)
+	require.NoError(t, err)
+	assert.True(t, got.Problem.Since.IsZero())
+	assert.True(t, got.CheckFailure.Since.IsZero())
+	assert.True(t, got.SavedAt.IsZero())
+	assert.Zero(t, got.Problem.Count)
+	assert.True(t, repository.LiveStreamWatchStateDoc{}.Equal(got), "ゼロ値の記録も、読み戻した値と一致する")
+}
+
 // 席数の設定と、一般席・メンバー席それぞれの使用中の件数を読む。空席率は単精度に丸めない。
 func TestFirestoreRepository_ReadSeatControlSnapshot(t *testing.T) {
 	integrationtest.ResetFirestore(t)
@@ -748,4 +793,43 @@ func TestFirestoreRepository_LiveChatPositionChangesAsPair(t *testing.T) {
 	got, err := controller.ReadCredentialsConfig(ctx, nil)
 	require.NoError(t, err)
 	assert.Equal(t, initial.YoutubeBotRefreshToken, got.YoutubeBotRefreshToken)
+}
+
+// Bot が動いている時刻は、取得位置が変わらない保存でも進み、Bot の取得ではない配信の切り替えでは進まない。
+func TestFirestoreRepository_BotActiveAtAdvancesOnlyWithPolling(t *testing.T) {
+	integrationtest.RequireFirestoreEmulator(t)
+	integrationtest.ResetFirestore(t)
+	controller := newTestRepository(t)
+	ctx := context.Background()
+	position := repository.LiveChatPosition{LiveChatID: "chat", PageToken: "same-token"}
+	ref := controller.FirestoreClient().Collection(repository.CONFIG).Doc(repository.CredentialsConfigDocName)
+	// 前の版の Bot が残した、時刻の項目がない文書。
+	_, err := ref.Set(ctx, map[string]any{
+		repository.LiveChatIDDocProperty: position.LiveChatID, repository.NextPageTokenDocProperty: position.PageToken,
+	})
+	require.NoError(t, err)
+	activeAt := func() time.Time {
+		t.Helper()
+		got, err := controller.ReadCredentialsConfig(ctx, nil)
+		require.NoError(t, err)
+		return got.BotActiveAt
+	}
+	assert.Zero(t, activeAt())
+
+	require.NoError(t, controller.UpdateLiveChatPosition(ctx, position))
+	first := activeAt()
+	assert.WithinDuration(t, time.Now(), first, time.Minute)
+
+	require.NoError(t, controller.UpdateLiveChatPosition(ctx, position))
+	second := activeAt()
+	assert.True(t, second.After(first), "同じ取得位置の保存でも進む")
+
+	require.NoError(t, controller.SwitchLiveChat(ctx, "new-chat"))
+	assert.Equal(t, second, activeAt())
+
+	require.NoError(t, controller.MarkBotActive(ctx))
+	assert.True(t, activeAt().After(second))
+	got, err := controller.ReadLiveChatPosition(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, repository.LiveChatPosition{LiveChatID: "new-chat", PageToken: ""}, got)
 }

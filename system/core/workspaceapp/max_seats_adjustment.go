@@ -6,7 +6,10 @@ import (
 	"log/slog"
 	"strconv"
 
+	"cloud.google.com/go/firestore"
+
 	"app.modules/core/repository"
+	"app.modules/core/seatcapacity"
 	"app.modules/core/utils"
 )
 
@@ -15,6 +18,7 @@ func (app *WorkspaceApp) AdjustMaxSeats(ctx context.Context) error {
 	slog.Info(utils.NameOf(app.AdjustMaxSeats))
 	ctx = withReplyKind(ctx, "座席数の調整")
 	// UpdateDesiredMaxSeats()などはLambdaからも並列で実行される可能性があるが、競合が起こってもそこまで深刻な問題にはならないためトランザクションは使用しない。
+	// ただし上限を超える希望を戻すときは、後から届いた上限内の希望を上書きしないよう、トランザクションで読み直す（revertDesiredSeatsOverLimit）。
 
 	constants, err := app.Repository.ReadSystemConstantsConfig(ctx, nil)
 	if err != nil {
@@ -43,10 +47,60 @@ func seatBeyondLimitMove(maxSeats int, isMemberSeat bool) systemSeatMove {
 	}
 }
 
+// revertDesiredSeatsOverLimit は、希望席数が上限を超えていれば反映せず、希望を現在の席数に戻してオーナーへ知らせる。
+//
+// 調整の初めに読んだ設定は古いことがある。その後にモニターの Lambda（set_desired_max_seats）が上限内の希望を書いていたら、
+// それを残す。そのためトランザクションの中で読み直し、引き続き上限を超えているときだけ戻す。
+// 戻した後は調整が呼ばれないため、同じ希望について繰り返し知らせない。
+func (app *WorkspaceApp) revertDesiredSeatsOverLimit(ctx context.Context, isMemberSeat bool) error {
+	var reverted bool
+	var desired, current int
+	err := app.RunTransaction(ctx, func(ctx context.Context, tx *firestore.Transaction) error {
+		reverted = false
+		constants, err := app.Repository.ReadSystemConstantsConfig(ctx, tx)
+		if err != nil {
+			return fmt.Errorf("in ReadSystemConstantsConfig(): %w", err)
+		}
+		if isMemberSeat {
+			desired, current = constants.DesiredMemberMaxSeats, constants.MemberMaxSeats
+		} else {
+			desired, current = constants.DesiredMaxSeats, constants.MaxSeats
+		}
+		if desired <= seatcapacity.MaxSeats {
+			return nil
+		}
+		if isMemberSeat {
+			if err := app.Repository.UpdateDesiredMemberMaxSeats(ctx, tx, current); err != nil {
+				return fmt.Errorf("in UpdateDesiredMemberMaxSeats(): %w", err)
+			}
+		} else if err := app.Repository.UpdateDesiredMaxSeats(ctx, tx, current); err != nil {
+			return fmt.Errorf("in UpdateDesiredMaxSeats(): %w", err)
+		}
+		reverted = true
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	if reverted {
+		seatType := "一般席"
+		if isMemberSeat {
+			seatType = "メンバー席"
+		}
+		app.MessageToOwner(ctx, fmt.Sprintf("%sの希望席数（%d）が上限（%d）を超えているため、反映しませんでした。席数は%dのままです。",
+			seatType, desired, seatcapacity.MaxSeats, current))
+	}
+	return nil
+}
+
 // adjustGeneralSeats 一般席の数を調整する
 func (app *WorkspaceApp) adjustGeneralSeats(ctx context.Context, constants repository.ConstantsConfigDoc) error {
 	// 一般席
-	if constants.DesiredMaxSeats > constants.MaxSeats { // 一般席を増やす
+	if constants.DesiredMaxSeats > seatcapacity.MaxSeats { // 上限を超える希望は反映せず、希望を現在の席数に戻す
+		if err := app.revertDesiredSeatsOverLimit(ctx, false); err != nil {
+			return fmt.Errorf("in revertDesiredSeatsOverLimit(): %w", err)
+		}
+	} else if constants.DesiredMaxSeats > constants.MaxSeats { // 一般席を増やす
 		app.MessageToLiveChat(ctx, "席を増やします↗")
 		if err := app.Repository.UpdateMaxSeats(ctx, nil, constants.DesiredMaxSeats); err != nil {
 			return fmt.Errorf("in UpdateMaxSeats(): %w", err)
@@ -113,7 +167,11 @@ func (app *WorkspaceApp) adjustGeneralSeats(ctx context.Context, constants repos
 // adjustMemberSeats メンバー席の数を調整する
 func (app *WorkspaceApp) adjustMemberSeats(ctx context.Context, constants repository.ConstantsConfigDoc) error {
 	// メンバー席
-	if constants.DesiredMemberMaxSeats > constants.MemberMaxSeats { // メンバー席を増やす
+	if constants.DesiredMemberMaxSeats > seatcapacity.MaxSeats { // 上限を超える希望は反映せず、希望を現在の席数に戻す
+		if err := app.revertDesiredSeatsOverLimit(ctx, true); err != nil {
+			return fmt.Errorf("in revertDesiredSeatsOverLimit(): %w", err)
+		}
+	} else if constants.DesiredMemberMaxSeats > constants.MemberMaxSeats { // メンバー席を増やす
 		app.MessageToLiveChat(ctx, "メンバー限定の席を増やします↗")
 		if err := app.Repository.UpdateMemberMaxSeats(ctx, nil, constants.DesiredMemberMaxSeats); err != nil {
 			return fmt.Errorf("in UpdateMemberMaxSeats(): %w", err)

@@ -8,8 +8,13 @@ import (
 	"log/slog"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"google.golang.org/api/option"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 
 	"app.modules/internal/awsruntime"
 )
@@ -80,6 +85,9 @@ func TestOrganizeDatabaseFailuresDoNotLogPrivateDependencyDetails(t *testing.T) 
 
 type mockOrganizeDatabaseApp struct {
 	organizeDBFunc      func(ctx context.Context, isMemberRoom bool) error
+	cleanUpFunc         func(ctx context.Context, isMemberRoom bool) error
+	sendFunc            func(ctx context.Context)
+	steps               []string
 	messageToOwnerCalls []string
 	closed              bool
 	logsReplyFailures   bool
@@ -88,165 +96,143 @@ type mockOrganizeDatabaseApp struct {
 func (m *mockOrganizeDatabaseApp) LogReplyFailures() { m.logsReplyFailures = true }
 
 func (m *mockOrganizeDatabaseApp) OrganizeDB(ctx context.Context, isMemberRoom bool) error {
+	m.recordStep("seats", isMemberRoom)
 	return m.organizeDBFunc(ctx, isMemberRoom)
 }
 
+func (m *mockOrganizeDatabaseApp) OrganizeDBDeleteExpiredSeatLimits(ctx context.Context, isMemberRoom bool) error {
+	m.recordStep("cleanup", isMemberRoom)
+	if m.cleanUpFunc == nil {
+		return nil
+	}
+	return m.cleanUpFunc(ctx, isMemberRoom)
+}
+
+func (m *mockOrganizeDatabaseApp) recordStep(operation string, isMemberRoom bool) {
+	room := "general"
+	if isMemberRoom {
+		room = "member"
+	}
+	m.steps = append(m.steps, operation+":"+room)
+}
+
 func (m *mockOrganizeDatabaseApp) MessageToOwnerWithError(ctx context.Context, message string, err error) {
+	m.steps = append(m.steps, "notify")
 	m.messageToOwnerCalls = append(m.messageToOwnerCalls, message+": "+err.Error())
+	if m.sendFunc != nil {
+		m.sendFunc(ctx)
+	}
 }
 
 func (m *mockOrganizeDatabaseApp) CloseFirestoreClient() {
 	m.closed = true
 }
 
-// 失敗の数を次の実行へ持ち越せないため、返信の失敗は席の処理を始める前から ERROR ログだけで知らせる。
-func TestOrganizeDatabaseLogsReplyFailuresFromTheStart(t *testing.T) {
-	app := &mockOrganizeDatabaseApp{}
-	app.organizeDBFunc = func(context.Context, bool) error {
-		if !app.logsReplyFailures {
-			t.Error("OrganizeDB ran before LogReplyFailures")
-		}
-		return nil
+// 両方のルームの自動退室・作業再開を終えてから掃除し、片方のルームの失敗でもう片方を止めない。
+// オーナーへの直接の通知は最後に送る。どの失敗でも、ERROR ログはルームごとに1件までで、Lambda の再実行を招くエラーは返さない。
+func TestOrganizeDatabaseRunsSeatsOfBothRoomsBeforeCleanUp(t *testing.T) {
+	failure := errors.New("synthetic failure")
+	// waitForTimeout は、時間切れまで待って Firestore と同じ gRPC のエラーを返す。
+	waitForTimeout := func(ctx context.Context) error {
+		<-ctx.Done()
+		return status.Error(codes.DeadlineExceeded, "synthetic timeout")
 	}
-	defer stubOrganizeDatabaseDeps(t, app, nil, nil)()
-
-	if _, err := OrganizeDatabase(context.Background()); err != nil {
-		t.Fatalf("expected nil error, got %v", err)
-	}
-}
-
-func TestOrganizeDatabaseSuccess(t *testing.T) {
-	app := &mockOrganizeDatabaseApp{
-		organizeDBFunc: func(ctx context.Context, isMemberRoom bool) error { return nil },
-	}
-
-	restore := stubOrganizeDatabaseDeps(t, app, nil, nil)
-	defer restore()
-
-	resp, err := OrganizeDatabase(context.Background())
-	if err != nil {
-		t.Fatalf("expected nil error, got %v", err)
-	}
-	if resp.Result != awsruntime.OK {
-		t.Fatalf("expected ok result, got %#v", resp)
-	}
-	if !app.closed {
-		t.Fatal("expected firestore client to be closed")
-	}
-}
-
-func TestOrganizeDatabaseLogsRoomFailuresAndReturnsOKAfterBothRoomsRun(t *testing.T) {
-	memberErr := errors.New("member failed")
-	generalErr := errors.New("general failed")
-	var callOrder []bool
-	app := &mockOrganizeDatabaseApp{
-		organizeDBFunc: func(ctx context.Context, isMemberRoom bool) error {
-			callOrder = append(callOrder, isMemberRoom)
-			if isMemberRoom {
-				return memberErr
+	type roomFunc func(ctx context.Context, isMemberRoom bool) error
+	succeed := func(context.Context, bool) error { return nil }
+	failIn := func(target bool) roomFunc {
+		return func(_ context.Context, isMemberRoom bool) error {
+			if isMemberRoom == target {
+				return failure
 			}
-			return generalErr
-		},
+			return nil
+		}
+	}
+	timeOutIn := func(target bool) roomFunc {
+		return func(ctx context.Context, isMemberRoom bool) error {
+			if isMemberRoom == target {
+				return waitForTimeout(ctx)
+			}
+			return nil
+		}
 	}
 
-	restore := stubOrganizeDatabaseDeps(t, app, nil, nil)
-	defer restore()
+	for _, tt := range []struct {
+		name          string
+		seats         roomFunc
+		cleanUp       roomFunc
+		wantSteps     []string
+		wantErrorLogs int
+	}{
+		{"成功", succeed, succeed, []string{"seats:member", "seats:general", "cleanup:member", "cleanup:general"}, 0},
+		{"メンバー席の失敗", failIn(true), succeed, []string{"seats:member", "seats:general", "cleanup:general", "notify"}, 1},
+		{"一般席の失敗", failIn(false), succeed, []string{"seats:member", "seats:general", "cleanup:member", "notify"}, 1},
+		{"両方の失敗", func(context.Context, bool) error { return failure }, succeed, []string{"seats:member", "seats:general", "notify", "notify"}, 2},
+		{"メンバー側の掃除の失敗", succeed, failIn(true), []string{"seats:member", "seats:general", "cleanup:member", "cleanup:general", "notify"}, 1},
+		{"メンバー席の時間切れ", timeOutIn(true), succeed, []string{"seats:member"}, 1},
+		{"メンバー席の通信だけの時間切れ", func(_ context.Context, isMemberRoom bool) error {
+			if isMemberRoom {
+				return context.DeadlineExceeded
+			}
+			return nil
+		}, succeed, []string{"seats:member", "seats:general", "cleanup:general"}, 1},
+		{"一般席の時間切れ", timeOutIn(false), succeed, []string{"seats:member", "seats:general"}, 1},
+		{"メンバー席の失敗の後の、一般席の時間切れ", func(ctx context.Context, isMemberRoom bool) error {
+			if isMemberRoom {
+				return failure
+			}
+			return waitForTimeout(ctx)
+		}, succeed, []string{"seats:member", "seats:general", "notify"}, 2},
+		{"メンバー側の掃除の時間切れ", succeed, timeOutIn(true), []string{"seats:member", "seats:general", "cleanup:member"}, 1},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			var logs bytes.Buffer
+			previousLogger := slog.Default()
+			slog.SetDefault(slog.New(slog.NewJSONHandler(&logs, nil)))
+			t.Cleanup(func() { slog.SetDefault(previousLogger) })
+			app := &mockOrganizeDatabaseApp{organizeDBFunc: tt.seats, cleanUpFunc: tt.cleanUp}
+			t.Cleanup(stubOrganizeDatabaseDeps(t, app, nil, nil))
+			ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+			defer cancel()
 
-	resp, err := OrganizeDatabase(context.Background())
-	if err != nil {
-		t.Fatalf("expected nil error, got %v", err)
-	}
-	if resp.Result != awsruntime.OK {
-		t.Fatalf("expected ok result after handled failures, got %#v", resp)
-	}
-	if len(callOrder) != 2 || callOrder[0] != true || callOrder[1] != false {
-		t.Fatalf("expected member then general execution, got %#v", callOrder)
-	}
-	if len(app.messageToOwnerCalls) != 2 {
-		t.Fatalf("expected 2 owner notifications, got %#v", app.messageToOwnerCalls)
+			resp, err := OrganizeDatabase(ctx)
+
+			require.NoError(t, err)
+			assert.Equal(t, awsruntime.OK, resp.Result)
+			assert.Equal(t, tt.wantSteps, app.steps)
+			assert.Equal(t, tt.wantErrorLogs, strings.Count(logs.String(), `"level":"ERROR"`), logs.String())
+			assert.True(t, app.closed)
+		})
 	}
 }
 
-func TestOrganizeDatabaseContinuesToGeneralRoomAfterMemberFailure(t *testing.T) {
-	memberErr := errors.New("member failed")
-	var callOrder []bool
+// Discord の応答がなくても、席の処理と掃除を先に終え、通知は1件ずつ期限で打ち切る。
+func TestOrganizeDatabaseSlowOwnerMessageDoesNotDelayRooms(t *testing.T) {
+	previousTimeout := ownerMessageTimeout
+	ownerMessageTimeout = 10 * time.Millisecond
+	t.Cleanup(func() { ownerMessageTimeout = previousTimeout })
+	synthetic := errors.New("synthetic failure")
 	app := &mockOrganizeDatabaseApp{
-		organizeDBFunc: func(ctx context.Context, isMemberRoom bool) error {
-			callOrder = append(callOrder, isMemberRoom)
+		organizeDBFunc: func(_ context.Context, isMemberRoom bool) error {
 			if isMemberRoom {
-				return memberErr
+				return synthetic
 			}
 			return nil
 		},
-	}
-
-	restore := stubOrganizeDatabaseDeps(t, app, nil, nil)
-	defer restore()
-
-	resp, err := OrganizeDatabase(context.Background())
-	if err != nil {
-		t.Fatalf("expected nil error, got %v", err)
-	}
-	if resp.Result != awsruntime.OK {
-		t.Fatalf("expected ok result, got %#v", resp)
-	}
-	if len(callOrder) != 2 || callOrder[1] != false {
-		t.Fatalf("expected general room to run after member failure, got %#v", callOrder)
-	}
-	if len(app.messageToOwnerCalls) != 1 {
-		t.Fatalf("expected one owner notification, got %#v", app.messageToOwnerCalls)
-	}
-}
-
-func TestOrganizeDatabaseReturnsOKOnMemberTimeout(t *testing.T) {
-	var callOrder []bool
-	app := &mockOrganizeDatabaseApp{
-		organizeDBFunc: func(ctx context.Context, isMemberRoom bool) error {
-			callOrder = append(callOrder, isMemberRoom)
-			return context.DeadlineExceeded
-		},
-	}
-
-	restore := stubOrganizeDatabaseDeps(t, app, nil, nil)
-	defer restore()
-
-	resp, err := OrganizeDatabase(context.Background())
-	if err != nil {
-		t.Fatalf("expected nil error on handled timeout, got %v", err)
-	}
-	if resp.Result != awsruntime.OK {
-		t.Fatalf("expected ok result, got %#v", resp)
-	}
-	if len(callOrder) != 1 || callOrder[0] != true {
-		t.Fatalf("expected processing to stop after member timeout, got %#v", callOrder)
-	}
-}
-
-func TestOrganizeDatabaseReturnsOKOnGeneralTimeout(t *testing.T) {
-	var callOrder []bool
-	app := &mockOrganizeDatabaseApp{
-		organizeDBFunc: func(ctx context.Context, isMemberRoom bool) error {
-			callOrder = append(callOrder, isMemberRoom)
-			if isMemberRoom {
-				return nil
+		cleanUpFunc: func(context.Context, bool) error { return synthetic },
+		sendFunc: func(ctx context.Context) {
+			select {
+			case <-ctx.Done():
+			case <-time.After(5 * time.Second):
+				t.Error("通知に期限がない")
 			}
-			return context.DeadlineExceeded
 		},
 	}
+	t.Cleanup(stubOrganizeDatabaseDeps(t, app, nil, nil))
 
-	restore := stubOrganizeDatabaseDeps(t, app, nil, nil)
-	defer restore()
+	_, err := OrganizeDatabase(context.Background())
 
-	resp, err := OrganizeDatabase(context.Background())
-	if err != nil {
-		t.Fatalf("expected nil error on handled timeout, got %v", err)
-	}
-	if resp.Result != awsruntime.OK {
-		t.Fatalf("expected ok result, got %#v", resp)
-	}
-	if len(callOrder) != 2 || callOrder[1] != false {
-		t.Fatalf("expected member then general execution, got %#v", callOrder)
-	}
+	require.NoError(t, err)
+	assert.Equal(t, []string{"seats:member", "seats:general", "cleanup:general", "notify", "notify"}, app.steps)
 }
 
 func TestOrganizeDatabaseLogsInitializationFailureAndReturnsOK(t *testing.T) {
@@ -274,6 +260,22 @@ func TestOrganizeDatabaseLogsWorkspaceAppInitializationFailureAndReturnsOK(t *te
 	}
 	if resp.Result != awsruntime.OK {
 		t.Fatalf("expected ok result, got %#v", resp)
+	}
+}
+
+// 失敗の数を次の実行へ持ち越せないため、返信の失敗は席の処理を始める前から ERROR ログだけで知らせる。
+func TestOrganizeDatabaseLogsReplyFailuresFromTheStart(t *testing.T) {
+	app := &mockOrganizeDatabaseApp{}
+	app.organizeDBFunc = func(context.Context, bool) error {
+		if !app.logsReplyFailures {
+			t.Error("OrganizeDB ran before LogReplyFailures")
+		}
+		return nil
+	}
+	defer stubOrganizeDatabaseDeps(t, app, nil, nil)()
+
+	if _, err := OrganizeDatabase(context.Background()); err != nil {
+		t.Fatalf("expected nil error, got %v", err)
 	}
 }
 

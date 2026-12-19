@@ -305,6 +305,24 @@ func TestJudge_NeverSendsExcludedMessages(t *testing.T) {
 		{Text: "09012345678"},
 		{Text: "参加 forms.gle/abc"},
 		{Text: "電話 090 - 1234 - 5678"},
+		{Text: "हिन्दी.com で参加したい"},
+		{Text: "例え.भारत で参加したい"},
+		{Text: "אב׳.com で参加したい"},
+		{Text: "ตัวอย่าง。ไทย で参加したい"},
+		{Text: "ที่.ไทย で参加したい"},
+		{Text: "nas.local/資料を見る で参加したい"},
+		{Text: "wiki.internal/研修資料 で参加したい"},
+		{Text: "x.web で参加したい"},
+		{Text: "例え.みんなの資料を見て参加したい"},
+		{Text: "example.com-資料を見て参加したい"},
+		{Text: "10.0.0.1 で参加したい"},
+		{Text: "例え\u2024com で参加したい"},
+		{Text: "::1"},
+		{Text: "fe80::1 で参加したい"},
+		{Text: "localhost:8080 で参加したい"},
+		{Text: `\\study-nas\materials で参加したい`},
+		{Text: "nas/share で参加したい"},
+		{Text: "¥¥study-nas¥materials で参加したい"},
 		{Text: "1️⃣"},
 		{Text: " " + strings.Repeat("あ", 200) + " "},
 		{Text: "参加したいです", NGWordUnchecked: true},
@@ -320,7 +338,7 @@ func TestJudge_NeverSendsExcludedMessages(t *testing.T) {
 	assert.Equal(t, len(excluded), summary.SkippedTotal())
 	assert.Equal(t, map[SkipReason]int{
 		SkipCommandPrefix: 3, SkipRuleHint: 2, SkipModeratorOrOwner: 1, SkipBot: 1,
-		SkipEmpty: 3, SkipTooLong: 2, SkipSensitive: 6, SkipNGWord: 1,
+		SkipEmpty: 3, SkipTooLong: 2, SkipSensitive: 24, SkipNGWord: 1,
 	}, summary.Skipped)
 }
 

@@ -4,28 +4,33 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"google.golang.org/api/option"
 
+	"app.modules/core/guardians"
 	"app.modules/internal/awsruntime"
 )
 
-type mockCheckLiveStreamApp struct {
-	checkErr           error
-	messageToOwnerMsgs []string
-	closed             bool
+type fakeLiveStreamChecker struct {
+	checkDeadline  time.Time
+	reportDeadline time.Time
+	reports        int
+	closed         bool
 }
 
-func (m *mockCheckLiveStreamApp) CheckLiveStreamStatus(ctx context.Context) error {
-	return m.checkErr
+func (c *fakeLiveStreamChecker) Check(ctx context.Context) guardians.CheckResult {
+	c.checkDeadline, _ = ctx.Deadline()
+	return guardians.CheckResult{}
 }
 
-func (m *mockCheckLiveStreamApp) MessageToOwnerWithError(ctx context.Context, message string, err error) {
-	m.messageToOwnerMsgs = append(m.messageToOwnerMsgs, message+": "+err.Error())
+func (c *fakeLiveStreamChecker) Report(ctx context.Context, _ guardians.CheckResult) {
+	c.reportDeadline, _ = ctx.Deadline()
+	c.reports++
 }
 
-func (m *mockCheckLiveStreamApp) CloseFirestoreClient() {
-	m.closed = true
+func (c *fakeLiveStreamChecker) CloseFirestoreClient() {
+	c.closed = true
 }
 
 func TestCheckLiveStreamFirestoreInitFailureReturnsOK(t *testing.T) {
@@ -41,7 +46,7 @@ func TestCheckLiveStreamFirestoreInitFailureReturnsOK(t *testing.T) {
 	}
 }
 
-func TestCheckLiveStreamWorkspaceInitFailureReturnsOK(t *testing.T) {
+func TestCheckLiveStreamCheckerInitFailureReturnsOK(t *testing.T) {
 	restore := stubCheckLiveStreamDeps(t, nil, errors.New("init failed"), nil)
 	defer restore()
 
@@ -54,43 +59,28 @@ func TestCheckLiveStreamWorkspaceInitFailureReturnsOK(t *testing.T) {
 	}
 }
 
-func TestCheckLiveStreamHandlerFailureReturnsOKAfterOwnerMessage(t *testing.T) {
-	app := &mockCheckLiveStreamApp{
-		checkErr: errors.New("youtube api down"),
-	}
-	restore := stubCheckLiveStreamDeps(t, nil, nil, app)
+// 確認が時間切れになっても知らせられるよう、確認より長い期限で通知する。
+func TestCheckLiveStreamReportsWithRemainingGracePeriod(t *testing.T) {
+	checker := &fakeLiveStreamChecker{}
+	restore := stubCheckLiveStreamDeps(t, nil, nil, checker)
 	defer restore()
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
 
-	resp, err := CheckLiveStream(context.Background())
+	resp, err := CheckLiveStream(ctx)
 	if err != nil {
 		t.Fatalf("expected nil error, got %v", err)
 	}
 	if resp.Result != awsruntime.OK {
 		t.Fatalf("expected ok result, got %#v", resp)
 	}
-	if len(app.messageToOwnerMsgs) != 1 {
-		t.Fatalf("expected one owner message, got %#v", app.messageToOwnerMsgs)
+	if checker.reports != 1 {
+		t.Fatalf("expected one report, got %d", checker.reports)
 	}
-	if !app.closed {
-		t.Fatal("expected CloseFirestoreClient to be called")
+	if got := checker.reportDeadline.Sub(checker.checkDeadline); got != awsruntime.DefaultGraceSeconds*time.Second {
+		t.Fatalf("expected the report to have the grace period left, got %v", got)
 	}
-}
-
-func TestCheckLiveStreamTimeoutReturnsOK(t *testing.T) {
-	app := &mockCheckLiveStreamApp{
-		checkErr: context.DeadlineExceeded,
-	}
-	restore := stubCheckLiveStreamDeps(t, nil, nil, app)
-	defer restore()
-
-	resp, err := CheckLiveStream(context.Background())
-	if err != nil {
-		t.Fatalf("expected nil error on handled timeout, got %v", err)
-	}
-	if resp.Result != awsruntime.OK {
-		t.Fatalf("expected ok result, got %#v", resp)
-	}
-	if !app.closed {
+	if !checker.closed {
 		t.Fatal("expected CloseFirestoreClient to be called")
 	}
 }
@@ -99,16 +89,16 @@ func stubCheckLiveStreamDeps(
 	t *testing.T,
 	firestoreErr error,
 	newAppErr error,
-	app checkLiveStreamApp,
+	app liveStreamChecker,
 ) func() {
 	t.Helper()
 	origF := firestoreClientOptionCheck
-	origN := newCheckWorkspaceApp
+	origN := newLiveStreamChecker
 
 	firestoreClientOptionCheck = func() (option.ClientOption, error) {
 		return option.WithoutAuthentication(), firestoreErr
 	}
-	newCheckWorkspaceApp = func(ctx context.Context, isTest bool, clientOption option.ClientOption) (checkLiveStreamApp, error) {
+	newLiveStreamChecker = func(ctx context.Context, clientOption option.ClientOption) (liveStreamChecker, error) {
 		if newAppErr != nil {
 			return nil, newAppErr
 		}
@@ -117,6 +107,6 @@ func stubCheckLiveStreamDeps(
 
 	return func() {
 		firestoreClientOptionCheck = origF
-		newCheckWorkspaceApp = origN
+		newLiveStreamChecker = origN
 	}
 }
