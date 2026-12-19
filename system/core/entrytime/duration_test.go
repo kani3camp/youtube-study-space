@@ -83,6 +83,8 @@ func TestDetect_LeavesOtherWorkNamesAlone(t *testing.T) {
 		{"tld_followed_by_a_hyphen", "example.com-資料を読む 25分"},
 		{"ordinary_sentence_with_a_joined_period", "英語の長文。数学も 25分"},
 		{"chapter_and_section", "第3章.練習問題 25分"},
+		{"short_ipv4_address", "10.0.0.1 の設定 25分"},
+		{"lookalike_dot", "例え\u2024com を読む 25分"},
 		{"long_digits", "090-1234-5678 25分"},
 		{"too_long", strings.Repeat("あ", maxWorkNameRunes) + "25分"},
 	}

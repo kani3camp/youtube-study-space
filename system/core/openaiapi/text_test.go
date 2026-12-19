@@ -32,6 +32,8 @@ func TestContainsSensitiveTextRejectsJoinedSeparators(t *testing.T) {
 		"例え.みんなの資料を読む 30分", "example.com-資料を読む 30分",
 		// ドメインでないふつうの文も、取りこぼしを避けるため送らない。
 		"英語の長文。数学も", "第3章.練習問題", "数学。世界史 30分", "e.g. 数学", "e.g.数学", "1.a の問題",
+		// 数字が区切りをはさんで続くもの（短い IPv4 アドレス・版の番号）。小数の例外に当たらない。
+		"サーバー 10.0.0.1 の設定", "10.0.0.1", "1.2.3 の範囲 30分", "1.5.3", "3.5.1時間",
 	} {
 		assert.True(t, ContainsSensitiveText(text), text)
 	}
@@ -41,10 +43,20 @@ func TestContainsSensitiveTextRejectsJoinedSeparators(t *testing.T) {
 func TestContainsSensitiveTextSendsTextWithoutJoinedSeparators(t *testing.T) {
 	for _, text := range []string{
 		"数学", "英語の長文", "資格の勉強 30分", "1.5時間 数学", "math 1.5h", "３．５時間 数学", "3.5 hours studied",
-		"宿題を終える。 30分", "宿題を終える。", ".com だけ", "か\u3099いこ\u3099の勉強 30分",
+		"宿題を終える。 30分", "宿題を終える。", ".com だけ", "3.5時間。", "1.5 と 2.5", "か\u3099いこ\u3099の勉強 30分",
 	} {
 		assert.False(t, ContainsSensitiveText(text), text)
 	}
+}
+
+// 見た目の似た区切り（U+2024・U+FE52・U+FF61）や全角の文字は、呼び出し元が正規化していなくても同じ文字として扱う。
+func TestContainsSensitiveTextNormalizesLookalikes(t *testing.T) {
+	for _, text := range []string{
+		"例え\u2024com を読む", "example\ufe52com", "例え\uff61コム", "ｓｈｏｐ．ｗｅｂ", "taro\ufe6bexample",
+	} {
+		assert.True(t, ContainsSensitiveText(text), text)
+	}
+	assert.False(t, ContainsSensitiveText("３．５時間 数学"), "全角の小数は半角の小数と同じく送る")
 }
 
 func TestHasLongDigitRun(t *testing.T) {
