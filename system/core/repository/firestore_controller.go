@@ -266,7 +266,7 @@ func (c *FirestoreControllerImplements) ReadLiveChatPosition(ctx context.Context
 	}, nil
 }
 
-// UpdateLiveChatPosition は、ライブチャット ID と取得位置を1回の更新で保存する。
+// UpdateLiveChatPosition は、ライブチャット ID と取得位置を、Bot が動いている時刻と一緒に1回の更新で保存する。
 // 取得している間に返信側が SwitchLiveChat で切り替えていても、別のチャットの取得位置と混ざらない。
 // そのときは前のチャットの組に戻るが、次の取得が終了したチャットとして拒否され、もう一度切り替わる。
 func (c *FirestoreControllerImplements) UpdateLiveChatPosition(ctx context.Context, position LiveChatPosition) error {
@@ -274,7 +274,14 @@ func (c *FirestoreControllerImplements) UpdateLiveChatPosition(ctx context.Conte
 	return c.update(ctx, nil, ref, []firestore.Update{
 		{Path: LiveChatIDDocProperty, Value: position.LiveChatID},
 		{Path: NextPageTokenDocProperty, Value: position.PageToken},
+		{Path: BotActiveAtDocProperty, Value: firestore.ServerTimestamp},
 	})
+}
+
+// MarkBotActive は、取得位置を変えずに、Bot が動いている時刻だけを進める。
+func (c *FirestoreControllerImplements) MarkBotActive(ctx context.Context) error {
+	ref := c.configCollection().Doc(CredentialsConfigDocName)
+	return c.update(ctx, nil, ref, []firestore.Update{{Path: BotActiveAtDocProperty, Value: firestore.ServerTimestamp}})
 }
 
 // SwitchLiveChat は、ライブチャット ID の変更と、前のチャットの取得位置の破棄を1回の更新で行う。
@@ -296,6 +303,47 @@ func (c *FirestoreControllerImplements) SwitchLiveChat(ctx context.Context, live
 	})
 	if err != nil {
 		return fmt.Errorf("switch live chat: %w", err)
+	}
+	return nil
+}
+
+// ReadLiveStreamWatchState は配信監視の通知の記録を読む。まだ保存していないときはゼロ値を返す。
+func (c *FirestoreControllerImplements) ReadLiveStreamWatchState(ctx context.Context) (LiveStreamWatchStateDoc, error) {
+	return c.readLiveStreamWatchState(ctx, nil)
+}
+
+func (c *FirestoreControllerImplements) readLiveStreamWatchState(ctx context.Context, tx *firestore.Transaction) (LiveStreamWatchStateDoc, error) {
+	doc, err := c.get(ctx, tx, c.configCollection().Doc(LiveStreamWatchStateDocName))
+	if status.Code(err) == codes.NotFound {
+		return LiveStreamWatchStateDoc{}, nil
+	}
+	if err != nil {
+		return LiveStreamWatchStateDoc{}, err
+	}
+	var state LiveStreamWatchStateDoc
+	if err := doc.DataTo(&state); err != nil {
+		return LiveStreamWatchStateDoc{}, fmt.Errorf("in doc.DataTo: %w", err)
+	}
+	return state, nil
+}
+
+// ReplaceLiveStreamWatchState は、保存されている記録が expected と同じときだけ next に置き換える。
+// 違うとき（ほかの回が先に書き換えたとき）は何も書かず、ErrLiveStreamWatchStateChanged を返す。
+// 配信監視の Lambda が重なって動いても、同じ通知を二重に送ったり、古い記録で上書きしたりしないために使う。
+func (c *FirestoreControllerImplements) ReplaceLiveStreamWatchState(ctx context.Context, expected, next LiveStreamWatchStateDoc) error {
+	ref := c.configCollection().Doc(LiveStreamWatchStateDocName)
+	err := c.firestoreClient.RunTransaction(ctx, func(ctx context.Context, tx *firestore.Transaction) error {
+		current, err := c.readLiveStreamWatchState(ctx, tx)
+		if err != nil {
+			return fmt.Errorf("read live stream watch state: %w", err)
+		}
+		if !current.Equal(expected) {
+			return ErrLiveStreamWatchStateChanged
+		}
+		return c.set(ctx, tx, ref, next)
+	})
+	if err != nil {
+		return fmt.Errorf("replace live stream watch state: %w", err)
 	}
 	return nil
 }

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"cloud.google.com/go/firestore"
+	openaioption "github.com/openai/openai-go/v2/option"
 	"google.golang.org/api/option"
 
 	"app.modules/core/hintjudge"
@@ -47,8 +48,14 @@ type WorkspaceApp struct {
 
 	nowFunc func() time.Time // テストの時刻注入用
 
-	// missingPrefixHints は `!` の付け忘れへの案内の返信頻度を制限する（メモリ上のみ）。
+	// missingPrefixHints は `!` の付け忘れへの案内と、席番号の案内（replySeatNumberHint）が共有する返信頻度の制限（メモリ上のみ）。
 	missingPrefixHints replylimit.Limiter
+
+	// commandRates は、同じ人が短い間に大量に送ったコマンドを数える（メモリ上のみ）。
+	commandRates commandRateLimiter
+
+	// recentBlocks は、少し前にブロックの対象にした人を覚える（メモリ上のみ）。
+	recentBlocks recentBlocks
 
 	// chatHintJudge は、案内が必要な発言かを判定して件数だけを数える試験機能。nil のときは無効（既定）。
 	// StartChatHintJudge がチャット処理の開始前に 1 度だけ設定する。
@@ -63,6 +70,11 @@ type WorkspaceApp struct {
 	// transferCollectionHistoryFunc は日次バッチの前日分 BigQuery 転送を差し替えるテスト用の注入点。
 	// nil のときは transferYesterdayCollectionHistoryToBigquery を使う。
 	transferCollectionHistoryFunc func(ctx context.Context, clientOption option.ClientOption) error
+
+	// entryTimeAI は、作業名に書かれた時間を AI に読ませる機能。nil のときは無効（既定）。
+	entryTimeAI *entryTimeAI
+	// entryTimeHTTPClient は、entryTimeAI の通信を差し替えるテスト用の注入点。nil のときは公式の接続先へ送る。
+	entryTimeHTTPClient openaioption.HTTPClient
 
 	// workNameTrendOpenAIBaseURL は作業トレンド集計の OpenAI 接続先を差し替えるテスト用の注入点。
 	// 空のときは SDK のデフォルトエンドポイントを使う。
@@ -394,15 +406,15 @@ func (app *WorkspaceApp) GoroutineCheckLongTimeSitting(ctx context.Context) {
 type unwantedWordCheck int
 
 const (
-	// unwantedWordNone は、一致しなかった（または確認が途中で失敗した）。
+	// unwantedWordNone は、一致しなかった（確認できなかった NG ワードがあるときは、エラーも返す）。
 	unwantedWordNone unwantedWordCheck = iota
 	// unwantedWordNotified は、モデレーターへの通知だけの NG ワードに一致した。発言の処理は続く。
 	unwantedWordNotified
-	// unwantedWordBlocked は、ブロック対象の NG ワードに一致した。発言の処理は止まる。
+	// unwantedWordBlocked は、ブロック対象の NG ワードに一致した。YouTube でのブロックに失敗しても、発言の処理は止まる。
 	unwantedWordBlocked
 )
 
-// CheckIfUnwantedWordIncluded は、発言がブロック対象の NG ワードに一致したか（ブロックしたか）を返す。
+// CheckIfUnwantedWordIncluded は、発言がブロック対象の NG ワードに一致したか（この発言の処理を止めるか）を返す。
 // 通知だけの NG ワードに一致した場合は、通知して false を返す。
 func (app *WorkspaceApp) CheckIfUnwantedWordIncluded(ctx context.Context, ngWordConfig NGWordConfig, userID, message, channelName string) (bool, error) {
 	result, err := app.checkUnwantedWords(ctx, ngWordConfig, userID, message, channelName)
@@ -411,65 +423,58 @@ func (app *WorkspaceApp) CheckIfUnwantedWordIncluded(ctx context.Context, ngWord
 
 // checkUnwantedWords は NG ワードを確認し、ブロックまたは通知を行う。
 // 一致の種別と、確認の途中で起きたエラー（ブロック・通知の実行の失敗を含む）を返す。
+// エラーがあっても一致の種別は正しい。使えない正規表現は飛ばして残りを確認し、ブロックの API に失敗しても
+// unwantedWordBlocked を返すため、呼び出し側はエラーの有無にかかわらず種別に従う。
 func (app *WorkspaceApp) checkUnwantedWords(ctx context.Context, ngWordConfig NGWordConfig, userID, message, channelName string) (unwantedWordCheck, error) {
 	// ブロック対象チェック
-	found, index, err := utils.ContainsRegexWithIndex(ngWordConfig.blockRegexesForChatMessage, message)
-	if err != nil {
-		return unwantedWordNone, fmt.Errorf("check chat message against block regexes: %w", err)
-	}
+	found, index, regexErr := utils.ContainsRegexWithIndex(ngWordConfig.blockRegexesForChatMessage, message)
 	if found {
 		if err := app.BanUser(ctx, userID); err != nil {
-			return unwantedWordNone, fmt.Errorf("in BanUser(): %w", err)
+			return unwantedWordBlocked, errors.Join(regexErr, fmt.Errorf("禁止ワードに一致した利用者（%s）を YouTube でブロックできませんでした。この発言と、この後%d分間の発言は処理しません: %w", userID, int(recentBlockDuration.Minutes()), err))
 		}
-		return unwantedWordBlocked, app.LogToModerators(ctx, "発言から禁止ワードを検出、ユーザーをブロックしました。"+
+		return unwantedWordBlocked, errors.Join(regexErr, app.LogToModerators(ctx, "発言から禁止ワードを検出、ユーザーをブロックしました。"+
 			"\n禁止ワード: `"+ngWordConfig.blockRegexesForChatMessage[index]+"`"+
 			"\nチャンネル名: `"+channelName+"`"+
 			"\nチャンネルURL: https://youtube.com/channel/"+userID+
 			"\nチャット内容: `"+message+"`"+
-			"\n日時: "+app.currentTime().String())
+			"\n日時: "+app.currentTime().String()))
 	}
-	found, index, err = utils.ContainsRegexWithIndex(ngWordConfig.blockRegexesForChannelName, channelName)
-	if err != nil {
-		return unwantedWordNone, fmt.Errorf("in ContainsRegexWithIndex(): %w", err)
-	}
+	found, index, err := utils.ContainsRegexWithIndex(ngWordConfig.blockRegexesForChannelName, channelName)
+	regexErr = errors.Join(regexErr, err)
 	if found {
 		if err := app.BanUser(ctx, userID); err != nil {
-			return unwantedWordNone, fmt.Errorf("in BanUser(): %w", err)
+			return unwantedWordBlocked, errors.Join(regexErr, fmt.Errorf("禁止ワードに一致した利用者（%s）を YouTube でブロックできませんでした。この発言と、この後%d分間の発言は処理しません: %w", userID, int(recentBlockDuration.Minutes()), err))
 		}
-		return unwantedWordBlocked, app.LogToModerators(ctx, "チャンネル名から禁止ワードを検出、ユーザーをブロックしました。"+
+		return unwantedWordBlocked, errors.Join(regexErr, app.LogToModerators(ctx, "チャンネル名から禁止ワードを検出、ユーザーをブロックしました。"+
 			"\n禁止ワード: `"+ngWordConfig.blockRegexesForChannelName[index]+"`"+
 			"\nチャンネル名: `"+channelName+"`"+
 			"\nチャンネルURL: https://youtube.com/channel/"+userID+
 			"\nチャット内容: `"+message+"`"+
-			"\n日時: "+app.currentTime().String())
+			"\n日時: "+app.currentTime().String()))
 	}
 
 	// 通知対象チェック
 	found, index, err = utils.ContainsRegexWithIndex(ngWordConfig.notificationRegexesForChatMessage, message)
-	if err != nil {
-		return unwantedWordNone, fmt.Errorf("in ContainsRegexWithIndex(): %w", err)
-	}
+	regexErr = errors.Join(regexErr, err)
 	if found {
-		return unwantedWordNotified, app.MessageToModerators(ctx, "発言から禁止ワードを検出しました。（通知のみ）"+
+		return unwantedWordNotified, errors.Join(regexErr, app.MessageToModerators(ctx, "発言から禁止ワードを検出しました。（通知のみ）"+
 			"\n禁止ワード: `"+ngWordConfig.notificationRegexesForChatMessage[index]+"`"+
 			"\nチャンネル名: `"+channelName+"`"+
 			"\nチャンネルURL: https://youtube.com/channel/"+userID+
 			"\nチャット内容: `"+message+"`"+
-			"\n日時: "+app.currentTime().String())
+			"\n日時: "+app.currentTime().String()))
 	}
 	found, index, err = utils.ContainsRegexWithIndex(ngWordConfig.notificationRegexesForChannelName, channelName)
-	if err != nil {
-		return unwantedWordNone, fmt.Errorf("in ContainsRegexWithIndex(): %w", err)
-	}
+	regexErr = errors.Join(regexErr, err)
 	if found {
-		return unwantedWordNotified, app.MessageToModerators(ctx, "チャンネルから禁止ワードを検出しました。（通知のみ）"+
+		return unwantedWordNotified, errors.Join(regexErr, app.MessageToModerators(ctx, "チャンネルから禁止ワードを検出しました。（通知のみ）"+
 			"\n禁止ワード: `"+ngWordConfig.notificationRegexesForChannelName[index]+"`"+
 			"\nチャンネル名: `"+channelName+"`"+
 			"\nチャンネルURL: https://youtube.com/channel/"+userID+
 			"\nチャット内容: `"+message+"`"+
-			"\n日時: "+app.currentTime().String())
+			"\n日時: "+app.currentTime().String()))
 	}
-	return unwantedWordNone, nil
+	return unwantedWordNone, regexErr
 }
 
 // ProcessMessage 入力コマンドを解析して実行
@@ -487,6 +492,8 @@ func (app *WorkspaceApp) ProcessMessage(
 	if userID == app.Configs.LiveChatBotChannelID {
 		return nil
 	}
+	// この発言の処理中に届く答えは、この発言の後で済ませる。先に届いていた分だけを数えておく。
+	arrivedResults := len(app.EntryTimeResults())
 	if !app.Configs.Constants.YoutubeMembershipEnabled {
 		isChatMember = false
 	}
@@ -508,16 +515,42 @@ func (app *WorkspaceApp) ProcessMessage(
 		if check == unwantedWordBlocked {
 			return nil
 		}
+		// 同じページに残っている、ブロックの対象にした人の発言を処理しない。NG ワードの確認は先に済ませ、一致すればもう一度ブロックを試みる。
+		if app.recentBlocks.contains(userID, app.currentTime()) {
+			return nil
+		}
 		if check == unwantedWordNotified {
 			ngWordFlagged = true
 		}
 	}
 
+	// コマンドの解析
+	commandDetails, message := utils.ParseCommandWithOptions(commandString, isChatMember, utils.ParseOptions{
+		MyPageEnabled: app.myPageEntryURL != "",
+	})
+
+	// cancelWaitIfLeaving は、退室のコマンドを実行できないときに、AI の答えを待っている入室を取りやめる。
+	// 退室しようとした人を、後から入室させないため。ほかのコマンドの失敗では、受け付け済みの入室を待ち続ける。
+	cancelWaitIfLeaving := func() {
+		if commandDetails != nil && commandDetails.CommandType == utils.Out {
+			app.discardWaitingOf(userID)
+		}
+	}
+
+	// 連投で上限を超えた分は、返信も Firestore の読み書きもせずに無視する。
+	if !app.allowCommand(ctx, commandDetails) {
+		cancelWaitIfLeaving()
+		return nil
+	}
+
 	// 初回の利用の場合はユーザーデータを初期化
+	var user repository.UserDoc
 	txErr := app.RunTransaction(ctx, func(ctx context.Context, tx *firestore.Transaction) error {
-		isRegistered, err := app.IfUserRegistered(ctx, tx)
+		var isRegistered bool
+		var err error
+		user, isRegistered, err = app.readUserIfRegistered(ctx, tx)
 		if err != nil {
-			return fmt.Errorf("in IfUserRegistered(): %w", err)
+			return fmt.Errorf("in readUserIfRegistered(): %w", err)
 		}
 		if !isRegistered {
 			if err := app.CreateUser(ctx, tx); err != nil {
@@ -527,14 +560,16 @@ func (app *WorkspaceApp) ProcessMessage(
 		return nil
 	})
 	if txErr != nil {
+		cancelWaitIfLeaving()
 		app.MessageToLiveChat(ctx, i18nmsg.CommandError(app.ProcessedUserDisplayName))
 		return fmt.Errorf("in RunTransaction(): %w", txErr)
 	}
 
-	// コマンドの解析
-	commandDetails, message := utils.ParseCommandWithOptions(commandString, isChatMember, utils.ParseOptions{
-		MyPageEnabled: app.myPageEntryURL != "",
-	})
+	// この発言より先に答えが届いていた入室を済ませる。
+	// NOTE: この発言で待ちを取りやめる処理（ブロック・退室の失敗）より後に置く。先に済ませると、取りやめるはずの人が入室する。
+	// ここまでに return した発言の分は、次の発言か、次の取得までの待ち時間に済ませる。
+	app.enterArrivedEntries(ctx, arrivedResults)
+
 	if message != "" { // システム内部のエラーではなく入力コマンド不正のため、nilを返す
 		app.MessageToLiveChat(withReplyKind(ctx, "コマンドの書き方の案内"), i18nmsg.CommonSir(app.ProcessedUserDisplayName)+message)
 		return nil
@@ -552,8 +587,21 @@ func (app *WorkspaceApp) ProcessMessage(
 		return nil
 	}
 
+	if commandDetails.CommandType != utils.InvalidCommand {
+		// 本人の前の入室が AI の答えを待っていれば、発言の順番を守るため先に済ませる。
+		app.enterWaitingOf(ctx, userID)
+	}
+	if commandDetails.CommandType == utils.In && app.waitForEntryTime(ctx, &commandDetails.InOption, user, ngWordConfig, ngWordFlagged) {
+		return nil
+	}
+
 	// コマンドの実行
-	return app.executeCommand(ctx, commandDetails, commandString)
+	if err := app.executeCommand(ctx, commandDetails, commandString); err != nil {
+		return err
+	}
+	// 入室などの結果を返した後に、席番号のつもりの作業名へ別の返信を足す。コマンドの結果は変えない。
+	app.replySeatNumberHint(ctx, commandString, commandDetails)
+	return nil
 }
 
 type delayedMessageContextKey struct{}

@@ -28,15 +28,21 @@ type Limiter struct {
 	lastAny    time.Time
 }
 
+// WouldAllow は、いま TryAcquire を呼べば true になるかを、何も記録せずに返す。
+// 案内の要否を調べるための読み取りを、返せない発言では省くために使う。
+// 確認から TryAcquire までに別の goroutine が枠を使うことがあるため、返すかどうかの最終判断は TryAcquire で行う。
+func (l *Limiter) WouldAllow(userKey string, now time.Time) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.allowedLocked(userKey, now)
+}
+
 // TryAcquire は、userKey に案内を返してよければ記録して true を返す。返さない場合は何も記録しない。
 func (l *Limiter) TryAcquire(userKey string, now time.Time) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 
-	if !l.lastAny.IsZero() && now.Sub(l.lastAny) < GlobalInterval {
-		return false
-	}
-	if last, ok := l.lastByUser[userKey]; ok && now.Sub(last) < UserInterval {
+	if !l.allowedLocked(userKey, now) {
 		return false
 	}
 
@@ -50,5 +56,15 @@ func (l *Limiter) TryAcquire(userKey string, now time.Time) bool {
 	}
 	l.lastByUser[userKey] = now
 	l.lastAny = now
+	return true
+}
+
+func (l *Limiter) allowedLocked(userKey string, now time.Time) bool {
+	if !l.lastAny.IsZero() && now.Sub(l.lastAny) < GlobalInterval {
+		return false
+	}
+	if last, ok := l.lastByUser[userKey]; ok && now.Sub(last) < UserInterval {
+		return false
+	}
 	return true
 }
