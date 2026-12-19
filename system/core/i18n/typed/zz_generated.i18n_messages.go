@@ -146,6 +146,11 @@ func CommandInTooManyOrders(maxOrderCount int) string {
 	return engine.TranslateDefault("command-in:too-many-orders", maxOrderCount)
 }
 
+// CommandInTimeRead: key "command-in:time-read"
+func CommandInTimeRead(timeExpression string, changeCommand string) string {
+	return engine.TranslateDefault("command-in:time-read", timeExpression, changeCommand)
+}
+
 // CommandOutAlreadyExit: key "command-out:already-exit"
 func CommandOutAlreadyExit(username string) string {
 	return engine.TranslateDefault("command-out:already-exit", username)
@@ -404,6 +409,11 @@ func HintAddPrefix(example string) string {
 // HintInSeatNumber: key "hint:in-seat-number"
 func HintInSeatNumber(seatCommand string, inCommand string) string {
 	return engine.TranslateDefault("hint:in-seat-number", seatCommand, inCommand)
+}
+
+// HintSeatNumber: key "hint:seat-number"
+func HintSeatNumber(seatLabel string, seatCommand string, clearCommand string) string {
+	return engine.TranslateDefault("hint:seat-number", seatLabel, seatCommand, clearCommand)
 }
 
 // ParseInvalidSeatId: key "parse:invalid-seat-id"

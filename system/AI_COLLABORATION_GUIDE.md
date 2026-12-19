@@ -24,6 +24,8 @@
 - `core/repository/`: Firestore データアクセス
 - `core/youtubebot/`: YouTube Live Chat API
 - `core/hintjudge/`: 案内が必要な発言を OpenAI の Decisions API で判定し、返信せず件数だけ数える試験機能（仕様は [`../docs/privacy/chat-hint-judge-count-mode.md`](../docs/privacy/chat-hint-judge-count-mode.md)）
+- `core/entrytime/`: 作業名に書かれた時間（`!in 数学 30分`）が退室までの時間かを AI に聞き、作業名と時間に分ける（仕様は [`../docs/privacy/entry-time-ai.md`](../docs/privacy/entry-time-ai.md)）
+- `core/openaiapi/`: チャットの内容を OpenAI へ送る機能に共通の決まり（接続先の固定、再試行なし、送らない文、失敗ログ）
 - `core/guardians/`: ライブ監視
 - `core/moderatorbot/`: Discord/モデレーション
 - `core/mybigquery/`, `core/mystorage/`: BigQuery / Cloud Storage

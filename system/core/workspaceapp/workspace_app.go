@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"cloud.google.com/go/firestore"
+	openaioption "github.com/openai/openai-go/v2/option"
 	"google.golang.org/api/option"
 
 	"app.modules/core/hintjudge"
@@ -47,7 +48,7 @@ type WorkspaceApp struct {
 
 	nowFunc func() time.Time // テストの時刻注入用
 
-	// missingPrefixHints は `!` の付け忘れへの案内の返信頻度を制限する（メモリ上のみ）。
+	// missingPrefixHints は `!` の付け忘れへの案内と、席番号の案内（replySeatNumberHint）が共有する返信頻度の制限（メモリ上のみ）。
 	missingPrefixHints replylimit.Limiter
 
 	// commandRates は、同じ人が短い間に大量に送ったコマンドを数える（メモリ上のみ）。
@@ -69,6 +70,11 @@ type WorkspaceApp struct {
 	// transferCollectionHistoryFunc は日次バッチの前日分 BigQuery 転送を差し替えるテスト用の注入点。
 	// nil のときは transferYesterdayCollectionHistoryToBigquery を使う。
 	transferCollectionHistoryFunc func(ctx context.Context, clientOption option.ClientOption) error
+
+	// entryTimeAI は、作業名に書かれた時間を AI に読ませる機能。nil のときは無効（既定）。
+	entryTimeAI *entryTimeAI
+	// entryTimeHTTPClient は、entryTimeAI の通信を差し替えるテスト用の注入点。nil のときは公式の接続先へ送る。
+	entryTimeHTTPClient openaioption.HTTPClient
 
 	// workNameTrendOpenAIBaseURL は作業トレンド集計の OpenAI 接続先を差し替えるテスト用の注入点。
 	// 空のときは SDK のデフォルトエンドポイントを使う。
@@ -486,6 +492,8 @@ func (app *WorkspaceApp) ProcessMessage(
 	if userID == app.Configs.LiveChatBotChannelID {
 		return nil
 	}
+	// この発言の処理中に届く答えは、この発言の後で済ませる。先に届いていた分だけを数えておく。
+	arrivedResults := len(app.EntryTimeResults())
 	if !app.Configs.Constants.YoutubeMembershipEnabled {
 		isChatMember = false
 	}
@@ -521,16 +529,28 @@ func (app *WorkspaceApp) ProcessMessage(
 		MyPageEnabled: app.myPageEntryURL != "",
 	})
 
+	// cancelWaitIfLeaving は、退室のコマンドを実行できないときに、AI の答えを待っている入室を取りやめる。
+	// 退室しようとした人を、後から入室させないため。ほかのコマンドの失敗では、受け付け済みの入室を待ち続ける。
+	cancelWaitIfLeaving := func() {
+		if commandDetails != nil && commandDetails.CommandType == utils.Out {
+			app.discardWaitingOf(userID)
+		}
+	}
+
 	// 連投で上限を超えた分は、返信も Firestore の読み書きもせずに無視する。
 	if !app.allowCommand(ctx, commandDetails) {
+		cancelWaitIfLeaving()
 		return nil
 	}
 
 	// 初回の利用の場合はユーザーデータを初期化
+	var user repository.UserDoc
 	txErr := app.RunTransaction(ctx, func(ctx context.Context, tx *firestore.Transaction) error {
-		isRegistered, err := app.IfUserRegistered(ctx, tx)
+		var isRegistered bool
+		var err error
+		user, isRegistered, err = app.readUserIfRegistered(ctx, tx)
 		if err != nil {
-			return fmt.Errorf("in IfUserRegistered(): %w", err)
+			return fmt.Errorf("in readUserIfRegistered(): %w", err)
 		}
 		if !isRegistered {
 			if err := app.CreateUser(ctx, tx); err != nil {
@@ -540,9 +560,15 @@ func (app *WorkspaceApp) ProcessMessage(
 		return nil
 	})
 	if txErr != nil {
+		cancelWaitIfLeaving()
 		app.MessageToLiveChat(ctx, i18nmsg.CommandError(app.ProcessedUserDisplayName))
 		return fmt.Errorf("in RunTransaction(): %w", txErr)
 	}
+
+	// この発言より先に答えが届いていた入室を済ませる。
+	// NOTE: この発言で待ちを取りやめる処理（ブロック・退室の失敗）より後に置く。先に済ませると、取りやめるはずの人が入室する。
+	// ここまでに return した発言の分は、次の発言か、次の取得までの待ち時間に済ませる。
+	app.enterArrivedEntries(ctx, arrivedResults)
 
 	if message != "" { // システム内部のエラーではなく入力コマンド不正のため、nilを返す
 		app.MessageToLiveChat(withReplyKind(ctx, "コマンドの書き方の案内"), i18nmsg.CommonSir(app.ProcessedUserDisplayName)+message)
@@ -561,8 +587,21 @@ func (app *WorkspaceApp) ProcessMessage(
 		return nil
 	}
 
+	if commandDetails.CommandType != utils.InvalidCommand {
+		// 本人の前の入室が AI の答えを待っていれば、発言の順番を守るため先に済ませる。
+		app.enterWaitingOf(ctx, userID)
+	}
+	if commandDetails.CommandType == utils.In && app.waitForEntryTime(ctx, &commandDetails.InOption, user, ngWordConfig, ngWordFlagged) {
+		return nil
+	}
+
 	// コマンドの実行
-	return app.executeCommand(ctx, commandDetails, commandString)
+	if err := app.executeCommand(ctx, commandDetails, commandString); err != nil {
+		return err
+	}
+	// 入室などの結果を返した後に、席番号のつもりの作業名へ別の返信を足す。コマンドの結果は変えない。
+	app.replySeatNumberHint(ctx, commandString, commandDetails)
+	return nil
 }
 
 type delayedMessageContextKey struct{}
