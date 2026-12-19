@@ -161,7 +161,8 @@ class GitHubApprovalTest(unittest.TestCase):
 
     def test_run_review_must_approve_the_same_environment_id_and_first_attempt(self):
         env = {"GITHUB_RUN_ID": "12", "GITHUB_RUN_ATTEMPT": "1", "MYPAGE_APPROVAL_ENVIRONMENT_ID": "42"}
-        accepted = {"state": "approved", "environments": [{"id": 42, "name": NAME}]}
+        accepted = {"state": "approved", "environments": [{"id": 42, "name": NAME}],
+                    "user": {"login": "kani3camp", "id": 54093651}}
         with patch.object(approval, "fetch", return_value=[accepted]) as fetch:
             approval.verify(env, NAME, 42)
             fetch.assert_called_once_with("/actions/runs/12/approvals")
@@ -174,3 +175,21 @@ class GitHubApprovalTest(unittest.TestCase):
         for changed in ({"GITHUB_RUN_ATTEMPT": "2"}, {"MYPAGE_APPROVAL_ENVIRONMENT_ID": "43"}):
             with self.subTest(changed=changed), self.assertRaises(c.ContractError):
                 approval.verify(env | changed, NAME, 42)
+
+    def test_only_the_owner_may_approve_a_deletion_whoever_dispatched_the_run(self):
+        # terraform-dev.yml also admits the AI account; its run still needs the owner's own approval.
+        env = {"GITHUB_RUN_ID": "12", "GITHUB_RUN_ATTEMPT": "1", "MYPAGE_APPROVAL_ENVIRONMENT_ID": "42"}
+        owner = {"state": "approved", "environments": [{"id": 42, "name": NAME}],
+                 "user": {"login": "kani3camp", "id": 54093651}}
+        with patch.object(approval, "fetch", return_value=[owner]):
+            approval.verify(env, NAME, 42)
+        delegate = owner | {"user": {"login": "chee-su", "id": 370935761}}
+        for invalid in ([delegate], [owner, delegate],
+                        [owner | {"user": {"login": "kani3camp", "id": 370935761}}],
+                        [owner | {"user": {"login": "chee-su", "id": 54093651}}],
+                        [owner | {"user": {"login": "kani3camp", "id": "54093651"}}],
+                        [owner | {"user": {"login": "kani3camp"}}], [owner | {"user": None}],
+                        [{k: v for k, v in owner.items() if k != "user"}]):
+            with self.subTest(invalid=invalid), patch.object(approval, "fetch", return_value=invalid), \
+                 self.assertRaisesRegex(c.ContractError, "deletion-approver-not-owner"):
+                approval.verify(env, NAME, 42)

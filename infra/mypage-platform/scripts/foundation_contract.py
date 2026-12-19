@@ -50,19 +50,23 @@ REPOSITORY = "kani3camp/youtube-study-space"
 WORKFLOWS = REPOSITORY + "/.github/workflows/"
 OWNER_ID = "54093651"
 OWNER_LOGIN = "kani3camp"
-# 手動Terraform（terraform.ymlのdesired-plan / desired-apply）を初回起動してよいアカウント（不変のID → login）。
-# 環境ごとの許可リストで、本番はオーナーだけ。オーナー以外（委任先）はtrustでも固定refのterraform.ymlだけに限り、
-# image build（Deployワークフロー）・PR Planはオーナーだけのまま。
-TERRAFORM_ACTORS = {
-    "development": {OWNER_ID: OWNER_LOGIN, "370935761": "chee-su"},
-    "production": {OWNER_ID: OWNER_LOGIN},
-}
+# DEV専用のTerraform入口（terraform-dev.yml）を初回起動してよいアカウント（不変のID → login）。
+# オーナーと委任先（AI用アカウント）。terraform.yml（手動Plan / Apply・PR Plan・本番）とimage build（Deploy
+# ワークフロー）はオーナーだけのまま。委任先はtrustでもこの入口のsubの完全一致だけで許す。
+DEV_CALLER_NAME = "terraform-dev.yml"
+DEV_ACTORS = {OWNER_ID: OWNER_LOGIN, "370935761": "chee-su"}
 
 
-def delegated_terraform_actors(target=None):
-    """オーナー以外でTerraformを起動できるアカウント（ID → login）。本番は常に空。"""
-    actors = TERRAFORM_ACTORS[TARGET if target is None else target]
-    return {actor_id: login for actor_id, login in actors.items() if actor_id != OWNER_ID}
+def delegated_actors():
+    """オーナー以外のDEV_ACTORS（ID → login）。"""
+    return {actor_id: login for actor_id, login in DEV_ACTORS.items() if actor_id != OWNER_ID}
+
+
+def admitted(actors, env):
+    """起動者 = actor で、IDとloginの両方が文字列の登録済みの組。未登録のIDと欠けたloginをNone同士で一致させない。"""
+    actor_id, login = env.get("GITHUB_ACTOR_ID"), env.get("GITHUB_ACTOR")
+    return (type(actor_id) is str and type(login) is str and actor_id in actors and actors[actor_id] == login
+            and env.get("GITHUB_TRIGGERING_ACTOR") == login)
 
 
 def workflow_ref(name):
@@ -72,6 +76,8 @@ def workflow_ref(name):
 REUSABLE_NAME = "mypage-foundation-authenticated.yml"
 # Terraform Plan / Apply caller (the manual Terraform workflow).
 CALLER = workflow_ref("terraform.yml")
+# DEV only: the DEV-only Terraform caller on REF (refs/heads/dev). Production has none.
+DEV_CALLER = workflow_ref(DEV_CALLER_NAME) if TARGET == "development" else None
 REUSABLE = workflow_ref(REUSABLE_NAME)
 # PR Plan: the owner's same-repository PR plans the DEV desired state with the
 # manual Plan Environment and identity. It never takes the State lock and emits
@@ -177,7 +183,10 @@ def image_component(env):
 
 
 def caller(env, *, image=False):
-    return image_component(env)["caller"] if image else CALLER
+    if image:
+        return image_component(env)["caller"]
+    # DEV_CALLER only when the run claims it; context() then admits DEV_ACTORS instead of the owner.
+    return DEV_CALLER if DEV_CALLER is not None and env.get("GITHUB_WORKFLOW_REF") == DEV_CALLER else CALLER
 
 
 def pr_subject(number):
@@ -189,9 +198,10 @@ def pr_subject(number):
 
 
 def subject(kind, event_name="workflow_dispatch", workflow=CALLER):
-    # Every credentialed MyPage operation is an owner's manual dispatch.
+    # Every credentialed MyPage operation is a manual dispatch (PR Plans use pr_subject).
     need(kind in {"plan", "apply"} and event_name == "workflow_dispatch")
-    need(workflow in {CALLER} | {item["caller"] for item in IMAGE_COMPONENTS.values()}, "subject-workflow")
+    callers = {CALLER} | {item["caller"] for item in IMAGE_COMPONENTS.values()}
+    need(workflow in callers or (DEV_CALLER is not None and workflow == DEV_CALLER), "subject-workflow")
     values = ("340900071", "54093651", GITHUB_ENVIRONMENT + "-" + kind, REF, workflow, REUSABLE, event_name)
     return ":".join(key + ":" + value.replace(":", "%3A") for key, value in zip(CLAIM_KEYS, values))
 
@@ -233,32 +243,25 @@ def provider_condition():
                     " && assertion.job_workflow_ref == " + json.dumps(WORKFLOWS + REUSABLE_NAME + "@") + " + assertion.ref" +
                     " && assertion.workflow_sha == assertion.job_workflow_sha")
     # Production trust stays main-only and owner-only: a PR never plans Production.
-    if TARGET != "development":
-        condition = dispatch
-    else:
-        condition = "(" + dispatch + ") || (" + pull_request + ")"
-        delegated = delegated_provider_clause()
-        if delegated:
-            condition += " || (" + delegated + ")"
+    condition = "(" + dispatch + ") || (" + pull_request + ") || (" + dev_caller_clause() + ")" if TARGET == "development" else dispatch
     need(len(condition) <= CONDITION_LIMIT, "provider-condition-length")
     return condition
 
 
-def delegated_provider_clause():
-    """DEV delegates: the first manual dispatch of terraform.yml (Plan or Apply) on REF, nothing else.
+def dev_caller_clause():
+    """DEV only: the first manual dispatch of DEV_CALLER (Plan or Apply) by DEV_ACTORS, nothing else.
 
-    Image builds, PR Plans and Production stay owner-only, so the `sub` list
-    names only the Terraform caller for the Plan and Apply Environments.
+    The owner's dispatch and PR clauses stay unchanged and owner-only. Image builds,
+    PR Plans and terraform.yml never admit a delegate, so the `sub` list names only
+    DEV_CALLER for the Plan and Apply Environments.
     """
-    actors = delegated_terraform_actors()
-    if TARGET != "development" or not actors:
-        return ""
+    need(TARGET == "development" and DEV_CALLER is not None, "dev-caller-target")
     who = " || ".join("(assertion.actor_id == " + json.dumps(actor_id) + " && assertion.actor == " + json.dumps(login) + ")"
-                      for actor_id, login in sorted(actors.items()))
+                      for actor_id, login in sorted(DEV_ACTORS.items()))
     # The exact `sub` already pins repository/owner ID, Environment, ref, caller,
     # reusable and event; the rest keeps the condition within CONDITION_LIMIT.
     common = {"repository": REPOSITORY, "run_attempt": "1"}
-    subjects = [subject(kind) for kind in ("plan", "apply")]
+    subjects = [subject(kind, workflow=DEV_CALLER) for kind in ("plan", "apply")]
     return ("(" + who + ") && " +
             " && ".join("assertion." + key + " == " + json.dumps(value) for key, value in common.items()) +
             " && assertion.workflow_sha == assertion.job_workflow_sha" +
@@ -269,17 +272,12 @@ def trust_policy(account, kind):
     need(re.fullmatch(r"[0-9]{12}", account))
     principal = {"Federated": f"arn:aws:iam::{account}:oidc-provider/token.actions.githubusercontent.com"}
     # Apply is dispatch-only; Plan also admits the owner's PR Plan.
-    # The manual Terraform subject is pinned to REF, so DEV delegates share the
-    # owner's exact `sub` and differ only by actor_id (a StringEquals list is OR).
-    # Production keeps the single owner string.
-    actors = [OWNER_ID] + sorted(delegated_terraform_actors()) if TARGET == "development" else [OWNER_ID]
     statements = [{
         "Effect": "Allow", "Action": "sts:AssumeRoleWithWebIdentity", "Principal": principal,
         "Condition": {"StringEquals": {"token.actions.githubusercontent.com:aud": "sts.amazonaws.com",
                                         "token.actions.githubusercontent.com:sub": subject(kind),
                                         # 変更されないactorの照合はSTSでも行う。ワークフロー内の検査だけでは変更できてしまう。
-                                        "token.actions.githubusercontent.com:actor_id":
-                                            actors[0] if len(actors) == 1 else actors}},
+                                        "token.actions.githubusercontent.com:actor_id": OWNER_ID}},
     }]
     if kind == "plan" and TARGET == "development":
         # The PR number varies, so only it is a wildcard. Production stays main-only.
@@ -289,6 +287,16 @@ def trust_policy(account, kind):
             "Condition": {"StringEquals": {"token.actions.githubusercontent.com:aud": "sts.amazonaws.com",
                                             "token.actions.githubusercontent.com:actor_id": "54093651"},
                           "StringLike": {"token.actions.githubusercontent.com:sub": pattern}},
+        })
+    if TARGET == "development":
+        # DEV_CALLER is a separate statement, so the owner's terraform.yml statement keeps its single actor.
+        # AWS STS checks aud, sub and actor_id but not run_attempt or who re-ran the job; the initial-run
+        # and dispatcher = actor checks are context() before any credential and the GCP WIF condition.
+        statements.append({
+            "Effect": "Allow", "Action": "sts:AssumeRoleWithWebIdentity", "Principal": principal,
+            "Condition": {"StringEquals": {"token.actions.githubusercontent.com:aud": "sts.amazonaws.com",
+                                            "token.actions.githubusercontent.com:sub": subject(kind, workflow=DEV_CALLER),
+                                            "token.actions.githubusercontent.com:actor_id": sorted(DEV_ACTORS)}},
         })
     return {"Version": "2012-10-17", "Statement": statements}
 
@@ -344,11 +352,10 @@ def context(env, kind, *, image=False):
                 "GITHUB_REF": REF, "GITHUB_WORKFLOW_REF": caller(env, image=image), "TF_WORKSPACE": "default"}
     need(env.get("GITHUB_EVENT_NAME") == "workflow_dispatch", "event-name")
     need(all(env.get(k) == v for k, v in expected.items()))
-    # Initial run: the dispatching account is the actor. Image builds stay owner-only;
-    # Terraform admits the target's allowlist (Production: the owner only).
-    actors = {OWNER_ID: OWNER_LOGIN} if image else TERRAFORM_ACTORS[TARGET]
-    login = env.get("GITHUB_ACTOR")
-    need(actors.get(env.get("GITHUB_ACTOR_ID")) == login and env.get("GITHUB_TRIGGERING_ACTOR") == login, "actor")
+    # Initial run: the dispatching account is the actor. terraform.yml and image builds stay
+    # owner-only; only DEV_CALLER (DEV, REF) admits DEV_ACTORS.
+    dev_caller = not image and DEV_CALLER is not None and env.get("GITHUB_WORKFLOW_REF") == DEV_CALLER
+    need(admitted(DEV_ACTORS if dev_caller else {OWNER_ID: OWNER_LOGIN}, env), "actor")
     sha = env.get("GITHUB_SHA", "")
     need(re.fullmatch(r"[a-f0-9]{40}", sha) and env.get("MYPAGE_EXPECTED_SHA") == sha)
     if image:

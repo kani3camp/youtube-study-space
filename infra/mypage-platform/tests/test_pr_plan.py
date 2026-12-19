@@ -61,7 +61,9 @@ class PrPlanTest(unittest.TestCase):
 
     def test_only_the_plan_role_trusts_the_pr_and_every_claim_but_the_pr_number_is_fixed(self):
         statements = c.trust_policy('123456789012', 'plan')['Statement']
-        self.assertEqual(len(statements), 2)
+        # The owner's dispatch, the owner's PR Plan, then the separate DEV-only caller (test_foundation.py).
+        self.assertEqual(len(statements), 3)
+        self.assertNotIn('pull_request', json.dumps(statements[2]))
         self.assertEqual(statements[0]['Condition']['StringEquals']['token.actions.githubusercontent.com:sub'],
                          c.subject('plan'))
         trust = statements[1]['Condition']
@@ -74,17 +76,21 @@ class PrPlanTest(unittest.TestCase):
         self.assertEqual(trust['StringEquals']['token.actions.githubusercontent.com:actor_id'], '54093651')
         # Apply stays dispatch-only.
         apply = c.trust_policy('123456789012', 'apply')['Statement']
-        self.assertEqual(len(apply), 1)
-        self.assertNotIn('StringLike', apply[0]['Condition'])
+        self.assertEqual(len(apply), 2)
+        for statement in apply:
+            self.assertNotIn('StringLike', statement['Condition'])
+            self.assertNotIn('pull_request', json.dumps(statement))
         with self.assertRaises(ValueError):
             c.backend_policy('example-bucket', 'pr-plan')
 
     def test_provider_condition_binds_the_pr_to_the_plan_environment_and_its_own_ref(self):
         condition = c.provider_condition()
         self.assertLessEqual(len(condition), c.CONDITION_LIMIT)
-        dispatch, pull_request, delegated = condition.split(') || (')
-        # The delegate's clause never admits a PR (test_foundation.py).
-        self.assertNotIn('pull_request', delegated)
+        tail = ' || (' + c.dev_caller_clause() + ')'
+        self.assertTrue(condition.endswith(tail))
+        # The DEV-only caller clause never admits a PR (test_foundation.py).
+        self.assertNotIn('pull_request', tail)
+        dispatch, pull_request = condition.removesuffix(tail).split(') || (')
         self.assertIn('assertion.event_name == "workflow_dispatch"', dispatch)
         self.assertNotIn('pull_request', dispatch)
         self.assertIn('assertion.run_attempt == "1"', dispatch)
@@ -132,12 +138,12 @@ class PrPlanTest(unittest.TestCase):
             with patch.object(ops, 'request', return_value=token('3')), self.assertRaises(ValueError):
                 ops.oidc(env)
 
-    def test_dev_delegate_oidc_expects_its_own_actor_and_the_terraform_subject(self):
+    def test_dev_caller_oidc_expects_its_own_subject_and_actor(self):
         claims = {'aud': 'sts.amazonaws.com', 'iss': 'https://token.actions.githubusercontent.com',
-                  'sub': c.subject('plan'), 'repository_id': '340900071', 'repository_owner_id': '54093651',
-                  'ref': c.REF, 'workflow_ref': c.CALLER, 'job_workflow_ref': c.REUSABLE,
-                  'workflow_sha': 'a' * 40, 'job_workflow_sha': 'a' * 40, 'run_attempt': '1',
-                  'actor_id': '370935761', 'actor': 'chee-su', 'environment': 'mypage-dev-plan',
+                  'sub': c.subject('plan', workflow=c.DEV_CALLER), 'repository_id': '340900071',
+                  'repository_owner_id': '54093651', 'ref': c.REF, 'workflow_ref': c.DEV_CALLER,
+                  'job_workflow_ref': c.REUSABLE, 'workflow_sha': 'a' * 40, 'job_workflow_sha': 'a' * 40,
+                  'run_attempt': '1', 'actor_id': '370935761', 'actor': 'chee-su', 'environment': 'mypage-dev-plan',
                   'event_name': 'workflow_dispatch'}
         def token(value):
             body = base64.urlsafe_b64encode(json.dumps(value).encode()).decode().rstrip('=')
@@ -145,14 +151,16 @@ class PrPlanTest(unittest.TestCase):
         env = {'GITHUB_REPOSITORY': c.REPOSITORY, 'GITHUB_REPOSITORY_ID': '340900071',
                'GITHUB_REPOSITORY_OWNER_ID': '54093651', 'GITHUB_EVENT_NAME': 'workflow_dispatch',
                'GITHUB_ACTOR': 'chee-su', 'GITHUB_ACTOR_ID': '370935761', 'GITHUB_TRIGGERING_ACTOR': 'chee-su',
-               'GITHUB_RUN_ATTEMPT': '1', 'GITHUB_REF': c.REF, 'GITHUB_WORKFLOW_REF': c.CALLER,
+               'GITHUB_RUN_ATTEMPT': '1', 'GITHUB_REF': c.REF, 'GITHUB_WORKFLOW_REF': c.DEV_CALLER,
                'GITHUB_SHA': 'a' * 40, 'MYPAGE_EXPECTED_SHA': 'a' * 40, 'MYPAGE_MODE': 'desired-plan',
                'MYPAGE_ROLE': 'plan', 'TF_WORKSPACE': 'default',
                'ACTIONS_ID_TOKEN_REQUEST_URL': 'https://example.invalid/?x=1', 'ACTIONS_ID_TOKEN_REQUEST_TOKEN': 't'}
         with patch.object(ops, 'request', return_value=token(claims)), redirect_stdout(io.StringIO()):
             ops.oidc(env)
-        for key, bad in (('actor_id', '54093651'), ('actor', 'kani3camp')):
-            with self.subTest(key=key), patch.object(ops, 'request', return_value=token(claims | {key: bad})), \
+        # The owner's terraform.yml subject never satisfies a terraform-dev.yml run, nor another actor.
+        for bad in (claims | {'actor_id': '54093651'}, claims | {'actor': 'kani3camp'},
+                    claims | {'sub': c.subject('plan'), 'workflow_ref': c.CALLER}):
+            with self.subTest(bad=bad), patch.object(ops, 'request', return_value=token(bad)), \
                     self.assertRaises(ValueError):
                 ops.oidc(env)
         # A delegate never gets a PR Plan, even with otherwise valid PR claims.

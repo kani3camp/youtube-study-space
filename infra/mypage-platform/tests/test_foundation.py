@@ -8,6 +8,7 @@
 from copy import deepcopy
 from contextlib import redirect_stderr, redirect_stdout
 import io
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -611,16 +612,21 @@ class FoundationTest(unittest.TestCase):
                 c.context(env | {'MYPAGE_IMAGE_COMPONENT': bad, 'GITHUB_WORKFLOW_REF': c.CALLER}, 'apply', image=True)
         with self.assertRaises(ValueError):
             c.subject('apply', 'push')
-        self.assertEqual(len(c.trust_policy('123456789012', 'apply')['Statement']), 1)
-        self.assertEqual(c.trust_policy('123456789012', 'apply')['Statement'][0]['Condition']['StringEquals']['token.actions.githubusercontent.com:sub'],
-                         c.subject('apply'))
+        # DEV Apply: the owner's terraform.yml / image statement, then the separate DEV_CALLER statement.
+        apply = c.trust_policy('123456789012', 'apply')['Statement']
+        self.assertEqual(len(apply), 2)
+        self.assertEqual(apply[0]['Condition']['StringEquals']['token.actions.githubusercontent.com:sub'], c.subject('apply'))
+        self.assertEqual(apply[1]['Condition']['StringEquals']['token.actions.githubusercontent.com:sub'],
+                         c.subject('apply', workflow=c.DEV_CALLER))
 
     def test_provider_condition_pairs_each_environment_caller_and_exact_subject(self):
         condition = c.provider_condition()
         self.assertLessEqual(len(condition), c.CONDITION_LIMIT)
-        # The second clause is the owner's PR Plan (test_pr_plan.py), the third the DEV delegate's Terraform dispatch.
-        self.assertTrue(condition.startswith('(') and condition.count(') || (') == 2)
-        self.assertTrue(condition.endswith(') || (' + c.delegated_provider_clause() + ')'))
+        # The second clause is the owner's PR Plan (test_pr_plan.py), the last the DEV-only caller.
+        tail = ' || (' + c.dev_caller_clause() + ')'
+        self.assertTrue(condition.endswith(tail))
+        owner = condition[:-len(tail)]
+        self.assertTrue(owner.startswith('(') and owner.count(') || (') == 1)
         dispatch = condition[1:condition.index(') || (')]
         prefix, listed = dispatch.split(' && assertion.sub in ')
         expected = [('plan', c.CALLER), ('apply', c.CALLER)] + [
@@ -637,68 +643,144 @@ class FoundationTest(unittest.TestCase):
         self.assertNotIn('||', dispatch)
         self.assertNotIn('push', condition)
 
-    def test_dev_delegate_reaches_only_the_terraform_plan_and_apply_subjects(self):
-        self.assertEqual(c.TERRAFORM_ACTORS['production'], {'54093651': 'kani3camp'})
-        self.assertEqual(c.delegated_terraform_actors('production'), {})
-        self.assertEqual(c.delegated_terraform_actors('development'), {'370935761': 'chee-su'})
-        clause = c.delegated_provider_clause()
+    def dev_env(self, **changes):
+        return {'GITHUB_REPOSITORY': c.REPOSITORY, 'GITHUB_REPOSITORY_ID': '340900071',
+                'GITHUB_REPOSITORY_OWNER_ID': '54093651', 'GITHUB_EVENT_NAME': 'workflow_dispatch',
+                'GITHUB_ACTOR': 'chee-su', 'GITHUB_ACTOR_ID': '370935761', 'GITHUB_TRIGGERING_ACTOR': 'chee-su',
+                'GITHUB_RUN_ATTEMPT': '1', 'GITHUB_REF': c.REF, 'GITHUB_WORKFLOW_REF': c.DEV_CALLER,
+                'TF_WORKSPACE': 'default', 'GITHUB_SHA': 'a' * 40, 'MYPAGE_EXPECTED_SHA': 'a' * 40,
+                'MYPAGE_MODE': 'desired-plan'} | changes
+
+    def test_owner_clauses_and_statements_are_unchanged_by_the_dev_caller(self):
+        # Removing the DEV-only caller clause yields exactly the owner-only DEV condition
+        # reviewed before #1873 (2646 characters); the owner's AWS statements keep one actor.
+        condition = c.provider_condition()
+        before = condition.removesuffix(' || (' + c.dev_caller_clause() + ')')
+        self.assertEqual(len(before), 2646)
+        self.assertEqual(hashlib.sha256(before.encode()).hexdigest(),
+                         '7dc59ceaf50480716485a1140d4a44da981f733ddabec91f25a27525d9dcdd96')
+        self.assertNotIn('370935761', before)
+        self.assertNotIn(c.DEV_CALLER_NAME, before)
+        for kind in ('plan', 'apply'):
+            statements = c.trust_policy('123456789012', kind)['Statement']
+            for statement in statements[:-1]:
+                self.assertEqual(statement['Condition']['StringEquals']['token.actions.githubusercontent.com:actor_id'], '54093651')
+                self.assertNotIn(c.DEV_CALLER_NAME, json.dumps(statement))
+
+    def test_dev_caller_reaches_only_its_own_terraform_plan_and_apply_subjects(self):
+        self.assertEqual(c.DEV_ACTORS, {'54093651': 'kani3camp', '370935761': 'chee-su'})
+        self.assertEqual(c.delegated_actors(), {'370935761': 'chee-su'})
+        self.assertEqual(c.DEV_CALLER, c.WORKFLOWS + 'terraform-dev.yml@refs/heads/dev')
+        clause = c.dev_caller_clause()
         prefix, listed = clause.split(' && assertion.sub in ')
-        # Only terraform.yml on refs/heads/dev for the Plan and Apply Environments: no image build, no PR.
-        self.assertEqual(json.loads(listed), [c.subject('plan'), c.subject('apply')])
+        # Only terraform-dev.yml on refs/heads/dev for the Plan and Apply Environments: no image build,
+        # no PR and never the owner's terraform.yml subject.
+        self.assertEqual(json.loads(listed), [c.subject('plan', workflow=c.DEV_CALLER), c.subject('apply', workflow=c.DEV_CALLER)])
         for subject in json.loads(listed):
-            self.assertIn('ref:refs/heads/dev:workflow_ref:' + c.WORKFLOWS.replace(':', '%3A') + 'terraform.yml@refs/heads/dev', subject)
+            self.assertIn('ref:refs/heads/dev:workflow_ref:' + c.WORKFLOWS + 'terraform-dev.yml@refs/heads/dev', subject)
             self.assertIn('event_name:workflow_dispatch', subject)
+            self.assertNotIn('/terraform.yml@', subject)
         for item in c.IMAGE_COMPONENTS.values():
             self.assertNotIn(item['caller'], clause)
-        for clause_part in ('(assertion.actor_id == "370935761" && assertion.actor == "chee-su")',
-                            'assertion.run_attempt == "1"', 'assertion.workflow_sha == assertion.job_workflow_sha',
-                            'assertion.repository == ' + json.dumps(c.REPOSITORY)):
-            self.assertIn(clause_part, prefix)
+        for part in ('((assertion.actor_id == "370935761" && assertion.actor == "chee-su") || '
+                     '(assertion.actor_id == "54093651" && assertion.actor == "kani3camp"))',
+                     'assertion.run_attempt == "1"', 'assertion.workflow_sha == assertion.job_workflow_sha',
+                     'assertion.repository == ' + json.dumps(c.REPOSITORY)):
+            self.assertIn(part, prefix)
         self.assertNotIn('pull_request', clause)
-        self.assertNotIn('54093651"', prefix)
+        # The delegate appears only in the DEV-only caller clause and statement.
+        self.assertEqual(c.provider_condition().count('370935761'), 1)
+        for kind in ('plan', 'apply'):
+            statements = c.trust_policy('123456789012', kind)['Statement']
+            dev = statements[-1]['Condition']['StringEquals']
+            self.assertEqual(dev, {'token.actions.githubusercontent.com:aud': 'sts.amazonaws.com',
+                                   'token.actions.githubusercontent.com:sub': c.subject(kind, workflow=c.DEV_CALLER),
+                                   'token.actions.githubusercontent.com:actor_id': ['370935761', '54093651']})
+            self.assertNotIn('StringLike', statements[-1]['Condition'])
+            self.assertEqual(json.dumps(statements).count('370935761'), 1)
+        for args in (('plan', 'pull_request', c.DEV_CALLER), ('plan', 'workflow_dispatch', c.WORKFLOWS + 'terraform-dev.yml@refs/heads/main')):
+            with self.subTest(args=args), self.assertRaises(ValueError):
+                c.subject(*args)
 
-    def test_dev_delegate_context_admits_terraform_but_never_an_image_build(self):
-        env = {'GITHUB_REPOSITORY': c.REPOSITORY, 'GITHUB_REPOSITORY_ID': '340900071',
-               'GITHUB_REPOSITORY_OWNER_ID': '54093651', 'GITHUB_EVENT_NAME': 'workflow_dispatch',
-               'GITHUB_ACTOR': 'chee-su', 'GITHUB_ACTOR_ID': '370935761', 'GITHUB_TRIGGERING_ACTOR': 'chee-su',
-               'GITHUB_RUN_ATTEMPT': '1', 'GITHUB_REF': c.REF, 'GITHUB_WORKFLOW_REF': c.CALLER,
-               'TF_WORKSPACE': 'default', 'GITHUB_SHA': 'a' * 40, 'MYPAGE_EXPECTED_SHA': 'a' * 40,
-               'MYPAGE_MODE': 'desired-plan'}
-        c.context(env, 'plan')
-        c.context(env | {'MYPAGE_MODE': 'desired-apply'}, 'apply')
-        for key, bad in (('GITHUB_TRIGGERING_ACTOR', 'kani3camp'), ('GITHUB_ACTOR', 'kani3camp'),
-                         ('GITHUB_ACTOR_ID', '54093651'), ('GITHUB_RUN_ATTEMPT', '2'),
-                         ('GITHUB_REF', 'refs/heads/feature/x')):
-            with self.subTest(key=key), self.assertRaises(ValueError):
-                c.context(env | {key: bad}, 'plan')
-        for item in c.IMAGE_COMPONENTS.values():
-            image = env | {'MYPAGE_MODE': 'image-build', 'GITHUB_WORKFLOW_REF': item['caller'],
-                           'MYPAGE_IMAGE_COMPONENT': next(k for k, v in c.IMAGE_COMPONENTS.items() if v is item)}
-            with self.assertRaises(ValueError):
+    def test_dev_caller_admits_dev_actors_but_terraform_yml_and_image_builds_stay_owner_only(self):
+        owner = {'GITHUB_ACTOR': 'kani3camp', 'GITHUB_ACTOR_ID': '54093651', 'GITHUB_TRIGGERING_ACTOR': 'kani3camp'}
+        for actor in ({}, owner):
+            c.context(self.dev_env(**actor), 'plan')
+            c.context(self.dev_env(MYPAGE_MODE='desired-apply', **actor), 'apply')
+            for key, bad in (('GITHUB_TRIGGERING_ACTOR', 'someone-else'), ('GITHUB_ACTOR_ID', '999999999'),
+                             ('GITHUB_RUN_ATTEMPT', '2'), ('GITHUB_REF', 'refs/heads/feature/x'),
+                             ('GITHUB_WORKFLOW_REF', c.WORKFLOWS + 'terraform-dev.yml@refs/heads/feature/x'),
+                             ('GITHUB_EVENT_NAME', 'pull_request'), ('MYPAGE_EXPECTED_SHA', 'b' * 40)):
+                with self.subTest(actor=actor, key=key), self.assertRaises(ValueError):
+                    c.context(self.dev_env(**(actor | {key: bad})), 'plan')
+        # A delegate's ID never pairs with the owner's login, or the reverse.
+        for mixed in ({'GITHUB_ACTOR': 'kani3camp', 'GITHUB_TRIGGERING_ACTOR': 'kani3camp'}, {'GITHUB_ACTOR_ID': '54093651'}):
+            with self.subTest(mixed=mixed), self.assertRaises(ValueError):
+                c.context(self.dev_env(**mixed), 'plan')
+        # The delegate never runs MyPage through the owner's terraform.yml.
+        for mode, kind in (('desired-plan', 'plan'), ('desired-apply', 'apply')):
+            with self.subTest(mode=mode), self.assertRaises(ValueError):
+                c.context(self.dev_env(GITHUB_WORKFLOW_REF=c.CALLER, MYPAGE_MODE=mode), kind)
+        # Image builds stay owner-only and come only from their own Deploy workflow, never from terraform-dev.yml.
+        for component, item in c.IMAGE_COMPONENTS.items():
+            image = self.dev_env(MYPAGE_MODE='image-build', GITHUB_WORKFLOW_REF=item['caller'], MYPAGE_IMAGE_COMPONENT=component)
+            with self.subTest(component=component), self.assertRaises(ValueError):
                 c.context(image, 'apply', image=True)
-            c.context(image | {'GITHUB_ACTOR': 'kani3camp', 'GITHUB_ACTOR_ID': '54093651',
-                               'GITHUB_TRIGGERING_ACTOR': 'kani3camp'}, 'apply', image=True)
+            c.context(image | owner, 'apply', image=True)
+            for actor in ({}, owner):
+                with self.subTest(component=component, actor=actor), self.assertRaises(ValueError):
+                    c.context(image | actor | {'GITHUB_WORKFLOW_REF': c.DEV_CALLER}, 'apply', image=True)
 
-    def test_production_admits_only_the_owner(self):
-        script = ("import json, foundation_contract as c, sys; "
+    def test_unregistered_actor_with_missing_login_is_never_admitted(self):
+        # dict.get(unknown) is None and an absent login is None: never treat them as a match.
+        for caller in (c.DEV_CALLER, c.CALLER):
+            for actor_id in ('999999999', '370935761', '54093651', None):
+                env = self.dev_env(GITHUB_WORKFLOW_REF=caller, GITHUB_ACTOR_ID=actor_id)
+                env = {k: v for k, v in env.items() if k not in ('GITHUB_ACTOR', 'GITHUB_TRIGGERING_ACTOR') and v is not None}
+                with self.subTest(caller=caller, actor_id=actor_id), self.assertRaises(ValueError):
+                    c.context(env, 'plan')
+        for component, item in c.IMAGE_COMPONENTS.items():
+            image = self.dev_env(MYPAGE_MODE='image-build', GITHUB_WORKFLOW_REF=item['caller'],
+                                 MYPAGE_IMAGE_COMPONENT=component, GITHUB_ACTOR_ID='999999999')
+            del image['GITHUB_ACTOR'], image['GITHUB_TRIGGERING_ACTOR']
+            with self.subTest(component=component), self.assertRaises(ValueError):
+                c.context(image, 'apply', image=True)
+        self.assertFalse(c.admitted(c.DEV_ACTORS, {'GITHUB_ACTOR_ID': '999999999'}))
+        self.assertFalse(c.admitted({c.OWNER_ID: c.OWNER_LOGIN}, {}))
+
+    def test_production_has_no_dev_caller_and_admits_only_the_owner(self):
+        script = ("import hashlib, json, foundation_contract as c\n"
                   "env = {'GITHUB_REPOSITORY': c.REPOSITORY, 'GITHUB_REPOSITORY_ID': '340900071', "
                   "'GITHUB_REPOSITORY_OWNER_ID': '54093651', 'GITHUB_EVENT_NAME': 'workflow_dispatch', "
-                  "'GITHUB_ACTOR': 'chee-su', 'GITHUB_ACTOR_ID': '370935761', 'GITHUB_TRIGGERING_ACTOR': 'chee-su', "
-                  "'GITHUB_RUN_ATTEMPT': '1', 'GITHUB_REF': c.REF, 'GITHUB_WORKFLOW_REF': c.CALLER, "
+                  "'GITHUB_RUN_ATTEMPT': '1', 'GITHUB_REF': c.REF, "
                   "'TF_WORKSPACE': 'default', 'GITHUB_SHA': 'a' * 40, 'MYPAGE_EXPECTED_SHA': 'a' * 40, "
                   "'MYPAGE_MODE': 'desired-plan'}\n"
-                  "try:\n    c.context(env, 'plan'); admitted = True\nexcept ValueError:\n    admitted = False\n"
-                  "print(json.dumps({'admitted': admitted, 'condition': c.provider_condition(), "
+                  "actors = {'owner': ('54093651', 'kani3camp'), 'delegate': ('370935761', 'chee-su')}\n"
+                  "callers = {'terraform': c.CALLER, 'dev': c.WORKFLOWS + 'terraform-dev.yml@' + c.REF}\n"
+                  "admitted = {}\n"
+                  "for who, (actor_id, login) in actors.items():\n"
+                  "    for name, caller in callers.items():\n"
+                  "        value = env | {'GITHUB_ACTOR': login, 'GITHUB_ACTOR_ID': actor_id, 'GITHUB_TRIGGERING_ACTOR': login, 'GITHUB_WORKFLOW_REF': caller}\n"
+                  "        try:\n            c.context(value, 'plan'); admitted[who + ':' + name] = True\n"
+                  "        except ValueError:\n            admitted[who + ':' + name] = False\n"
+                  "condition = c.provider_condition()\n"
+                  "print(json.dumps({'dev_caller': c.DEV_CALLER, 'admitted': admitted, 'condition': condition, "
+                  "'digest': hashlib.sha256(condition.encode()).hexdigest(), "
                   "'trust': [c.trust_policy('123456789012', k) for k in ('plan', 'apply')]}))")
         result = subprocess.run([sys.executable, '-c', script], cwd=ROOT / 'infra/mypage-platform/scripts',
                                 env=os.environ | {'MYPAGE_TARGET': 'production'},
                                 capture_output=True, text=True, check=True)
         value = json.loads(result.stdout)
-        self.assertFalse(value['admitted'])
+        self.assertIsNone(value['dev_caller'])
+        self.assertEqual(value['admitted'], {'owner:terraform': True, 'owner:dev': False,
+                                             'delegate:terraform': False, 'delegate:dev': False})
+        # Production condition is the one reviewed before #1873.
+        self.assertEqual(value['digest'], 'd00932630cbf101d0d3c496995c32fa994611c02fe625e7c99b92043ee3ea8ff')
         for text in (value['condition'], json.dumps(value['trust'])):
-            self.assertNotIn('370935761', text)
-            self.assertNotIn('chee-su', text)
+            for absent in ('370935761', 'chee-su', 'terraform-dev.yml'):
+                self.assertNotIn(absent, text)
         for policy in value['trust']:
+            self.assertEqual(len(policy['Statement']), 1)
             self.assertEqual(policy['Statement'][0]['Condition']['StringEquals']['token.actions.githubusercontent.com:actor_id'], '54093651')
 
     def test_exact_actor_ref_and_sha_before_credentials(self):
@@ -727,8 +809,7 @@ class FoundationTest(unittest.TestCase):
             self.assertEqual(lock['Resource'], state['Resource'] + '.tflock')
             self.assertFalse(any('*' in value for value in listing['Condition']['StringEquals']['s3:prefix']))
             conditions = c.trust_policy('123456789012', kind)['Statement'][0]['Condition']['StringEquals']
-            # DEV: the owner and the AI account share the exact Terraform subject (test_dev_delegate_*).
-            self.assertEqual(conditions['token.actions.githubusercontent.com:actor_id'], ['54093651', '370935761'])
+            self.assertEqual(conditions['token.actions.githubusercontent.com:actor_id'], '54093651')
             self.assertIn(c.REF, conditions['token.actions.githubusercontent.com:sub'])
             self.assertNotIn('*', json.dumps(conditions))
 

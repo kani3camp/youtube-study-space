@@ -198,7 +198,7 @@ def oidc(env, *, image=False):
              "sub": sub, "repository_id": "340900071", "repository_owner_id": "54093651",
              "ref": ref, "workflow_ref": workflow, "job_workflow_ref": reusable,
              "workflow_sha": env["GITHUB_SHA"], "job_workflow_sha": env["GITHUB_SHA"],
-             # contract.context admitted this actor (Terraform allowlist, or the owner for PR / image).
+             # contract.context admitted this actor (DEV_ACTORS for DEV_CALLER, otherwise the owner).
              "actor_id": env["GITHUB_ACTOR_ID"], "actor": env["GITHUB_ACTOR"], "run_attempt": env["GITHUB_RUN_ATTEMPT"],
              "environment": contract.GITHUB_ENVIRONMENT + "-" + kind,
              "event_name": env["GITHUB_EVENT_NAME"]}
