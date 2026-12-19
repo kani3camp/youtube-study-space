@@ -139,7 +139,8 @@ func (checker *LiveStreamChecker) revertUndelivered(
 		if !changed {
 			return
 		}
-		err := checker.replaceState(ctx, current, withSavedAt(next, current, now))
+		// ほかの回が後の時刻で保存していたら、その時刻より前に戻さない。
+		err := checker.replaceState(ctx, current, withSavedAt(next, current, later(current.SavedAt, now)))
 		if !errors.Is(err, repository.ErrLiveStreamWatchStateChanged) {
 			if err != nil {
 				slog.WarnContext(ctx, "failed to record undelivered live stream notice", logging.ErrorClassAttrs("watch_state_save_failed", err)...)
@@ -185,6 +186,14 @@ func (checker *LiveStreamChecker) problemsWithoutRecord(result CheckResult, now 
 		problems = append(problems, checker.botResult(now))
 	}
 	return problems
+}
+
+// later は a と b のうち遅いほうを返す。
+func later(a, b time.Time) time.Time {
+	if a.After(b) {
+		return a
+	}
+	return b
 }
 
 // reportWithBrokenRecord は、矛盾した記録を新しい記録で置き換え、異常があればすぐに知らせる。次の回からは通常の間隔に戻す。
