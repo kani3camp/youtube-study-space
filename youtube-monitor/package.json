@@ -33,7 +33,7 @@
 	"dependencies": {
 		"@emotion/react": "^11.14.0",
 		"firebase": "^12.19.0",
-		"music-metadata": "^11.16.1",
+		"music-metadata": "^13.6.0",
 		"next": "^16.5.2",
 		"next-i18next": "^16.5.3",
 		"react": "^18.3.1",
