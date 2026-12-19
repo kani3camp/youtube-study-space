@@ -9,129 +9,77 @@
 # 先頭に / のないパターンは、どの階層でも一致する。
 
 # ---- このファイル（GitHub が CODEOWNERS を読む候補の場所すべて）
-/.github/CODEOWNERS                                     @kani3camp
-/CODEOWNERS                                             @kani3camp
-/docs/CODEOWNERS                                        @kani3camp
+/.github/CODEOWNERS                           @kani3camp
+/CODEOWNERS                                   @kani3camp
+/docs/CODEOWNERS                              @kani3camp
 
 # ---- エージェントの指示・ルール・スキル
-# .github/copilot-instructions.md は /.github/ に含まれる。
-AGENTS*.md                                              @kani3camp
-CLAUDE*.md                                              @kani3camp
-GEMINI.md                                               @kani3camp
-SKILL.md                                                @kani3camp
-.agents/                                                @kani3camp
-.claude/                                                @kani3camp
-.codex/                                                 @kani3camp
-.cursor/                                                @kani3camp
-.cursorrules                                            @kani3camp
-.gemini/                                                @kani3camp
-.mcp.json                                               @kani3camp
-/system/AI_COLLABORATION_GUIDE.md                       @kani3camp
+/.github/copilot-instructions.md              @kani3camp
+/.github/instructions/                        @kani3camp
+AGENTS*.md                                    @kani3camp
+CLAUDE*.md                                    @kani3camp
+GEMINI.md                                     @kani3camp
+SKILL.md                                      @kani3camp
+.agents/                                      @kani3camp
+.claude/                                      @kani3camp
+.codex/                                       @kani3camp
+.cursor/                                      @kani3camp
+.cursorrules                                  @kani3camp
+.gemini/                                      @kani3camp
+.mcp.json                                     @kani3camp
+/system/AI_COLLABORATION_GUIDE.md             @kani3camp
 
 # ---- CI/CD・配備・インフラ・配備するイメージの定義
-/.github/                                               @kani3camp
-/aws-cdk/                                               @kani3camp
-/infra/                                                 @kani3camp
-Dockerfile*                                             @kani3camp
-*.Dockerfile                                            @kani3camp
-.dockerignore                                           @kani3camp
-/.node-version                                          @kani3camp
-/.nvmrc                                                 @kani3camp
-/system/scripts/                                        @kani3camp
-/tools/ci/                                              @kani3camp
-/formal-spec/fsl/scripts/                               @kani3camp
-/formal-spec/fsl/VERSION                                @kani3camp
-/formal-spec/fsl/SOURCE_COMMIT                          @kani3camp
-/formal-spec/fsl/RUST_TOOLCHAIN                         @kani3camp
+/.github/workflows/                           @kani3camp
+/.github/actions/                             @kani3camp
+/.github/scripts/                             @kani3camp
+/.github/ci-validation/                       @kani3camp
+/.github/codeql/                              @kani3camp
+/.github/dependabot.yml                       @kani3camp
+/aws-cdk/                                     @kani3camp
+/infra/                                       @kani3camp
+Dockerfile*                                   @kani3camp
+*.Dockerfile                                  @kani3camp
+.dockerignore                                 @kani3camp
+/system/scripts/                              @kani3camp
+/tools/ci/                                    @kani3camp
+/formal-spec/fsl/scripts/                     @kani3camp
+/formal-spec/fsl/VERSION                      @kani3camp
+/formal-spec/fsl/SOURCE_COMMIT                @kani3camp
+/formal-spec/fsl/RUST_TOOLCHAIN               @kani3camp
 
 # ---- MyPage のリリース設定・配備
-/docs/mypage/release/                                   @kani3camp
-/mypage/scripts/check-release-config.mjs                @kani3camp
-/mypage/scripts/hosting-release-config.mjs              @kani3camp
-/mypage/scripts/prepare-hosting.mjs                     @kani3camp
-/mypage/scripts/hosting-smoke.py                        @kani3camp
-/mypage/scripts/test_hosting_smoke.py                   @kani3camp
-/mypage/visual-requirements.txt                         @kani3camp
-/mypage/src/release-config*                             @kani3camp
-/mypage/src/hosting*                                    @kani3camp
-/mypage/src/prepare-hosting.test.ts                     @kani3camp
+/docs/mypage/release/*.json                   @kani3camp
+/mypage/scripts/check-release-config.mjs      @kani3camp
+/mypage/scripts/hosting-release-config.mjs    @kani3camp
+/mypage/scripts/prepare-hosting.mjs           @kani3camp
+/mypage/scripts/hosting-smoke.py              @kani3camp
+/mypage/scripts/test_hosting_smoke.py         @kani3camp
+/mypage/src/release-config*                   @kani3camp
+/mypage/src/hosting*                          @kani3camp
+/mypage/src/prepare-hosting.test.ts           @kani3camp
 
-# ---- 認可・認証・セキュリティルール
-# firebase/ は Rules のほか、配備するインデックスとエミュレーターの設定も含む。
-/firebase/                                              @kani3camp
-*.rules                                                 @kani3camp
-/system/core/mypage/access*                             @kani3camp
-/system/core/mypage/appcheck*                           @kani3camp
-# server.go は、アクセス制御・App Check・サポート受付の組み立てを持つ。
-/system/core/mypage/server.go                           @kani3camp
-/system/internal/awsruntime/                            @kani3camp
-/youtube-monitor/src/components/MonitorAuthGate*        @kani3camp
-/youtube-monitor/src/lib/monitor-auth*                  @kani3camp
-/youtube-monitor/src/pages/api/monitor-auth-required.ts @kani3camp
-/youtube-monitor/src/server/monitor-auth-required*      @kani3camp
+# ---- 認可・セキュリティルール
+/firebase/firestore.rules                     @kani3camp
+/firebase/firestore.rules.test.mjs            @kani3camp
+*.rules                                       @kani3camp
 
-# ---- プライバシー削除・保持・削除受付の認可・再生成の防止（専用の文書と実装）
-/docs/privacy/                                          @kani3camp
-/docs/mypage/support-delete-inventory.md                @kani3camp
-/docs/mypage/support-delete.md                          @kani3camp
-/docs/mypage/support-operator.md                        @kani3camp
-/docs/mypage/service-access-control.md                  @kani3camp
-/docs/mypage/lean-cleanup.md                            @kani3camp
-/scripts/gcp/raw-chat-resource-inventory.sh             @kani3camp
-/system/core/supportdelete/                             @kani3camp
-/system/core/serviceaccess/                             @kani3camp
-/system/core/hintjudge/                                 @kani3camp
-/system/cmd/mypage-support-delete/                      @kani3camp
-/system/cmd/mypage-support-operator/                    @kani3camp
-/system/cmd/mypage-operator-dryrun/                     @kani3camp
-/system/cmd/mypage-metadata-cleanup/                    @kani3camp
-/system/cmd/mypage-history-rebuild/                     @kani3camp
-/system/cmd/service-access-control/                     @kani3camp
-/system/cmd/privacy-gcs-admin/                          @kani3camp
-/system/cmd/privacy-retention-audit/                    @kani3camp
-/system/cmd/raw-chat-drain-audit/                       @kani3camp
-/system/cmd/history-transfer-gap-audit/                 @kani3camp
-/system/core/mypage/support*                            @kani3camp
-/system/core/mypage/current_deletion*                   @kani3camp
-/system/core/mypage/metadata_cleanup*                   @kani3camp
-/system/core/mypage/operator_dryrun*                    @kani3camp
-/system/core/mybigquery/current_user_deletion*          @kani3camp
-/system/core/mybigquery/retention_audit*                @kani3camp
-/system/core/repository/monthly_work*                   @kani3camp
-/system/core/workspaceapp/*retention*                   @kani3camp
-/system/core/workspaceapp/*privacy*                     @kani3camp
+# ---- プライバシー削除・保持の文書
+/docs/privacy/                                @kani3camp
+/docs/mypage/support-delete-inventory.md      @kani3camp
+/docs/mypage/support-delete.md                @kani3camp
+/docs/mypage/support-operator.md              @kani3camp
+/docs/mypage/service-access-control.md        @kani3camp
 
-# ---- docs/mypage/support-delete-inventory.md が調査先に挙げる、起動と再生成の経路
-# inventory の表を変えるときは、この一覧も同じ PR でそろえる。
-/system/core/mypage/auth.go                             @kani3camp
-/system/core/mypage/auth_store.go                       @kani3camp
-/system/core/mypage/firebase_boundary.go                @kani3camp
-/system/core/mypage/bff.go                              @kani3camp
-/system/core/mypage/http.go                             @kani3camp
-/system/core/mypage/metadata.go                         @kani3camp
-/system/core/mypage/metadata_store.go                   @kani3camp
-/mypage/src/firebase.ts                                 @kani3camp
-/system/cmd/mypage-server/main.go                       @kani3camp
-/system/cmd/youtube-bot/main.go                         @kani3camp
-/system/cmd/batch/main.go                               @kani3camp
-/system/cmd/lambda/youtube_organize_database/main.go    @kani3camp
-/system/cmd/lambda/set_desired_max_seats/main.go        @kani3camp
-/system/cmd/lambda/start_daily_batch/main.go            @kani3camp
-/system/cmd/lambda/update_work_name_trend/main.go       @kani3camp
-/system/cmd/lambda/error_log_notify_discord/main.go     @kani3camp
-/system/cmd/lambda/sns_notify_discord/main.go           @kani3camp
-/system/core/workspaceapp/workspace_app.go              @kani3camp
-/system/core/workspaceapp/utils.go                      @kani3camp
-/system/core/workspaceapp/batch.go                      @kani3camp
-/system/core/workspaceapp/command_seat.go               @kani3camp
-/system/core/workspaceapp/command_user.go               @kani3camp
-/system/core/workspaceapp/command_moderation.go         @kani3camp
-/system/core/workspaceapp/max_seats_adjustment.go       @kani3camp
-/system/core/workspaceapp/work_name_trend.go            @kani3camp
-/system/core/mystorage/storage_controller.go            @kani3camp
-/system/core/mybigquery/bigquery_controller.go          @kani3camp
-/system/core/repository/firestore_controller.go         @kani3camp
-/system/core/repository/models.go                       @kani3camp
-/system/core/youtubebot/live_chat.go                    @kani3camp
-/system/core/moderatorbot/discord.go                    @kani3camp
-/youtube-monitor/src/components/MainContent.tsx         @kani3camp
+# ---- 削除の専用実装（受付・実行・受付の認可・再生成の防止）
+/system/core/supportdelete/                   @kani3camp
+/system/core/serviceaccess/                   @kani3camp
+/system/cmd/mypage-support-delete/            @kani3camp
+/system/cmd/mypage-support-operator/          @kani3camp
+/system/cmd/mypage-metadata-cleanup/          @kani3camp
+/system/cmd/service-access-control/           @kani3camp
+/system/core/mypage/access*                   @kani3camp
+/system/core/mypage/support*                  @kani3camp
+/system/core/mypage/current_deletion*         @kani3camp
+/system/core/mypage/metadata_cleanup*         @kani3camp
+/system/core/mybigquery/current_user_deletion*  @kani3camp
