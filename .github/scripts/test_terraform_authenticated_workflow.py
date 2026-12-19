@@ -62,6 +62,32 @@ class TerraformAuthenticatedWorkflowTest(unittest.TestCase):
                     self.assertNotEqual(result.returncode, 0)
                     self.assertEqual(result.outputs, '')
 
+    def test_dev_delegate_preflight_admits_only_the_first_dev_dispatch(self):
+        # The AI account (infra/gcp/scripts/terraform_actors.py) reaches DEV only from refs/heads/dev.
+        delegate = {'GITHUB_ACTOR': 'chee-su', 'GITHUB_ACTOR_ID': '370935761', 'GITHUB_TRIGGERING_ACTOR': 'chee-su',
+                    'NORMAL_EXPECTED_SHA': 'a' * 40}
+        for mode in ('normal-plan', 'normal-apply'):
+            result = self.run_preflight(MODE=mode, **delegate)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        main = 'kani3camp/youtube-study-space/.github/workflows/terraform.yml@refs/heads/main'
+        feature = 'refs/heads/feature/x'
+        pr = 'refs/pull/42/merge'
+        for change in (
+            {'GITHUB_REF': feature, 'GITHUB_WORKFLOW_REF': 'kani3camp/youtube-study-space/.github/workflows/terraform.yml@' + feature},
+            {'TARGET': 'prod', 'GITHUB_REF': 'refs/heads/main', 'GITHUB_WORKFLOW_REF': main},
+            {'TARGET': 'prod', 'MODE': 'normal-apply', 'GITHUB_REF': 'refs/heads/main', 'GITHUB_WORKFLOW_REF': main},
+            {'MODE': 'pr-plan', 'GITHUB_EVENT_NAME': 'pull_request', 'GITHUB_REF': pr, 'NORMAL_PR_NUMBER': '42',
+             'GITHUB_WORKFLOW_REF': 'kani3camp/youtube-study-space/.github/workflows/terraform.yml@' + pr,
+             'NORMAL_PR_HEAD_REPOSITORY': 'kani3camp/youtube-study-space'},
+            {'GITHUB_RUN_ATTEMPT': '2'}, {'GITHUB_TRIGGERING_ACTOR': 'kani3camp'},
+            {'GITHUB_ACTOR': 'kani3camp'}, {'NORMAL_SOURCE_BRANCH': 'feature/x'},
+            {'NORMAL_EXPECTED_SHA': 'b' * 40},
+        ):
+            with self.subTest(change=change):
+                result = self.run_preflight(**(delegate | change))
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(result.outputs, '')
+
     def test_owner_pr_plans_dev_only_without_selecting_a_source(self):
         ref = 'refs/pull/42/merge'
         context = {'MODE': 'pr-plan', 'GITHUB_EVENT_NAME': 'pull_request', 'GITHUB_REF': ref,

@@ -231,6 +231,73 @@ class Contracts(unittest.TestCase):
                 ops.context(v, "plan")
 
 
+    def delegate_env(self, role='plan'):
+        return env(role) | {'GITHUB_ACTOR': 'chee-su', 'GITHUB_ACTOR_ID': '370935761',
+                            'GITHUB_TRIGGERING_ACTOR': 'chee-su'}
+
+    def test_dev_delegate_runs_only_the_dev_commit_itself_and_never_production(self):
+        for role in ('plan', 'apply'):
+            delegate = self.delegate_env(role)
+            self.assertEqual(ops.context(delegate, role), 'dev')
+        # The select job (no role) and the preflight see no pinned source yet.
+        for expected in ('', 'a' * 40):
+            preflight = self.delegate_env() | {'NORMAL_EXPECTED_SHA': expected}
+            del preflight['NORMAL_SOURCE_SHA']
+            self.assertEqual(ops.context(preflight), 'dev')
+        workflow = ops.CALLER + 'refs/heads/feature/x'
+        main = ops.CALLER + 'refs/heads/main'
+        for key, bad in (
+            # Only refs/heads/dev: never another branch, even one the owner may use.
+            ('GITHUB_REF', 'refs/heads/feature/x'), ('GITHUB_WORKFLOW_REF', workflow),
+            # Never another source branch or SHA (its HCL would be unreviewed).
+            ('NORMAL_SOURCE_BRANCH', 'feature/x'), ('NORMAL_SOURCE_BRANCH', 'dev'),
+            ('NORMAL_EXPECTED_SHA', 'b' * 40), ('NORMAL_SOURCE_SHA', 'b' * 40),
+            # Initial run of the same account only.
+            ('GITHUB_TRIGGERING_ACTOR', 'kani3camp'), ('GITHUB_ACTOR', 'kani3camp'),
+            ('GITHUB_RUN_ATTEMPT', '2'),
+        ):
+            with self.subTest(key=key, bad=bad), self.assertRaises(ValueError):
+                ops.context(self.delegate_env() | {key: bad}, 'plan')
+        jobs_without_pin = self.delegate_env()
+        del jobs_without_pin['NORMAL_SOURCE_SHA']
+        with self.assertRaises(ValueError):
+            ops.context(jobs_without_pin, 'plan')
+        production = self.delegate_env() | {'NORMAL_TARGET': 'prod', 'GITHUB_REF': 'refs/heads/main',
+                                            'GITHUB_WORKFLOW_REF': main, 'NORMAL_SOURCE_SHA': ''}
+        ops.context(production | {k: env()[k] for k in ('GITHUB_ACTOR', 'GITHUB_ACTOR_ID', 'GITHUB_TRIGGERING_ACTOR')}, 'plan')
+        for role in ('plan', 'apply'):
+            with self.subTest(target='prod', role=role), self.assertRaises(ValueError):
+                ops.context(production, role)
+        # A delegate never gets the owner's PR Plan.
+        with self.assertRaises(ValueError):
+            ops.context(self.pr_env() | {'GITHUB_ACTOR': 'chee-su', 'GITHUB_ACTOR_ID': '370935761',
+                                         'GITHUB_TRIGGERING_ACTOR': 'chee-su'}, 'plan')
+
+    def test_dev_delegate_oidc_expects_its_own_actor_claims(self):
+        ref = 'refs/heads/dev'
+        expected = {'repository_id': '340900071', 'repository_owner_id': '54093651',
+                    'environment': 'terraform-dev-plan', 'ref': ref, 'workflow_ref': ops.CALLER + ref,
+                    'job_workflow_ref': ops.REUSABLE + ref, 'event_name': 'workflow_dispatch'}
+        claims = expected | {'sub': ':'.join(k + ':' + v.replace(':', '%3A') for k, v in expected.items()),
+                             'actor_id': '370935761', 'actor': 'chee-su', 'run_attempt': '1',
+                             'run_id': '1234', 'workflow_sha': 'a' * 40, 'job_workflow_sha': 'a' * 40}
+        def token(value):
+            body = base64.urlsafe_b64encode(json.dumps(value).encode()).decode().rstrip('=')
+            response = Mock()
+            response.__enter__ = Mock(return_value=response)
+            response.__exit__ = Mock(return_value=False)
+            response.read = Mock(return_value=json.dumps({'value': 'h.' + body + '.s'}).encode())
+            return response
+        e = self.delegate_env() | {'ACTIONS_ID_TOKEN_REQUEST_URL': 'https://example.invalid/?x=1',
+                                   'ACTIONS_ID_TOKEN_REQUEST_TOKEN': 't'}
+        with patch.object(ops.common.urllib.request, 'urlopen', return_value=token(claims)):
+            ops.oidc(e)
+        for key, bad in (('actor_id', '54093651'), ('actor', 'kani3camp')):
+            with self.subTest(key=key), patch.object(ops.common.urllib.request, 'urlopen',
+                                                     return_value=token(claims | {key: bad})), \
+                    self.assertRaises(ValueError):
+                ops.oidc(e)
+
     def pr_env(self, target='dev'):
         ref = 'refs/pull/42/merge'
         value = env('plan') | {'GITHUB_EVENT_NAME': 'pull_request', 'GITHUB_REF': ref,

@@ -5,6 +5,7 @@ import subprocess
 import sys
 
 import plan_read_access
+import terraform_actors
 
 PROJECT = 'test-youtube-study-space'
 REPO = 'kani3camp/youtube-study-space'
@@ -42,12 +43,14 @@ WORKFLOWS = 'kani3camp/youtube-study-space/.github/workflows/'
 PR_REF = '^refs/pull/[1-9][0-9]{0,8}/merge$'
 
 
-def condition(callers=('terraform.yml',)):
-    """DEV normal provider: the owner's manual dispatch, or the owner's PR Plan.
+def clauses(callers=('terraform.yml',)):
+    """DEV normal provider clauses: the owner's manual dispatch, the owner's PR Plan, and a delegate's dev dispatch.
 
     A PR runs its own (owner-written) workflow code with the manual Plan
     Environment and identity, so the PR clause admits only `terraform-dev-plan`:
     Apply stays dispatch-only. `callers` lets the transition keep ci.yml.
+    A delegate (terraform_actors.delegated) gets only the first manual dispatch
+    of terraform.yml from DELEGATED_REF: no other branch, no PR, no retry.
     """
     if len(callers) == 1:
         caller = "assertion.workflow_ref == '" + WORKFLOWS + callers[0] + "@' + assertion.ref"
@@ -68,10 +71,32 @@ def condition(callers=('terraform.yml',)):
         "assertion.environment == 'terraform-dev-plan'",
         "assertion.run_attempt.matches('^[1-9][0-9]*$')",
     ])
+    # 委任先はDELEGATED_REF（dev）のterraform.ymlの初回dispatchだけ。refを式で受けず固定値で照合する。
+    ref = terraform_actors.DELEGATED_REF
+    delegates = " || ".join(
+        "(assertion.actor_id == '" + actor_id + "' && assertion.actor == '" + login + "')"
+        for actor_id, login in sorted(terraform_actors.delegated().items()))
+    delegated = " && ".join([
+        "(" + delegates + ")",
+        "assertion.ref == '" + ref + "'", "assertion.event_name == 'workflow_dispatch'",
+        "assertion.workflow_ref == '" + WORKFLOWS + "terraform.yml@" + ref + "'",
+        "assertion.job_workflow_ref == '" + WORKFLOWS + "gcp-terraform-authenticated.yml@" + ref + "'",
+        "assertion.run_attempt == '1'",
+        "assertion.environment in ['terraform-dev-plan', 'terraform-dev-apply']",
+    ])
+    return {'dispatch': dispatch, 'pull_request': pull_request, 'delegated': delegated}
+
+
+def condition(callers=('terraform.yml',)):
+    parts = clauses(callers)
+    owner = " && ".join([
+        "((" + parts['dispatch'] + ") || (" + parts['pull_request'] + "))",
+        "assertion.actor_id == '" + terraform_actors.OWNER_ID + "'",
+        "assertion.actor == '" + terraform_actors.OWNER_LOGIN + "'",
+    ])
     return " && ".join([
         "assertion.repository_id == '340900071'", "assertion.repository_owner_id == '54093651'",
-        "((" + dispatch + ") || (" + pull_request + "))",
-        "assertion.actor_id == '54093651'", "assertion.actor == 'kani3camp'",
+        "((" + owner + ") || (" + parts['delegated'] + "))",
         "assertion.workflow_sha == assertion.sha", "assertion.job_workflow_sha == assertion.sha",
     ])
 

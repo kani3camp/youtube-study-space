@@ -19,6 +19,7 @@ import sys
 import time
 from typing import NamedTuple
 import terraform_source as selected_source
+import terraform_actors
 
 import terraform_runtime as common
 
@@ -110,17 +111,38 @@ def pr_context(env, role=None):
     return target
 
 
+def delegated_context(env, role):
+    """A delegate (terraform_actors.delegated) runs only DEV from DELEGATED_REF on that commit itself.
+
+    The WIF/AWS trust pins the ref, so this workflow code is the reviewed dev code;
+    it also refuses another source branch/SHA, whose HCL the delegate could write.
+    """
+    need(env.get('NORMAL_TARGET') == 'dev' and env.get('GITHUB_REF') == terraform_actors.DELEGATED_REF)
+    need(not env.get('NORMAL_SOURCE_BRANCH'))
+    sha = env.get('GITHUB_SHA')
+    need(env.get('NORMAL_EXPECTED_SHA') in ('', None, sha))
+    need(env.get('NORMAL_SOURCE_SHA') in ('', None, sha))
+    if role is not None:
+        need(env.get('NORMAL_SOURCE_SHA') == sha)
+
+
 def context(env, role=None):
     if env.get('NORMAL_MODE') == 'pr-plan':
         return pr_context(env, role)
     exact = {'GITHUB_EVENT_NAME': 'workflow_dispatch',
              'GITHUB_REPOSITORY': 'kani3camp/youtube-study-space',
              'GITHUB_REPOSITORY_ID': '340900071', 'GITHUB_REPOSITORY_OWNER_ID': '54093651',
-             'GITHUB_ACTOR': 'kani3camp', 'GITHUB_ACTOR_ID': '54093651',
-             'GITHUB_TRIGGERING_ACTOR': 'kani3camp', 'GITHUB_RUN_ATTEMPT': '1'}
+             'GITHUB_RUN_ATTEMPT': '1'}
     need(all(env.get(k) == v for k, v in exact.items()))
     target = env.get('NORMAL_TARGET')
     need(target in PROJECTS and env.get('NORMAL_MODE') in MODES)
+    # Initial run: the dispatching account is the actor. The owner keeps every
+    # existing path; a delegate is DEV-only (delegated_context).
+    actor_id, login = env.get('GITHUB_ACTOR_ID'), env.get('GITHUB_ACTOR')
+    need(env.get('GITHUB_TRIGGERING_ACTOR') == login)
+    if not terraform_actors.is_owner(actor_id, login):
+        need(terraform_actors.is_delegate(target, actor_id, login))
+        delegated_context(env, role)
     if target == 'dev':
         ref = development_ref(env.get('GITHUB_REF'))
         selected_source.validate_selector(env)
@@ -633,8 +655,9 @@ def oidc(env):
     }
     subject = ':'.join(f'{k}:{v.replace(":", "%3A")}' for k, v in expected.items())
     need(claims.get('sub') == subject and all(claims.get(k) == v for k, v in expected.items()))
+    # context() admitted this actor for the target (the owner, or a DEV delegate on its ref).
     need(all(claims.get(k) == v for k, v in {
-        'actor_id': '54093651', 'actor': 'kani3camp', 'run_attempt': env['GITHUB_RUN_ATTEMPT'],
+        'actor_id': env['GITHUB_ACTOR_ID'], 'actor': env['GITHUB_ACTOR'], 'run_attempt': env['GITHUB_RUN_ATTEMPT'],
         'run_id': env['GITHUB_RUN_ID'], 'workflow_sha': env['GITHUB_SHA'],
         'job_workflow_sha': env['GITHUB_SHA']}.items()))
 

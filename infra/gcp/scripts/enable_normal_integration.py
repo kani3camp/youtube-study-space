@@ -2,8 +2,9 @@
 """DEV両Environmentのbranch制限を外し、境界をクラウドtrustの本人検査に一本化する。
 
 DEVはownerの任意の非main branchの手動実行と、ownerの同一repository PRのPR Planを許可する。
+委任先（terraform_actors.delegated）はdevのterraform.ymlからの初回手動実行だけを許可する。
 Environmentの値は資格情報ではなく、GCP/AWS trustがactor・repository・初回実行を検査する。
-AWS/GCP trustの監査は読み取り専用の任意操作で、本番は扱わない。
+AWS/GCP trustの監査と、委任先を加えたAWS trustの出力は読み取り専用の任意操作で、本番は扱わない。
 """
 from __future__ import annotations
 
@@ -14,6 +15,7 @@ import subprocess
 from urllib.parse import quote, unquote
 
 import bootstrap_normal_ops as config
+import terraform_actors
 
 REPO = "kani3camp/youtube-study-space"
 PROJECT = "test-youtube-study-space"
@@ -97,8 +99,25 @@ def _actions(value):
     return value
 
 
-def audit_aws_role(document: dict, role: str) -> None:
-    """Audit every WebIdentity Allow; owner claim is enforced by AWS itself."""
+def delegated_aws_statement(role: str, federated: str) -> dict:
+    """委任先のAWS State role trust。devのterraform.ymlの手動実行（sub完全一致）と委任先のactor_idだけ。"""
+    need(role in ("plan", "apply") and isinstance(federated, str))
+    ids = sorted(terraform_actors.delegated())
+    need(len(ids) > 0)
+    return {"Effect": "Allow", "Action": "sts:AssumeRoleWithWebIdentity",
+            "Principal": {"Federated": federated},
+            "Condition": {"StringEquals": {
+                ISSUER + ":aud": "sts.amazonaws.com",
+                ISSUER + ":sub": custom_subject(role, terraform_actors.DELEGATED_REF),
+                ISSUER + ":actor_id": ids[0] if len(ids) == 1 else ids}}}
+
+
+def audit_aws_role(document: dict, role: str) -> bool:
+    """Audit every WebIdentity Allow; the actor claim is enforced by AWS itself.
+
+    Exactly one owner statement (unchanged contract) and, optionally, the exact
+    delegated statement. Returns whether the delegated statement is present.
+    """
     candidates = []
     for statement in _statements(document):
         if statement.get("Effect") != "Allow":
@@ -117,8 +136,13 @@ def audit_aws_role(document: dict, role: str) -> None:
              and re.fullmatch(r"arn:aws:iam::[0-9]{12}:oidc-provider/" + re.escape(ISSUER),
                               federated[0]) is not None)
         candidates.append(statement)
-    need(len(candidates) == 1)
-    condition = candidates[0].get("Condition")
+    owners = [s for s in candidates if "StringLike" in (s.get("Condition") or {})]
+    delegates = [s for s in candidates if s not in owners]
+    need(len(owners) == 1 and len(delegates) <= 1)
+    federated = owners[0]["Principal"]["Federated"]
+    federated = federated if isinstance(federated, str) else federated[0]
+    need(all(s == delegated_aws_statement(role, federated) for s in delegates))
+    condition = owners[0].get("Condition")
     need(isinstance(condition, dict))
     equals = condition.get("StringEquals", {})
     likes = condition.get("StringLike", {})
@@ -134,23 +158,52 @@ def audit_aws_role(document: dict, role: str) -> None:
     need(isinstance(subjects, list) and all(isinstance(s, str) for s in subjects)
          and len(subjects) == len(set(subjects)) and set(subjects) <= allowed
          and custom_subject(role, LEGACY_AWS_REF) in subjects)
+    return bool(delegates)
+
+
+def with_delegate(document: dict, role: str) -> dict:
+    """監査を通った現在のtrustに委任先の文を加えた新しい文書（既にあればそのまま）。元の文書は変えない。"""
+    if audit_aws_role(document, role):
+        return json.loads(json.dumps(document))
+    owner = next(s for s in _statements(document)
+                 if s.get("Effect") == "Allow" and "StringLike" in (s.get("Condition") or {}))
+    federated = owner["Principal"]["Federated"]
+    federated = federated if isinstance(federated, str) else federated[0]
+    updated = json.loads(json.dumps(document))
+    updated["Statement"] = _statements(updated) + [delegated_aws_statement(role, federated)]
+    need(audit_aws_role(updated, role))
+    return updated
+
+
+def dev_role(role: str) -> tuple[str, dict]:
+    identity = aws("sts", "get-caller-identity")
+    need(isinstance(identity.get("Account"), str))
+    name = "youtube-study-space-terraform-dev-" + role
+    value = aws("iam", "get-role", "--role-name", name)["Role"]
+    need(value.get("Arn", "").split(":")[4] == identity["Account"])
+    document = value.get("AssumeRolePolicyDocument")
+    if isinstance(document, str):
+        document = json.loads(unquote(document))
+    return name, document
 
 
 def verify_aws() -> None:
     global PHASE
-    PHASE = "aws_identity"
-    identity = aws("sts", "get-caller-identity")
-    need(isinstance(identity.get("Account"), str))
     PHASE = "aws_roles"
+    delegates = []
     for role in ("plan", "apply"):
-        name = "youtube-study-space-terraform-dev-" + role
-        value = aws("iam", "get-role", "--role-name", name)["Role"]
-        need(value.get("Arn", "").split(":")[4] == identity["Account"])
-        document = value.get("AssumeRolePolicyDocument")
-        if isinstance(document, str):
-            document = json.loads(unquote(document))
-        audit_aws_role(document, role)
-    print("NORMAL_BRANCH_ACCESS: AWS_READBACK_PASS; mutation=0")
+        _, document = dev_role(role)
+        delegates.append(role + "=" + ("present" if audit_aws_role(document, role) else "absent"))
+    print("NORMAL_BRANCH_ACCESS: AWS_READBACK_PASS; delegate=" + ",".join(delegates) + "; mutation=0")
+
+
+def print_aws_trust(role: str) -> None:
+    """現在のDEV State role trustを監査し、委任先の文を加えた文書を出力する（AWSは変更しない）。"""
+    global PHASE
+    PHASE = "aws_trust_render"
+    need(role in ("plan", "apply"))
+    _, document = dev_role(role)
+    print(json.dumps(with_delegate(document, role), indent=2, sort_keys=True))
 
 
 def provider_details() -> dict:
@@ -164,11 +217,12 @@ def check_provider(value: dict) -> None:
     need(value.get("oidc", {}).get("issuerUri")
          == "https://token.actions.githubusercontent.com")
     need(value.get("attributeMapping") == config.MAPPING)
-    # 本人起動・非mainのbranch ref・同ref/SHAのworkflow、または本人のPR PlanをWIF自身が検証する。
-    # 旧ci.yml入口が併存するDEVも、他の条件は完全一致のまま読み取る。
+    # 本人起動・非mainのbranch ref・同ref/SHAのworkflow、本人のPR Plan、委任先のdevからの初回手動実行を
+    # WIF自身が検証する。条件は完全一致で読み取る。
     need(value.get('attributeCondition') == config.CONDITION)
     condition = value["attributeCondition"]
-    need("refs/heads/dev" not in condition
+    # 個別branch名は委任先の節の固定refだけ（本人の節はbranch名を持たない）。
+    need(condition.count(terraform_actors.DELEGATED_REF) == config.clauses()['delegated'].count(terraform_actors.DELEGATED_REF)
          and "integration/gcp-terraform-normal-ops" not in condition)
 
 
@@ -225,12 +279,17 @@ def main() -> None:
                         help="任意でDEV AWS OIDC trustを読み取り監査します")
     parser.add_argument("--verify-gcp", action="store_true",
                         help="任意でDEV GCP WIFを読み取り監査します")
+    parser.add_argument("--print-aws-trust", choices=("plan", "apply"),
+                        help="DEV State roleの現在のtrustに委任先の文を加えた文書を出力します（変更しません）")
     flags = parser.parse_args()
 
     PHASE = 'github_operator'
     verify_operator()
     PHASE = 'github_oidc_template'
     verify_oidc_template()
+    if flags.print_aws_trust:
+        print_aws_trust(flags.print_aws_trust)
+        return
     # 資格情報の境界はクラウド側の本人制限。Environmentはbranchで制限しない。
     if flags.verify_aws:
         verify_aws()

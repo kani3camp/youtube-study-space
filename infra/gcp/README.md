@@ -40,6 +40,8 @@ Core GCP と MyPage は別々の Terraform State のまま同じ `Terraform` ワ
 
 認証付き DEV 操作の資格情報境界はクラウド trust の本人検査です。GCP WIF / AWS OIDC はオーナーの不変 actor ID・repository・初回実行（WIF 更新反映後の DEV PR Plan 再実行を除く）・同一 ref の正規ワークフローを検証し、DEV ではオーナーの非 `main` ブランチからの手動 dispatch とオーナーの PR Plan を許可します（PR / fork・tag・`main` での DEV 操作や、手動 Plan/Apply の再実行は拒否、本番は保護された `main` のみ。DEV PR Plan の再実行は現行 WIF では拒否され、WIF 更新反映後に上記条件で許可されます）。DEV の Environment（`terraform-dev-plan` / `terraform-dev-apply`）自体はブランチ制限なし（`No restriction`）ですが、Secret には設定値のみを置き、クラウド資格情報は actor 検査で保護しています。
 
+オーナー以外に DEV の手動 Plan/Apply を許可するアカウント（委任先）は [`terraform_actors.py`](scripts/terraform_actors.py) の許可リストで決めます（現在は AI 用アカウント `chee-su`。本番はオーナーだけ）。委任先は `dev` ブランチの `terraform.yml` の初回 `workflow_dispatch` だけを使え、対象ソースは実行元のコミット自身に限ります（`source_branch` / `source_sha` は空欄。`dev` 以外のブランチ・PR Plan・再実行・本番は、WIF / AWS trust と認証前の検査の両方で拒否）。`dev` はルールセットで PR とオーナーの Approve（`infra/`・`.github/` は CODEOWNERS）を経たコードだけになるため、委任先が実行する HCL と実行器はオーナーがレビュー済みのものに限られます。削除・置換は通常どおりコミット内の `normal-operations.json` との完全一致が必要です。
+
 | `source_branch` | `source_sha` | 使用するソース（DEV `component=core` のみ指定可） |
 | --- | --- | --- |
 | 指定 | 空欄 | 選択時点のブランチ HEAD を SHA へ解決して固定 |
@@ -113,6 +115,8 @@ python3 infra/gcp/scripts/enable_normal_integration.py --apply
 プレビューは読み取りだけです。`--apply`はGitHub本人認証を確認して、DEVの2 Environmentのbranch制限を外し（No restriction）、読み戻します。GitHub Settings → Environmentsで両Environmentの「Deployment branches and tags」を「No restriction」にしても同じです。既存Environmentがない場合や、想定外のreviewer・wait timerなどの保護がある場合は、作成・上書きせず停止します。
 
 既存のAWS 7-claim subjectとGCP WIFは、本人のimmutable actor ID、repository、Environment、正規caller/reusable等を検証します。DEVのcloud trustのcallerは`terraform.yml`だけです（旧`ci.yml`のclaimは2026-11-01に削除済み）。管理スクリプトはこれを読み取り検証し、書き換えません。対象source branchをOIDCのworkflow refへ入れません。
+
+委任先の trust は、GCP WIF では `bootstrap_normal_ops.CONDITION` の委任先の節（`ref == refs/heads/dev` 固定）、AWS State role ではオーナーの文と別の 1 文（`sub` は `refs/heads/dev` の完全一致、`actor_id` は委任先）です。AWS の文は `--print-aws-trust plan|apply` が現在の trust を監査したうえで委任先の文を加えた文書を出力するので（AWS は変更しない）、オーナーがそれを `aws iam update-assume-role-policy` で反映し、`--verify-aws` で読み戻します（出力の `delegate=plan=present,apply=present`）。
 
 `--verify-aws` / `--verify-gcp`は読み取り監査です。`--apply`もAWS IAM・GCP WIF・Terraform State・業務資源・本番・Environment secrets/variablesを更新しません。失敗時は固定のphaseだけを表示し、資格情報やAPIエラー本文を出力しません。
 

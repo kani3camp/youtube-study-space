@@ -92,6 +92,22 @@ class SelectedValidationSourceTest(unittest.TestCase):
                     self.assertRaises(ValueError):
                 resolver.resolve(env)
 
+    def test_dev_delegate_pins_only_the_dispatched_dev_commit(self):
+        delegate = {'GITHUB_ACTOR': 'chee-su', 'GITHUB_ACTOR_ID': '370935761', 'GITHUB_TRIGGERING_ACTOR': 'chee-su'}
+        with tempfile.TemporaryDirectory() as temporary:
+            env = self.environment(GITHUB_OUTPUT=str(Path(temporary) / 'output'), **delegate)
+            with patch.object(resolver.source, 'github', side_effect=AssertionError('no branch lookup')):
+                self.assertEqual(resolver.resolve(env), env['GITHUB_SHA'])
+        for changes in ({'NORMAL_SOURCE_BRANCH': 'feature/source'}, {'NORMAL_EXPECTED_SHA': 'b' * 40},
+                        {'GITHUB_REF': 'refs/heads/feature/x',
+                         'GITHUB_WORKFLOW_REF': resolver.ops.CALLER + 'refs/heads/feature/x'},
+                        {'NORMAL_TARGET': 'prod', 'GITHUB_REF': 'refs/heads/main',
+                         'GITHUB_WORKFLOW_REF': resolver.ops.CALLER + 'refs/heads/main', 'NORMAL_EXPECTED_SHA': 'a' * 40}):
+            with self.subTest(changes=changes), \
+                    patch.object(resolver.source, 'resolve', side_effect=AssertionError('no target lookup')), \
+                    self.assertRaises(ValueError):
+                resolver.resolve(self.environment(**(delegate | changes)))
+
     def test_untrusted_context_and_selector_failure_publish_no_validation_sha(self):
         for changes in ({'GITHUB_ACTOR_ID': '0'}, {'NORMAL_EXPECTED_SHA': 'invalid'},
                         {'NORMAL_SOURCE_BRANCH': 'feature/source', 'NORMAL_EXPECTED_SHA': 'b' * 40}):

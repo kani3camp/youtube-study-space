@@ -21,9 +21,9 @@ controllerは `infra/gcp/scripts/terraform_normal_ops.py`、運用入口と設�
 
 | 境界 | 実装 |
 | --- | --- |
-| PR/fork/actor/branch/SHA | owner immutable ID・初回本人dispatch・有効な非mainのcontrol ref・同ref/SHAのcaller/reusableをcredentials前に検査。ownerの同一repository PRはDEVのPR Plan（Plan Environment・lockなし・commitmentなし）だけを許可。DEVの対象sourceはbranchだけ、SHAだけ、両方省略で選択でき、preflightで確定したSHAを全jobへ固定。両方指定時はbranch HEADとの一致が必須 |
+| PR/fork/actor/branch/SHA | owner immutable ID・初回本人dispatch・有効な非mainのcontrol ref・同ref/SHAのcaller/reusableをcredentials前に検査。委任先（[`terraform_actors.py`](../scripts/terraform_actors.py)）はcontrol refが`refs/heads/dev`の初回dispatchだけで、対象sourceは実行元のcommit自身に限る（branch・SHAの選択とPR Planは拒否）。ownerの同一repository PRはDEVのPR Plan（Plan Environment・lockなし・commitmentなし）だけを許可。DEVの対象sourceはbranchだけ、SHAだけ、両方省略で選択でき、preflightで確定したSHAを全jobへ固定。両方指定時はbranch HEADとの一致が必須 |
 | Environment Secret | DEV Plan/Apply Environmentはbranchで制限しない（No restriction）。Secretは資格情報ではない設定値だけで、資格情報の境界はAWS/GCP trustの本人検査。forkのPRにはSecretが渡らない |
-| OIDC | 既存AWS 7-claim subjectとGCP WIFによる本人・repository・Environment・正規workflow等の検証を維持。OIDCのref/SHAはEnvironmentで許可したcontrol planeのrefとSHAであり、対象source branchに置き換えない |
+| OIDC | 既存AWS 7-claim subjectとGCP WIFによる本人・repository・Environment・正規workflow等の検証を維持。委任先はWIFの別の節とAWS roleの別の文で、`refs/heads/dev`の`terraform.yml`の初回dispatchと委任先のactor IDだけを許可する。OIDCのref/SHAはEnvironmentで許可したcontrol planeのrefとSHAであり、対象source branchに置き換えない |
 | ソース | 別checkoutの同一repo・固定SHAからDEV rootとmoduleのHCL・入力・配備データをコピー。source側のworkflow／実行器は使わない。別repo・dirty checkout・symlink・未追跡の入力を拒否 |
 | 事前検査 | `terraform.yml`のselect jobが資格情報なしで対象SHAを確定（DEV Coreだけ別ブランチ／SHAを選べる。MyPageと本番は実行元のcommit）。`ci-gcp-terraform.yml`はそのSHAのソースとテストをcheckoutし、実行元からビルドした非rootコンテナ内で実行。runner環境・Actionsトークン・コマンドファイル・Dockerソケットは渡さず、ホスト側ソースはread-only。Environment Secret/OIDCなし・checkout認証情報の永続化なし。成功後だけ同じSHAを認証付きreusableへ渡す。実行元のworkflow・resolver・認証付き実行器は置き換えない |
 | 入力 | private baselineへ選択source SHAの`normal.tfvars.json`を重ね、レビュー指定も同じsource SHAから取得。projectはDEV固定 |
@@ -69,7 +69,7 @@ duplicate key・nonfinite・overflow・入れ子wrapper拒否を検査します�
 
 | 経路 | 許可するref |
 | --- | --- |
-| DEV通常操作 | workflowの実行元はownerの任意の非main branch（PR PlanはownerのPR）。対象sourceは同一repoの任意branchまたは40桁SHAで選択。データとして選ぶだけのbranchは登録しない |
+| DEV通常操作 | workflowの実行元はownerの任意の非main branch（PR PlanはownerのPR）。対象sourceは同一repoの任意branchまたは40桁SHAで選択。データとして選ぶだけのbranchは登録しない。委任先は`dev`だけで、対象sourceは実行元のcommit |
 | Production通常操作 | **`main`固定**。GCP通常専用WIF/SA、PROD backend role・GitHub 2 Environmentの独立保護と実Plan/Apply認証が必要 |
 
 DEVは本人起動をクラウドtrustで要求し、Environmentはbranchで制限しません。Productionのmain-only branch policyは維持します。
@@ -87,7 +87,7 @@ Environment reviewは実行時の確認を加える別の制御です。必要�
 ## 設定変更時の確認
 
 1. 対象project/account/ref/Environmentと、Plan/Applyの実identityを確認する。
-2. GCP WIFのissuer・attribute mapping/condition、SA trust、project roleをbootstrap定義と照合する。WIF conditionに個別branch名を入れず、same-ref workflow条件とbranch-shaped refだけを保持する。
+2. GCP WIFのissuer・attribute mapping/condition、SA trust、project roleをbootstrap定義と照合する。ownerの節には個別branch名を入れず、same-ref workflow条件とbranch-shaped refだけを保持する。個別branch名（`refs/heads/dev`）は委任先の節の固定refだけに置く。
    user-managed keyがないこと、runtime SAに不要なproject roleがないこと、actAsの付与先が限定されていることも確認する。
    権限数やpermission一覧は `bootstrap_normal_ops.py --check` とIAMの実値から確認する。
 3. AWS backend roleの対象State/lock key、PlanのState書込禁止、Applyの環境限定書込、S3のVersioning・暗号化・公開アクセス遮断を確認する。
