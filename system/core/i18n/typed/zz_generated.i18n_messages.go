@@ -36,6 +36,11 @@ func CommonVipSeatId(seatID int) string {
 	return engine.TranslateDefault("common:vip-seat-id", seatID)
 }
 
+// MembershipWelcome: key "membership:welcome"
+func MembershipWelcome(inCommand string) string {
+	return engine.TranslateDefault("membership:welcome", inCommand)
+}
+
 // CommandOptionWarn: key "command:option-warn"
 func CommandOptionWarn(username string) string {
 	return engine.TranslateDefault("command:option-warn", username)

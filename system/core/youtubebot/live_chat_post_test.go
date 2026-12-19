@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -20,6 +21,25 @@ import (
 	"app.modules/core/repository"
 	mock_repository "app.modules/core/repository/mocks"
 )
+
+func TestPostMessageOnceDoesNotRetryAfterAnAmbiguousError(t *testing.T) {
+	var posts atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, http.MethodPost, r.Method)
+		var message youtube.LiveChatMessage
+		if assert.NoError(t, json.NewDecoder(r.Body).Decode(&message)) && assert.NotNil(t, message.Snippet) {
+			assert.Equal(t, "joined-chat", message.Snippet.LiveChatId)
+		}
+		posts.Add(1)
+		writeGoogleAPIError(t, w, http.StatusInternalServerError, "backendError")
+	}))
+	defer server.Close()
+
+	bot := &YoutubeLiveChatBot{LiveChatID: "switched-chat", BotYoutubeService: newTestYouTubeService(t, server)}
+	err := bot.PostMessageOnce(t.Context(), "joined-chat", "welcome")
+	assert.Error(t, err)
+	assert.Equal(t, int32(1), posts.Load())
+}
 
 func TestPostMessageLogsWarnAndSkipsLiveChatEnded(t *testing.T) {
 	var insertCount int
