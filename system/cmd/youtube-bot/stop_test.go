@@ -98,7 +98,7 @@ func (a *fakeChatApp) MessageToLiveChat(_ context.Context, message string) {
 	a.liveChat = append(a.liveChat, message)
 }
 
-func (a *fakeChatApp) WelcomeNewMember(context.Context, string, string, time.Time) {}
+func (a *fakeChatApp) WelcomeNewMember(context.Context, string, time.Time) {}
 
 func (a *fakeChatApp) MessageToOwner(_ context.Context, message string) {
 	a.owner = append(a.owner, message)

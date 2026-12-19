@@ -296,7 +296,7 @@ type chatApp interface {
 	EnterWithTimeResult(ctx context.Context, result workspaceapp.EntryTimeResult)
 	FinishWaitingEntries(ctx context.Context)
 	MessageToLiveChat(ctx context.Context, message string)
-	WelcomeNewMember(ctx context.Context, liveChatID, eventID string, publishedAt time.Time)
+	WelcomeNewMember(ctx context.Context, liveChatID string, publishedAt time.Time)
 	MessageToOwner(ctx context.Context, message string)
 	MessageToOwnerWithError(ctx context.Context, message string, err error)
 }
@@ -476,7 +476,7 @@ func processLiveChatPage(ctx context.Context, app chatApp, ngWordConfig workspac
 		}
 		if youtubebot.IsNewMembership(chatMessage) {
 			if publishedAt, ok := youtubebot.ExtractPublishedAt(chatMessage); ok {
-				app.WelcomeNewMember(ctx, page.Next.LiveChatID, chatMessage.Id, publishedAt)
+				app.WelcomeNewMember(ctx, page.Next.LiveChatID, publishedAt)
 			}
 		}
 

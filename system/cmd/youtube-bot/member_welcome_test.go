@@ -37,8 +37,8 @@ func TestPollWelcomesNewMembersOnce(t *testing.T) {
 	}
 	join := newEvent("join", youtubebot.NewSponsorEvent)
 	join.Snippet.NewSponsorDetails = &youtube.LiveChatNewSponsorDetails{}
-	secondJoin := newEvent("second-join", youtubebot.NewSponsorEvent)
-	secondJoin.Snippet.NewSponsorDetails = &youtube.LiveChatNewSponsorDetails{}
+	historyJoin := newEvent("history-join", youtubebot.NewSponsorEvent)
+	historyJoin.Snippet.NewSponsorDetails = &youtube.LiveChatNewSponsorDetails{}
 	upgrade := newEvent("upgrade", youtubebot.NewSponsorEvent)
 	upgrade.Snippet.NewSponsorDetails = &youtube.LiveChatNewSponsorDetails{IsUpgrade: true}
 	oldJoin := newEvent("old-join", youtubebot.NewSponsorEvent)
@@ -46,17 +46,18 @@ func TestPollWelcomesNewMembersOnce(t *testing.T) {
 	oldJoin.Snippet.PublishedAt = publishedAt.Add(-25 * time.Hour).Format(time.RFC3339)
 
 	pages := map[string]youtube.LiveChatMessageListResponse{
+		"": {NextPageToken: "saved", Items: []*youtube.LiveChatMessage{historyJoin}},
 		"saved": {
 			NextPageToken: "after",
 			Items: []*youtube.LiveChatMessage{
-				join, join, upgrade, oldJoin,
+				join, upgrade, oldJoin,
 				newEvent("missing-details", youtubebot.NewSponsorEvent),
 				newEvent("milestone", youtubebot.MemberMilestoneChatEvent),
 				newEvent("gift-purchase", youtubebot.MembershipGiftingEvent),
 				newEvent("gift-received", "giftMembershipReceivedEvent"),
 			},
 		},
-		"after": {NextPageToken: "done", Items: []*youtube.LiveChatMessage{join, secondJoin}},
+		"after": {NextPageToken: "done"},
 	}
 	var posts atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -89,16 +90,14 @@ func TestPollWelcomesNewMembersOnce(t *testing.T) {
 	service, err := youtube.NewService(ctx, option.WithEndpoint(server.URL+"/"), option.WithHTTPClient(server.Client()), option.WithoutAuthentication())
 	require.NoError(t, err)
 	store := mockrepository.NewMockRepository(gomock.NewController(t))
+	saved := repository.LiveChatPosition{LiveChatID: chatID, PageToken: "saved"}
 	after := repository.LiveChatPosition{LiveChatID: chatID, PageToken: "after"}
 	done := repository.LiveChatPosition{LiveChatID: chatID, PageToken: "done"}
-	expiresAt := publishedAt.Add(7 * 24 * time.Hour)
 	gomock.InOrder(
+		store.EXPECT().UpdateLiveChatPosition(ctx, saved).Return(nil),
 		store.EXPECT().UpdateLiveChatPosition(ctx, after).Return(nil),
-		store.EXPECT().ClaimMemberWelcome(gomock.Any(), join.Id, expiresAt).Return(true, nil),
-		store.EXPECT().ClaimMemberWelcome(gomock.Any(), join.Id, expiresAt).Return(false, nil),
+		store.EXPECT().ReadLiveChatPosition(ctx).Return(after, nil),
 		store.EXPECT().UpdateLiveChatPosition(ctx, done).Return(nil),
-		store.EXPECT().ClaimMemberWelcome(gomock.Any(), join.Id, expiresAt).Return(false, nil),
-		store.EXPECT().ClaimMemberWelcome(gomock.Any(), secondJoin.Id, expiresAt).Return(true, nil),
 	)
 	newApp := func() *workspaceapp.WorkspaceApp {
 		app := &workspaceapp.WorkspaceApp{
@@ -110,12 +109,21 @@ func TestPollWelcomesNewMembersOnce(t *testing.T) {
 		return app
 	}
 
-	first, err := pollOnce(ctx, newApp(), workspaceapp.NGWordConfig{}, false, repository.LiveChatPosition{LiveChatID: chatID, PageToken: "saved"})
+	app := newApp()
+	var ngWords workspaceapp.NGWordConfig
+	history, err := pollOnce(ctx, app, ngWords, false, repository.LiveChatPosition{LiveChatID: chatID})
+	require.NoError(t, err)
+	assert.Zero(t, posts.Load())
+
+	_, err = pollOnce(ctx, app, ngWords, false, history.Next)
 	require.NoError(t, err)
 	assert.Equal(t, int32(1), posts.Load())
 
-	// アプリを作り直しても、先ほどの加入には返信せず、別の加入にだけ返信する。
-	_, err = pollOnce(ctx, newApp(), workspaceapp.NGWordConfig{}, false, first.Next)
+	// 再起動した Bot は保存済みの取得位置から再開する。
+	restarted := newApp()
+	position, err := restarted.GetLiveChatPosition(ctx)
 	require.NoError(t, err)
-	assert.Equal(t, int32(2), posts.Load())
+	_, err = pollOnce(ctx, restarted, ngWords, false, position)
+	require.NoError(t, err)
+	assert.Equal(t, int32(1), posts.Load())
 }
