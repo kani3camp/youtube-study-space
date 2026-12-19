@@ -3,7 +3,9 @@ import * as iam from 'aws-cdk-lib/aws-iam'
 import { Construct } from 'constructs'
 
 import {
+	developmentCaller,
 	githubSubject,
+	isDevelopmentTarget,
 	isProductionTarget,
 	PRODUCTION_DIFF_TEMPLATE_BUCKET_PREFIX,
 	productionRoles,
@@ -37,6 +39,9 @@ export const bootstrapQualifierOf = (scope: Construct): string =>
  * GitHub Actions の OIDC で引き受ける、CDK デプロイ専用の IAM ロール（と必要なら OIDC プロバイダー）。
  *
  * - 信頼ポリシーは aud・カスタム sub・actor_id の完全一致だけを許可する（ワイルドカードなし）。
+ *   オーナー専用の入口（callerWorkflow）の statement は actor_id をオーナー 1 人に固定する。
+ *   DEV だけは、DEV 専用の入口（developmentCaller）の workflow_ref を sub に持つ statement を別に足し、
+ *   その入口の許可リストの actor_id だけを許す。本番の信頼にはこの statement を作らない。
  * - 許可するのは、正本で固定した対象アカウント・リージョンの 配備・アセット用ロールへの sts:AssumeRole だけ。
  *
  * 自分自身の信頼を書き換えられないよう、GitHub のワークフローはこのスタックをデプロイしない
@@ -106,19 +111,30 @@ export class GitHubOidcDeployStack extends cdk.Stack {
 
 		if (production) bootstrapRoleArns.push(productionRoles(target).stack)
 
-		const oidcTrustStatement = (environmentName: string) => ({
+		const oidcTrustStatement = (
+			environmentName: string,
+			callerWorkflow: string = config.callerWorkflow,
+			actorId: string | string[] = config.ownerActorId,
+		) => ({
 			Effect: 'Allow',
 			Action: 'sts:AssumeRoleWithWebIdentity',
 			Principal: { Federated: providerArn },
 			Condition: {
 				StringEquals: {
 					[`${GITHUB_OIDC_ISSUER}:aud`]: STS_AUDIENCE,
-					[`${GITHUB_OIDC_ISSUER}:sub`]: githubSubject(config, target, environmentName),
-					// 変わらない owner の数値 ID も STS 側で照合する（ワークフロー内の検査だけに頼らない）。
-					[`${GITHUB_OIDC_ISSUER}:actor_id`]: config.ownerActorId,
+					[`${GITHUB_OIDC_ISSUER}:sub`]: githubSubject(config, target, environmentName, callerWorkflow),
+					// 変わらない数値 ID も STS 側で照合する（ワークフロー内の検査だけに頼らない）。
+					// 配列は StringEquals の OR で、sub が固定する入口の許可リストのどれか 1 人と一致させる。
+					[`${GITHUB_OIDC_ISSUER}:actor_id`]: actorId,
 				},
 			},
 		})
+		// DEV 専用の入口の statement。正本の検査に外れたら合成を止める（本番でも検査はするが statement は作らない）。
+		const devCaller = developmentCaller(config)
+		const developmentTrust =
+			!production && isDevelopmentTarget(config, target)
+				? [oidcTrustStatement(target.githubEnvironment, devCaller.workflow, devCaller.actorIds)]
+				: []
 
 		const role = new iam.CfnRole(this, 'GitHubCdkDeployRole', {
 			roleName: target.roleName,
@@ -128,7 +144,7 @@ export class GitHubOidcDeployStack extends cdk.Stack {
 			maxSessionDuration: 3600,
 			assumeRolePolicyDocument: {
 				Version: '2012-10-17',
-				Statement: [oidcTrustStatement(target.githubEnvironment)],
+				Statement: [oidcTrustStatement(target.githubEnvironment), ...developmentTrust],
 			},
 			policies: [
 				{
