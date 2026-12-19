@@ -7,6 +7,7 @@ import { Template } from 'aws-cdk-lib/assertions'
 import { configureApp } from '../lib/app'
 import { AwsCdkStack } from '../lib/aws-cdk-stack'
 import {
+	allowedActorIds,
 	githubSubject,
 	loadGitHubDeployTargets,
 	productionRoles,
@@ -88,7 +89,7 @@ describe('GitHubOidcDeployStack (development)', () => {
 		expect(role.PermissionsBoundary).toBeUndefined()
 	})
 
-	test('trusts only the exact dev Environment subject, audience and owner', () => {
+	test('trusts only the exact dev Environment subject, audience and the dev actor allowlist', () => {
 		const expectedSubject = [
 			'repository_id:340900071',
 			'repository_owner_id:54093651',
@@ -111,7 +112,8 @@ describe('GitHubOidcDeployStack (development)', () => {
 			StringEquals: {
 				[`${ISSUER}:aud`]: 'sts.amazonaws.com',
 				[`${ISSUER}:sub`]: expectedSubject,
-				[`${ISSUER}:actor_id`]: '54093651',
+				// オーナーと AI 用アカウント（chee-su）のどちらか。StringEquals の配列は OR になる。
+				[`${ISSUER}:actor_id`]: ['54093651', '370935761'],
 			},
 		})
 		expect(JSON.stringify(trust.Condition)).not.toMatch(/[*?]/)
@@ -260,6 +262,8 @@ describe('GitHubOidcDeployStack (production)', () => {
 				[`${ISSUER}:actor_id`]: '54093651',
 			},
 		})
+		// 本番の信頼はオーナー 1 人の文字列のまま（AI 用アカウントを含まない）。
+		expect(JSON.stringify(template)).not.toContain('370935761')
 		expect(JSON.stringify(deployTrust.Condition)).not.toMatch(/[*?]/)
 		expect(JSON.stringify(diffTrust.Condition)).not.toMatch(/[*?]/)
 	})
@@ -1177,6 +1181,43 @@ describe('CDK app stack selection', () => {
 						bootstrapQualifier: 'hnb659fds',
 					}),
 			).toThrow('Unsupported deploy target account or region')
+		}
+	})
+})
+
+describe('allowedActorIds', () => {
+	const owner = { id: '54093651', login: 'kani3camp' }
+	const ai = { id: '370935761', login: 'chee-su' }
+	const withActors = (name: 'development' | 'production', allowedActors: typeof owner[]) => {
+		const copy = JSON.parse(JSON.stringify(config)) as typeof config
+		copy.targets[name].allowedActors = allowedActors
+		return { copy, target: copy.targets[name] }
+	}
+
+	test('admits the owner and the AI account on development, and only the owner on production', () => {
+		expect(allowedActorIds(config, dev)).toEqual(['54093651', '370935761'])
+		expect(allowedActorIds(config, prod)).toEqual(['54093651'])
+	})
+
+	test('refuses to synthesize a production trust that admits anyone but the owner', () => {
+		for (const actors of [[owner, ai], [ai], []]) {
+			const { copy, target } = withActors('production', actors)
+			expect(() => allowedActorIds(copy, target)).toThrow()
+			expect(
+				() =>
+					new GitHubOidcDeployStack(new cdk.App(), target.trustStackName, {
+						config: copy,
+						target,
+						bootstrapQualifier: 'hnb659fds',
+					}),
+			).toThrow()
+		}
+	})
+
+	test('requires the owner first and unique, well-formed actors', () => {
+		for (const actors of [[ai, owner], [owner, owner], [owner, { id: 'x', login: 'chee-su' }]]) {
+			const { copy, target } = withActors('development', actors)
+			expect(() => allowedActorIds(copy, target)).toThrow()
 		}
 	})
 })

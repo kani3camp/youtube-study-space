@@ -3,6 +3,7 @@ import * as iam from 'aws-cdk-lib/aws-iam'
 import { Construct } from 'constructs'
 
 import {
+	allowedActorIds,
 	githubSubject,
 	isProductionTarget,
 	PRODUCTION_DIFF_TEMPLATE_BUCKET_PREFIX,
@@ -37,6 +38,7 @@ export const bootstrapQualifierOf = (scope: Construct): string =>
  * GitHub Actions の OIDC で引き受ける、CDK デプロイ専用の IAM ロール（と必要なら OIDC プロバイダー）。
  *
  * - 信頼ポリシーは aud・カスタム sub・actor_id の完全一致だけを許可する（ワイルドカードなし）。
+ *   actor_id は対象環境の許可リスト（本番はオーナーだけ）のいずれかと一致させる。
  * - 許可するのは、正本で固定した対象アカウント・リージョンの 配備・アセット用ロールへの sts:AssumeRole だけ。
  *
  * 自分自身の信頼を書き換えられないよう、GitHub のワークフローはこのスタックをデプロイしない
@@ -106,6 +108,7 @@ export class GitHubOidcDeployStack extends cdk.Stack {
 
 		if (production) bootstrapRoleArns.push(productionRoles(target).stack)
 
+		const actorIds = allowedActorIds(config, target)
 		const oidcTrustStatement = (environmentName: string) => ({
 			Effect: 'Allow',
 			Action: 'sts:AssumeRoleWithWebIdentity',
@@ -114,8 +117,9 @@ export class GitHubOidcDeployStack extends cdk.Stack {
 				StringEquals: {
 					[`${GITHUB_OIDC_ISSUER}:aud`]: STS_AUDIENCE,
 					[`${GITHUB_OIDC_ISSUER}:sub`]: githubSubject(config, target, environmentName),
-					// 変わらない owner の数値 ID も STS 側で照合する（ワークフロー内の検査だけに頼らない）。
-					[`${GITHUB_OIDC_ISSUER}:actor_id`]: config.ownerActorId,
+					// 変わらない数値 ID も STS 側で照合する（ワークフロー内の検査だけに頼らない）。
+					// 1 人なら文字列のまま（本番の合成結果を変えない）、複数なら StringEquals の OR になる配列にする。
+					[`${GITHUB_OIDC_ISSUER}:actor_id`]: actorIds.length === 1 ? actorIds[0] : actorIds,
 				},
 			},
 		})

@@ -27,7 +27,7 @@ GitHub Actions のワークフローを「人間が実行したいユースケ�
 | MyPage Operator deployer WIF | `deploy-mypage-maintenance.yml` + `mypage-operator-authenticated.yml`、`workflow_dispatch`、Environment `mypage-dev-operator`（本番は `main` と `mypage-prod-operator`） | 同上。DEV は [`operator_identity.py`](../../infra/mypage-platform/scripts/operator_identity.py)、本番は `modules/runtime/main.tf` |
 | MyPage Hosting deployer WIF | `deploy-mypage-frontend.yml` + `mypage-hosting-authenticated.yml`、`workflow_dispatch`、Environment `mypage-dev-hosting`（本番は `main` と `mypage-prod-hosting`） | DEV は [MyPage 配備手順](../mypage/release/README.md)、本番は `modules/runtime/main.tf`（条件式は `release_condition`） |
 | Maintenance invoker WIF | `workflow_ref == mypage-maintenance.yml@<env ref>`（最上位ワークフロー直接）、Environment `mypage-maintenance-<env>` | [`modules/runtime/main.tf`](../../infra/mypage-platform/modules/runtime/main.tf) |
-| AWS CDK deploy / diff role | 上記 `sub`（`deploy-aws-cdk.yml` + `aws-cdk-authenticated.yml`、`workflow_dispatch`）と `aud`・`actor_id` の完全一致。DEV は `refs/heads/dev`・`aws-cdk-dev-deploy` で DEV bootstrap ロールへの `sts:AssumeRole` のみ。本番は `refs/heads/main` で `diff`（`aws-cdk-prod-diff`、専用 diff テンプレート公開ロール + diff stack ロールのみ・実行権限なし）と `deploy`（`aws-cdk-prod-deploy`、`file`/`image-publishing` + 専用 deploy stack ロール + 制限実行ロール `youtube-study-space-aws-cdk-cfn-exec-prod`）に分離。両方の stack ロールは、実行ロール 1 つの設定を読む `iam:GetRole`・`iam:ListRolePolicies`・`iam:ListAttachedRolePolicies`・`iam:GetRolePolicy` も持つ（下記 UC8 の確認に使う） | [`deploy/github-deploy-targets.json`](../../aws-cdk/deploy/github-deploy-targets.json) / [`github-oidc-deploy-stack.ts`](../../aws-cdk/lib/github-oidc-deploy-stack.ts) / [`github-production-execution.ts`](../../aws-cdk/lib/github-production-execution.ts) |
+| AWS CDK deploy / diff role | 上記 `sub`（`deploy-aws-cdk.yml` + `aws-cdk-authenticated.yml`、`workflow_dispatch`）と `aud`・`actor_id` の完全一致（`actor_id` は環境ごとの許可リスト `allowedActors`。DEV はオーナーと AI 用アカウント `chee-su`、本番はオーナーだけ）。DEV は `refs/heads/dev`・`aws-cdk-dev-deploy` で DEV bootstrap ロールへの `sts:AssumeRole` のみ。本番は `refs/heads/main` で `diff`（`aws-cdk-prod-diff`、専用 diff テンプレート公開ロール + diff stack ロールのみ・実行権限なし）と `deploy`（`aws-cdk-prod-deploy`、`file`/`image-publishing` + 専用 deploy stack ロール + 制限実行ロール `youtube-study-space-aws-cdk-cfn-exec-prod`）に分離。両方の stack ロールは、実行ロール 1 つの設定を読む `iam:GetRole`・`iam:ListRolePolicies`・`iam:ListAttachedRolePolicies`・`iam:GetRolePolicy` も持つ（下記 UC8 の確認に使う） | [`deploy/github-deploy-targets.json`](../../aws-cdk/deploy/github-deploy-targets.json) / [`github-oidc-deploy-stack.ts`](../../aws-cdk/lib/github-oidc-deploy-stack.ts) / [`github-production-execution.ts`](../../aws-cdk/lib/github-production-execution.ts) |
 
 ### 新ワークフローへ移行する際の必須手順
 
@@ -214,7 +214,9 @@ GitHub Settings → Actions → Policies（2026-10-31 オーナー設定。AWS C
 >   | python3 .github/scripts/check_workflow_policy_registration.py
 > ```
 
-これにより協力者や外部 PR が新しいワークフローを追加して起動することや、制限対象をオーナー以外が起動することを防げます。既存 `ci.yml` などの書き換え自体は防げませんが、その場合も DEV Environment の Secret に資格情報はなく、クラウド資格情報は trust の actor 検査で取得できません（3.2）。なお参照されていても呼ばれない reusable（`main` の `ci.yml` が参照する撤去済み `gcp-user-activity-schema-audit.yml`）は起動の妨げになりません。
+これにより協力者や外部 PR が新しいワークフローを追加して起動することや、制限対象をオーナー以外が起動することを防げます。
+
+クラウドの trust で DEV に限ってオーナー以外のアカウント（AI 用アカウント `chee-su` など）を許可した経路は、そのアカウントを上の該当ポリシー（最上位の `workflow_dispatch` と、呼ばれる reusable の `workflow_call`）にも加えないと `startup_failure` で起動しません。ポリシーはワークフロー単位で環境を区別できないため、本番の起動は GitHub のポリシーではなく、認証前の検査・クラウドの trust・本番 Environment（`main` 限定・承認必須）で止めます。`pull_request` の許可はオーナーのままにします。既存 `ci.yml` などの書き換え自体は防げませんが、その場合も DEV Environment の Secret に資格情報はなく、クラウド資格情報は trust の actor 検査で取得できません（3.2）。なお参照されていても呼ばれない reusable（`main` の `ci.yml` が参照する撤去済み `gcp-user-activity-schema-audit.yml`）は起動の妨げになりません。
 
 ### 3.7 デプロイ経路の変更の目印（Deploy Path Guard）
 

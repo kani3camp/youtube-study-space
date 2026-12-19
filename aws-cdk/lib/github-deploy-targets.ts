@@ -11,8 +11,17 @@ export const GITHUB_DEPLOY_TARGETS_PATH = path.resolve(
 
 export const PRODUCTION_DIFF_TEMPLATE_BUCKET_PREFIX = 'cdk-diff/'
 
+// workflow を初回起動してよい GitHub アカウント。id は変わらない数値 ID（OIDC の actor_id）、
+// login は triggering_actor の照合に使う。
+export type GitHubDeployActor = {
+	id: string
+	login: string
+}
+
 export type GitHubDeployTarget = {
 	githubEnvironment: string
+	// 環境ごとの許可リスト。本番はリポジトリのオーナーだけ（allowedActorIds が強制する）。
+	allowedActors: GitHubDeployActor[]
 	diffGithubEnvironment?: string
 	ref: string
 	// 信頼スタックの適用先と、ワークフローがデプロイする先（認証前の変数検査・認証後の STS 照合）を固定する。
@@ -33,8 +42,6 @@ export type GitHubDeployTargets = {
 	repository: string
 	repositoryId: string
 	repositoryOwnerId: string
-	ownerActorId: string
-	ownerLogin: string
 	callerWorkflow: string
 	reusableWorkflow: string
 	eventName: string
@@ -77,6 +84,38 @@ export const githubSubject = (
 			return `${key}:${value.replace(/:/g, '%3A')}`
 		})
 		.join(':')
+}
+
+/**
+ * 信頼ポリシーの actor_id と認証前の検査に使う、対象環境の許可 actor ID。
+ *
+ * どの環境もオーナーを含み、本番はオーナーだけであることを合成時に強制する
+ * （正本の JSON を書き換えて本番の信頼を広げると、合成とテストが失敗する）。
+ */
+export const allowedActorIds = (
+	config: GitHubDeployTargets,
+	target: GitHubDeployTarget,
+): string[] => {
+	const actors = target.allowedActors
+	if (
+		!Array.isArray(actors) ||
+		actors.length === 0 ||
+		!actors.every(
+			(actor) =>
+				/^[1-9][0-9]{0,19}$/.test(actor.id) &&
+				/^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/.test(actor.login),
+		)
+	) {
+		throw new Error('Unsupported allowed actors')
+	}
+	const ids = actors.map((actor) => actor.id)
+	if (new Set(ids).size !== ids.length || ids[0] !== config.repositoryOwnerId) {
+		throw new Error('Allowed actors must start with the repository owner and be unique')
+	}
+	if (isProductionTarget(config, target) && ids.length !== 1) {
+		throw new Error('Production admits only the repository owner')
+	}
+	return ids
 }
 
 const sameTargetIdentity = (

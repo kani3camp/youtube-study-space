@@ -4,7 +4,7 @@
 正本は aws-cdk/deploy/github-deploy-targets.json。AWS の信頼ポリシー（aws-cdk/lib/github-oidc-deploy-stack.ts）
 も同じファイルから作るため、ここで許可する Environment・ref・workflow は信頼ポリシーの sub と一致する。
 
-- context: 資格情報を得る前に、対象・モード・起動元（owner の初回 workflow_dispatch・ref・workflow・SHA）と、
+- context: 資格情報を得る前に、対象・モード・起動元（対象環境の許可リストにある actor の初回 workflow_dispatch・ref・workflow・SHA）と、
   セキュリティ変更の承認が確認済みの SHA に結び付いていることを検査する。`--require-vars` では Environment の変数
   （アカウント ID・ロール ARN・リージョン）が正本で固定した対象環境のアカウント・リージョン・ロールと一致することも検査する。
 - identity: OIDC で得た資格情報が、正本のアカウントの対象ロールであり、使うリージョンが正本と一致することを確かめる。
@@ -63,17 +63,43 @@ def selection(env: dict, config: dict) -> tuple[dict, str, bool]:
     return config['targets'][name], mode, approve == 'true'
 
 
+def allowed_actors(config: dict, target: dict) -> dict:
+    """対象環境で初回起動してよい actor（数値 ID → login）。
+
+    信頼ポリシー（aws-cdk/lib/github-deploy-targets.ts の allowedActorIds）と同じ規則で読む。どの環境もオーナーで始まり、
+    本番はオーナーだけ。正本の JSON がこの規則から外れていたら、認証前に止める。
+    """
+    actors = target.get('allowedActors')
+    need(isinstance(actors, list) and len(actors) > 0, 'allowed-actors')
+    result = {}
+    for actor in actors:
+        need(isinstance(actor, dict) and set(actor) == {'id', 'login'}, 'allowed-actors')
+        need(isinstance(actor['id'], str) and re.fullmatch(r'[1-9][0-9]{0,19}', actor['id']) is not None
+             and isinstance(actor['login'], str)
+             and re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9-]{0,38}', actor['login']) is not None, 'allowed-actors')
+        need(actor['id'] not in result, 'allowed-actors')
+        result[actor['id']] = actor['login']
+    need(actors[0]['id'] == config['repositoryOwnerId'], 'allowed-actors')
+    need(target is not config['targets'].get('production') or len(result) == 1, 'allowed-actors')
+    return result
+
+
 def check_context(env: dict, config: dict) -> dict:
-    """owner が対象ブランチから手動で初回起動した、レビュー済み workflow の実行だけを通す。"""
-    target, _, _ = selection(env, config)
+    """対象環境の許可リストにある actor が対象ブランチから手動で初回起動した、レビュー済み workflow の実行だけを通す。"""
+    target, _, approve = selection(env, config)
     ref = target['ref']
     workflows = config['repository'] + '/.github/workflows/'
     need(env.get('GITHUB_EVENT_NAME') == config['eventName'], 'event')
     need(env.get('GITHUB_REPOSITORY') == config['repository'], 'repository')
     need(env.get('GITHUB_REPOSITORY_ID') == config['repositoryId'], 'repository-id')
     need(env.get('GITHUB_REPOSITORY_OWNER_ID') == config['repositoryOwnerId'], 'owner-id')
-    need(env.get('GITHUB_ACTOR_ID') == config['ownerActorId'], 'actor')
-    need(env.get('GITHUB_TRIGGERING_ACTOR') == config['ownerLogin'], 'triggering-actor')
+    actors = allowed_actors(config, target)
+    actor_id = env.get('GITHUB_ACTOR_ID')
+    need(actor_id in actors, 'actor')
+    # 初回実行（attempt 1）なので、起動者は actor_id と同じアカウントでなければならない。
+    need(env.get('GITHUB_TRIGGERING_ACTOR') == actors[actor_id], 'triggering-actor')
+    # 権限を広げる変更の承認（DEV の approve_security_changes）は保護の一部なので、オーナーだけが使える。
+    need(not approve or actor_id == config['repositoryOwnerId'], 'security-approval-requires-owner')
     need(env.get('GITHUB_RUN_ATTEMPT') == '1', 'run-attempt')
     # deploy の変更セット名（gha-<run id>-<attempt>）に使う。ランナーも同じ形を確かめる。
     need(re.fullmatch(r'[1-9][0-9]{0,19}', env.get('GITHUB_RUN_ID', '')) is not None, 'run-id')

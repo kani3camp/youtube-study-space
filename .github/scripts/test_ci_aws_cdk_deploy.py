@@ -11,6 +11,7 @@ import contextlib
 import fnmatch
 import importlib.util
 import io
+import json
 import os
 from pathlib import Path
 import re
@@ -267,6 +268,48 @@ class AwsCdkDeployGuardTest(unittest.TestCase):
         ):
             with self.subTest(changes=changes), self.assertRaises(deploy.Stop):
                 deploy.check_context(good_env(**changes), CONFIG)
+
+    def test_actor_allowlist_admits_the_ai_account_on_development_only(self):
+        # development はオーナーと AI 用アカウント（chee-su）、production はオーナーだけ。
+        self.assertEqual(deploy.allowed_actors(CONFIG, CONFIG['targets']['development']),
+                         {'54093651': 'kani3camp', '370935761': 'chee-su'})
+        self.assertEqual(deploy.allowed_actors(CONFIG, CONFIG['targets']['production']),
+                         {'54093651': 'kani3camp'})
+        ai = {'GITHUB_ACTOR_ID': '370935761', 'GITHUB_TRIGGERING_ACTOR': 'chee-su'}
+        for mode in deploy.MODES:
+            with self.subTest(mode=mode):
+                self.assertIs(deploy.check_context(good_env(AWS_CDK_MODE=mode, **ai), CONFIG),
+                              CONFIG['targets']['development'])
+        prod = {'AWS_CDK_TARGET': 'production', 'GITHUB_REF': 'refs/heads/main',
+                'GITHUB_WORKFLOW_REF': 'kani3camp/youtube-study-space/.github/workflows/' + CALLER + '@refs/heads/main'}
+        deploy.check_context(good_env(AWS_CDK_MODE='diff', **prod), CONFIG)
+        for changes in (
+            # 本番は diff / deploy のどちらも AI 用アカウントを拒否する。
+            prod | ai | {'AWS_CDK_MODE': 'diff'},
+            prod | ai | {'AWS_CDK_MODE': 'deploy', 'AWS_CDK_APPROVED_SHA': 'a' * 40},
+            # ID と login の組み合わせが入れ替わった実行（初回でない起動）も拒否する。
+            {'GITHUB_ACTOR_ID': '370935761', 'GITHUB_TRIGGERING_ACTOR': 'kani3camp'},
+            {'GITHUB_ACTOR_ID': '54093651', 'GITHUB_TRIGGERING_ACTOR': 'chee-su'},
+            # DEV でも、権限を広げる変更の承認はオーナーだけ。
+            ai | {'AWS_CDK_APPROVE_SECURITY_CHANGES': 'true', 'AWS_CDK_APPROVED_SHA': 'a' * 40},
+        ):
+            with self.subTest(changes=changes), self.assertRaises(deploy.Stop):
+                deploy.check_context(good_env(**changes), CONFIG)
+        deploy.check_context(good_env(AWS_CDK_APPROVE_SECURITY_CHANGES='true', AWS_CDK_APPROVED_SHA='a' * 40), CONFIG)
+
+    def test_allowlist_outside_the_rules_stops_before_credentials(self):
+        # 正本の JSON を書き換えて本番に AI 用アカウントを足す・オーナーを外すと、認証前に止まる。
+        owner = {'id': '54093651', 'login': 'kani3camp'}
+        ai = {'id': '370935761', 'login': 'chee-su'}
+        for name, actors in (
+            ('production', [owner, ai]), ('production', [ai]), ('production', []),
+            ('development', [ai, owner]), ('development', [owner, owner]),
+            ('development', [owner, {'id': '370935761'}]), ('development', [owner, {'id': 'x', 'login': 'y'}]),
+        ):
+            config = json.loads(json.dumps(CONFIG))
+            config['targets'][name]['allowedActors'] = actors
+            with self.subTest(target=name, actors=actors), self.assertRaises(deploy.Stop):
+                deploy.allowed_actors(config, config['targets'][name])
 
     def test_security_approval_is_bound_to_this_commit(self):
         target, mode, approve = deploy.selection(good_env(
