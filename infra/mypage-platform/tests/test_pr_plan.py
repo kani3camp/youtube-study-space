@@ -82,7 +82,9 @@ class PrPlanTest(unittest.TestCase):
     def test_provider_condition_binds_the_pr_to_the_plan_environment_and_its_own_ref(self):
         condition = c.provider_condition()
         self.assertLessEqual(len(condition), c.CONDITION_LIMIT)
-        dispatch, pull_request = condition.split(') || (')
+        dispatch, pull_request, delegated = condition.split(') || (')
+        # The delegate's clause never admits a PR (test_foundation.py).
+        self.assertNotIn('pull_request', delegated)
         self.assertIn('assertion.event_name == "workflow_dispatch"', dispatch)
         self.assertNotIn('pull_request', dispatch)
         self.assertIn('assertion.run_attempt == "1"', dispatch)
@@ -129,6 +131,34 @@ class PrPlanTest(unittest.TestCase):
                 ops.oidc(env)
             with patch.object(ops, 'request', return_value=token('3')), self.assertRaises(ValueError):
                 ops.oidc(env)
+
+    def test_dev_delegate_oidc_expects_its_own_actor_and_the_terraform_subject(self):
+        claims = {'aud': 'sts.amazonaws.com', 'iss': 'https://token.actions.githubusercontent.com',
+                  'sub': c.subject('plan'), 'repository_id': '340900071', 'repository_owner_id': '54093651',
+                  'ref': c.REF, 'workflow_ref': c.CALLER, 'job_workflow_ref': c.REUSABLE,
+                  'workflow_sha': 'a' * 40, 'job_workflow_sha': 'a' * 40, 'run_attempt': '1',
+                  'actor_id': '370935761', 'actor': 'chee-su', 'environment': 'mypage-dev-plan',
+                  'event_name': 'workflow_dispatch'}
+        def token(value):
+            body = base64.urlsafe_b64encode(json.dumps(value).encode()).decode().rstrip('=')
+            return {'value': 'h.' + body + '.s'}
+        env = {'GITHUB_REPOSITORY': c.REPOSITORY, 'GITHUB_REPOSITORY_ID': '340900071',
+               'GITHUB_REPOSITORY_OWNER_ID': '54093651', 'GITHUB_EVENT_NAME': 'workflow_dispatch',
+               'GITHUB_ACTOR': 'chee-su', 'GITHUB_ACTOR_ID': '370935761', 'GITHUB_TRIGGERING_ACTOR': 'chee-su',
+               'GITHUB_RUN_ATTEMPT': '1', 'GITHUB_REF': c.REF, 'GITHUB_WORKFLOW_REF': c.CALLER,
+               'GITHUB_SHA': 'a' * 40, 'MYPAGE_EXPECTED_SHA': 'a' * 40, 'MYPAGE_MODE': 'desired-plan',
+               'MYPAGE_ROLE': 'plan', 'TF_WORKSPACE': 'default',
+               'ACTIONS_ID_TOKEN_REQUEST_URL': 'https://example.invalid/?x=1', 'ACTIONS_ID_TOKEN_REQUEST_TOKEN': 't'}
+        with patch.object(ops, 'request', return_value=token(claims)), redirect_stdout(io.StringIO()):
+            ops.oidc(env)
+        for key, bad in (('actor_id', '54093651'), ('actor', 'kani3camp')):
+            with self.subTest(key=key), patch.object(ops, 'request', return_value=token(claims | {key: bad})), \
+                    self.assertRaises(ValueError):
+                ops.oidc(env)
+        # A delegate never gets a PR Plan, even with otherwise valid PR claims.
+        with self.assertRaises(ValueError):
+            c.context(pr_env() | {'GITHUB_ACTOR': 'chee-su', 'GITHUB_ACTOR_ID': '370935761',
+                                  'GITHUB_TRIGGERING_ACTOR': 'chee-su'}, 'plan')
 
     def test_plan_runs_without_the_lock_and_emits_nothing_an_apply_could_use(self):
         commands = []

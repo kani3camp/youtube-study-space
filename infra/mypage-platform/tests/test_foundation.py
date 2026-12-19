@@ -9,7 +9,9 @@ from copy import deepcopy
 from contextlib import redirect_stderr, redirect_stdout
 import io
 import json
+import os
 from pathlib import Path
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -616,8 +618,9 @@ class FoundationTest(unittest.TestCase):
     def test_provider_condition_pairs_each_environment_caller_and_exact_subject(self):
         condition = c.provider_condition()
         self.assertLessEqual(len(condition), c.CONDITION_LIMIT)
-        # The second clause is the owner's PR Plan (test_pr_plan.py).
-        self.assertTrue(condition.startswith('(') and condition.count(') || (') == 1)
+        # The second clause is the owner's PR Plan (test_pr_plan.py), the third the DEV delegate's Terraform dispatch.
+        self.assertTrue(condition.startswith('(') and condition.count(') || (') == 2)
+        self.assertTrue(condition.endswith(') || (' + c.delegated_provider_clause() + ')'))
         dispatch = condition[1:condition.index(') || (')]
         prefix, listed = dispatch.split(' && assertion.sub in ')
         expected = [('plan', c.CALLER), ('apply', c.CALLER)] + [
@@ -633,6 +636,70 @@ class FoundationTest(unittest.TestCase):
             self.assertIn(clause, prefix)
         self.assertNotIn('||', dispatch)
         self.assertNotIn('push', condition)
+
+    def test_dev_delegate_reaches_only_the_terraform_plan_and_apply_subjects(self):
+        self.assertEqual(c.TERRAFORM_ACTORS['production'], {'54093651': 'kani3camp'})
+        self.assertEqual(c.delegated_terraform_actors('production'), {})
+        self.assertEqual(c.delegated_terraform_actors('development'), {'370935761': 'chee-su'})
+        clause = c.delegated_provider_clause()
+        prefix, listed = clause.split(' && assertion.sub in ')
+        # Only terraform.yml on refs/heads/dev for the Plan and Apply Environments: no image build, no PR.
+        self.assertEqual(json.loads(listed), [c.subject('plan'), c.subject('apply')])
+        for subject in json.loads(listed):
+            self.assertIn('ref:refs/heads/dev:workflow_ref:' + c.WORKFLOWS.replace(':', '%3A') + 'terraform.yml@refs/heads/dev', subject)
+            self.assertIn('event_name:workflow_dispatch', subject)
+        for item in c.IMAGE_COMPONENTS.values():
+            self.assertNotIn(item['caller'], clause)
+        for clause_part in ('(assertion.actor_id == "370935761" && assertion.actor == "chee-su")',
+                            'assertion.run_attempt == "1"', 'assertion.workflow_sha == assertion.job_workflow_sha',
+                            'assertion.repository == ' + json.dumps(c.REPOSITORY)):
+            self.assertIn(clause_part, prefix)
+        self.assertNotIn('pull_request', clause)
+        self.assertNotIn('54093651"', prefix)
+
+    def test_dev_delegate_context_admits_terraform_but_never_an_image_build(self):
+        env = {'GITHUB_REPOSITORY': c.REPOSITORY, 'GITHUB_REPOSITORY_ID': '340900071',
+               'GITHUB_REPOSITORY_OWNER_ID': '54093651', 'GITHUB_EVENT_NAME': 'workflow_dispatch',
+               'GITHUB_ACTOR': 'chee-su', 'GITHUB_ACTOR_ID': '370935761', 'GITHUB_TRIGGERING_ACTOR': 'chee-su',
+               'GITHUB_RUN_ATTEMPT': '1', 'GITHUB_REF': c.REF, 'GITHUB_WORKFLOW_REF': c.CALLER,
+               'TF_WORKSPACE': 'default', 'GITHUB_SHA': 'a' * 40, 'MYPAGE_EXPECTED_SHA': 'a' * 40,
+               'MYPAGE_MODE': 'desired-plan'}
+        c.context(env, 'plan')
+        c.context(env | {'MYPAGE_MODE': 'desired-apply'}, 'apply')
+        for key, bad in (('GITHUB_TRIGGERING_ACTOR', 'kani3camp'), ('GITHUB_ACTOR', 'kani3camp'),
+                         ('GITHUB_ACTOR_ID', '54093651'), ('GITHUB_RUN_ATTEMPT', '2'),
+                         ('GITHUB_REF', 'refs/heads/feature/x')):
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                c.context(env | {key: bad}, 'plan')
+        for item in c.IMAGE_COMPONENTS.values():
+            image = env | {'MYPAGE_MODE': 'image-build', 'GITHUB_WORKFLOW_REF': item['caller'],
+                           'MYPAGE_IMAGE_COMPONENT': next(k for k, v in c.IMAGE_COMPONENTS.items() if v is item)}
+            with self.assertRaises(ValueError):
+                c.context(image, 'apply', image=True)
+            c.context(image | {'GITHUB_ACTOR': 'kani3camp', 'GITHUB_ACTOR_ID': '54093651',
+                               'GITHUB_TRIGGERING_ACTOR': 'kani3camp'}, 'apply', image=True)
+
+    def test_production_admits_only_the_owner(self):
+        script = ("import json, foundation_contract as c, sys; "
+                  "env = {'GITHUB_REPOSITORY': c.REPOSITORY, 'GITHUB_REPOSITORY_ID': '340900071', "
+                  "'GITHUB_REPOSITORY_OWNER_ID': '54093651', 'GITHUB_EVENT_NAME': 'workflow_dispatch', "
+                  "'GITHUB_ACTOR': 'chee-su', 'GITHUB_ACTOR_ID': '370935761', 'GITHUB_TRIGGERING_ACTOR': 'chee-su', "
+                  "'GITHUB_RUN_ATTEMPT': '1', 'GITHUB_REF': c.REF, 'GITHUB_WORKFLOW_REF': c.CALLER, "
+                  "'TF_WORKSPACE': 'default', 'GITHUB_SHA': 'a' * 40, 'MYPAGE_EXPECTED_SHA': 'a' * 40, "
+                  "'MYPAGE_MODE': 'desired-plan'}\n"
+                  "try:\n    c.context(env, 'plan'); admitted = True\nexcept ValueError:\n    admitted = False\n"
+                  "print(json.dumps({'admitted': admitted, 'condition': c.provider_condition(), "
+                  "'trust': [c.trust_policy('123456789012', k) for k in ('plan', 'apply')]}))")
+        result = subprocess.run([sys.executable, '-c', script], cwd=ROOT / 'infra/mypage-platform/scripts',
+                                env=os.environ | {'MYPAGE_TARGET': 'production'},
+                                capture_output=True, text=True, check=True)
+        value = json.loads(result.stdout)
+        self.assertFalse(value['admitted'])
+        for text in (value['condition'], json.dumps(value['trust'])):
+            self.assertNotIn('370935761', text)
+            self.assertNotIn('chee-su', text)
+        for policy in value['trust']:
+            self.assertEqual(policy['Statement'][0]['Condition']['StringEquals']['token.actions.githubusercontent.com:actor_id'], '54093651')
 
     def test_exact_actor_ref_and_sha_before_credentials(self):
         env = {'GITHUB_REPOSITORY': c.REPOSITORY, 'GITHUB_REPOSITORY_ID': '340900071',
@@ -660,7 +727,8 @@ class FoundationTest(unittest.TestCase):
             self.assertEqual(lock['Resource'], state['Resource'] + '.tflock')
             self.assertFalse(any('*' in value for value in listing['Condition']['StringEquals']['s3:prefix']))
             conditions = c.trust_policy('123456789012', kind)['Statement'][0]['Condition']['StringEquals']
-            self.assertEqual(conditions['token.actions.githubusercontent.com:actor_id'], '54093651')
+            # DEV: the owner and the AI account share the exact Terraform subject (test_dev_delegate_*).
+            self.assertEqual(conditions['token.actions.githubusercontent.com:actor_id'], ['54093651', '370935761'])
             self.assertIn(c.REF, conditions['token.actions.githubusercontent.com:sub'])
             self.assertNotIn('*', json.dumps(conditions))
 
