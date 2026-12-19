@@ -38,6 +38,8 @@ func TestDetect_ReadsOneDuration(t *testing.T) {
 		{"35分", "35分", 35},
 		{"資格の勉強 30分", "30分", 30},
 		{"英語の長文 30分", "30分", 30},
+		{"第3章.練習問題 30分", "30分", 30},
+		{"英語の長文。数学も 30分", "30分", 30},
 	}
 	for _, tt := range tests {
 		t.Run(tt.workName, func(t *testing.T) {
@@ -72,6 +74,9 @@ func TestDetect_LeavesOtherWorkNamesAlone(t *testing.T) {
 		{"idn_label_ending_with_a_combining_mark", "हिन्दी.com を読む 25分"},
 		{"idn_tld_with_a_combining_mark", "例え.भारत を読む 25分"},
 		{"idn_with_a_tone_mark", "ที่.ไทย 25分"},
+		{"idn_label_ending_with_a_geresh", "אב׳.com 25分"},
+		{"idn_with_an_ideographic_full_stop", "ตัวอย่าง。ไทย 25分"},
+		{"japanese_tld_followed_by_text", "例え。コムを読む 25分"},
 		{"long_digits", "090-1234-5678 25分"},
 		{"too_long", strings.Repeat("あ", maxWorkNameRunes) + "25分"},
 	}

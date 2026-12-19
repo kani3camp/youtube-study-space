@@ -24,6 +24,7 @@ func TestClassify_SendsOnlyOrdinaryMessages(t *testing.T) {
 		{"keycap_next_to_words", "1️⃣ 番に座りたい", "1️⃣ 番に座りたい"},
 		{"ordinary_work_name", "資格の勉強 30分", "資格の勉強 30分"},
 		{"ordinary_sentence_with_a_period", "英語の長文。数学も", "英語の長文。数学も"},
+		{"period_before_a_word_that_is_not_a_tld", "第3章.練習問題", "第3章.練習問題"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -61,6 +62,8 @@ func TestClassify_NeverSends(t *testing.T) {
 		{name: "url_with_scheme", text: "ここ見て https://example.com/path", want: SkipSensitive},
 		{name: "url_without_scheme", text: "example.com を見てね", want: SkipSensitive},
 		{name: "idn_label_ending_with_a_combining_mark", text: "हिन्दी.com を見てね", want: SkipSensitive},
+		{name: "idn_label_ending_with_a_geresh", text: "אב׳.com を見てね", want: SkipSensitive},
+		{name: "idn_with_an_ideographic_full_stop", text: "ตัวอย่าง。ไทย を見てね", want: SkipSensitive},
 		{name: "url_www", text: "www.example を見てね", want: SkipSensitive},
 		{name: "short_url", text: "youtu.be/abc", want: SkipSensitive},
 		{name: "email", text: "連絡は taro.sample@example.org まで", want: SkipSensitive},
