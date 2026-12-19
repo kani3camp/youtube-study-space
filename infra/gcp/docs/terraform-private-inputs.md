@@ -30,7 +30,7 @@ GitHub には、認証を始めるための公開可能な識別情報、Environ
 1. 認証前の検査: Core は `terraform_normal_ops.py stage`、MyPage は `foundation_ops.py preflight`。actor・ref・SHA・caller・Environment・source checkout を、資格情報も非公開入力もない状態で確かめ、0700 の非公開ディレクトリを作ります。
 2. 取得元の選択: `terraform_private_inputs.py source` が、このファイルに固定した取得元（`secret-manager` か `github-environment`）を出力し、次の 2 つの step のどちらか一方だけが動きます。
 3. Secret Manager から取得（`fetch`）: GitHub の OIDC トークンを読取用 pool の audience で受け取り、claims（Environment・caller・reusable・ref・SHA・actor・run）を確かめてから Google STS で交換し、固定した数値版だけを読みます。CRC32C と版の名前を照合し、非公開ディレクトリ内の 0600 のファイル 1 つに書きます。トークンはメモリにだけ置きます。
-   旧経路（`stage-legacy`）は移行期間だけのもので、オーナーの `terraform.yml` からだけ Environment Secret を同じファイルに置きます。Secret Manager の取得に失敗しても旧経路には切り替えません。MyPage の PR Plan には、旧経路でも `MYPAGE_PLAN_HMAC_KEY` を渡しません。Core の旧経路は鍵を wire の中に持つので、PR Plan からの分離は Secret Manager への切替で実現します。
+   旧経路（`stage-legacy`）は移行期間だけのもので、オーナーの `terraform.yml` からだけ Environment Secret を同じファイルに置きます。Secret Manager の取得に失敗しても旧経路には切り替えません。MyPage の PR Plan には、旧経路でも `MYPAGE_PLAN_HMAC_KEY` を渡しません。workflow は `pull_request` のときこの Environment Secret を step の環境に置かず（空を渡す）、`stage-legacy` はそのイベントで読まない入力に値が渡っていれば停止します。Core の旧経路は鍵を wire の中に持つので、PR Plan からの分離は Secret Manager への切替で実現します。
 4. 入力の検証: Core は `terraform_normal_ops.py inputs`、MyPage は `foundation_ops.py inputs`。置かれたファイルの対象・役割・イベント・版を照合し、wire・鍵・実行設定を検証して、鍵をログのマスクに登録します。マスクの登録（`::add-mask::`）には鍵を生のまま連結するので、鍵は 1 行の表示可能な ASCII に限ります。MyPage の Plan 照合鍵は空白・`%`・改行などの制御文字・非 ASCII を含むと、何も出力せずに停止します（`%` は workflow command のエスケープとして解釈され、マスクが鍵と一致しなくなるため）。
 5. Terraform 用の OIDC 検査、AWS State の role 引受け、GCP の Terraform 用 SA の認証、Plan / Apply。
 6. cleanup（always）が非公開ディレクトリごと消します。
@@ -86,6 +86,7 @@ image build の job（`image_build`）は手順 2〜4 を持たず、その iden
 3. 読取主体と Secret の容器を作る（gcloud の本人ログイン）。`--apply` は API の有効化、pool / provider、Secret の容器、accessor の追加だけを行い、本文には触れません。
    - 対象のすべて（project・API・pool・pool 内の全 provider・Secret とその IAM・版・project と上位の IAM・付与されたロールの権限）を読んで検証し終えるまで、1 件も書きません。予定外の状態（余計な accessor、条件付きの付与、condition の無い・正本と違う provider、別の provider、無効な pool、`allowedAudiences` や `jwksJson` の設定、読めないロール）は書く前に `STOP; reason=...` で止まり、自動では直しません。直してから再実行します。
    - 書き込みの途中で失敗すると `PARTIAL` で、終わった段階・失敗した段階・未着手の段階を出して止まります。同じコマンドを再実行すると、読み直した状態から残りだけを書きます。
+   - 「見つからない」を未作成と読むのは、無いことが許される読取（pool・provider・Secret・版）だけです。書き込みが `NOT_FOUND` で失敗した場合も完了とは数えず `PARTIAL` で止まり、以後の書き込みはしません。権限不足の応答は未作成と読みません。
 
    ```bash
    python3 infra/gcp/scripts/bootstrap_private_inputs.py --target core-dev --apply
@@ -101,18 +102,33 @@ image build の job（`image_build`）は手順 2〜4 を持たず、その iden
 5. 読み戻す（本文は読みません）。終了コードは次のとおりです。
    - `0`（`PASS (automatic checks only)`）: pool・provider・Secret ごとの accessor・固定した版、project と上位の付与を自動で確かめた範囲で問題がない。続けて出る `OWNER-CONFIRMATION-REQUIRED` の項目は、自動では確かめていません。
    - `2`（`PENDING`）: 固定した版がまだ有効でない。
-   - `3`（`BLOCKED`）: 操作しているオーナー以外に、本文の読取・IAM の付け直し・読取用 WIF の変更・成り済ましの権限が project か上位で付いている（`BLOCKING-GRANT` に主体と分類。人・グループの値は伏せる）。
-   - `1`（`STOP` / `NOT READY` / `PARTIAL`）: 予定外の状態、読取の失敗、`--check` で作るものが残っている、書き込みの途中の失敗。
+   - `3`（`BLOCKED`）: 操作しているオーナー以外に、本文の読取・IAM の付け直し（Secret・project と上位・service account の IAM、カスタムロールの変更）・読取用 WIF の変更・成り済ましの権限が project か上位で付いている（`BLOCKING-GRANT` に主体と分類。人・グループの値は伏せる）。オーナーが審査できる service agent の付与は、あわせて `REVIEWABLE-SERVICE-AGENT-GRANT` に出ます（下の「service agent の個別審査」）。
+   - `1`（`STOP` / `NOT READY` / `PARTIAL`）: 予定外の状態、読取の失敗、`--check` で作るものが残っている、書き込みの途中の失敗、現在の付与と一致しない審査済みの組（`reason=reviewed-grant-*`）。
 
    ```bash
    python3 infra/gcp/scripts/bootstrap_private_inputs.py --target core-dev --check
    ```
 
+### service agent の個別審査
+
+Google は API を使い始めた project に service agent を作り、公式のロールを自動で付けます。例えば Cloud Run の service agent（`service-<project 番号>@serverless-robot-prod.iam.gserviceaccount.com`）は project で `roles/run.serviceAgent` を持ち、このロールは `iam.serviceAccounts.getAccessToken`・`actAs`・`getOpenIdToken`・`signBlob` を含みます（[service agents](https://cloud.google.com/iam/docs/service-agents)、[Cloud Run のロール](https://cloud.google.com/iam/docs/roles-permissions/run)）。既定ではこれも `BLOCKED` です。
+
+- 例外は既定で無く、リポジトリにも承認を置きません。オーナーが実行のたびに、審査した付与を `--reviewed-service-agent-grant` で 1 つずつ渡したときだけ、その付与を `BLOCKED` の判定から外します。外した付与は毎回 `OWNER-REVIEWED-SERVICE-AGENT-GRANT` に出ます。
+- 渡すのは `project=<project ID>;member=serviceAccount:<service agent>;role=<ロール>;permissions=<危険な権限,...>`（この順・権限は昇順）の完全な組です。`permissions` は、そのロールが実行時に持つ審査対象の権限すべてで、`REVIEWABLE-SERVICE-AGENT-GRANT` の行と同じ形です。行をそのまま写す前に、主体・ロール・権限を公式の資料と照らして確かめます。
+- 外せるのは `bootstrap_private_inputs.SERVICE_AGENT_ROLES` にある公式のロールと、対象 project の番号から作る完全な主体名の組で、対象 project そのものへの条件なしの付与だけです（現在は Cloud Run の service agent だけ）。主体名のパターンでは判定しません。Terraform の Apply SA・image build の SA・人・グループは例外にできません。一覧に足すには、公式の資料を確かめたレビュー済みの変更が要ります。
+- 別の project・主体・ロールの組や、一覧に無いロールは読み取りの前に停止します。条件付きの付与、folder / organization からの付与、ロールに審査対象の権限が増えた場合は組が一致せず、何も書かずに停止します（`reason=reviewed-grant-unmatched`。外せる組を出します）。審査し直してから渡し直します。
+- DEV と PROD は project が違うので、組も別です。
+
+```bash
+python3 infra/gcp/scripts/bootstrap_private_inputs.py --target core-dev --check \
+  --reviewed-service-agent-grant 'project=test-youtube-study-space;member=serviceAccount:service-<project 番号>@serverless-robot-prod.iam.gserviceaccount.com;role=roles/run.serviceAgent;permissions=<審査した権限,...>'
+```
+
 ## 切替の停止要件
 
 取得元を `secret-manager` に切り替える PR は、その対象について次をすべて満たすまで出しません。満たせない間は旧経路のままにします。
 
-1. `bootstrap_private_inputs.py --check` が `0`（PASS）。`BLOCKED`・`PENDING`・`STOP` の間は切り替えません。
+1. `bootstrap_private_inputs.py --check` が `0`（PASS）。`BLOCKED`・`PENDING`・`STOP` の間は切り替えません。service agent の付与を外して PASS にした場合は、渡した組と審査の根拠を Issue に記録します。
 2. `OWNER-CONFIRMATION-REQUIRED` の各項目（IAM Deny と principal access boundary、service account や pool など個別の資源の IAM、それらを経由した成り済まし）を、オーナーが確かめて Issue に記録している。
 3. DEV と PROD を独立に確かめている。片方の結果で、もう片方を確かめたことにしません。
 

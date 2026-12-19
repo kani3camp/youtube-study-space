@@ -357,6 +357,12 @@ def stage_legacy(env, raw_directory):
     ref = env.get('GITHUB_REF', '')
     need(env.get('GITHUB_WORKFLOW_REF') == WORKFLOWS + LEGACY_CALLER + '@' + ref, 'legacy')
     need(env.get('GITHUB_ACTOR_ID') == OWNER_ID and env.get('GITHUB_ACTOR') == 'kani3camp', 'legacy')
+    # このイベントで読まない入力（PR Plan の照合鍵など）の値が渡っていれば、workflow の受け渡しの誤りとして止める。
+    # 使わない値でも step の環境に置かない（workflow は該当イベントで空を渡す）。
+    keep = set(wanted(spec, GITHUB_ENVIRONMENT, event))
+    for key, item in spec['inputs'].items():
+        if 'legacy' in item and key not in keep:
+            need(env.get(item['legacy'], '') == '', 'legacy')
     directory = private_directory(env, raw_directory)
     values = {}
     for key in wanted(spec, GITHUB_ENVIRONMENT, event):

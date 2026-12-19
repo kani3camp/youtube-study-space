@@ -22,6 +22,12 @@ accessor の追加だけを行う。
   他の資源（service account・pool など）の IAM・それらを経由した成り済ましは評価しない。PASS は自動で確かめた範囲
   だけを意味し、残りはオーナーの確認が要る（実行のたびに出力する）。オーナー以外に本文の読取・付与の変更・読取用
   WIF の変更・成り済ましの権限があれば BLOCKED（終了コード 3）とし、取得元の切替の前提を満たさない。
+- 例外は既定で無い。Google が project に自動で付ける service agent の公式ロール（SERVICE_AGENT_ROLES）だけを、
+  オーナーが `--reviewed-service-agent-grant` で「project・主体・ロール・審査した危険な権限」の完全な組として
+  実行のたびに明示したときに限り、BLOCKED の判定から外す。主体は対象 project の番号から作る完全な名前と完全一致で
+  判定し（名前のパターンでは判定しない）、条件付きの付与・上位（folder / organization）の付与・別の project・
+  別の主体・別のロール・審査した組に無い権限が 1 つでも増えたロールは外さない。Terraform の Apply SA や image build
+  の SA など、この一覧に無い主体は例外にできない。現在の付与と一致しない組を渡すと書く前に停止する。
 """
 from __future__ import annotations
 
@@ -51,8 +57,10 @@ CONDITION_LIMIT = 4096
 # オーナー以外が持っていてはならない権限（project と上位の IAM で付与されたもの）。分類名だけを出力する。
 RISKY = {
     'payload-read': frozenset({'secretmanager.versions.access'}),
+    # service account の IAM を変えられる主体は、自分に token の発行権限を付けて成り済ませる（impersonation と同じ到達先）。
     'iam-regrant': frozenset({'secretmanager.secrets.setIamPolicy', 'resourcemanager.projects.setIamPolicy',
                               'resourcemanager.folders.setIamPolicy', 'resourcemanager.organizations.setIamPolicy',
+                              'iam.serviceAccounts.setIamPolicy',
                               'iam.roles.create', 'iam.roles.update', 'iam.roles.undelete'}),
     'reader-wif-change': frozenset({'iam.workloadIdentityPools.create', 'iam.workloadIdentityPools.update',
                                     'iam.workloadIdentityPools.delete', 'iam.workloadIdentityPools.undelete',
@@ -63,6 +71,16 @@ RISKY = {
                                 'iam.serviceAccounts.implicitDelegation', 'iam.serviceAccounts.actAs',
                                 'iam.serviceAccountKeys.create'}),
 }
+RISKY_PERMISSIONS = frozenset().union(*RISKY.values())
+# オーナーの個別審査で BLOCKED から外せる、Google が既定で対象 project に付ける service agent の公式ロールと、その
+# 主体（対象 project の番号を入れた完全な名前）。ここに無いロール・主体は例外にできない。追加は、Google の公式の
+# 資料で「service agent・ロール・project への既定の付与」を確かめたレビュー済みの変更でだけ行う。
+# 出典: https://cloud.google.com/iam/docs/service-agents（Google Cloud Run Service Agent:
+# service-PROJECT_NUMBER@serverless-robot-prod.iam.gserviceaccount.com、roles/run.serviceAgent、Granted on the project）。
+# このロールは公式の一覧で iam.serviceAccounts.actAs・getAccessToken・getOpenIdToken・signBlob を含む
+# （https://cloud.google.com/iam/docs/roles-permissions/run）。審査の対象は、実行時に読んだロールの権限そのもの。
+SERVICE_AGENT_ROLES = {'roles/run.serviceAgent': 'service-{number}@serverless-robot-prod.iam.gserviceaccount.com'}
+REVIEW_FIELDS = ('project', 'member', 'role', 'permissions')
 # 自動では確かめられず、取得元の切替の前にオーナーが環境ごとに確かめて記録する事項（PASS でも必ず出力する）。
 OWNER_CONFIRMATIONS = (
     'IAM deny policies and principal access boundaries are not evaluated',
@@ -135,12 +153,23 @@ def desired_condition(target, existing, mode):
     return actual if mode == 'keep' else values[mode]
 
 
+class NotFound(Rejected):
+    """gcloud が対象を見つけられなかった。読取の `missing_ok` だけが「未作成」と読む。"""
+
+
 def default_runner(args):
-    """gcloud を実行し JSON を返す。見つからないときは None。それ以外の失敗は停止する（応答は出さない）。"""
+    """gcloud を実行し JSON を返す。失敗は停止する（応答は出さない）。
+
+    「見つからない」は NotFound として区別するだけで、成功には変えない。未作成とみなすかは Cloud.read の
+    `missing_ok` が決め、書き込みでは常に失敗になる（書き込みの NOT_FOUND を完了と数えない）。権限不足の応答は、
+    本文に not found を含んでいても NotFound にしない（読めない資源を未作成と誤って作り直さない）。
+    """
     result = subprocess.run(args, capture_output=True, text=True, timeout=120)
     if result.returncode:
-        if 'NOT_FOUND' in result.stderr or 'not found' in result.stderr.lower():
-            return None
+        stderr = result.stderr
+        denied = 'PERMISSION_DENIED' in stderr or 'denied' in stderr.lower()
+        if not denied and ('NOT_FOUND' in stderr or 'not found' in stderr.lower()):
+            raise NotFound('not-found')
         raise Rejected('gcloud-failed')
     return json.loads(result.stdout) if result.stdout.strip() else {}
 
@@ -150,13 +179,18 @@ class Cloud:
         self.runner = runner
 
     def read(self, project, *args, missing_ok=False, scope=True):
-        value = self.runner(['gcloud', *args, *(['--project=' + project] if scope else []), '--format=json', '--quiet'])
+        try:
+            value = self.runner(['gcloud', *args, *(['--project=' + project] if scope else []), '--format=json', '--quiet'])
+        except NotFound:
+            value = None
         if value is None:
             need(missing_ok, 'read-missing')
         return value
 
     def write(self, args):
-        self.runner(list(args))
+        """書き込み。NotFound を含むすべての失敗は呼び出し側へ伝わり、PARTIAL で以後を止める。"""
+        value = self.runner(list(args))
+        need(value is not None, 'write-failed')
 
 
 def role_scope(role):
@@ -354,10 +388,71 @@ def validate_write(target, args):
         need(False, 'write-kind')
 
 
-def audit(target, state):
-    """project と上位の IAM で、オーナー以外が危険な権限を持つかを分類する（条件付きの付与も持つとみなす）。"""
-    found = {}
-    for entry in state['ancestors']:
+def service_agent_member(target, role):
+    """公式の service agent ロールに対応する、対象 project の service agent の完全な主体名（一覧に無ければ None）。"""
+    template = SERVICE_AGENT_ROLES.get(role)
+    return None if template is None else 'serviceAccount:' + template.format(number=inputs.TARGETS[target]['project_number'])
+
+
+def format_review(key):
+    project, member, role, permissions = key
+    return ';'.join(name + '=' + value for name, value in zip(REVIEW_FIELDS, (project, member, role, ','.join(permissions))))
+
+
+def parse_review(value):
+    """`project=<id>;member=<主体>;role=<ロール>;permissions=<権限,...>`（この順・権限は昇順で重複なし）だけを受け付ける。"""
+    need(type(value) is str and value and '\n' not in value, 'reviewed-grant-format')
+    parts = value.split(';')
+    need(len(parts) == len(REVIEW_FIELDS), 'reviewed-grant-format')
+    fields = []
+    for name, part in zip(REVIEW_FIELDS, parts):
+        key, sep, item = part.partition('=')
+        need(sep == '=' and key == name and item != '', 'reviewed-grant-format')
+        fields.append(item)
+    permissions = fields[3].split(',')
+    need(all(permissions) and permissions == sorted(set(permissions)), 'reviewed-grant-format')
+    need(set(permissions) <= RISKY_PERMISSIONS, 'reviewed-grant-permissions')
+    return (fields[0], fields[1], fields[2], tuple(permissions))
+
+
+def check_reviews(target, reviews):
+    """オーナーが渡した審査済みの組を、読み取りの前に固定の一覧と照らす（一覧に無い主体・ロール・project は停止）。"""
+    project = inputs.TARGETS[target]['project']
+    keys = [parse_review(value) for value in reviews]
+    need(len(set(keys)) == len(keys), 'reviewed-grant-duplicate')
+    for key_project, member, role, _ in keys:
+        need(key_project == project, 'reviewed-grant-project')
+        need(role in SERVICE_AGENT_ROLES, 'reviewed-grant-role')
+        need(member == service_agent_member(target, role), 'reviewed-grant-member')
+    return frozenset(keys)
+
+
+def review_key(target, state, index, binding, member, permissions):
+    """この付与がオーナーの審査で外せる形なら、その完全な組を返す（外せない形なら None）。
+
+    対象 project そのものへの条件なしの付与で、公式のロールと、その project の service agent の完全な主体名に
+    一致するときだけ。審査の対象は、そのロールが今持つ危険な権限のすべて（増えれば別の組になり、外れない）。
+    """
+    entry = state['ancestors'][index]
+    project = inputs.TARGETS[target]['project']
+    if index != 0 or entry.get('type') != 'project' or entry.get('id') != project or 'condition' in binding:
+        return None
+    role = binding['role']
+    if member != service_agent_member(target, role):
+        return None
+    return (project, member, role, tuple(sorted(permissions & RISKY_PERMISSIONS)))
+
+
+def audit(target, state, reviews):
+    """project と上位の IAM で、オーナー以外が危険な権限を持つかを分類する（条件付きの付与も持つとみなす）。
+
+    オーナーが審査した組と完全に一致する付与だけを外す。
+
+    返り値: (BLOCKED の主体と分類, 審査できるが未審査の組, 外した組)。渡された組のうち現在の付与と一致しないものが
+    あれば、外せる組を出力してから書く前に停止する（古い審査・別の形への流用を黙って通さない）。
+    """
+    found, reviewable, accepted = {}, set(), set()
+    for index, entry in enumerate(state['ancestors']):
         for binding in entry['policy'].get('bindings', []):
             permissions = state['roles'][binding['role']]
             categories = {name for name, values in RISKY.items() if permissions & values}
@@ -365,9 +460,20 @@ def audit(target, state):
                 continue
             for member in binding['members']:
                 need(type(member) is str, 'ancestors')
-                if member != state['owner']:
-                    found.setdefault(member, set()).update(categories)
-    return {shown(member): sorted(values) for member, values in found.items()}
+                if member == state['owner']:
+                    continue
+                key = review_key(target, state, index, binding, member, permissions)
+                if key is not None and key in reviews:
+                    accepted.add(key)
+                    continue
+                if key is not None:
+                    reviewable.add(key)
+                found.setdefault(member, set()).update(categories)
+    if reviews - accepted:
+        for key in sorted(reviewable):
+            print('REVIEWABLE-SERVICE-AGENT-GRANT: ' + format_review(key))
+        raise Rejected('reviewed-grant-unmatched')
+    return ({shown(member): sorted(values) for member, values in found.items()}, sorted(reviewable), sorted(accepted))
 
 
 def shown(member):
@@ -378,13 +484,14 @@ def shown(member):
     return member
 
 
-def bootstrap(target, *, apply=False, mode='keep', cloud=None):
+def bootstrap(target, *, apply=False, mode='keep', cloud=None, reviews=()):
     cloud = cloud or Cloud()
     spec = inputs.TARGETS[target]
     project = spec['project']
+    reviews = check_reviews(target, reviews)
     state = read_state(cloud, target)
     writes, condition, pending = plan(target, state, mode)
-    findings = audit(target, state)
+    findings, reviewable, accepted = audit(target, state, reviews)
     if writes and not apply:
         print('PRIVATE_INPUTS_BOOTSTRAP: NOT READY; target=' + target + '; nothing written; required: ' +
               '; '.join(label for label, _ in writes), file=sys.stderr)
@@ -404,12 +511,17 @@ def bootstrap(target, *, apply=False, mode='keep', cloud=None):
         state = read_state(cloud, target)
         rewrites, condition, pending = plan(target, state, mode)
         need(not rewrites, 'readback')
-        findings = audit(target, state)
+        findings, reviewable, accepted = audit(target, state, reviews)
     mode_name = next(key for key, value in conditions(target).items() if value == condition)
     for line in OWNER_CONFIRMATIONS:
         print('OWNER-CONFIRMATION-REQUIRED: ' + line)
+    for key in accepted:
+        print('OWNER-REVIEWED-SERVICE-AGENT-GRANT: ' + format_review(key))
     for member, categories in sorted(findings.items()):
         print('BLOCKING-GRANT: ' + member + ' -> ' + ','.join(categories))
+    for key in reviewable:
+        # 自動では外さない。オーナーが公式の資料と照らして審査し、外すと決めたときだけ、この組をそのまま渡す。
+        print('REVIEWABLE-SERVICE-AGENT-GRANT: ' + format_review(key))
     if findings:
         print('PRIVATE_INPUTS_BOOTSTRAP: BLOCKED; target=' + target + '; delegation=' + mode_name +
               '; identities other than the operator can read payloads, re-grant IAM, change the reader WIF or impersonate'
@@ -423,7 +535,7 @@ def bootstrap(target, *, apply=False, mode='keep', cloud=None):
         return 2
     print('PRIVATE_INPUTS_BOOTSTRAP: PASS (automatic checks only); target=' + target + '; delegation=' + mode_name +
           '; pool, provider, accessors, pinned versions and project/ancestor grants verified; no payload read;'
-          ' owner confirmations above are still required')
+          ' owner-reviewed service-agent grants: ' + str(len(accepted)) + '; owner confirmations above are still required')
     return 0
 
 
@@ -434,9 +546,11 @@ def main(argv=None):
     action.add_argument('--check', action='store_true')
     action.add_argument('--apply', action='store_true')
     parser.add_argument('--delegation', choices=MODES, default='keep')
+    # 既定は無し。オーナーが審査した組を 1 つずつ、実行のたびに明示する（リポジトリには承認を置かない）。
+    parser.add_argument('--reviewed-service-agent-grant', action='append', default=[], dest='reviews')
     args = parser.parse_args(argv)
     try:
-        return bootstrap(args.target, apply=args.apply, mode=args.delegation)
+        return bootstrap(args.target, apply=args.apply, mode=args.delegation, reviews=args.reviews)
     except Rejected as error:
         print('PRIVATE_INPUTS_BOOTSTRAP: STOP; reason=' + str(error) + '; nothing written unless reported above',
               file=sys.stderr)

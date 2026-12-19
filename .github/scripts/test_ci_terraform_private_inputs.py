@@ -54,11 +54,12 @@ class Response:
         return False
 
 
-def run_bootstrap(cloud, target, *, apply=False, mode='keep'):
+def run_bootstrap(cloud, target, *, apply=False, mode='keep', reviews=(), runner=None):
     out, err = io.StringIO(), io.StringIO()
     with redirect_stdout(out), redirect_stderr(err):
         try:
-            code = bootstrap.bootstrap(target, apply=apply, mode=mode, cloud=bootstrap.Cloud(cloud))
+            code = bootstrap.bootstrap(target, apply=apply, mode=mode, cloud=bootstrap.Cloud(runner or cloud),
+                                       reviews=reviews)
         except ValueError as error:
             print('PRIVATE_INPUTS_BOOTSTRAP: STOP; reason=' + str(error), file=sys.stderr)
             code = 1
@@ -66,6 +67,34 @@ def run_bootstrap(cloud, target, *, apply=False, mode='keep'):
 
 
 EVERY_RISKY = sorted(set().union(*bootstrap.RISKY.values()))
+# Cloud Run の service agent が公式に持つ、審査対象の権限（https://cloud.google.com/iam/docs/roles-permissions/run）。
+RUN_AGENT_RISKY = ['iam.serviceAccounts.actAs', 'iam.serviceAccounts.getAccessToken',
+                   'iam.serviceAccounts.getOpenIdToken', 'iam.serviceAccounts.signBlob']
+REAL_RUN = subprocess.run
+
+
+def gcloud_process(cloud, fail_not_found_at=None):
+    """FakeCloud を、本物の default_runner が呼ぶ subprocess.run の形にする（gcloud 以外はそのまま実行する）。
+
+    見つからない読取と、`fail_not_found_at` 番目の書き込みは、gcloud と同じく終了コード 1 と NOT_FOUND を返す。
+    """
+    def run(args, **kwargs):
+        if args[0] != 'gcloud':
+            return REAL_RUN(args, **kwargs)
+        writes = len(cloud.writes)
+        if fail_not_found_at is not None and writes == fail_not_found_at:
+            cloud.fail_at = writes
+            try:
+                cloud(args)
+            except RuntimeError:
+                cloud.fail_at = None
+                return subprocess.CompletedProcess(args, 1, '', 'ERROR: (gcloud) NOT_FOUND: Requested entity was not found.\n')
+            cloud.fail_at = None
+        value = cloud(args)
+        if value is None:
+            return subprocess.CompletedProcess(args, 1, '', 'ERROR: (gcloud) NOT_FOUND: Requested entity was not found.\n')
+        return subprocess.CompletedProcess(args, 0, json.dumps(value), '')
+    return run
 
 
 class FakeCloud:
@@ -84,7 +113,17 @@ class FakeCloud:
                       bootstrap.ACCESSOR: ['secretmanager.versions.access'],
                       'roles/resourcemanager.projectIamAdmin': ['resourcemanager.projects.setIamPolicy'],
                       'roles/iam.workloadIdentityPoolAdmin': ['iam.workloadIdentityPoolProviders.update'],
-                      'organizations/1/roles/tokens': ['iam.serviceAccounts.getAccessToken']}
+                      'organizations/1/roles/tokens': ['iam.serviceAccounts.getAccessToken'],
+                      'roles/iam.serviceAccountAdmin': ['iam.serviceAccounts.get', 'iam.serviceAccounts.setIamPolicy'],
+                      'roles/run.serviceAgent': ['run.services.get', 'storage.objects.create', *RUN_AGENT_RISKY]}
+
+    def run_agent(self):
+        return 'serviceAccount:service-' + self.spec['project_number'] + '@serverless-robot-prod.iam.gserviceaccount.com'
+
+    def review(self, **changes):
+        fields = {'project': self.spec['project'], 'member': self.run_agent(), 'role': 'roles/run.serviceAgent',
+                  'permissions': ','.join(RUN_AGENT_RISKY)} | changes
+        return ';'.join(key + '=' + fields[key] for key in ('project', 'member', 'role', 'permissions'))
 
     def make_pool(self, **changes):
         self.pool = {'name': 'projects/' + self.spec['project_number'] + '/locations/global/workloadIdentityPools/' + self.spec['pool'],
@@ -440,6 +479,26 @@ class PrivateInputsTest(unittest.TestCase):
                 self.assertEqual(code, 1)
                 self.assertFalse((self.private / inputs.MANIFEST).exists())
 
+    def test_legacy_pr_plan_never_carries_the_mypage_plan_key(self):
+        env = self.env('mypage-dev', event='pull_request', LEGACY_RUNTIME_SETTINGS='', LEGACY_PLAN_HMAC_KEY='')
+        sources = {'mypage-dev': inputs.GITHUB_ENVIRONMENT}
+        code, _, err = self.run_cli(['stage-legacy', str(self.private)], env, None, sources)
+        self.assertEqual(code, 0, err)
+        with patch.dict(inputs.TARGETS['mypage-dev'], sources):
+            self.assertEqual(inputs.read_staged(self.private, 'mypage-dev', 'plan', 'pull_request'), {'runtime_settings': None})
+        # A key that reaches the PR step is a wiring error: stop without staging anything.
+        (self.private / inputs.MANIFEST).unlink()
+        code, out, err = self.run_cli(['stage-legacy', str(self.private)], env | {'LEGACY_PLAN_HMAC_KEY': 'k' * 32}, None, sources)
+        self.assertEqual(code, 1)
+        self.assertIn('phase=legacy', err)
+        self.assertFalse((self.private / inputs.MANIFEST).exists())
+        self.assertNotIn('k' * 32, out + err)
+        # The workflow withholds the Environment secret from the PR Plan step itself.
+        steps = load(ROOT / '.github/workflows/mypage-foundation-authenticated.yml')['jobs']['foundation_plan']['steps']
+        stage = next(step for step in steps if 'stage-legacy' in step.get('run', ''))
+        self.assertEqual(stage['env']['LEGACY_PLAN_HMAC_KEY'],
+                         "${{ github.event_name != 'pull_request' && secrets.MYPAGE_PLAN_HMAC_KEY || '' }}")
+
     # --- private directory and staged file -----------------------------------
 
     def test_private_directory_and_staged_file_are_owner_only(self):
@@ -642,6 +701,8 @@ class PrivateInputsTest(unittest.TestCase):
              'reader-wif-change'),
             ('inherited-token-creator', {'role': 'organizations/1/roles/tokens', 'members': ['user:someone@example.invalid']}, True,
              'impersonation'),
+            # Service account の IAM を変えられれば、自分に token の発行権限を付けて成り済ませる。
+            ('service-account-iam-admin', {'role': 'roles/iam.serviceAccountAdmin', 'members': [apply_sa]}, False, 'iam-regrant'),
         ):
             with self.subTest(case=name):
                 cloud = FakeCloud('mypage-dev')
@@ -661,6 +722,151 @@ class PrivateInputsTest(unittest.TestCase):
                 self.assertNotIn('PASS', out)
                 self.assertEqual(len(cloud.writes), writes)
         self.assertTrue(spec)
+
+    def ready(self, target='mypage-dev'):
+        cloud = FakeCloud(target)
+        run_bootstrap(cloud, target, apply=True)
+        cloud.add_versions()
+        self.assertEqual(run_bootstrap(cloud, target)[0], 0)
+        return cloud
+
+    def test_cloud_run_service_agent_is_blocked_unless_the_owner_passes_the_exact_reviewed_grant(self):
+        for target in inputs.TARGETS:
+            with self.subTest(target=target):
+                cloud = self.ready(target)
+                cloud.ancestors[0]['policy']['bindings'].append({'role': 'roles/run.serviceAgent', 'members': [cloud.run_agent()]})
+                writes = len(cloud.writes)
+                # Default deny: the official role still makes the target BLOCKED, and the exact tuple is only offered.
+                code, out, _ = run_bootstrap(cloud, target)
+                self.assertEqual(code, 3)
+                self.assertIn('BLOCKING-GRANT: ' + cloud.run_agent() + ' -> impersonation', out)
+                self.assertIn('REVIEWABLE-SERVICE-AGENT-GRANT: ' + cloud.review(), out)
+                self.assertNotIn('OWNER-REVIEWED', out)
+                # The owner's explicit, complete tuple excludes exactly that grant, and every run says so.
+                code, out, err = run_bootstrap(cloud, target, reviews=[cloud.review()])
+                self.assertEqual(code, 0, err)
+                self.assertIn('OWNER-REVIEWED-SERVICE-AGENT-GRANT: ' + cloud.review(), out)
+                self.assertIn('owner-reviewed service-agent grants: 1', out)
+                self.assertNotIn('BLOCKING-GRANT', out)
+                self.assertEqual(len(cloud.writes), writes)
+
+    def test_a_reviewed_grant_never_covers_another_project_identity_role_or_permission(self):
+        cloud = self.ready('core-dev')
+        agent = cloud.run_agent()
+        apply_sa = 'serviceAccount:terraform-dev-normal-apply@test-youtube-study-space.iam.gserviceaccount.com'
+        build_sa = 'serviceAccount:mypage-foundation-apply@test-youtube-study-space.iam.gserviceaccount.com'
+        prod_agent = 'serviceAccount:service-906336399194@serverless-robot-prod.iam.gserviceaccount.com'
+        cloud.ancestors[0]['policy']['bindings'].append({'role': 'roles/run.serviceAgent', 'members': [agent]})
+        rejected = {
+            'other-project': (cloud.review(project='youtube-study-space'), 'reviewed-grant-project'),
+            'production-agent-on-dev': (cloud.review(member=prod_agent), 'reviewed-grant-member'),
+            'terraform-apply-sa': (cloud.review(member=apply_sa), 'reviewed-grant-member'),
+            'image-build-sa': (cloud.review(member=build_sa), 'reviewed-grant-member'),
+            'name-pattern-only': (cloud.review(member='serviceAccount:service-1@serverless-robot-prod.iam.gserviceaccount.com'),
+                                  'reviewed-grant-member'),
+            'owner-role': (cloud.review(role='roles/owner'), 'reviewed-grant-role'),
+            'custom-role': (cloud.review(role='projects/test-youtube-study-space/roles/runAgent'), 'reviewed-grant-role'),
+            'non-risky-permission': (cloud.review(permissions=','.join(RUN_AGENT_RISKY + ['run.services.get'])),
+                                     'reviewed-grant-permissions'),
+            'extra-permission': (cloud.review(permissions=','.join(sorted(RUN_AGENT_RISKY + ['iam.serviceAccounts.signJwt']))),
+                                 'reviewed-grant-unmatched'),
+            'missing-permission': (cloud.review(permissions=','.join(RUN_AGENT_RISKY[1:])), 'reviewed-grant-unmatched'),
+            'unsorted': (cloud.review(permissions=','.join(reversed(RUN_AGENT_RISKY))), 'reviewed-grant-format'),
+            'field-order': ('role=roles/run.serviceAgent;' + cloud.review().split(';', 1)[1], 'reviewed-grant-format'),
+        }
+        for name, (review, reason) in rejected.items():
+            with self.subTest(case=name):
+                writes = len(cloud.writes)
+                code, out, err = run_bootstrap(cloud, 'core-dev', apply=True, reviews=[review])
+                self.assertEqual(code, 1)
+                self.assertIn('reason=' + reason, err)
+                self.assertNotIn('PASS', out)
+                self.assertEqual(len(cloud.writes), writes)
+        code, _, err = run_bootstrap(cloud, 'core-dev', reviews=[cloud.review(), cloud.review()])
+        self.assertEqual(code, 1)
+        self.assertIn('reason=reviewed-grant-duplicate', err)
+
+    def test_a_reviewed_grant_stops_when_the_live_grant_changes_shape(self):
+        agent_binding = lambda c, **extra: {'role': 'roles/run.serviceAgent', 'members': [c.run_agent()]} | extra
+        cases = {
+            'conditional': lambda c: c.ancestors[0]['policy']['bindings'].append(agent_binding(c, condition={'expression': 'true'})),
+            'inherited-from-organization': lambda c: c.ancestors.append(
+                {'type': 'organization', 'id': '1', 'policy': {'bindings': [agent_binding(c)]}}),
+            'role-gained-a-permission': lambda c: (c.ancestors[0]['policy']['bindings'].append(agent_binding(c)),
+                                                   c.roles['roles/run.serviceAgent'].append('iam.serviceAccounts.signJwt')),
+            'grant-removed': lambda c: None,
+        }
+        for name, change in cases.items():
+            for apply in (False, True):
+                with self.subTest(case=name, apply=apply):
+                    cloud = FakeCloud('mypage-dev')
+                    cloud.roles['roles/run.serviceAgent'] = list(cloud.roles['roles/run.serviceAgent'])
+                    change(cloud)  # Services, pool and secrets are missing too: writes would be planned.
+                    code, out, err = run_bootstrap(cloud, 'mypage-dev', apply=apply, reviews=[cloud.review()])
+                    self.assertEqual(code, 1)
+                    self.assertIn('reason=reviewed-grant-unmatched', err)
+                    self.assertNotIn('OWNER-REVIEWED', out)
+                    self.assertEqual(cloud.writes, [])
+        # A reviewed agent that also holds another risky role stays BLOCKED for that other grant.
+        cloud = self.ready('mypage-dev')
+        cloud.ancestors[0]['policy']['bindings'] += [agent_binding(cloud),
+                                                     {'role': 'roles/iam.serviceAccountAdmin', 'members': [cloud.run_agent()]}]
+        code, out, _ = run_bootstrap(cloud, 'mypage-dev', reviews=[cloud.review()])
+        self.assertEqual(code, 3)
+        self.assertIn('BLOCKING-GRANT: ' + cloud.run_agent() + ' -> iam-regrant', out)
+        # The official role misgranted to the Terraform identity is never reviewable.
+        cloud = self.ready('mypage-dev')
+        apply_sa = 'serviceAccount:mypage-foundation-apply@test-youtube-study-space.iam.gserviceaccount.com'
+        cloud.ancestors[0]['policy']['bindings'].append({'role': 'roles/run.serviceAgent', 'members': [apply_sa]})
+        code, out, _ = run_bootstrap(cloud, 'mypage-dev')
+        self.assertEqual(code, 3)
+        self.assertIn('BLOCKING-GRANT: ' + apply_sa, out)
+        self.assertNotIn('REVIEWABLE-SERVICE-AGENT-GRANT', out)
+
+    def test_cli_takes_each_reviewed_grant_explicitly_and_has_none_by_default(self):
+        with patch.object(bootstrap, 'bootstrap', return_value=0) as called:
+            self.assertEqual(bootstrap.main(['--target', 'core-dev', '--check']), 0)
+            self.assertEqual(called.call_args.kwargs['reviews'], [])
+            self.assertEqual(bootstrap.main(['--target', 'core-dev', '--check', '--reviewed-service-agent-grant', 'a',
+                                             '--reviewed-service-agent-grant', 'b']), 0)
+            self.assertEqual(called.call_args.kwargs['reviews'], ['a', 'b'])
+        # Only Google's official Cloud Run service agent role is in the reviewed catalog.
+        self.assertEqual(set(bootstrap.SERVICE_AGENT_ROLES), {'roles/run.serviceAgent'})
+
+    def test_not_found_means_missing_only_for_reads_that_allow_it(self):
+        def process(code, stderr):
+            return patch.object(bootstrap.subprocess, 'run', return_value=subprocess.CompletedProcess([], code, '', stderr))
+        cloud = bootstrap.Cloud()
+        with process(1, 'ERROR: NOT_FOUND: Requested entity was not found.'):
+            self.assertIsNone(cloud.read('p', 'secrets', 'describe', 's', missing_ok=True))
+            with self.assertRaisesRegex(bootstrap.Rejected, 'read-missing'):
+                cloud.read('p', 'secrets', 'get-iam-policy', 's')
+            with self.assertRaises(bootstrap.NotFound):
+                cloud.write(['gcloud', 'secrets', 'add-iam-policy-binding', 's'])
+        # A denial that mentions "not found" is never read as missing (it would be re-created blindly).
+        with process(1, 'ERROR: PERMISSION_DENIED: Permission denied (or the resource was not found).'):
+            with self.assertRaisesRegex(bootstrap.Rejected, 'gcloud-failed'):
+                cloud.read('p', 'secrets', 'describe', 's', missing_ok=True)
+        with process(0, ''):
+            self.assertEqual(cloud.read('p', 'projects', 'describe', 'p'), {})
+        with self.assertRaisesRegex(bootstrap.Rejected, 'write-failed'):
+            bootstrap.Cloud(lambda _args: None).write(['gcloud', 'services', 'enable', 'x'])
+
+    def test_a_not_found_write_is_partial_and_stops_every_later_step(self):
+        for failed in range(4, 9):
+            with self.subTest(failed_write=failed):
+                cloud = FakeCloud('core-dev')
+                with patch.object(bootstrap.subprocess, 'run', side_effect=gcloud_process(cloud, failed)):
+                    code, out, err = run_bootstrap(cloud, 'core-dev', apply=True, runner=bootstrap.default_runner)
+                self.assertEqual(code, 1)
+                self.assertIn('PARTIAL', err)
+                self.assertEqual(len(cloud.writes), failed)
+                self.assertNotIn('PASS', out)
+                self.assertNotIn('PENDING', out)
+                # The rerun reads afresh and completes from the failed step.
+                with patch.object(bootstrap.subprocess, 'run', side_effect=gcloud_process(cloud)):
+                    code, _, err = run_bootstrap(cloud, 'core-dev', apply=True, runner=bootstrap.default_runner)
+                self.assertEqual(code, 2, err)
 
     # --- workflow order ---------------------------------------------------------
 

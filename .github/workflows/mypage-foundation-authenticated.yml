@@ -170,7 +170,9 @@ jobs:
         env:
           PRIVATE_INPUTS_TARGET: ${{ inputs.target == 'production' && 'mypage-prod' || 'mypage-dev' }}
           PRIVATE_INPUTS_ROLE: plan
-          LEGACY_PLAN_HMAC_KEY: ${{ secrets.MYPAGE_PLAN_HMAC_KEY }}
+          # PR Plan never receives the Plan HMAC key (it builds no commitment); the
+          # Environment secret is withheld from the step, not merely ignored.
+          LEGACY_PLAN_HMAC_KEY: ${{ github.event_name != 'pull_request' && secrets.MYPAGE_PLAN_HMAC_KEY || '' }}
           LEGACY_RUNTIME_SETTINGS: ${{ secrets.MYPAGE_RUNTIME_SETTINGS_JSON }}
         run: python3 -I .github/scripts/terraform_private_inputs.py stage-legacy "$RUNNER_TEMP/mypage-foundation-private"
       - name: Validate private inputs before Terraform credentials

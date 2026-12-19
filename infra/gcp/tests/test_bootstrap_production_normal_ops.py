@@ -338,6 +338,20 @@ class ProductionBootstrap(unittest.TestCase):
         self.assertEqual({item["scope"] for item in grants}, {"projects/" + prod.PROJECT, "folders/123", "organizations/456"})
         self.assertTrue(all(item["condition"] == {"expression": "false"} for item in grants))
 
+    def test_hierarchy_inventory_includes_service_account_iam_changes(self):
+        # setIamPolicy on a service account can grant itself token creation: the same impersonation path.
+        ancestors = [{"type": "project", "id": prod.PROJECT}]
+        policy = {"bindings": [{"role": "roles/iam.serviceAccountAdmin",
+                                "members": ["serviceAccount:other@example.iam.gserviceaccount.com"]}]}
+        with patch.object(prod, "project_ancestors", return_value=ancestors), \
+             patch.object(prod, "gcloud", return_value=policy), \
+             patch.object(prod, "role_permissions",
+                          return_value={"iam.serviceAccounts.get", "iam.serviceAccounts.setIamPolicy"}):
+            grants = prod.hierarchy_impersonation_inventory("12345")
+        self.assertEqual([item["credential_permissions"] for item in grants], [["iam.serviceAccounts.setIamPolicy"]])
+        with self.assertRaises(ValueError):
+            prod.verify_hierarchy_impersonation(grants, None)
+
     def test_ancestor_inventory_uses_highest_scope_before_any_write(self):
         calls = []
         def gcloud(*args, missing=False):

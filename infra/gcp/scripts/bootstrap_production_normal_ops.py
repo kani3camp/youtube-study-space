@@ -356,11 +356,13 @@ def policy_analysis_scope(number):
     return root["type"], str(root["id"])
 
 
+# iam.serviceAccounts.setIamPolicy can grant itself any of the others on a
+# service account, so it is the same impersonation path and is inventoried too.
 IMPERSONATION_PERMISSIONS = {
     "iam.serviceAccounts.getAccessToken", "iam.serviceAccounts.getOpenIdToken",
     "iam.serviceAccounts.signBlob", "iam.serviceAccounts.signJwt",
     "iam.serviceAccounts.implicitDelegation", "iam.serviceAccountKeys.create",
-    "iam.serviceAccounts.actAs",
+    "iam.serviceAccounts.actAs", "iam.serviceAccounts.setIamPolicy",
 }
 
 
