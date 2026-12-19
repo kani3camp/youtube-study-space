@@ -244,7 +244,7 @@ go generate ./...
 
 ### 手動実行（ローカル確認用）
 ```bash
-# Fargate用バッチのローカルビルド例（arm64）
+# Fargate用バッチのローカルビルド例（arm64。Go をクロスコンパイルするので x86_64 ホストでも QEMU は不要）
 docker buildx build --platform linux/arm64 -f system/Dockerfile.fargate system --load
 ```
 

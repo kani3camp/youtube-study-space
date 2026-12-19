@@ -1,4 +1,8 @@
-FROM golang:1.27.5@sha256:6db9523eb7ed8157357b9730693b4f860d7b087b22b3beda68c31f222a90f3c4 AS build
+# NOTE: RUN を含むステージはビルドするホストのアーキテクチャ（$BUILDPLATFORM）で動かし、Go は CGO なしで
+# TARGETARCH 向けにクロスコンパイルする。arm64 のエミュレーション（QEMU）なしで amd64 のランナーから
+# linux/arm64 のイメージを作るため。最後のステージには RUN を置かず、COPY だけにする。
+# この形は aws-cdk/test/fargate-dockerfile.test.ts で検査している。
+FROM --platform=$BUILDPLATFORM golang:1.27.5@sha256:6db9523eb7ed8157357b9730693b4f860d7b087b22b3beda68c31f222a90f3c4 AS build
 ENV GOTOOLCHAIN=local
 WORKDIR /src
 
@@ -11,13 +15,14 @@ RUN --mount=type=cache,target=/go/pkg/mod go mod download
 # アプリコードをコピー
 COPY . .
 
-# Build for linux/${GOARCH}, static, no cgo
-ARG GOARCH=arm64
+# Build for linux/${TARGETARCH} (the --platform of the build), static, no cgo.
+# TARGETARCH is set by BuildKit; an empty value would silently build for the host, so fail instead.
+ARG TARGETARCH
 ARG BUILD_TARGET=./cmd/batch
-ENV CGO_ENABLED=0 GOOS=linux GOARCH=${GOARCH} GOCACHE=/root/.cache/go-build
+ENV CGO_ENABLED=0 GOOS=linux GOARCH=${TARGETARCH} GOCACHE=/root/.cache/go-build
 RUN --mount=type=cache,target=/go/pkg/mod \
   --mount=type=cache,target=/root/.cache/go-build \
-  go build -tags timetzdata -trimpath -ldflags="-s -w" -o /out/batch ${BUILD_TARGET}
+  test -n "$GOARCH" && go build -tags timetzdata -trimpath -ldflags="-s -w" -o /out/batch ${BUILD_TARGET}
 
 FROM gcr.io/distroless/static-debian12:nonroot@sha256:afa5c872c891853ca7fcf1f12c3edb23f7eeef36189728842dd51042ff57f7ab
 WORKDIR /app
