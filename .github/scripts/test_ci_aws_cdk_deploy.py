@@ -168,9 +168,10 @@ class AwsCdkDeployWorkflowTest(unittest.TestCase):
             self.assertNotIn('cache', step.get('with', {}))
         node = next(s for s in steps if s.get('uses', '').startswith('actions/setup-node@'))
         self.assertIs(node['with']['package-manager-cache'], False)
-        qemu = next(s for s in steps if s.get('uses', '').startswith('docker/setup-qemu-action@'))
-        self.assertIs(qemu['with']['cache-image'], False)
-        self.assertRegex(qemu['with']['image'], r'@sha256:[0-9a-f]{64}$')
+        # 日次バッチの arm64 イメージは Dockerfile.fargate でクロスコンパイルするので、エミュレーションを入れない
+        # （遅いうえ、資格情報のあるジョブで動く外部イメージが増える）。Dockerfile 側の形は aws-cdk/test で検査する。
+        for step in steps:
+            self.assertNotRegex(str(step), r'(?i)qemu|binfmt')
 
     def test_every_action_is_pinned_to_a_commit(self):
         for workflow in (self.caller, self.reusable):
