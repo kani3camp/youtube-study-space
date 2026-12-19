@@ -9,9 +9,6 @@ on:
       room_image_prompt:
         required: true
         type: boolean
-      menu_image_generator:
-        required: true
-        type: boolean
       video_maker_simulator:
         required: true
         type: boolean
@@ -88,37 +85,6 @@ jobs:
 
       - name: Build CLI
         run: go build -o /dev/null ./cmd/room-image-prompt
-
-  menu-image-generator-lint-build:
-    name: Menu Image Generator Lint & Build
-    if: ${{ inputs.menu_image_generator }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    defaults:
-      run:
-        working-directory: tools/menu-image-generator
-    steps:
-      - uses: actions/checkout@v7
-      - name: Setup pnpm
-        uses: pnpm/action-setup@v6
-        with:
-          package_json_file: tools/menu-image-generator/package.json
-      - name: Setup Node
-        uses: actions/setup-node@v7
-        with:
-          node-version-file: .node-version
-          cache: "pnpm"
-          cache-dependency-path: tools/menu-image-generator/pnpm-lock.yaml
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
-        env:
-          # 依存関係インストール時（lint/build 用）はブラウザ不要のため Chromium ダウンロードをスキップ（タイムアウト防止）
-          PUPPETEER_SKIP_CHROMIUM_DOWNLOAD: 1
-          PUPPETEER_SKIP_DOWNLOAD: 1
-      - name: Run lint
-        run: pnpm lint
-      - name: Run build
-        run: pnpm build
 
   video-maker-simulator-check:
     name: Video Maker Simulator Lint, Typecheck & Build

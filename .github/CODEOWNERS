@@ -1,0 +1,93 @@
+# ここに一致するパスを変える PR は、マージの前にオーナーの Approve が要る。
+# GitHub がマージを止めるのは、require_code_owner_review を有効にしたルールセットの対象ブランチ。
+#
+# 分類の正本は AGENTS.md の Merge boundary（人間専用のカテゴリ）。両者は同じ PR でそろえる。
+# パスで表せない変更（通常の処理の変更が削除・保持・再生成防止の意味を変える場合など）は、
+# ここに一致しなくても AGENTS.md の分類に従う。
+#
+# 後の行が優先されるため、所有者を外す行（所有者のない行）は書かない。
+# 先頭に / のないパターンは、どの階層でも一致する。
+
+# ---- このファイル（GitHub が CODEOWNERS を読む候補の場所すべて）
+/.github/CODEOWNERS                           @kani3camp
+/CODEOWNERS                                   @kani3camp
+/docs/CODEOWNERS                              @kani3camp
+
+# ---- エージェントの指示・ルール・スキル
+/.github/copilot-instructions.md              @kani3camp
+/.github/instructions/                        @kani3camp
+/.github/agents/                              @kani3camp
+/.github/hooks/                               @kani3camp
+/.github/copilot/                             @kani3camp
+/.github/skills/                              @kani3camp
+AGENTS*.md                                    @kani3camp
+CLAUDE*.md                                    @kani3camp
+GEMINI.md                                     @kani3camp
+SKILL.md                                      @kani3camp
+.agents/                                      @kani3camp
+.claude/                                      @kani3camp
+.codex/                                       @kani3camp
+.cursor/                                      @kani3camp
+.cursorrules                                  @kani3camp
+.gemini/                                      @kani3camp
+.mcp.json                                     @kani3camp
+/system/AI_COLLABORATION_GUIDE.md             @kani3camp
+
+# ---- CI/CD・配備・インフラ・配備するイメージの定義
+/.github/workflows/                           @kani3camp
+/.github/actions/                             @kani3camp
+/.github/scripts/                             @kani3camp
+/.github/ci-validation/                       @kani3camp
+/.github/codeql/                              @kani3camp
+/.github/dependabot.yml                       @kani3camp
+/.node-version                                @kani3camp
+/aws-cdk/                                     @kani3camp
+/infra/                                       @kani3camp
+Dockerfile*                                   @kani3camp
+*.Dockerfile                                  @kani3camp
+.dockerignore                                 @kani3camp
+/system/scripts/                              @kani3camp
+/tools/ci/                                    @kani3camp
+/formal-spec/fsl/scripts/                     @kani3camp
+/formal-spec/fsl/VERSION                      @kani3camp
+/formal-spec/fsl/SOURCE_COMMIT                @kani3camp
+/formal-spec/fsl/RUST_TOOLCHAIN               @kani3camp
+
+# ---- MyPage のリリース設定・配備
+/docs/mypage/release/*.json                   @kani3camp
+/mypage/scripts/check-release-config.mjs      @kani3camp
+/mypage/scripts/hosting-release-config.mjs    @kani3camp
+/mypage/scripts/prepare-hosting.mjs           @kani3camp
+/mypage/scripts/hosting-smoke.py              @kani3camp
+/mypage/scripts/test_hosting_smoke.py         @kani3camp
+/mypage/src/release-config*                   @kani3camp
+/mypage/src/hosting*                          @kani3camp
+/mypage/src/prepare-hosting.test.ts           @kani3camp
+/mypage/src/public-policy-config.ts           @kani3camp
+
+# ---- 認可・セキュリティルール
+/firebase/firestore.rules                     @kani3camp
+/firebase/firestore.rules.test.mjs            @kani3camp
+*.rules                                       @kani3camp
+# 配備する Rules のファイルを指定する設定
+firebase.json                                 @kani3camp
+
+# ---- プライバシー削除・保持の文書
+/docs/privacy/                                @kani3camp
+/docs/mypage/support-delete-inventory.md      @kani3camp
+/docs/mypage/support-delete.md                @kani3camp
+/docs/mypage/support-operator.md              @kani3camp
+/docs/mypage/service-access-control.md        @kani3camp
+
+# ---- 削除の専用実装（受付・実行・受付の認可・再生成の防止）
+/system/core/supportdelete/                   @kani3camp
+/system/core/serviceaccess/                   @kani3camp
+/system/cmd/mypage-support-delete/            @kani3camp
+/system/cmd/mypage-support-operator/          @kani3camp
+/system/cmd/mypage-metadata-cleanup/          @kani3camp
+/system/cmd/service-access-control/           @kani3camp
+/system/core/mypage/access*                   @kani3camp
+/system/core/mypage/support*                  @kani3camp
+/system/core/mypage/current_deletion*         @kani3camp
+/system/core/mypage/metadata_cleanup*         @kani3camp
+/system/core/mybigquery/current_user_deletion*  @kani3camp
