@@ -648,7 +648,10 @@ func (app *WorkspaceApp) GetRecentUserSittingTimeForSeat(ctx context.Context, us
 	return totalEntryDuration, nil
 }
 
+// BanUser は、userID を YouTube でブロックする。
+// 取得済みのページに残っている本人の発言は、ブロックに失敗しても、しばらく処理しない（recentBlocks）。
 func (app *WorkspaceApp) BanUser(ctx context.Context, userID string) error {
+	app.recentBlocks.add(userID, app.currentTime())
 	if err := app.LiveChatBot.BanUser(ctx, userID); err != nil {
 		return fmt.Errorf("in BanUser: %w", err)
 	}

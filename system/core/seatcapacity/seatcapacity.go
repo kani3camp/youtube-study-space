@@ -19,6 +19,10 @@ import (
 //go:embed room-capacities.json
 var roomCapacitiesJSON []byte
 
+// MaxSeats は、一般席・メンバー席それぞれに受け付ける席数の上限。誤った席数の要求で、空席を探す処理などの負荷が際限なく増えるのを防ぐ。
+// 通常の運用で必要になる席数より十分に大きくし、部屋を増やしても届かないことをテストで確かめる。
+const MaxSeats = 1000
+
 // SeatTypeCapacity は、一般席またはメンバー席の定員。
 type SeatTypeCapacity struct {
 	// BasicSeats は、常に表示する基本の部屋の席数の合計。

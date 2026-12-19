@@ -76,6 +76,11 @@ func CommandUnused(username string) string {
 	return engine.TranslateDefault("command:unused", username)
 }
 
+// CommandSeatChanged: key "command:seat-changed"
+func CommandSeatChanged(username string, seat string, command string) string {
+	return engine.TranslateDefault("command:seat-changed", username, seat, command)
+}
+
 // CommandSent: key "command:sent"
 func CommandSent(username string) string {
 	return engine.TranslateDefault("command:sent", username)

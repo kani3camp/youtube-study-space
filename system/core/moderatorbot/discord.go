@@ -106,8 +106,13 @@ func (bot *DiscordBot) send(ctx context.Context, message string) error {
 	if err != nil {
 		return err
 	}
-	if _, err := session.ChannelMessageSend(bot.textChannelID, message, discordgo.WithContext(ctx)); err != nil {
-		return fmt.Errorf("in session.ChannelMessageSend: %w", err)
+	_, err = session.ChannelMessageSendComplex(bot.textChannelID, &discordgo.MessageSend{
+		Content: message,
+		// NOTE: 本文には視聴者の文章が入るため、利用者・役割・全員へのメンションは、どれも通知を鳴らさない。
+		AllowedMentions: &discordgo.MessageAllowedMentions{Parse: []discordgo.AllowedMentionType{}},
+	}, discordgo.WithContext(ctx))
+	if err != nil {
+		return fmt.Errorf("in session.ChannelMessageSendComplex: %w", err)
 	}
 	return nil
 }
