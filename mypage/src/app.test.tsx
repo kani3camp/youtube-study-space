@@ -943,7 +943,7 @@ describe('app interactive flows', () => {
 			expect(document.body.textContent).not.toContain('おかえりなさい')
 			expect(document.body.textContent).not.toContain('読書')
 			expect(document.body.textContent).toContain(
-				'プライバシーポリシーと利用規約が更新されています。',
+				'プライバシーポリシーまたは利用規約が更新されています。',
 			)
 			const start = button('YouTubeでログイン')
 			expect(start?.disabled).toBe(true)

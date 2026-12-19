@@ -169,7 +169,7 @@ bash infra/mypage-platform/scripts/check-local.sh
 bash infra/mypage-oauth-ttl/scripts/check-local.sh
 ```
 
-`infra/mypage-platform/scripts/check-local.sh` runs the `infra/mypage-platform/{tests,scripts}` unit tests, `terraform fmt -check -diff -recursive infra/mypage-platform`, cross-root/environment `.terraform.lock.hcl` `cmp` checks, `init -backend=false -input=false -lockfile=readonly` / `validate` / `test` for `dev` and `prod`, and the native contract checks (`check-foundation-native.py` and `check-read-metrics-native.py`). For `infra/gcp/`, see [`infra/gcp/README.md`](infra/gcp/README.md) for the matching credentialless `fmt`/`init`/`validate` and Python contract test commands.
+`infra/mypage-platform/scripts/check-local.sh` runs the `infra/mypage-platform/{tests,scripts}` unit tests, `terraform fmt -check -diff -recursive infra/mypage-platform`, cross-root/environment `.terraform.lock.hcl` `cmp` checks, `init -backend=false -input=false -lockfile=readonly` / `validate` / `test` for `dev` and `prod`, and the native contract checks (`check-foundation-native.py`, `check-read-metrics-native.py`, and `check-secret-rotation-native.py`). For `infra/gcp/`, see [`infra/gcp/README.md`](infra/gcp/README.md) for the matching credentialless `fmt`/`init`/`validate` and Python contract test commands.
 
 Do not run authenticated `terraform apply` or mutate remote State unless explicitly authorized; normal Plan/Apply runs through the protected GitHub Actions workflow (`terraform.yml`).
 
