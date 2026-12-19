@@ -71,7 +71,7 @@ Hosting の画像接続先一覧（`img-src` 専用で `script` / `connect` / `f
 | 設定の用途 | 項目 | 受け渡し・検証 |
 | --- | --- | --- |
 | public browser | `VITE_FIREBASE_API_KEY/AUTH_DOMAIN/PROJECT_ID/APP_ID`, `VITE_APP_CHECK_SITE_KEY` | 公開 Web app 設定（secret / admin key / debug token 不可）。project 番号と app、登録 domain は別途照合 |
-| 同意版 | browser [`public-policy-config.ts`](../../../mypage/src/public-policy-config.ts) の `POLICY_VERSIONS`<br>server [`policy.go`](../../../system/core/mypage/policy.go) の `CurrentPrivacyPolicyVersion` / `CurrentTermsVersion` | 本文と同じくソースの定数で管理し、環境変数やマニフェストでは設定しない。両者の一致は `public-policy-config.test.ts` で検査。本文を改訂して再同意を求めるときは両方の版を上げ、[同意版を変える配備](#同意版を変える配備)の順で反映する。再同意を求めない改定（第17節の「従来の同意の範囲を超える重要な変更」に当たらないもの）では版を変えず、`POLICY_PRIVACY_REVISED_DATE` だけを本番で公開する日へ更新する |
+| 同意版 | browser [`public-policy-config.ts`](../../../mypage/src/public-policy-config.ts) の `POLICY_VERSIONS`<br>server [`policy.go`](../../../system/core/mypage/policy.go) の `CurrentPrivacyPolicyVersion` / `CurrentTermsVersion` | 本文と同じくソースの定数で管理し、環境変数やマニフェストでは設定しない。両者の一致は `public-policy-config.test.ts` で検査。本文を改訂して再同意を求めるときは両方の版を上げ、[同意版を変える配備](#同意版を変える配備)の順で反映する |
 | origin | `MYPAGE_PUBLIC_ORIGIN`<br>analytics 用 `VITE_MYPAGE_PUBLIC_ORIGIN` | 環境ごとの固定 HTTPS origin（Host / Origin をクライアントヘッダーから推測しない） |
 | server identity | `MYPAGE_ENVIRONMENT/REGION/PROJECT_NUMBER/WEB_APP_ID/SIGNER_EMAIL`, `GOOGLE_CLOUD_PROJECT` | `development`=`asia-southeast2`、`production`=`asia-northeast2`。signer は選択プロジェクトのもの |
 | server secret | `MYPAGE_OAUTH_CLIENT_ID/CLIENT_SECRET`, 任意 `MYPAGE_YOUTUBE_API_KEY` | 承認済みの秘密情報供給境界から渡し、repo・チャット・公開成果物・Vite に入れない |
@@ -97,7 +97,7 @@ Hosting の画像接続先一覧（`img-src` 専用で `script` / `connect` / `f
 確定済みの事項:
 
 - 受付担当は運営者本人（らいど開発）が担う。返信は元の窓口から行い、内部目標は数営業日以内とする（公開約束は受付から7暦日以内）。通知先・保管場所・閲覧権限・保持期間・削除方法の実値は0A初回リリース前に実フォームで確定し、受信・返信の到達を実証する。
-- 公開本文は privacy v3 / terms v1 とする。v1 は2026-11-17に運営者が正式承認した。v2 は、OpenAI API への情報の送信を第8節「AIサービスへの送信」などに明記する改定で、文面と再同意を求めることを2026-12-16に運営者が確認した。v3 は、入室のコマンドに書かれた入室時間を読み取るため、そのコマンドの作業名を OpenAI API へ送ることを第3節と第8節に足す改定で、再同意を求める（利用規約は改定しない）。v3 の本番公開（2026-12-19）の後、第3節に、作業名と作業の時間帯を特定の利用者を識別できない統計（作業の種類ごとの件数など）にしてサービスの改善に使う目的を足した。取得・保存する情報と送信先を変えず、すでに第3節にある作業名の集計と第12節の集計値の保持の範囲で、統計にして使う目的を明示する書き足しのため、第17節の重要な変更に当たらないとして版は v3 のまま再同意を求めず、最終改定日だけを更新する。施行日は初回本番公開日（両文書同日）、プライバシーポリシーの最終改定日は2026-12-20とする。
+- 公開本文は privacy v4 / terms v1 とする。v1 は2026-11-17に運営者が正式承認した。v2 は、OpenAI API への情報の送信を第8節「AIサービスへの送信」などに明記する改定で、文面と再同意を求めることを2026-12-16に運営者が確認した。v3 は、入室のコマンドに書かれた入室時間を読み取るため、そのコマンドの作業名を OpenAI API へ送ることを第3節と第8節に足す改定で、再同意を求める（利用規約は改定しない）。v4 は、作業名をもとに作業の種類ごとの件数を時間帯別に集計し、特定の利用者を識別できない形で運営内部の改善に使う目的を第3節に足す改定で、あわせて、ライブチャットでコマンドを使う方への適用（第1節）、OpenAI と Discord が米国の事業者であることと外国にある第三者への提供について法令で定める情報を求めに応じて提供すること（第8節）、運営者・モデレーターへの通知の内容と保存（第8節・第10節・第12節）、外的環境の把握（第14節）を明記する。再同意を求める（利用規約は改定しない）。施行日は初回本番公開日（両文書同日）、プライバシーポリシーの最終改定日は、その版を本番に公開する日とする（`POLICY_PRIVACY_REVISED_DATE`）。
 
 ---
 
@@ -190,7 +190,7 @@ Go 変更の必須検査は [AGENTS.md](../../../AGENTS.md) に従い生成後�
   - 揃えた後は、すでに開いている旧版のタブを再読み込みしてもらい、実ブラウザで両方の経路（ログインの開始と、依頼の本人確認のリンク）を確認します。
 - Backend は旧環境変数 `MYPAGE_PRIVACY_VERSION` / `MYPAGE_TERMS_VERSION` を参照せず、Terraform もこの 2 変数を Cloud Run に設定しません。既存の Service に残っている場合、次の基盤 Plan は 2 変数だけを外す in-place update を計画し、Plan 契約はこの更新だけを許可します（image・他の環境変数とその順序・Secret 参照・権限・トラフィックの変更や置換が混ざれば停止します。2 変数が消えた後は該当しないため、許可は一度で失効します）。この Apply は新しいリビジョンを作るため、実行中は `Deploy MyPage API` を走らせないでください。
 - GitHub Environment の `MYPAGE_RUNTIME_SETTINGS_JSON` に残る旧 `privacy_version` / `terms_version` は読み込み時に除外されるため、編集は不要です。
-- 同意版が変わると、旧版で同意したアカウントは次回ログイン時に再同意を求められます（DEV の旧版は `dev-draft-*-30102f3`、本番のプライバシーポリシーの旧版は `v1` と `v2`）。ログイン中の利用者は、ページを開き直したとき、または次のマイページ取得で `PRIVACY_RECONSENT_REQUIRED` を受け、ログアウトしてログイン画面で更新の案内とあらためての同意を求められます。同意を記録した後は、同じアカウントで続けて使えます。
+- 同意版が変わると、旧版で同意したアカウントは次回ログイン時に再同意を求められます（DEV の旧版は `dev-draft-*-30102f3`、本番のプライバシーポリシーの旧版は `v1`〜`v3`）。ログイン中の利用者は、ページを開き直したとき、または次のマイページ取得で `PRIVACY_RECONSENT_REQUIRED` を受け、ログアウトしてログイン画面で更新の案内とあらためての同意を求められます。同意を記録した後は、同じアカウントで続けて使えます。
 
 ### 静的配信キャッシュの仕様
 

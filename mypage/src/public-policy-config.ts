@@ -4,14 +4,13 @@
 // 利用者が同意する本文の版。サーバーは同意時の版を記録し、現在の版と異なる場合は再同意を求める。
 // 本文を改訂して再同意を求めるときに上げ、system/core/mypage/policy.go の定数も同じ値にする
 // （public-policy-config.test.ts で照合する）。
-export const POLICY_VERSIONS = { privacy: 'v3', terms: 'v1' } as const
+export const POLICY_VERSIONS = { privacy: 'v4', terms: 'v1' } as const
 
 // 両文書の施行日（YYYY-MM-DD）。初回本番公開日とする。
 // 未設定のときは施行日を表示しない。本番向け設定の事前検査では有効な日付の設定を必須とする。
 export const POLICY_EFFECTIVE_DATE: string | undefined = '2026-11-22'
 
-// プライバシーポリシーの最終改定日（YYYY-MM-DD）。プライバシーポリシーの本文を改定したときに、
-// 本番で公開する日へ更新する（版を上げずに再同意を求めない改定でも更新する）。
+// プライバシーポリシーの最終改定日（YYYY-MM-DD）。プライバシーポリシーの版を上げるときに更新し、
 // プライバシーポリシーの末尾にだけ表示する（利用規約には表示しない）。未設定のときは表示しない。
 export const POLICY_PRIVACY_REVISED_DATE: string | undefined = '2026-12-20'
 

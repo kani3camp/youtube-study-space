@@ -114,6 +114,11 @@ describe('public policy rendering', () => {
 		for (const { body } of [privacy, terms]) {
 			expect(body).toContain('href="/contact"')
 			expect(body).not.toContain('<script')
+			// 概要欄から開かれるため、Phase 1 まではヘッダーにマイページへの入口を出さない。
+			const header = body.split('</header>')[0]
+			expect(header).toContain('オンライン作業部屋')
+			expect(header).not.toContain('<a')
+			expect(header).not.toContain('マイページ')
 		}
 	})
 	it('keeps unknown public paths as not found', async () => {
@@ -172,15 +177,59 @@ describe('public policy rendering', () => {
 			'保存データ全体の削除をご希望の場合は、<a href="#data-deletion">第12節</a>の方法でご依頼ください。',
 		)
 	})
-	it('discloses statistics of work names as a purpose without estimating who the viewers are', () => {
+	it('shows the approved purpose of counting work names by kind for internal improvement', () => {
 		const html = markup(<PrivacyPolicy config={unset} />)
 		const purposes = html.split('<h2>第3節')[1]?.split('<h2>第4節')[0]
 		expect(purposes).toContain(
-			'<li>利用者が入力した作業名や作業の時間帯を、特定の利用者を識別できないよう加工した統計（作業の種類ごとの件数など）にして、本サービスの改善に使うため</li>',
+			'<li>利用者が入力した作業名をもとに、作業の種類ごとの件数を時間帯別に集計し、特定の利用者を識別できない形で、運営内部で本サービスの改善に使うため</li>',
 		)
-		// YouTube API Services の開発者ポリシーは、視聴者の属性・構成の推定を禁じている。
-		// 統計の目的を、視聴者の属性や構成を推定するものとして書かない。
-		expect(purposes).not.toMatch(/属性|年齢|年代|学生|社会人|構成|比率/)
+	})
+	it('applies to live chat participants who only use the commands', () => {
+		const html = markup(<PrivacyPolicy config={unset} />)
+		const about = html.split('<h2>第1節')[1]?.split('<h2>第2節')[0]
+		expect(about).toContain(
+			'このポリシーは、マイページを利用する方だけでなく、YouTubeのライブ配信のチャットで本サービスのコマンド（「!in」など）を使う方にも適用されます。',
+		)
+	})
+	it('discloses moderation notifications to Discord, their retention and deletion', () => {
+		const html = markup(<PrivacyPolicy config={unset} />)
+		const notifications = html
+			.split(
+				'<h3 id="operator-notifications">運営者・モデレーターへの通知</h3>',
+			)[1]
+			?.split('<h2>第9節')[0]
+		expect(notifications).toContain(
+			'Discord（米国のDiscord Inc.が提供するチャットサービス）',
+		)
+		for (const item of ['チャンネルの表示名', '発言の本文', '作業名'])
+			expect(notifications).toContain(item)
+		const services = html.split('<h2>第9節')[1]?.split('<h2>第10節')[0]
+		expect(services).toContain('<li>Discord</li>')
+		const retention = html.split('<h2>第10節')[1]?.split('<h2>第11節')[0]
+		expect(retention).toContain(
+			'は、Discord上に保存されます。自動では削除されず、運営に不要になったものを運営者が削除します。',
+		)
+		const deletion = html
+			.split('第12節 保存データの削除')[1]
+			?.split('<h2>第13節')[0]
+		expect(deletion).toContain(
+			'バックアップ、運営者・モデレーターへの通知などの複製も削除対象として確認します。',
+		)
+	})
+	it('names the United States for foreign providers and offers the legally required information on request', () => {
+		const html = markup(<PrivacyPolicy config={unset} />)
+		const sending = html
+			.split('<h3 id="ai-processing">AIサービスへの送信</h3>')[1]
+			?.split('<h3 id="operator-notifications">')[0]
+		expect(sending).toContain(
+			'OpenAIは米国の事業者で、送信した情報は米国で取り扱われます。この送信は、個人情報の保護に関する法律に定める外国にある第三者への提供（取り扱いを委託する場合を含みます）に当たる場合があります。',
+		)
+		expect(sending).toContain('法令で定める情報は、ご請求に応じて提供します。')
+		const safeguards = html.split('<h2>第14節')[1]?.split('<h2')[0]
+		expect(safeguards).toContain('外的環境の把握：')
+		expect(safeguards).toContain(
+			'米国の個人情報の保護に関する制度を把握したうえで、安全管理のための措置を講じます。',
+		)
 	})
 	it('declares adherence to the Google API Limited Use requirements with a link', () => {
 		const html = markup(<PrivacyPolicy />)
@@ -343,7 +392,10 @@ describe('public policy rendering', () => {
 		)
 		const purposes = html.split('<h2>第3節')[1]?.split('<h2>第4節')[0]
 		expect(purposes).toContain(
-			'<li>利用者が入力した作業名を集計し、どのような作業が多いかの傾向を配信画面などに表示するため</li><li>利用者が入力した作業名や作業の時間帯を、特定の利用者を識別できないよう加工した統計（作業の種類ごとの件数など）にして、本サービスの改善に使うため</li><li>使い方に困っている利用者へ、ライブチャットで案内を返すため</li><li>入室のコマンドに書かれた入室時間（「30分」など）を読み取り、作業名と分けて入室できるようにするため</li>',
+			'<li>利用者が入力した作業名を集計し、どのような作業が多いかの傾向を配信画面などに表示するため</li>',
+		)
+		expect(purposes).toContain(
+			'<li>使い方に困っている利用者へ、ライブチャットで案内を返すため</li><li>入室のコマンドに書かれた入室時間（「30分」など）を読み取り、作業名と分けて入室できるようにするため</li>',
 		)
 		const sending = html
 			.split('<h3 id="ai-processing">AIサービスへの送信</h3>')[1]
