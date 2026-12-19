@@ -184,6 +184,13 @@ describe('public policy rendering', () => {
 			'<li>利用者が入力した作業名をもとに、作業の種類ごとの件数を時間帯別に集計し、特定の利用者を識別できない形で、運営内部で本サービスの改善に使うため</li>',
 		)
 	})
+	it('shows the approved purpose of turning usage records into statistics for improvement and operation', () => {
+		const html = markup(<PrivacyPolicy config={unset} />)
+		const purposes = html.split('<h2>第3節')[1]?.split('<h2>第4節')[0]
+		expect(purposes).toContain(
+			'<li>入室・退室の時刻や作業時間などの本サービスの利用記録を、特定の利用者を識別できない統計に加工して、本サービスの改善や運営の判断に使うため</li>',
+		)
+	})
 	it('applies to everyone who posts in the live chat or supports the channel, not only command users', () => {
 		const html = markup(<PrivacyPolicy config={unset} />)
 		const about = html.split('<h2>第1節')[1]?.split('<h2>第2節')[0]
