@@ -10,9 +10,10 @@ export const POLICY_VERSIONS = { privacy: 'v3', terms: 'v1' } as const
 // 未設定のときは施行日を表示しない。本番向け設定の事前検査では有効な日付の設定を必須とする。
 export const POLICY_EFFECTIVE_DATE: string | undefined = '2026-11-22'
 
-// プライバシーポリシーの最終改定日（YYYY-MM-DD）。プライバシーポリシーの版を上げるときに更新し、
+// プライバシーポリシーの最終改定日（YYYY-MM-DD）。プライバシーポリシーの本文を改定したときに、
+// 本番で公開する日へ更新する（版を上げずに再同意を求めない改定でも更新する）。
 // プライバシーポリシーの末尾にだけ表示する（利用規約には表示しない）。未設定のときは表示しない。
-export const POLICY_PRIVACY_REVISED_DATE: string | undefined = '2026-12-19'
+export const POLICY_PRIVACY_REVISED_DATE: string | undefined = '2026-12-20'
 
 export function isValidCalendarDate(value: unknown): value is string {
 	if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value))

@@ -172,6 +172,16 @@ describe('public policy rendering', () => {
 			'保存データ全体の削除をご希望の場合は、<a href="#data-deletion">第12節</a>の方法でご依頼ください。',
 		)
 	})
+	it('discloses statistics of work names as a purpose without estimating who the viewers are', () => {
+		const html = markup(<PrivacyPolicy config={unset} />)
+		const purposes = html.split('<h2>第3節')[1]?.split('<h2>第4節')[0]
+		expect(purposes).toContain(
+			'<li>利用者が入力した作業名や作業の時間帯を、特定の利用者を識別できないよう加工した統計（作業の種類ごとの件数など）にして、本サービスの改善に使うため</li>',
+		)
+		// YouTube API Services の開発者ポリシーは、視聴者の属性・構成の推定を禁じている。
+		// 統計の目的を、視聴者の属性や構成を推定するものとして書かない。
+		expect(purposes).not.toMatch(/属性|年齢|年代|学生|社会人|構成|比率/)
+	})
 	it('declares adherence to the Google API Limited Use requirements with a link', () => {
 		const html = markup(<PrivacyPolicy />)
 		expect(html).toContain(
@@ -318,7 +328,7 @@ describe('public policy rendering', () => {
 			'施行日：<time dateTime="2026-11-22">2026-11-22</time>',
 		)
 		expect(privacy).toContain(
-			'最終改定日：<time dateTime="2026-12-19">2026-12-19</time>',
+			'最終改定日：<time dateTime="2026-12-20">2026-12-20</time>',
 		)
 		expect(terms).toContain(
 			'施行日：<time dateTime="2026-11-22">2026-11-22</time>',
@@ -333,7 +343,7 @@ describe('public policy rendering', () => {
 		)
 		const purposes = html.split('<h2>第3節')[1]?.split('<h2>第4節')[0]
 		expect(purposes).toContain(
-			'<li>利用者が入力した作業名を集計し、どのような作業が多いかの傾向を配信画面などに表示するため</li><li>使い方に困っている利用者へ、ライブチャットで案内を返すため</li><li>入室のコマンドに書かれた入室時間（「30分」など）を読み取り、作業名と分けて入室できるようにするため</li>',
+			'<li>利用者が入力した作業名を集計し、どのような作業が多いかの傾向を配信画面などに表示するため</li><li>利用者が入力した作業名や作業の時間帯を、特定の利用者を識別できないよう加工した統計（作業の種類ごとの件数など）にして、本サービスの改善に使うため</li><li>使い方に困っている利用者へ、ライブチャットで案内を返すため</li><li>入室のコマンドに書かれた入室時間（「30分」など）を読み取り、作業名と分けて入室できるようにするため</li>',
 		)
 		const sending = html
 			.split('<h3 id="ai-processing">AIサービスへの送信</h3>')[1]
