@@ -16,7 +16,43 @@ var schemePattern = regexp.MustCompile(`(?i)[a-z][a-z0-9+.\-]*://`)
 // 含む文は、個人に結び付く情報の可能性があるため外部へ送らない。
 func ContainsSensitiveText(text string) bool {
 	folded := foldFullWidth(text)
-	return strings.Contains(folded, "@") || schemePattern.MatchString(folded) || containsDomain(folded) || hasLongDigitRun(folded)
+	return strings.Contains(folded, "@") || schemePattern.MatchString(folded) || hasJoinedLabelSeparator(folded) || hasLongDigitRun(folded)
+}
+
+// hasJoinedLabelSeparator は、ドメイン名の区切りになる文字（`.`・`。`・`．`・`｡`）の両側に、空白以外の文字がある文かを返す。
+// `．` は foldFullWidth で `.` にそろえてから調べる。
+//
+// ドメインかどうかは見分けない。トップレベルドメインの一覧にない名前（`nas.local`）、一覧より新しいトップレベルドメイン、
+// 助詞やハイフンを続けて書いたもの（`例え.みんなの資料`・`example.com-資料`）、国際化ドメインの多様な文字など、
+// 見分けようとすると取りこぼしが残るため。送らなければ AI を使わないだけで利用者に害はないので、
+// ふつうの文（`英語の長文。数学も`）も送らない側に倒す。
+// 例外は、左右がどちらも数字の小数（`1.5h`・`3.5時間`）だけとする。
+func hasJoinedLabelSeparator(text string) bool {
+	runes := []rune(text)
+	for i := 1; i+1 < len(runes); i++ {
+		if !isLabelSeparator(runes[i]) {
+			continue
+		}
+		left, right := runes[i-1], runes[i+1]
+		if unicode.IsSpace(left) || unicode.IsSpace(right) {
+			continue
+		}
+		if isASCIIDigit(left) && isASCIIDigit(right) {
+			continue
+		}
+		return true
+	}
+	return false
+}
+
+// isLabelSeparator は、IDNA がドメイン名のラベルの区切りとして認める文字かを返す。
+func isLabelSeparator(r rune) bool {
+	return r == '.' || r == '\u3002' || r == '\uff0e' || r == '\uff61'
+}
+
+// isASCIIDigit は、半角の数字かを返す。全角の数字は foldFullWidth で半角にそろえてある。
+func isASCIIDigit(r rune) bool {
+	return r >= '0' && r <= '9'
 }
 
 // foldFullWidth は、全角の ASCII 記号・英数字と全角スペースを半角にそろえる。

@@ -23,8 +23,8 @@ func TestClassify_SendsOnlyOrdinaryMessages(t *testing.T) {
 		{"sentence_with_a_decimal_number", "3.5 hours studied", "3.5 hours studied"},
 		{"keycap_next_to_words", "1️⃣ 番に座りたい", "1️⃣ 番に座りたい"},
 		{"ordinary_work_name", "資格の勉強 30分", "資格の勉強 30分"},
-		{"ordinary_sentence_with_a_period", "英語の長文。数学も", "英語の長文。数学も"},
-		{"period_before_a_word_that_is_not_a_tld", "第3章.練習問題", "第3章.練習問題"},
+		{"sentence_ending_with_a_period", "英語の長文を読んだ。", "英語の長文を読んだ。"},
+		{"period_followed_by_a_space", "英語の長文。 数学も", "英語の長文。 数学も"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -64,6 +64,11 @@ func TestClassify_NeverSends(t *testing.T) {
 		{name: "idn_label_ending_with_a_combining_mark", text: "हिन्दी.com を見てね", want: SkipSensitive},
 		{name: "idn_label_ending_with_a_geresh", text: "אב׳.com を見てね", want: SkipSensitive},
 		{name: "idn_with_an_ideographic_full_stop", text: "ตัวอย่าง。ไทย を見てね", want: SkipSensitive},
+		{name: "name_outside_the_public_suffix_list", text: "nas.local/資料を見てね", want: SkipSensitive},
+		{name: "tld_followed_by_a_particle", text: "例え.みんなの資料を見てね", want: SkipSensitive},
+		{name: "tld_followed_by_a_hyphen", text: "example.com-資料を見てね", want: SkipSensitive},
+		{name: "joined_period_in_an_ordinary_sentence", text: "英語の長文。数学も", want: SkipSensitive},
+		{name: "chapter_and_section", text: "第3章.練習問題", want: SkipSensitive},
 		{name: "url_www", text: "www.example を見てね", want: SkipSensitive},
 		{name: "short_url", text: "youtu.be/abc", want: SkipSensitive},
 		{name: "email", text: "連絡は taro.sample@example.org まで", want: SkipSensitive},

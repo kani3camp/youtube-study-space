@@ -309,6 +309,12 @@ func TestJudge_NeverSendsExcludedMessages(t *testing.T) {
 		{Text: "例え.भारत で参加したい"},
 		{Text: "אב׳.com で参加したい"},
 		{Text: "ตัวอย่าง。ไทย で参加したい"},
+		{Text: "ที่.ไทย で参加したい"},
+		{Text: "nas.local/資料を見る で参加したい"},
+		{Text: "wiki.internal/研修資料 で参加したい"},
+		{Text: "x.web で参加したい"},
+		{Text: "例え.みんなの資料を見て参加したい"},
+		{Text: "example.com-資料を見て参加したい"},
 		{Text: "1️⃣"},
 		{Text: " " + strings.Repeat("あ", 200) + " "},
 		{Text: "参加したいです", NGWordUnchecked: true},
@@ -324,7 +330,7 @@ func TestJudge_NeverSendsExcludedMessages(t *testing.T) {
 	assert.Equal(t, len(excluded), summary.SkippedTotal())
 	assert.Equal(t, map[SkipReason]int{
 		SkipCommandPrefix: 3, SkipRuleHint: 2, SkipModeratorOrOwner: 1, SkipBot: 1,
-		SkipEmpty: 3, SkipTooLong: 2, SkipSensitive: 10, SkipNGWord: 1,
+		SkipEmpty: 3, SkipTooLong: 2, SkipSensitive: 16, SkipNGWord: 1,
 	}, summary.Skipped)
 }
 

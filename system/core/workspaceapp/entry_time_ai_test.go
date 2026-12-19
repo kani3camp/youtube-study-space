@@ -773,6 +773,14 @@ func TestEntryTimeAI_DoesNotAskAboutOtherEntries(t *testing.T) {
 		{name: "結合文字を含むトップレベルドメイン", viewer: viewerA, message: "!in 例え.भारत を読む 35分", wantEntry: []entry{{"A", "例え.भारत を読む 35分", 120}}},
 		{name: "記号で終わるラベルのドメイン", viewer: viewerA, message: "!in אב׳.com を読む 35分", wantEntry: []entry{{"A", "אב׳.com を読む 35分", 120}}},
 		{name: "句点で区切ったドメイン", viewer: viewerA, message: "!in ตัวอย่าง。ไทย を読む 35分", wantEntry: []entry{{"A", "ตัวอย่าง。ไทย を読む 35分", 120}}},
+		{name: "結合文字で終わるラベル（タイ語）", viewer: viewerA, message: "!in ที่.ไทย を読む 35分", wantEntry: []entry{{"A", "ที่.ไทย を読む 35分", 120}}},
+		{name: "一覧にない名前", viewer: viewerA, message: "!in nas.local/資料を見る 35分", wantEntry: []entry{{"A", "nas.local/資料を見る 35分", 120}}},
+		{name: "社内の名前", viewer: viewerA, message: "!in wiki.internal/研修資料を読む 35分", wantEntry: []entry{{"A", "wiki.internal/研修資料を読む 35分", 120}}},
+		{name: "新しいトップレベルドメイン", viewer: viewerA, message: "!in x.web 35分", wantEntry: []entry{{"A", "x.web 35分", 120}}},
+		{name: "助詞が続くドメイン", viewer: viewerA, message: "!in 例え.みんなの資料を読む 35分", wantEntry: []entry{{"A", "例え.みんなの資料を読む 35分", 120}}},
+		{name: "ハイフンが続くドメイン", viewer: viewerA, message: "!in example.com-資料を読む 35分", wantEntry: []entry{{"A", "example.com-資料を読む 35分", 120}}},
+		{name: "区切りをはさむふつうの文", viewer: viewerA, message: "!in 英語の長文。数学も 35分", wantEntry: []entry{{"A", "英語の長文。数学も 35分", 120}}},
+		{name: "章と節", viewer: viewerA, message: "!in 第3章.練習問題 35分", wantEntry: []entry{{"A", "第3章.練習問題 35分", 120}}},
 		{name: "通知だけの NG ワード", viewer: viewerA, message: "!in 要注意 35分", wantEntry: []entry{{"A", "要注意 35分", 120}}, setup: func(h *entryTimeHarness) {
 			h.ngWords = NewNGWordConfig(nil, nil, []string{"要注意"}, nil)
 		}},
@@ -810,9 +818,9 @@ func TestEntryTimeAI_DoesNotAskAboutOtherEntries(t *testing.T) {
 	}
 }
 
-// 区切りの後が実在のトップレベルドメインでない作業名は、ドメインとみなさずに AI へ聞く。
-func TestEntryTimeAI_AsksAboutOrdinaryWorkNamesWithPeriods(t *testing.T) {
-	for _, workName := range []string{"第3章.練習問題 35分", "英語の長文。数学も 35分", "資格の勉強 35分"} {
+// 区切りをはさまない作業名と、小数だけの作業名は AI へ聞く。
+func TestEntryTimeAI_AsksAboutWorkNamesWithoutJoinedSeparators(t *testing.T) {
+	for _, workName := range []string{"資格の勉強 35分", "英語の長文 35分", "1.5時間 数学"} {
 		t.Run(workName, func(t *testing.T) {
 			runEntryTimeTest(t, func(t *testing.T, h *entryTimeHarness) {
 				h.say(t, viewerA, "!in "+workName)
