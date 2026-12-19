@@ -213,20 +213,40 @@ describe('public policy rendering', () => {
 			notifications?.split('<p>運営者向けの通知</p>') ?? []
 		).map((part) => part.split('<p>モデレーター向けの通知</p>').at(-1) ?? '')
 		expect(toModerators).toContain(
-			'<li>発言の本文またはチャンネルの表示名が、あらかじめ定めた言葉に一致したとき（投稿者をブロックした場合と、確認のために知らせる場合）：一致した言葉、チャンネルの表示名、チャンネルID（チャンネルのURL）、発言の本文、日時</li>',
+			'<li>発言の本文またはチャンネルの表示名が、あらかじめ定めたルールに該当したとき（投稿者をブロックした場合と、確認のために知らせる場合）：該当したルール、チャンネルの表示名、チャンネルID（チャンネルのURL）、発言の本文、日時</li>',
 		)
 		// モデレーター向けの !report の写しには、チャンネルIDを入れない。
 		expect(toModerators).toContain(
 			'<li>運営者への連絡のコマンド（「!report」）が使われたとき：チャンネルの表示名、連絡の本文</li>',
 		)
+		// !kick・!block は休憩を除いた作業時間、!check は経過時間と残り時間を送る。
 		expect(toModerators).toContain(
-			'操作したモデレーターの表示名、対象の席番号、チャンネルの表示名、チャンネルID（チャンネルのURL）、作業名、入室時間。席の確認では、自動で退室するまでの時間も含みます',
+			'（「!kick」「!block」）：操作した人の表示名、席番号、チャンネルの表示名、チャンネルID（チャンネルのURL）、作業名、その入室での作業時間（休憩を除きます）</li>',
+		)
+		expect(toModerators).toContain(
+			'（「!check」）：操作した人の表示名、席番号、チャンネルの表示名、チャンネルID（チャンネルのURL）、作業名、入室からの経過時間、自動で退室するまでの残り時間</li>',
 		)
 		expect(toOperator).toContain(
 			'<li>運営者への連絡のコマンド（「!report」）が使われたとき：チャンネルの表示名、チャンネルID、連絡の本文</li>',
 		)
 		expect(toOperator).toContain(
 			'YouTubeから受け取った支援の情報の全体（種類、日時、金額、メッセージID、チャンネルの表示名、チャンネルID（チャンネルのURL）、プロフィール画像のURL、コメントなど）',
+		)
+		// エラーの通知と検算の通知は、送る条件と項目が違うので別の項目にする。
+		expect(toOperator).toContain(
+			'<li>処理中にエラーが起きたとき：エラーの内容（外部サービスから返された応答の詳細を含む場合があります）。エラーの内容に対象の利用者のチャンネルIDが含まれる場合は、それも送ります</li>',
+		)
+		expect(toOperator).toContain(
+			'<li>退室時の作業時間の検算で、決めた差を超える食い違いがあったとき：対象の利用者のチャンネルID、席番号、作業時間の秒数</li>',
+		)
+		expect(toOperator).toContain(
+			'<li>ライブチャットへの返信や、モデレーターへの連絡の転送に失敗したとき：文字数とエラーの要約（種類など）。返信や連絡の本文、表示名、作業名は送りません</li>',
+		)
+		const usage = html
+			.split('<h3>2.2 本サービスの利用記録</h3>')[1]
+			?.split('<h3>')[0]
+		expect(usage).toContain(
+			'支援の情報（金額、コメントなど）。運営者への通知に使います（<a href="#operator-notifications">第8節</a>）',
 		)
 		const services = html.split('<h2>第9節')[1]?.split('<h2>第10節')[0]
 		expect(services).toContain('<li>Discord</li>')
