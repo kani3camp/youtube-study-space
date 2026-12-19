@@ -62,6 +62,8 @@ Dockerfile*                                             @kani3camp
 *.rules                                                 @kani3camp
 /system/core/mypage/access*                             @kani3camp
 /system/core/mypage/appcheck*                           @kani3camp
+# server.go は、アクセス制御・App Check・サポート受付の組み立てを持つ。
+/system/core/mypage/server.go                           @kani3camp
 /system/internal/awsruntime/                            @kani3camp
 /youtube-monitor/src/components/MonitorAuthGate*        @kani3camp
 /youtube-monitor/src/lib/monitor-auth*                  @kani3camp
