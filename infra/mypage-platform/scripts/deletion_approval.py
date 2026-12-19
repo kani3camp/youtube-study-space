@@ -1,6 +1,6 @@
 """MyPageのTerraformで削除を伴う変更を適用してよいか、GitHubの公開APIだけで確認する。
 
-目的: リソースの削除を、実際に承認者が付いた保護済みEnvironmentで、管理者の迂回なしに、同じ実行(run)でオーナーが承認したときだけ進める。
+目的: リソースの削除を、実際に承認者が付いた保護済みEnvironmentで、管理者の迂回なしに、同じ実行(run)で承認されたときだけ進める。DEVでは、承認者がオーナーであることも求める。
 使われる場面: MyPage Foundation Authenticated ワークフロー(.github/workflows/mypage-foundation-authenticated.yml)の削除承認の確認(check)と承認の照合(verify)の各ステップ。
 失敗したとき: 削除を含む配備(apply)が進まず中断される。
 なくした場合: 削除を伴うApplyの承認確認ができなくなり、上記ワークフローのステップが動かなくなる。
@@ -50,9 +50,11 @@ def verify(env, name, environment_id):
                 if any(item.get("name") == name and item.get("id") == environment_id
                        for item in review.get("environments", []))]
     contract.need(matching and all(review.get("state") == "approved" for review in matching), "deletion-run-not-approved")
-    # Whoever dispatched the run (terraform-dev.yml also admits a delegate), only the owner approves a
-    # deletion: every review of this Environment must carry the owner's immutable ID and login.
-    contract.need(all(owner_review(review) for review in matching), "deletion-approver-not-owner")
+    if contract.TARGET == "development":
+        # DEV's terraform-dev.yml also admits a delegate; whoever dispatched the run, only the owner approves
+        # a deletion: every review of this Environment must carry the owner's immutable ID and login.
+        # Production admits no delegate and keeps the Environment's required reviewers as its approvers.
+        contract.need(all(owner_review(review) for review in matching), "deletion-approver-not-owner")
 
 
 def owner_review(review):

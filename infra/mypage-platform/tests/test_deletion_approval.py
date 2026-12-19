@@ -8,7 +8,10 @@
 from copy import deepcopy
 import hashlib
 import json
+import os
 from pathlib import Path
+import subprocess
+import sys
 import tempfile
 import time
 import unittest
@@ -177,7 +180,8 @@ class GitHubApprovalTest(unittest.TestCase):
                 approval.verify(env | changed, NAME, 42)
 
     def test_only_the_owner_may_approve_a_deletion_whoever_dispatched_the_run(self):
-        # terraform-dev.yml also admits the AI account; its run still needs the owner's own approval.
+        # DEV: terraform-dev.yml also admits the AI account; its run still needs the owner's own approval.
+        self.assertEqual(c.TARGET, "development")
         env = {"GITHUB_RUN_ID": "12", "GITHUB_RUN_ATTEMPT": "1", "MYPAGE_APPROVAL_ENVIRONMENT_ID": "42"}
         owner = {"state": "approved", "environments": [{"id": 42, "name": NAME}],
                  "user": {"login": "kani3camp", "id": 54093651}}
@@ -193,3 +197,26 @@ class GitHubApprovalTest(unittest.TestCase):
             with self.subTest(invalid=invalid), patch.object(approval, "fetch", return_value=invalid), \
                  self.assertRaisesRegex(c.ContractError, "deletion-approver-not-owner"):
                 approval.verify(env, NAME, 42)
+
+    def test_production_keeps_the_environment_reviewers_as_deletion_approvers(self):
+        # Production admits no delegate: an approved review of its own Environment suffices, as before #1873.
+        script = ("import json, sys, deletion_approval as a\n"
+                  "env = {'GITHUB_RUN_ID': '12', 'GITHUB_RUN_ATTEMPT': '1', 'MYPAGE_APPROVAL_ENVIRONMENT_ID': '42'}\n"
+                  "name = 'mypage-prod-delete-approval'\n"
+                  "result = {}\n"
+                  "for label, reviews in json.loads(sys.argv[1]).items():\n"
+                  "    a.fetch = lambda path, reviews=reviews: reviews\n"
+                  "    try:\n        a.verify(env, name, 42); result[label] = 'ok'\n"
+                  "    except a.contract.ContractError as error:\n        result[label] = str(error)\n"
+                  "print(json.dumps({'target': a.contract.TARGET, 'result': result}))")
+        review = {"state": "approved", "environments": [{"id": 42, "name": "mypage-prod-delete-approval"}]}
+        cases = {"owner": [review | {"user": {"login": "kani3camp", "id": 54093651}}],
+                 "other-reviewer": [review | {"user": {"login": "chee-su", "id": 370935761}}],
+                 "no-user": [review], "rejected": [review | {"state": "rejected"}], "none": []}
+        output = subprocess.run([sys.executable, "-c", script, json.dumps(cases)],
+                                cwd=Path(__file__).resolve().parents[1] / "scripts",
+                                env=os.environ | {"MYPAGE_TARGET": "production"},
+                                capture_output=True, text=True, check=True).stdout
+        self.assertEqual(json.loads(output), {"target": "production", "result": {
+            "owner": "ok", "other-reviewer": "ok", "no-user": "ok",
+            "rejected": "deletion-run-not-approved", "none": "deletion-run-not-approved"}})

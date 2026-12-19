@@ -268,37 +268,48 @@ def dev_caller_clause():
             " && assertion.sub in " + json.dumps(subjects, separators=(", ", ": ")))
 
 
+# IAM's default quota for a role trust policy, counted without whitespace. The DEV Plan role carries
+# the most statements; staying within the default keeps the role free of a quota increase.
+TRUST_POLICY_LIMIT = 2048
+
+
+def trust_policy_length(policy):
+    return len(re.sub(r"\s", "", json.dumps(policy)))
+
+
 def trust_policy(account, kind):
     need(re.fullmatch(r"[0-9]{12}", account))
     principal = {"Federated": f"arn:aws:iam::{account}:oidc-provider/token.actions.githubusercontent.com"}
-    # Apply is dispatch-only; Plan also admits the owner's PR Plan.
-    statements = [{
-        "Effect": "Allow", "Action": "sts:AssumeRoleWithWebIdentity", "Principal": principal,
-        "Condition": {"StringEquals": {"token.actions.githubusercontent.com:aud": "sts.amazonaws.com",
-                                        "token.actions.githubusercontent.com:sub": subject(kind),
-                                        # 変更されないactorの照合はSTSでも行う。ワークフロー内の検査だけでは変更できてしまう。
-                                        "token.actions.githubusercontent.com:actor_id": OWNER_ID}},
-    }]
+    aud = {"token.actions.githubusercontent.com:aud": "sts.amazonaws.com"}
+
+    def statement(condition):
+        return {"Effect": "Allow", "Action": "sts:AssumeRoleWithWebIdentity", "Principal": principal, "Condition": condition}
+
     if kind == "plan" and TARGET == "development":
-        # The PR number varies, so only it is a wildcard. Production stays main-only.
+        # The owner's manual Plan and PR Plan share one owner-only statement: the same aud and owner
+        # actor_id, and a `sub` list of the exact manual subject and the PR pattern. The PR number varies,
+        # so only it is a wildcard; the manual subject has none, so StringLike matches it exactly.
+        exact = subject(kind)
+        need("*" not in exact and "?" not in exact, "trust-exact-subject")
         pattern = pr_subject("1").replace("refs/pull/1/merge", "refs/pull/*/merge")
-        statements.append({
-            "Effect": "Allow", "Action": "sts:AssumeRoleWithWebIdentity", "Principal": principal,
-            "Condition": {"StringEquals": {"token.actions.githubusercontent.com:aud": "sts.amazonaws.com",
-                                            "token.actions.githubusercontent.com:actor_id": "54093651"},
-                          "StringLike": {"token.actions.githubusercontent.com:sub": pattern}},
-        })
+        statements = [statement({"StringEquals": aud | {"token.actions.githubusercontent.com:actor_id": OWNER_ID},
+                                 "StringLike": {"token.actions.githubusercontent.com:sub": [exact, pattern]}})]
+    else:
+        # Apply is dispatch-only and Production stays main-only: a single exact owner statement.
+        statements = [statement({"StringEquals": aud | {"token.actions.githubusercontent.com:sub": subject(kind),
+                                                        # 変更されないactorの照合はSTSでも行う。ワークフロー内の検査だけでは変更できてしまう。
+                                                        "token.actions.githubusercontent.com:actor_id": OWNER_ID}})]
     if TARGET == "development":
-        # DEV_CALLER is a separate statement, so the owner's terraform.yml statement keeps its single actor.
-        # AWS STS checks aud, sub and actor_id but not run_attempt or who re-ran the job; the initial-run
-        # and dispatcher = actor checks are context() before any credential and the GCP WIF condition.
-        statements.append({
-            "Effect": "Allow", "Action": "sts:AssumeRoleWithWebIdentity", "Principal": principal,
-            "Condition": {"StringEquals": {"token.actions.githubusercontent.com:aud": "sts.amazonaws.com",
-                                            "token.actions.githubusercontent.com:sub": subject(kind, workflow=DEV_CALLER),
-                                            "token.actions.githubusercontent.com:actor_id": sorted(DEV_ACTORS)}},
-        })
-    return {"Version": "2012-10-17", "Statement": statements}
+        # DEV_CALLER is a separate statement, so the owner's statement keeps its single actor and DEV_ACTORS
+        # reach only the exact DEV_CALLER subject. AWS STS checks aud, sub and actor_id but not run_attempt
+        # or who re-ran the job; the initial-run and dispatcher = actor checks are context() before any
+        # credential and the GCP WIF condition.
+        statements.append(statement({"StringEquals": aud | {
+            "token.actions.githubusercontent.com:sub": subject(kind, workflow=DEV_CALLER),
+            "token.actions.githubusercontent.com:actor_id": sorted(DEV_ACTORS)}}))
+    policy = {"Version": "2012-10-17", "Statement": statements}
+    need(trust_policy_length(policy) <= TRUST_POLICY_LIMIT, "trust-policy-length")
+    return policy
 
 
 def backend_policy(bucket, kind):

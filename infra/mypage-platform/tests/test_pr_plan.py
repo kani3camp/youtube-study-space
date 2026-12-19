@@ -61,13 +61,16 @@ class PrPlanTest(unittest.TestCase):
 
     def test_only_the_plan_role_trusts_the_pr_and_every_claim_but_the_pr_number_is_fixed(self):
         statements = c.trust_policy('123456789012', 'plan')['Statement']
-        # The owner's dispatch, the owner's PR Plan, then the separate DEV-only caller (test_foundation.py).
-        self.assertEqual(len(statements), 3)
-        self.assertNotIn('pull_request', json.dumps(statements[2]))
-        self.assertEqual(statements[0]['Condition']['StringEquals']['token.actions.githubusercontent.com:sub'],
-                         c.subject('plan'))
-        trust = statements[1]['Condition']
-        subject = trust['StringLike']['token.actions.githubusercontent.com:sub']
+        # One owner-only statement for the owner's dispatch and PR Plan, then the separate DEV-only
+        # caller (test_foundation.py).
+        self.assertEqual(len(statements), 2)
+        self.assertNotIn('pull_request', json.dumps(statements[1]))
+        trust = statements[0]['Condition']
+        exact, subject = trust['StringLike']['token.actions.githubusercontent.com:sub']
+        self.assertEqual(exact, c.subject('plan'))
+        self.assertNotIn('*', exact)
+        self.assertNotIn('?', exact)
+        self.assertNotIn('token.actions.githubusercontent.com:sub', trust['StringEquals'])
         self.assertEqual(subject, c.pr_subject('42').replace('refs/pull/42/merge', 'refs/pull/*/merge'))
         self.assertEqual(subject.count('*'), 3)
         self.assertIn('environment:mypage-dev-plan', subject)

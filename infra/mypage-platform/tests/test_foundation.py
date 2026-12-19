@@ -12,6 +12,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -50,6 +51,23 @@ def refreshed_metadata_fixture():
         drift['change']['before'].update(annotations=None, labels=None, version_aliases=None)
         plan['resource_drift'].append(drift)
     return plan
+
+
+def sts_allows(policy, claims):
+    """Evaluate a trust policy the way AWS STS does for the conditions it uses: any statement whose
+    every operator and key matches (StringEquals: one listed value equals the claim; StringLike: one
+    listed pattern matches with `*` and `?` wildcards). A missing claim never matches."""
+    def like(pattern, value):
+        return re.fullmatch(re.escape(pattern).replace(r'\*', '.*').replace(r'\?', '.'), value, re.S) is not None
+    tests = {'StringEquals': lambda expected, value: expected == value, 'StringLike': like}
+    def matches(operator, key, expected):
+        value = claims.get(key.removeprefix('token.actions.githubusercontent.com:'))
+        return value is not None and any(tests[operator](item, value) for item in
+                                         (expected if isinstance(expected, list) else [expected]))
+    return any(statement['Effect'] == 'Allow' and statement['Action'] == 'sts:AssumeRoleWithWebIdentity' and
+               all(matches(operator, key, expected) for operator, values in statement['Condition'].items()
+                   for key, expected in values.items())
+               for statement in policy['Statement'])
 
 
 class FoundationTest(unittest.TestCase):
@@ -654,6 +672,11 @@ class FoundationTest(unittest.TestCase):
     def test_owner_clauses_and_statements_are_unchanged_by_the_dev_caller(self):
         # Removing the DEV-only caller clause yields exactly the owner-only DEV condition
         # reviewed before #1873 (2646 characters); the owner's AWS statements keep one actor.
+        # The DEV Apply owner statement is the one reviewed before #1873; the DEV Plan owner
+        # statements are merged into one with the same meaning (test_trust_admits_only_*).
+        apply_owner = c.trust_policy('123456789012', 'apply')['Statement'][0]
+        self.assertEqual(hashlib.sha256(json.dumps(apply_owner, sort_keys=True).encode()).hexdigest(),
+                         '3efe6e0975eba2f708c8d509e34d43c10a314060d3a34f77d8837215fc8f7711')
         condition = c.provider_condition()
         before = condition.removesuffix(' || (' + c.dev_caller_clause() + ')')
         self.assertEqual(len(before), 2646)
@@ -666,6 +689,46 @@ class FoundationTest(unittest.TestCase):
             for statement in statements[:-1]:
                 self.assertEqual(statement['Condition']['StringEquals']['token.actions.githubusercontent.com:actor_id'], '54093651')
                 self.assertNotIn(c.DEV_CALLER_NAME, json.dumps(statement))
+
+    def test_trust_admits_only_the_owner_paths_and_the_dev_caller_for_dev_actors(self):
+        owner, delegate = c.OWNER_ID, '370935761'
+        subjects = {'manual-plan': c.subject('plan'), 'manual-apply': c.subject('apply'),
+                    'dev-plan': c.subject('plan', workflow=c.DEV_CALLER),
+                    'dev-apply': c.subject('apply', workflow=c.DEV_CALLER),
+                    'pr-1': c.pr_subject('1'), 'pr-42': c.pr_subject('42'), 'pr-max': c.pr_subject('999999999'),
+                    # The PR pattern never stretches to the Apply Environment or a dispatch.
+                    'pr-apply': c.pr_subject('42').replace('mypage-dev-plan', 'mypage-dev-apply'),
+                    'pr-dispatch': c.pr_subject('42').replace('event_name:pull_request', 'event_name:workflow_dispatch')}
+        subjects |= {'image-' + name: c.subject('apply', workflow=item['caller']) for name, item in c.IMAGE_COMPONENTS.items()}
+        actors = {'owner': owner, 'delegate': delegate, 'unregistered': '999999999', 'empty': ''}
+        allowed = {'plan': {('owner', 'manual-plan'), ('owner', 'pr-1'), ('owner', 'pr-42'), ('owner', 'pr-max'),
+                            ('owner', 'dev-plan'), ('delegate', 'dev-plan')},
+                   'apply': {('owner', 'manual-apply'), ('owner', 'dev-apply'), ('delegate', 'dev-apply')}}
+        for kind, expected in allowed.items():
+            policy = c.trust_policy('123456789012', kind)
+            admitted = {(who, name) for who, actor_id in actors.items() for name, sub in subjects.items()
+                        if sts_allows(policy, {'aud': 'sts.amazonaws.com', 'sub': sub, 'actor_id': actor_id})}
+            self.assertEqual(admitted, expected, kind)
+            # aud, sub and actor_id are each required.
+            for claims in ({'aud': 'other', 'sub': subjects['dev-' + kind], 'actor_id': delegate},
+                           {'aud': 'sts.amazonaws.com', 'sub': subjects['dev-' + kind]},
+                           {'aud': 'sts.amazonaws.com', 'actor_id': owner}):
+                with self.subTest(kind=kind, claims=claims):
+                    self.assertFalse(sts_allows(policy, claims))
+
+    def test_trust_policies_fit_the_iam_default_quota_and_reject_an_oversized_one(self):
+        self.assertEqual(c.TRUST_POLICY_LIMIT, 2048)
+        for kind in ('plan', 'apply'):
+            printed = subprocess.run([sys.executable, 'foundation_contract.py', 'trust-policy', '123456789012', kind],
+                                     cwd=ROOT / 'infra/mypage-platform/scripts', env=os.environ | {'MYPAGE_TARGET': 'development'},
+                                     capture_output=True, text=True, check=True).stdout
+            # IAM counts the policy without whitespace; the printed policy is the one applied.
+            self.assertEqual(len(re.sub(r'\s', '', printed)), c.trust_policy_length(json.loads(printed)))
+            self.assertLessEqual(c.trust_policy_length(json.loads(printed)), c.TRUST_POLICY_LIMIT, kind)
+        # A larger DEV_ACTORS list that would exceed the quota is refused instead of printed.
+        many = c.DEV_ACTORS | {str(100000000 + n): 'synthetic-' + str(n) for n in range(40)}
+        with patch.object(c, 'DEV_ACTORS', many), self.assertRaisesRegex(c.ContractError, 'trust-policy-length'):
+            c.trust_policy('123456789012', 'plan')
 
     def test_dev_caller_reaches_only_its_own_terraform_plan_and_apply_subjects(self):
         self.assertEqual(c.DEV_ACTORS, {'54093651': 'kani3camp', '370935761': 'chee-su'})
@@ -779,7 +842,12 @@ class FoundationTest(unittest.TestCase):
         for text in (value['condition'], json.dumps(value['trust'])):
             for absent in ('370935761', 'chee-su', 'terraform-dev.yml'):
                 self.assertNotIn(absent, text)
+        # Production trust is the one reviewed before #1873, byte for byte.
+        self.assertEqual([hashlib.sha256(json.dumps(policy, sort_keys=True).encode()).hexdigest() for policy in value['trust']],
+                         ['50e9d674dd16eb6a558f990c9edfb93790b5ce9525e67aa61e3eeb3018076d6a',
+                          '64ff2811f8b334e60906518df7fb652d20b29d564c8e8aa67f241eb9a76f1bc7'])
         for policy in value['trust']:
+            self.assertLessEqual(c.trust_policy_length(policy), c.TRUST_POLICY_LIMIT)
             self.assertEqual(len(policy['Statement']), 1)
             self.assertEqual(policy['Statement'][0]['Condition']['StringEquals']['token.actions.githubusercontent.com:actor_id'], '54093651')
 
@@ -808,9 +876,14 @@ class FoundationTest(unittest.TestCase):
             self.assertEqual('s3:PutObject' in state['Action'], kind == 'apply')
             self.assertEqual(lock['Resource'], state['Resource'] + '.tflock')
             self.assertFalse(any('*' in value for value in listing['Condition']['StringEquals']['s3:prefix']))
-            conditions = c.trust_policy('123456789012', kind)['Statement'][0]['Condition']['StringEquals']
+            condition = c.trust_policy('123456789012', kind)['Statement'][0]['Condition']
+            conditions = condition['StringEquals']
             self.assertEqual(conditions['token.actions.githubusercontent.com:actor_id'], '54093651')
-            self.assertIn(c.REF, conditions['token.actions.githubusercontent.com:sub'])
+            # DEV Plan lists the owner's exact manual subject first, before the PR pattern (test_pr_plan.py).
+            exact = (condition['StringLike']['token.actions.githubusercontent.com:sub'][0] if kind == 'plan'
+                     else conditions['token.actions.githubusercontent.com:sub'])
+            self.assertEqual(exact, c.subject(kind))
+            self.assertIn(c.REF, exact)
             self.assertNotIn('*', json.dumps(conditions))
 
     def test_state_absence_requires_a_successful_exact_prefix_listing(self):
