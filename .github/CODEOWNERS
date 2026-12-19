@@ -1,7 +1,7 @@
 # ここに一致するパスを変える PR は、マージの前にオーナーの Approve が要る。
 # GitHub がマージを止めるのは、require_code_owner_review を有効にしたルールセットの対象ブランチ。
 #
-# 分類の正本は AGENTS.md の Merge boundary（人間専用のカテゴリ）。両者は同じ PR でそろえる。
+# 分類の正本は AGENTS.md の Merge boundary（オーナーの Approve が要るカテゴリ）。両者は同じ PR でそろえる。
 # パスで表せない変更（通常の処理の変更が削除・保持・再生成防止の意味を変える場合など）は、
 # ここに一致しなくても AGENTS.md の分類に従う。
 #
