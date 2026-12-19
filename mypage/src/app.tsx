@@ -21,7 +21,11 @@ import {
 import { AccountAvatar } from './components/avatar'
 import { ExternalLink } from './components/links'
 import { PublicFooter } from './components/public-footer'
-import { SiteHeader } from './components/site-header'
+import {
+	isPolicyPath,
+	POLICY_PAGES_SHOW_MYPAGE_ENTRY,
+	SiteHeader,
+} from './components/site-header'
 import { ContactPage } from './contact'
 import {
 	isTemporaryFailure,
@@ -446,7 +450,13 @@ export function createApp(
 			>
 				<CookieSettings.Provider value={openCookie}>
 					<div className={publicChrome ? 'app-shell public-shell' : undefined}>
-						{publicChrome && <SiteHeader />}
+						{publicChrome && (
+							<SiteHeader
+								serviceOnly={
+									isPolicyPath(pathname) && !POLICY_PAGES_SHOW_MYPAGE_ENTRY
+								}
+							/>
+						)}
 						<Outlet />
 						{privacyServices.analytics.available &&
 							consent.value === 'unset' && (
