@@ -49,6 +49,29 @@ type OrderLimitExceeded struct {
 
 func (OrderLimitExceeded) isEvent() {}
 
+// MenuUnavailableReason は、注文を受け付けられなかった理由。
+type MenuUnavailableReason int
+
+const (
+	// MenuEnded は、一覧にある番号だが販売を終了している。
+	MenuEnded MenuUnavailableReason = iota + 1
+	// MenuNotFound は、一覧にない番号。
+	MenuNotFound
+	// MenuCatalogNotLoaded は、メニューの一覧をまだ一度も読めていない。
+	MenuCatalogNotLoaded
+)
+
+// MenuUnavailable represents that the ordered menu number cannot be ordered.
+// 注文履歴は作らず、注文回数にも数えない。!in の入室など、ほかの処理は成功させたうえで案内する。
+type MenuUnavailable struct {
+	Reason MenuUnavailableReason
+	Number int
+	// MenuName は Reason が MenuEnded のときの品名。
+	MenuName string
+}
+
+func (MenuUnavailable) isEvent() {}
+
 // ============ Change usecase events ============
 // These events are used by the Change handler to describe state changes
 // or rejections, and then formatted by presenter/change.go outside the tx.

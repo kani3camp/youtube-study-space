@@ -29,14 +29,17 @@ const MenuDisplay: FC<MenuDisplayProps> = ({ menuItems }) => {
 			item,
 			imageUrl: item.image || DEFAULT_MENU_IMAGE,
 		}))
+		// 番号が明記された品はその番号を、ない品（Firestore の menu）は並び順を番号にする。
+		const numberOf = (index: number) =>
+			itemAndImages[index].item.number ?? index + 1
 		const boxes: Omit<MenuBoxProps, 'display'>[] = []
 		for (let i = 0; i < itemAndImages.length; i += 2) {
 			const second = itemAndImages[i + 1] ?? null
 			boxes.push({
 				first: itemAndImages[i],
-				firstNumber: i + 1,
+				firstNumber: numberOf(i),
 				second,
-				secondNumber: second ? i + 2 : null,
+				secondNumber: second ? numberOf(i + 1) : null,
 			})
 		}
 		return boxes
