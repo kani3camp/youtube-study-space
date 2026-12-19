@@ -34,6 +34,23 @@ func TestContainsSensitiveTextCatchesJapaneseDomains(t *testing.T) {
 	}
 }
 
+// 結合文字（Unicode の M）で終わる・含むラベルの国際化ドメインも、スキームがなくても送らない。
+// ふつうの日本語の作業名や文は、これまでどおり送る。
+func TestContainsSensitiveTextCatchesDomainsWithCombiningMarks(t *testing.T) {
+	for _, text := range []string{
+		"हिन्दी.com を読む 30分", "例え.भारत を読む", "தமிழ்.இந்தியா 30分", "ที่.ไทย 30分",
+		"क्\u200c.com 30分", "例え。भारत/path", "ｈｉｎｄｉ.भारत 30分",
+	} {
+		assert.True(t, ContainsSensitiveText(text), text)
+	}
+	for _, text := range []string{
+		"数学", "英語の長文", "資格の勉強 30分", "数学。英語 30分", "3.5 hours studied", "e.g. 数学",
+		"か\u3099いこ\u3099の勉強 30分",
+	} {
+		assert.False(t, ContainsSensitiveText(text), text)
+	}
+}
+
 func TestHasLongDigitRun(t *testing.T) {
 	assert.False(t, hasLongDigitRun("123456"), "6 digits")
 	assert.True(t, hasLongDigitRun("1234567"), "7 digits")

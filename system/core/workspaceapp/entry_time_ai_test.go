@@ -769,6 +769,8 @@ func TestEntryTimeAI_DoesNotAskAboutOtherEntries(t *testing.T) {
 		{name: "モデレーター", viewer: viewer{id: "A", isModerator: true}, message: "!in 漢検 35分", wantEntry: []entry{{"A", "漢検 35分", 120}}},
 		{name: "メンバーでない人のメンバー席", viewer: viewerA, message: "/in 漢検 35分"},
 		{name: "メンション", viewer: viewerA, message: "!in @someone と漢検 35分", wantEntry: []entry{{"A", "@someone と漢検 35分", 120}}},
+		{name: "結合文字で終わるラベルのドメイン", viewer: viewerA, message: "!in हिन्दी.com を読む 35分", wantEntry: []entry{{"A", "हिन्दी.com を読む 35分", 120}}},
+		{name: "結合文字を含むトップレベルドメイン", viewer: viewerA, message: "!in 例え.भारत を読む 35分", wantEntry: []entry{{"A", "例え.भारत を読む 35分", 120}}},
 		{name: "通知だけの NG ワード", viewer: viewerA, message: "!in 要注意 35分", wantEntry: []entry{{"A", "要注意 35分", 120}}, setup: func(h *entryTimeHarness) {
 			h.ngWords = NewNGWordConfig(nil, nil, []string{"要注意"}, nil)
 		}},
