@@ -40,6 +40,8 @@ func TestContainsSensitiveTextRejectsJoinedSeparators(t *testing.T) {
 		// UNC パスとパス。`\` は1文字でも、`/` は両側に文字があれば送らない。
 		`\\study-nas\materials`, `\\study-nas\materials 35分`, `＼＼study-nas＼materials`, `C:\資料`, `a\b`,
 		"nas/share", "nas/share 35分", "a/b", "数学/英語",
+		// 日本語の Windows で `\` の代わりに打つ `¥`。左に文字が接する値段も送らない。
+		"¥¥study-nas¥materials", "¥¥study-nas¥materials 35分", "￥￥study-nas￥materials", "価格¥500",
 	} {
 		assert.True(t, ContainsSensitiveText(text), text)
 	}
@@ -49,7 +51,7 @@ func TestContainsSensitiveTextRejectsJoinedSeparators(t *testing.T) {
 func TestContainsSensitiveTextSendsTextWithoutJoinedSeparators(t *testing.T) {
 	for _, text := range []string{
 		"数学", "英語の長文", "資格の勉強 30分", "1.5時間 数学", "math 1.5h", "３．５時間 数学", "3.5 hours studied",
-		"宿題を終える。 30分", "宿題を終える。", ".com だけ", "3.5時間。", "1.5 と 2.5", "質問: 席は?", "数学...", "参加したい :)", "数学 / 英語", "目標 30分 /日", "か\u3099いこ\u3099の勉強 30分",
+		"宿題を終える。 30分", "宿題を終える。", ".com だけ", "3.5時間。", "1.5 と 2.5", "質問: 席は?", "数学...", "参加したい :)", "数学 / 英語", "目標 30分 /日", "¥500", "ランチ ¥500", "ランチ ￥500 で数学", "か\u3099いこ\u3099の勉強 30分",
 	} {
 		assert.False(t, ContainsSensitiveText(text), text)
 	}

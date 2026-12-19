@@ -91,6 +91,7 @@ func TestDetect_LeavesOtherWorkNamesAlone(t *testing.T) {
 		{"unc_path", `\\study-nas\materials 25分`},
 		{"path", "nas/share 25分"},
 		{"slash_between_subjects", "数学/英語 25分"},
+		{"unc_path_with_yen_signs", "¥¥study-nas¥materials 25分"},
 		{"lookalike_dot", "例え\u2024com を読む 25分"},
 		{"long_digits", "090-1234-5678 25分"},
 		{"too_long", strings.Repeat("あ", maxWorkNameRunes) + "25分"},
