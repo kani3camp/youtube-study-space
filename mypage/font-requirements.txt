@@ -1,2 +1,2 @@
 fonttools[woff]==4.61.1
-Brotli==1.2.0
+Brotli==1.2.1

@@ -31,6 +31,11 @@ export type RoomScene = {
 export type RoomLayout = {
 	/** 指定した部屋は、floor_image の代わりにこの絵を使い、席もこの絵の位置に置く。 */
 	scene?: RoomScene
+	/**
+	 * true の部屋は、scene の絵に、夜だけ部屋全体の弱い明かり（ROOM_NIGHT_LIGHT）を足す。
+	 * 絵ごとに見え方を確かめた部屋だけで使う。scene のない部屋では使われない。
+	 */
+	night_light?: boolean
 	floor_image: string
 	font_size_ratio: number
 	room_shape: {

@@ -137,3 +137,33 @@ func TestFetchFailureNoticeStartsOverAfterRecovery(t *testing.T) {
 		assert.Contains(t, app.owner[1], "1分未満")
 	})
 }
+
+// YouTube の不調で取得に失敗し続けても、再試行のたびに、動いていることを配信監視へ伝える（間隔は最長5分）。
+// 取得できている間は取得位置の保存に相乗りするので、書き込みを増やさない。
+func TestChatLoopMarksBotActiveOnlyWhileFetchFails(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		stopCtx, stop := context.WithCancel(t.Context())
+		defer stop()
+		const outage = 6 * time.Hour
+		start, last := time.Now(), time.Now()
+		failures := 0
+		app := &fakeChatApp{}
+		app.list = func() ([]*youtube.LiveChatMessage, error) {
+			assert.Equal(t, failures, app.activeMarks)
+			assert.LessOrEqual(t, time.Since(last), MaxRetryIntervalSeconds*time.Second)
+			last = time.Now()
+			if time.Since(start) < outage {
+				failures++
+				return nil, errSynthetic
+			}
+			return nil, nil
+		}
+		time.AfterFunc(outage+time.Hour, stop)
+
+		newTestLoop(app).run(context.WithoutCancel(stopCtx), stopCtx)
+
+		assert.Positive(t, failures)
+		assert.Greater(t, app.lists, failures+100)
+		assert.Equal(t, failures, app.activeMarks)
+	})
+}

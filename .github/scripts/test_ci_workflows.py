@@ -45,7 +45,7 @@ class WorkflowSafetyTest(unittest.TestCase):
                         continue
                     for key, expression in call.get('with', {}).items():
                         node = key in {'youtube_monitor', 'mypage', 'docs_site',
-                                       'menu_image_generator', 'video_maker_simulator', 'figma_plugin'}
+                                       'video_maker_simulator', 'figma_plugin'}
                         self.assertEqual(selected(expression, flags),
                                          flags[key] or flags['all'] or (node and flags['node_projects']))
                     if call.get('with'):

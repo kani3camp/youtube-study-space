@@ -57,7 +57,6 @@ updates:
       - /aws-cdk
       - /docs-site
       - /firebase
-      - /tools/menu-image-generator
       - /tools/video-maker/1000-minutes-simulator
       - /tools/figma-plugin/room-layout-analyzer
     schedule:

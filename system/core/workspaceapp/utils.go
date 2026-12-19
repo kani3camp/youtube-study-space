@@ -14,7 +14,6 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
-	"app.modules/core/guardians"
 	"app.modules/core/repository"
 	"app.modules/core/studyspaceerror"
 	"app.modules/core/timeutil"
@@ -54,16 +53,24 @@ func (app *WorkspaceApp) IfSeatVacant(ctx context.Context, tx *firestore.Transac
 	return false, nil
 }
 
-func (app *WorkspaceApp) IfUserRegistered(ctx context.Context, tx *firestore.Transaction) (bool, error) {
-	_, err := app.Repository.ReadUser(ctx, tx, app.ProcessedUserID)
+// readUserIfRegistered は処理中の本人のユーザー文書を返す。未登録なら false を返す。
+func (app *WorkspaceApp) readUserIfRegistered(ctx context.Context, tx *firestore.Transaction) (repository.UserDoc, bool, error) {
+	user, err := app.Repository.ReadUser(ctx, tx, app.ProcessedUserID)
 	if err != nil {
 		if status.Code(err) == codes.NotFound {
-			return false, nil
-		} else {
-			return false, fmt.Errorf("in ReadUser: %w", err)
+			return repository.UserDoc{}, false, nil
 		}
+		return repository.UserDoc{}, false, fmt.Errorf("in ReadUser: %w", err)
 	}
-	return true, nil
+	return user, true, nil
+}
+
+// defaultWorkMin は、時間の指定がない入室の作業時間（分）を返す。
+func (app *WorkspaceApp) defaultWorkMin(user repository.UserDoc) int {
+	if user.DefaultStudyMin == 0 {
+		return app.Configs.Constants.DefaultWorkTimeMin
+	}
+	return user.DefaultStudyMin
 }
 
 // IsUserInRoom 登録済みかに関わらず、そのユーザーがルーム内にいるかを返す。
@@ -119,6 +126,19 @@ func (app *WorkspaceApp) SaveLiveChatPosition(ctx context.Context, position repo
 		return fmt.Errorf("update live chat position: %w", err)
 	}
 	return nil
+}
+
+// markBotActiveTimeout は、動いていることの記録1回の期限。記録が詰まっても、チャットの再試行や停止を長く待たせない。
+const markBotActiveTimeout = 10 * time.Second
+
+// MarkBotActive は、取得位置を保存しない回にも、Bot が動いていることを配信監視へ伝える。
+// 書けなくても Bot の処理には影響しないため、ログにだけ残す。
+func (app *WorkspaceApp) MarkBotActive(ctx context.Context) {
+	ctx, cancel := context.WithTimeout(ctx, markBotActiveTimeout)
+	defer cancel()
+	if err := app.Repository.MarkBotActive(ctx); err != nil {
+		slog.WarnContext(ctx, "failed to mark the bot active", logging.ErrorClassAttrs("mark_active_failed", err)...)
+	}
 }
 
 // CurrentSeat はユーザーが現在座っている席を返す。IsUserInRoom と同じくトランザクション内で検索する。
@@ -358,14 +378,6 @@ func (app *WorkspaceApp) CheckLongTimeSitting(ctx context.Context, isMemberRoom 
 	}
 
 	return app.OrganizeDBForceMove(ctx, seatsSnapshot, isMemberRoom)
-}
-
-func (app *WorkspaceApp) CheckLiveStreamStatus(ctx context.Context) error {
-	checker := guardians.NewLiveStreamChecker(app.Repository, app.LiveChatBot, app.alertOwnerBot)
-	if err := checker.Check(ctx); err != nil {
-		return fmt.Errorf("check live stream status: %w", err)
-	}
-	return nil
 }
 
 func (app *WorkspaceApp) GetUserIDsToProcessRP(ctx context.Context) ([]string, error) {
@@ -657,7 +669,11 @@ func (app *WorkspaceApp) GetRecentUserSittingTimeForSeat(ctx context.Context, us
 	return totalEntryDuration, nil
 }
 
+// BanUser は、userID を YouTube でブロックする。
+// 取得済みのページに残っている本人の発言（recentBlocks）と、AI の答えを待っている入室は、ブロックに失敗しても処理しない。
 func (app *WorkspaceApp) BanUser(ctx context.Context, userID string) error {
+	app.recentBlocks.add(userID, app.currentTime())
+	app.discardWaitingOf(userID)
 	if err := app.LiveChatBot.BanUser(ctx, userID); err != nil {
 		return fmt.Errorf("in BanUser: %w", err)
 	}
@@ -1010,7 +1026,7 @@ func (app *WorkspaceApp) moveSeatBySystem(ctx context.Context, isMemberSeat bool
 		SeatID:             0,
 		MinWorkOrderOption: &utils.MinWorkOrderOption{},
 		IsMemberSeat:       isMemberSeat,
-	}, &move)
+	}, &move, nil)
 }
 
 func (app *WorkspaceApp) moveSeat(
