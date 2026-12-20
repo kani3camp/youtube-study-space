@@ -207,6 +207,8 @@ class DeployWorkflowTest(unittest.TestCase):
                                   'cancel-in-progress': False})
         terraform = load(WORKFLOWS / 'terraform.yml')['concurrency']['group']
         self.assertIn("(inputs.environment == 'development' && 'mypage-dev-cloud-run' || 'mypage-prod-cloud-run')", terraform)
+        self.assertEqual(load(WORKFLOWS / 'terraform-dev.yml')['concurrency'],
+                         {'group': 'mypage-dev-cloud-run', 'cancel-in-progress': False})
         hosting = load(WORKFLOWS / 'mypage-hosting-authenticated.yml')['concurrency']['group']
         self.assertNotIn('cloud-run', hosting)
         for path in WORKFLOWS.glob('*.yml'):

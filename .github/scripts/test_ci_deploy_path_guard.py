@@ -65,6 +65,7 @@ class DeployPathScopeTest(unittest.TestCase):
             'system/Dockerfile.fargate': 'aws-cdk-build-inputs',
             'system/.dockerignore': 'aws-cdk-build-inputs',
             '.github/workflows/terraform.yml': 'other-credentialed-workflows',
+            '.github/workflows/terraform-dev.yml': 'other-credentialed-workflows',
             '.github/workflows/deploy-mypage-api.yml': 'other-credentialed-workflows',
             '.github/workflows/mypage-hosting-authenticated.yml': 'other-credentialed-workflows',
             '.github/workflows/mypage-maintenance.yml': 'other-credentialed-workflows',
@@ -96,6 +97,7 @@ class DeployPathScopeTest(unittest.TestCase):
     def test_every_workflow_that_can_obtain_credentials_or_an_environment_is_flagged(self):
         names = credentialed_workflows(WORKFLOWS)
         self.assertIn('terraform.yml', names)
+        self.assertIn('terraform-dev.yml', names)
         for name in names:
             with self.subTest(workflow=name):
                 self.assertIsNotNone(category_of(f'.github/workflows/{name}'))

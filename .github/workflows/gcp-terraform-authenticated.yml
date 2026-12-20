@@ -89,7 +89,7 @@ jobs:
           set -euo pipefail
 
           # The owner's same-repository PR plans DEV with the manual Plan identity;
-          # every other credentialed operation is the owner's manual dispatch.
+          # every other credentialed operation is a manual dispatch.
           case "${MODE}:${GITHUB_EVENT_NAME}" in
             normal-plan:workflow_dispatch|normal-apply:workflow_dispatch|pr-plan:pull_request) ;;
             *)
@@ -111,16 +111,30 @@ jobs:
           }
           # Guard the initial dispatching identity before any plan/apply job can
           # receive Environment secrets or acquire GitHub OIDC credentials.
-          # GitHub authorizes PR Plan retries; manual Plan/Apply stay owner initial-only.
-          [[ "${GITHUB_ACTOR_ID:-}" == "54093651" && "${GITHUB_ACTOR:-}" == "kani3camp" && "${GITHUB_RUN_ATTEMPT:-}" =~ ^[1-9][0-9]*$ ]] || {
-            echo "::error::Authenticated Terraform requires the approved GitHub owner for this attempt."
-            exit 1
-          }
-          [[ "${MODE}" == "pr-plan" || ( "${GITHUB_RUN_ATTEMPT}" == "1" && "${GITHUB_TRIGGERING_ACTOR:-}" == "kani3camp" ) ]] || {
-            echo "::error::Manual Terraform only allows initial dispatches."
-            exit 1
-          }
-          # DEVはownerの任意の非main branch（Environmentはbranchで制限しない）。
+          if [[ "${GITHUB_WORKFLOW_REF:-}" == "kani3camp/youtube-study-space/.github/workflows/terraform-dev.yml@refs/heads/dev" ]]; then
+            # The DEV-only caller admits the allowlist (infra/gcp/scripts/terraform_actors.py:
+            # the owner and the delegates) for the initial dispatch from dev only, as the cloud trust pins.
+            if [[ "${MODE}" != "pr-plan" && "${TARGET}" == "dev" ]] &&
+               python3 -I infra/gcp/scripts/terraform_actors.py dev-dispatch; then
+              caller=terraform-dev.yml
+            else
+              echo "::error::The DEV Terraform caller admits only an approved actor's initial dispatch from dev."
+              exit 1
+            fi
+          else
+            # terraform.yml stays owner-only. GitHub authorizes PR Plan retries;
+            # manual Plan/Apply stay owner initial-only.
+            [[ "${GITHUB_ACTOR_ID:-}" == "54093651" && "${GITHUB_ACTOR:-}" == "kani3camp" && "${GITHUB_RUN_ATTEMPT:-}" =~ ^[1-9][0-9]*$ ]] || {
+              echo "::error::Authenticated Terraform requires the approved GitHub owner for this attempt."
+              exit 1
+            }
+            [[ "${MODE}" == "pr-plan" || ( "${GITHUB_RUN_ATTEMPT}" == "1" && "${GITHUB_TRIGGERING_ACTOR:-}" == "kani3camp" ) ]] || {
+              echo "::error::Manual Terraform only allows initial dispatches."
+              exit 1
+            }
+            caller=terraform.yml
+          fi
+          # DEVはownerの任意の非main branch、DEV専用callerはdevだけ（Environmentはbranchで制限しない）。
           # source branchのcheckoutでworkflowの実行refを変更しない。
           # Prod remains main-only; deny tags, PR refs and the retired branch.
           case "${MODE}:${TARGET}" in
@@ -149,7 +163,7 @@ jobs:
               exit 1
               ;;
           esac
-          [[ "${GITHUB_WORKFLOW_REF}" == "kani3camp/youtube-study-space/.github/workflows/terraform.yml@${expected_ref}" ]] || {
+          [[ "${GITHUB_WORKFLOW_REF}" == "kani3camp/youtube-study-space/.github/workflows/${caller}@${expected_ref}" ]] || {
             echo "::error::Authenticated Terraform requires the target's reviewed Terraform caller."
             exit 1
           }

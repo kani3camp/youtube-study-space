@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Pin the one commit that terraform.yml validates and then plans or applies."""
+"""Pin the one commit that terraform.yml or terraform-dev.yml validates and then plans or applies."""
 import os
 from pathlib import Path
 import re
