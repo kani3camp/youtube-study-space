@@ -15,6 +15,7 @@
 "delayed-target" = "@{0} 님, 처리가 늦어져 좌석 이용자가 바뀌었을 수 있어 「{1}」 명령어를 실행하지 않았습니다. 대상 좌석을 확인한 뒤 다시 보내 주세요🙏" # 0: Username, 1: Command
 "exit"= "@{0} 님이 퇴장하셨습니다🚪 （+ {1}분, {2}번 좌석）" # 0: Username, 1: WorkedTime, 2: Seat
 "unused" = "@{0} 님, 해당 번호의 좌석은 아무도 사용하고 있지 않습니다🪑" # 0: UserName
+"seat-changed" = "@{0} 님, {1}번 좌석의 이용자가 바뀌어 {2}은(는) 실행하지 않았습니다. 좌석을 확인한 뒤 다시 입력해 주세요🪑" # 0: UserName, 1: Seat, 2: Command
 "sent" = "@{0} 님, 정보를 전송하였습니다📨" # 0: UserName
 # 랭크 기능(RP·랭크 표시) 종료 안내. !rank, !my rank, 이모지 명령의 응답에 사용한다.
 # 응답을 멈출 때는 이 문구와 Go의 RetiredRank·utils.Rank를 참조하는 곳(command_rank_retired.go에 목록)을 함께 제거한다.
@@ -39,6 +40,7 @@
 "membership-disabled" = "@{0} 님, 멤버십 기능은 사용할 수 없습니다."
 "ordered" = "{0}의 주문을 접수했습니다🍽（오늘 {1}회째）" # 0: menuName, 1: orderNum
 "too-many-orders" = "오늘의 주문 횟수가 상한({0}회)에 도달했습니다😔" # 0: maxOrderCount
+"time-read" = "「{0}」을(를) 작업 시간으로 인식했습니다⏱️ 의도와 다르면 「{1}」 명령어를 입력해주세요" # 0: 작업 이름에 적힌 시간, 1: 원래 시간으로 되돌리는 명령어
 
 [command-out]
 "already-exit" = "@{0} 님, 이미 퇴장하셨습니다 🚶" # 0: Username
@@ -124,6 +126,7 @@
 [hint]
 "add-prefix" = "「{0}」처럼 「!」로 시작해서 입력해주세요✍️" # 0: Example
 "in-seat-number" = "좌석을 직접 고르려면 「{0}」, 좌석을 자동으로 배정받으려면 「{1}」를 입력해주세요🪑" # 0: SeatCommand, 1: InCommand
+"seat-number" = "{0}번 좌석에 앉으려면 「{1}」 명령어를 입력해주세요🪑 (작업명은 「{2}」로 지울 수 있습니다)" # 0: SeatLabel, 1: SeatCommand, 2: ClearCommand
 
 [parse]
 "isolated-!" = "느낌표는 옆 문자와 붙여서 사용하세요 ✍️"

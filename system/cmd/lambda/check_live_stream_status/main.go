@@ -3,13 +3,15 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 
 	"github.com/aws/aws-lambda-go/lambda"
 	"google.golang.org/api/option"
 
+	"app.modules/core/guardians"
+	"app.modules/core/repository"
 	"app.modules/core/utils"
-	"app.modules/core/workspaceapp"
 	"app.modules/internal/awsruntime"
 	"app.modules/internal/logging"
 )
@@ -23,17 +25,25 @@ type CheckLiveStreamResponse struct {
 	Message string `json:"message"`
 }
 
-type checkLiveStreamApp interface {
-	CheckLiveStreamStatus(ctx context.Context) error
-	MessageToOwnerWithError(ctx context.Context, message string, err error)
+type liveStreamChecker interface {
+	Check(ctx context.Context) guardians.CheckResult
+	Report(ctx context.Context, result guardians.CheckResult)
 	CloseFirestoreClient()
 }
 
 var (
 	// Unit test で初期化失敗や timeout 分岐を差し替え検証できるようにしている。
 	firestoreClientOptionCheck = awsruntime.FirestoreClientOption
-	newCheckWorkspaceApp       = func(ctx context.Context, isTest bool, clientOption option.ClientOption) (checkLiveStreamApp, error) {
-		return workspaceapp.NewWorkspaceApp(ctx, isTest, clientOption)
+	newLiveStreamChecker       = func(ctx context.Context, clientOption option.ClientOption) (liveStreamChecker, error) {
+		controller, err := repository.NewFirestoreController(ctx, clientOption)
+		if err != nil {
+			return nil, fmt.Errorf("in NewFirestoreController(): %w", err)
+		}
+		checker, err := guardians.NewLiveStreamChecker(ctx, controller)
+		if err != nil {
+			return nil, errors.Join(fmt.Errorf("in NewLiveStreamChecker(): %w", err), controller.FirestoreClient().Close())
+		}
+		return checker, nil
 	}
 )
 
@@ -41,7 +51,7 @@ func okResponse() CheckLiveStreamResponse {
 	return CheckLiveStreamResponse{Result: awsruntime.OK, Message: ""}
 }
 
-// CheckLiveStream checks the live stream status and, in case of an error, sends a message to the owner.
+// CheckLiveStream は配信の状態を1回確認し、異常の始まり・継続・復旧をオーナーに知らせる。
 func CheckLiveStream(ctx context.Context) (CheckLiveStreamResponse, error) {
 	slog.Info(utils.NameOf(CheckLiveStream))
 
@@ -52,29 +62,21 @@ func CheckLiveStream(ctx context.Context) (CheckLiveStreamResponse, error) {
 	clientOption, err := firestoreClientOptionCheck()
 	if err != nil {
 		slog.ErrorContext(ctx, "failed to get Firestore client option for check_live_stream_status",
-			"err", err,
-		)
+			logging.ErrorClassAttrs("firestore_option_failed", err)...)
 		return okResponse(), nil
 	}
 
-	app, err := newCheckWorkspaceApp(gracefulCtx, false, clientOption)
+	checker, err := newLiveStreamChecker(gracefulCtx, clientOption)
 	if err != nil {
-		slog.ErrorContext(ctx, "failed to init WorkspaceApp for check_live_stream_status",
-			"err", err,
-		)
+		slog.ErrorContext(ctx, "failed to init LiveStreamChecker for check_live_stream_status",
+			logging.ErrorClassAttrs("checker_init_failed", err)...)
 		return okResponse(), nil
 	}
-	defer app.CloseFirestoreClient()
+	defer checker.CloseFirestoreClient()
 
-	if err := app.CheckLiveStreamStatus(gracefulCtx); err != nil {
-		if errors.Is(err, context.DeadlineExceeded) {
-			slog.ErrorContext(ctx, "timeout warning in check_live_stream_status during CheckLiveStreamStatus", "err", err)
-			return okResponse(), nil
-		}
-		slog.ErrorContext(ctx, "failed to check live stream status", "err", err)
-		app.MessageToOwnerWithError(ctx, "failed to check live stream status", err)
-		return okResponse(), nil
-	}
+	result := checker.Check(gracefulCtx)
+	// 確認が時間切れになっても知らせられるよう、残しておいた猶予の時間で通知する。
+	checker.Report(ctx, result)
 
 	return okResponse(), nil
 }

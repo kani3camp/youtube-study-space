@@ -6,9 +6,11 @@ import (
 	"fmt"
 	"log/slog"
 	"time"
+	"unicode/utf8"
 
 	"cloud.google.com/go/firestore"
 
+	"app.modules/core/entrytime"
 	i18nmsg "app.modules/core/i18n/typed"
 	"app.modules/core/repository"
 	"app.modules/core/studyspaceerror"
@@ -16,6 +18,7 @@ import (
 	"app.modules/core/utils"
 	"app.modules/core/workspaceapp/presenter"
 	"app.modules/core/workspaceapp/usecase"
+	"app.modules/core/youtubebot"
 )
 
 // copyInOption は、トランザクションの試行内で InOption を補完しても呼び出し元の値を書き換えないよう、
@@ -31,13 +34,16 @@ func copyInOption(src *utils.InOption) utils.InOption {
 }
 
 func (app *WorkspaceApp) In(ctx context.Context, inOption *utils.InOption) error {
-	return app.enterOrMoveSeat(ctx, inOption, nil)
+	return app.enterOrMoveSeat(ctx, inOption, nil, nil)
 }
 
 // enterOrMoveSeat は入室・席移動・同一席でのオプション更新を行い、結果をライブチャットへ返信する。
 // systemMove はシステム都合の席移動のときだけ指定する。移動の対象でなくなっていた場合は、何も変更せず、返信もしない。
-func (app *WorkspaceApp) enterOrMoveSeat(ctx context.Context, inOption *utils.InOption, systemMove *systemSeatMove) error {
+// timeReading は、inOption の作業名から読み取った時間があるときだけ指定する。時間の指定がない新規入室にだけ使い、
+// すでに席に座っていた場合は inOption のまま処理する（同じ席では時間を入室時刻から数えるため、意図より早く退室させてしまう）。
+func (app *WorkspaceApp) enterOrMoveSeat(ctx context.Context, inOption *utils.InOption, systemMove *systemSeatMove, timeReading *entrytime.Reading) error {
 	var replyMessage string
+	var timeReadingNotice string // 時間を読み取って入室したことと、直し方
 	result := usecase.Result{}
 	systemMoveSkipped := false
 	isTargetMemberSeat := inOption.IsMemberSeat
@@ -54,6 +60,7 @@ func (app *WorkspaceApp) enterOrMoveSeat(ctx context.Context, inOption *utils.In
 	txErr := app.RunTransaction(ctx, func(ctx context.Context, tx *firestore.Transaction) error {
 		// リトライされても前の試行の結果を持ち越さず、呼び出し元のオプションも書き換えない
 		replyMessage = ""
+		timeReadingNotice = ""
 		result = usecase.Result{}
 		systemMoveSkipped = false
 		option := copyInOption(inOption)
@@ -146,10 +153,15 @@ func (app *WorkspaceApp) enterOrMoveSeat(ctx context.Context, inOption *utils.In
 		if !isInRoom {
 			// 作業時間が指定されているか？
 			if !option.MinWorkOrderOption.IsDurationMinSet {
-				if userDoc.DefaultStudyMin == 0 {
-					option.MinWorkOrderOption.DurationMin = app.Configs.Constants.DefaultWorkTimeMin
-				} else {
-					option.MinWorkOrderOption.DurationMin = userDoc.DefaultStudyMin
+				option.MinWorkOrderOption.DurationMin = app.defaultWorkMin(userDoc)
+				// 既定の時間と同じなら退室の時刻は変わらないので、作業名もそのまま残す。
+				if timeReading != nil && timeReading.Minutes != option.MinWorkOrderOption.DurationMin {
+					timeReadingNotice = i18nmsg.CommandInTimeRead(
+						timeReading.Expression,
+						fmt.Sprintf("%s min %d", utils.ChangeCommand, option.MinWorkOrderOption.DurationMin),
+					)
+					option.MinWorkOrderOption.DurationMin = timeReading.Minutes
+					option.MinWorkOrderOption.WorkName = timeReading.WorkName
 				}
 			}
 
@@ -368,6 +380,14 @@ func (app *WorkspaceApp) enterOrMoveSeat(ctx context.Context, inOption *utils.In
 		replyMessage = i18nmsg.CommandError(app.ProcessedUserDisplayName)
 	} else {
 		replyMessage += presenter.BuildInMessage(result, app.ProcessedUserDisplayName)
+		if timeReadingNotice != "" && utf8.RuneCountInString(replyMessage+timeReadingNotice) > youtubebot.MaxLiveChatMessageLength {
+			// 1通に収まらないと文字数で機械的に分割され、直し方のコマンドが途中で切れるため、先に分けて送る。
+			// 混んだチャットで誰あてか分かるように、2通目にも宛名を付ける。
+			app.MessageToLiveChat(ctx, replyMessage)
+			replyMessage = i18nmsg.CommonSir(app.ProcessedUserDisplayName) + timeReadingNotice
+		} else {
+			replyMessage += timeReadingNotice
+		}
 	}
 	app.MessageToLiveChat(ctx, replyMessage)
 	return txErr

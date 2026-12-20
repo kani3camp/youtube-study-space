@@ -6,12 +6,14 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
+	"net/http"
 	"strings"
 	"testing"
 
 	"github.com/openai/openai-go/v2"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"golang.org/x/oauth2"
 	"google.golang.org/api/googleapi"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -71,6 +73,9 @@ func TestErrorAttrs(t *testing.T) {
 		{"grpc unavailable", status.Error(codes.Unavailable, "x"), "grpc|Unavailable||*status.Error"},
 		{"googleapi", &googleapi.Error{Code: 403, Message: sentinelSecret, Errors: []googleapi.ErrorItem{{Reason: "quotaExceeded", Message: sentinelSecret}}}, "http|quotaExceeded|403|*googleapi.Error"},
 		{"googleapi free text reason dropped", &googleapi.Error{Code: 500, Errors: []googleapi.ErrorItem{{Reason: "has spaces and " + sentinelSecret}}}, "http||500|*googleapi.Error"},
+		{"oauth2", fmt.Errorf("token: %w", &oauth2.RetrieveError{
+			Response: &http.Response{StatusCode: 400}, Body: []byte(sentinelSecret), ErrorCode: "invalid_grant", ErrorDescription: sentinelSecret,
+		}), "oauth2|invalid_grant|400|*oauth2.RetrieveError"},
 		{"openai", &openai.Error{StatusCode: 401, Code: "invalid_api_key", Message: sentinelSecret}, "openai|invalid_api_key|401|*apierror.Error"},
 		{"aws", fakeAWSError{code: "ResourceNotFoundException"}, "aws_api|ResourceNotFoundException||logging.fakeAWSError"},
 		{"aws with http status", fakeAWSResponseError{fakeAWSError{code: "AccessDeniedException"}, 403}, "aws_api|AccessDeniedException|403|logging.fakeAWSResponseError"},
