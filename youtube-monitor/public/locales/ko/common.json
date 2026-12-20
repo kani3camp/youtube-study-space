@@ -1,7 +1,8 @@
 {
 	"usage.description": "채팅으로 참여",
 	"usage.leave": "퇴실은 {{command}}",
-	"usage.work": "작업명",
+	"usage.optionalWork": "작업명은 선택 사항 (예: {{example}})",
+	"usage.workExample": "수학",
 	"colorBar.title": "누적 작업 시간 색",
 	"colorBar.unit": "단위: 시간",
 	"menu.title": "메뉴",

@@ -2,6 +2,7 @@ import { css } from '@emotion/react'
 import { monitorColor } from './MonitorPalette.styles'
 
 export const usage = css`
+	position: relative;
 	display: flex;
 	flex-direction: column;
 	gap: 12px;
@@ -53,6 +54,17 @@ export const enter = css`
 	font-weight: 800;
 	line-height: 1;
 	white-space: nowrap;
+`
+
+/** 入力枠と下の区画の位置を保つため、区画間の余白に注記を置く。 */
+export const workHint = css`
+	position: absolute;
+	top: calc(100% + 6px);
+	inset-inline: 0;
+	margin: 0;
+	text-align: center;
+	font-size: 18px;
+	line-height: 1.2;
 `
 
 export const sendButton = css`

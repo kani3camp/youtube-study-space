@@ -62,15 +62,14 @@ describe('Sidebar', () => {
 		expect(progress).toHaveAttribute('stroke-dasharray', '50 200')
 	})
 
-	test('tells how to enter and leave by chat', () => {
+	test('shows the bare join command, an optional task example, and the leave command', () => {
 		renderAt(new Date(2026, 11, 12, 10, 27, 20))
-		// 「!in作業名」と続けて読まれないよう、コマンドと作業名の間を空白より広く空ける
-		const enterCommand = screen.getByText('!in')
-		expect(enterCommand.nextElementSibling).toHaveTextContent('作業名')
-		expect(enterCommand.parentElement).toHaveStyle({
-			display: 'inline-flex',
-			gap: '0.5em',
-		})
+		expect(screen.getByText('チャットで参加')).toBeInTheDocument()
+		const [enterCommand, exampleCommand] = screen.getAllByText('!in')
+		expect(enterCommand.parentElement).toHaveTextContent(/^!in$/)
+		expect(exampleCommand.closest('p')).toHaveTextContent(
+			/^作業名も書けます（例：!in 数学）$/,
+		)
 		expect(screen.getByText('!out').parentElement).toHaveTextContent(
 			'退室は !out',
 		)
