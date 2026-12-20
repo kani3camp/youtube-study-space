@@ -50,6 +50,8 @@ type WorkspaceApp struct {
 
 	// missingPrefixHints は `!` の付け忘れへの案内と、席番号の案内（replySeatNumberHint）が共有する返信頻度の制限（メモリ上のみ）。
 	missingPrefixHints replylimit.Limiter
+	// firstChatWelcomes は、初めての発言への案内の返信頻度を制限する（メモリ上のみ）。付け忘れの案内とは枠を分ける。
+	firstChatWelcomes replylimit.Limiter
 
 	// commandRates は、同じ人が短い間に大量に送ったコマンドを数える（メモリ上のみ）。
 	commandRates commandRateLimiter
@@ -545,7 +547,10 @@ func (app *WorkspaceApp) ProcessMessage(
 
 	// 初回の利用の場合はユーザーデータを初期化
 	var user repository.UserDoc
+	// トランザクションが再試行されたときは、最後に成功した試行の登録結果だけを使う。
+	userCreated := false
 	txErr := app.RunTransaction(ctx, func(ctx context.Context, tx *firestore.Transaction) error {
+		userCreated = false
 		var isRegistered bool
 		var err error
 		user, isRegistered, err = app.readUserIfRegistered(ctx, tx)
@@ -556,6 +561,7 @@ func (app *WorkspaceApp) ProcessMessage(
 			if err := app.CreateUser(ctx, tx); err != nil {
 				return fmt.Errorf("in CreateUser(): %w", err)
 			}
+			userCreated = true
 		}
 		return nil
 	})
@@ -576,8 +582,12 @@ func (app *WorkspaceApp) ProcessMessage(
 	}
 
 	// プレフィックスのない発言はコマンドとして扱わない。確実な書き間違いにだけ案内を返す。
+	// 初めての人の発言には、書き間違いの案内の対象でなければ、入室の仕方を 1 回だけ返す。
 	if commandDetails.CommandType == utils.NotCommand {
 		matchedRule := app.replyMissingPrefixHint(ctx, commandString)
+		if userCreated && !matchedRule && !ngWordFlagged {
+			app.replyFirstChatWelcome(ctx)
+		}
 		app.submitChatHintJudge(commandString, matchedRule, ngWordFlagged)
 		return nil
 	}

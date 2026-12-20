@@ -41,6 +41,10 @@ func (b *recordingLiveChatBot) PostMessage(_ context.Context, message string) er
 	return nil
 }
 
+func (b *recordingLiveChatBot) PostMessageOnce(ctx context.Context, _ string, message string) error {
+	return b.PostMessage(ctx, message)
+}
+
 func (b *recordingLiveChatBot) BanUser(context.Context, string) error { return nil }
 
 func (b *recordingLiveChatBot) Messages() []string {
