@@ -2,6 +2,10 @@ package workspaceapp
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
 	"strings"
 	"testing"
 	"time"
@@ -11,6 +15,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
+	"google.golang.org/api/option"
+	"google.golang.org/api/youtube/v3"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
@@ -22,15 +28,15 @@ import (
 	"app.modules/core/timeutil"
 	"app.modules/core/utils"
 	"app.modules/core/youtubebot"
-	mock_youtubebot "app.modules/core/youtubebot/mocks"
 )
 
 // 作業名から読み取った時間は、時間の指定がない新規入室でだけ使う。
 func TestEnterOrMoveSeat_TimeReadingOnNewEntry(t *testing.T) {
-	longName := strings.Repeat("簿", 140)
 	veryLongName := strings.Repeat("簿", youtubebot.MaxLiveChatMessageLength)
-	tests := []struct {
+	veryLongReply := "@テストユーザー さんが作業を始めました🔥（作業内容：\"" + veryLongName + "\"、最大120分、1番席）"
+	type testCase struct {
 		name           string
+		lastEntered    time.Time
 		userDefaultMin int
 		displayName    string // 空なら「テストユーザー」
 		option         utils.MinWorkOrderOption
@@ -38,9 +44,22 @@ func TestEnterOrMoveSeat_TimeReadingOnNewEntry(t *testing.T) {
 		wantWorkName   string
 		wantMinutes    int
 		wantReplies    []string
-	}{
+	}
+	tests := []testCase{
 		{
-			name:         "読み取った時間と残りの作業名で入室し、直し方を同じ返信で知らせる",
+			name:         "初回は退室方法の後に時間の直し方を知らせる",
+			option:       utils.MinWorkOrderOption{IsWorkNameSet: true, WorkName: "漢検 35分"},
+			reading:      &entrytime.Reading{Minutes: 35, WorkName: "漢検", Expression: "35分"},
+			wantWorkName: "漢検",
+			wantMinutes:  35,
+			wantReplies: []string{
+				"@テストユーザー さんが作業を始めました🔥（作業内容：\"漢検\"、最大35分、1番席）終わるときは「!out」で退室できます🚪" +
+					"「35分」を作業時間として読み取りました⏱️ 違うときは「!change min 120」と入力してください",
+			},
+		},
+		{
+			name:         "再入室では退室方法を付けず時間の直し方を知らせる",
+			lastEntered:  time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC),
 			option:       utils.MinWorkOrderOption{IsWorkNameSet: true, WorkName: "漢検 35分"},
 			reading:      &entrytime.Reading{Minutes: 35, WorkName: "漢検", Expression: "35分"},
 			wantWorkName: "漢検",
@@ -58,19 +77,8 @@ func TestEnterOrMoveSeat_TimeReadingOnNewEntry(t *testing.T) {
 			wantWorkName:   "",
 			wantMinutes:    35,
 			wantReplies: []string{
-				"@テストユーザー さんが作業を始めました🔥（最大35分、1番席）" +
+				"@テストユーザー さんが作業を始めました🔥（最大35分、1番席）終わるときは「!out」で退室できます🚪" +
 					"「35分」を作業時間として読み取りました⏱️ 違うときは「!change min 90」と入力してください",
-			},
-		},
-		{
-			name:         "1通に収まらないときは、直し方を別の返信にして途中で切らない",
-			option:       utils.MinWorkOrderOption{IsWorkNameSet: true, WorkName: longName + "と漢検 35分"},
-			reading:      &entrytime.Reading{Minutes: 35, WorkName: longName + "と漢検", Expression: "35分"},
-			wantWorkName: longName + "と漢検",
-			wantMinutes:  35,
-			wantReplies: []string{
-				"@テストユーザー さんが作業を始めました🔥（作業内容：\"" + longName + "と漢検\"、最大35分、1番席）",
-				"@テストユーザー さん、「35分」を作業時間として読み取りました⏱️ 違うときは「!change min 120」と入力してください",
 			},
 		},
 		{
@@ -81,7 +89,7 @@ func TestEnterOrMoveSeat_TimeReadingOnNewEntry(t *testing.T) {
 			wantWorkName: "漢検の過去問と単語の暗記",
 			wantMinutes:  95,
 			wantReplies: []string{
-				"@" + strings.Repeat("名", 100) + " さんが作業を始めました🔥（作業内容：\"漢検の過去問と単語の暗記\"、最大95分、1番席）",
+				"@" + strings.Repeat("名", 100) + " さんが作業を始めました🔥（作業内容：\"漢検の過去問と単語の暗記\"、最大95分、1番席）終わるときは「!out」で退室できます🚪",
 				"@" + strings.Repeat("名", 100) + " さん、「1時間35分」を作業時間として読み取りました⏱️ 違うときは「!change min 120」と入力してください",
 			},
 		},
@@ -91,7 +99,7 @@ func TestEnterOrMoveSeat_TimeReadingOnNewEntry(t *testing.T) {
 			reading:      &entrytime.Reading{Minutes: 120, WorkName: "漢検", Expression: "2時間"},
 			wantWorkName: "漢検 2時間",
 			wantMinutes:  120,
-			wantReplies:  []string{"@テストユーザー さんが作業を始めました🔥（作業内容：\"漢検 2時間\"、最大120分、1番席）"},
+			wantReplies:  []string{"@テストユーザー さんが作業を始めました🔥（作業内容：\"漢検 2時間\"、最大120分、1番席）終わるときは「!out」で退室できます🚪"},
 		},
 		{
 			name:         "min の指定があるときは、指定のほうを使う",
@@ -99,27 +107,48 @@ func TestEnterOrMoveSeat_TimeReadingOnNewEntry(t *testing.T) {
 			reading:      &entrytime.Reading{Minutes: 35, WorkName: "漢検", Expression: "35分"},
 			wantWorkName: "漢検 35分",
 			wantMinutes:  60,
-			wantReplies:  []string{"@テストユーザー さんが作業を始めました🔥（作業内容：\"漢検 35分\"、最大60分、1番席）"},
+			wantReplies:  []string{"@テストユーザー さんが作業を始めました🔥（作業内容：\"漢検 35分\"、最大60分、1番席）終わるときは「!out」で退室できます🚪"},
 		},
 		{
 			name:         "読み取りがなければ、今までどおり入室する",
 			option:       utils.MinWorkOrderOption{IsWorkNameSet: true, WorkName: "漢検 35分"},
 			wantWorkName: "漢検 35分",
 			wantMinutes:  120,
-			wantReplies:  []string{"@テストユーザー さんが作業を始めました🔥（作業内容：\"漢検 35分\"、最大120分、1番席）"},
+			wantReplies:  []string{"@テストユーザー さんが作業を始めました🔥（作業内容：\"漢検 35分\"、最大120分、1番席）終わるときは「!out」で退室できます🚪"},
 		},
 		{
 			name:         "読み取りがなければ、1通に収まらない返信でも空の返信を足さない",
 			option:       utils.MinWorkOrderOption{IsWorkNameSet: true, WorkName: veryLongName},
 			wantWorkName: veryLongName,
 			wantMinutes:  120,
-			wantReplies:  []string{"@テストユーザー さんが作業を始めました🔥（作業内容：\"" + veryLongName + "\"、最大120分、1番席）"},
+			wantReplies: []string{
+				string([]rune(veryLongReply)[:youtubebot.MaxLiveChatMessageLength]),
+				string([]rune(veryLongReply)[youtubebot.MaxLiveChatMessageLength:]),
+				"@テストユーザー さん、終わるときは「!out」で退室できます🚪",
+			},
 		},
+	}
+	// 初回案内を連結すると順に200、201、203、211文字。機械的に分割すると末尾や !out が欠ける。
+	for _, n := range []int{137, 138, 140, 148} {
+		work := strings.Repeat("簿", n) + "と漢検"
+		start := "@テストユーザー さんが作業を始めました🔥（作業内容：\"" + work + "\"、最大35分、1番席）"
+		const hint = "終わるときは「!out」で退室できます🚪"
+		const correction = "「35分」を作業時間として読み取りました⏱️ 違うときは「!change min 120」と入力してください"
+		want := []string{start, "@テストユーザー さん、" + hint + correction}
+		if n == 137 {
+			want = []string{start + hint, "@テストユーザー さん、" + correction}
+		}
+		tests = append(tests, testCase{
+			name:         fmt.Sprintf("作業名の先頭が%d文字でも退室方法と時間の直し方を途中で切らない", n),
+			option:       utils.MinWorkOrderOption{IsWorkNameSet: true, WorkName: work + " 35分"},
+			reading:      &entrytime.Reading{Minutes: 35, WorkName: work, Expression: "35分"},
+			wantWorkName: work, wantMinutes: 35, wantReplies: want,
+		})
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			ctrl := gomock.NewController(t)
-			app, mockDB, replies := newTimeReadingTestApp(t, ctrl, repository.UserDoc{IsContinuousActive: true, DefaultStudyMin: tt.userDefaultMin})
+			app, mockDB, replies := newTimeReadingTestApp(t, ctrl, repository.UserDoc{IsContinuousActive: true, DefaultStudyMin: tt.userDefaultMin, LastEntered: tt.lastEntered})
 			mockDB.EXPECT().ReadSeatWithUserID(gomock.Any(), gomock.Any(), app.ProcessedUserID, gomock.Any()).
 				Return(repository.SeatDoc{}, status.Error(codes.NotFound, "")).AnyTimes()
 			mockDB.EXPECT().ReadSeat(gomock.Any(), gomock.Any(), 1, false).Return(repository.SeatDoc{}, status.Error(codes.NotFound, "")).AnyTimes()
@@ -149,10 +178,8 @@ func TestEnterOrMoveSeat_TimeReadingOnNewEntry(t *testing.T) {
 				assert.Equal(t, time.Duration(tt.wantMinutes)*time.Minute, seat.Until.Sub(seat.EnteredAt))
 			}
 			assert.Equal(t, tt.wantReplies, *replies)
-			if len(tt.wantReplies) > 1 {
-				for _, reply := range *replies {
-					assert.LessOrEqual(t, utf8.RuneCountInString(reply), youtubebot.MaxLiveChatMessageLength)
-				}
+			for _, reply := range *replies {
+				assert.LessOrEqual(t, utf8.RuneCountInString(reply), youtubebot.MaxLiveChatMessageLength)
 			}
 			assert.Equal(t, before, tt.option, "呼び出し元のオプションを書き換えない")
 		})
@@ -203,11 +230,20 @@ func newTimeReadingTestApp(t *testing.T, ctrl *gomock.Controller, user repositor
 	mockDB.EXPECT().ReadUser(gomock.Any(), gomock.Any(), "test-user").Return(user, nil).AnyTimes()
 
 	var replies []string
-	bot := mock_youtubebot.NewMockLiveChatBot(ctrl)
-	bot.EXPECT().PostMessage(gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, message string) error {
-		replies = append(replies, message)
-		return nil
-	}).AnyTimes()
+	// PostMessage の自動分割を通した後の、実際の投稿単位で検証する。
+	service, err := youtube.NewService(t.Context(), option.WithHTTPClient(&http.Client{
+		Transport: entryPostTransport(func(req *http.Request) (*http.Response, error) {
+			defer func() { assert.NoError(t, req.Body.Close()) }()
+			var post youtube.LiveChatMessage
+			if err := json.NewDecoder(req.Body).Decode(&post); err != nil {
+				return nil, fmt.Errorf("decode live chat post: %w", err)
+			}
+			replies = append(replies, post.Snippet.TextMessageDetails.MessageText)
+			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader("{}"))}, nil
+		}),
+	}))
+	require.NoError(t, err)
+	bot := &youtubebot.YoutubeLiveChatBot{LiveChatID: "test", BotYoutubeService: service}
 
 	return &WorkspaceApp{
 		Configs:                  &Configs{Constants: constants},
@@ -218,4 +254,10 @@ func newTimeReadingTestApp(t *testing.T, ctrl *gomock.Controller, user repositor
 		ProcessedUserDisplayName: "テストユーザー",
 		nowFunc:                  func() time.Time { return fixedNow },
 	}, mockDB, &replies
+}
+
+type entryPostTransport func(*http.Request) (*http.Response, error)
+
+func (f entryPostTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	return f(req)
 }

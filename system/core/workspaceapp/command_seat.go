@@ -379,14 +379,18 @@ func (app *WorkspaceApp) enterOrMoveSeat(ctx context.Context, inOption *utils.In
 		slog.Error("txErr in In()", "txErr", txErr)
 		replyMessage = i18nmsg.CommandError(app.ProcessedUserDisplayName)
 	} else {
-		replyMessage += presenter.BuildInMessage(result, app.ProcessedUserDisplayName)
-		if timeReadingNotice != "" && utf8.RuneCountInString(replyMessage+timeReadingNotice) > youtubebot.MaxLiveChatMessageLength {
-			// 1通に収まらないと文字数で機械的に分割され、直し方のコマンドが途中で切れるため、先に分けて送る。
-			// 混んだチャットで誰あてか分かるように、2通目にも宛名を付ける。
-			app.MessageToLiveChat(ctx, replyMessage)
-			replyMessage = i18nmsg.CommonSir(app.ProcessedUserDisplayName) + timeReadingNotice
-		} else {
-			replyMessage += timeReadingNotice
+		message, outHint := presenter.BuildInMessage(result, app.ProcessedUserDisplayName)
+		replyMessage += message
+		// 文字数による自動分割でコマンドが切れないよう、収まらない案内は宛名付きの次の投稿に回す。
+		for _, notice := range []string{outHint, timeReadingNotice} {
+			if notice == "" {
+				continue
+			}
+			if utf8.RuneCountInString(replyMessage+notice) > youtubebot.MaxLiveChatMessageLength {
+				app.MessageToLiveChat(ctx, replyMessage)
+				replyMessage = i18nmsg.CommonSir(app.ProcessedUserDisplayName)
+			}
+			replyMessage += notice
 		}
 	}
 	app.MessageToLiveChat(ctx, replyMessage)

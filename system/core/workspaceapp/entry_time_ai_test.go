@@ -975,7 +975,7 @@ func TestEntryTimeAI_OffSendsNothing(t *testing.T) {
 				assert.Empty(t, h.ai.askedNames())
 				assert.Equal(t, []entry{{"A", "漢検 35分", 120}}, h.entries())
 				require.Len(t, h.posts, 1)
-				assert.Regexp(t, `^@Aさま さんが作業を始めました🔥（作業内容："漢検 35分"、最大120分、\d+番席）$`, h.posts[0])
+				assert.Regexp(t, `^@Aさま さんが作業を始めました🔥（作業内容："漢検 35分"、最大120分、\d+番席）終わるときは「!out」で退室できます🚪$`, h.posts[0])
 				if tt.wantWarn == "" {
 					assert.NotContains(t, logs.String(), "entry_time_ai")
 				} else {

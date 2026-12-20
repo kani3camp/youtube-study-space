@@ -78,8 +78,8 @@ func TestBuildInMessage_SeatEntered(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			useLanguage(t, tt.lang)
-			got := presenter.BuildInMessage(usecase.Result{Events: []usecase.Event{tt.event}}, "太郎")
-			assert.Equal(t, tt.expected, got)
+			got, hint := presenter.BuildInMessage(usecase.Result{Events: []usecase.Event{tt.event}}, "太郎")
+			assert.Equal(t, tt.expected, got+hint)
 		})
 	}
 }
@@ -87,11 +87,11 @@ func TestBuildInMessage_SeatEntered(t *testing.T) {
 // 初めての入室の一言は、同時に受け付けた注文の返信より後ろ（返信の末尾）に置く。
 func TestBuildInMessage_FirstEntryHintFollowsOrder(t *testing.T) {
 	useLanguage(t, i18n.LanguageJA)
-	got := presenter.BuildInMessage(usecase.Result{Events: []usecase.Event{
+	got, hint := presenter.BuildInMessage(usecase.Result{Events: []usecase.Event{
 		usecase.MenuOrdered{MenuName: "紅茶", CountAfter: 1},
 		usecase.SeatEntered{SeatID: 1, UntilExitMin: 100, IsFirstEntry: true},
 	}}, "太郎")
-	assert.Equal(t, "@太郎 さんが作業を始めました🔥（最大100分、1番席）紅茶の注文を受け付けました🍽（本日1回目）終わるときは「!out」で退室できます🚪", got)
+	assert.Equal(t, "@太郎 さんが作業を始めました🔥（最大100分、1番席）紅茶の注文を受け付けました🍽（本日1回目）終わるときは「!out」で退室できます🚪", got+hint)
 }
 
 func TestBuildInMessage_SeatMoved(t *testing.T) {
@@ -163,8 +163,8 @@ func TestBuildInMessage_SeatMoved(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			useLanguage(t, tt.lang)
-			got := presenter.BuildInMessage(usecase.Result{Events: []usecase.Event{tt.event}}, "太郎")
-			assert.Equal(t, tt.expected, got)
+			got, hint := presenter.BuildInMessage(usecase.Result{Events: []usecase.Event{tt.event}}, "太郎")
+			assert.Equal(t, tt.expected, got+hint)
 			assert.NotContains(t, got, "RP")
 		})
 	}
