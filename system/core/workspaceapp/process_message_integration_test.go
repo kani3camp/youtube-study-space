@@ -99,7 +99,8 @@ func newChatRoom(t *testing.T) *chatRoom {
 // say は user の発言を1件処理し、その発言への返信を返す。
 func (r *chatRoom) say(user chatUser, message string) ([]string, error) {
 	before := len(r.chat.Messages())
-	err := r.app.ProcessMessage(context.Background(), NGWordConfig{}, message, user.id, user.name, "https://example.com/"+user.id, user.isModerator, false, user.member)
+	ctx := WithSourceLiveChatID(context.Background(), firstChatLiveChatID)
+	err := r.app.ProcessMessage(ctx, NGWordConfig{}, message, user.id, user.name, "https://example.com/"+user.id, user.isModerator, false, user.member)
 	return r.chat.Messages()[before:], err
 }
 

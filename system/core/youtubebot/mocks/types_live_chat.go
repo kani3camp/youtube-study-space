@@ -84,3 +84,17 @@ func (mr *MockLiveChatBotMockRecorder) PostMessage(ctx, message any) *gomock.Cal
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "PostMessage", reflect.TypeOf((*MockLiveChatBot)(nil).PostMessage), ctx, message)
 }
+
+// PostMessageOnce mocks base method.
+func (m *MockLiveChatBot) PostMessageOnce(ctx context.Context, liveChatID, message string) error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "PostMessageOnce", ctx, liveChatID, message)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// PostMessageOnce indicates an expected call of PostMessageOnce.
+func (mr *MockLiveChatBotMockRecorder) PostMessageOnce(ctx, liveChatID, message any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "PostMessageOnce", reflect.TypeOf((*MockLiveChatBot)(nil).PostMessageOnce), ctx, liveChatID, message)
+}

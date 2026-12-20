@@ -3,21 +3,24 @@ package workspaceapp
 import (
 	"context"
 	"crypto/sha256"
+	"time"
 
 	i18nmsg "app.modules/core/i18n/typed"
 	"app.modules/core/utils"
 )
 
-// replyFirstChatWelcome は、Bot が初めて見た人の、コマンドではない発言に、入室の仕方を 1 回だけ返す。
-// 呼び出し元は、この発言の処理で利用者の文書を作った（初めての発言だった）ときだけ呼ぶ。
-// オーナー・モデレーター、比較のために案内しない組の人、返信頻度の制限に掛かった発言には何もしない。
-// 座席・利用者の状態は変えず、外部へも送らない。発言の本文はログに出さない。
-//
-// 案内は最大1回で、欠けることを許す。登録が確定した後に Bot が止まった、投稿に失敗した、頻度の制限に掛かった場合も、
-// 送り直すための記録を持たず、その人には二度と返さない。この処理から同じ文を PostMessage へ渡すのは1回だけで、
-// 二重に出うるのは、YouTube が受け付けた後に応答だけが失われ、共通の投稿処理が再送した場合に限る。
+type sourceLiveChatIDKey struct{}
+
+// WithSourceLiveChatID は、発言を取得したチャットの ID を処理に渡す。
+func WithSourceLiveChatID(ctx context.Context, liveChatID string) context.Context {
+	return context.WithValue(ctx, sourceLiveChatIDKey{}, liveChatID)
+}
+
+// replyFirstChatWelcome は、利用者の新規登録が確定した発言にだけ呼ぶ。
+// 案内の欠落は許容し、発言元のチャットへの投稿を最大1回試みる。
 func (app *WorkspaceApp) replyFirstChatWelcome(ctx context.Context) {
-	if app.ProcessedUserIsModeratorOrOwner {
+	liveChatID, ok := ctx.Value(sourceLiveChatIDKey{}).(string)
+	if !ok || liveChatID == "" || app.ProcessedUserIsModeratorOrOwner {
 		return
 	}
 	if !firstChatWelcomeTarget(app.ProcessedUserID) {
@@ -26,8 +29,13 @@ func (app *WorkspaceApp) replyFirstChatWelcome(ctx context.Context) {
 	if !app.firstChatWelcomes.TryAcquire(app.ProcessedUserID, app.currentTime()) {
 		return
 	}
-	app.MessageToLiveChat(withReplyKind(ctx, "初めての発言への案内"),
-		i18nmsg.CommonSir(app.ProcessedUserDisplayName)+i18nmsg.HintFirstChatWelcome(utils.InCommand, utils.OutCommand))
+	ctx = withReplyKind(ctx, "初めての発言への案内")
+	reply := i18nmsg.CommonSir(app.ProcessedUserDisplayName) + i18nmsg.HintFirstChatWelcome(utils.InCommand, utils.OutCommand)
+	app.sendLiveChatReply(ctx, reply, func(ctx context.Context, message string) error {
+		postCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+		defer cancel()
+		return app.LiveChatBot.PostMessageOnce(postCtx, liveChatID, message)
+	})
 }
 
 // firstChatWelcomeTarget は、利用者 ID（YouTube のチャンネル ID）で、初めての発言への案内を出す組かを決める。

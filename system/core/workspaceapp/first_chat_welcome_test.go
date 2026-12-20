@@ -2,8 +2,12 @@ package workspaceapp
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"sync"
 	"testing"
 	"time"
 	"unicode/utf8"
@@ -12,6 +16,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
+	"google.golang.org/api/option"
+	"google.golang.org/api/youtube/v3"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
@@ -31,20 +37,19 @@ const (
 	firstChatHoldoutUser = "UC_first_d" // 先頭 0x37
 
 	firstChatWelcomeReply = "@テストユーザー さん、ようこそ👋 席に座るなら「!in」や「!in 数学」と送ると、空いている席に名前が出ます。終わったら「!out」です"
+	firstChatLiveChatID   = "source-live-chat"
 )
 
 // firstChatWelcomeHarness は、登録済みの利用者を覚える偽の Repository で ProcessMessage を通す。
 // 利用者の読み取り・作成のほかの呼び出し（座席の書き込みなど）は gomock が失敗として検出する。
 type firstChatWelcomeHarness struct {
-	app        *WorkspaceApp
-	now        time.Time
-	posts      []string
-	registered map[string]bool
-	created    []string
-	// postErr が nil でなければ、PostMessage はこのエラーを返し、投稿しない。
-	postErr error
-	// postAttempts は、PostMessage が呼ばれた回数（失敗したものを含む）。
-	postAttempts int
+	app             *WorkspaceApp
+	now             time.Time
+	posts           []string
+	registered      map[string]bool
+	created         []string
+	postErr         error
+	welcomeAttempts int
 }
 
 func newFirstChatWelcomeHarness(t *testing.T, transactionAttempts int) *firstChatWelcomeHarness {
@@ -76,7 +81,12 @@ func newFirstChatWelcomeHarness(t *testing.T, transactionAttempts int) *firstCha
 	mockLiveChatBot := mock_youtubebot.NewMockLiveChatBot(ctrl)
 	mockLiveChatBot.EXPECT().PostMessage(gomock.Any(), gomock.Any()).
 		DoAndReturn(func(_ context.Context, message string) error {
-			h.postAttempts++
+			h.posts = append(h.posts, message)
+			return nil
+		}).AnyTimes()
+	mockLiveChatBot.EXPECT().PostMessageOnce(gomock.Any(), firstChatLiveChatID, gomock.Any()).
+		DoAndReturn(func(_ context.Context, _ string, message string) error {
+			h.welcomeAttempts++
 			if h.postErr != nil {
 				return h.postErr
 			}
@@ -118,7 +128,8 @@ func (h *firstChatWelcomeHarness) send(t *testing.T, userID, message string) {
 
 func (h *firstChatWelcomeHarness) sendAs(t *testing.T, userID, message string, isModerator, isOwner bool) {
 	t.Helper()
-	require.NoError(t, h.app.ProcessMessage(context.Background(), NGWordConfig{}, message, userID, "テストユーザー", "", isModerator, isOwner, false))
+	ctx := WithSourceLiveChatID(t.Context(), firstChatLiveChatID)
+	require.NoError(t, h.app.ProcessMessage(ctx, NGWordConfig{}, message, userID, "テストユーザー", "", isModerator, isOwner, false))
 }
 
 func (h *firstChatWelcomeHarness) takePosts() []string {
@@ -256,7 +267,8 @@ func TestFirstChatWelcomeReply_FitsInOneMessage(t *testing.T) {
 	// YouTube の表示名は長くても数十文字。長めの名前でも 1 通に収まる。
 	name := "とても長い名前のテストユーザーのアカウント名ですよ"
 	h := newFirstChatWelcomeHarness(t, 1)
-	require.NoError(t, h.app.ProcessMessage(context.Background(), NGWordConfig{}, "こんにちは", firstChatTargetUserA, name, "", false, false, false))
+	ctx := WithSourceLiveChatID(t.Context(), firstChatLiveChatID)
+	require.NoError(t, h.app.ProcessMessage(ctx, NGWordConfig{}, "こんにちは", firstChatTargetUserA, name, "", false, false, false))
 
 	posts := h.takePosts()
 	require.Len(t, posts, 1)
@@ -264,15 +276,13 @@ func TestFirstChatWelcomeReply_FitsInOneMessage(t *testing.T) {
 }
 
 func TestProcessMessage_FirstChatWelcome_AtMostOnceWhenPostingFails(t *testing.T) {
-	// 案内は最大1回。投稿に失敗しても Bot は送り直さず、登録は残るので、同じ人のその後の発言にも返さない。
-	// （YouTube が受け付けた後に応答だけが失われた場合の再送は、共通の投稿処理 youtubebot.PostMessage の範囲で、
-	// この案内の処理は同じ文をもう一度 PostMessage に渡さない。）
+	// 投稿に失敗しても登録は残るので、同じ人のその後の発言にも案内を返さない。
 	h := newFirstChatWelcomeHarness(t, 1)
 	h.postErr = errors.New("synthetic post failure")
 
 	h.send(t, firstChatTargetUserA, "こんにちは")
 
-	assert.Equal(t, 1, h.postAttempts, "案内の処理からの送信は1回だけ")
+	assert.Equal(t, 1, h.welcomeAttempts)
 	assert.Empty(t, h.takePosts())
 	assert.Equal(t, []string{firstChatTargetUserA}, h.created)
 
@@ -280,7 +290,7 @@ func TestProcessMessage_FirstChatWelcome_AtMostOnceWhenPostingFails(t *testing.T
 	h.now = h.now.Add(time.Hour)
 	h.send(t, firstChatTargetUserA, "まだですか")
 	assert.Empty(t, h.takePosts(), "欠けた案内を後から送り直さない")
-	assert.Equal(t, 1, h.postAttempts)
+	assert.Equal(t, 1, h.welcomeAttempts)
 }
 
 func TestProcessMessage_FirstChatWelcome_NotRecoveredAfterRestart(t *testing.T) {
@@ -297,7 +307,73 @@ func TestProcessMessage_FirstChatWelcome_NotRecoveredAfterRestart(t *testing.T) 
 	h.send(t, firstChatTargetUserA, "こんにちは")
 
 	assert.Empty(t, h.takePosts())
-	assert.Equal(t, 1, h.postAttempts)
+	assert.Equal(t, 1, h.welcomeAttempts)
+}
+
+func TestProcessMessage_ReplyAttemptsWhenYouTubeResponseIsLost(t *testing.T) {
+	const activeChatID = "active-live-chat"
+	const parseReply = "@テストユーザー さん、min=の値を確認してください🔍"
+	type post struct{ chatID, text string }
+	tests := []struct {
+		name, input string
+		want        []post
+	}{
+		{
+			name: "first chat welcome", input: "こんにちは",
+			want: []post{{firstChatLiveChatID, firstChatWelcomeReply}},
+		},
+		{
+			name: "ordinary reply", input: "!in min=１０",
+			want: []post{{activeChatID, parseReply}, {activeChatID, parseReply}},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var mu sync.Mutex
+			var posts []post
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if !assert.Equal(t, http.MethodPost, r.Method) ||
+					!assert.Equal(t, "/youtube/v3/liveChat/messages", r.URL.Path) {
+					http.NotFound(w, r)
+					return
+				}
+				var message youtube.LiveChatMessage
+				if !assert.NoError(t, json.NewDecoder(r.Body).Decode(&message)) ||
+					!assert.NotNil(t, message.Snippet) ||
+					!assert.NotNil(t, message.Snippet.TextMessageDetails) {
+					http.Error(w, "invalid request", http.StatusBadRequest)
+					return
+				}
+				mu.Lock()
+				posts = append(posts, post{message.Snippet.LiveChatId, message.Snippet.TextMessageDetails.MessageText})
+				first := len(posts) == 1
+				mu.Unlock()
+				if first {
+					// 投稿を受理してから、応答を返さずに接続を閉じる。
+					conn, _, err := http.NewResponseController(w).Hijack()
+					if assert.NoError(t, err) {
+						assert.NoError(t, conn.Close())
+					}
+					return
+				}
+				w.Header().Set("Content-Type", "application/json")
+				_, err := fmt.Fprint(w, `{"id":"posted-message-id"}`)
+				assert.NoError(t, err)
+			}))
+			t.Cleanup(server.Close)
+
+			service, err := youtube.NewService(t.Context(),
+				option.WithEndpoint(server.URL+"/"), option.WithHTTPClient(server.Client()), option.WithoutAuthentication())
+			require.NoError(t, err)
+			h := newFirstChatWelcomeHarness(t, 1)
+			h.app.LiveChatBot = &youtubebot.YoutubeLiveChatBot{LiveChatID: activeChatID, BotYoutubeService: service}
+			h.send(t, firstChatTargetUserA, tt.input)
+
+			mu.Lock()
+			defer mu.Unlock()
+			assert.Equal(t, tt.want, posts)
+		})
+	}
 }
 
 func TestProcessMessage_FirstChatWelcome_ReprocessedMessageAfterRestartDoesNotDuplicate(t *testing.T) {
