@@ -1,7 +1,8 @@
 {
 	"usage.description": "Join via Chat",
 	"usage.leave": "{{command}} to leave",
-	"usage.work": "your task",
+	"usage.optionalWork": "Task name optional (e.g. {{example}})",
+	"usage.workExample": "math",
 	"colorBar.title": "Total work time colors",
 	"colorBar.unit": "in hours",
 	"menu.title": "Menu",
