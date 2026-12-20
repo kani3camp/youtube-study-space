@@ -8,8 +8,8 @@
 `--check` は読み取りだけ。`--apply` は API の有効化、pool / provider の作成・condition の更新、Secret の容器の作成、
 accessor の追加だけを行う。
 
-- 順序: 対象のすべて（project・API・pool・pool 内の全 provider・Secret・Secret の IAM・版・project と上位の IAM・
-  付与されたロールの権限）を読み、検証し終えるまで 1 件も書かない。予定外の状態は書く前に停止し、自動では消さない。
+- 順序: project・操作者・API を照合し、不足 API だけを先に有効化して再照合する。残りの資源（pool・pool 内の全 provider・Secret・Secret の IAM・版・project と上位の IAM・
+  付与されたロールの権限）を読み、検証し終えるまで資源を変更しない。予定外の状態は書く前に停止し、自動では消さない。
   書き込みはすべて検証済みの固定の形で、途中で失敗したら完了した段階と残りを出して止まる。読み直しから計画し直すので、
   同じコマンドの再実行で続きから復旧できる。書き込みの後は全体を読み直して照合する。
 - Secret の本文（版）は扱わない。追加も読み取りもしない（版の追加は手順書のとおりオーナーが別に行う）。
@@ -145,7 +145,8 @@ def desired_condition(target, existing, mode):
     values = conditions(target)
     need(mode == 'keep' or mode in values, 'delegation-unavailable')
     if existing is None:
-        return values['owner-only' if mode == 'keep' else mode]
+        need(mode != 'delegated', 'delegation-requires-provider')
+        return values['owner-only']
     actual = existing.get('attributeCondition')
     # condition の無い（または空の）既存 provider は未作成ではない。黙って作り直さず停止する。
     need(type(actual) is str and actual != '', 'provider-condition-missing')
@@ -168,10 +169,17 @@ def default_runner(args):
     if result.returncode:
         stderr = result.stderr
         denied = 'PERMISSION_DENIED' in stderr or 'denied' in stderr.lower()
-        if not denied and ('NOT_FOUND' in stderr or 'not found' in stderr.lower()):
+        if not result.stdout and not denied and ('NOT_FOUND' in stderr or 'not found' in stderr.lower()):
             raise NotFound('not-found')
         raise Rejected('gcloud-failed')
-    return json.loads(result.stdout) if result.stdout.strip() else {}
+    if not result.stdout.strip():
+        return EMPTY_OUTPUT
+    value = json.loads(result.stdout)
+    need(value is not None, 'gcloud-null')
+    return value
+
+
+EMPTY_OUTPUT = object()
 
 
 class Cloud:
@@ -183,6 +191,7 @@ class Cloud:
             value = self.runner(['gcloud', *args, *(['--project=' + project] if scope else []), '--format=json', '--quiet'])
         except NotFound:
             value = None
+        need(value is not EMPTY_OUTPUT, 'read-empty')
         if value is None:
             need(missing_ok, 'read-missing')
         return value
@@ -203,24 +212,40 @@ def role_scope(role):
     return ['iam', 'roles', 'describe', match.group(3), flag + match.group(2)]
 
 
-def read_state(cloud, target):
-    """対象のすべてを読む（書き込みはしない）。読めないものは停止する（見つからないことが許されるものを除く）。"""
+def read_project(cloud, target):
     spec = inputs.TARGETS[target]
-    project, pool = spec['project'], spec['pool']
-    location = ('--workload-identity-pool=' + pool, '--location=global')
+    project, number = spec['project'], spec['project_number']
     state = {'project': cloud.read(project, 'projects', 'describe', project)}
     accounts = cloud.read(project, 'auth', 'list', '--filter=status:ACTIVE', scope=False)
     need(type(accounts) is list and len(accounts) == 1 and type(accounts[0]) is dict
          and type(accounts[0].get('account')) is str and accounts[0]['account'], 'operator-account')
     state['owner'] = 'user:' + accounts[0]['account']
     services = cloud.read(project, 'services', 'list', '--enabled')
-    need(type(services) is list, 'services')
-    state['services'] = {item.get('config', {}).get('name') for item in services if type(item) is dict}
+    need(type(services) is list and all(type(item) is dict and type(item.get('config')) is dict
+         and type(item['config'].get('name')) is str and item['config']['name'] for item in services), 'services')
+    state['services'] = {item['config']['name'] for item in services}
+    described = state['project']
+    need(type(described) is dict and described.get('projectId') == project
+         and str(described.get('projectNumber')) == number and described.get('lifecycleState') == 'ACTIVE', 'project')
+    writes = []
+    for service in SERVICES:
+        if service not in state['services']:
+            writes.append(('enable ' + service, ['services', 'enable', service]))
+    for _, args in writes:
+        validate_write(target, args)
+    return state, writes
+
+
+def read_state(cloud, target, state):
+    """対象のすべてを読む（書き込みはしない）。読めないものは停止する（見つからないことが許されるものを除く）。"""
+    spec = inputs.TARGETS[target]
+    project, pool = spec['project'], spec['pool']
+    location = ('--workload-identity-pool=' + pool, '--location=global')
     state['pool'] = cloud.read(project, 'iam', 'workload-identity-pools', 'describe', pool, '--location=global', missing_ok=True)
     state['providers'] = []
     state['provider'] = None
     if state['pool'] is not None:
-        providers = cloud.read(project, 'iam', 'workload-identity-pools', 'providers', 'list', *location)
+        providers = cloud.read(project, 'iam', 'workload-identity-pools', 'providers', 'list', '--show-deleted', *location)
         need(type(providers) is list, 'providers')
         state['providers'] = providers
         state['provider'] = cloud.read(project, 'iam', 'workload-identity-pools', 'providers', 'describe', inputs.PROVIDER,
@@ -289,13 +314,7 @@ def plan(target, state, mode):
     """読んだ状態を検証し、必要な書き込み（固定の形）と、まだ有効でない版を返す。予定外なら書く前に停止する。"""
     spec = inputs.TARGETS[target]
     project, pool, number = spec['project'], spec['pool'], spec['project_number']
-    described = state['project']
-    need(type(described) is dict and described.get('projectId') == project
-         and str(described.get('projectNumber')) == number and described.get('lifecycleState') == 'ACTIVE', 'project')
     writes = []
-    for service in SERVICES:
-        if service not in state['services']:
-            writes.append(('enable ' + service, ['services', 'enable', service]))
     location = ['--workload-identity-pool=' + pool, '--location=global']
     pool_name = 'projects/' + number + '/locations/global/workloadIdentityPools/' + pool
     if state['pool'] is None:
@@ -309,6 +328,7 @@ def plan(target, state, mode):
         names = []
         for item in state['providers']:
             need(type(item) is dict, 'providers')
+            need(item.get('state') != 'DELETED', 'pool-deleted-provider')
             names.append(item.get('name'))
         need(set(names) <= {inputs.provider(spec)}, 'pool-other-provider')
     existing = state['provider']
@@ -484,31 +504,54 @@ def shown(member):
     return member
 
 
+def execute_steps(cloud, target, project, writes, apply):
+    if not apply:
+        print('PRIVATE_INPUTS_BOOTSTRAP: NOT READY; target=' + target + '; nothing written; required: ' +
+              '; '.join(label for label, _ in writes), file=sys.stderr)
+        return 1
+    print('PRIVATE_INPUTS_BOOTSTRAP: APPLY; target=' + target + '; writing ' + str(len(writes)) + ' step(s)')
+    done = []
+    for label, args in writes:
+        try:
+            cloud.write(['gcloud', *args, '--project=' + project, '--format=json', '--quiet'])
+        except Exception:
+            print('PRIVATE_INPUTS_BOOTSTRAP: PARTIAL; target=' + target + '; completed: ' + ('; '.join(done) or 'none') +
+                  '; failed: ' + label + '; not started: ' + ('; '.join(l for l, _ in writes[len(done) + 1:]) or 'none') +
+                  '; rerun the same --apply to continue from a fresh read, or --check to inspect', file=sys.stderr)
+            return 1
+        done.append(label)
+    print('PRIVATE_INPUTS_BOOTSTRAP: completed: ' + '; '.join(done))
+    return 0
+
+
 def bootstrap(target, *, apply=False, mode='keep', cloud=None, reviews=()):
     cloud = cloud or Cloud()
     spec = inputs.TARGETS[target]
     project = spec['project']
     reviews = check_reviews(target, reviews)
-    state = read_state(cloud, target)
+    if mode == 'delegated':
+        need(all(inputs.TARGETS[key]['source'] == inputs.SECRET_MANAGER for key in ('core-dev', 'mypage-dev')),
+             'delegation-requires-migration')
+    state, services = read_project(cloud, target)
+    if services:
+        # 無効な API の背後に既存資源が残り得る。未作成とはみなさず、有効化後に初めて資源を計画する。
+        need(mode != 'delegated', 'delegation-requires-services')
+        if execute_steps(cloud, target, project, services, apply):
+            return 1
+        state, remaining = read_project(cloud, target)
+        need(not remaining, 'services-readback')
+    state = read_state(cloud, target, state)
     writes, condition, pending = plan(target, state, mode)
     findings, reviewable, accepted = audit(target, state, reviews)
-    if writes and not apply:
-        print('PRIVATE_INPUTS_BOOTSTRAP: NOT READY; target=' + target + '; nothing written; required: ' +
-              '; '.join(label for label, _ in writes), file=sys.stderr)
-        return 1
     if writes:
-        print('PRIVATE_INPUTS_BOOTSTRAP: APPLY; target=' + target + '; all reads verified; writing ' + str(len(writes)) + ' step(s)')
-        done = []
-        for label, args in writes:
-            try:
-                cloud.write(['gcloud', *args, '--project=' + project, '--format=json', '--quiet'])
-            except Exception:
-                print('PRIVATE_INPUTS_BOOTSTRAP: PARTIAL; target=' + target + '; completed: ' + ('; '.join(done) or 'none') +
-                      '; failed: ' + label + '; not started: ' + ('; '.join(l for l, _ in writes[len(done) + 1:]) or 'none') +
-                      '; rerun the same --apply to continue from a fresh read, or --check to inspect', file=sys.stderr)
-                return 1
-            done.append(label)
-        state = read_state(cloud, target)
+        if mode == 'delegated':
+            need(not findings and not pending and len(writes) == 1 and writes[0][1][:4] ==
+                 ['iam', 'workload-identity-pools', 'providers', 'update-oidc'], 'delegation-not-ready')
+        if execute_steps(cloud, target, project, writes, apply):
+            return 1
+        state, remaining = read_project(cloud, target)
+        need(not remaining, 'services-readback')
+        state = read_state(cloud, target, state)
         rewrites, condition, pending = plan(target, state, mode)
         need(not rewrites, 'readback')
         findings, reviewable, accepted = audit(target, state, reviews)

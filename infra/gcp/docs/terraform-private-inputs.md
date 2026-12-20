@@ -84,9 +84,10 @@ image build の job（`image_build`）は手順 2〜4 を持たず、その iden
    ```
 
 3. 読取主体と Secret の容器を作る（gcloud の本人ログイン）。`--apply` は API の有効化、pool / provider、Secret の容器、accessor の追加だけを行い、本文には触れません。
-   - 対象のすべて（project・API・pool・pool 内の全 provider・Secret とその IAM・版・project と上位の IAM・付与されたロールの権限）を読んで検証し終えるまで、1 件も書きません。予定外の状態（余計な accessor、条件付きの付与、condition の無い・正本と違う provider、別の provider、無効な pool、`allowedAudiences` や `jwksJson` の設定、読めないロール）は書く前に `STOP; reason=...` で止まり、自動では直しません。直してから再実行します。
+   - project ID・番号・稼働状態、操作者、API 一覧を確認します。必要な API が無効なら、`--check` は `NOT READY` で止まり、`--apply` は不足 API だけを先に有効化して再確認します。反映待ちで `services-readback` になったら、反映後に再実行します。以降の検査で停止しても有効化した API は残ります。
+   - 資源（pool・論理削除済みを含む全 provider・Secret とその IAM・版・project と上位の IAM・付与されたロールの権限）を読んで検証し終えるまで、資源の作成・更新は行いません。予定外の状態（余計な accessor、条件付きの付与、condition の無い・正本と違う provider、別の provider、無効な pool、`allowedAudiences` や `jwksJson` の設定、読めないロール）は書く前に `STOP; reason=...` で止まり、自動では直しません。直してから再実行します。
    - 書き込みの途中で失敗すると `PARTIAL` で、終わった段階・失敗した段階・未着手の段階を出して止まります。同じコマンドを再実行すると、読み直した状態から残りだけを書きます。
-   - 「見つからない」を未作成と読むのは、無いことが許される読取（pool・provider・Secret・版）だけです。書き込みが `NOT_FOUND` で失敗した場合も完了とは数えず `PARTIAL` で止まり、以後の書き込みはしません。権限不足の応答は未作成と読みません。
+   - 「見つからない」を未作成と読むのは、無いことが許される読取（pool・provider・Secret・版）だけです。書き込みが `NOT_FOUND` で失敗した場合も完了とは数えず `PARTIAL` で止まり、以後の書き込みはしません。権限不足、部分出力を伴う失敗、成功でも標準出力が空または JSON の `null` だった読取は異常として停止します。
 
    ```bash
    python3 infra/gcp/scripts/bootstrap_private_inputs.py --target core-dev --apply
@@ -146,7 +147,9 @@ python3 infra/gcp/scripts/bootstrap_private_inputs.py --target core-dev --check 
 
 - 旧経路（`stage-legacy`）はオーナーの `terraform.yml` だけを受け付け、DEV 専用入口（`terraform-dev.yml`）は Secret Manager からしか読めません。
 - DEV 専用入口の有効化（[ワークフロー設計 4.6](../../../docs/development/ci-cd-workflows.md)）は、DEV Core と DEV MyPage がともに `secret-manager` に切り替わり、両方の DEV の Plan / Apply Environment から旧 Secret を撤去した後に行います。旧 Secret が残る間は、Actions の許可・AWS / GCP の trust のどちらも委任先に開きません。
-- 有効化では、Terraform 用 provider と同じ時に、読取主体も `--delegation delegated` で委任の節を加えます（DEV だけ。本番は常にオーナーだけ）。停止では `--delegation owner-only` で外します。既定の `keep` は現在の状態を保ちます。
+- 両 DEV で `--check --delegation owner-only` の PASS を確認します。審査済みの付与がある場合は、確認・変更・復旧の各コマンドに `--reviewed-service-agent-grant` を付けます。旧 Secret の撤去はオーナーが別途確認します。
+- `--delegation delegated` は両 DEV の取得元と対象の API を確認し、既存 provider の condition 更新だけを許可します。初期構築や accessor の補修が必要な場合、危険な付与や未有効の固定版がある場合は委任を書き込みません。
+- 有効化では、Terraform 用 provider と同じ時に、読取主体も `--delegation delegated` で委任の節を加えます（DEV だけ。本番は常にオーナーだけ）。停止では `--delegation owner-only` で外します。既定の `keep` は現在の状態を保ちます。撤回は `BLOCKED` / `PENDING` でも実行できるため、終了コード 3 / 2 の場合も両対象の出力で `delegation=owner-only` を確認します。読取異常などで停止した場合は撤回を完了扱いにしません。
 
   ```bash
   python3 infra/gcp/scripts/bootstrap_private_inputs.py --target core-dev --apply --delegation delegated

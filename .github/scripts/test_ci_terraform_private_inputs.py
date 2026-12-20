@@ -162,6 +162,9 @@ class FakeCloud:
             return [{'config': {'name': name}} for name in sorted(self.services)]
         if args[:2] == ['services', 'enable']:
             self.write(argv[1:-2]); self.services.add(args[2]); return {}
+        service = {'iam': 'iam.googleapis.com', 'secrets': 'secretmanager.googleapis.com'}.get(args[0])
+        if service and service not in self.services:
+            raise bootstrap.Rejected('api-disabled')
         if args[:3] == ['iam', 'workload-identity-pools', 'describe']:
             return self.pool
         if args[:3] == ['iam', 'workload-identity-pools', 'create']:
@@ -169,7 +172,7 @@ class FakeCloud:
                 raise RuntimeError('INVALID_ARGUMENT: display name')
             self.write(argv[1:-2]); self.make_pool(); return {}
         if args[:4] == ['iam', 'workload-identity-pools', 'providers', 'list']:
-            return list(self.providers.values())
+            return [item for item in self.providers.values() if '--show-deleted' in args or item['state'] != 'DELETED']
         if args[:4] == ['iam', 'workload-identity-pools', 'providers', 'describe']:
             return self.providers.get(args[4])
         if args[:3] == ['iam', 'workload-identity-pools', 'providers'] and args[3] in ('create-oidc', 'update-oidc'):
@@ -659,12 +662,77 @@ class PrivateInputsTest(unittest.TestCase):
         for name, change in cases.items():
             for mode in ('keep', 'owner-only'):
                 with self.subTest(case=name, mode=mode):
-                    cloud = FakeCloud('mypage-dev')  # services, pool and secrets are missing too: writes would be planned.
+                    cloud = FakeCloud('mypage-dev')
+                    cloud.services.update(bootstrap.SERVICES)
                     change(cloud)
                     code, out, err = run_bootstrap(cloud, 'mypage-dev', apply=True, mode=mode)
                     self.assertEqual(code, 1)
                     self.assertIn('STOP', err)
                     self.assertEqual(cloud.writes, [])
+
+    def test_api_enable_requires_readback_before_resource_changes(self):
+        cloud = FakeCloud('core-dev')
+
+        def stale_services(args):
+            value = cloud(args)
+            return [] if args[1:3] == ['services', 'list'] else value
+
+        code, _, err = run_bootstrap(cloud, 'core-dev', apply=True, runner=stale_services)
+        self.assertEqual(code, 1)
+        self.assertIn('services-readback', err)
+        self.assertEqual([args[:3] for args in cloud.writes],
+                         [['services', 'enable', service] for service in bootstrap.SERVICES])
+
+    def test_deleted_provider_blocks_even_after_api_reactivation(self):
+        cloud = self.ready('core-dev')
+        cloud.providers['other'] = {'name': inputs.provider(cloud.spec) + '-other', 'state': 'DELETED'}
+        for disabled in (False, True):
+            with self.subTest(disabled=disabled):
+                cloud.writes.clear()
+                if disabled:
+                    cloud.services.remove('iam.googleapis.com')
+                code, _, err = run_bootstrap(cloud, 'core-dev', apply=True)
+                self.assertEqual(code, 1)
+                self.assertIn('pool-deleted-provider', err)
+                self.assertEqual([args[:3] for args in cloud.writes],
+                                 [['services', 'enable', 'iam.googleapis.com']] if disabled else [])
+
+    def test_delegation_requires_both_sources_and_ready_existing_resources(self):
+        target = 'core-dev'
+        modes = {'owner-only': 'owner', 'delegated': 'delegate'}
+        with patch.object(bootstrap, 'conditions', return_value=modes), \
+                patch.dict(bootstrap.inputs.TARGETS[target], source=inputs.SECRET_MANAGER), \
+                patch.dict(bootstrap.inputs.TARGETS['mypage-dev'], source=inputs.SECRET_MANAGER):
+            for case in ('core-dev', 'mypage-dev', 'provider', 'api', 'blocked', 'pending', 'accessor', 'ready'):
+                with self.subTest(case=case):
+                    cloud = self.ready(target)
+                    cloud.writes.clear()
+                    secret = next(iter(cloud.secrets.values()))
+                    if case == 'provider':
+                        cloud.providers.clear()
+                    elif case == 'api':
+                        cloud.services.clear()
+                    elif case == 'blocked':
+                        cloud.ancestors[0]['policy']['bindings'].append(
+                            {'role': bootstrap.ACCESSOR, 'members': ['user:other@example.invalid']})
+                    elif case == 'pending':
+                        secret['versions'].clear()
+                    elif case == 'accessor':
+                        secret['members'].clear()
+                    with patch.dict(bootstrap.inputs.TARGETS.get(case, {}), source=inputs.GITHUB_ENVIRONMENT):
+                        code, _, err = run_bootstrap(cloud, target, apply=True, mode='delegated')
+                    if case == 'ready':
+                        self.assertEqual(code, 0, err)
+                        self.assertEqual(len(cloud.writes), 1)
+                        self.assertEqual(cloud.providers[inputs.PROVIDER]['attributeCondition'], 'delegate')
+                    else:
+                        self.assertEqual(code, 1, err)
+                        self.assertEqual(cloud.writes, [])
+                    if case in ('blocked', 'pending'):
+                        cloud.make_provider(condition='delegate')
+                        code, _, err = run_bootstrap(cloud, target, apply=True, mode='owner-only')
+                        self.assertEqual(code, 3 if case == 'blocked' else 2, err)
+                        self.assertEqual(cloud.providers[inputs.PROVIDER]['attributeCondition'], 'owner')
 
     def test_bootstrap_partial_failure_reports_progress_and_a_rerun_recovers(self):
         cloud = FakeCloud('core-dev')
@@ -672,7 +740,7 @@ class PrivateInputsTest(unittest.TestCase):
         code, out, err = run_bootstrap(cloud, 'core-dev', apply=True)
         self.assertEqual(code, 1)
         self.assertIn('PARTIAL', err)
-        self.assertIn('completed: enable iam.googleapis.com; enable sts.googleapis.com; enable secretmanager.googleapis.com; create pool core-tf-inputs', err)
+        self.assertIn('completed: create pool core-tf-inputs', err)
         self.assertIn('failed: create provider', err)
         self.assertEqual(len(cloud.writes), 4)
         cloud.fail_at = None
@@ -725,6 +793,7 @@ class PrivateInputsTest(unittest.TestCase):
 
     def ready(self, target='mypage-dev'):
         cloud = FakeCloud(target)
+        cloud.services.update(bootstrap.SERVICES)
         run_bootstrap(cloud, target, apply=True)
         cloud.add_versions()
         self.assertEqual(run_bootstrap(cloud, target)[0], 0)
@@ -801,7 +870,8 @@ class PrivateInputsTest(unittest.TestCase):
                 with self.subTest(case=name, apply=apply):
                     cloud = FakeCloud('mypage-dev')
                     cloud.roles['roles/run.serviceAgent'] = list(cloud.roles['roles/run.serviceAgent'])
-                    change(cloud)  # Services, pool and secrets are missing too: writes would be planned.
+                    cloud.services.update(bootstrap.SERVICES)
+                    change(cloud)
                     code, out, err = run_bootstrap(cloud, 'mypage-dev', apply=apply, reviews=[cloud.review()])
                     self.assertEqual(code, 1)
                     self.assertIn('reason=reviewed-grant-unmatched', err)
@@ -848,7 +918,13 @@ class PrivateInputsTest(unittest.TestCase):
             with self.assertRaisesRegex(bootstrap.Rejected, 'gcloud-failed'):
                 cloud.read('p', 'secrets', 'describe', 's', missing_ok=True)
         with process(0, ''):
-            self.assertEqual(cloud.read('p', 'projects', 'describe', 'p'), {})
+            with self.assertRaises(bootstrap.Rejected):
+                cloud.read('p', 'secrets', 'get-iam-policy', 's')
+            cloud.write(['gcloud', 'services', 'enable', 'x'])
+        for code, stdout in ((1, 'partial'), (0, 'null'), (0, '  ')):
+            with patch.object(bootstrap.subprocess, 'run', return_value=subprocess.CompletedProcess([], code, stdout, 'NOT_FOUND')):
+                with self.assertRaises(bootstrap.Rejected):
+                    cloud.read('p', 'secrets', 'describe', 's', missing_ok=True)
         with self.assertRaisesRegex(bootstrap.Rejected, 'write-failed'):
             bootstrap.Cloud(lambda _args: None).write(['gcloud', 'services', 'enable', 'x'])
 
