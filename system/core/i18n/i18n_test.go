@@ -19,16 +19,16 @@ func TestMembershipWelcomeFitsOneLiveChatPostInEveryLocale(t *testing.T) {
 	require.NoError(t, i18n.LoadLocaleFolderFS())
 	t.Cleanup(func() { i18n.SetDefaultLanguage(i18n.LanguageJA) })
 	for _, tc := range []struct {
-		lang  i18n.Language
-		thank string
+		lang i18n.Language
+		want string
 	}{
-		{i18n.LanguageJA, "ありがとうございます"},
-		{i18n.LanguageKO, "감사합니다"},
+		{i18n.LanguageJA, "メンバーになってくれてありがとうございます！\nチャットに「/in」と入力すると、メンバー限定ルームの空いている席に座れます。"},
+		{i18n.LanguageKO, "멤버십에 가입해 주셔서 감사합니다!\n채팅에 「/in」 명령어를 입력하면 빈 멤버 전용 좌석에 앉을 수 있습니다."},
 	} {
 		t.Run(string(tc.lang), func(t *testing.T) {
 			i18n.SetDefaultLanguage(tc.lang)
 			message := i18nmsg.MembershipWelcome(utils.MemberInCommand)
-			assert.Contains(t, message, tc.thank)
+			assert.Equal(t, tc.want, message)
 			assert.Contains(t, message, utils.MemberInCommand)
 			assert.LessOrEqual(t, utf8.RuneCountInString(message), youtubebot.MaxLiveChatMessageLength)
 		})
