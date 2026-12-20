@@ -126,6 +126,11 @@ func CommandInStartNoWork(username string, untilExitMin int, seat string) string
 	return engine.TranslateDefault("command-in:start-no-work", username, untilExitMin, seat)
 }
 
+// CommandInFirstEntryOutHint: key "command-in:first-entry-out-hint"
+func CommandInFirstEntryOutHint(outCommand string) string {
+	return engine.TranslateDefault("command-in:first-entry-out-hint", outCommand)
+}
+
 // CommandInMemberSeatForbidden: key "command-in:member-seat-forbidden"
 func CommandInMemberSeatForbidden(username string) string {
 	return engine.TranslateDefault("command-in:member-seat-forbidden", username)
