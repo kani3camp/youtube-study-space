@@ -317,7 +317,10 @@ gh workflow run deploy-aws-cdk-dev.yml --ref dev -f mode=deploy
 
 #### 有効にする手順（オーナー、`dev` へのマージ後）
 
-信頼は `refs/heads/dev` の定義に固定されるため、コードが `dev` に入ってから行う。AWS の信頼を先に更新して読み戻し、GitHub の起動の許可を最後に足す（起動の許可が先だと、信頼が古いまま起動して認証で失敗するだけで、安全側に倒れる）。
+信頼は `refs/heads/dev` の定義に固定されるため、コードが `dev` に入ってから行う。AWS の信頼を更新する前に、オーナーが次の確認を済ませる。確認できない場合は信頼の更新も Actions の許可も行わない。確認後は AWS の信頼を先に更新して読み戻し、GitHub の起動の許可を最後に足す。
+
+- DEV Terraform の `terraform-dev-plan` / `terraform-dev-apply` と `mypage-dev-plan` / `mypage-dev-apply` を確認する。Secret Manager への移行対象なら、Core・MyPage ともに切り替え、4 Environment から旧 Secret を撤去するまで CDK の委任も保留する。repository・organization に同名の Secret が残っていないことも確かめる。
+- 移行対象かどうかにかかわらず、委任先が変更できる別ブランチや PR のジョブから、他の Environment の秘密（`GCP_TERRAFORM_MANAGED_INPUTS_JSON` 内の `plan_integrity_key`、`MYPAGE_PLAN_HMAC_KEY` など）に到達できないことを確認する。Secret の登録範囲、Environment の配布条件、起動可能な既存 workflow を照合し、値を表示せず拒否の根拠だけを記録する。正規の入口の認証前検査や AWS / GCP の信頼条件だけでは GitHub の Secret 配布は防げない。
 
 1. DEV の信頼スタックを更新する。アカウント `657533259235`・リージョン `ap-northeast-1` を確かめ、`CreateGitHubOidcProvider` は渡さない。
 
@@ -340,6 +343,8 @@ gh workflow run deploy-aws-cdk-dev.yml --ref dev -f mode=deploy
       gh api repos/kani3camp/youtube-study-space/actions/policies/10289 \
         | python3 .github/scripts/check_workflow_policy_registration.py
       ```
+
+      対象の `dev` に `.github/workflows/terraform-dev.yml` があり、その登録だけを保留している場合は、上の Python コマンドの末尾に `--expect-unregistered .github/workflows/terraform-dev.yml` を加える。対象ファイルがない場合や登録済みの場合は引数を付けない。API と検査の両方が成功した場合だけ次に進む。引数未対応や想定外の差分で失敗しても、検査を通すために登録を早めない。
 
 3. 確かめる。
    - `chee-su` で `gh workflow run deploy-aws-cdk-dev.yml --ref dev -f mode=diff` が、DEV のロールでの認証から diff まで成功する（Job Summary の `actor`・`triggering_actor` が `chee-su`、`run_attempt` が `1`）。
