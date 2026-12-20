@@ -46,7 +46,7 @@
 		"@storybook/addon-docs": "^10.6.1",
 		"@storybook/addon-onboarding": "^10.6.1",
 		"@storybook/addon-themes": "^10.6.10",
-		"@storybook/nextjs-vite": "^10.6.1",
+		"@storybook/nextjs-vite": "^10.6.10",
 		"@testing-library/jest-dom": "^8.0.0",
 		"@testing-library/react": "^16.3.3",
 		"@testing-library/user-event": "^14.6.15",
