@@ -21,7 +21,10 @@ import {
 import { AccountAvatar } from './components/avatar'
 import { ExternalLink } from './components/links'
 import { PublicFooter } from './components/public-footer'
-import { SiteHeader } from './components/site-header'
+import {
+	POLICY_PAGES_SHOW_MYPAGE_ENTRY,
+	SiteHeader,
+} from './components/site-header'
 import { ContactPage } from './contact'
 import {
 	isTemporaryFailure,
@@ -336,6 +339,13 @@ export function createApp(
 				state.matches.some((match) => match.routeId === '/mypage') &&
 				!state.matches.some((match) => match._notFound),
 		})
+		// ルーターが /privacy・/terms のルートに一致させたページ（大文字小文字や末尾の / の違いを含む）。
+		const policyPage = useRouterState({
+			select: (state) =>
+				state.matches.some(
+					(match) => match.routeId === '/privacy' || match.routeId === '/terms',
+				) && !state.matches.some((match) => match._notFound),
+		})
 		const publicChrome =
 			pathname !== '/mypage' ||
 			auth.phase === 'restricted' ||
@@ -446,7 +456,11 @@ export function createApp(
 			>
 				<CookieSettings.Provider value={openCookie}>
 					<div className={publicChrome ? 'app-shell public-shell' : undefined}>
-						{publicChrome && <SiteHeader />}
+						{publicChrome && (
+							<SiteHeader
+								serviceOnly={policyPage && !POLICY_PAGES_SHOW_MYPAGE_ENTRY}
+							/>
+						)}
 						<Outlet />
 						{privacyServices.analytics.available &&
 							consent.value === 'unset' && (

@@ -7,21 +7,28 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+// 本番で公開したことのある、現在より前のプライバシーポリシーの版。版を上げたら、上げる前の版をここに足す。
+var publishedRetiredPrivacyVersions = []string{"v1", "v2", "v3"}
+
 // 公開中の版を使い、過去の版に同意したアカウントだけが再同意を求められ、現在の版に同意すれば使えることを固定する。
-// 版を上げるたびに旧版（"v1"）の同意が通らなくなる契約は、定数の値ではなく「現在の版と違う」ことで検査する。
+// 本番で公開した旧版（直前の版を含む）の同意がどれも通らなくなることを検査する。
 func TestCurrentPolicyRequiresReconsentOnlyForOlderConsent(t *testing.T) {
 	current := CurrentPolicy()
-	for _, tc := range []struct {
+	type testCase struct {
 		name    string
 		consent Policy
 		want    string
-	}{
-		{"older privacy policy only", Policy{Privacy: "v1", Terms: current.Terms}, "PRIVACY_RECONSENT_REQUIRED"},
+	}
+	cases := []testCase{
 		{"older terms only", Policy{Privacy: current.Privacy, Terms: "v0"}, "PRIVACY_RECONSENT_REQUIRED"},
 		{"current policy", current, ""},
-	} {
+	}
+	for _, retired := range publishedRetiredPrivacyVersions {
+		cases = append(cases, testCase{"published privacy policy " + retired, Policy{Privacy: retired, Terms: current.Terms}, "PRIVACY_RECONSENT_REQUIRED"})
+	}
+	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			require.NotEqual(t, "v1", current.Privacy, "retired privacy policy version must not be the current one")
+			require.NotContains(t, publishedRetiredPrivacyVersions, current.Privacy, "retired privacy policy version must not be the current one")
 			h, s, _, reads := boundaryFixture()
 			h.Auth.Policy = current
 			s.account.PrivacyPolicyVersion, s.account.TermsVersion = tc.consent.Privacy, tc.consent.Terms
@@ -41,10 +48,13 @@ func TestCurrentPolicyRequiresReconsentOnlyForOlderConsent(t *testing.T) {
 // 画面が古い版のまま同意を送っても、サーバーは同意として記録せずに拒否する。
 func TestStartRejectsConsentToRetiredPolicyVersion(t *testing.T) {
 	current := CurrentPolicy()
-	for _, tc := range []struct{ name, privacy, terms string }{
-		{"older privacy policy", "v1", current.Terms},
+	cases := []struct{ name, privacy, terms string }{
 		{"older terms", current.Privacy, "v0"},
-	} {
+	}
+	for _, retired := range publishedRetiredPrivacyVersions {
+		cases = append(cases, struct{ name, privacy, terms string }{"published privacy policy " + retired, retired, current.Terms})
+	}
+	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			h, _, _, _ := boundaryFixture()
 			h.Auth.Policy = current
