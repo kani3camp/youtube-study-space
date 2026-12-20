@@ -70,6 +70,10 @@ describe('Sidebar', () => {
 		expect(exampleCommand.closest('p')).toHaveTextContent(
 			/^作業名も書けます（例：!in 数学）$/,
 		)
+		expect(exampleCommand.parentElement).toHaveStyle({
+			display: 'inline-flex',
+			gap: '0.5em',
+		})
 		expect(screen.getByText('!out').parentElement).toHaveTextContent(
 			'退室は !out',
 		)
