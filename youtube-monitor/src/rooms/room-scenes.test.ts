@@ -1,6 +1,7 @@
 import { sampleSceneRoom } from '../dev/sample-scene-room'
 import { toMinuteOfDay } from '../lib/daylight'
 import type { RoomLayout, RoomScene } from '../types/room-layout'
+import { roomRegistry } from './room-registry'
 
 const layouts = import.meta.glob<Record<string, RoomLayout>>('./layouts/*.ts', {
 	eager: true,
@@ -61,4 +62,17 @@ describe('scenes of rooms drawn in 3D', () => {
 			expect(minutes).toEqual([...new Set(minutes)].sort((a, b) => a - b))
 		},
 	)
+})
+
+describe('the weak light of the whole room at night', () => {
+	// 絵ごとに見え方を確かめた部屋だけで使う。ほかの部屋の見た目は変えない。
+	test('is used only by the two studies, which are drawn in 3D', () => {
+		const rooms = Object.entries(roomRegistry).filter(
+			([, { layout }]) => layout.night_light,
+		)
+		expect(rooms.map(([id]) => id)).toEqual(['bookOffice', 'bookOffice2'])
+		for (const [, { layout }] of rooms) {
+			expect(layout.scene).toBeDefined()
+		}
+	})
 })

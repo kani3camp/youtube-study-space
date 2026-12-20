@@ -13,13 +13,12 @@ import (
 	"context"
 	"errors"
 	"log/slog"
-	"net"
 	"sync"
 	"time"
 
-	"github.com/openai/openai-go/v2" // imported as openai
 	"github.com/openai/openai-go/v2/option"
 
+	"app.modules/core/openaiapi"
 	"app.modules/core/replylimit"
 	"app.modules/core/timeutil"
 )
@@ -303,7 +302,7 @@ func (j *Judge) handleFailure(ctx context.Context, err error) {
 		return
 	}
 
-	timedOut := isTimeout(err)
+	timedOut := openaiapi.IsTimeout(err)
 	class := "hint_judge_request_failed"
 	switch {
 	case timedOut:
@@ -315,7 +314,7 @@ func (j *Judge) handleFailure(ctx context.Context, err error) {
 	default:
 		j.count(func(c *Counts) { c.Errored++ })
 	}
-	j.cfg.Logger.WarnContext(ctx, "chat hint judge request failed", failureAttrs(class, timedOut, err)...)
+	j.cfg.Logger.WarnContext(ctx, "chat hint judge request failed", openaiapi.FailureAttrs(class, err)...)
 
 	j.mu.Lock()
 	defer j.mu.Unlock()
@@ -325,24 +324,6 @@ func (j *Judge) handleFailure(ctx context.Context, err error) {
 		j.cfg.Logger.WarnContext(ctx, "chat hint judge paused after consecutive failures",
 			"error_class", "hint_judge_paused", "pause_seconds", int(j.cfg.PauseDuration.Seconds()))
 	}
-}
-
-// failureAttrs は失敗のログ属性。err のメッセージや、提供元のエラー本文の項目は含めない。
-func failureAttrs(class string, timedOut bool, err error) []any {
-	attrs := []any{slog.String("error_class", class), slog.Bool("timeout", timedOut)}
-	var apiErr *openai.Error
-	if errors.As(err, &apiErr) {
-		attrs = append(attrs, slog.Int("http_status", apiErr.StatusCode))
-	}
-	return attrs
-}
-
-func isTimeout(err error) bool {
-	if errors.Is(err, context.DeadlineExceeded) {
-		return true
-	}
-	var netErr net.Error
-	return errors.As(err, &netErr) && netErr.Timeout()
 }
 
 func (j *Judge) reporter(ctx context.Context) {

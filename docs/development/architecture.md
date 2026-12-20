@@ -50,6 +50,10 @@ When fixed mode is disabled, the monitor calculates desired capacity from curren
 
 The backend rejects a shrink that would violate the configured vacancy constraint. When shrinking is valid, users occupying seats above the new limit may be moved before `max_seats` is updated.
 
+### 希望席数の上限
+
+一般席・メンバー席とも、希望席数が `seatcapacity.MaxSeats`（1000席）を超える要求は反映しません。API（`set_desired_max_seats`）は 400 を返して書き込まず、Bot（`AdjustMaxSeats`）は希望席数を現在の席数に戻してオーナーへ知らせます。部屋を増やして通常の希望席数が上限に近づいたら、先に上限を見直してください（余裕は `seatcapacity_test.go` で確かめています）。
+
 ### 定員の正本と希望席数の計算
 
 定員の正本は、モニターの部屋定義です（`youtube-monitor/src/rooms/` のレイアウトと `rooms-config.ts`）。基本の部屋の席数、臨時の部屋の席数と並び、PROD / DEV の違い、一般席とメンバー席の区別を含みます。
@@ -170,7 +174,7 @@ Changes to storage, forwarding, archival, or deletion must also be checked again
 | --- | --- |
 | [ci-system.yml](../../.github/workflows/ci-system.yml) | Go lint・テスト、生成ファイル、Firestore Emulator |
 | [ci-frontend.yml](../../.github/workflows/ci-frontend.yml) | YouTube Monitor・MyPage・Docs Site の検査とビルド |
-| [ci-tools.yml](../../.github/workflows/ci-tools.yml) | Room Image Prompt・Menu Image Generator・Video Maker Simulator・Figma plugin・Formal Spec |
+| [ci-tools.yml](../../.github/workflows/ci-tools.yml) | Room Image Prompt・Video Maker Simulator・Figma plugin・Formal Spec |
 | [ci-infra.yml](../../.github/workflows/ci-infra.yml) | AWS CDK のテストと synth（デプロイなし） |
 | [ci-repository.yml](../../.github/workflows/ci-repository.yml) | ベースイメージ報告テスト・Node 型定義ポリシー・文書リンク・CI 契約・actionlint |
 | [ci-gcp-terraform.yml](../../.github/workflows/ci-gcp-terraform.yml) | Core GCP Terraform / MyPage platform / MyPage OAuth TTL の認証なし IaC 検証（`ci.yml` は自分の commit、`terraform.yml` は Plan/Apply 対象の固定 commit を渡す） |

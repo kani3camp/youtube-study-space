@@ -21,12 +21,15 @@ import (
 	"app.modules/core/timeutil"
 	"app.modules/core/utils"
 	"app.modules/core/workspaceapp/presenter"
+	"app.modules/internal/logging"
 )
 
 // OrganizeDB 1分ごとに処理を行う。
 // - 自動退室予定時刻(until)を過ぎているルーム内のユーザーを退室させる。
 // - CurrentStateUntilを過ぎている休憩中のユーザーを作業再開させる。
-// - 一時着席制限ブラックリスト・ホワイトリストのuntilを過ぎているドキュメントを削除する。
+//
+// 期限切れの一時着席制限の掃除は遅れても影響がないため含めない。両方のルームの OrganizeDB を終えてから
+// OrganizeDBDeleteExpiredSeatLimits を呼ぶこと。
 func (app *WorkspaceApp) OrganizeDB(ctx context.Context, isMemberRoom bool) error {
 	slog.Info(utils.NameOf(app.OrganizeDB), "isMemberRoom", isMemberRoom)
 
@@ -39,11 +42,6 @@ func (app *WorkspaceApp) OrganizeDB(ctx context.Context, isMemberRoom bool) erro
 	slog.Info("作業再開")
 	if err := app.OrganizeDBResume(ctx, isMemberRoom); err != nil {
 		return fmt.Errorf("in OrganizeDBResume(): %w", err)
-	}
-
-	slog.Info("一時着席制限ブラックリスト・ホワイトリストのクリーニング")
-	if err := app.OrganizeDBDeleteExpiredSeatLimits(ctx, isMemberRoom); err != nil {
-		return fmt.Errorf("in OrganizeDBDeleteExpiredSeatLimits(): %w", err)
 	}
 
 	return nil
@@ -106,7 +104,11 @@ func (app *WorkspaceApp) OrganizeDBAutoExit(ctx context.Context, isMemberRoom bo
 			return nil
 		})
 		if txErr != nil {
-			app.MessageToOwnerWithError(ctx, "failed transaction", txErr)
+			if ctx.Err() != nil {
+				// 残りの席も必ず失敗するので、席ごとに知らせず、時間切れとして呼び出し元に返す。
+				return fmt.Errorf("stopped before finishing all seats: %w", ctx.Err())
+			}
+			logSeatOrganizeFailure(ctx, seatSnapshot.SeatID, isMemberRoom, txErr)
 			continue // txErr != nil でもreturnではなく次に進む
 		}
 		if liveChatMessage != "" {
@@ -189,7 +191,11 @@ func (app *WorkspaceApp) OrganizeDBResume(ctx context.Context, isMemberRoom bool
 			return nil
 		})
 		if txErr != nil {
-			app.MessageToOwnerWithError(ctx, "failed transaction", txErr)
+			if ctx.Err() != nil {
+				// 残りの席も必ず失敗するので、席ごとに知らせず、時間切れとして呼び出し元に返す。
+				return fmt.Errorf("stopped before finishing all seats: %w", ctx.Err())
+			}
+			logSeatOrganizeFailure(ctx, seatSnapshot.SeatID, isMemberRoom, txErr)
 			continue // txErr != nil でもreturnではなく次に進む
 		}
 		if liveChatMessage != "" {
@@ -199,30 +205,28 @@ func (app *WorkspaceApp) OrganizeDBResume(ctx context.Context, isMemberRoom bool
 	return nil
 }
 
-func (app *WorkspaceApp) OrganizeDBDeleteExpiredSeatLimits(ctx context.Context, isMemberRoom bool) error {
-	jstNow := app.currentTime()
-	// white list
-	for {
-		iter := app.Repository.Get500SeatLimitsAfterUntilInWHITEList(ctx, jstNow, isMemberRoom)
-		count, err := app.DeleteIteratorDocs(ctx, iter)
-		if err != nil {
-			return fmt.Errorf("in DeleteIteratorDocs(): %w", err)
-		}
-		if count == 0 {
-			break
-		}
-	}
+// logSeatOrganizeFailure は、毎分の整理での席ごとの失敗を ERROR ログに残す。error_log_notify_discord がオーナーへ送る。
+// Discord の応答を待つと残りの席の処理が Lambda の時間に収まらなくなるので、ここからは直接知らせない。
+func logSeatOrganizeFailure(ctx context.Context, seatID int, isMemberRoom bool, err error) {
+	slog.ErrorContext(ctx, "failed to organize seat",
+		append(logging.ErrorClassAttrs("seat_organize_failed", err),
+			"operation", replyKindFromContext(ctx), "seat_id", seatID, "is_member_room", isMemberRoom)...)
+}
 
-	// black list
-	for {
-		iter := app.Repository.Get500SeatLimitsAfterUntilInBLACKList(ctx, jstNow, isMemberRoom)
-		count, err := app.DeleteIteratorDocs(ctx, iter)
-		if err != nil {
-			return fmt.Errorf("in DeleteIteratorDocs(): %w", err)
-		}
-		if count == 0 {
-			break
-		}
+// OrganizeDBDeleteExpiredSeatLimits は、一時着席制限ホワイトリスト・ブラックリストのuntilを過ぎているドキュメントを削除する。
+// 1回に消すのはリストごとに最大500件で、残りは次の回に消す。期限切れのドキュメントは着席制限の判定に使われないため、
+// 残っていても影響はない。
+func (app *WorkspaceApp) OrganizeDBDeleteExpiredSeatLimits(ctx context.Context, isMemberRoom bool) error {
+	slog.Info("一時着席制限ブラックリスト・ホワイトリストのクリーニング", "isMemberRoom", isMemberRoom)
+	jstNow := app.currentTime()
+
+	whiteListIter := app.Repository.Get500SeatLimitsAfterUntilInWHITEList(ctx, jstNow, isMemberRoom)
+	if _, err := app.DeleteIteratorDocs(ctx, whiteListIter); err != nil {
+		return fmt.Errorf("delete expired white list: %w", err)
+	}
+	blackListIter := app.Repository.Get500SeatLimitsAfterUntilInBLACKList(ctx, jstNow, isMemberRoom)
+	if _, err := app.DeleteIteratorDocs(ctx, blackListIter); err != nil {
+		return fmt.Errorf("delete expired black list: %w", err)
 	}
 	return nil
 }

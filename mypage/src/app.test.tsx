@@ -879,6 +879,76 @@ describe('app interactive flows', () => {
 	})
 
 	it.each([
+		['プライバシーポリシー', '/privacy'],
+		['利用規約', '/terms'],
+	])(
+		'opens the %s from the login consent without a MyPage entry in the header and returns with back',
+		async (text, pathname) => {
+			const { session } = sessionFixture()
+			const { services } = consentFixture()
+			const request = vi.fn<typeof fetch>(async (path) => {
+				if (path === '/api/public/mypage-status') return status(false)
+				throw new Error(`unexpected request: ${String(path)}`)
+			})
+			const router = await renderApp({
+				entry: '/login',
+				runtime: makeRuntime(session, request),
+				services,
+			})
+			await flush()
+			const consentLink = [
+				...document.querySelectorAll<HTMLAnchorElement>('main a'),
+			].find((item) => item.textContent?.trim() === text)
+			expect(consentLink).toBeTruthy()
+			await act(async () => {
+				consentLink?.click()
+			})
+			await flush()
+			expect(router.state.location.pathname).toBe(pathname)
+			// 概要欄から開かれるページなので、Phase 1 まではヘッダーにマイページへの入口を出さない。
+			const header = document.querySelector('.site-header')
+			expect(header?.textContent).toContain('オンライン作業部屋')
+			expect(header?.textContent).not.toContain('マイページ')
+			expect(header?.querySelector('a')).toBeNull()
+			// ログインの同意の画面へは、ブラウザーの「戻る」でそのまま戻れる。
+			await act(async () => {
+				router.history.back()
+			})
+			await flush()
+			expect(router.state.location.pathname).toBe('/login')
+			expect(button('YouTubeでログイン')).toBeTruthy()
+			expect(document.querySelector('.site-header a')).toBeTruthy()
+		},
+	)
+
+	it.each(['/Privacy', '/TERMS', '/privacy/', '/Terms/'])(
+		'hides the MyPage entry on every path the router matches to a policy page: %s',
+		async (entry) => {
+			const { session } = sessionFixture()
+			const { services } = consentFixture()
+			const request = vi.fn<typeof fetch>(async (path) => {
+				if (path === '/api/public/mypage-status') return status(false)
+				throw new Error(`unexpected request: ${String(path)}`)
+			})
+			const router = await renderApp({
+				entry,
+				runtime: makeRuntime(session, request),
+				services,
+			})
+			await flush()
+			expect(
+				router.state.matches.some(
+					(match) => match.routeId === '/privacy' || match.routeId === '/terms',
+				),
+			).toBe(true)
+			const header = document.querySelector('.site-header')
+			expect(header?.textContent).toContain('オンライン作業部屋')
+			expect(header?.textContent).not.toContain('マイページ')
+			expect(header?.querySelector('a')).toBeNull()
+		},
+	)
+
+	it.each([
 		{ scene: 'reopens the page', rejectedBy: '/api/auth/session/complete' },
 		{ scene: 'keeps the page open', rejectedBy: '/api/mypage' },
 	])(
@@ -887,8 +957,8 @@ describe('app interactive flows', () => {
 			const { session, setUID } = sessionFixture()
 			setUID('synthetic')
 			const { services } = consentFixture()
-			// 改定前の版に同意済みのアカウント。サーバーは同意版が現在の版と違う間、個人データを返さない。
-			const consented = { privacy: 'v1', terms: POLICY_VERSIONS.terms }
+			// 直前に本番で公開した版（v3）に同意済みのアカウント。サーバーは同意版が現在の版と違う間、個人データを返さない。
+			const consented = { privacy: 'v3', terms: POLICY_VERSIONS.terms }
 			expect(consented.privacy).not.toBe(POLICY_VERSIONS.privacy)
 			const startBodies: unknown[] = []
 			const request = vi.fn<typeof fetch>(async (path, init) => {
@@ -943,7 +1013,7 @@ describe('app interactive flows', () => {
 			expect(document.body.textContent).not.toContain('おかえりなさい')
 			expect(document.body.textContent).not.toContain('読書')
 			expect(document.body.textContent).toContain(
-				'プライバシーポリシーと利用規約が更新されています。',
+				'プライバシーポリシーまたは利用規約が更新されています。',
 			)
 			const start = button('YouTubeでログイン')
 			expect(start?.disabled).toBe(true)

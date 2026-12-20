@@ -3,9 +3,7 @@ import { getFirebaseApp } from './firestore'
 import { MonitorConfigMissingError } from './monitor-access-issues'
 
 export type MonitorFirestoreIssue =
-	| 'firestore-denied'
-	| 'firestore-config-missing'
-	| 'firestore-error'
+	'firestore-denied' | 'firestore-config-missing' | 'firestore-error'
 
 export const classifyMonitorFirestoreError = (
 	error: unknown,
