@@ -92,7 +92,7 @@ flowchart TD
 
 ソースレビューと静的 CI の成功だけでは、新しい配備経路の実接続や本番公開の完了とみなしません。初回有効化前に以下を確認・実施してください。
 
-- foundation GCP WIF の更新: DEV の `mypage-foundation` pool / `github-actions` provider の condition を `python3 infra/mypage-platform/scripts/foundation_contract.py provider-condition` の出力で置き換えます（`workflow_ref` と完全一致の `sub` を組で更新し、`workflow_dispatch` のみ許可・旧 `ci.yml` の `push` を除外。image-build では AWS State Role を使いません）。
+- foundation GCP WIF の更新: DEV の `mypage-foundation` pool / `github-actions` provider の condition を `MYPAGE_TARGET=development python3 infra/mypage-platform/scripts/foundation_trust.py provider-condition keep`（現在の condition をこのスクリプトが読み、読み取りに成功したときだけ、DEV 専用 Terraform 入口の委任の有無を保った候補を出す。[MyPage 基盤](../../../infra/mypage-platform/README.md)）の出力で置き換えます（`workflow_ref` と完全一致の `sub` を組で更新し、`workflow_dispatch` のみ許可・旧 `ci.yml` の `push` を除外。image-build では AWS State Role を使いません）。
 - Backend 専用 WIF の更新: DEV の `mypage-dev-backend` 用 WIF の condition を [backend_identity.py](../../../infra/mypage-platform/scripts/backend_identity.py) の `--update-condition` で置き換えます（`workflow_dispatch` のみ、caller `deploy-mypage-api.yml`、reusable `mypage-backend-authenticated.yml`、同一 workflow SHA、Environment `mypage-dev-backend` を要求し、`push` は不可）。Cloud Run `mypage-api` への限定 IAM は維持し、Production の IAM・WIF・Environment は変更しません。
 - 資格情報の露出防止: GitHub Environment は実行 ref（DEV は `dev`、本番は `main`）に限定し、配備用資格情報を PR ワークフローに露出しません。
 - 実測での有効化判断: 最初の `Deploy MyPage API` で「ビルド → digest 検証 → Cloud Run 更新 → 匿名 smoke → 配備記録」を実測してから運用を有効と判断します（condition 未更新なら認証で失敗するのが正しい挙動であり、再実行で迂回しません）。
@@ -147,4 +147,4 @@ Operator イメージを使う 3 つの Cloud Run Job（maintenance の `mypage-
 
 - [operator_identity.py](../../../infra/mypage-platform/scripts/operator_identity.py) に `--apply` を付けて実行し、DEV 専用の `mypage-operator-deploy` SA、`mypage-operator` WIF pool/provider、Environment `mypage-dev-operator`、変数 `MYPAGE_OPERATOR_WIF_PROVIDER` を作成します（既定はプレビュー）。
 - MyPage Terraform の Apply で、3 つの Job それぞれへの `run.jobs.get` / `run.jobs.update` カスタムロール（`mypageMaintenanceImageRelease`）と、maintenance Job・メタデータ削除 Job のランタイム SA への `actAs` を `mypage-operator-deploy` へ付与します。
-- イメージビルドは既存の `mypage-dev-apply`（`mypage-foundation` WIF）を使うため、provider の condition を `foundation_contract.py provider-condition` の出力（`deploy-mypage-maintenance.yml` の caller と `sub` を含む）で置き換えます。
+- イメージビルドは既存の `mypage-dev-apply`（`mypage-foundation` WIF）を使うため、provider の condition を `foundation_trust.py provider-condition keep` の出力（`deploy-mypage-maintenance.yml` の caller と `sub` を含む。委任の有無は現在の値を保ち、読み取りに失敗したときは何も出さずに止まる）で置き換えます。

@@ -8,6 +8,8 @@
       "patterns": [
         ".github/workflows/deploy-aws-cdk.yml",
         ".github/workflows/deploy-aws-cdk.yaml",
+        ".github/workflows/deploy-aws-cdk-dev.yml",
+        ".github/workflows/deploy-aws-cdk-dev.yaml",
         ".github/workflows/aws-cdk-authenticated.yml",
         ".github/workflows/aws-cdk-authenticated.yaml",
         ".github/workflows/ci-infra.yml",
@@ -59,6 +61,8 @@
         ".github/workflows/*-authenticated.yaml",
         ".github/workflows/terraform.yml",
         ".github/workflows/terraform.yaml",
+        ".github/workflows/terraform-dev.yml",
+        ".github/workflows/terraform-dev.yaml",
         ".github/workflows/mypage-maintenance.yml",
         ".github/workflows/mypage-maintenance.yaml"
       ]
