@@ -22,7 +22,7 @@ GitHub Actions のワークフローを「人間が実行したいユースケ�
 | Repository OIDC `sub` テンプレート | `repository_id`, `repository_owner_id`, `environment`, `ref`, `workflow_ref`, `job_workflow_ref`, `event_name`（リポジトリ単位設定） | GitHub `actions/oidc/customization/sub` |
 | Core Terraform GCP WIF | `workflow_ref == terraform.yml@ref`、`job_workflow_ref == gcp-terraform-authenticated.yml@ref`、`workflow_dispatch`（DEV は owner の PR Plan も許可）、owner actor、手動時は `run_attempt == 1`、DEV PR Plan は正整数の attempt。DEV だけ、4.6 で委任を有効にした後は、DEV 専用の入口 `terraform-dev.yml` の `refs/heads/dev` からの初回 `workflow_dispatch` を別の節で許可（`workflow_ref == terraform-dev.yml@refs/heads/dev`、actor は [`terraform_actors.py`](../../infra/gcp/scripts/terraform_actors.py) の `DEV_ACTORS`＝オーナーと AI 用アカウント `chee-su`）。オーナーの節は変えない。AWS State role も、オーナーの文と別の 1 文（`terraform-dev.yml@refs/heads/dev` の `sub` の完全一致と `DEV_ACTORS` の `actor_id`）。AWS STS は `run_attempt` を判別しないため、初回限定は認証前の検査と GCP WIF が担う | [`bootstrap_normal_ops.py`](../../infra/gcp/scripts/bootstrap_normal_ops.py) / [`terraform_normal_ops.py`](../../infra/gcp/scripts/terraform_normal_ops.py) |
 | Core Terraform AWS State role | 上記 `sub` との完全一致 | [`terraform-authentication-boundary.md`](../../infra/gcp/docs/terraform-authentication-boundary.md) |
-| MyPage foundation GCP WIF / AWS State role | `terraform.yml@<env ref>`（DEV は `dev`、本番は `main`。image-build は `deploy-mypage-api.yml` / `deploy-mypage-maintenance.yml`）+ `mypage-foundation-authenticated.yml@<env ref>`、`workflow_dispatch`（DEV Plan は owner の PR Plan も許可） | [`foundation_contract.py`](../../infra/mypage-platform/scripts/foundation_contract.py) |
+| MyPage foundation GCP WIF / AWS State role | `terraform.yml@<env ref>`（DEV は `dev`、本番は `main`。image-build は `deploy-mypage-api.yml` / `deploy-mypage-maintenance.yml`）+ `mypage-foundation-authenticated.yml@<env ref>`、`workflow_dispatch`（DEV Plan は owner の PR Plan も許可）。DEV だけ、DEV 専用の入口 `terraform-dev.yml@refs/heads/dev` の Plan / Apply を別の節・文で `foundation_contract.DEV_ACTORS`（オーナーと AI 用アカウント `chee-su`）に許可し、`terraform.yml`・image-build・PR Plan はオーナーだけ。trust の候補は `foundation_trust.py` で作り、委任の扱い（`keep` / `initial` / `owner-only` / `delegated`）の明示が必須。`keep` と `initial` は現在の資源の読み取りに成功したときだけ候補を出し、委任の節・文を加えるのは 4.6 の `delegated` だけ | [`foundation_contract.py`](../../infra/mypage-platform/scripts/foundation_contract.py) / [`foundation_trust.py`](../../infra/mypage-platform/scripts/foundation_trust.py) |
 | MyPage Backend deployer WIF | `deploy-mypage-api.yml` + `mypage-backend-authenticated.yml`、`workflow_dispatch`、Environment `mypage-dev-backend`（本番は `main` と `mypage-prod-backend`） | 条件式は [`foundation_contract.py`](../../infra/mypage-platform/scripts/foundation_contract.py) の `release_condition`。DEV は [`backend_identity.py`](../../infra/mypage-platform/scripts/backend_identity.py)、本番は [`modules/runtime/main.tf`](../../infra/mypage-platform/modules/runtime/main.tf) |
 | MyPage Operator deployer WIF | `deploy-mypage-maintenance.yml` + `mypage-operator-authenticated.yml`、`workflow_dispatch`、Environment `mypage-dev-operator`（本番は `main` と `mypage-prod-operator`） | 同上。DEV は [`operator_identity.py`](../../infra/mypage-platform/scripts/operator_identity.py)、本番は `modules/runtime/main.tf` |
 | MyPage Hosting deployer WIF | `deploy-mypage-frontend.yml` + `mypage-hosting-authenticated.yml`、`workflow_dispatch`、Environment `mypage-dev-hosting`（本番は `main` と `mypage-prod-hosting`） | DEV は [MyPage 配備手順](../mypage/release/README.md)、本番は `modules/runtime/main.tf`（条件式は `release_condition`） |
@@ -159,7 +159,7 @@ GitHub Actions のワークフローを「人間が実行したいユースケ�
 2. 適用時は `operation=apply` に加えて `allow_mypage_deletions` をオンにします（既定はオフのため削除を含む Plan で停止します）。`component=all` で Core にも変更がある場合は Core Apply が MyPage の承認待ちより先に進むため、MyPage の削除だけを承認・適用するときは `component=mypage` を使います。
 3. 同じ Run の **Review MyPage Terraform deletion Plan** が承認待ちになったら、依存する MyPage Plan の要約を確認して Actions の **Review deployments** で承認します。Apply は Plan 作成から 30 分以内に再生成し、State・コミット・Plan の HMAC 照合が一致した保存済み Plan のみ適用します（却下・未承認・期限切れ・照合不一致時は停止し、再試行は新しい Run を手動起動します）。
 
-初回実行前にリポジトリオーナーが GitHub Settings → Environments で `mypage-dev-delete-approval`（本番有効化時は `mypage-prod-delete-approval`）を作成し、Required reviewers 登録・管理者バイパス無効化・Deployment branches 固定（DEV: `dev`、PROD: `main`）を設定してください。1 人運用の場合は自分を reviewer にして Prevent self-review をオフにします。Secrets やクラウド権限は置かず承認記録専用として使い、ワークフローが GitHub API でレビュールールと承認記録を確認します（設定不備や API 障害時は停止します）。
+初回実行前にリポジトリオーナーが GitHub Settings → Environments で `mypage-dev-delete-approval`（本番有効化時は `mypage-prod-delete-approval`）を作成し、Required reviewers 登録・管理者バイパス無効化・Deployment branches 固定（DEV: `dev`、PROD: `main`）を設定してください。1 人運用の場合は自分を reviewer にして Prevent self-review をオフにします。Secrets やクラウド権限は置かず承認記録専用として使い、ワークフローが GitHub API でレビュールールと承認記録を確認します。DEV では、承認者がオーナー（不変の ID と login）であることも照合します（`Terraform DEV` で AI 用アカウントが起動した Run でも同じです。設定不備や API 障害、オーナー以外の承認では停止します）。
 
 ### 3.3 API と Maintenance Operator のイメージ分離
 
@@ -328,14 +328,14 @@ AWS CDK の DEV 専用の入口（`deploy-aws-cdk-dev.yml`）は上表に含ま�
 
 ### 4.3 Terraform の trust 更新（#4）
 
-`ci.yml` から `terraform.yml` へ caller を置き換える手順の一覧です。
+`ci.yml` から `terraform.yml` へ caller を置き換えた手順の記録です。MyPage の行を今後再実行する（復旧する）ときは、当時の委任のない出力ではなく、現在の委任の有無を保つ [MyPage 基盤の手順](../../infra/mypage-platform/README.md) の `keep` を使います。
 
 | 対象 | 方法 |
 | --- | --- |
 | Core DEV GCP WIF（`terraform-normal` pool） | [`bootstrap_normal_ops.py`](../../infra/gcp/scripts/bootstrap_normal_ops.py) を再実行（既存 provider を `update-oidc` で更新し readback） |
 | Core DEV AWS State role（`youtube-study-space-terraform-dev-plan` / `-apply`） | trust policy の `StringLike` `sub` の `workflow_ref` を置き換え、[`enable_normal_integration.py`](../../infra/gcp/scripts/enable_normal_integration.py) `--verify-aws` で readback |
-| MyPage DEV foundation GCP WIF（`mypage-foundation` pool） | `foundation_contract.py provider-condition` の出力で condition を置き換え |
-| MyPage DEV AWS State role | `foundation_contract.trust_policy()` の出力（`sub` の caller が `terraform.yml`）で置き換え |
+| MyPage DEV foundation GCP WIF（`mypage-foundation` pool） | MyPage の condition で置き換え（再実行・復旧は `foundation_trust.py provider-condition keep` の出力。現在の condition の読み取りに成功したときだけ出る） |
+| MyPage DEV AWS State role | MyPage の trust（`sub` の caller が `terraform.yml`）で置き換え（再実行・復旧は `foundation_trust.py trust-policy <account> plan keep` / `... apply keep` の出力） |
 | Core PROD（`main` 取り込み時） | 本番の無停止移行として、(1) `ci.yml` と `terraform.yml` の両方を許可する dual 設定 → (2) `main` 取込 → (3) `main` から本番 Plan 確認 → (4) [`bootstrap_production_normal_ops.py`](../../infra/gcp/scripts/bootstrap_production_normal_ops.py) と [`production_backend_packet.py`](../../infra/gcp/scripts/production_backend_packet.py) で `terraform.yml` だけへ限定（AWS の `aud`・`actor_id` は保持）。v4.34.0 / #1545 で 2026-11-01 に実施済み（dual で [run 41283573872](https://github.com/kani3camp/youtube-study-space/actions/runs/41283573872)、限定後に [run 41283884680](https://github.com/kani3camp/youtube-study-space/actions/runs/41283884680) のどちらも差分なしで成功） |
 
 ### 4.4 PR Plan の統合（#5、2026-10-31 状況）
@@ -346,8 +346,8 @@ PR Plan を DEV 手動 Plan に統合する #1527 の取り込み後、以下の
 | --- | --- |
 | Core DEV GCP WIF（`terraform-normal` pool） | `bootstrap_normal_ops.OWNER_CONDITION`（当時は委任の節なし）で `update-oidc` を実行し、`enable_normal_integration.py --verify-gcp` で readback（2026-11-01 に移行用 `ci.yml` を削除済み、監査も `ci.yml` を拒否） |
 | Core DEV AWS State role（`youtube-study-space-terraform-dev-plan`） | trust の `StringLike` `sub` に `enable_normal_integration.custom_subject('plan', 'refs/pull/*/merge', event_name='pull_request')` を追加し、`--verify-aws` で readback（Apply role は無変更） |
-| MyPage DEV foundation GCP WIF（`mypage-foundation` / `github-actions`） | `foundation_contract.py provider-condition` の出力で condition を置換 |
-| MyPage DEV AWS Plan role | `foundation_contract.py trust-policy <account> plan` の出力で trust を置換 |
+| MyPage DEV foundation GCP WIF（`mypage-foundation` / `github-actions`） | PR Plan を許す MyPage の condition で置換（実施済み。再実行・復旧は `foundation_trust.py provider-condition keep` の出力） |
+| MyPage DEV AWS Plan role | PR Plan を許す MyPage の trust で置換（実施済み。再実行・復旧は `foundation_trust.py trust-policy <account> plan keep` の出力） |
 | DEV Environment | `enable_normal_integration.py --apply`（Core 2 環境）と GitHub Settings（`mypage-dev-*`）で branch 制限を `No restriction` に変更（PROD は無変更） |
 | 撤去 | 旧 PR Plan 用 Environment・SA・WIF pool / provider・AWS role を削除し現物照合 |
 

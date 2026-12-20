@@ -48,6 +48,25 @@ MAX_INSTANCES = CONFIG["max_instances"]
 GA4_ID = CONFIG["ga4_id"]
 REPOSITORY = "kani3camp/youtube-study-space"
 WORKFLOWS = REPOSITORY + "/.github/workflows/"
+OWNER_ID = "54093651"
+OWNER_LOGIN = "kani3camp"
+# DEV専用のTerraform入口（terraform-dev.yml）を初回起動してよいアカウント（不変のID → login）。
+# オーナーと委任先（AI用アカウント）。terraform.yml（手動Plan / Apply・PR Plan・本番）とimage build（Deploy
+# ワークフロー）はオーナーだけのまま。委任先はtrustでもこの入口のsubの完全一致だけで許す。
+DEV_CALLER_NAME = "terraform-dev.yml"
+DEV_ACTORS = {OWNER_ID: OWNER_LOGIN, "370935761": "chee-su"}
+
+
+def delegated_actors():
+    """オーナー以外のDEV_ACTORS（ID → login）。"""
+    return {actor_id: login for actor_id, login in DEV_ACTORS.items() if actor_id != OWNER_ID}
+
+
+def admitted(actors, env):
+    """起動者 = actor で、IDとloginの両方が文字列の登録済みの組。未登録のIDと欠けたloginをNone同士で一致させない。"""
+    actor_id, login = env.get("GITHUB_ACTOR_ID"), env.get("GITHUB_ACTOR")
+    return (type(actor_id) is str and type(login) is str and actor_id in actors and actors[actor_id] == login
+            and env.get("GITHUB_TRIGGERING_ACTOR") == login)
 
 
 def workflow_ref(name):
@@ -57,6 +76,8 @@ def workflow_ref(name):
 REUSABLE_NAME = "mypage-foundation-authenticated.yml"
 # Terraform Plan / Apply caller (the manual Terraform workflow).
 CALLER = workflow_ref("terraform.yml")
+# DEV only: the DEV-only Terraform caller on REF (refs/heads/dev). Production has none.
+DEV_CALLER = workflow_ref(DEV_CALLER_NAME) if TARGET == "development" else None
 REUSABLE = workflow_ref(REUSABLE_NAME)
 # PR Plan: the owner's same-repository PR plans the DEV desired state with the
 # manual Plan Environment and identity. It never takes the State lock and emits
@@ -162,7 +183,10 @@ def image_component(env):
 
 
 def caller(env, *, image=False):
-    return image_component(env)["caller"] if image else CALLER
+    if image:
+        return image_component(env)["caller"]
+    # DEV_CALLER only when the run claims it; context() then admits DEV_ACTORS instead of the owner.
+    return DEV_CALLER if DEV_CALLER is not None and env.get("GITHUB_WORKFLOW_REF") == DEV_CALLER else CALLER
 
 
 def pr_subject(number):
@@ -174,9 +198,10 @@ def pr_subject(number):
 
 
 def subject(kind, event_name="workflow_dispatch", workflow=CALLER):
-    # Every credentialed MyPage operation is an owner's manual dispatch.
+    # Every credentialed MyPage operation is a manual dispatch (PR Plans use pr_subject).
     need(kind in {"plan", "apply"} and event_name == "workflow_dispatch")
-    need(workflow in {CALLER} | {item["caller"] for item in IMAGE_COMPONENTS.values()}, "subject-workflow")
+    callers = {CALLER} | {item["caller"] for item in IMAGE_COMPONENTS.values()}
+    need(workflow in callers or (DEV_CALLER is not None and workflow == DEV_CALLER), "subject-workflow")
     values = ("340900071", "54093651", GITHUB_ENVIRONMENT + "-" + kind, REF, workflow, REUSABLE, event_name)
     return ":".join(key + ":" + value.replace(":", "%3A") for key, value in zip(CLAIM_KEYS, values))
 
@@ -185,8 +210,12 @@ def subject(kind, event_name="workflow_dispatch", workflow=CALLER):
 CONDITION_LIMIT = 4096
 
 
-def provider_condition():
+def provider_condition(*, dev_caller=False):
     """Exact condition for the owner-managed `mypage-foundation` WIF provider.
+
+    dev_caller=False is the owner-only condition reviewed before #1873 (initial build and the owner's
+    recovery); dev_caller=True appends the DEV-only caller clause, which only the explicit `delegated`
+    step of the workflow design 4.6 applies (DEV only).
 
     Dispatch: the custom `sub` already pins Environment, ref, caller, reusable
     and event, so each allowed (Environment, caller) pair is one exact `sub`.
@@ -217,33 +246,142 @@ def provider_condition():
                     " && assertion.workflow_ref == " + json.dumps(WORKFLOWS + "terraform.yml@") + " + assertion.ref" +
                     " && assertion.job_workflow_ref == " + json.dumps(WORKFLOWS + REUSABLE_NAME + "@") + " + assertion.ref" +
                     " && assertion.workflow_sha == assertion.job_workflow_sha")
-    # Production trust stays main-only: a PR never plans Production.
+    # Production trust stays main-only and owner-only: a PR never plans Production.
     condition = "(" + dispatch + ") || (" + pull_request + ")" if TARGET == "development" else dispatch
+    if dev_caller:
+        condition += " || (" + dev_caller_clause() + ")"
     need(len(condition) <= CONDITION_LIMIT, "provider-condition-length")
     return condition
 
 
-def trust_policy(account, kind):
+def dev_caller_clause():
+    """DEV only: the first manual dispatch of DEV_CALLER (Plan or Apply) by DEV_ACTORS, nothing else.
+
+    The owner's dispatch and PR clauses stay unchanged and owner-only. Image builds,
+    PR Plans and terraform.yml never admit a delegate, so the `sub` list names only
+    DEV_CALLER for the Plan and Apply Environments.
+    """
+    need(TARGET == "development" and DEV_CALLER is not None, "dev-caller-target")
+    who = " || ".join("(assertion.actor_id == " + json.dumps(actor_id) + " && assertion.actor == " + json.dumps(login) + ")"
+                      for actor_id, login in sorted(DEV_ACTORS.items()))
+    # The exact `sub` already pins repository/owner ID, Environment, ref, caller,
+    # reusable and event; the rest keeps the condition within CONDITION_LIMIT.
+    common = {"repository": REPOSITORY, "run_attempt": "1"}
+    subjects = [subject(kind, workflow=DEV_CALLER) for kind in ("plan", "apply")]
+    return ("(" + who + ") && " +
+            " && ".join("assertion." + key + " == " + json.dumps(value) for key, value in common.items()) +
+            " && assertion.workflow_sha == assertion.job_workflow_sha" +
+            " && assertion.sub in " + json.dumps(subjects, separators=(", ", ": ")))
+
+
+# IAM's default quota for a role trust policy, counted without whitespace. The DEV Plan role carries
+# the most statements; staying within the default keeps the role free of a quota increase.
+TRUST_POLICY_LIMIT = 2048
+
+
+def trust_policy_length(policy):
+    return len(re.sub(r"\s", "", json.dumps(policy)))
+
+
+def trust_policy(account, kind, *, dev_caller=False):
+    """AWS State role trust. dev_caller=False is the owner-only trust reviewed before #1873; dev_caller=True
+    adds the DEV-only caller statement (DEV only, the explicit `delegated` step of the workflow design 4.6)."""
     need(re.fullmatch(r"[0-9]{12}", account))
+    need(kind in {"plan", "apply"}, "trust-kind")
+    need(not dev_caller or TARGET == "development", "dev-caller-target")
     principal = {"Federated": f"arn:aws:iam::{account}:oidc-provider/token.actions.githubusercontent.com"}
-    # Apply is dispatch-only; Plan also admits the owner's PR Plan.
-    statements = [{
-        "Effect": "Allow", "Action": "sts:AssumeRoleWithWebIdentity", "Principal": principal,
-        "Condition": {"StringEquals": {"token.actions.githubusercontent.com:aud": "sts.amazonaws.com",
-                                        "token.actions.githubusercontent.com:sub": subject(kind),
-                                        # 変更されないactorの照合はSTSでも行う。ワークフロー内の検査だけでは変更できてしまう。
-                                        "token.actions.githubusercontent.com:actor_id": "54093651"}},
-    }]
-    if kind == "plan" and TARGET == "development":
-        # The PR number varies, so only it is a wildcard. Production stays main-only.
-        pattern = pr_subject("1").replace("refs/pull/1/merge", "refs/pull/*/merge")
-        statements.append({
-            "Effect": "Allow", "Action": "sts:AssumeRoleWithWebIdentity", "Principal": principal,
-            "Condition": {"StringEquals": {"token.actions.githubusercontent.com:aud": "sts.amazonaws.com",
-                                            "token.actions.githubusercontent.com:actor_id": "54093651"},
-                          "StringLike": {"token.actions.githubusercontent.com:sub": pattern}},
-        })
-    return {"Version": "2012-10-17", "Statement": statements}
+    aud = {"token.actions.githubusercontent.com:aud": "sts.amazonaws.com"}
+
+    def statement(condition):
+        return {"Effect": "Allow", "Action": "sts:AssumeRoleWithWebIdentity", "Principal": principal, "Condition": condition}
+
+    owner = {"StringEquals": aud | {"token.actions.githubusercontent.com:sub": subject(kind),
+                                    # 変更されないactorの照合はSTSでも行う。ワークフロー内の検査だけでは変更できてしまう。
+                                    "token.actions.githubusercontent.com:actor_id": OWNER_ID}}
+    # The PR number varies, so only it is a wildcard. Production stays main-only.
+    pattern = pr_subject("1").replace("refs/pull/1/merge", "refs/pull/*/merge")
+    if not dev_caller:
+        # Apply is dispatch-only; the DEV Plan also admits the owner's PR Plan in a second statement.
+        statements = [statement(owner)]
+        if kind == "plan" and TARGET == "development":
+            statements.append(statement({"StringEquals": aud | {"token.actions.githubusercontent.com:actor_id": OWNER_ID},
+                                         "StringLike": {"token.actions.githubusercontent.com:sub": pattern}}))
+    elif kind == "plan":
+        # The owner's manual Plan and PR Plan share one owner-only statement: the same aud and owner
+        # actor_id, and a `sub` list of the exact manual subject and the PR pattern. The PR number varies,
+        # so only it is a wildcard; the manual subject has none, so StringLike matches it exactly.
+        exact = subject(kind)
+        need("*" not in exact and "?" not in exact, "trust-exact-subject")
+        statements = [statement({"StringEquals": aud | {"token.actions.githubusercontent.com:actor_id": OWNER_ID},
+                                 "StringLike": {"token.actions.githubusercontent.com:sub": [exact, pattern]}})]
+    else:
+        # Apply is dispatch-only: the owner's exact statement stays as it is.
+        statements = [statement(owner)]
+    if dev_caller:
+        # DEV_CALLER is a separate statement, so the owner's statement keeps its single actor and DEV_ACTORS
+        # reach only the exact DEV_CALLER subject. AWS STS checks aud, sub and actor_id but not run_attempt
+        # or who re-ran the job; the initial-run and dispatcher = actor checks are context() before any
+        # credential and the GCP WIF condition.
+        statements.append(statement({"StringEquals": aud | {
+            "token.actions.githubusercontent.com:sub": subject(kind, workflow=DEV_CALLER),
+            "token.actions.githubusercontent.com:actor_id": sorted(DEV_ACTORS)}}))
+    policy = {"Version": "2012-10-17", "Statement": statements}
+    need(trust_policy_length(policy) <= TRUST_POLICY_LIMIT, "trust-policy-length")
+    return policy
+
+
+# GCP WIF / AWS trust の委任の扱い（Core の bootstrap_normal_ops の 3 つに、初期構築の initial を加えた 4 つ）。
+# keep: 読み取りに成功した現在値の委任の有無を保つ（オーナー経路の復旧。委任を加えも外しもしない。未作成では止まる）。
+# initial: 未作成の資源の初期構築。不存在を独立に確かめたときだけオーナーだけの値。
+# owner-only: 委任の節・文を外す（停止）。delegated: 加える（Secret 配布の保護を確かめた後の、workflow 設計 4.6 の
+# 明示の操作だけ。DEV だけ）。
+# keep と initial は現在の資源の読み取りが要るため、このモジュールではなく foundation_trust.py が扱う。
+DELEGATION_MODES = ("keep", "owner-only", "delegated")
+READBACK_MODES = ("keep", "initial")
+
+
+def provider_conditions():
+    """予定した provider condition（mode → 値）。本番には委任がないため owner-only だけ。"""
+    values = {"owner-only": provider_condition()}
+    if TARGET == "development":
+        values["delegated"] = provider_condition(dev_caller=True)
+    return values
+
+
+def trust_policies(account, kind):
+    """予定した AWS State role の trust（mode → 値）。本番には委任がないため owner-only だけ。"""
+    values = {"owner-only": trust_policy(account, kind)}
+    if TARGET == "development":
+        values["delegated"] = trust_policy(account, kind, dev_caller=True)
+    return values
+
+
+def delegation_mode(candidates, actual):
+    """actual が予定した値のどれと完全一致するか（'owner-only' / 'delegated'）。どれでもなければ None。"""
+    return next((mode for mode, value in candidates.items() if actual == value), None)
+
+
+def desired_delegation(candidates, actual, mode="keep"):
+    """更新後の値。keep は現在の委任の有無を保ち、委任を新しく加えることも、有効な委任を外すこともない。
+
+    keep の actual は、読み取りに成功した現在値だけ（foundation_trust.py）。未作成・空・空白・型の違う値は、
+    取得の失敗と区別できないため受け付けずに止まる（未作成からの初期構築は initial の明示だけ）。現在値が予定の
+    どれとも一致しない場合、委任の痕跡（DEV 専用 caller や委任先の ID・login）を含まない古いオーナー条件なら
+    オーナーだけにする。痕跡を含む未知の値は、委任を黙って外したり残したりしないよう停止し、owner-only か
+    delegated の明示を求める。
+    """
+    need(mode in DELEGATION_MODES and (mode == "keep" or mode in candidates), "delegation-mode")
+    if mode != "keep":
+        return candidates[mode]
+    need(type(actual) is type(candidates["owner-only"]) and
+         (actual.strip() != "" if isinstance(actual, str) else bool(actual)), "delegation-current-empty")
+    current = delegation_mode(candidates, actual)
+    if current:
+        return candidates[current]
+    text = actual if isinstance(actual, str) else json.dumps(actual)
+    markers = [DEV_CALLER_NAME, *delegated_actors(), *delegated_actors().values()]
+    need(not any(marker in text for marker in markers), "delegation-unknown")
+    return candidates["owner-only"]
 
 
 def backend_policy(bucket, kind):
@@ -293,11 +431,14 @@ def context(env, kind, *, image=False):
     need(kind in {"plan", "apply"})
     expected = {"GITHUB_REPOSITORY": REPOSITORY, "GITHUB_REPOSITORY_ID": "340900071",
                 "GITHUB_REPOSITORY_OWNER_ID": "54093651", "GITHUB_EVENT_NAME": "workflow_dispatch",
-                "GITHUB_ACTOR": "kani3camp", "GITHUB_ACTOR_ID": "54093651",
-                "GITHUB_TRIGGERING_ACTOR": "kani3camp", "GITHUB_RUN_ATTEMPT": "1",
+                "GITHUB_RUN_ATTEMPT": "1",
                 "GITHUB_REF": REF, "GITHUB_WORKFLOW_REF": caller(env, image=image), "TF_WORKSPACE": "default"}
     need(env.get("GITHUB_EVENT_NAME") == "workflow_dispatch", "event-name")
     need(all(env.get(k) == v for k, v in expected.items()))
+    # Initial run: the dispatching account is the actor. terraform.yml and image builds stay
+    # owner-only; only DEV_CALLER (DEV, REF) admits DEV_ACTORS.
+    dev_caller = not image and DEV_CALLER is not None and env.get("GITHUB_WORKFLOW_REF") == DEV_CALLER
+    need(admitted(DEV_ACTORS if dev_caller else {OWNER_ID: OWNER_LOGIN}, env), "actor")
     sha = env.get("GITHUB_SHA", "")
     need(re.fullmatch(r"[a-f0-9]{40}", sha) and env.get("MYPAGE_EXPECTED_SHA") == sha)
     if image:
@@ -434,13 +575,30 @@ def commitment(plan, state_version, sha, key):
     return hmac.new(key.encode(), canonical({"plan": stable, "state_version": state_version, "source": sha}), hashlib.sha256).hexdigest()
 
 
+def cli_mode(arguments):
+    """CLI の委任の扱い。DEV では owner-only / delegated の明示が必須（省略すると判定できないため止まる）。
+
+    本番は委任がないため省略してよい（owner-only と同じ）。keep と initial は現在の資源の読み取りが要るため、
+    このモジュールでは扱わず、標準入力も読まずに止まる（foundation_trust.py を使う）。
+    """
+    need(len(arguments) <= 1, "foundation-contract-command")
+    if not arguments:
+        need(TARGET == "production", "delegation-mode-required")
+        return "owner-only"
+    need(arguments[0] not in READBACK_MODES, "delegation-readback-required")
+    return arguments[0]
+
+
 if __name__ == "__main__":
     import sys
-    # Print-only helper for the owner; it performs no cloud call.
+    # Print-only helper for the owner; it performs no cloud call and reads no current value.
+    # keep / initial (which read the current resource) are foundation_trust.py.
     arguments = sys.argv[1:]
-    if arguments == ["provider-condition"]:
-        print(provider_condition())
-    elif len(arguments) == 3 and arguments[0] == "trust-policy" and arguments[2] in {"plan", "apply"}:
-        print(json.dumps(trust_policy(arguments[1], arguments[2]), indent=2))
+    if arguments[:1] == ["provider-condition"]:
+        mode = cli_mode(arguments[1:])
+        print(desired_delegation(provider_conditions(), None, mode))
+    elif len(arguments) in {3, 4} and arguments[0] == "trust-policy" and arguments[2] in {"plan", "apply"}:
+        mode = cli_mode(arguments[3:])
+        print(json.dumps(desired_delegation(trust_policies(arguments[1], arguments[2]), None, mode), indent=2))
     else:
         need(False, "foundation-contract-command")
