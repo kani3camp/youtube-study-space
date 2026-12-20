@@ -5,6 +5,7 @@ import * as sidebarStyles from '../styles/Sidebar.styles'
 import * as styles from '../styles/Usage.styles'
 import { ChatIcon, SendArrowIcon } from './MonitorIcons'
 
+const ENTER_COMMAND = '!in'
 const LEAVE_COMMAND = '!out'
 
 const Usage: FC = () => {
@@ -12,6 +13,9 @@ const Usage: FC = () => {
 	const [beforeCommand, afterCommand] = t('usage.leave', {
 		command: LEAVE_COMMAND,
 	}).split(LEAVE_COMMAND)
+	const [beforeExample, afterExample] = t('usage.optionalWork', {
+		example: ENTER_COMMAND,
+	}).split(ENTER_COMMAND)
 
 	return (
 		<div css={styles.usage}>
@@ -30,15 +34,20 @@ const Usage: FC = () => {
 			<div css={styles.chatBox}>
 				<div css={styles.enter}>
 					<ChatIcon />
-					<div css={sidebarStyles.commandWithArgument}>
-						<span css={sidebarStyles.command}>!in</span>
-						<span>{t('usage.work')}</span>
-					</div>
+					<span css={sidebarStyles.command}>{ENTER_COMMAND}</span>
 				</div>
 				<div css={styles.sendButton}>
 					<SendArrowIcon />
 				</div>
 			</div>
+			<p css={[sidebarStyles.note, styles.workHint]}>
+				{beforeExample}
+				<span css={sidebarStyles.commandWithArgument}>
+					<span css={sidebarStyles.command}>{ENTER_COMMAND}</span>{' '}
+					<span>{t('usage.workExample')}</span>
+				</span>
+				{afterExample}
+			</p>
 		</div>
 	)
 }
