@@ -50,8 +50,9 @@ func (app *WorkspaceApp) ValidateCommand(command utils.CommandDetails) string {
 
 func (app *WorkspaceApp) ValidateIn(command utils.CommandDetails) string {
 	// 作業時間の値
-	inputWorkMin := command.InOption.MinWorkOrderOption.DurationMin
-	if inputWorkMin != 0 {
+	// 値が0かどうかではなく、指定されたかどうかで判断する。`min 0` を、省略（既定の作業時間）と取り違えない。
+	if command.InOption.MinWorkOrderOption.IsDurationMinSet {
+		inputWorkMin := command.InOption.MinWorkOrderOption.DurationMin
 		expect := app.Configs.Constants.MinWorkTimeMin <= inputWorkMin && inputWorkMin <= app.Configs.Constants.MaxWorkTimeMin
 		if !expect {
 			return i18nmsg.ValidateInvalidWorkTimeRange(app.Configs.Constants.MinWorkTimeMin, app.Configs.Constants.MaxWorkTimeMin)

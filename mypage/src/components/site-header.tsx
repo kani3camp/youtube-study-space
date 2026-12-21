@@ -63,13 +63,39 @@ export function Icon({ name }: { name: IconName }) {
 	)
 }
 
+// プライバシーポリシーと利用規約のページから、マイページへの入口を出すかどうか。
+// これらのページはライブ配信の概要欄から開かれる。マイページを配信で告知する Phase 1 までは、
+// ヘッダーにトップ（「マイページへ」がある）へのリンクと「マイページ」の表示を出さない。
+// ページの判定はルーターのルート（/privacy と /terms。大文字小文字を区別しない）に合わせる（app.tsx）。
+// 削除条件: Phase 1 でマイページを告知するときに true にし、その後この定数と serviceOnly の分岐を消してよい。
+// true にするときは、入口がないことを確かめるテスト（policies.test.tsx の静的 HTML と、
+// app.test.tsx のログイン画面から開く場合・大文字のパス）も、入口があることを確かめる形に直す。
+export const POLICY_PAGES_SHOW_MYPAGE_ENTRY = false
+
 export function SiteHeader({
 	main = false,
+	serviceOnly = false,
 	children,
 }: {
 	main?: boolean
+	// サービス名だけを出し、トップへのリンクと「マイページ」の表示を出さない。
+	serviceOnly?: boolean
 	children?: ReactNode
 }) {
+	if (serviceOnly)
+		return (
+			<header className="site-header">
+				<div className="brand-lockup">
+					<span className="brand-mark" aria-hidden="true">
+						作
+					</span>
+					<div>
+						<p className="brand-name">オンライン作業部屋</p>
+					</div>
+				</div>
+				{children && <div className="header-actions">{children}</div>}
+			</header>
+		)
 	return (
 		<header className="site-header">
 			<a

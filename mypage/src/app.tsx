@@ -21,7 +21,10 @@ import {
 import { AccountAvatar } from './components/avatar'
 import { ExternalLink } from './components/links'
 import { PublicFooter } from './components/public-footer'
-import { SiteHeader } from './components/site-header'
+import {
+	POLICY_PAGES_SHOW_MYPAGE_ENTRY,
+	SiteHeader,
+} from './components/site-header'
 import { ContactPage } from './contact'
 import {
 	isTemporaryFailure,
@@ -111,7 +114,7 @@ function supportMessage(error: unknown) {
 		code === 'PRIVACY_RECONSENT_REQUIRED' ||
 		code === 'POLICY_VERSION_OUTDATED'
 	)
-		return `プライバシーポリシーと利用規約が更新されています。${supportRestart}`
+		return `プライバシーポリシーまたは利用規約が更新されています。${supportRestart}`
 	if (code.startsWith('SUPPORT_')) return message(error)
 	if (code === 'RATE_LIMITED')
 		return `確認できませんでした。少し待ってから、${supportRestart}`
@@ -336,6 +339,13 @@ export function createApp(
 				state.matches.some((match) => match.routeId === '/mypage') &&
 				!state.matches.some((match) => match._notFound),
 		})
+		// ルーターが /privacy・/terms のルートに一致させたページ（大文字小文字や末尾の / の違いを含む）。
+		const policyPage = useRouterState({
+			select: (state) =>
+				state.matches.some(
+					(match) => match.routeId === '/privacy' || match.routeId === '/terms',
+				) && !state.matches.some((match) => match._notFound),
+		})
 		const publicChrome =
 			pathname !== '/mypage' ||
 			auth.phase === 'restricted' ||
@@ -446,7 +456,11 @@ export function createApp(
 			>
 				<CookieSettings.Provider value={openCookie}>
 					<div className={publicChrome ? 'app-shell public-shell' : undefined}>
-						{publicChrome && <SiteHeader />}
+						{publicChrome && (
+							<SiteHeader
+								serviceOnly={policyPage && !POLICY_PAGES_SHOW_MYPAGE_ENTRY}
+							/>
+						)}
 						<Outlet />
 						{privacyServices.analytics.available &&
 							consent.value === 'unset' && (
@@ -692,7 +706,7 @@ export function createApp(
 							{(state.error === 'PRIVACY_RECONSENT_REQUIRED' ||
 								state.error === 'POLICY_VERSION_OUTDATED') && (
 								<p role="alert">
-									プライバシーポリシーと利用規約が更新されています。内容をご確認のうえ、あらためて同意してください。
+									プライバシーポリシーまたは利用規約が更新されています。内容をご確認のうえ、あらためて同意してください。
 								</p>
 							)}
 							{runtime.unavailable && (

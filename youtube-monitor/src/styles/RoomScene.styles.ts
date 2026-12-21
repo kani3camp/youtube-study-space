@@ -1,4 +1,5 @@
 import { css } from '@emotion/react'
+import { ROOM_NIGHT_LIGHT } from '../lib/room-night-light'
 import { seatLightFade } from '../lib/seat-light-fade'
 import { steppedEasing } from '../lib/stepped-easing'
 import { monitorColor, monitorColorProperty } from './MonitorPalette.styles'
@@ -32,6 +33,18 @@ export const sceneBackground = css`
 	width: 100%;
 	height: 100%;
 	max-width: none;
+`
+
+/**
+ * 夜に部屋全体へ足す弱い明かり（ROOM_NIGHT_LIGHT）。部屋の絵と直接重ねるため、lamps の外に置く。
+ * opacity を付けた lamps の中に入れると、別の重ね合わせの中で絵と混ざらず、色の膜になる。
+ */
+export const roomNightLight = css`
+	position: absolute;
+	inset: 0;
+	mix-blend-mode: color-dodge;
+	background-color: ${ROOM_NIGHT_LIGHT.color};
+	pointer-events: none;
 `
 
 export const lamps = css`

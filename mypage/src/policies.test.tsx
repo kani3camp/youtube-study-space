@@ -114,6 +114,11 @@ describe('public policy rendering', () => {
 		for (const { body } of [privacy, terms]) {
 			expect(body).toContain('href="/contact"')
 			expect(body).not.toContain('<script')
+			// 概要欄から開かれるため、Phase 1 まではヘッダーにマイページへの入口を出さない。
+			const header = body.split('</header>')[0]
+			expect(header).toContain('オンライン作業部屋')
+			expect(header).not.toContain('<a')
+			expect(header).not.toContain('マイページ')
 		}
 	})
 	it('keeps unknown public paths as not found', async () => {
@@ -170,6 +175,113 @@ describe('public policy rendering', () => {
 		expect(html).toContain('マイページでのログイン状態がすぐには終了しない場合')
 		expect(html).toContain(
 			'保存データ全体の削除をご希望の場合は、<a href="#data-deletion">第12節</a>の方法でご依頼ください。',
+		)
+	})
+	it('shows the approved purpose of counting work names by kind for internal improvement', () => {
+		const html = markup(<PrivacyPolicy config={unset} />)
+		const purposes = html.split('<h2>第3節')[1]?.split('<h2>第4節')[0]
+		expect(purposes).toContain(
+			'<li>利用者が入力した作業名をもとに、作業の種類ごとの件数を時間帯別に集計し、特定の利用者を識別できない形で、運営内部で本サービスの改善に使うため</li>',
+		)
+	})
+	it('shows the approved purpose of turning usage records into statistics for improvement and operation', () => {
+		const html = markup(<PrivacyPolicy config={unset} />)
+		const purposes = html.split('<h2>第3節')[1]?.split('<h2>第4節')[0]
+		expect(purposes).toContain(
+			'<li>入室・退室の時刻や作業時間などの本サービスの利用記録を、特定の利用者を識別できない統計に加工して、本サービスの改善や運営の判断に使うため</li>',
+		)
+	})
+	it('applies to everyone who posts in the live chat or supports the channel, not only command users', () => {
+		const html = markup(<PrivacyPolicy config={unset} />)
+		const about = html.split('<h2>第1節')[1]?.split('<h2>第2節')[0]
+		expect(about).toContain(
+			'このポリシーは、マイページを利用する方だけでなく、本サービスのYouTubeのライブ配信のチャットに投稿する方（本サービスのコマンドを使わない方を含みます）や、メンバーシップへの加入・スーパーチャットなどの支援を行う方にも適用されます。',
+		)
+	})
+	it('discloses moderation notifications to Discord, their retention and deletion', () => {
+		const html = markup(<PrivacyPolicy config={unset} />)
+		const notifications = html
+			.split(
+				'<h3 id="operator-notifications">運営者・モデレーターへの通知</h3>',
+			)[1]
+			?.split('<h2>第9節')[0]
+		expect(notifications).toContain(
+			'Discord（米国のDiscord Inc.が提供するチャットサービス）',
+		)
+		// 宛先ごとの通知の項目は docs/privacy/bot-discord-notification-inventory.md の棚卸しに合わせる。
+		const [toModerators, toOperator] = (
+			notifications?.split('<p>運営者向けの通知</p>') ?? []
+		).map((part) => part.split('<p>モデレーター向けの通知</p>').at(-1) ?? '')
+		expect(toModerators).toContain(
+			'<li>発言の本文またはチャンネルの表示名が、あらかじめ定めたルールに該当したとき（投稿者をブロックした場合と、確認のために知らせる場合）：該当したルール、チャンネルの表示名、チャンネルID（チャンネルのURL）、発言の本文、日時</li>',
+		)
+		// モデレーター向けの !report の写しには、チャンネルIDを入れない。
+		expect(toModerators).toContain(
+			'<li>運営者への連絡のコマンド（「!report」）が使われたとき：チャンネルの表示名、連絡の本文</li>',
+		)
+		// !kick・!block は休憩を除いた作業時間、!check は経過時間と残り時間を送る。
+		expect(toModerators).toContain(
+			'（「!kick」「!block」。メンバー席を含みます）：操作した人の表示名、席番号、チャンネルの表示名、チャンネルID（チャンネルのURL）、作業名、その入室での作業時間（休憩を除きます）</li>',
+		)
+		expect(toModerators).toContain(
+			'（「!check」。メンバー席を含みます）：操作した人の表示名、席番号、チャンネルの表示名、チャンネルID（チャンネルのURL）、作業名、入室からの経過時間、自動で退室するまでの残り時間</li>',
+		)
+		expect(toOperator).toContain(
+			'<li>運営者への連絡のコマンド（「!report」）が使われたとき：チャンネルの表示名、チャンネルID、連絡の本文</li>',
+		)
+		expect(toOperator).toContain(
+			'<li>同じ利用者がコマンドを送り続け、上限を超えて受け付けなかったコマンドが一定の回数に達したとき：チャンネルID（チャンネルのURL）、コマンドの区分。発言の本文と表示名は送りません</li>',
+		)
+		expect(toOperator).toContain(
+			'YouTubeから受け取った支援の情報の全体（種類、日時、金額、メッセージID、チャンネルの表示名、チャンネルID（チャンネルのURL）、プロフィール画像のURL、コメントなど）',
+		)
+		// エラーの通知と検算の通知は、送る条件と項目が違うので別の項目にする。
+		expect(toOperator).toContain(
+			'<li>処理中にエラーが起きたとき：エラーの内容（外部サービスから返された応答の詳細を含む場合があります）。エラーの内容に対象の利用者のチャンネルIDが含まれる場合は、それも送ります</li>',
+		)
+		expect(toOperator).toContain(
+			'<li>退室時の作業時間の検算で、決めた差を超える食い違いがあったとき：対象の利用者のチャンネルID、席番号、作業時間の秒数</li>',
+		)
+		expect(toOperator).toContain(
+			'<li>ライブチャットへの返信に失敗したとき：返信の種類（「!in」など）、返信の文字数、エラーの要約（種類など）。失敗が続く場合は、続いている時間、連続した件数、始まった時刻、その間に出たエラーの種類も送ります。返信の本文、表示名、作業名は送りません</li>',
+		)
+		expect(toOperator).toContain(
+			'<li>モデレーターへの連絡の転送に失敗したとき：モデレーター向けの通知の文字数とエラーの要約（種類など）。連絡の本文と表示名は送りません</li>',
+		)
+		const usage = html
+			.split('<h3>2.2 本サービスの利用記録</h3>')[1]
+			?.split('<h3>')[0]
+		expect(usage).toContain(
+			'支援の情報（金額、コメントなど）。運営者への通知に使います（<a href="#operator-notifications">第8節</a>）',
+		)
+		const services = html.split('<h2>第9節')[1]?.split('<h2>第10節')[0]
+		expect(services).toContain('<li>Discord</li>')
+		const retention = html.split('<h2>第10節')[1]?.split('<h2>第11節')[0]
+		expect(retention).toContain(
+			'は、Discord上に保存されます。通知は自動では削除されないため、チャンネルの表示名、チャンネルID、発言の本文など、YouTubeから取得した情報を含む通知は、運営者が取得から30日以内に削除します。',
+		)
+		const deletion = html
+			.split('第12節 保存データの削除')[1]
+			?.split('<h2>第13節')[0]
+		expect(deletion).toContain(
+			'バックアップ、運営者・モデレーターへの通知などの複製も削除対象として確認します。',
+		)
+	})
+	it('names the United States for foreign providers and offers the legally required information on request', () => {
+		const html = markup(<PrivacyPolicy config={unset} />)
+		const sending = html
+			.split('<h3 id="ai-processing">AIサービスへの送信</h3>')[1]
+			?.split('<h3 id="operator-notifications">')[0]
+		expect(sending).toContain(
+			'OpenAIは米国の事業者です。送信した情報は米国で取り扱われる場合があります。この送信は、個人情報の保護に関する法律に定める外国にある第三者への提供（取り扱いを委託する場合を含みます）に当たる場合があります。',
+		)
+		expect(sending).toContain('法令で定める情報は、ご請求に応じて提供します。')
+		const safeguards = html.split('<h2>第14節')[1]?.split('<h2')[0]
+		expect(safeguards).toContain(
+			'国外で情報を取り扱う場合の安全管理（外的環境の把握）：',
+		)
+		expect(safeguards).toContain(
+			'米国の個人情報の保護に関する制度を把握したうえで、安全管理のための措置を講じます。',
 		)
 	})
 	it('declares adherence to the Google API Limited Use requirements with a link', () => {
@@ -318,7 +430,7 @@ describe('public policy rendering', () => {
 			'施行日：<time dateTime="2026-11-22">2026-11-22</time>',
 		)
 		expect(privacy).toContain(
-			'最終改定日：<time dateTime="2026-12-16">2026-12-16</time>',
+			'最終改定日：<time dateTime="2026-12-20">2026-12-20</time>',
 		)
 		expect(terms).toContain(
 			'施行日：<time dateTime="2026-11-22">2026-11-22</time>',
@@ -333,7 +445,10 @@ describe('public policy rendering', () => {
 		)
 		const purposes = html.split('<h2>第3節')[1]?.split('<h2>第4節')[0]
 		expect(purposes).toContain(
-			'<li>利用者が入力した作業名を集計し、どのような作業が多いかの傾向を配信画面などに表示するため</li><li>使い方に困っている利用者へ、ライブチャットで案内を返すため</li>',
+			'<li>利用者が入力した作業名を集計し、どのような作業が多いかの傾向を配信画面などに表示するため</li>',
+		)
+		expect(purposes).toContain(
+			'<li>使い方に困っている利用者へ、ライブチャットで案内を返すため</li><li>入室のコマンドに書かれた入室時間（「30分」など）を読み取り、作業名と分けて入室できるようにするため</li>',
 		)
 		const sending = html
 			.split('<h3 id="ai-processing">AIサービスへの送信</h3>')[1]
@@ -343,6 +458,9 @@ describe('public policy rendering', () => {
 		)
 		expect(sending).toContain(
 			'<li>作業の傾向の集計：入室中の利用者が入力した作業名</li>',
+		)
+		expect(sending).toContain(
+			'<li>入室のコマンドに書かれた入室時間の読み取り：そのコマンドに入力された作業名（例：「!in 数学 30分」なら「数学 30分」。「!in」は送らず、時間の書き方も含みます）</li>',
 		)
 		expect(sending).toContain(
 			'使い方の案内が必要かどうかの判定：ライブチャットのメッセージの本文</li>',

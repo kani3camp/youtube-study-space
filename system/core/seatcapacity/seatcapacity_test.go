@@ -82,3 +82,22 @@ func TestCanProduce(t *testing.T) {
 		assert.False(t, rooms.CanProduce(seats), "%+v", seats)
 	}
 }
+
+// 席数の上限は、通常の運用で計算される希望席数では届かない大きさに保つ。
+// 基本の部屋と臨時の部屋を全部使う席数の2倍の人が座っても、空席率 0.3 で上限を超えない。
+func TestMaxSeatsHasHeadroomForEveryRoomConfig(t *testing.T) {
+	for _, name := range []string{"PROD", "DEV"} {
+		t.Run(name, func(t *testing.T) {
+			rooms, err := LoadRoomConfig(name)
+			require.NoError(t, err)
+			desired := rooms.DesiredSeats(Demand{
+				YoutubeMembershipEnabled: true,
+				MinVacancyRate:           0.3,
+				NumGeneralSeats:          2 * (rooms.General.BasicSeats + rooms.General.temporarySeatsTotal()),
+				NumMemberSeats:           2 * (rooms.Member.BasicSeats + rooms.Member.temporarySeatsTotal()),
+			})
+			assert.LessOrEqual(t, desired.General, MaxSeats)
+			assert.LessOrEqual(t, desired.Member, MaxSeats)
+		})
+	}
+}

@@ -28,8 +28,7 @@ export type MenuCatalogItem = {
 export type MenuCatalog = { readonly items: readonly MenuCatalogItem[] }
 
 export type MenuCatalogParseResult =
-	| { ok: true; catalog: MenuCatalog }
-	| { ok: false; reason: string }
+	{ ok: true; catalog: MenuCatalog } | { ok: false; reason: string }
 
 /** サーバーが配信画面へ返す形。名前は日本語だけを持つ。 */
 export type MenuCatalogWire = {

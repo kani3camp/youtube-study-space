@@ -7,7 +7,10 @@ import {
 import type { ReactNode } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { PublicFooter } from './components/public-footer'
-import { SiteHeader } from './components/site-header'
+import {
+	POLICY_PAGES_SHOW_MYPAGE_ENTRY,
+	SiteHeader,
+} from './components/site-header'
 import { PublicHome } from './home'
 import { PrivacyPolicy, TermsOfUse } from './policies'
 import { liveURLForProject } from './youtube-channel'
@@ -36,7 +39,7 @@ export function renderStaticPolicies() {
 		title,
 		body: renderPublicPage(
 			<div className="app-shell public-shell">
-				<SiteHeader />
+				<SiteHeader serviceOnly={!POLICY_PAGES_SHOW_MYPAGE_ENTRY} />
 				<Policy />
 			</div>,
 		),

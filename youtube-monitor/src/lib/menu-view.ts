@@ -7,8 +7,7 @@ import type { MenuCatalog } from './menu-catalog'
  * - catalog: 一覧（menu.json）を使う。まだ一度も読めていなければ catalog は undefined
  */
 export type MenuSourceState =
-	| { mode: 'firestore' }
-	| { mode: 'catalog'; catalog: MenuCatalog | undefined }
+	{ mode: 'firestore' } | { mode: 'catalog'; catalog: MenuCatalog | undefined }
 
 export type MenuView = {
 	/** メニュー欄に出す品。一覧では販売中の品だけを、番号つきで出す。 */

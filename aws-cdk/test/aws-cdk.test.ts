@@ -479,7 +479,7 @@ describe('Docker asset determinism (issue #692)', () => {
 				'TestStack.assets.json',
 			)
 			const assets = JSON.parse(fs.readFileSync(assetsPath, 'utf-8')) as {
-				dockerImages?: Record<string, { source: { dockerFile?: string } }>
+				dockerImages?: Record<string, { source: { dockerFile?: string; platform?: string } }>
 			}
 			const entries = Object.entries(assets.dockerImages ?? {})
 			const lambdaEntry = entries.find(
@@ -491,6 +491,8 @@ describe('Docker asset determinism (issue #692)', () => {
 			expect(entries).toHaveLength(2)
 			expect(lambdaEntry).toBeDefined()
 			expect(fargateEntry).toBeDefined()
+			// 日次バッチは ARM64 のタスクで動く。Dockerfile.fargate のクロスコンパイルもこの対象に合わせている
+			expect(fargateEntry![1].source.platform).toBe('linux/arm64')
 			return {
 				lambda: lambdaEntry![0],
 				fargate: fargateEntry![0],

@@ -20,7 +20,7 @@ description: YouTube Study Space の「!order」メニューに載せるアイ�
 ## 前提
 
 - メニューは Firestore の `menu` コレクションで管理し、各ドキュメントに `code`、`name`、`image`（画像 URL）を持つ。画像は S3 に置く。
-- 配信画面のメニュー欄（`youtube-monitor/src/components/MenuBox.tsx` の `<Image width={76} height={76} />`、`youtube-monitor/src/styles/Menu.styles.ts` の `image` は `object-fit: contain` で余白・枠線なし）ではアイコンを 76px 四方で表示する。メニュー表画像（`tools/menu-image-generator`）は 1 ページ 12 品。
+- 配信画面のメニュー欄（`youtube-monitor/src/components/MenuBox.tsx` の `<Image width={76} height={76} />`、`youtube-monitor/src/styles/Menu.styles.ts` の `image` は `object-fit: contain` で余白・枠線なし）ではアイコンを 76px 四方で表示する。メニュー表（注文番号と品の一覧画像）は [`menu-table`](../menu-table/SKILL.md) スキルでその都度作る。
 - 既存アイテムの画風は、ストック素材風のフラットなベクターイラスト。グラデーションの陰影、輪郭線なし、透過背景、単品を中央に置いた、やや上からの斜め前の構図。
 
 ## ワークフロー
@@ -119,7 +119,7 @@ kashiwa-mochi	柏餅	spring	a white half-moon mochi folded in one smooth olive-g
 登録時は、次の注文番号の条件を確認する。
 
 - `code` の並び順に注意する。配信画面は Firestore を `code` の昇順で購読する一方、Bot は起動時に読み込んだ一覧のインデックス位置で `!order` を解決するため、既存品の間に新しい `code` を挟むと Bot を再起動するまで表示番号と注文番号がずれる。
-- 登録後、Bot・配信画面・メニュー表で注文番号が一致することを確認する。
+- 登録後、Bot・配信画面で注文番号が一致することを確認する。貼ってあるメニュー表は [`menu-table`](../menu-table/SKILL.md) スキルで作り直す。
 
 ### 8. スキルに書き戻す
 

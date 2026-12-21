@@ -5,15 +5,15 @@ import os
 import sys
 
 GROUPS = (
-    'system', 'room_image_prompt', 'menu_image_generator', 'video_maker_simulator',
-    'figma_plugin', 'youtube_monitor', 'mypage', 'docs_site', 'aws_cdk', 'gcp_terraform',
+    'system', 'room_image_prompt', 'video_maker_simulator', 'figma_plugin',
+    'youtube_monitor', 'mypage', 'docs_site', 'aws_cdk', 'gcp_terraform',
     'node_projects', 'firestore_integration', 'formal_spec', 'all',
 )
 DOMAIN_GROUPS = {
     'system': ('system', 'firestore_integration'),
     'frontend': ('youtube_monitor', 'mypage', 'docs_site', 'node_projects'),
-    'tools': ('room_image_prompt', 'menu_image_generator', 'video_maker_simulator',
-              'figma_plugin', 'formal_spec', 'node_projects'),
+    'tools': ('room_image_prompt', 'video_maker_simulator', 'figma_plugin',
+              'formal_spec', 'node_projects'),
     'infra': ('aws_cdk', 'node_projects'),
     'gcp-terraform-validate': ('gcp_terraform',),
 }

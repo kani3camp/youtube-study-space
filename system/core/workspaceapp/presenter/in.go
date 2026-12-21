@@ -4,12 +4,13 @@ import (
 	"strings"
 
 	i18nmsg "app.modules/core/i18n/typed"
+	"app.modules/core/utils"
 	"app.modules/core/workspaceapp/usecase"
 )
 
-// BuildInMessage converts In usecase result events into a localized response message.
+// BuildInMessage は、投稿の境界で退室コマンドを切らずに済むよう、本文と初回案内を分けて返す。
 // 作業名が空（空白のみを含む）のときは、作業内容を含まない専用の文言を使い、空の引用符を出さない。
-func BuildInMessage(res usecase.Result, displayName string) string {
+func BuildInMessage(res usecase.Result, displayName string) (message, outHint string) {
 	var builder strings.Builder
 	var order strings.Builder
 	for _, event := range res.Events {
@@ -35,10 +36,13 @@ func BuildInMessage(res usecase.Result, displayName string) string {
 			} else {
 				builder.WriteString(i18nmsg.CommandInStartNoWork(displayName, e.UntilExitMin, seat))
 			}
+			if e.IsFirstEntry {
+				outHint = i18nmsg.CommandInFirstEntryOutHint(utils.OutCommand)
+			}
 		}
 	}
 	builder.WriteString(order.String())
-	return builder.String()
+	return builder.String(), outHint
 }
 
 func buildInMenuUnavailable(e usecase.MenuUnavailable) string {

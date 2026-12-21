@@ -343,7 +343,7 @@ AWS の IAM と `AwsCdkStack` の `RoleARN` を変更するため、本番アカ
    pnpm cdk:deploy AwsCdkStack -c productionAdminExecRole=true --profile soraride-prod --parameters "AwsCdkStack:GoogleCloudProject=youtube-study-space" --parameters "AwsCdkStack:GcpWifAudience=//iam.googleapis.com/projects/906336399194/locations/global/workloadIdentityPools/aws-runtime/providers/aws-provider" --parameters "AwsCdkStack:GcpWifServiceAccountEmail=youtube-study-space@appspot.gserviceaccount.com"
    ```
 
-   `system/Dockerfile.fargate` は `linux/arm64` 向けのため、`x86_64` ホストでローカルビルドする場合は QEMU が必要である。ローカルビルドを避ける場合は、下の手順 6(b) で先に `RoleARN` だけを専用実行ロールへ切り替え、そのあと GitHub Actions（QEMU 内蔵）の本番 `deploy` で初回イメージ更新を行う順序を選べる。
+   `system/Dockerfile.fargate` は `linux/arm64` 向けだが、Go をクロスコンパイルするため `x86_64` ホストでも QEMU なしでローカルビルドできる（[日次バッチのイメージのクロスコンパイル](#日次バッチのイメージのクロスコンパイル)）。ローカルビルドを避ける場合は、下の手順 6(b) で先に `RoleARN` だけを専用実行ロールへ切り替え、そのあと GitHub Actions の本番 `deploy` で初回イメージ更新を行う順序を選べる。
 
    - **イメージ更新以外の差分が先にある場合（一時的に管理者ロールへ戻した場合の復旧）**: 先に従来の管理者ロール（`-c productionAdminExecRole=true` なし）で通常デプロイして差分を解消する。その直後はテンプレート・パラメータに差分がなくなるため、そのまま下の「差分ゼロ時の `RoleARN` 切り替え手順」へ進んで専用実行ロールへ戻す。
    - **差分ゼロ時の `RoleARN` 切り替え手順（テンプレート・パラメータに差分がない場合）**: **この手順の開始から末尾チェックリストの完了確認まで、本番の GitHub Actions（`diff` / `deploy`）は実行しない（停止しておく）。** CloudFormation はテンプレート・パラメータ・タグが同一のままでは `--role-arn` を変えても `No updates are to be performed` を返し、テンプレート最上位の `Metadata` だけの変更も更新対象として受け付けない。**スタックタグ（`--tags`）は使わず**（タグ変更が配下リソースへ伝播し、`cfn-exec-prod` で権限不足になるため）、次のいずれかで切り替える。
@@ -648,6 +648,14 @@ Lambda 用アセット（`Dockerfile.lambda`）は `/cmd/batch` と `/Dockerfile
   - **DEV**: `dev` へマージ後、通常の `deploy-aws-cdk.yml`（`environment=development`, `mode=diff` → `mode=deploy`）または手元の `pnpm cdk:deploy --profile soraride-dev` で 1 回更新すれば移行完了。
   - **本番**: `main` へマージ後、上記の初回設定手順 6（手元デプロイ）または初回設定完了後の `deploy-aws-cdk.yml`（`environment=production`, `mode=diff` → `mode=deploy`）で両イメージが更新され、以降は Lambda のみ変更時に Fargate タスク定義へ波及しなくなる。
 - **既知の非 ASCII 差分とメタデータ**: CloudFormation の `GetTemplate` では日次バッチ SFN 完了メッセージの日本語が `?` 化して返ることがあるが、実際の変更セット（`DescribeChangeSet`）に含まれないため本番の変更セット検査は誤拒否しない。Lambda リソースの `Metadata` は `aws:asset:path`（新イメージタグと一致する `asset.<64 桁 hex>`）の更新のみ許可し、最上位 `Metadata` やその他のリソース `Metadata` 変更は拒否している。
+
+### 日次バッチのイメージのクロスコンパイル
+
+日次バッチのイメージ（`Dockerfile.fargate`）は `linux/arm64`、GitHub Actions のランナーは `amd64` である。`Dockerfile.fargate` は RUN を含むビルドステージを `FROM --platform=$BUILDPLATFORM` でランナーのアーキテクチャのまま動かし、CGO なしの Go を `GOARCH=${TARGETARCH}`（CDK のアセットが指定する `linux/arm64` の `arm64`）でクロスコンパイルする。最後のステージ（distroless）は RUN を持たず COPY だけなので、arm64 の命令を実行する場面がなく、`deploy` ジョブに QEMU（`docker/setup-qemu-action`）は要らない。
+
+- この形（RUN を含むステージはすべて `--platform=$BUILDPLATFORM`、最後のステージに RUN がない、`GOARCH` は `TARGETARCH` から決まる）は [`fargate-dockerfile.test.ts`](test/fargate-dockerfile.test.ts) で検査し、`deploy` ジョブに QEMU を戻さないことは [`test_ci_aws_cdk_deploy.py`](../.github/scripts/test_ci_aws_cdk_deploy.py) で検査する。最後のステージに RUN を足す必要が出たら、QEMU を戻すのではなくビルドステージで済ませる。
+- `TARGETARCH` は BuildKit がビルドの `--platform` から渡す。値が入らない場合にホストのアーキテクチャのバイナリが黙って入らないよう、ビルドステージは `GOARCH` が空なら失敗する。
+- `Dockerfile.lambda`（`linux/amd64`）はランナーと同じアーキテクチャなので対象外。
 
 ## 日次バッチと通知の運用メモ
 
