@@ -589,6 +589,50 @@ def cli_mode(arguments):
     return arguments[0]
 
 
+def input_reader_condition(delegated=False):
+    """非公開入力（Plan 照合鍵・実行設定）を Secret Manager から読む専用 WIF pool（`mypage-tf-inputs`）の condition。
+
+    Terraform の caller（オーナーの `terraform.yml` の手動 Plan / Apply と、DEV の PR Plan）だけを許す。
+    `mypage-foundation` provider と違い、image build の Deploy workflow（IMAGE_COMPONENTS の caller）は含めない。
+    image build は同じ Apply SA を使うが、この pool の主体にはならないので Secret を読めない。
+    delegated=True は DEV 専用入口（DEV_CALLER）の初回 dispatch を DEV_ACTORS に許す節を加える。DEV 専用入口が
+    無いツリーや本番では停止する。既定はオーナーだけ（初期構築・復旧）。
+    """
+    owner = {"repository_id": "340900071", "repository_owner_id": "54093651", "actor_id": "54093651",
+             "actor": "kani3camp", "repository": REPOSITORY, "ref": REF, "job_workflow_ref": REUSABLE,
+             "event_name": "workflow_dispatch", "run_attempt": "1"}
+    subjects = [subject(kind, "workflow_dispatch", CALLER) for kind in ("plan", "apply")]
+    clauses = ["(" + " && ".join("assertion." + key + " == " + json.dumps(value) for key, value in owner.items()) +
+               " && assertion.workflow_sha == assertion.job_workflow_sha" +
+               " && assertion.sub in " + json.dumps(subjects, separators=(", ", ": ")) + ")"]
+    if TARGET == "development":
+        values = {"repository_id": "340900071", "repository_owner_id": "54093651", "actor_id": "54093651",
+                  "actor": "kani3camp", "repository": REPOSITORY, "event_name": "pull_request",
+                  "environment": GITHUB_ENVIRONMENT + "-plan"}
+        clauses.append("(" + " && ".join("assertion." + key + " == " + json.dumps(value) for key, value in values.items()) +
+                       " && assertion.run_attempt.matches('^[1-9][0-9]*$')" +
+                       " && assertion.ref.matches(" + json.dumps("^" + PR_REF.pattern + "$") + ")" +
+                       " && assertion.workflow_ref == " + json.dumps(WORKFLOWS + "terraform.yml@") + " + assertion.ref" +
+                       " && assertion.job_workflow_ref == " + json.dumps(WORKFLOWS + REUSABLE_NAME + "@") + " + assertion.ref" +
+                       " && assertion.workflow_sha == assertion.job_workflow_sha)")
+    if delegated:
+        dev_caller = globals().get("DEV_CALLER")
+        actors = globals().get("DEV_ACTORS")
+        need(TARGET == "development" and isinstance(dev_caller, str) and isinstance(actors, dict) and actors,
+             "reader-delegation-unavailable")
+        who = " || ".join("(assertion.actor_id == " + json.dumps(actor_id) + " && assertion.actor == " + json.dumps(login) + ")"
+                          for actor_id, login in sorted(actors.items()))
+        dev_subjects = [subject(kind, "workflow_dispatch", dev_caller) for kind in ("plan", "apply")]
+        clauses.append("((" + who + ") && assertion.repository == " + json.dumps(REPOSITORY) +
+                       " && assertion.run_attempt == \"1\" && assertion.workflow_sha == assertion.job_workflow_sha" +
+                       " && assertion.sub in " + json.dumps(dev_subjects, separators=(", ", ": ")) + ")")
+    condition = " || ".join(clauses)
+    for item in IMAGE_COMPONENTS.values():
+        need(item["caller"] not in condition, "reader-condition-image-caller")
+    need(len(condition) <= CONDITION_LIMIT, "reader-condition-length")
+    return condition
+
+
 if __name__ == "__main__":
     import sys
     # Print-only helper for the owner; it performs no cloud call and reads no current value.
@@ -597,6 +641,8 @@ if __name__ == "__main__":
     if arguments[:1] == ["provider-condition"]:
         mode = cli_mode(arguments[1:])
         print(desired_delegation(provider_conditions(), None, mode))
+    elif arguments in (["input-reader-condition"], ["input-reader-condition", "--delegated"]):
+        print(input_reader_condition(delegated=len(arguments) == 2))
     elif len(arguments) in {3, 4} and arguments[0] == "trust-policy" and arguments[2] in {"plan", "apply"}:
         mode = cli_mode(arguments[3:])
         print(json.dumps(desired_delegation(trust_policies(arguments[1], arguments[2]), None, mode), indent=2))

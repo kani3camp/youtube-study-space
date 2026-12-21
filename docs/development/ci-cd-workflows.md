@@ -139,7 +139,7 @@ GitHub Actions のワークフローを「人間が実行したいユースケ�
   - WIF condition と AWS trust は手動 dispatch 条件に PR 用条件を OR で加えます（`event_name == 'pull_request'`、`ref` が `refs/pull/<n>/merge` の形式、`workflow_ref == terraform.yml@` + `assertion.ref`、`job_workflow_ref` が同じ reusable の `@` + `assertion.ref`、Plan Environment 限定、repository / owner ID / actor は共通、GCP WIF のみ手動は `run_attempt == 1` で PR 節は正整数の attempt を許可）。
   - オーナーが最初に起動した DEV PR Plan に限り、GitHub が再実行を許可する write 権限保持者による **Re-run jobs / Re-run failed jobs** を許可します。初回の不変 `actor_id` は維持して PR 経路では `GITHUB_TRIGGERING_ACTOR` を制限しませんが、他者が最初に起動した Run はオーナーが再実行しても通りません。OIDC の `run_attempt` は今回の実行値と一致させ、コミット追加による `synchronize`（別 Run・attempt 1）と同一コミットの再実行（attempt 2 以降）を区別します。
   - `-lock=false` で実行するため、手動 Plan/Apply を待たせません（Apply は必ず fresh Plan を作成します）。
-- 同一リポジトリの PR ではワークフロー定義自体が PR 作成者の管理下にあるため、trust で実行コードを固定できません。そこで実行できる actor をオーナー（`actor_id == 54093651`）に限定し、write 権限を持つ協力者の PR では PR Plan を失敗させてオーナーが手動 Plan を実行します。AI エージェントなどの actor を追加する場合は、追加する claim と理由を PR で明示してから trust を広げます（AI 用アカウント `chee-su` への委任は 4.6 の保護確認を条件に、`dev` の `terraform-dev.yml` からの手動 Plan/Apply に限ります）。
+- 同一リポジトリの PR ではワークフロー定義自体が PR 作成者の管理下にあるため、trust で実行コードを固定できません。そこで実行できる actor をオーナー（`actor_id == 54093651`）に限定し、write 権限を持つ協力者の PR では PR Plan を失敗させてオーナーが手動 Plan を実行します（協力者のジョブが DEV Environment の Secret を読めても、クラウド資格情報は actor 検査で取得できません。Secret Manager へ切り替えた対象の非公開入力も、読取主体の actor 検査で読めません）。AI エージェントなどの actor を追加する場合は、追加する claim と理由を PR で明示してから trust を広げます（AI 用アカウント `chee-su` への委任は 4.6 の保護確認を条件に、`dev` の `terraform-dev.yml` からの手動 Plan/Apply に限ります）。
 - 結果は Job Summary と check に値を含まない要約（resource type・操作・件数）のみ出し、plan ファイル・JSON・artifact・PR コメントは残しません（State 由来の値を PR 作成者の管理下にあるコードの外へ持ち出さないためです。詳細確認にはオーナーが手動 Plan を実行します）。
 - クラウド trust の `actor` は初回起動者であり再実行者を示さないため、この運用は信頼する write 権限保持者に「オーナー起動の DEV Plan の再実行」を委ねる前提です。write 権限の誤付与やアカウント侵害時には同じ SHA/ref のコードを再実行して DEV State や構成を参照され得るほか、外部依存・private inputs・クラウド状態は初回から変わり得ます。協力者自身が起動した PR Run の許可や手動 Plan/Apply・PROD の緩和は含みません。
 
@@ -151,7 +151,11 @@ GitHub Actions のワークフローを「人間が実行したいユースケ�
 - DEV の手動 Plan/Apply を委任先（AI 用アカウント `chee-su`）にも許す入口は、別の caller `terraform-dev.yml`（`Terraform DEV`）です。`terraform.yml` の 1 つのポリシーでは `pull_request` と `workflow_dispatch` の actor を分けられないため、入口を分けて、Actions のポリシー・認証前の検査・クラウド trust の 3 か所で同じ入口（`terraform-dev.yml@refs/heads/dev`）だけを委任先に許します。
   - DEV 固定・`workflow_dispatch` だけ・`dev` からの初回実行（起動者 = actor）で、対象ソースは実行元の `dev` のコミット自身です（`source_branch` / `source_sha` はありません）。起動できるのは [`terraform_actors.py`](../../infra/gcp/scripts/terraform_actors.py) の `DEV_ACTORS`（オーナーと委任先）です。
   - 資格情報なしの検査（`ci-gcp-terraform.yml`）・認証付き reusable（`gcp-terraform-authenticated.yml` / `mypage-foundation-authenticated.yml`）・Apply の順序・ゲートは `terraform.yml` と同じで、保存済み Plan の照合・`normal-operations.json`・MyPage の削除承認（DEV のオーナーによる承認）も変わりません。
-  - Core の `GCP_TERRAFORM_MANAGED_INPUTS_JSON` に含まれる `plan_integrity_key` や MyPage の `MYPAGE_PLAN_HMAC_KEY` は、保存済み Plan の照合に使う秘密です。委任先が変更できる別ブランチのジョブへの Secret 配布は、正規ワークフローの認証前検査やクラウド trust とは別に防ぐ必要があります。保護が未確認なら 4.6 の委任を有効にしません。
+
+#### 非公開入力（Plan 照合鍵・managed inputs・MyPage の実行設定）
+
+- 各 Plan / Apply job は、認証前の検査 → 非公開入力の取得 → 入力の検証 → Terraform 用の AWS / GCP 認証の順に進みます。取得元は対象（Core / MyPage × DEV / PROD）ごとに [`terraform_private_inputs.py`](../../.github/scripts/terraform_private_inputs.py) で固定し、`secret-manager` の対象は専用 WIF pool の主体が Secret 単位の読取権限で固定版を読みます。取得の失敗は停止し、旧 Environment Secret へ自動では切り替えません。
+- 旧経路（`github-environment`）は移行期間だけで、オーナーの `terraform.yml` からだけ使えます。DEV 専用入口と image build は使えません。DEV の委任（4.6）は DEV の Core と MyPage を Secret Manager に切り替え、旧 Secret を撤去した後に行います。手順・読取主体・鍵更新・復旧は [Terraform の非公開入力](../../infra/gcp/docs/terraform-private-inputs.md) が正本です。
 
 #### MyPage の削除を含む Plan
 
@@ -357,6 +361,8 @@ PR Plan を DEV 手動 Plan に統合する #1527 の取り込み後、以下の
 
 Core と MyPage の condition は、どちらもオーナーだけの値（Core は `bootstrap_normal_ops.OWNER_CONDITION`、MyPage は `MYPAGE_TARGET=development` の `foundation_trust.py provider-condition owner-only`。どちらも #1873 以前と同じ）と、4.6 の委任の節を加えた値（`DELEGATED_CONDITION` / `provider-condition delegated`）の 2 つです。スクリプトは委任の扱い `WIF_DELEGATION` の明示を求め（省略や未知の値では何も読まずに止まります）、同じ扱いを両 provider に使います。`keep` は両 provider の現在の委任の有無をそれぞれ保ち、オーナー経路の復旧で委任の節を加えることも、有効な委任を外すこともありません。委任を加えるのは 4.6 の手順 2（`delegated`）、外すのは 4.6 の停止（`owner-only`）だけです。予定の 2 つと一致せず委任の痕跡（`terraform-dev.yml` や委任先の ID・login）を含む condition が一つでもあると、`keep` ではどちらも更新せずに止まるため、`owner-only` か `delegated` を明示します。
 
+**同時更新禁止。** 最初の読み取りから更新後の照合が完了するまで、別の担当者やジョブが Core・MyPage のどちらの provider も更新しないよう、事前に作業時間を調整して自動更新を止めます。再読取による一致確認はロックではなく、判定後の変更を `update-oidc` が上書きすると、委任の停止を取り消したり、必要な委任を失ったりするおそれがあります。競合が疑われる場合は後続の更新を止め、他の更新が終了してから両方の現在値と委任の意図を確認し直します。
+
 スクリプトは、両 provider の読み取り（`describe`）と更新後の値の判定（Core は `desired_condition`、MyPage は `foundation_trust.py provider-condition <扱い>`）を、最初の更新より前にすべて済ませます。判定には、このスクリプトが読んだ値だけを使います。MyPage の `keep` では `foundation_trust.py` が provider を読み直すため、このスクリプトが読んだ値を `--expect-current-stdin` で渡し、読み直した値と 1 文字も違わないときだけ候補を受け取ります。2 回の取得の間に値が変わった場合（オーナーだけの値と委任の値の入れ替わりや、委任の痕跡を含む未知の値からの変化など）は、どちらから作った候補も使わず、両 provider とも更新せずに止まります。読み取りや判定が一つでも失敗した場合（非 0 の終了。途中まで出力していても使いません）、condition が欠落・空・空白の場合（既存の provider を未作成とは扱いません）、判定できない場合は、どちらも更新せずに `nothing was updated` で止まります。更新するのは予定の値と現在値が異なる provider だけで、`update-oidc` は condition だけを変えます（attribute mapping・SA の権限・AWS trust・PROD は変えません）。
 
 ```bash
@@ -456,7 +462,7 @@ PY
 **途中で止まったとき。** 更新を始めた後に止まった場合（2 件目の `update-oidc` の失敗や、読み戻しの不一致）、スクリプトは両 provider を読み直し、それぞれの現在値が変更前（`before`）・予定（`planned`）・それ以外（`other`）・読めない（`unreadable`）のどれかと、委任の節の有無（`dev_caller`）を表示して止まります。`update-oidc` が失敗を返しても反映済みのことがあるため、この表示（または同じ `describe`）で判断します。両方が `PASS` になるまで、4.6 の後続（AWS State role・ポリシーの変更）にも PR Plan の再実行確認にも進みません。
 
 - 原因を解消したら、同じ `WIF_DELEGATION` で再実行します。判定は現在値からやり直し、予定どおりの provider は更新しません（`keep` で反映済みの Core も同じ値のまま）。
-- 4.6 の手順 2（`delegated`）を取りやめる場合は、`WIF_DELEGATION=owner-only` で両方をオーナーだけの値に戻します（手順 2 の前に両方がオーナーだけの値であることを確かめているため、変更前と同じになります）。
+- 4.6 の手順 2（`delegated`）を取りやめる場合は、`WIF_DELEGATION=owner-only` で Terraform 用の両方をオーナーだけの値に戻します（手順 2 の前に両方がオーナーだけの値であることを確かめているため、変更前と同じになります）。読取用を含む全件の確認と撤回は 4.6 に従います。
 - 停止（`owner-only`）が途中で止まった場合は、4.6 の停止のとおり caller と reusable のポリシーから `chee-su` を外し済みであることを確かめてから、同じ `owner-only` で再実行します。
 - `other` や `unreadable` が残る場合は、控えておいた変更前の定義と突き合わせて予定外の変更の原因を調べ、決まるまで更新しません。
 
@@ -468,18 +474,56 @@ PY
 
 `terraform-dev.yml` を委任先（AI 用アカウント `chee-su`）から使えるようにする手順です（[#1873](https://github.com/kani3camp/youtube-study-space/issues/1873)）。Core と MyPage のコードが両方 `dev` に入った後、同じ `dev` の SHA を使います。手動入口がデフォルトブランチからも認識されることを確認します。
 
-**有効化の前提。** オーナーは `terraform-dev-plan` / `terraform-dev-apply` と `mypage-dev-plan` / `mypage-dev-apply` の実効保護を確認します。`GCP_TERRAFORM_MANAGED_INPUTS_JSON` 内の `plan_integrity_key`、`MYPAGE_PLAN_HMAC_KEY` などの秘密が、委任先が変更可能な別ブランチ・PR のジョブに渡らないことを、Secret の登録範囲、Environment の配布条件、起動可能な既存ワークフローも含めて確認します。Secret の値は出力せず、確認記録には設定と拒否の根拠だけを残します。正規の `dev` 入口の preflight や WIF / STS の認証拒否だけでは、GitHub による Secret の配布を確認できません。環境の保護は [GitHub の Environment の仕様](https://docs.github.com/en/actions/concepts/workflows-and-actions/deployment-environments) を参照してください。
+**有効化の前提。** [非公開入力の移行手順](../../infra/gcp/docs/terraform-private-inputs.md)に従い、DEV Core・MyPage の両方を `secret-manager` に切り替え、`terraform-dev-plan` / `terraform-dev-apply` / `mypage-dev-plan` / `mypage-dev-apply` の旧 Secret を撤去します。repository・organization に同名の秘密が残らず、委任先が変更できる別ブランチ・PR のジョブから他の Environment の秘密（`GCP_TERRAFORM_MANAGED_INPUTS_JSON` 内の `plan_integrity_key` や `MYPAGE_PLAN_HMAC_KEY` など）にも到達できないことも、登録範囲・[Environment の配布条件](https://docs.github.com/en/actions/concepts/workflows-and-actions/deployment-environments)・起動可能な workflow から確認します。値は表示せず、設定と拒否の根拠だけを記録します。確認が済むまで CDK を含む Actions の許可・クラウド trust を委任先に開きません。正規入口の preflight や WIF / STS の拒否だけでは GitHub の Secret 配布を防げません。
 
 オーナーの既存の非 `main` ブランチからの Core 手動実行、Core / MyPage のオーナー PR Plan、MyPage の既存手動実行・image build の条件を維持します。共有 Environment を一律に `dev` に制限すると、既存の実行元 ref や `refs/pull/<n>/merge` を使う経路が止まります。保護を確認できない間は、新入口を未登録のまま全体ブロック下に置き、Terraform の委任用 trust の反映と委任先の許可を保留します。
 
 1. **オーナー限定で登録**。対象ポリシーと DEV trust の変更前の定義を控えます。`terraform-dev.yml` の `workflow_dispatch` をオーナーだけに許す個別ポリシーを作り、対象パス・actor・event・`active` を読み戻します。その後に限り、`.github/workflows/terraform-dev.yml` を「Block unregistered workflows」の除外リストに追加します。除外リストを読み戻し、3.6 の checker から Terraform の未登録指定を外して照合します。`terraform.yml` の「Restrict Terraform execution」は維持します。
-2. **GCP WIF 2 件**。先に同じ SHA から 4.5 のスクリプトを `WIF_DELEGATION=keep` で実行し、両 provider が `dev_caller=absent` の `PASS`（オーナーだけの値）であることを確かめます。続けて `WIF_DELEGATION=delegated` で Core（`terraform-normal`）と MyPage（`mypage-foundation`）の provider condition を更新し、予定した条件との完全一致を読み戻します（両方 `dev_caller=present`）。委任の節を加える操作はこの手順だけです。Core は `python3 infra/gcp/scripts/enable_normal_integration.py --verify-gcp` でも照合します（`dev_caller=present`）。途中で止まった場合は 4.5 の「途中で止まったとき」に従い、両方が `PASS` になるまで手順 3 に進みません。
-3. **AWS State role 4 件**。最初の `aws iam update-assume-role-policy` より前に、4 件すべての現在の trust を読み、候補を生成して差分を確かめます。Core の `youtube-study-space-terraform-dev-plan` / `-apply` は `python3 infra/gcp/scripts/enable_normal_integration.py --print-aws-trust plan|apply`、MyPage の `youtube-study-space-mypage-dev-plan` / `-apply` は [MyPage 基盤の手順](../../infra/mypage-platform/README.md) の `trust-policy <AWS アカウント ID> plan|apply delegated`（DEV は委任の扱いの明示が必須）で候補を生成し、MyPage は現在の trust が同じコマンドの `owner-only` の出力と一致することも確かめます。既存のオーナーの経路を保ち、`terraform-dev.yml` 専用の文だけが加わることを確認して 1 件ずつ反映します。適用後の trust を候補と照合し、Core は `--verify-aws` の `dev_caller=plan=present,apply=present` も確認します。生成・照合のどれかが失敗した場合は 1 件も更新しません。反映の途中で失敗や読み戻しの不一致が起きた場合は後続を止め、4 件すべてを読み直して変更前か候補かを確かめます。原因を解消して同じ候補で残りを反映するか、取りやめる場合は反映済みの role を変更前の定義（MyPage は `owner-only` の出力）に戻して読み戻します。
+2. **GCP WIF 4 件**。同じ承認済みの `dev` SHA を使い、更新を直列化します。4.5 のスクリプトが扱うのは Terraform 用 2 件だけです。
+   1. まず下表で全 4 件の現在値が owner-only と完全一致し、delegated 候補との差が委任の節だけであることを確認します。4.5 の keep も差異があれば更新し得るため、この照合後に限り 4.5 を `WIF_DELEGATION=keep` で実行し、`terraform-normal` と `mypage-foundation` がともに `PASS`・`dev_caller=absent` であることを確認します。読取用の `core-tf-inputs`（`core-dev`）と `mypage-tf-inputs`（`mypage-dev`）にはそれぞれ `python3 infra/gcp/scripts/bootstrap_private_inputs.py --target <対象> --check --delegation owner-only` を実行します。[非公開入力の手順](../../infra/gcp/docs/terraform-private-inputs.md)に沿ってオーナー確認も完了し、審査済みの付与（`roles/run.serviceAgent` など）があれば、確認・適用・復旧の毎回、対象ごとに `--reviewed-service-agent-grant <審査済みの組>` を組ごとに指定します。両方の PASS（終了 0、delegation=owner-only）と全 4 件の現在値・候補の照合が済むまで 1 件も更新しません。
+   2. 4.5 を `WIF_DELEGATION=delegated` で実行し、両方の PASS・`dev_caller=present` と `python3 infra/gcp/scripts/enable_normal_integration.py --verify-gcp` の `dev_caller=present` を確認します。続いて読取用を core-dev、mypage-dev の順に、上のコマンドの `--check --delegation owner-only` を `--apply --delegation delegated` に替えて反映し、各回 `--check --delegation delegated` でも PASS・delegation=delegated を確認します。delegated は両 DEV の取得元が移行済みで、対象の API と既存 provider が揃い、危険な付与や未有効の固定版がなく、condition 更新だけで済む場合に限り書き込めます。4 件すべての読み戻しが候補と一致してから手順 3 へ進みます。
+   3. **途中失敗・取りやめ**。非 0（STOP・PARTIAL・NOT READY、PENDING の終了 2、BLOCKED の終了 3 を含む）、不一致、取りやめ時は後続を止め、下記の方法で未着手分を含む全 4 件を読み直します。失敗でも反映済みの場合があります。4.5 の診断に読取用は含まれません。各値を変更前・候補・その他・読取不能に分類し、その他・読取不能は上書きせずオーナーが調査します。再開は原因解消と前提の再確認後、読取用は現在値に対応するモードで再度 check して両方 PASS となり、全件が既知の値なら同じ候補で残りを反映し、全件を再照合します。取りやめや保護不備では以下の停止手順で反映済みの委任を撤回します。
+3. **AWS State role 4 件**。最初の `aws iam update-assume-role-policy` より前に、4 件すべての現在の trust を読み、候補を生成して差分を確かめます。Core の `youtube-study-space-terraform-dev-plan` / `-apply` は `python3 infra/gcp/scripts/enable_normal_integration.py --print-aws-trust plan|apply`、MyPage の `youtube-study-space-mypage-dev-plan` / `-apply` は [MyPage 基盤の手順](../../infra/mypage-platform/README.md) の `trust-policy <AWS アカウント ID> plan|apply delegated`（DEV は委任の扱いの明示が必須）で候補を生成し、Core は変更前に `--verify-aws` で `dev_caller=plan=absent,apply=absent`、MyPage は現在の trust が同じコマンドの `owner-only` の出力と一致することも確かめます。既存のオーナーの経路を保ち、`terraform-dev.yml` 専用の文だけが加わることを確認して 1 件ずつ反映します。適用後の trust を候補と照合し、Core は `--verify-aws` の `dev_caller=plan=present,apply=present` も確認します。生成・照合のどれかが失敗した場合は 1 件も更新しません。反映の途中で失敗や読み戻しの不一致が起きた場合は後続を止め、4 件すべてを読み直して変更前か候補かを確かめます。原因を解消して同じ候補で残りを反映するか、取りやめる場合は反映済みの role を変更前の定義（MyPage は `owner-only` の出力）に戻して読み戻します。 不明な値は上書きしません。再開時も全 4 件を再照合し、取りやめ時は WIF を含めて下記の停止手順を完了します。
 4. **オーナーによる確認**。オーナーが `dev` から `Terraform DEV` の `operation=plan` を `component=core` と `component=mypage` で各 1 回実行し、対象 SHA、認証、native Plan、契約検査を確認します。既存のオーナー経路が有効で、DEV の MyPage の削除承認が引き続きオーナー限定であることも確かめます。
 5. **委任先の許可は最後**。Secret 配布の保護が引き続き有効であることを再確認してから、`gcp-terraform-authenticated.yml` と `mypage-foundation-authenticated.yml` だけに、オーナーと `chee-su` の `workflow_call` を許す個別保護を作成します。読み戻して有効であることを確認した後に、共有の「Protect authenticated reusable workflows」からこの 2 本だけを外します。個別・共有ポリシーの対象と重複時の実効保護を確認し、最後に `terraform-dev.yml` の `workflow_dispatch` に `chee-su` を加えます。各更新後に GET で確認し、他の reusable と `pull_request` の許可範囲を維持します。途中失敗や読み戻し不一致があれば後続を止め、変更済みの範囲を確定します。
 6. **委任先による確認**。`chee-su` で `gh workflow run terraform-dev.yml --ref dev -f operation=plan -f component=core`（続けて `component=mypage`）を実行し、対象 SHA・`workflow_dispatch`・actor と triggering actor・attempt 1 と Plan の成功を確認します。Apply と MyPage の削除は、実際に変更が必要な作業で別途確認します。
 
-停止時はまず caller の `workflow_dispatch` から `chee-su` を外して読み戻し、対象 Run の進行中・承認待ちを確認して必要に応じてキャンセルします。続けて 2 本の reusable から `chee-su` を外し、DEV 専用 caller の文・節だけを AWS State role 4 件と GCP WIF 2 件から外して復旧値を読み戻します（GCP の 2 件は 4.5 のスクリプトを `WIF_DELEGATION=owner-only` で実行し、両方 `dev_caller=absent` の `PASS` を確認。Core は `--verify-gcp` の `dev_caller=absent` と `--verify-aws` の `dev_caller=plan=absent,apply=absent`、MyPage の AWS は 2 role とも `trust-policy <AWS アカウント ID> plan|apply owner-only` の出力との一致を確認。途中で止まった場合は 4.5 の「途中で止まったとき」と手順 3 の扱いに従います）。発行済みの一時資格情報は有効期限まで残り得ます。
+**途中失敗と停止・復旧。** 手順 1〜6 の途中で失敗したら後続を止め、変更前の控えと照合します。Actions は個別・共有・除外リストのすべてを GET し、3.6 の API と checker の成功、実効保護を確認します。登録保留中の入口だけを `--expect-unregistered` で指定し、CDK 登録後も Terraform が未登録なら `--expect-unregistered .github/workflows/terraform-dev.yml` を維持します。許可を開いた後の異常、取りやめ、保護不備では次の順で停止します。共通の秘密の保護に不備があれば [CDK](../../aws-cdk/README.md) の委任も停止し、起動許可と AWS trust の撤回を別途確認します。
+
+まず `terraform-dev.yml` の `workflow_dispatch` から委任先を外して読み戻し、進行中・承認待ちの Run を確認して必要に応じてキャンセルします。手順 5 の reusable 2 本からも委任先を外して実効保護を確認します。手順 3 の AWS State role 4 件を全件読み、既知の委任だけを変更前のオーナー限定 trust に戻して読み戻します。Core は `--verify-aws` の `dev_caller=plan=absent,apply=absent`、MyPage は plan・apply それぞれの `trust-policy <AWS アカウント ID> plan|apply owner-only` との一致を確認します。途中失敗は手順 3 と同様に全件を読み直し、復旧方向だけに再試行します。未確認の経路があっても他の撤回可能な経路も止めます。発行済みの一時資格情報は期限まで残り得ます。
+
+- WIF は下表の全 4 件を読み直します。Terraform 用は両方が既知の値なら 4.5 を `WIF_DELEGATION=owner-only` で実行し、両方の PASS・`dev_caller=absent` と Core の `--verify-gcp` の `dev_caller=absent` を確認します。読取用は既知の delegated に対して、手順 2 の各対象で `--check --delegation owner-only` の NOT READY が `update provider condition` だけを要求することを確認してから `--apply --delegation owner-only`、続いて `--check --delegation owner-only` を使います。BLOCKED（終了 3）・PENDING（終了 2）でも撤回は反映され得ます。対象と `delegation=owner-only` の出力、下表の実値を確認し、全量検査の合格とは区別します。委任撤回以外の書き込みが必要な場合や検査が止まる場合は一括適用せず、次の緊急手順を使います。
+- **緊急時の読取用 2 件の撤回**。全量検査が IAM・固定版などで止まる場合も、まず下記の describe で現在値を確かめます。BLOCKED（終了 3）は安全確認の失敗で、更新の有無を表しません。既に owner-only なら書き込み不要です。既知の delegated と完全一致する読取用だけ、オーナーが同じ SHA のリポジトリルートで下のコマンドで pool に対応する owner-only 条件を生成します。生成失敗時の部分出力は使いません。MyPage の読取用に image build を含む Terraform 用条件を流用しません。
+
+| pool | owner-only の生成 | delegated の照合用 |
+| --- | --- | --- |
+| terraform-normal / core-tf-inputs | `python3 -c 'import sys; sys.path.insert(0,"infra/gcp/scripts"); import bootstrap_normal_ops as b; print(b.OWNER_CONDITION)'` | `b.DELEGATED_CONDITION` に替える |
+| mypage-foundation | `MYPAGE_TARGET=development python3 -I infra/mypage-platform/scripts/foundation_contract.py provider-condition owner-only` | 末尾を `delegated` に替える |
+| mypage-tf-inputs | `MYPAGE_TARGET=development python3 -I infra/mypage-platform/scripts/foundation_contract.py input-reader-condition` | `--delegated` を追加 |
+
+各 pool 名を `pool` に指定し、次のコマンドで更新直前と更新後に読みます。終了 0 の JSON の `attributeCondition` を文字列として完全一致で比較します。issuer・mapping も意図したままであることを確認します。
+
+```bash
+gcloud iam workload-identity-pools providers describe github-actions --project=test-youtube-study-space --location=global --workload-identity-pool="$pool" --format=json
+```
+
+緊急撤回の対象と確認できた読取用だけに次を専用の Bash サブシェルで実行します。condition 以外は変えません。
+
+```bash
+case "$pool" in
+  core-tf-inputs)
+    owner=$(python3 -c 'import sys; sys.path.insert(0,"infra/gcp/scripts"); import bootstrap_normal_ops as b; print(b.OWNER_CONDITION)') || exit 1
+    ;;
+  mypage-tf-inputs)
+    owner=$(MYPAGE_TARGET=development python3 -I infra/mypage-platform/scripts/foundation_contract.py input-reader-condition) || exit 1
+    ;;
+  *) echo '読取用 DEV pool 以外は更新不可' >&2; exit 1 ;;
+esac
+[[ "$owner" =~ [^[:space:]] ]] || exit 1
+gcloud iam workload-identity-pools providers update-oidc github-actions --project=test-youtube-study-space --location=global --workload-identity-pool="$pool" --attribute-condition="$owner"
+```
+
+更新の成否を問わず再度 describe し、最後に 4 件すべてが表の owner-only に一致するまで撤回完了としません。読取異常や不一致が残る間は復旧未完了です。未確認の対象は個別に追跡し、他の既知の委任は撤回します。条件の復旧後も全量検査の失敗は別に解消し、読取用 2 件の owner-only の PASS とオーナー確認が揃うまで委任を再開しません。
 
 ポリシーを戻す場合、reusable は共有のオーナー限定保護を復元して有効と確認してから個別保護を外します。新 caller を再び未登録にする場合は、除外リストから外して全体ブロックを確認してから個別保護を外します。入口がツリーに残る間は 3.6 の未登録指定で確認します。復旧後もオーナーの既存経路と Secret の配布保護を確認します。
 

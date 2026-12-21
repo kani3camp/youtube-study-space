@@ -196,6 +196,11 @@ class PrPlanTest(unittest.TestCase):
             env = pr_env() | {'RUNNER_TEMP': temporary, 'GITHUB_OUTPUT': str(Path(temporary) / 'output'),
                               'MYPAGE_STATE_ACCOUNT': '123456789012', 'MYPAGE_BACKEND_ROLE_ID': 'AROA' + 'A' * 17}
             ops.directory(env).mkdir(mode=0o700)
+            # A PR Plan never receives the Plan HMAC key: only the runtime settings are staged.
+            inputs = ops.private_inputs_module()
+            inputs.write_manifest(ops.directory(env), inputs.manifest(
+                'mypage-dev', 'plan', 'pull_request', inputs.TARGETS['mypage-dev']['source'], {'runtime_settings': None},
+                {'runtime_settings': None} if inputs.TARGETS['mypage-dev']['source'] == inputs.SECRET_MANAGER else {}))
             with patch.object(ops, 'run', side_effect=run), patch.object(ops, 'state_version', return_value='absent'), \
                  patch.object(ops, 'service_exists', return_value=False), \
                  patch.object(c, 'validate_plan', return_value={'resources': 8, 'creates': 0}), \

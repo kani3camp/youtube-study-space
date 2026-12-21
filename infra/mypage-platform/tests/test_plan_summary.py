@@ -101,7 +101,7 @@ class PlanSummaryTest(unittest.TestCase):
                 env = {'MYPAGE_ROLE': role, 'MYPAGE_MODE': 'desired-plan' if role == 'plan' else 'desired-apply',
                        'MYPAGE_STATE_ACCOUNT': '123456789012', 'MYPAGE_BACKEND_ROLE_ID': 'FIXTURE_ROLE',
                        'GITHUB_EVENT_NAME': 'pull_request' if pr else 'workflow_dispatch',
-                       'GITHUB_SHA': 'a' * 40, 'MYPAGE_PLAN_HMAC_KEY': 'k' * 32,
+                       'GITHUB_SHA': 'a' * 40,
                        'GITHUB_OUTPUT': str(root / 'output'), 'GITHUB_STEP_SUMMARY': str(summary)}
                 plan = plan_fixture()
                 if rejected == 'contract':
@@ -115,7 +115,9 @@ class PlanSummaryTest(unittest.TestCase):
                         return json.dumps({'terraform_version': (ROOT / 'infra/mypage-platform/.terraform-version').read_text().strip()})
                     return json.dumps(plan) if args[:2] == ['terraform', 'show'] else ''
                 ownership_error = c.ContractError('ownership') if rejected == 'ownership' else None
+                staged = {'runtime_settings': None} | ({} if pr else {'plan_hmac_key': 'k' * 32})
                 with patch.object(c, 'context'), patch.object(ops, 'service_exists', return_value=False), \
+                     patch.object(ops, 'staged_inputs', return_value=staged), \
                      patch.object(ops, 'directory', return_value=root), patch.object(ops, 'run', side_effect=run), \
                      patch.object(ops, 'state_version', side_effect=['v1', 'v2' if rejected == 'state' else 'v1']), \
                      patch.object(ops, 'reject_unowned_resources', side_effect=ownership_error), \

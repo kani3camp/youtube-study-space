@@ -23,7 +23,7 @@
 
 ### 1. 初回構築・有効化
 
-1. イメージの準備確認: 対象環境の Artifact Registry に、GitHub Environment の `MYPAGE_RUNTIME_SETTINGS_JSON` が指すレビュー済み API イメージがあることを確認します。Job を初めて作るときだけ、この API イメージ（`runtime_settings.image_digest`）で作成します（API イメージには Operator のバイナリが無いため、手順 3 の Operator 配備までは Job を実行できません）。
+1. イメージの準備確認: 対象環境の Artifact Registry に、実行設定（`MYPAGE_RUNTIME_SETTINGS_JSON`。置き場所は[非公開入力](../../infra/gcp/docs/terraform-private-inputs.md)）が指すレビュー済み API イメージがあることを確認します。Job を初めて作るときだけ、この API イメージ（`runtime_settings.image_digest`）で作成します（API イメージには Operator のバイナリが無いため、手順 3 の Operator 配備までは Job を実行できません）。
 2. Terraform の Plan / Apply: `Terraform`（`terraform.yml`）を `operation=plan` と対象 `environment` で実行し、Core GCP と MyPage の desired state をまとめて確認したうえで、差分レビュー後に `operation=apply` を実行します（段階の選択は無く、runtime settings がそろった環境では API と同じ Apply で Job と専用 IAM/WIF を宣言します。本番の初回構築手順は [MyPage Platform Terraform](../../infra/mypage-platform/README.md#本番の初回構築main-から) を参照）。Job 作成後のコンテナイメージは Backend CI/CD が所有します。
 3. Operator イメージ配備と制御文書初期化
    - 初回構築後は `Deploy Maintenance Operator`（`mode=build-and-deploy`）で Job を専用 operator イメージへ更新し、generation の更新（前進）と設定が変わっていないことを読み戻しで確認します（API Service とは同じ digest に同期しません）。

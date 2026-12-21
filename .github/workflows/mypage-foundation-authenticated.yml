@@ -54,6 +54,7 @@ on:
         required: false
       MYPAGE_GCP_SERVICE_ACCOUNT:
         required: false
+      # Legacy owner path only (removal condition: infra/gcp/docs/terraform-private-inputs.md).
       MYPAGE_PLAN_HMAC_KEY:
         required: false
       MYPAGE_RUNTIME_SETTINGS_JSON:
@@ -136,8 +137,6 @@ jobs:
       MYPAGE_BACKEND_ROLE_ID: ${{ secrets.MYPAGE_BACKEND_ROLE_ID }}
       MYPAGE_GCP_WIF_PROVIDER: ${{ secrets.MYPAGE_GCP_WIF_PROVIDER }}
       MYPAGE_GCP_SERVICE_ACCOUNT: ${{ secrets.MYPAGE_GCP_SERVICE_ACCOUNT }}
-      MYPAGE_PLAN_HMAC_KEY: ${{ secrets.MYPAGE_PLAN_HMAC_KEY }}
-      MYPAGE_RUNTIME_SETTINGS_JSON: ${{ secrets.MYPAGE_RUNTIME_SETTINGS_JSON }}
       TF_WORKSPACE: default
       AWS_MAX_ATTEMPTS: "1"
       AWS_RETRY_MODE: standard
@@ -149,6 +148,35 @@ jobs:
           persist-credentials: false
       - name: Preflight without cloud credentials
         run: python3 infra/mypage-platform/scripts/foundation_ops.py preflight
+      # Private inputs come from the source pinned in terraform_private_inputs.py
+      # (reviewed code, same SHA for Plan and Apply). Exactly one of the next two
+      # steps runs; a failed Secret Manager read stops and never falls back.
+      # Image builds never run these steps and their identity has no accessor.
+      - name: Select private input source
+        id: private_source
+        env:
+          PRIVATE_INPUTS_TARGET: ${{ inputs.target == 'production' && 'mypage-prod' || 'mypage-dev' }}
+        run: python3 -I .github/scripts/terraform_private_inputs.py source
+      - name: Read pinned private inputs from Secret Manager
+        if: ${{ steps.private_source.outputs.source == 'secret-manager' }}
+        env:
+          PRIVATE_INPUTS_TARGET: ${{ inputs.target == 'production' && 'mypage-prod' || 'mypage-dev' }}
+          PRIVATE_INPUTS_ROLE: plan
+        run: python3 -I .github/scripts/terraform_private_inputs.py fetch "$RUNNER_TEMP/mypage-foundation-private"
+      # Removal condition: every target reads Secret Manager and the Environment
+      # secrets are deleted (infra/gcp/docs/terraform-private-inputs.md).
+      - name: Stage private inputs from the GitHub Environment (legacy owner path)
+        if: ${{ steps.private_source.outputs.source == 'github-environment' }}
+        env:
+          PRIVATE_INPUTS_TARGET: ${{ inputs.target == 'production' && 'mypage-prod' || 'mypage-dev' }}
+          PRIVATE_INPUTS_ROLE: plan
+          # PR Plan never receives the Plan HMAC key (it builds no commitment); the
+          # Environment secret is withheld from the step, not merely ignored.
+          LEGACY_PLAN_HMAC_KEY: ${{ github.event_name != 'pull_request' && secrets.MYPAGE_PLAN_HMAC_KEY || '' }}
+          LEGACY_RUNTIME_SETTINGS: ${{ secrets.MYPAGE_RUNTIME_SETTINGS_JSON }}
+        run: python3 -I .github/scripts/terraform_private_inputs.py stage-legacy "$RUNNER_TEMP/mypage-foundation-private"
+      - name: Validate private inputs before Terraform credentials
+        run: python3 infra/mypage-platform/scripts/foundation_ops.py inputs
       - name: Verify exact OIDC source and actor
         run: python3 infra/mypage-platform/scripts/foundation_ops.py oidc
       - name: Setup Terraform
@@ -250,8 +278,6 @@ jobs:
       MYPAGE_BACKEND_ROLE_ID: ${{ secrets.MYPAGE_BACKEND_ROLE_ID }}
       MYPAGE_GCP_WIF_PROVIDER: ${{ secrets.MYPAGE_GCP_WIF_PROVIDER }}
       MYPAGE_GCP_SERVICE_ACCOUNT: ${{ secrets.MYPAGE_GCP_SERVICE_ACCOUNT }}
-      MYPAGE_PLAN_HMAC_KEY: ${{ secrets.MYPAGE_PLAN_HMAC_KEY }}
-      MYPAGE_RUNTIME_SETTINGS_JSON: ${{ secrets.MYPAGE_RUNTIME_SETTINGS_JSON }}
       TF_WORKSPACE: default
       AWS_MAX_ATTEMPTS: "1"
       AWS_RETRY_MODE: standard
@@ -263,6 +289,33 @@ jobs:
           persist-credentials: false
       - name: Preflight without cloud credentials
         run: python3 infra/mypage-platform/scripts/foundation_ops.py preflight
+      # Private inputs come from the source pinned in terraform_private_inputs.py
+      # (reviewed code, same SHA for Plan and Apply). Exactly one of the next two
+      # steps runs; a failed Secret Manager read stops and never falls back.
+      # Image builds never run these steps and their identity has no accessor.
+      - name: Select private input source
+        id: private_source
+        env:
+          PRIVATE_INPUTS_TARGET: ${{ inputs.target == 'production' && 'mypage-prod' || 'mypage-dev' }}
+        run: python3 -I .github/scripts/terraform_private_inputs.py source
+      - name: Read pinned private inputs from Secret Manager
+        if: ${{ steps.private_source.outputs.source == 'secret-manager' }}
+        env:
+          PRIVATE_INPUTS_TARGET: ${{ inputs.target == 'production' && 'mypage-prod' || 'mypage-dev' }}
+          PRIVATE_INPUTS_ROLE: apply
+        run: python3 -I .github/scripts/terraform_private_inputs.py fetch "$RUNNER_TEMP/mypage-foundation-private"
+      # Removal condition: every target reads Secret Manager and the Environment
+      # secrets are deleted (infra/gcp/docs/terraform-private-inputs.md).
+      - name: Stage private inputs from the GitHub Environment (legacy owner path)
+        if: ${{ steps.private_source.outputs.source == 'github-environment' }}
+        env:
+          PRIVATE_INPUTS_TARGET: ${{ inputs.target == 'production' && 'mypage-prod' || 'mypage-dev' }}
+          PRIVATE_INPUTS_ROLE: apply
+          LEGACY_PLAN_HMAC_KEY: ${{ secrets.MYPAGE_PLAN_HMAC_KEY }}
+          LEGACY_RUNTIME_SETTINGS: ${{ secrets.MYPAGE_RUNTIME_SETTINGS_JSON }}
+        run: python3 -I .github/scripts/terraform_private_inputs.py stage-legacy "$RUNNER_TEMP/mypage-foundation-private"
+      - name: Validate private inputs before Terraform credentials
+        run: python3 infra/mypage-platform/scripts/foundation_ops.py inputs
       - name: Verify exact OIDC source and actor
         run: python3 infra/mypage-platform/scripts/foundation_ops.py oidc
       - name: Setup Terraform

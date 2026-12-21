@@ -184,13 +184,65 @@ def private(env):
     return root
 
 
+def private_inputs_module():
+    # The reader/stager shared with MyPage; its manifest format and pinned
+    # versions are reviewed code at this control SHA.
+    import importlib.util
+    path = REPO / '.github/scripts/terraform_private_inputs.py'
+    spec = importlib.util.spec_from_file_location('terraform_private_inputs', path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def staged_values(env):
+    """The private inputs staged in this job's private dir after the credentialless checks.
+
+    terraform_private_inputs.py put them there from the pinned Secret Manager
+    versions (or the explicit legacy owner path). Nothing falls back to step env.
+    """
+    module = private_inputs_module()
+    event = 'pull_request' if env.get('NORMAL_MODE') == 'pr-plan' else 'workflow_dispatch'
+    try:
+        return module.read_staged(private(env), 'core-' + env['NORMAL_TARGET'], env['NORMAL_ROLE'], event)
+    except module.Stop:
+        need(False)
+
+
+def split_key_source(env):
+    """Secret Manager keeps the Plan/Apply key in its own secret; legacy keeps it in the wire."""
+    module = private_inputs_module()
+    return module.TARGETS['core-' + env['NORMAL_TARGET']]['source'] == module.SECRET_MANAGER
+
+
+def staged_input(env):
+    value = staged_values(env).get('normal_inputs')
+    need(type(value) is str and value != '')
+    return value
+
+
+def staged_key(env):
+    """The separate key secret: present for every dispatch, never staged for a PR Plan."""
+    values = staged_values(env)
+    if env.get('NORMAL_MODE') == 'pr-plan':
+        need('plan_integrity_key' not in values)
+        return None
+    value = values.get('plan_integrity_key')
+    need(type(value) is str and re.fullmatch('[0-9a-f]{64}', value) is not None)
+    return value
+
+
 def inputs(env):
     # Keep the adopted 31-resource selection/private inventory, without coupling
     # ordinary development to the migration manifest or resource-type catalog.
+    # The returned key is None only for a Secret Manager PR Plan, which never
+    # builds a commitment (execute returns before any binding).
     project = target_project(env)
-    value = common.decode_input_transport(env.get('NORMAL_INPUTS_JSON', '').encode())
+    split = split_key_source(env)
+    value = common.decode_input_transport(staged_input(env).encode(), keyless=split)
     need(type(value['tfvars']) is dict and value['tfvars'].get('project_id') == project)
-    need(re.fullmatch('[0-9a-f]{64}', value.get('plan_integrity_key', '')) is not None)
+    key = staged_key(env) if split else value.get('plan_integrity_key', '')
+    need(key is None or re.fullmatch('[0-9a-f]{64}', key) is not None)
     raw = selected_source.read_file(env, REPO, 'infra/gcp/environments/' + env['NORMAL_TARGET'] + '/normal.tfvars.json')
     additions = common.decode(raw) if raw is not None else {}
     need(type(additions) is dict)
@@ -198,7 +250,7 @@ def inputs(env):
     need(not set(additions) & primary_email_adoption.PRIVATE_KEYS)
     tfvars = value['tfvars'] | additions
     need(tfvars.get('project_id') == project)
-    return tfvars, bytes.fromhex(value['plan_integrity_key'])
+    return tfvars, None if key is None else bytes.fromhex(key)
 
 
 def review(target='dev', env=None):
@@ -883,14 +935,24 @@ def main():
             if env['NORMAL_MODE'] != 'pr-plan':
                 selected_source.publish(env, selected_source.resolve(env))
         elif operation == 'stage':
+            # Credentialless: the request, source checkout and review file only.
+            # Private inputs are read after this and validated by 'inputs'.
             context(env, env['NORMAL_ROLE'])
             if selected_source.separate_checkout(env):
                 selected_source.verify_checkout(env, REPO, common.run)
-            inputs(env)
             review(env['NORMAL_TARGET'], env)
             root = private(env)
             need(not root.exists())
             root.mkdir(mode=0o700)
+        elif operation == 'inputs':
+            # Before any Terraform/State credential: the staged private inputs
+            # must decode and belong to this target. The key is masked for
+            # every later step; it is never printed otherwise.
+            context(env, env['NORMAL_ROLE'])
+            _, key = inputs(env)
+            need(key is not None or env['NORMAL_MODE'] == 'pr-plan')
+            if key is not None:
+                print('::add-mask::' + key.hex(), flush=True)
         elif operation == 'oidc':
             oidc(env)
         elif operation == 'execute':

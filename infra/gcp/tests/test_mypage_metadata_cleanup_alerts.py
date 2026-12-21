@@ -219,9 +219,9 @@ class MetadataCleanupAlertsTest(unittest.TestCase):
         for target, project in (("dev", DEV_PROJECT), ("prod", "youtube-study-space")):
             transport = {"schema_version": "gcp-migration-inputs-v1", "manifest": {}, "plan_integrity_key": "a" * 64,
                          "tfvars": {"project_id": project}}
-            environment = {"NORMAL_TARGET": target, "NORMAL_INPUTS_JSON": json.dumps(transport)}
+            environment = {"NORMAL_TARGET": target}
             public = json.dumps({"mypage_metadata_cleanup_alerts_enabled": True}).encode()
-            with self.subTest(target=target), patch.object(ops.common, "decode_input_transport", return_value=transport), \
+            with self.subTest(target=target), patch.object(ops, "staged_input", return_value="staged"), patch.object(ops.common, "decode_input_transport", return_value=transport), \
                     patch.object(ops.selected_source, "read_file", return_value=public):
                 self.assertEqual(ops.inputs(environment)[0],
                                  {"project_id": project, "mypage_metadata_cleanup_alerts_enabled": True})

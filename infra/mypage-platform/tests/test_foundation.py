@@ -182,23 +182,23 @@ class FoundationTest(unittest.TestCase):
     def test_runtime_settings_do_not_consume_per_build_release_manifest(self):
         fixture = ROOT / 'infra/mypage-platform/environments/dev/tests/runtime-settings.fixture.json'
         value = json.loads(fixture.read_text())
-        env = {'MYPAGE_RUNTIME_SETTINGS_JSON': json.dumps(value), 'MYPAGE_GCP_WIF_PROVIDER':
+        env = {'MYPAGE_GCP_WIF_PROVIDER':
                'projects/' + value['project_number'] + '/locations/global/workloadIdentityPools/mypage-foundation/providers/github-actions'}
         with tempfile.TemporaryDirectory() as directory, patch.object(ops, 'REPO', Path(directory)):
             file = Path(directory) / 'infra/mypage-platform/environments/dev/runtime-release.json'
             file.parent.mkdir(parents=True)
-            before = ops.runtime_settings(env)
+            before = ops.parse_runtime_settings(json.dumps(value), env)
             self.assertEqual(before['image_digest'], value['image_digest'])
             self.assertEqual(before['hosting_backend_host'], 'mypage-api-eu5mhkcewq-et.a.run.app')
             self.assertEqual(before['previous_image_digest'], '')
             file.write_text('{"image_digest":"bogus","image_source_sha":"bogus"}')
-            self.assertEqual(ops.runtime_settings(env), before)
+            self.assertEqual(ops.parse_runtime_settings(json.dumps(value), env), before)
 
     def test_retired_runtime_secret_keys_are_ignored_but_other_unknowns_fail(self):
         value = json.loads((ROOT / 'infra/mypage-platform/environments/dev/tests/runtime-settings.fixture.json').read_text())
         env = {'MYPAGE_GCP_WIF_PROVIDER':
                'projects/' + value['project_number'] + '/locations/global/workloadIdentityPools/mypage-foundation/providers/github-actions'}
-        clean = ops.runtime_settings(env | {'MYPAGE_RUNTIME_SETTINGS_JSON': json.dumps(value)})
+        clean = ops.parse_runtime_settings(json.dumps(value), env)
         legacy = value | {
             'maintenance_operator_enabled': True,
             'maintenance_operator_image_digest': 'private-retired-digest',
@@ -208,11 +208,11 @@ class FoundationTest(unittest.TestCase):
             'privacy_version': 'dev-draft-p',
             'terms_version': 'dev-draft-t',
         }
-        self.assertEqual(ops.runtime_settings(env | {'MYPAGE_RUNTIME_SETTINGS_JSON': json.dumps(legacy)}), clean)
+        self.assertEqual(ops.parse_runtime_settings(json.dumps(legacy), env), clean)
         self.assertNotIn('privacy_version', clean)
         self.assertNotIn('terms_version', clean)
         with self.assertRaisesRegex(c.ContractError, '^runtime-settings-fields$'):
-            ops.runtime_settings(env | {'MYPAGE_RUNTIME_SETTINGS_JSON': json.dumps(value | {'unreviewed': 'x'})})
+            ops.parse_runtime_settings(json.dumps(value | {'unreviewed': 'x'}), env)
     def test_service_lookup_distinguishes_absence_from_other_failures(self):
         env = {'MYPAGE_GCP_ACCESS_TOKEN': 'private-token'}
         with patch.object(ops, 'request', return_value={'name': 'existing'}) as request:
@@ -238,9 +238,9 @@ class FoundationTest(unittest.TestCase):
         value = json.loads((ROOT / 'infra/mypage-platform/environments/dev/tests/runtime-settings.fixture.json').read_text())
         env = {'MYPAGE_ROLE': 'plan', 'MYPAGE_MODE': 'desired-plan', 'GITHUB_EVENT_NAME': 'workflow_dispatch',
                'MYPAGE_STATE_ACCOUNT': '123456789012', 'MYPAGE_BACKEND_ROLE_ID': 'FIXTURE_ROLE',
-               'GITHUB_SHA': 'a' * 40, 'MYPAGE_PLAN_HMAC_KEY': 'k' * 32,
-               'MYPAGE_GCP_WIF_PROVIDER': 'projects/' + c.PROJECT_NUMBER + '/locations/global/workloadIdentityPools/mypage-foundation/providers/github-actions',
-               'MYPAGE_RUNTIME_SETTINGS_JSON': json.dumps(value) if settings else ''}
+               'GITHUB_SHA': 'a' * 40,
+               'MYPAGE_GCP_WIF_PROVIDER': 'projects/' + c.PROJECT_NUMBER + '/locations/global/workloadIdentityPools/mypage-foundation/providers/github-actions'}
+        staged = {'plan_hmac_key': 'k' * 32, 'runtime_settings': json.dumps(value) if settings else None}
         commands = []
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -249,7 +249,7 @@ class FoundationTest(unittest.TestCase):
             env['GITHUB_OUTPUT'] = str(root / 'output')
             (root / 'foundation.tfplan').write_bytes(b'synthetic saved plan')
             if settings:
-                (root / 'runtime-settings.json').write_bytes(c.canonical({'runtime_settings': ops.runtime_settings(env)}))
+                (root / 'runtime-settings.json').write_bytes(c.canonical({'runtime_settings': ops.parse_runtime_settings(staged['runtime_settings'], env)}))
 
             def run(args, **kwargs):
                 commands.append(args)
@@ -258,10 +258,12 @@ class FoundationTest(unittest.TestCase):
                                        'Arn': 'arn:aws:sts::123456789012:assumed-role/youtube-study-space-' + c.GITHUB_ENVIRONMENT + '-plan/s'})
                 if args[:2] == ['terraform', 'version']:
                     return json.dumps({'terraform_version': (ROOT / 'infra/mypage-platform/.terraform-version').read_text().strip()})
-                declared = {'runtime_settings': {'value': ops.runtime_settings(env)}, 'public_invoker': {'value': service}}
+                declared = {'runtime_settings': {'value': ops.parse_runtime_settings(staged['runtime_settings'], env)},
+                            'public_invoker': {'value': service}}
                 return json.dumps({'variables': declared}) if args[:2] == ['terraform', 'show'] else ''
 
             with patch.object(c, 'context'), patch.object(ops, 'directory', return_value=root), \
+                    patch.object(ops, 'staged_inputs', return_value=staged), \
                     patch.object(ops, 'run', side_effect=run), patch.object(ops, 'state_version', return_value='absent'), \
                     patch.object(ops, 'service_exists', return_value=service), \
                     patch.object(ops, 'verify_runtime_inputs') as inputs, \
@@ -297,13 +299,24 @@ class FoundationTest(unittest.TestCase):
         with self.assertRaisesRegex(c.ContractError, '^runtime-settings-required$'):
             self.prepare_plan_arguments(settings=False, service=True)
 
-    def test_missing_runtime_settings_mean_a_base_only_plan(self):
-        self.assertIsNone(ops.runtime_settings({'MYPAGE_RUNTIME_SETTINGS_JSON': ''}))
-        self.assertIsNone(ops.runtime_settings({}))
-        with self.assertRaises(ValueError):
-            ops.runtime_settings({'MYPAGE_RUNTIME_SETTINGS_JSON': 'x' * 65537})
+    def test_only_an_explicit_unset_means_a_base_only_plan(self):
+        # None is only the reviewed explicit unset (initial foundation build). A staged
+        # string, including an empty one, is validated and never treated as unset.
+        self.assertIsNone(ops.parse_runtime_settings(None, {}))
+        for raw in ('', 'x' * 65537, '{', 'null'):
+            with self.subTest(size=len(raw)), self.assertRaises(ValueError):
+                ops.parse_runtime_settings(raw, {})
+        # Without a staged manifest (e.g. a failed Secret Manager read) nothing is read from env.
+        with tempfile.TemporaryDirectory() as directory:
+            env = {'MYPAGE_ROLE': 'plan', 'GITHUB_EVENT_NAME': 'workflow_dispatch',
+                   'MYPAGE_RUNTIME_SETTINGS_JSON': '', 'MYPAGE_PLAN_HMAC_KEY': 'k' * 32}
+            with patch.object(ops, 'directory', return_value=Path(directory)):
+                with self.assertRaisesRegex(c.ContractError, '^private-inputs-staged$'):
+                    ops.runtime_settings(env)
+                with self.assertRaisesRegex(c.ContractError, '^private-inputs-staged$'):
+                    ops.plan_hmac_key(env)
 
-    def test_preflight_writes_admitted_runtime_settings_only_when_provided(self):
+    def test_preflight_reads_no_private_input_and_inputs_writes_settings_only_when_provided(self):
         value = json.loads((ROOT / 'infra/mypage-platform/environments/dev/tests/runtime-settings.fixture.json').read_text())
         env = {
             'GITHUB_REPOSITORY': c.REPOSITORY, 'GITHUB_REPOSITORY_ID': '340900071',
@@ -317,20 +330,40 @@ class FoundationTest(unittest.TestCase):
             'MYPAGE_BACKEND_ROLE_ID': 'AROA' + 'A' * 17,
             'MYPAGE_GCP_SERVICE_ACCOUNT': 'mypage-foundation-plan@' + c.PROJECT + '.iam.gserviceaccount.com',
             'MYPAGE_GCP_WIF_PROVIDER': 'projects/' + value['project_number'] + '/locations/global/workloadIdentityPools/mypage-foundation/providers/github-actions',
-            'MYPAGE_PLAN_HMAC_KEY': 'synthetic-test-key-with-more-than-32-bytes',
-            'MYPAGE_RUNTIME_SETTINGS_JSON': json.dumps(value),
+            # Retired step-env transport: present values must never be read.
+            'MYPAGE_PLAN_HMAC_KEY': 'retired-env-key-that-must-not-be-read-at-all',
+            'MYPAGE_RUNTIME_SETTINGS_JSON': '{"retired": true}',
         }
-        expected = ops.runtime_settings(env)
-        for settings in (True, False):
-            with self.subTest(settings=settings), tempfile.TemporaryDirectory() as directory:
+        expected = ops.parse_runtime_settings(json.dumps(value), env)
+        inputs = ops.private_inputs_module()
+        source = inputs.TARGETS['mypage-dev']['source']
+        for settings, key in ((True, 'k' * 32), (False, 'k' * 32), (True, None), (True, 'short')):
+            with self.subTest(settings=settings, key=key), tempfile.TemporaryDirectory() as directory:
                 root = Path(directory) / 'private'
 
                 def copytree(_source, destination, **_kwargs):
                     (destination / 'environments/dev').mkdir(parents=True)
 
-                staged = env if settings else env | {'MYPAGE_RUNTIME_SETTINGS_JSON': ''}
                 with patch.object(ops, 'directory', return_value=root), patch.object(ops.shutil, 'copytree', side_effect=copytree):
-                    ops.preflight(staged)
+                    ops.preflight(env)
+                self.assertFalse((root / 'runtime-settings.json').exists())
+                staged = {'runtime_settings': json.dumps(value) if settings else None}
+                if key is not None:
+                    staged['plan_hmac_key'] = key
+                versions = {name: inputs.TARGETS['mypage-dev']['inputs'][name]['version'] for name in staged}
+                inputs.write_manifest(root, inputs.manifest('mypage-dev', 'plan', 'workflow_dispatch', source, staged,
+                                                            versions if source == inputs.SECRET_MANAGER else {}))
+                with patch.object(ops, 'directory', return_value=root), redirect_stdout(io.StringIO()) as output:
+                    if key is None:
+                        with self.assertRaisesRegex(c.ContractError, '^private-inputs-staged$'):
+                            ops.validate_inputs(env)
+                        continue
+                    if key == 'short':
+                        with self.assertRaisesRegex(c.ContractError, '^private-inputs-plan-key$'):
+                            ops.validate_inputs(env)
+                        continue
+                    ops.validate_inputs(env)
+                self.assertIn('::add-mask::' + key, output.getvalue())
                 if settings:
                     written = json.loads((root / 'runtime-settings.json').read_text())
                     self.assertEqual(written, {'runtime_settings': expected})
@@ -338,6 +371,51 @@ class FoundationTest(unittest.TestCase):
                     self.assertFalse((root / 'runtime-settings.json').exists())
                 # The import is decided only after the credentialed Service lookup.
                 self.assertFalse((root / 'source/environments/dev/owner-public-invoker-import.tf').exists())
+
+    def test_plan_key_that_could_escape_the_log_mask_is_rejected_before_any_output(self):
+        """The key is joined raw to `::add-mask::`, so only one printable ASCII line may reach it."""
+        value = json.loads((ROOT / 'infra/mypage-platform/environments/dev/tests/runtime-settings.fixture.json').read_text())
+        env = {
+            'GITHUB_REPOSITORY': c.REPOSITORY, 'GITHUB_REPOSITORY_ID': '340900071',
+            'GITHUB_REPOSITORY_OWNER_ID': '54093651', 'GITHUB_EVENT_NAME': 'workflow_dispatch',
+            'GITHUB_ACTOR': 'kani3camp', 'GITHUB_ACTOR_ID': '54093651', 'GITHUB_TRIGGERING_ACTOR': 'kani3camp',
+            'GITHUB_RUN_ATTEMPT': '1', 'GITHUB_REF': c.REF, 'GITHUB_WORKFLOW_REF': c.CALLER,
+            'TF_WORKSPACE': 'default', 'GITHUB_SHA': 'a' * 40, 'MYPAGE_EXPECTED_SHA': 'a' * 40,
+            'MYPAGE_MODE': 'desired-plan', 'MYPAGE_ROLE': 'plan', 'MYPAGE_STATE_ACCOUNT': '123456789012',
+            'MYPAGE_GCP_WIF_PROVIDER': 'projects/' + value['project_number'] + '/locations/global/workloadIdentityPools/mypage-foundation/providers/github-actions',
+        }
+        inputs = ops.private_inputs_module()
+        source = inputs.TARGETS['mypage-dev']['source']
+        secret = 'SYNTHETICKEYPARTONE' + 'x' * 16
+        tail = 'SYNTHETICKEYPARTTWO' + 'y' * 16
+        bad = {'newline': secret + '\n' + tail, 'carriage-return': secret + '\r' + tail, 'crlf': secret + '\r\n' + tail,
+               'workflow-escape': secret + '%0A' + tail, 'percent': secret + '%' + tail, 'space': secret + ' ' + tail,
+               'tab': secret + '\t' + tail, 'nul': secret + '\x00' + tail, 'unicode-separator': secret + '\u2028' + tail,
+               'non-ascii': secret + 'é' + tail, 'trailing-newline': secret + tail + '\n', 'too-long': secret * 40}
+        good = 'Base64+/Like_Key-' + 'Z' * 20 + '=='
+        for name, key in (*bad.items(), ('good', good)):
+            with self.subTest(case=name), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory) / 'private'
+                root.mkdir(mode=0o700)
+                staged = {'plan_hmac_key': key, 'runtime_settings': None}
+                versions = {item: inputs.TARGETS['mypage-dev']['inputs'][item]['version'] for item in staged}
+                inputs.write_manifest(root, inputs.manifest('mypage-dev', 'plan', 'workflow_dispatch', source, staged,
+                                                            versions if source == inputs.SECRET_MANAGER else {}))
+                out, err = io.StringIO(), io.StringIO()
+                with patch.object(ops, 'directory', return_value=root), patch.dict(os.environ, env, clear=True), \
+                        patch.object(sys, 'argv', ['foundation_ops.py', 'inputs']), redirect_stdout(out), redirect_stderr(err):
+                    code = ops.main()
+                printed = out.getvalue() + err.getvalue()
+                if name == 'good':
+                    self.assertEqual(code, 0, printed)
+                    self.assertEqual(out.getvalue().splitlines()[0], '::add-mask::' + good)
+                    continue
+                self.assertEqual(code, 1)
+                self.assertIn('check=private-inputs-plan-key', err.getvalue())
+                self.assertNotIn('::add-mask::', printed)
+                # No fragment of the synthetic key reaches the public log.
+                for fragment in ('SYNTHETICKEY', 'x' * 8, 'y' * 8):
+                    self.assertNotIn(fragment, printed)
 
     def plan_error_entries(self, native):
         private = 'private-command-output-and-credential-marker'

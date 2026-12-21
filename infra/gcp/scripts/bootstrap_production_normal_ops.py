@@ -199,11 +199,41 @@ def preflight_github():
              and all(item.get("type") in ("branch", None) for item in rules))
         names = [item.get("name") for item in rules]
         need(names == ["main"])  # Main is the sole PROD Environment branch.
-        secrets = gh(base + "/secrets")
-        need({"GCP_TERRAFORM_MANAGED_INPUTS_JSON",
-              "AWS_TERRAFORM_BACKEND_ROLE_ARN", "AWS_TERRAFORM_BACKEND_ROLE_ID",
-              "AWS_TERRAFORM_STATE_BUCKET", "AWS_TERRAFORM_STATE_ACCOUNT_ID"}
-             <= {s.get("name") for s in secrets.get("secrets", [])})
+        secrets = environment_secret_names(gh(base + "/secrets?per_page=100"))
+        need({"AWS_TERRAFORM_BACKEND_ROLE_ARN", "AWS_TERRAFORM_BACKEND_ROLE_ID",
+              "AWS_TERRAFORM_STATE_BUCKET", "AWS_TERRAFORM_STATE_ACCOUNT_ID"} <= secrets)
+        # The managed inputs follow core-prod's pinned source: the legacy path
+        # cannot run without the old secret, and after the Secret Manager switch
+        # recovery must not depend on (or re-create) it.
+        source = private_inputs_source()
+        need(source in ("secret-manager", "github-environment"))
+        if source == "github-environment":
+            need(LEGACY_INPUTS_SECRET in secrets)
+        else:
+            need(LEGACY_INPUTS_SECRET not in secrets)
+
+
+LEGACY_INPUTS_SECRET = "GCP_TERRAFORM_MANAGED_INPUTS_JSON"
+
+
+def environment_secret_names(response):
+    """One complete page of Environment secret names; a truncated or malformed listing stops."""
+    items = response.get("secrets") if type(response) is dict else None
+    count = response.get("total_count") if type(response) is dict else None
+    need(type(items) is list and type(count) is int and count == len(items) and count <= 100)
+    names = [item.get("name") if type(item) is dict else None for item in items]
+    need(all(type(name) is str and name for name in names) and len(set(names)) == len(names))
+    return set(names)
+
+
+def private_inputs_source():
+    """core-prod の非公開入力の取得元（.github/scripts/terraform_private_inputs.py の固定値）。"""
+    import importlib.util
+    path = Path(__file__).resolve().parents[3] / ".github/scripts/terraform_private_inputs.py"
+    spec = importlib.util.spec_from_file_location("terraform_private_inputs", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module.TARGETS["core-prod"]["source"]
 
 
 def production_permissions(catalog, baseline):
@@ -326,11 +356,13 @@ def policy_analysis_scope(number):
     return root["type"], str(root["id"])
 
 
+# iam.serviceAccounts.setIamPolicy can grant itself any of the others on a
+# service account, so it is the same impersonation path and is inventoried too.
 IMPERSONATION_PERMISSIONS = {
     "iam.serviceAccounts.getAccessToken", "iam.serviceAccounts.getOpenIdToken",
     "iam.serviceAccounts.signBlob", "iam.serviceAccounts.signJwt",
     "iam.serviceAccounts.implicitDelegation", "iam.serviceAccountKeys.create",
-    "iam.serviceAccounts.actAs",
+    "iam.serviceAccounts.actAs", "iam.serviceAccounts.setIamPolicy",
 }
 
 
@@ -578,9 +610,8 @@ def bootstrap(number, allowed, *, enable_apply=False, check=False, impersonation
                  "--repo", REPO, "--env", env], data=account)
         dev.run(["gh", "secret", "set", "GCP_TERRAFORM_NORMAL_WIF_PROVIDER",
                  "--repo", REPO, "--env", env], data=provider["name"])
-        secrets = gh(f"repos/{REPO}/environments/{env}/secrets")
-        need({"GCP_TERRAFORM_NORMAL_SERVICE_ACCOUNT", "GCP_TERRAFORM_NORMAL_WIF_PROVIDER"}
-             <= {s.get("name") for s in secrets.get("secrets", [])})
+        secrets = environment_secret_names(gh(f"repos/{REPO}/environments/{env}/secrets?per_page=100"))
+        need({"GCP_TERRAFORM_NORMAL_SERVICE_ACCOUNT", "GCP_TERRAFORM_NORMAL_WIF_PROVIDER"} <= secrets)
         print("PROD_NORMAL_BOOTSTRAP: PASS; role=" + kind + "; provider_verified=true")
 
 

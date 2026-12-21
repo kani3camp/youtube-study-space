@@ -125,7 +125,6 @@ class ProductionBootstrap(unittest.TestCase):
     def test_production_github_environment_requires_main_branch(self):
         names = ["main"]
         required = {
-            "GCP_TERRAFORM_MANAGED_INPUTS_JSON",
             "AWS_TERRAFORM_BACKEND_ROLE_ARN",
             "AWS_TERRAFORM_BACKEND_ROLE_ID",
             "AWS_TERRAFORM_STATE_BUCKET",
@@ -140,11 +139,42 @@ class ProductionBootstrap(unittest.TestCase):
             if endpoint.endswith("/deployment-branch-policies?per_page=100"):
                 return {"total_count": len(names),
                         "branch_policies": [{"name": name, "type": "branch"} for name in names]}
-            if endpoint.endswith("/secrets"):
-                return {"secrets": [{"name": name} for name in required]}
+            if endpoint.endswith("/secrets?per_page=100"):
+                return {"total_count": len(required) + extra_count[0],
+                        "secrets": [{"name": name} for name in sorted(required)]}
             return github_env()
-        with patch.object(prod, "gh", side_effect=gh):
+        extra_count = [0]
+        legacy = prod.LEGACY_INPUTS_SECRET
+        # The managed inputs secret follows core-prod's pinned source: required on the legacy path
+        # (its run cannot start without it), and rejected once core-prod reads Secret Manager.
+        for source, present, accepted in (("github-environment", True, True), ("github-environment", False, False),
+                                          ("secret-manager", False, True), ("secret-manager", True, False),
+                                          ("unknown", False, False)):
+            if present:
+                required.add(legacy)
+            else:
+                required.discard(legacy)
+            with self.subTest(source=source, present=present), \
+                    patch.object(prod, "private_inputs_source", return_value=source), patch.object(prod, "gh", side_effect=gh):
+                if accepted:
+                    prod.preflight_github()
+                else:
+                    with self.assertRaises(ValueError):
+                        prod.preflight_github()
+        # A listing that GitHub reports as larger than the page it returned is never read as complete.
+        required.add(legacy)
+        extra_count[0] = 1
+        with patch.object(prod, "private_inputs_source", return_value="secret-manager"), \
+                patch.object(prod, "gh", side_effect=gh), self.assertRaises(ValueError):
             prod.preflight_github()
+        extra_count[0] = 0
+        with patch.object(prod, "private_inputs_source", return_value="github-environment"), \
+                patch.object(prod, "gh", side_effect=gh):
+            prod.preflight_github()
+        for response in ({"secrets": [{"name": "AWS_TERRAFORM_STATE_BUCKET"}]}, {"total_count": 1, "secrets": [{}]},
+                         {"total_count": 2, "secrets": [{"name": "A"}, {"name": "A"}]}, []):
+            with self.subTest(response=response), self.assertRaises(ValueError):
+                prod.environment_secret_names(response)
         names[:] = ["dev"]
         with patch.object(prod, "gh", side_effect=gh), self.assertRaises(ValueError):
             prod.preflight_github()
@@ -317,6 +347,20 @@ class ProductionBootstrap(unittest.TestCase):
             grants = prod.hierarchy_impersonation_inventory("12345")
         self.assertEqual({item["scope"] for item in grants}, {"projects/" + prod.PROJECT, "folders/123", "organizations/456"})
         self.assertTrue(all(item["condition"] == {"expression": "false"} for item in grants))
+
+    def test_hierarchy_inventory_includes_service_account_iam_changes(self):
+        # setIamPolicy on a service account can grant itself token creation: the same impersonation path.
+        ancestors = [{"type": "project", "id": prod.PROJECT}]
+        policy = {"bindings": [{"role": "roles/iam.serviceAccountAdmin",
+                                "members": ["serviceAccount:other@example.iam.gserviceaccount.com"]}]}
+        with patch.object(prod, "project_ancestors", return_value=ancestors), \
+             patch.object(prod, "gcloud", return_value=policy), \
+             patch.object(prod, "role_permissions",
+                          return_value={"iam.serviceAccounts.get", "iam.serviceAccounts.setIamPolicy"}):
+            grants = prod.hierarchy_impersonation_inventory("12345")
+        self.assertEqual([item["credential_permissions"] for item in grants], [["iam.serviceAccounts.setIamPolicy"]])
+        with self.assertRaises(ValueError):
+            prod.verify_hierarchy_impersonation(grants, None)
 
     def test_ancestor_inventory_uses_highest_scope_before_any_write(self):
         calls = []
@@ -536,7 +580,9 @@ class ProductionBootstrap(unittest.TestCase):
                 return None
             raise AssertionError(args)
         def gh(endpoint):
-            return {"secrets": [{"name": key} for key in ("GCP_TERRAFORM_NORMAL_SERVICE_ACCOUNT", "GCP_TERRAFORM_NORMAL_WIF_PROVIDER")]}
+            self.assertTrue(endpoint.endswith("/secrets?per_page=100"))
+            return {"total_count": 2,
+                    "secrets": [{"name": key} for key in ("GCP_TERRAFORM_NORMAL_SERVICE_ACCOUNT", "GCP_TERRAFORM_NORMAL_WIF_PROVIDER")]}
         with patch.object(prod, "gcloud", side_effect=gcloud), patch.object(prod, "gh", side_effect=gh), \
              patch.object(prod, "policy_analysis_scope", return_value=("project", prod.PROJECT)), \
              patch.object(prod, "hierarchy_impersonation_inventory", return_value=[]), \

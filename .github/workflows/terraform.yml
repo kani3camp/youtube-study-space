@@ -406,7 +406,8 @@ jobs:
           mypage=false
           while IFS= read -r path; do
             case "${path}" in
-              infra/gcp/policies/*|infra/gcp/scripts/plan_read_access.py|.github/ci-validation/plan_policy.py|.github/scripts/terraform_install.py) core=true; mypage=true ;;
+              # terraform_private_inputs.py pins both roots' private-input source and versions.
+              infra/gcp/policies/*|infra/gcp/scripts/plan_read_access.py|.github/ci-validation/plan_policy.py|.github/scripts/terraform_install.py|.github/scripts/terraform_private_inputs.py) core=true; mypage=true ;;
               infra/gcp/*|.github/workflows/gcp-terraform-authenticated.yml|.github/scripts/terraform_*.py) core=true ;;
               infra/mypage-platform/*|.github/workflows/mypage-foundation-authenticated.yml) mypage=true ;;
               .github/workflows/terraform.yml) core=true; mypage=true ;;
@@ -463,7 +464,7 @@ jobs:
       MYPAGE_BACKEND_ROLE_ID: ${{ secrets.MYPAGE_BACKEND_ROLE_ID }}
       MYPAGE_GCP_WIF_PROVIDER: ${{ secrets.MYPAGE_GCP_WIF_PROVIDER }}
       MYPAGE_GCP_SERVICE_ACCOUNT: ${{ secrets.MYPAGE_GCP_SERVICE_ACCOUNT }}
-      MYPAGE_PLAN_HMAC_KEY: ${{ secrets.MYPAGE_PLAN_HMAC_KEY }}
+      # A PR Plan builds no commitment, so it never receives the Plan HMAC key.
       MYPAGE_RUNTIME_SETTINGS_JSON: ${{ secrets.MYPAGE_RUNTIME_SETTINGS_JSON }}
 
   pr-gate:

@@ -22,11 +22,11 @@ controllerは `infra/gcp/scripts/terraform_normal_ops.py`、運用入口と設�
 | 境界 | 実装 |
 | --- | --- |
 | PR/fork/actor/branch/SHA | owner immutable ID・初回本人dispatch・有効な非mainのcontrol ref・同ref/SHAのcaller/reusableをcredentials前に検査。DEV専用caller（`terraform-dev.yml`）は[`terraform_actors.py`](../scripts/terraform_actors.py)の`DEV_ACTORS`（ownerと委任先）の、control refが`refs/heads/dev`の初回dispatchだけで、対象sourceは実行元のcommit自身に限る（branch・SHAの選択とPR Planはない）。委任先は`terraform.yml`を使えない。ownerの同一repository PRはDEVのPR Plan（Plan Environment・lockなし・commitmentなし）だけを許可。DEVの対象sourceはbranchだけ、SHAだけ、両方省略で選択でき、preflightで確定したSHAを全jobへ固定。両方指定時はbranch HEADとの一致が必須 |
-| Environment Secret | `GCP_TERRAFORM_MANAGED_INPUTS_JSON` は保存済み Plan の照合に使う `plan_integrity_key` を含む。GitHub による Secret 配布は AWS/GCP trust とは別の境界。fork の PR には Secret が渡らない。委任先が変更できる ref への配布を防げることを確認するまで、[DEV 委任の有効化](../../../docs/development/ci-cd-workflows.md#46-dev-専用の-terraform-入口を有効にするowner)を保留する |
+| Environment Secret | DEV Plan/Apply Environmentはbranchで制限しない（No restriction）。Environmentに置くのは認証開始用の識別情報とAWS Stateの参照だけで、資格情報の境界はAWS/GCP trustの本人検査。非公開入力（managed inputsとその`plan_integrity_key`）は対象ごとに固定した取得元から読む。`secret-manager`の対象は、信頼条件を満たすjobだけがSecret単位の読取権限で固定版を読む（[非公開入力](terraform-private-inputs.md)）。GitHub による Secret 配布は AWS/GCP trust とは別の境界。[DEV 委任の有効化](../../../docs/development/ci-cd-workflows.md#46-dev-専用の-terraform-入口を有効にするowner)は Core と MyPage の DEV の移行と旧 Secret の撤去が完了するまで保留する。移行中の`github-environment`の対象はオーナーの`terraform.yml`だけが旧Secretを使う。forkのPRにはどちらも渡らない |
 | OIDC | 既存AWS 7-claim subjectとGCP WIFによる本人・repository・Environment・正規workflow等の検証を維持。DEV専用callerはWIFの別の節とAWS roleの別の文で、`terraform-dev.yml@refs/heads/dev`の`workflow_ref`/`sub`の完全一致と`DEV_ACTORS`のactor IDだけを許可する（WIFは`run_attempt == '1'`も要求する。AWS STSは`run_attempt`を判別しないため、初回限定はcredentials前の検査とWIFが担う）。ownerの節・文は変えない。OIDCのref/SHAはEnvironmentで許可したcontrol planeのrefとSHAであり、対象source branchに置き換えない |
 | ソース | 別checkoutの同一repo・固定SHAからDEV rootとmoduleのHCL・入力・配備データをコピー。source側のworkflow／実行器は使わない。別repo・dirty checkout・symlink・未追跡の入力を拒否 |
 | 事前検査 | `terraform.yml`のselect jobが資格情報なしで対象SHAを確定（DEV Coreだけ別ブランチ／SHAを選べる。MyPageと本番は実行元のcommit）。`ci-gcp-terraform.yml`はそのSHAのソースとテストをcheckoutし、実行元からビルドした非rootコンテナ内で実行。runner環境・Actionsトークン・コマンドファイル・Dockerソケットは渡さず、ホスト側ソースはread-only。Environment Secret/OIDCなし・checkout認証情報の永続化なし。成功後だけ同じSHAを認証付きreusableへ渡す。実行元のworkflow・resolver・認証付き実行器は置き換えない |
-| 入力 | private baselineへ選択source SHAの`normal.tfvars.json`を重ね、レビュー指定も同じsource SHAから取得。projectはDEV固定 |
+| 入力 | 認証前の検査（`stage`）の後、Terraform用のAWS/GCP認証の前に非公開入力を取得して検証（`inputs`）。取得失敗は停止し、旧経路へ自動では切り替えない。private baselineへ選択source SHAの`normal.tfvars.json`を重ね、レビュー指定も同じsource SHAから取得。projectはDEV固定 |
 | Plan | refresh付きfull-root native saved plan。Coreのcomplete/errored/checksとdriftを検査。create/updateのcomputed unknownはTerraformに委ねる |
 | delete/replace | commit内`normal-operations.json`のaddress/actions完全一致が必須。未使用指定も拒否。忘却操作は通常経路では拒否。importも、型と条件を限定した例外（メール認証設定、[本番の主要メール通知先](production-readiness.md#本番の主要メール通知先の採用と通知の修復)、[MyPage リクエスト URL のログ除外](../README.md#mypage-リクエスト-url-のログ除外s04)）以外は拒否 |
 | Apply binding | 同runの独立Apply identityで再Plan。全Plan JSON、control SHA、source repository/branch/SHA、run ID、mode、入力、レビュー指定、State本文/HEADをprivate keyのHMACで照合。timestampと順序のない配列だけを正規化。GitHub式で一致を評価し値をstep環境・ログに展開しない。30分の期限、未来時刻・欠落も拒否 |
@@ -60,8 +60,8 @@ GitHubの `terraform-prod-plan` / `terraform-prod-apply` はmain-only Selected b
 移行専用job、controller、空State initializer、E2E dispatch helperはありません。
 通常Plan/ApplyはState欠損時に停止し、自動初期化しません。State復旧は[専用runbook](state-account-recovery.md)を使用します。
 
-既存Environment Secretとの互換性のため、`gcp-migration-inputs-v1` / `gcp-migration-inputs-packed-v1`というwire名、
-`schema_version` / `tfvars` / `manifest` / `plan_integrity_key`の4fieldは保持します。通常実行は固定manifestをimport許可に使いません。
+既存の入力との互換性のため、`gcp-migration-inputs-v1` / `gcp-migration-inputs-packed-v1`というwire名、
+`schema_version` / `tfvars` / `manifest` / `plan_integrity_key`の4fieldは保持します。Secret Managerの`terraform-core-normal-inputs`は`plan_integrity_key`を除いた同じwireで、鍵はPR Planに付与しない`terraform-core-plan-integrity-key`に置きます（[非公開入力](terraform-private-inputs.md)）。通常実行は固定manifestをimport許可に使いません。
 `terraform_runtime.py`が48KiBのwire、4MiBの展開上限、canonical Base64、単一zlib stream、
 duplicate key・nonfinite・overflow・入れ子wrapper拒否を検査します。圧縮は秘匿化ではなく、両Environmentの入力は一致させます。
 
@@ -92,7 +92,7 @@ Environment reviewは実行時の確認を加える別の制御です。必要�
    user-managed keyがないこと、runtime SAに不要なproject roleがないこと、actAsの付与先が限定されていることも確認する。
    権限数やpermission一覧は `bootstrap_normal_ops.py --check` とIAMの実値から確認する。
 3. AWS backend roleの対象State/lock key、PlanのState書込禁止、Applyの環境限定書込、S3のVersioning・暗号化・公開アクセス遮断を確認する。
-4. GitHub Environmentの許可ref・保護設定と必要なSecret名を確認する。Secret値は読み戻せないため、認証付き実行で動作を検証する。
+4. GitHub Environmentの許可ref・保護設定と必要なSecret名を確認する。Secret値は読み戻せないため、認証付き実行で動作を検証する。非公開入力の読取主体・Secretの付与・固定版は `bootstrap_private_inputs.py --check` で読み戻す（[非公開入力](terraform-private-inputs.md)）。
 5. 認証付きfull-root Plan、必要なApply、事後no-opとlock解放を確認する。
    実変更が必要な基盤検証は、レビュー済みDEV用HCLの通常Plan/Applyで行う。
 
