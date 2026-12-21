@@ -29,6 +29,11 @@ import (
 
 func deletionFixture(t *testing.T) (*FirestoreDeletionStore, supportdelete.Start, string) {
 	t.Helper()
+	return deletionFixtureWithAttempts(t, nil)
+}
+
+func deletionFixtureWithAttempts(t *testing.T, attempts map[string]string) (*FirestoreDeletionStore, supportdelete.Start, string) {
+	t.Helper()
 	integrationtest.RequireFirestoreEmulator(t)
 	ctx := context.Background()
 	client, err := firestore.NewClient(ctx, "demo-youtube-study-space-ci", option.WithoutAuthentication())
@@ -47,6 +52,20 @@ func deletionFixture(t *testing.T) (*FirestoreDeletionStore, supportdelete.Start
 	policy := Policy{Privacy: "synthetic", Terms: "synthetic"}
 	oauth := OAuthTransaction{Purpose: "support", Support: &binding, Status: "channel_verified", Channel: Channel{ID: channel}, PrivacyPolicyVersion: policy.Privacy, TermsVersion: policy.Terms, CreatedAt: now.Add(-3 * time.Minute), VerifiedAt: now.Add(-2 * time.Minute), ExpiresAt: now.Add(7 * time.Minute), ConfirmationRef: digest(requestID + "confirm")}
 	auth := &FirestoreAuthStore{Client: client}
+	for id, status := range attempts {
+		attempt := oauth
+		attempt.StateHash = digest(id)
+		attempt.PrivacyConsentedAt = attempt.CreatedAt
+		attempt.Status = status
+		if status != "channel_verified" {
+			attempt.Channel, attempt.ConfirmationRef, attempt.VerifiedAt = Channel{}, "", time.Time{}
+		}
+		require.NoError(t, auth.CreateSupport(ctx, id, "", attempt, "development", attempt.CreatedAt))
+		t.Cleanup(func() {
+			_, err := client.Collection("oauth-transactions").Doc(id).Delete(ctx)
+			require.NoError(t, err)
+		})
+	}
 	require.NoError(t, auth.CreateSupport(ctx, oauthRef, "", oauth, "development", oauth.CreatedAt))
 	require.NoError(t, auth.ConsumeSupport(ctx, oauthRef, oauth.ConfirmationRef, policy, "development", proof, now.Add(-time.Minute)))
 	selector := supportdelete.Selector{Target: supportdelete.Target{Environment: "development", ProjectID: "demo-youtube-study-space-ci", ChannelID: channel}, RequestRef: ref, ExecutionRef: digest(requestID + "execution"), ProofRef: proof}
@@ -495,12 +514,14 @@ func TestDeletionCheckpointClientRulesDenyReadAndWrite(t *testing.T) {
 }
 
 func TestDeletionSupportRelationsPreserveCurrentProofAndRejectOtherOwnedCases(t *testing.T) {
-	s, start, oauthRef := deletionFixture(t)
+	oldID, err := opaque()
+	require.NoError(t, err)
+	s, start, oauthRef := deletionFixtureWithAttempts(t, map[string]string{oldID: "failed"})
 	ctx := context.Background()
 	e, err := s.Acquire(ctx, start)
 	require.NoError(t, err)
 	e = advanceDeletion(t, s, e, 8, start.Now)
-	oldOAuth := s.Client.Collection("oauth-transactions").Doc(digest(start.Selector.ExecutionRef + "old-oauth"))
+	oldOAuth := s.Client.Collection("oauth-transactions").Doc(oldID)
 	challenge := s.Client.Collection("support-challenges").Doc(digest(start.Selector.ExecutionRef + "stale-challenge"))
 	duplicateIndex := s.Client.Collection("support-request-ids").Doc(digest(start.Selector.ExecutionRef + "duplicate-index"))
 	otherReceipt := s.Client.Collection("support-requests").Doc(digest(start.Selector.ExecutionRef + "other-receipt"))
@@ -509,13 +530,8 @@ func TestDeletionSupportRelationsPreserveCurrentProofAndRejectOtherOwnedCases(t 
 	require.NoError(t, err)
 	var receipt SupportRequest
 	require.NoError(t, doc.DataTo(&receipt))
-	_, err = oldOAuth.Set(ctx, OAuthTransaction{Purpose: "support", Status: "failed", Support: &SupportBinding{
-		RequestRef: start.Selector.RequestRef, RequestID: receipt.RequestID, Environment: receipt.Environment,
-		Purpose: receipt.Purpose, ChallengeHash: digest("reissued"),
-	}})
-	require.NoError(t, err)
 	t.Cleanup(func() {
-		for _, r := range []*firestore.DocumentRef{oldOAuth, challenge, duplicateIndex, otherReceipt, otherClaim} {
+		for _, r := range []*firestore.DocumentRef{challenge, duplicateIndex, otherReceipt, otherClaim} {
 			_, err := r.Delete(ctx)
 			require.NoError(t, err)
 		}

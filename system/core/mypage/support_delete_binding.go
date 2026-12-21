@@ -14,8 +14,9 @@ import (
 // 初回確保で照合した受付・索引・証跡を固定する。受付IDやチャレンジは複製しない。
 // LegacyProof は旧形式の OAuth 証跡を初回確認した場合だけ保存する。
 type deletionReceiptBinding struct {
-	Receipt     string `firestore:"receipt"`
-	LegacyProof string `firestore:"legacyProof"`
+	Receipt        string    `firestore:"receipt"`
+	LegacyProof    string    `firestore:"legacyProof"`
+	VerifiedCommit time.Time `firestore:"verifiedCommit,omitempty"`
 }
 
 func (s *FirestoreDeletionStore) readDeletionReceipt(tx *firestore.Transaction, selector supportdelete.Selector, asOf time.Time) (SupportRequest, error) {
@@ -29,12 +30,10 @@ func (s *FirestoreDeletionStore) readDeletionReceipt(tx *firestore.Transaction, 
 		receipt.TargetChannel != selector.Target.ChannelID || receipt.ProofRef != selector.ProofRef {
 		return receipt, supportdelete.ErrConflict
 	}
-	if raw, present := doc.Data()["deleteVerification"]; present {
-		fields, ok := raw.(map[string]any)
-		if !ok || len(fields) != 5 || validateDeleteVerification(receipt, dry) != nil {
-			return receipt, supportdelete.ErrConflict
-		}
+	if validateStoredDeleteVerification(doc, receipt, dry) != nil {
+		return receipt, supportdelete.ErrConflict
 	}
+	receipt.createdCommit, receipt.verifiedCommit = doc.CreateTime, doc.UpdateTime
 	return receipt, nil
 }
 
@@ -43,12 +42,16 @@ func (s *FirestoreDeletionStore) deletionBindingFor(selector supportdelete.Selec
 	if receipt.DeleteVerification != nil {
 		format, verification = "receipt-verification-v1", receipt.DeleteVerification.Binding
 	}
-	return deletionReceiptBinding{LegacyProof: legacyProof, Receipt: digest(strings.Join([]string{
+	fields := []string{
 		"support-delete-receipt-v1", format, selector.Target.ProjectID, selector.RequestRef, selector.ExecutionRef,
 		receipt.Environment, string(receipt.Purpose), receipt.TargetChannel, receipt.ProofRef, receipt.RequestID,
 		s.deletionIndex(receipt).ID, receipt.OAuthTransactionID, supportProofTimestamp(receipt.AcceptedAt),
 		supportProofTimestamp(*receipt.DeleteBy), supportProofTimestamp(*receipt.VerifiedAt), verification, legacyProof,
-	}, "|"))}
+	}
+	if !receipt.verifiedCommit.IsZero() {
+		fields = append(fields, supportProofTimestamp(receipt.createdCommit), supportProofTimestamp(receipt.verifiedCommit))
+	}
+	return deletionReceiptBinding{LegacyProof: legacyProof, VerifiedCommit: receipt.verifiedCommit, Receipt: digest(strings.Join(fields, "|"))}
 }
 
 func (s *FirestoreDeletionStore) deletionIndex(receipt SupportRequest) *firestore.DocumentRef {
@@ -76,24 +79,13 @@ func (s *FirestoreDeletionStore) readDeletionOAuth(tx *firestore.Transaction, se
 	if err != nil {
 		return "", supportdelete.ErrUnavailable
 	}
-	var oauth OAuthTransaction
 	dry := DryRunSelector{Environment: selector.Target.Environment, RequestRef: selector.RequestRef, Purpose: SupportDelete}
-	if doc.DataTo(&oauth) != nil {
+	oauth, err := readStoredDeletionOAuth(doc, receipt, dry)
+	if err != nil {
 		return "", supportdelete.ErrConflict
 	}
-	fields, ok := doc.Data()["support"].(map[string]any)
-	if !ok || len(fields) != 5 || fields["challengeHash"] == nil {
-		return "", supportdelete.ErrConflict
-	}
-	if v := receipt.DeleteVerification; v != nil {
-		if !matchesConsumedSupportOAuth(receipt, oauth, dry) || oauth.Support.ChallengeHash != "" ||
-			!oauth.CreatedAt.Equal(v.OAuthStartedAt) || !oauth.VerifiedAt.Equal(v.OAuthVerifiedAt) || !oauth.ExpiresAt.Equal(v.OAuthExpiresAt) {
-			return "", supportdelete.ErrConflict
-		}
+	if receipt.DeleteVerification != nil {
 		return "", nil
-	}
-	if validateDryRunProof(receipt, oauth, dry) != nil {
-		return "", supportdelete.ErrConflict
 	}
 	return digest(strings.Join([]string{
 		"support-delete-legacy-proof-v1", oauth.Support.ChallengeHash, supportProofTimestamp(oauth.CreatedAt),
@@ -116,9 +108,21 @@ func (s *FirestoreDeletionStore) readClaimedDeletionReceipt(tx *firestore.Transa
 	if err != nil {
 		return SupportRequest{}, err
 	}
+	// 取消の復旧で受付の更新時刻が変わっても、初回確保時の上限を延ばさない。
+	updated := receipt.verifiedCommit
+	receipt.verifiedCommit = e.ReceiptBinding.VerifiedCommit
+	if !receipt.verifiedCommit.IsZero() && (!receipt.createdCommit.Before(receipt.verifiedCommit) ||
+		receipt.verifiedCommit.After(updated) || !receipt.verifiedCommit.Before(claim.CreateTime)) {
+		return SupportRequest{}, supportdelete.ErrConflict
+	}
 	if s.deletionBindingFor(e.Selector, receipt, e.ReceiptBinding.LegacyProof) != e.ReceiptBinding || !receipt.AcceptedAt.Equal(e.AcceptedAt) ||
 		!receipt.DeleteBy.Equal(e.DeleteBy) || (receipt.DeleteVerification == nil) != (e.ReceiptBinding.LegacyProof != "") {
 		return SupportRequest{}, supportdelete.ErrConflict
+	}
+	// 確定時刻を保存していない checkpoint では、確保後に更新された受付から
+	// 上限を推測しない。上限が不明なまま残る試行は消去できない。
+	if receipt.verifiedCommit.IsZero() && updated.Before(claim.CreateTime) {
+		receipt.verifiedCommit = updated
 	}
 	if err := s.checkDeletionIndex(tx, e.Selector, receipt); err != nil {
 		return SupportRequest{}, err

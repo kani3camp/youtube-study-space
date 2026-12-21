@@ -27,6 +27,9 @@ type SupportBinding struct {
 // SupportRequest はサーバー専用の受付レコード（チャレンジはランダム生成し、ハッシュのみ保存）。
 // 確認に成功しても本人確認が完了したことを示すのみで、削除などの実行承認そのものにはならない。
 type SupportRequest struct {
+	// 削除処理で読み取った Firestore の文書メタデータ。受付の保存項目には含めない。
+	createdCommit, verifiedCommit time.Time `firestore:"-"`
+
 	RequestID          string         `firestore:"requestId"`
 	Environment        string         `firestore:"environment"`
 	Purpose            SupportPurpose `firestore:"purpose"`

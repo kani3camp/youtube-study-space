@@ -59,6 +59,12 @@ func (a *currentTestBQ) ApplyChannelDeletion(context.Context, string, string, bo
 func currentAdapterFixture(t *testing.T) (*CurrentDeletionEffects, supportdelete.Start, *currentTestAuth) {
 	t.Helper()
 	store, start, _ := deletionFixture(t)
+	adapter, identity := currentAdapterForStart(t, store, start)
+	return adapter, start, identity
+}
+
+func currentAdapterForStart(t *testing.T, store *FirestoreDeletionStore, start supportdelete.Start) (*CurrentDeletionEffects, *currentTestAuth) {
+	t.Helper()
 	e, err := store.Acquire(context.Background(), start)
 	require.NoError(t, err)
 	// Obtain a correctly classified SDK error through a local HTTP transport, never the real API.
@@ -75,7 +81,7 @@ func currentAdapterFixture(t *testing.T) (*CurrentDeletionEffects, supportdelete
 	for _, scope := range []string{"legacy-mappings", "backups-exports", "derived-vendor", "platform-logs"} {
 		gates.Manual[scope] = DeletionGateRecord{Status: "absent", EvidenceRef: digest(scope), ObservedAt: start.Now}
 	}
-	return &CurrentDeletionEffects{Store: store, Auth: client, BigQuery: &currentTestBQ{}, Gates: gates, Clock: func() time.Time { return start.Now }}, start, client
+	return &CurrentDeletionEffects{Store: store, Auth: client, BigQuery: &currentTestBQ{}, Gates: gates, Clock: func() time.Time { return start.Now }}, client
 }
 
 func TestCurrentDeletionDeletesOnlyTargetAndWaitsForActualWriterResume(t *testing.T) {

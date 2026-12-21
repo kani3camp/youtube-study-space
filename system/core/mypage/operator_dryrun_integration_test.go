@@ -125,6 +125,14 @@ func TestOperatorDryRunUsesCurrentProofSchemaWithoutMutations(t *testing.T) {
 	wrong.Purpose = SupportRevoke
 	_, err = BuildDryRun(ctx, wrong, &FirestoreDryRunReader{Client: client})
 	require.ErrorIs(t, err, ErrDryRunUnavailable)
+	// 新形式の受付でも、残存する OAuth の帰属が矛盾すれば診断は拒否する。
+	_, err = refs[2].Update(ctx, []firestore.Update{{Path: "support.requestRef", Value: digest("different-receipt")}})
+	require.NoError(t, err)
+	preserved := requireUnchangedDeletionDocs(t, client, refs[:3]...)
+	_, err = BuildDryRun(ctx, selector, &FirestoreDryRunReader{Client: client})
+	require.ErrorIs(t, err, ErrDryRunUnavailable)
+	preserved()
+
 	// OAuthのTTL削除で、診断を実行承認へ変えない。
 	_, err = client.Collection("oauth-transactions").Doc(txid).Delete(ctx)
 	require.NoError(t, err)

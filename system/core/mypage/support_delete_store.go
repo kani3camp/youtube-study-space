@@ -61,7 +61,14 @@ func readDeletionExecution(doc *firestore.DocumentSnapshot) (deletionCheckpoint,
 		}
 	}
 	binding, ok := data["receiptBinding"].(map[string]any)
-	if !ok || len(binding) != 2 || binding["receipt"] != e.ReceiptBinding.Receipt ||
+	size := 2
+	if _, exists := binding["verifiedCommit"]; exists {
+		if e.ReceiptBinding.VerifiedCommit.IsZero() {
+			return e, supportdelete.ErrUnavailable
+		}
+		size++
+	}
+	if !ok || len(binding) != size || binding["receipt"] != e.ReceiptBinding.Receipt ||
 		binding["legacyProof"] != e.ReceiptBinding.LegacyProof || !supportdelete.ValidRef(e.ReceiptBinding.Receipt) ||
 		(e.ReceiptBinding.LegacyProof != "" && !supportdelete.ValidRef(e.ReceiptBinding.LegacyProof)) {
 		return e, supportdelete.ErrUnavailable
@@ -329,8 +336,10 @@ func (s *FirestoreDeletionStore) Finalize(ctx context.Context, expected supportd
 			return err
 		}
 		// inspect 後に関連が変わった場合も、他受付の証跡を消したり保護を解除したりしない。
-		for _, lookup := range append(receiptDeletionLookups(e.Selector), deletionLookup{"oauth-transactions", "support.requestRef", e.Selector.RequestRef, ""}) {
-			docs, err := s.deletionPage(tx, lookup, receipt)
+		for _, lookup := range append(receiptDeletionLookups(e.Selector),
+			deletionLookup{"oauth-transactions", "support.requestRef", e.Selector.RequestRef, ""},
+			deletionLookup{"oauth-transactions", "support.requestId", "", ""}) {
+			docs, err := s.deletionPage(tx, lookup, receipt, "")
 			if err != nil {
 				return err
 			}

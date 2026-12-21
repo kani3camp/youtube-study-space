@@ -34,7 +34,7 @@ func requireUnchangedDeletionDocs(t *testing.T, client *firestore.Client, refs .
 }
 
 func TestDeletionForeignMatchesPreserveBothCheckpoints(t *testing.T) {
-	for _, field := range []string{"requestRef", "support.requestRef", "channel.channelId"} {
+	for _, field := range []string{"requestRef", "support.requestRef", "channel.channelId", "selector.target.channelID"} {
 		t.Run(field, func(t *testing.T) {
 			ctx := context.Background()
 			adapter, a, identity := currentAdapterFixture(t)
@@ -48,10 +48,13 @@ func TestDeletionForeignMatchesPreserveBothCheckpoints(t *testing.T) {
 			var other SupportRequest
 			require.NoError(t, doc.DataTo(&other))
 			index, oauth := s.deletionIndex(other), s.Client.Collection("oauth-transactions").Doc(oauthID)
-			ref, wrong, right, scope := oauth, a.Selector.RequestRef, b.Selector.RequestRef, "firestore-oauth"
+			ref, wrong, right := oauth, a.Selector.RequestRef, b.Selector.RequestRef
 			switch field {
 			case "requestRef":
-				ref, scope = index, "firestore-support-relations"
+				ref = index
+			case "selector.target.channelID":
+				ref = s.Client.Collection(supportDeleteExecutions).Doc(b.Selector.ExecutionRef)
+				wrong, right = a.Selector.Target.ChannelID, b.Selector.Target.ChannelID
 			case "channel.channelId":
 				wrong, right = a.Selector.Target.ChannelID, ""
 			}
@@ -65,21 +68,10 @@ func TestDeletionForeignMatchesPreserveBothCheckpoints(t *testing.T) {
 				s.Client.Collection(supportDeleteClaims).Doc(a.Selector.ProofRef),
 				s.Client.Collection(serviceaccess.Collection).Doc(a.Selector.Target.ChannelID))
 			engine := supportdelete.Engine{Store: s, Effects: adapter, Clock: adapter.Clock, Manifest: a.Manifest}
-			out, err := engine.Run(ctx, a.Selector, a.OwnerRef)
-			require.ErrorIs(t, err, supportdelete.ErrConflict)
-			require.Equal(t, "WORKFLOW_BLOCKED", out.Code)
-			e, err := s.Acquire(ctx, a)
-			require.NoError(t, err)
-			require.Equal(t, scope, supportdelete.Steps()[e.Cursor].Scope)
-			require.Equal(t, "delete", supportdelete.Steps()[e.Cursor].Action)
-			checkpoint := requireUnchangedDeletionDocs(t, s.Client, s.Client.Collection(supportDeleteExecutions).Doc(a.Selector.ExecutionRef))
-			_, err = engine.Run(ctx, a.Selector, a.OwnerRef)
-			require.ErrorIs(t, err, supportdelete.ErrConflict)
-			require.Zero(t, identity.deletes)
+			requireDeletionBlockedBeforeErasure(t, adapter, a, identity)
 			_, err = s.Acquire(ctx, b)
 			require.ErrorIs(t, err, supportdelete.ErrConflict)
 			preserved()
-			checkpoint()
 			_, err = ref.Update(ctx, []firestore.Update{{Path: field, Value: right}})
 			require.NoError(t, err)
 			resumed, err := s.Acquire(ctx, b)
@@ -91,7 +83,7 @@ func TestDeletionForeignMatchesPreserveBothCheckpoints(t *testing.T) {
 			adapter.Clock = func() time.Time { return now }
 			engine.Clock = adapter.Clock
 			adapter.Gates.WritersResumedAt = now
-			out, err = engine.Run(ctx, a.Selector, a.OwnerRef)
+			out, err := engine.Run(ctx, a.Selector, a.OwnerRef)
 			require.NoError(t, err)
 			require.Equal(t, "COMPLETED", out.Code)
 			resumed, err = s.Acquire(ctx, b)
@@ -103,27 +95,24 @@ func TestDeletionForeignMatchesPreserveBothCheckpoints(t *testing.T) {
 
 func TestDeletionOAuthPageRequiresConsistentOwnership(t *testing.T) {
 	ctx := context.Background()
-	s, a, proof := deletionFixture(t)
+	verifiedID, err := opaque()
+	require.NoError(t, err)
+	pendingID, err := opaque()
+	require.NoError(t, err)
+	s, a, proof := deletionFixtureWithAttempts(t, map[string]string{verifiedID: "channel_verified", pendingID: "pending"})
 	e, err := s.Acquire(ctx, a)
 	require.NoError(t, err)
 	e = advanceDeletion(t, s, e, 8, a.Now)
 	op := supportdelete.NewOperation(e, a.Now)
 	adapter := &FirestoreDeletionEffects{Store: s, RestoreGuard: deletionFixtureEffects{}, Clock: func() time.Time { return a.Now }}
-	doc, err := s.Client.Collection("support-requests").Doc(a.Selector.RequestRef).Get(ctx)
-	require.NoError(t, err)
-	var receipt SupportRequest
-	err = doc.DataTo(&receipt)
-	require.NoError(t, err)
 	collection := s.Client.Collection("oauth-transactions")
 	uid := a.Selector.Target.ChannelID
-	binding := SupportBinding{RequestRef: a.Selector.RequestRef, RequestID: receipt.RequestID, Purpose: receipt.Purpose, Environment: receipt.Environment, ChallengeHash: digest("old challenge")}
-	candidate := OAuthTransaction{Purpose: "support", Support: &binding, Channel: Channel{ID: uid}, Status: "channel_verified"}
+	candidate, err := collection.Doc(verifiedID).Get(ctx)
+	require.NoError(t, err)
 	refs := []*firestore.DocumentRef{}
 	for _, data := range []any{
 		OAuthTransaction{Purpose: "login", Status: "consumed", Channel: Channel{ID: uid}},
 		map[string]any{"channel": Channel{ID: uid}, "status": "channel_verified"},
-		candidate,
-		OAuthTransaction{Purpose: "support", Support: &binding, Status: "pending"},
 	} {
 		id, err := opaque()
 		require.NoError(t, err)
@@ -133,6 +122,7 @@ func TestDeletionOAuthPageRequiresConsistentOwnership(t *testing.T) {
 		refs = append(refs, ref)
 		t.Cleanup(func() { _, _ = ref.Delete(ctx) })
 	}
+	refs = append(refs, candidate.Ref, collection.Doc(pendingID))
 	_, other, otherID := deletionFixture(t)
 	otherReceipt := s.Client.Collection("support-requests").Doc(other.Selector.RequestRef)
 	_, err = otherReceipt.Update(ctx, []firestore.Update{{Path: "oauthTransactionId", Value: refs[0].ID}})
@@ -157,7 +147,7 @@ func TestDeletionOAuthPageRequiresConsistentOwnership(t *testing.T) {
 		_, err = adapter.Apply(ctx, op)
 		require.ErrorIs(t, err, supportdelete.ErrConflict, change.Path)
 		unchanged()
-		_, err = refs[2].Set(ctx, candidate)
+		_, err = refs[2].Set(ctx, candidate.Data())
 		require.NoError(t, err)
 	}
 	_, err = adapter.Apply(ctx, op)
@@ -262,4 +252,78 @@ func TestSupportConsumeChecksChallengeOwnerForEveryPurpose(t *testing.T) {
 			require.NoError(t, consume())
 		})
 	}
+}
+
+func createOtherDeletionReceipt(t *testing.T, s *FirestoreDeletionStore, start supportdelete.Start) []*firestore.DocumentRef {
+	t.Helper()
+	ctx := context.Background()
+	other := &FirestoreSupportStore{Client: s.Client, Environment: start.Selector.Target.Environment}
+	id := digest(start.Selector.RequestRef + "other")
+	ref, challenge, err := other.Create(ctx, id, start.Selector.Target.ChannelID, SupportDelete, start.Now.Add(-time.Minute), start.Now)
+	require.NoError(t, err)
+	refs := []*firestore.DocumentRef{
+		s.Client.Collection("support-requests").Doc(ref),
+		s.Client.Collection("support-challenges").Doc(digest(challenge)),
+		s.Client.Collection("support-request-ids").Doc(digest(other.Environment + ":" + id)),
+	}
+	t.Cleanup(func() {
+		for _, ref := range refs {
+			_, err := ref.Delete(ctx)
+			require.NoError(t, err)
+		}
+	})
+	return refs
+}
+
+func requireDeletionBlockedBeforeErasure(t *testing.T, adapter *CurrentDeletionEffects, start supportdelete.Start, identity *currentTestAuth, refs ...*firestore.DocumentRef) {
+	t.Helper()
+	ctx := context.Background()
+	s := adapter.Store
+	selector := start.Selector
+	preserved := requireUnchangedDeletionDocs(t, s.Client, append(refs,
+		s.Client.Collection("support-requests").Doc(selector.RequestRef),
+		s.Client.Collection(supportDeleteClaims).Doc(selector.ProofRef),
+		s.Client.Collection(serviceaccess.Collection).Doc(selector.Target.ChannelID))...)
+	engine := supportdelete.Engine{Store: s, Effects: adapter, Clock: adapter.Clock, Manifest: start.Manifest}
+	run := func() {
+		t.Helper()
+		out, err := engine.Run(ctx, selector, start.OwnerRef)
+		require.ErrorIs(t, err, supportdelete.ErrConflict)
+		require.Equal(t, "WORKFLOW_BLOCKED", out.Code)
+		require.Zero(t, identity.deletes)
+		preserved()
+	}
+	run()
+	e, err := s.Acquire(ctx, start)
+	require.NoError(t, err)
+	require.Equal(t, supportdelete.Step{Action: "delete", Scope: "seat-state"}, supportdelete.Steps()[e.Cursor])
+	checkpoint := requireUnchangedDeletionDocs(t, s.Client, s.Client.Collection(supportDeleteExecutions).Doc(selector.ExecutionRef))
+	run()
+	checkpoint()
+}
+
+func TestDeletionPreflightPreservesUnverifiedReceiptForSameChannel(t *testing.T) {
+	ctx := context.Background()
+	s, start, proof := deletionFixture(t)
+	refs := createOtherDeletionReceipt(t, s, start)
+	channel := start.Selector.Target.ChannelID
+	user := s.Client.Collection(repository.USERS).Doc(channel)
+	seat := s.Client.Collection(repository.SEATS).Doc(start.Selector.RequestRef)
+	login := s.Client.Collection("oauth-transactions").Doc(digest(proof + "login"))
+	_, err := user.Set(ctx, map[string]any{"total-study-sec": 1})
+	require.NoError(t, err)
+	_, err = seat.Create(ctx, map[string]any{repository.UserIDDocProperty: channel})
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		_, err := seat.Delete(ctx)
+		require.NoError(t, err)
+	})
+	_, err = login.Create(ctx, OAuthTransaction{Purpose: "login", Status: "consumed", Channel: Channel{ID: channel}})
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		_, err := login.Delete(ctx)
+		require.NoError(t, err)
+	})
+	adapter, identity := currentAdapterForStart(t, s, start)
+	requireDeletionBlockedBeforeErasure(t, adapter, start, identity, append(refs, seat, user, login, login.Parent.Doc(proof))...)
 }

@@ -67,18 +67,23 @@ func (r *FirestoreDryRunReader) Inspect(ctx context.Context, s DryRunSelector) (
 		if err := validateDryRunReceipt(receipt, s); err != nil {
 			return err
 		}
+		if err := validateStoredDeleteVerification(doc, receipt, s); err != nil {
+			return err
+		}
 		var oauth OAuthTransaction
-		var missing bool
-		if receipt.DeleteVerification == nil {
-			proof, err := tx.Get(r.Client.Collection("oauth-transactions").Doc(receipt.OAuthTransactionID))
-			missing = status.Code(err) == codes.NotFound
-			if err != nil && !missing {
-				return fmt.Errorf("read dryrun proof: %w", err)
+		proof, err := tx.Get(r.Client.Collection("oauth-transactions").Doc(receipt.OAuthTransactionID))
+		missing := status.Code(err) == codes.NotFound
+		if err != nil && !missing {
+			return fmt.Errorf("read dryrun proof: %w", err)
+		}
+		if !missing {
+			if s.Purpose == SupportDelete {
+				oauth, err = readStoredDeletionOAuth(proof, receipt, s)
+			} else {
+				err = proof.DataTo(&oauth)
 			}
-			if !missing {
-				if err := proof.DataTo(&oauth); err != nil {
-					return fmt.Errorf("decode dryrun proof: %w", err)
-				}
+			if err != nil {
+				return fmt.Errorf("check dryrun proof: %w", err)
 			}
 		}
 		index := r.Client.Collection("support-request-ids").Doc(digest(s.Environment + ":" + receipt.RequestID))
