@@ -131,6 +131,11 @@ func CommandInStartNoWork(username string, untilExitMin int, seat string) string
 	return engine.TranslateDefault("command-in:start-no-work", username, untilExitMin, seat)
 }
 
+// CommandInFirstEntryOutHint: key "command-in:first-entry-out-hint"
+func CommandInFirstEntryOutHint(outCommand string) string {
+	return engine.TranslateDefault("command-in:first-entry-out-hint", outCommand)
+}
+
 // CommandInMemberSeatForbidden: key "command-in:member-seat-forbidden"
 func CommandInMemberSeatForbidden(username string) string {
 	return engine.TranslateDefault("command-in:member-seat-forbidden", username)
@@ -419,6 +424,11 @@ func HintInSeatNumber(seatCommand string, inCommand string) string {
 // HintSeatNumber: key "hint:seat-number"
 func HintSeatNumber(seatLabel string, seatCommand string, clearCommand string) string {
 	return engine.TranslateDefault("hint:seat-number", seatLabel, seatCommand, clearCommand)
+}
+
+// HintFirstChatWelcome: key "hint:first-chat-welcome"
+func HintFirstChatWelcome(inCommand string, outCommand string) string {
+	return engine.TranslateDefault("hint:first-chat-welcome", inCommand, outCommand)
 }
 
 // ParseInvalidSeatId: key "parse:invalid-seat-id"

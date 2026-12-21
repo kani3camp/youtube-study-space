@@ -37,6 +37,8 @@
 # start-no-work（作業名なし）: 0: Username, 1: Until Exit, 2: Seat
 "start" = "@{0} さんが作業を始めました🔥（作業内容：\"{1}\"、最大{2}分、{3}番席）"
 "start-no-work" = "@{0} さんが作業を始めました🔥（最大{1}分、{2}番席）"
+# 初めて入室した人の返信の末尾にだけ足す: 0: OutCommand
+"first-entry-out-hint" = "終わるときは「{0}」で退室できます🚪"
 "member-seat-forbidden" = "@{0} さん、メンバー限定席に座るには、メンバー登録が必要です🍀"
 "membership-disabled" = "@{0} さん、現在メンバーシップ機能は利用できません"
 "ordered" = "{0}の注文を受け付けました🍽（本日{1}回目）" # 0: menuName, 1: orderNum
@@ -128,6 +130,8 @@
 "add-prefix" = "「{0}」のように、「!」から始めて入力してください✍️" # 0: Example
 "in-seat-number" = "席を選ぶなら「{0}」、席をおまかせにするなら「{1}」と入力してください🪑" # 0: SeatCommand, 1: InCommand
 "seat-number" = "{0}番席に座るときは「{1}」と入力してください🪑（作業名は「{2}」で消せます）" # 0: SeatLabel（`117`、メンバー席は `VIP3`）, 1: SeatCommand（`!117`、メンバー席は `/3`）, 2: ClearCommand
+# 初めて発言した人のコマンドではない発言に、1回だけ返す（first_chat_welcome.go）。
+"first-chat-welcome" = "ようこそ👋 席に座るなら「{0}」や「{0} 数学」と送ると、空いている席に名前が出ます。終わったら「{1}」です" # 0: InCommand, 1: OutCommand
 
 [parse]
 "isolated-!" = "びっくりマークは隣の文字とくっつけてください✍️"

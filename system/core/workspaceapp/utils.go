@@ -710,8 +710,9 @@ func (app *WorkspaceApp) GetUserRealtimeSeatAppearance(ctx context.Context, tx *
 }
 
 // RandomAvailableSeatIDForUser
-// ルームの席が空いているならその中からランダムな席番号（該当ユーザーの入室上限にかからない範囲に限定）を、
-// 空いていないならmax-seatsを増やし、最小の空席番号を返す。
+// ルームの席が空いているならその中からランダムな席番号（該当ユーザーの入室上限にかからない範囲に限定）を返す。
+// 席の埋まりが少ない間は、だれかの席の近く（番号が2〜4離れた席）を先に試す（prioritizeNearSeatCandidates）。
+// 空席がない（または入室上限にかからない空席がない）ときは ErrNoSeatAvailable を返す。
 func (app *WorkspaceApp) RandomAvailableSeatIDForUser(ctx context.Context, tx *firestore.Transaction, userID string, isMemberSeat bool) (int,
 	error,
 ) {
@@ -758,6 +759,7 @@ func (app *WorkspaceApp) RandomAvailableSeatIDForUser(ctx context.Context, tx *f
 		// 入室制限にかからない席を選ぶ
 		r := rand.New(rand.NewSource(app.currentTime().UnixNano()))
 		r.Shuffle(len(vacantSeatIDList), func(i, j int) { vacantSeatIDList[i], vacantSeatIDList[j] = vacantSeatIDList[j], vacantSeatIDList[i] })
+		vacantSeatIDList = prioritizeNearSeatCandidates(vacantSeatIDList, seats, maxSeats)
 		for _, seatID := range vacantSeatIDList {
 			ifSittingTooMuch, err := app.CheckIfUserSittingTooMuchForSeat(ctx, userID, seatID, isMemberSeat)
 			if err != nil {

@@ -485,9 +485,9 @@ func processLiveChatPage(ctx context.Context, app chatApp, ngWordConfig workspac
 			continue
 		}
 
-		messageCtx := ctx
+		messageCtx := workspaceapp.WithSourceLiveChatID(ctx, page.Next.LiveChatID)
 		if chatMessageIsDelayed(chatMessage, time.Now()) {
-			messageCtx = workspaceapp.WithDelayedMessage(ctx)
+			messageCtx = workspaceapp.WithDelayedMessage(messageCtx)
 		}
 		message := youtubebot.ExtractTextMessageByAuthor(chatMessage)
 		channelID := youtubebot.ExtractAuthorChannelID(chatMessage)
