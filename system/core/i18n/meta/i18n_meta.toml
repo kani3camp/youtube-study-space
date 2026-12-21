@@ -6,6 +6,9 @@ off = []
 sir = ["username: string"]
 vip-seat-id = ["seatID: int"]
 
+[membership]
+welcome = ["inCommand: string"]
+
 [command]
 option-warn = ["username: string"]
 error = ["username: string"]
