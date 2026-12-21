@@ -296,6 +296,7 @@ type chatApp interface {
 	EnterWithTimeResult(ctx context.Context, result workspaceapp.EntryTimeResult)
 	FinishWaitingEntries(ctx context.Context)
 	MessageToLiveChat(ctx context.Context, message string)
+	WelcomeNewMember(ctx context.Context, liveChatID string, publishedAt time.Time)
 	MessageToOwner(ctx context.Context, message string)
 	MessageToOwnerWithError(ctx context.Context, message string, err error)
 }
@@ -472,6 +473,11 @@ func processLiveChatPage(ctx context.Context, app chatApp, ngWordConfig workspac
 	for _, chatMessage := range page.Messages {
 		if youtubebot.IsFanFundingEvent(chatMessage) {
 			app.MessageToOwner(ctx, youtubebot.FormatFanFundingEventMessage(chatMessage))
+		}
+		if youtubebot.IsNewMembership(chatMessage) {
+			if publishedAt, ok := youtubebot.ExtractPublishedAt(chatMessage); ok {
+				app.WelcomeNewMember(ctx, page.Next.LiveChatID, publishedAt)
+			}
 		}
 
 		// only if chatMessage has text message content
