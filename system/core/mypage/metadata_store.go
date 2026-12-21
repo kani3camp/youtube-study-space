@@ -37,6 +37,9 @@ func (s *FirestoreAuthStore) SaveMetadata(ctx context.Context, uid string, expec
 		if err := doc.DataTo(&current); err != nil {
 			return fmt.Errorf("decode metadata account: %w", err)
 		}
+		if current.LinkGeneration != expected.LinkGeneration {
+			return apiError("AUTH_REQUIRED")
+		}
 		if err := checkMetadataAccount(current, policy); err != nil {
 			return err
 		}
@@ -51,17 +54,7 @@ func (s *FirestoreAuthStore) SaveMetadata(ctx context.Context, uid string, expec
 	if err != nil {
 		return WebAccount{}, fmt.Errorf("save public metadata: %w", err)
 	}
-	refreshed, err := s.ReadAccount(ctx, uid)
-	if err != nil {
-		return WebAccount{}, err
-	}
-	if err := checkMetadataAccount(refreshed, policy); err != nil {
-		return WebAccount{}, err
-	}
-	if err := s.recheckMetadataAccess(ctx, uid, &refreshed, expected.AccessCheckpoint); err != nil {
-		return WebAccount{}, err
-	}
-	return refreshed, nil
+	return s.readMetadataAccount(ctx, uid, expected, policy)
 }
 
 // ExpireMetadataは期限切れ公開メタデータと取得時刻を消去し、同意と本人情報を維持する。
@@ -102,6 +95,9 @@ func (s *FirestoreAuthStore) clearAccountMetadata(ctx context.Context, uid strin
 		if err := doc.DataTo(&current); err != nil {
 			return fmt.Errorf("decode expired metadata: %w", err)
 		}
+		if current.LinkGeneration != expected.LinkGeneration {
+			return apiError("AUTH_REQUIRED")
+		}
 		if err := checkMetadataAccount(current, policy); err != nil {
 			return err
 		}
@@ -116,9 +112,16 @@ func (s *FirestoreAuthStore) clearAccountMetadata(ctx context.Context, uid strin
 	if err != nil {
 		return WebAccount{}, fmt.Errorf("expire metadata: %w", err)
 	}
+	return s.readMetadataAccount(ctx, uid, expected, policy)
+}
+
+func (s *FirestoreAuthStore) readMetadataAccount(ctx context.Context, uid string, expected WebAccount, policy Policy) (WebAccount, error) {
 	account, err := s.ReadAccount(ctx, uid)
 	if err != nil {
 		return WebAccount{}, err
+	}
+	if account.LinkGeneration != expected.LinkGeneration {
+		return WebAccount{}, apiError("AUTH_REQUIRED")
 	}
 	if err := checkMetadataAccount(account, policy); err != nil {
 		return WebAccount{}, err

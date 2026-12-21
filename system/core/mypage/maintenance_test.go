@@ -92,13 +92,13 @@ func (s *maintenanceConfirmStore) ReadVerified(context.Context, string, time.Tim
 	return OAuthTransaction{Purpose: "login", Channel: s.channel}, nil
 }
 
-func (s *maintenanceConfirmStore) Consume(context.Context, string, string, string, Policy, time.Time) (Channel, error) {
-	return s.channel, nil
+func (s *maintenanceConfirmStore) Consume(context.Context, string, string, string, Policy, time.Time) (LoginBinding, error) {
+	return LoginBinding{UID: s.channel.ID, LinkGeneration: testLinkGeneration}, nil
 }
 
 type maintenanceTestMinter struct{ calls int }
 
-func (m *maintenanceTestMinter) Mint(context.Context, string) (string, error) {
+func (m *maintenanceTestMinter) Mint(context.Context, LoginBinding) (string, error) {
 	m.calls++
 	return "token", nil
 }

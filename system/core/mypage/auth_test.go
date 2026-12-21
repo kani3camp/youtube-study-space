@@ -54,17 +54,17 @@ func (s *confirmChainStore) ReadVerified(context.Context, string, time.Time) (OA
 	return s.chain.tx, nil
 }
 
-func (s *confirmChainStore) Consume(context.Context, string, string, string, Policy, time.Time) (Channel, error) {
+func (s *confirmChainStore) Consume(context.Context, string, string, string, Policy, time.Time) (LoginBinding, error) {
 	s.chain.record("consume")
 	if s.chain.consumeErr != nil {
-		return Channel{}, s.chain.consumeErr
+		return LoginBinding{}, s.chain.consumeErr
 	}
-	return s.chain.tx.Channel, nil
+	return LoginBinding{UID: s.chain.tx.Channel.ID, LinkGeneration: testLinkGeneration}, nil
 }
 
 type confirmChainMinter struct{ chain *confirmChain }
 
-func (m confirmChainMinter) Mint(context.Context, string) (string, error) {
+func (m confirmChainMinter) Mint(context.Context, LoginBinding) (string, error) {
 	m.chain.record("mint")
 	return "synthetic-custom-token", nil
 }

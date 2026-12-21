@@ -11,20 +11,24 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+const testLinkGeneration = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+
 type fakeFirebaseClient struct {
-	token     *auth.Token
-	err       error
-	mintCalls int
-	mintedUID string
+	token        *auth.Token
+	err          error
+	mintCalls    int
+	mintedUID    string
+	mintedClaims map[string]interface{}
 }
 
 func (f *fakeFirebaseClient) VerifyIDToken(context.Context, string) (*auth.Token, error) {
 	return f.token, f.err
 }
 
-func (f *fakeFirebaseClient) CustomToken(_ context.Context, uid string) (string, error) {
+func (f *fakeFirebaseClient) CustomTokenWithClaims(_ context.Context, uid string, claims map[string]interface{}) (string, error) {
 	f.mintCalls++
 	f.mintedUID = uid
+	f.mintedClaims = claims
 	if f.err != nil {
 		return "", f.err
 	}
@@ -33,7 +37,7 @@ func (f *fakeFirebaseClient) CustomToken(_ context.Context, uid string) (string,
 
 func TestFirebaseBoundaryAcceptsOnlyCurrentProjectCustomChannelIdentity(t *testing.T) {
 	now := time.Date(2026, 10, 1, 0, 0, 0, 0, time.UTC)
-	good := auth.Token{UID: "UCsynthetic0000000000001", Subject: "UCsynthetic0000000000001", Issuer: "https://securetoken.google.com/demo-mypage", Audience: "demo-mypage", Expires: now.Add(time.Hour).Unix(), IssuedAt: now.Unix(), AuthTime: now.Unix(), Firebase: auth.FirebaseInfo{SignInProvider: "custom"}}
+	good := auth.Token{UID: "UCsynthetic0000000000001", Subject: "UCsynthetic0000000000001", Issuer: "https://securetoken.google.com/demo-mypage", Audience: "demo-mypage", Claims: map[string]interface{}{myPageLinkGenerationClaim: testLinkGeneration}, Expires: now.Add(time.Hour).Unix(), IssuedAt: now.Unix(), AuthTime: now.Unix(), Firebase: auth.FirebaseInfo{SignInProvider: "custom"}}
 	for _, tc := range []struct {
 		name   string
 		mutate func(*auth.Token)
@@ -52,6 +56,11 @@ func TestFirebaseBoundaryAcceptsOnlyCurrentProjectCustomChannelIdentity(t *testi
 		{"auth beyond clock skew", func(v *auth.Token) { v.AuthTime = now.Add(tokenIssuedAtClockSkew + time.Second).Unix() }},
 		{"missing issue", func(v *auth.Token) { v.IssuedAt = 0 }},
 		{"missing auth", func(v *auth.Token) { v.AuthTime = 0 }},
+		{"missing generation", func(v *auth.Token) { v.Claims = nil }},
+		{"non-string generation", func(v *auth.Token) { v.Claims = map[string]interface{}{myPageLinkGenerationClaim: true} }},
+		{"malformed generation", func(v *auth.Token) {
+			v.Claims = map[string]interface{}{myPageLinkGenerationClaim: strings.Repeat("z", 64)}
+		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			value := good
@@ -61,7 +70,7 @@ func TestFirebaseBoundaryAcceptsOnlyCurrentProjectCustomChannelIdentity(t *testi
 			identity, err := v.VerifyIDToken(context.Background(), "synthetic-id-token")
 			if tc.name == "valid" || strings.HasSuffix(tc.name, "within clock skew") {
 				require.NoError(t, err)
-				require.Equal(t, VerifiedIdentity{UID: good.UID, Provider: "custom"}, identity)
+				require.Equal(t, VerifiedIdentity{LoginBinding: LoginBinding{UID: good.UID, LinkGeneration: testLinkGeneration}, Provider: "custom"}, identity)
 			} else {
 				require.Equal(t, "AUTH_REQUIRED", err.Error())
 				require.Empty(t, identity.UID)
@@ -76,16 +85,19 @@ func TestFirebaseBoundaryRedactsErrorsAndOnlyMintsVerifiedChannelUID(t *testing.
 	v := &FirebaseBoundary{Client: f, ProjectID: "demo-mypage", Now: time.Now}
 	_, err := v.VerifyIDToken(context.Background(), "synthetic-id-token")
 	require.Equal(t, "AUTH_REQUIRED", err.Error())
-	minted, err := v.Mint(context.Background(), "UCsynthetic0000000000001")
+	minted, err := v.Mint(context.Background(), LoginBinding{UID: "UCsynthetic0000000000001", LinkGeneration: testLinkGeneration})
 	require.Empty(t, minted)
 	require.Equal(t, "TEMPORARY_UNAVAILABLE", err.Error())
 	require.Equal(t, 1, f.mintCalls)
 	f.err = nil
-	minted, err = v.Mint(context.Background(), "UCsynthetic0000000000001")
+	minted, err = v.Mint(context.Background(), LoginBinding{UID: "UCsynthetic0000000000001", LinkGeneration: testLinkGeneration})
 	require.NoError(t, err)
 	require.Equal(t, "synthetic-custom-token", minted)
 	require.Equal(t, "UCsynthetic0000000000001", f.mintedUID)
-	_, err = v.Mint(context.Background(), "../../synthetic")
+	require.Equal(t, map[string]interface{}{myPageLinkGenerationClaim: testLinkGeneration}, f.mintedClaims)
+	_, err = v.Mint(context.Background(), LoginBinding{UID: f.mintedUID})
+	require.Error(t, err)
+	_, err = v.Mint(context.Background(), LoginBinding{UID: "../../synthetic", LinkGeneration: testLinkGeneration})
 	require.Error(t, err)
 	require.Equal(t, 2, f.mintCalls)
 	require.Equal(t, "APP_CHECK_REQUIRED", v.VerifyAppCheck(context.Background(), "synthetic-app-token").Error())

@@ -458,7 +458,7 @@ func (f syntheticFirebase) VerifyIDToken(context.Context, string) (*auth.Token, 
 	return nil, errors.New("synthetic-only")
 }
 
-func (f syntheticFirebase) CustomToken(context.Context, string) (string, error) {
+func (f syntheticFirebase) CustomTokenWithClaims(context.Context, string, map[string]interface{}) (string, error) {
 	f.t.Fatal("bootstrap attempted token minting")
 	return "", errors.New("synthetic-only")
 }

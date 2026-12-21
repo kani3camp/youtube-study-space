@@ -90,6 +90,7 @@ func TestConstructedServerOAuthConfirmAndSessionCompleteWithSignedAppCheckAndEmu
 	repeat := call("POST", "/api/auth/youtube/confirm", `{"confirmationRef":"`+confirmation.ConfirmationRef+`"}`, cookie, false)
 	require.NotEqual(t, 200, repeat.Code)
 	require.Equal(t, 1, sdk.mintCalls)
+	sdk.token.Claims = sdk.mintedClaims
 	completed := call("POST", "/api/auth/session/complete", "", nil, true)
 	require.Equal(t, 204, completed.Code)
 	page := call("GET", "/api/mypage", "", nil, true)
