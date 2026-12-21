@@ -66,11 +66,18 @@ Read these before changing the corresponding behavior:
 | Firestore repository/application semantics | [`firebase/README.md`](firebase/README.md) | Distinguishes normal Go tests, Firestore Emulator integration tests, and client security-rule behavior. |
 | Data storage, forwarding, retention, or deletion | [`docs/privacy/`](docs/privacy/) | Privacy runbooks define retained vs retired data paths and migration constraints. |
 | Monitor layout or room definitions | [`youtube-monitor/README.md`](youtube-monitor/README.md), [`docs/development/architecture.md`](docs/development/architecture.md) | The monitor computes desired seat counts and may send control requests. |
-| MyPage frontend, API, or release config | [`docs/mypage/README.md`](docs/mypage/README.md), [`docs/mypage/release/README.md`](docs/mypage/release/README.md) | Distinguishes implemented behavior, credentialless release-config checks, and live-environment E2E/release gates. Local checks do not prove live readiness or release approval. |
+| MyPage frontend, API, or release config | マイページの意思決定の照合（下記）、[`docs/mypage/README.md`](docs/mypage/README.md), [`docs/mypage/release/README.md`](docs/mypage/release/README.md) | Distinguishes product decisions, implemented behavior, credentialless release-config checks, and live-environment E2E/release gates. Local checks do not prove live readiness or release approval. |
 | AWS CDK / OIDC deploy path | [`aws-cdk/README.md`](aws-cdk/README.md), [`docs/development/ci-cd-workflows.md`](docs/development/ci-cd-workflows.md) | Defines OIDC trust conditions, production least-privilege execution role and `diff`/`deploy` separation, pre-execution change-set inspection, and `deploy-path` guard boundaries. |
 | GCP / MyPage Terraform & authenticated workflows | [`infra/gcp/README.md`](infra/gcp/README.md), [`infra/mypage-platform/README.md`](infra/mypage-platform/README.md), [`infra/gcp/docs/terraform-authentication-boundary.md`](infra/gcp/docs/terraform-authentication-boundary.md) | Separates credentialless local/CI validation from owner-authenticated normal/protected Plan/Apply boundaries, isolated per-environment States, Environment/OIDC trust, protected destructive changes, and non-secret input rules. |
 | Promotional/SNS/thumbnail design | [`docs/design/DESIGN.md`](docs/design/DESIGN.md) | Brand/production guidance only; it is not the livestream UI implementation specification. |
 | GitHub PR review handling | Canonical source per area: [`formal-spec/`](formal-spec/) for seat state/allocation; Notion via Notion MCP search/fetch for Notion-designed areas (e.g. mypage); GitHub for implementation/test/deploy state | Check the area's canonical source before judging review threads; escalate diffs that stay undecidable after cross-checking spec against implementation evidence. If Notion MCP is unavailable, keep reviewing what GitHub evidence can decide and hold only Notion-dependent judgments, naming the reference and why it is unconfirmed. |
+
+### マイページの意思決定の照合
+
+1. マイページの調査・設計・仕様提案・実装・レビューに着手する前と、オーナーに改めて判断を求める前に、Notion MCP で「マイページ｜意思決定索引」を検索し、対象の判断を探す。該当する仕様書・決定記録の節を原文で読み、決定日、現行の状態、後続の変更や補足、採用しなかった案とその理由、受容したリスク、再検討条件を確かめる。検索の抜粋や他のエージェントの報告は参照先を探す手がかりに使う。索引と正本に差があれば正本を優先する。
+2. 索引に該当項目がない、または索引を参照できない場合は、「マイページ｜構想・事業設計」の Current Canon マップや対象テーマから正本を直接探す。それでも照合できない場合や正本同士の矛盾が解消しない場合は、参照先と確認できなかった理由を示し、その情報に依存する判断だけを保留する。未登録・参照不能を未決定と扱わず、実装・テスト・配備の状態は GitHub の証拠で確認する。
+3. 判断を伴う作業の依頼・報告とオーナーへの判断依頼には、既存の判断（状態、決定日、出典と該当節）、今回確認した事実、前回判断時との具体的な差、再判断の要否を含める。現行の判断に従い、既知の懸念だけで採用済みの判断を問い直したり、見送った案を再提案したりしない。再検討を求めるときは、判断に影響する新事実や再検討条件が成立した根拠を示す。設計上のリスク受容、規約適合の確認、公開承認はそれぞれ個別の根拠で確認する。
+4. 新たな判断が確定したら、認められた書き込み範囲で、決定日・状態・理由・見送った案・受容したリスク・再検討条件を該当の正本に記録し、索引の参照先と状態を更新する。書き込み権限がなければ、更新先と記録内容を権限のある担当に共有する。公開リポジトリへのコミットや公開の Issue・PR には、非公開の Notion URL・判断の内容・個人情報・一時的な内部経緯を載せず、公開可能な根拠だけを記載する。
 
 ## Quality Ownership
 
