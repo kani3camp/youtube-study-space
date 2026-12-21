@@ -276,6 +276,19 @@ func (b *YoutubeLiveChatBot) PostMessage(ctx context.Context, message string) er
 	return nil
 }
 
+// PostMessageOnce は指定された配信に1投稿だけ試す。YouTube が投稿を受け付けたか判断できない失敗でも再送しない。
+func (b *YoutubeLiveChatBot) PostMessageOnce(ctx context.Context, liveChatID, message string) error {
+	if message == "" || utf8.RuneCountInString(message) > MaxLiveChatMessageLength {
+		return errors.New("invalid single live chat message length")
+	}
+	slog.InfoContext(ctx, "sending a message to Youtube Live.", "message", message)
+	err := b.tryPostMessage(ctx, message, liveChatID)
+	if handleLiveChatEndedPostFailure(ctx, err) {
+		return nil
+	}
+	return err
+}
+
 // postResult は、postMessage の1回の試行の結果。
 type postResult int
 

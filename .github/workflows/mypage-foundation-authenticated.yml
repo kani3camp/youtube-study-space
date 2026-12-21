@@ -157,7 +157,7 @@ jobs:
           install_dir="$(mktemp -d "$RUNNER_TEMP/terraform-bin.XXXXXX")"
           python3 .github/scripts/terraform_install.py "$terraform_version" "$install_dir"
           echo "$install_dir" >> "$GITHUB_PATH"
-      - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+      - uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
         with:
           role-to-assume: ${{ secrets.MYPAGE_BACKEND_ROLE_ARN }}
           aws-region: ap-northeast-1
@@ -271,7 +271,7 @@ jobs:
           install_dir="$(mktemp -d "$RUNNER_TEMP/terraform-bin.XXXXXX")"
           python3 .github/scripts/terraform_install.py "$terraform_version" "$install_dir"
           echo "$install_dir" >> "$GITHUB_PATH"
-      - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+      - uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
         with:
           role-to-assume: ${{ secrets.MYPAGE_BACKEND_ROLE_ARN }}
           aws-region: ap-northeast-1

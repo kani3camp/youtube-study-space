@@ -249,6 +249,7 @@ func TestOrder_WithMenuCatalog(t *testing.T) {
 func TestIn_WithMenuCatalog_EntersAndOnlyGuidesTheOrder(t *testing.T) {
 	fixedNow := time.Date(2026, time.January, 1, 10, 0, 0, 0, timeutil.JapanLocation())
 	const entered = "@テストユーザー さんが作業を始めました🔥（最大60分、1番席）"
+	const exitHint = "終わるときは「!out」で退室できます🚪"
 
 	tests := []struct {
 		name      string
@@ -316,7 +317,7 @@ func TestIn_WithMenuCatalog_EntersAndOnlyGuidesTheOrder(t *testing.T) {
 				},
 			}
 			require.NoError(t, h.app.In(context.Background(), &inOption))
-			assert.Equal(t, []string{tt.wantReply}, h.posts)
+			assert.Equal(t, []string{tt.wantReply + exitHint}, h.posts)
 		})
 	}
 }

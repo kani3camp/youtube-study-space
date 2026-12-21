@@ -5,19 +5,13 @@ import (
 	"encoding/json"
 	"errors"
 	"math"
-	"net/http"
 
 	"github.com/openai/openai-go/v2" // imported as openai
 	"github.com/openai/openai-go/v2/option"
 
+	"app.modules/core/openaiapi"
 	"app.modules/internal/logging"
 )
-
-// apiBaseURL は Decisions API の公式の接続先。環境変数では変えられない。
-const apiBaseURL = "https://api.openai.com/v1/"
-
-// errRedirectNotAllowed は、API がリダイレクトを返したことを表す。本文とキーを別の宛先へ送らないため、従わない。
-var errRedirectNotAllowed = errors.New("redirect is not allowed")
 
 // decisionsClient は Decisions API（POST /v1/decisions）を呼ぶ。
 //
@@ -27,31 +21,13 @@ var errRedirectNotAllowed = errors.New("redirect is not allowed")
 // そのため、保存を抑える設定は送らない。利用者を特定できる `safety_identifier` も送らない。
 //
 // 公式 SDK の Decisions 用の型は v3 にしかないため、依存は増やさず、v2 の汎用リクエストで呼ぶ。
-//   - openai.NewClient は OPENAI_BASE_URL・OPENAI_API_KEY・OPENAI_ORG_ID・OPENAI_PROJECT_ID・
-//     OPENAI_WEBHOOK_SECRET を自動で読むため使わない。Options を直接指定し、環境変数で送信先や認証情報が
-//     変わらないようにする。
-//   - SDK の自動再試行は、遅い API を待って処理を滞らせないよう無効にする。
-//   - リダイレクトには従わない。
 type decisionsClient struct {
 	client openai.Client
 }
 
 // newDecisionsClient は client を作る。baseURL と httpClient はテストの差し替え用で、本番では空（nil）にする。
 func newDecisionsClient(apiKey, baseURL string, httpClient option.HTTPClient) decisionsClient {
-	if baseURL == "" {
-		baseURL = apiBaseURL
-	}
-	if httpClient == nil {
-		httpClient = &http.Client{
-			CheckRedirect: func(*http.Request, []*http.Request) error { return errRedirectNotAllowed },
-		}
-	}
-	return decisionsClient{client: openai.Client{Options: []option.RequestOption{
-		option.WithBaseURL(baseURL),
-		option.WithAPIKey(apiKey),
-		option.WithMaxRetries(0),
-		option.WithHTTPClient(httpClient),
-	}}}
+	return decisionsClient{client: openaiapi.NewClient(apiKey, baseURL, httpClient)}
 }
 
 type decisionRequest struct {

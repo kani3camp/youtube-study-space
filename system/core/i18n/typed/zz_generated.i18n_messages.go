@@ -76,6 +76,11 @@ func CommandUnused(username string) string {
 	return engine.TranslateDefault("command:unused", username)
 }
 
+// CommandSeatChanged: key "command:seat-changed"
+func CommandSeatChanged(username string, seat string, command string) string {
+	return engine.TranslateDefault("command:seat-changed", username, seat, command)
+}
+
 // CommandSent: key "command:sent"
 func CommandSent(username string) string {
 	return engine.TranslateDefault("command:sent", username)
@@ -121,6 +126,11 @@ func CommandInStartNoWork(username string, untilExitMin int, seat string) string
 	return engine.TranslateDefault("command-in:start-no-work", username, untilExitMin, seat)
 }
 
+// CommandInFirstEntryOutHint: key "command-in:first-entry-out-hint"
+func CommandInFirstEntryOutHint(outCommand string) string {
+	return engine.TranslateDefault("command-in:first-entry-out-hint", outCommand)
+}
+
 // CommandInMemberSeatForbidden: key "command-in:member-seat-forbidden"
 func CommandInMemberSeatForbidden(username string) string {
 	return engine.TranslateDefault("command-in:member-seat-forbidden", username)
@@ -154,6 +164,11 @@ func CommandInMenuNotFound(number int) string {
 // CommandInMenuNotLoaded: key "command-in:menu-not-loaded"
 func CommandInMenuNotLoaded() string {
 	return engine.TranslateDefault("command-in:menu-not-loaded")
+}
+
+// CommandInTimeRead: key "command-in:time-read"
+func CommandInTimeRead(timeExpression string, changeCommand string) string {
+	return engine.TranslateDefault("command-in:time-read", timeExpression, changeCommand)
 }
 
 // CommandOutAlreadyExit: key "command-out:already-exit"
@@ -429,6 +444,16 @@ func HintAddPrefix(example string) string {
 // HintInSeatNumber: key "hint:in-seat-number"
 func HintInSeatNumber(seatCommand string, inCommand string) string {
 	return engine.TranslateDefault("hint:in-seat-number", seatCommand, inCommand)
+}
+
+// HintSeatNumber: key "hint:seat-number"
+func HintSeatNumber(seatLabel string, seatCommand string, clearCommand string) string {
+	return engine.TranslateDefault("hint:seat-number", seatLabel, seatCommand, clearCommand)
+}
+
+// HintFirstChatWelcome: key "hint:first-chat-welcome"
+func HintFirstChatWelcome(inCommand string, outCommand string) string {
+	return engine.TranslateDefault("hint:first-chat-welcome", inCommand, outCommand)
 }
 
 // ParseInvalidSeatId: key "parse:invalid-seat-id"

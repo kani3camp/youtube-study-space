@@ -160,6 +160,7 @@ const SeatsPage: FC<SeatsPageProps> = ({
 		return (
 			<SceneRoom
 				scene={roomLayout.scene}
+				nightLight={roomLayout.night_light === true}
 				roomShape={roomLayout.room_shape}
 				display={display}
 				preload={preload}

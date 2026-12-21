@@ -141,10 +141,10 @@ type botSteps struct {
 	newApp            func(ctx context.Context) (*workspaceapp.WorkspaceApp, error)
 	closeApp          func(app *workspaceapp.WorkspaceApp)
 	prepare           func(ctx context.Context, app *workspaceapp.WorkspaceApp)
-	loadNGWords       func(ctx context.Context, app *workspaceapp.WorkspaceApp) (workspaceapp.NGWordConfig, error)
+	loadNGWords       func(ctx context.Context, app *workspaceapp.WorkspaceApp) (*ngWords, error)
 	reportInitFailure func(ctx context.Context, app *workspaceapp.WorkspaceApp, message string, err error)
 	// serve は、起動の通知から停止までを受け持つ。終了コードを伴うエラーは、そのまま Bot のエラーになる。
-	serve func(ctx context.Context, app *workspaceapp.WorkspaceApp, ngWordConfig workspaceapp.NGWordConfig) error
+	serve func(ctx context.Context, app *workspaceapp.WorkspaceApp, words *ngWords) error
 }
 
 // Bot は、初期化から停止までを行う。初期化に失敗したときや、起動後に居座り防止を始められなかったときは、終了コードを伴うエラーを返す。
@@ -164,14 +164,14 @@ func Bot(config bootConfig, unattended bool) error {
 			app.ConfigureMenuCatalog(ctx, os.Getenv(workspaceapp.MenuCatalogURLEnv))
 			utils.LogSeatAppearanceWriterCapability(ctx)
 		},
-		loadNGWords: func(ctx context.Context, app *workspaceapp.WorkspaceApp) (workspaceapp.NGWordConfig, error) {
-			return loadNGWordConfig(ctx, clientOption, app.Configs.Constants.BotConfigSpreadsheetID)
+		loadNGWords: func(ctx context.Context, app *workspaceapp.WorkspaceApp) (*ngWords, error) {
+			return loadNGWords(ctx, clientOption, app.Configs.Constants.BotConfigSpreadsheetID, app)
 		},
 		reportInitFailure: func(ctx context.Context, app *workspaceapp.WorkspaceApp, message string, err error) {
 			app.MessageToOwnerWithError(ctx, message, err)
 		},
-		serve: func(ctx context.Context, app *workspaceapp.WorkspaceApp, ngWordConfig workspaceapp.NGWordConfig) error {
-			return serveBot(ctx, config, unattended, app, ngWordConfig)
+		serve: func(ctx context.Context, app *workspaceapp.WorkspaceApp, words *ngWords) error {
+			return serveBot(ctx, config, unattended, app, words)
 		},
 	})
 }
@@ -186,7 +186,7 @@ func runBot(ctx context.Context, steps botSteps) error {
 
 	steps.prepare(ctx, app)
 
-	ngWordConfig, err := steps.loadNGWords(ctx, app)
+	words, err := steps.loadNGWords(ctx, app)
 	if err != nil {
 		noticeCtx, cancelNotice := startupNoticeContext(ctx)
 		steps.reportInitFailure(noticeCtx, app, "NG ワードの読み込みに失敗したため、Bot を起動できませんでした。最新のエラー", err)
@@ -194,13 +194,16 @@ func runBot(ctx context.Context, steps botSteps) error {
 		return temporaryError(fmt.Errorf("load NG word config: %w", err))
 	}
 
-	return steps.serve(ctx, app, ngWordConfig)
+	return steps.serve(ctx, app, words)
 }
 
 // serveBot は、起動を通知してから、停止の合図を受けるまでチャットを処理する。
-func serveBot(ctx context.Context, config bootConfig, unattended bool, app *workspaceapp.WorkspaceApp, ngWordConfig workspaceapp.NGWordConfig) error {
+func serveBot(ctx context.Context, config bootConfig, unattended bool, app *workspaceapp.WorkspaceApp, words *ngWords) error {
 	noticeCtx, cancelNotice := startupNoticeContext(ctx)
-	app.MessageToOwner(noticeCtx, fmt.Sprintf("Botが起動しました。\n全規制ワード数: %d", ngWordConfig.Count()))
+	app.MessageToOwner(noticeCtx, fmt.Sprintf("Botが起動しました。\n全規制ワード数: %d", words.current().Count()))
+	cancelNotice()
+	noticeCtx, cancelNotice = startupNoticeContext(ctx)
+	words.notifyStartupProblems(noticeCtx)
 	cancelNotice()
 
 	// ここより前の停止の合図では、OS の既定の動きですぐ終わる。処理中の発言がなく、起動時の入力待ちも止められるようにするためである。
@@ -236,16 +239,22 @@ func serveBot(ctx context.Context, config bootConfig, unattended bool, app *work
 		app.GoroutineCheckDesiredSeatsParity(stopCtx, os.Getenv(workspaceapp.SeatParityRoomConfigEnv))
 	})
 
+	// NG ワードのシートの変更を並行して反映する。読み取りが遅くても、チャットの処理は待たせない。
+	background.Go(func() { words.watch(stopCtx) })
+
 	// 案内が必要な発言かを判定して件数だけを数える試験機能。既定ではオフで、環境変数が count のときだけ動く。
 	stopChatHintJudge := app.StartChatHintJudge(ctx, os.Getenv)
 	defer stopChatHintJudge()
+
+	// 作業名に書かれた時間を AI に読ませる機能。既定ではオフで、環境変数が on のときだけ動く。
+	app.StartEntryTimeAI(ctx, os.Getenv)
 
 	// DEV のテスト配信だけ、チャットした全員をメンバーとして扱う（認証情報と Firestore の接続先がどちらも DEV のときだけ有効）。
 	treatAllChatAsMembers := configureDevTreatAllChatAsMembersForConnection(ctx, os.Getenv(DevTreatAllChatAsMembersEnv), config.clientOption, app.Repository.FirestoreClient())
 
 	loop := chatLoop{
 		app:                   app,
-		ngWordConfig:          ngWordConfig,
+		ngWordConfig:          words.current,
 		treatAllChatAsMembers: treatAllChatAsMembers,
 		checkMaxSeats:         func(ctx context.Context) { checkDesiredMaxSeats(ctx, app) },
 		refreshMenuCatalog:    app.RefreshMenuCatalog,
@@ -282,8 +291,12 @@ func checkDesiredMaxSeats(ctx context.Context, app *workspaceapp.WorkspaceApp) {
 type chatApp interface {
 	GetLiveChatPosition(ctx context.Context) (repository.LiveChatPosition, error)
 	SaveLiveChatPosition(ctx context.Context, position repository.LiveChatPosition) error
+	MarkBotActive(ctx context.Context)
 	ListLiveChatMessages(ctx context.Context, position repository.LiveChatPosition) (youtubebot.LiveChatPage, error)
 	ProcessMessage(ctx context.Context, ngWordConfig workspaceapp.NGWordConfig, commandString, userID, userDisplayName, userProfileImageURL string, isChatModerator, isChatOwner, isChatMember bool) error
+	EntryTimeResults() <-chan workspaceapp.EntryTimeResult
+	EnterWithTimeResult(ctx context.Context, result workspaceapp.EntryTimeResult)
+	FinishWaitingEntries(ctx context.Context)
 	MessageToLiveChat(ctx context.Context, message string)
 	MessageToOwner(ctx context.Context, message string)
 	MessageToOwnerWithError(ctx context.Context, message string, err error)
@@ -291,8 +304,9 @@ type chatApp interface {
 
 // chatLoop は、チャットを取得して処理するループ。
 type chatLoop struct {
-	app          chatApp
-	ngWordConfig workspaceapp.NGWordConfig
+	app chatApp
+	// ngWordConfig は、使用中の NG ワードの設定を返す。1ページの途中で設定が変わらないよう、ページごとに1回だけ呼ぶ。
+	ngWordConfig func() workspaceapp.NGWordConfig
 	// treatAllChatAsMembers が true のとき、発言者を YouTube API の値にかかわらずメンバーとして ProcessMessage へ渡す。
 	treatAllChatAsMembers bool
 	checkMaxSeats         func(ctx context.Context)
@@ -300,11 +314,14 @@ type chatLoop struct {
 	refreshMenuCatalog func(ctx context.Context)
 	maxSeatsInterval   time.Duration
 	minPollingInterval time.Duration
+
+	// deferredResults は、停止の合図と同時に受け取った AI の答え。取得元の位置を戻した後に入室を済ませる。
+	deferredResults []workspaceapp.EntryTimeResult
 }
 
 // run は stopCtx がキャンセルされるまでチャットの取得と処理を繰り返す。
 // stopCtx のキャンセルは、新しい取得を始めないことと、待ち時間を切り上げることだけに使う。
-// 取得済みのページは、キャンセルされない ctx で最後まで処理する。
+// 取得済みのページと、AI の答えを待っている入室は、キャンセルされない ctx で最後まで処理する。
 func (l *chatLoop) run(ctx, stopCtx context.Context) {
 	stopped := false
 	defer func() {
@@ -350,7 +367,7 @@ func (l *chatLoop) run(ctx, stopCtx context.Context) {
 			if err != nil {
 				pageTokenNotice.failed(ctx, err)
 				waitSeconds := CalculateRetryIntervalSec(RetryIntervalCalculationBase, pageTokenNotice.count)
-				waitOrStop(stopCtx, time.Duration(waitSeconds)*time.Second)
+				l.waitOrStop(ctx, stopCtx, time.Duration(waitSeconds)*time.Second)
 				continue
 			}
 			pageTokenNotice.succeeded(ctx, time.Now())
@@ -364,8 +381,11 @@ func (l *chatLoop) run(ctx, stopCtx context.Context) {
 			page, lastChatFetched, err = fetchLiveChatPage(ctx, l.app, from)
 			if err != nil {
 				chatNotice.failed(ctx, err)
+				// 取得の失敗はこの Bot が知らせているので、YouTube の不調を、配信監視に Bot の停止と取り違えさせない。
+				// 停止の合図を受けた後は記録が要らないので、待たずに終われるよう stopCtx を渡す。
+				l.app.MarkBotActive(stopCtx)
 				waitSeconds := CalculateRetryIntervalSec(RetryIntervalCalculationBase, chatNotice.count)
-				waitOrStop(stopCtx, time.Duration(waitSeconds)*time.Second)
+				l.waitOrStop(ctx, stopCtx, time.Duration(waitSeconds)*time.Second)
 				continue
 			}
 			chatNotice.succeeded(ctx, lastChatFetched)
@@ -381,7 +401,7 @@ func (l *chatLoop) run(ctx, stopCtx context.Context) {
 			// 復旧の通知には、保存が成功した時刻を渡す（持っていたページの取得時刻ではない）。
 			saveNotice.succeeded(ctx, time.Now())
 			held = nil
-			processLiveChatPage(ctx, l.app, l.ngWordConfig, l.treatAllChatAsMembers, page)
+			processLiveChatPage(ctx, l.app, l.ngWordConfig(), l.treatAllChatAsMembers, page)
 		}
 
 		// 前回の取得時刻から、YouTube指定のポーリング間隔と設定上の最小間隔のうち長い方だけ待つ
@@ -389,7 +409,7 @@ func (l *chatLoop) run(ctx, stopCtx context.Context) {
 		sleepInterval := timeutil.NoNegativeDuration(max(pollingInterval, l.minPollingInterval) - time.Since(lastChatFetched))
 		sleepInterval = max(sleepInterval, saveRetryInterval)
 		slog.Info(fmt.Sprintf("waiting for %.2f seconds...\n\n", sleepInterval.Seconds()))
-		waitOrStop(stopCtx, sleepInterval)
+		l.waitOrStop(ctx, stopCtx, sleepInterval)
 	}
 
 	// 持っているページは処理しない。保存は済んだのに応答だけ失われていると、次の起動は処理していないページの先から始まる。
@@ -403,6 +423,12 @@ func (l *chatLoop) run(ctx, stopCtx context.Context) {
 			slog.WarnContext(ctx, "failed to restore the page token of the unprocessed page", logging.ErrorClassAttrs("save_failed", err)...)
 		}
 	}
+	// 位置を戻すほうを先にする。入室の処理が停止の期限までに終わらなくても、処理していないページを次の起動へ残すためである。
+	for _, result := range l.deferredResults {
+		l.app.EnterWithTimeResult(ctx, result)
+	}
+	l.deferredResults = nil
+	l.app.FinishWaitingEntries(ctx)
 	stopped = true
 }
 
@@ -462,9 +488,9 @@ func processLiveChatPage(ctx context.Context, app chatApp, ngWordConfig workspac
 			continue
 		}
 
-		messageCtx := ctx
+		messageCtx := workspaceapp.WithSourceLiveChatID(ctx, page.Next.LiveChatID)
 		if chatMessageIsDelayed(chatMessage, time.Now()) {
-			messageCtx = workspaceapp.WithDelayedMessage(ctx)
+			messageCtx = workspaceapp.WithDelayedMessage(messageCtx)
 		}
 		message := youtubebot.ExtractTextMessageByAuthor(chatMessage)
 		channelID := youtubebot.ExtractAuthorChannelID(chatMessage)
@@ -479,46 +505,18 @@ func processLiveChatPage(ctx context.Context, app chatApp, ngWordConfig workspac
 	}
 }
 
-// ngWordLoadTimeout は、起動時の NG ワードの読み取り全体の期限。要求 3 回分（wordsreader の要求ごとの期限 10 秒）の長さにする。
-const ngWordLoadTimeout = 30 * time.Second
-
-func loadNGWordConfig(
-	ctx context.Context,
-	clientOption option.ClientOption,
-	spreadsheetID string,
-) (workspaceapp.NGWordConfig, error) {
-	// NOTE: ctx は、認証トークンの更新を含むスプレッドシートの通信すべてに使われる。要求ごとの期限（wordsreader）に加えて、
-	// 読み取り全体にも期限を付け、トークンの更新の応答が止まったときも起動が止まり続けないようにする。
-	ctx, cancel := context.WithTimeout(ctx, ngWordLoadTimeout)
-	defer cancel()
-
-	slog.InfoContext(ctx, "initializing spreadsheet reader...")
-
-	wordsReader, err := wordsreader.NewSpreadsheetReader(ctx, clientOption, spreadsheetID, "01", "02")
+// loadNGWords は、NG ワードのシートを読み、以後の読み直しに使う ngWords を返す。
+func loadNGWords(ctx context.Context, clientOption option.ClientOption, spreadsheetID string, owner ownerNotifier) (*ngWords, error) {
+	slog.InfoContext(ctx, "reading NG words...")
+	reader, err := wordsreader.NewSpreadsheetReader(ctx, spreadsheetID, "01", "02", clientOption)
 	if err != nil {
-		return workspaceapp.NGWordConfig{}, fmt.Errorf("in NewSpreadsheetReader(): %w", err)
+		return nil, fmt.Errorf("in NewSpreadsheetReader(): %w", err)
 	}
-
-	slog.InfoContext(ctx, "reading block regexes...")
-
-	blockRegexesForChatMessage, blockRegexesForChannelName, err := wordsReader.ReadBlockRegexes(ctx)
-	if err != nil {
-		return workspaceapp.NGWordConfig{}, fmt.Errorf("in ReadBlockRegexes(): %w", err)
+	words := &ngWords{read: reader.Read, owner: owner}
+	if err := words.load(ctx); err != nil {
+		return nil, fmt.Errorf("read NG words: %w", err)
 	}
-
-	slog.InfoContext(ctx, "reading notification regexes...")
-
-	notificationRegexesForChatMessage, notificationRegexesForChannelName, err := wordsReader.ReadNotificationRegexes(ctx)
-	if err != nil {
-		return workspaceapp.NGWordConfig{}, fmt.Errorf("in ReadNotificationRegexes(): %w", err)
-	}
-
-	return workspaceapp.NewNGWordConfig(
-		blockRegexesForChatMessage,
-		blockRegexesForChannelName,
-		notificationRegexesForChatMessage,
-		notificationRegexesForChannelName,
-	), nil
+	return words, nil
 }
 
 // run は、Bot を起動して終了コードを返す。

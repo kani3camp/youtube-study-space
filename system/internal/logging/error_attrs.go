@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/openai/openai-go/v2"
+	"golang.org/x/oauth2"
 	"google.golang.org/api/googleapi"
 	"google.golang.org/grpc/status"
 )
@@ -19,8 +20,8 @@ import (
 // 型の検査だけで値を決め、err.Error() や各SDKのメッセージ・本文・URLは使わない。
 // 認証情報、メールアドレス、チャンネルID、チャット本文、作業名などが混ざり得るためである。
 // 返す属性は次のとおり（該当しないものは含めない）。
-//   - error_kind: timeout / canceled / grpc / http / openai / aws_api / net_timeout / unknown
-//   - error_code: gRPCコード名、googleapiの先頭reason、OpenAI/AWSのエラーコード
+//   - error_kind: timeout / canceled / grpc / http / oauth2 / openai / aws_api / net_timeout / unknown
+//   - error_code: gRPCコード名、googleapiの先頭reason、OAuth2/OpenAI/AWSのエラーコード
 //   - error_status: HTTPステータスコード
 //   - error_type: 最も内側のエラーのGo型名
 //
@@ -90,6 +91,14 @@ func classifyError(err error) (kind, code string, httpStatus int) {
 			code = sanitizeCode(googleErr.Errors[0].Reason)
 		}
 		return "http", code, googleErr.Code
+	}
+
+	var oauthErr *oauth2.RetrieveError
+	if errors.As(err, &oauthErr) {
+		if oauthErr.Response != nil {
+			httpStatus = oauthErr.Response.StatusCode
+		}
+		return "oauth2", sanitizeCode(oauthErr.ErrorCode), httpStatus
 	}
 
 	if st, ok := status.FromError(err); ok {

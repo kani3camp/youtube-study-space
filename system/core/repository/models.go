@@ -104,6 +104,11 @@ type CredentialsConfigDoc struct {
 
 	YoutubeLiveChatID            string `firestore:"youtube-live-chat-id"`
 	YoutubeLiveChatNextPageToken string `firestore:"youtube-live-chat-next-page-token"`
+
+	// BotActiveAt は、Bot のチャットの処理のループが最後に進んだ時刻。配信監視の Lambda が、Bot の停止に気づくために読む。
+	// 認証情報ではないが、取得位置の保存に相乗りして書き込みを増やさないよう、同じ文書に置く。
+	// NOTE: 文書の更新時刻では代わりにならない。中身が同じ保存では進まず、Bot 以外の更新（配信の切り替わりなど）では進むため。
+	BotActiveAt time.Time `firestore:"bot-active-at"`
 }
 
 // LiveChatPosition は、どのライブチャットのどこまでを取得したかを表す。
@@ -111,6 +116,41 @@ type CredentialsConfigDoc struct {
 type LiveChatPosition struct {
 	LiveChatID string
 	PageToken  string
+}
+
+// LiveStreamWatchNotice は、続いている1つの異常と、それを知らせた記録。異常がないときはゼロ値。
+type LiveStreamWatchNotice struct {
+	Since          time.Time `firestore:"since"` // 最初に見つけた時刻
+	LastNotifiedAt time.Time `firestore:"last-notified-at"`
+	NotifiedKind   string    `firestore:"notified-kind"` // 最後に知らせた異常の種類
+	Count          int       `firestore:"count"`         // 同じ種類の異常を知らせた回数。0 のときは、まだ知らせていない
+}
+
+// LiveStreamWatchStateDoc は、配信監視の Lambda が次の回へ引き継ぐ通知の記録（config/live-stream-watch-state）。
+// 異常がないときはゼロ値。サーバーだけが読み書きする。
+type LiveStreamWatchStateDoc struct {
+	Problem      LiveStreamWatchNotice `firestore:"problem"`       // 配信の異常
+	CheckFailure LiveStreamWatchNotice `firestore:"check-failure"` // 確認そのものの失敗
+	BotStopped   LiveStreamWatchNotice `firestore:"bot-stopped"`   // Bot の停止
+	// NoBroadcastSince は、配信中の枠がない状態が続いている始まりの時刻。枠があると確かめられたら空にする。
+	// 配信の異常の通知の記録（Problem）とは別に持つ。別の異常を知らせた後で枠がなくなっても、枠がない長さを数えられるようにするため。
+	NoBroadcastSince time.Time `firestore:"no-broadcast-since"`
+	SavedAt          time.Time `firestore:"saved-at"`
+}
+
+// ErrLiveStreamWatchStateChanged は、配信監視の記録が、読んだ後にほかの回に書き換えられていたことを表す。
+var ErrLiveStreamWatchStateChanged = errors.New("live stream watch state changed")
+
+// Equal は、時刻を time.Equal で比べる（Firestore から読んだ時刻は UTC になるため、== では比べられない）。
+func (n LiveStreamWatchNotice) Equal(other LiveStreamWatchNotice) bool {
+	return n.Since.Equal(other.Since) && n.LastNotifiedAt.Equal(other.LastNotifiedAt) &&
+		n.NotifiedKind == other.NotifiedKind && n.Count == other.Count
+}
+
+// Equal は、記録の中身が同じかを返す。
+func (s LiveStreamWatchStateDoc) Equal(other LiveStreamWatchStateDoc) bool {
+	return s.Problem.Equal(other.Problem) && s.CheckFailure.Equal(other.CheckFailure) && s.BotStopped.Equal(other.BotStopped) &&
+		s.NoBroadcastSince.Equal(other.NoBroadcastSince) && s.SavedAt.Equal(other.SavedAt)
 }
 
 type SeatState string

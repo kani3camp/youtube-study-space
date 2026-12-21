@@ -60,3 +60,18 @@ func TestLimiter_ConcurrentUseIsRaceFree(t *testing.T) {
 	}
 	wg.Wait()
 }
+
+func TestLimiter_WouldAllowMatchesTryAcquireWithoutRecording(t *testing.T) {
+	var limiter Limiter
+	now := time.Date(2026, time.January, 1, 10, 0, 0, 0, time.UTC)
+
+	require.True(t, limiter.WouldAllow("user_a", now))
+	require.True(t, limiter.WouldAllow("user_a", now), "確認だけでは枠を使わない")
+	require.True(t, limiter.TryAcquire("user_a", now))
+
+	assert.False(t, limiter.WouldAllow("user_b", now.Add(GlobalInterval-time.Second)), "全体の間隔内")
+	assert.True(t, limiter.WouldAllow("user_b", now.Add(GlobalInterval)))
+	assert.False(t, limiter.WouldAllow("user_a", now.Add(UserInterval-time.Second)), "同じ人は10分未満なら返さない")
+	assert.True(t, limiter.WouldAllow("user_a", now.Add(UserInterval)))
+	assert.NotContains(t, limiter.lastByUser, "user_b")
+}

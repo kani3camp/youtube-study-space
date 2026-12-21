@@ -3,6 +3,8 @@ package hintjudge
 import (
 	"strings"
 	"time"
+
+	"app.modules/core/openaiapi"
 )
 
 // 環境変数名。
@@ -10,7 +12,7 @@ const (
 	// EnvMode は動作モード（off / count）を選ぶ Bot の環境変数。未設定は off と同じ。
 	EnvMode = "CHAT_HINT_JUDGE_MODE"
 	// EnvAPIKey は count のときだけ読む OpenAI の API キー。
-	EnvAPIKey = "OPENAI_API_KEY"
+	EnvAPIKey = openaiapi.EnvAPIKey
 )
 
 // Mode は判定の動作モード。返信するモードは存在しない。

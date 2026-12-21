@@ -15,8 +15,7 @@ export const MENU_CATALOG_RETRY_MS = 15_000
 export const MENU_CATALOG_REQUEST_TIMEOUT_MS = 15_000
 
 type Response =
-	| { configured: false }
-	| { configured: true; catalog: MenuCatalog | undefined }
+	{ configured: false } | { configured: true; catalog: MenuCatalog | undefined }
 
 /** サーバーの応答を検査する。形が違えば undefined（今の状態を変えない）。取得先の URL は含まれない。 */
 const readResponse = (json: unknown): Response | undefined => {

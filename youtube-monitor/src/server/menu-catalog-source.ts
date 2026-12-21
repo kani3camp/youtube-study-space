@@ -39,8 +39,7 @@ class FetchFailure extends Error {
 }
 
 export type MenuCatalogSnapshot =
-	| { configured: false }
-	| { configured: true; catalog: MenuCatalog | undefined }
+	{ configured: false } | { configured: true; catalog: MenuCatalog | undefined }
 
 type MenuCatalogSourceOptions = {
 	/** 取得先。設定がなければ undefined か空。呼ぶたびに読む（テストと運用での差し替えのため）。 */

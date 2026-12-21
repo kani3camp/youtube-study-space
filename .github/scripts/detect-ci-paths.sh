@@ -5,7 +5,6 @@ set -euo pipefail
 readonly CI_GROUPS=(
 	system
 	room_image_prompt
-	menu_image_generator
 	video_maker_simulator
 	figma_plugin
 	youtube_monitor
@@ -21,7 +20,6 @@ readonly CI_GROUPS=(
 
 system=false
 room_image_prompt=false
-menu_image_generator=false
 video_maker_simulator=false
 figma_plugin=false
 youtube_monitor=false
@@ -53,7 +51,6 @@ EOF
 set_all_groups() {
 	system=true
 	room_image_prompt=true
-	menu_image_generator=true
 	video_maker_simulator=true
 	figma_plugin=true
 	youtube_monitor=true
@@ -135,10 +132,6 @@ classify_path() {
 			room_image_prompt=true
 			matched=true
 			;;
-		tools/menu-image-generator/*)
-			menu_image_generator=true
-			matched=true
-			;;
 		tools/video-maker/1000-minutes-simulator/*)
 			video_maker_simulator=true
 			matched=true
@@ -160,7 +153,6 @@ classify_path() {
 			youtube_monitor=true
 			mypage=true
 			docs_site=true
-			menu_image_generator=true
 			video_maker_simulator=true
 			matched=true
 			;;
@@ -265,7 +257,6 @@ group_value() {
 	case "$1" in
 		system) printf '%s' "$system" ;;
 		room_image_prompt) printf '%s' "$room_image_prompt" ;;
-		menu_image_generator) printf '%s' "$menu_image_generator" ;;
 		video_maker_simulator) printf '%s' "$video_maker_simulator" ;;
 		figma_plugin) printf '%s' "$figma_plugin" ;;
 		youtube_monitor) printf '%s' "$youtube_monitor" ;;

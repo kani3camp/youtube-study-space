@@ -41,3 +41,25 @@ func TestNewNGWordConfig_ClonesSlices(t *testing.T) {
 		t.Fatalf("notificationRegexesForChannelName[0] = %q, want %q", got, want)
 	}
 }
+
+func TestNGWordConfig_AllowsWorkName(t *testing.T) {
+	cfg := NewNGWordConfig([]string{"あい"}, []string{"漢検"}, []string{"うえ"}, []string{"簿記"})
+
+	for workName, want := range map[string]bool{
+		"":         true,
+		"漢検と簿記":    true, // チャンネル名用の NG ワードは作業名には使わない
+		"あ35分い":    true,
+		"あい":       false, // 時間を除いてつながった、ブロック対象の NG ワード
+		"うえ":       false, // 通知対象の NG ワード
+		"漢検 あいの復習": false,
+	} {
+		if got := cfg.allowsWorkName(workName); got != want {
+			t.Errorf("allowsWorkName(%q) = %v, want %v", workName, got, want)
+		}
+	}
+
+	broken := NewNGWordConfig(nil, nil, []string{"("}, nil)
+	if broken.allowsWorkName("漢検") {
+		t.Error("allowsWorkName() = true for an unusable regex, want false")
+	}
+}
