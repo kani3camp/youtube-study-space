@@ -38,19 +38,18 @@ describe('contact destinations and request guidance', () => {
 		expect(html).toContain('href="/privacy"')
 		expect(html).not.toContain('href="/login')
 	})
-	it('links both cards to the fixed shared form for known projects and keeps proof out of the form URL', () => {
+	it('offers the fixed shared form once for known projects and keeps proof out of the form URL', () => {
 		vi.stubEnv('VITE_FIREBASE_PROJECT_ID', 'test-youtube-study-space')
 		const html = markup({ proofRef: 'synthetic-private-proof' })
 		expect(html).toContain('synthetic-private-proof')
-		expect(html.match(/class="button primary"/g)).toHaveLength(2)
+		expect(html.match(/class="button primary"/g)).toHaveLength(1)
 		const hrefs = [...html.matchAll(/href="([^"]+)"/g)].map((match) => match[1])
 		expect(
 			hrefs.filter((href) => href.startsWith('https://docs.google.com/')),
 		).toEqual([
 			'https://docs.google.com/forms/d/e/1FAIpQLScKyaOQSxKIxs1znN72MlrDwHmJoQ94MnEuUK9UKD_fgqHEzg/viewform',
-			'https://docs.google.com/forms/d/e/1FAIpQLScKyaOQSxKIxs1znN72MlrDwHmJoQ94MnEuUK9UKD_fgqHEzg/viewform',
 		])
-		expect(html.match(/お問い合わせフォームを開く/g)).toHaveLength(2)
+		expect(html.match(/お問い合わせフォームを開く/g)).toHaveLength(1)
 		expect(html).toContain('href="/privacy">プライバシーポリシー</a>')
 		expect(html).toContain('運営者・サービスの公開表記：らいど開発')
 		for (const href of hrefs) {
@@ -77,6 +76,9 @@ describe('contact destinations and request guidance', () => {
 		expect(html).toContain('受付時の連絡先へお知らせします。')
 		expect(html).toContain('回答を受け取れる連絡先')
 		expect(html).toContain('認証手続きを利用できない場合も')
-		expect(html).toContain('ログインを、ご依頼の条件にはしません。')
+		expect(html).toContain(
+			'マイページにログインしていなくてもご依頼いただけます。',
+		)
+		expect(html).not.toContain('窓口')
 	})
 })

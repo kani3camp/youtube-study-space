@@ -5,6 +5,7 @@ import { getElapsedRatio } from '../lib/seat-time'
 import * as styles from '../styles/SeatsPage.styles'
 import type { Seat, SeatState as SeatStateValue } from '../types/api'
 import type { RoomLayout } from '../types/room-layout'
+import SceneRoom from './SceneRoom'
 import SeatBox from './SeatBox'
 
 export type LayoutPageProps = {
@@ -21,13 +22,19 @@ export const SeatState = {
 	Break: 'break',
 } as const satisfies Record<string, SeatStateValue>
 
-const SeatsPage: FC<LayoutPageProps> = ({
+type SeatsPageProps = LayoutPageProps & {
+	/** 次に表示するページの場合はtrue。3Dで描いた部屋の絵を先に読み込む。 */
+	preload?: boolean
+}
+
+const SeatsPage: FC<SeatsPageProps> = ({
 	roomLayout,
 	usedSeats,
 	firstSeatId,
 	display,
 	memberOnly,
 	menuImageMap,
+	preload = false,
 }) => {
 	const roomShape = useMemo(() => {
 		const frameWidth = Constants.screenWidth - Constants.sideBarWidth
@@ -57,12 +64,12 @@ const SeatsPage: FC<LayoutPageProps> = ({
 	)
 	const seatPositions = useMemo(
 		() =>
-			roomLayout.seats.map((seat) => ({
+			(roomLayout.scene ?? roomLayout).seats.map((seat) => ({
 				x: (100 * seat.x) / roomLayout.room_shape.width,
 				y: (100 * seat.y) / roomLayout.room_shape.height,
 				rotate: seat.rotate,
 			})),
-		[roomLayout.room_shape, roomLayout.seats],
+		[roomLayout],
 	)
 	const partitionShapes = useMemo(
 		() =>
@@ -139,21 +146,42 @@ const SeatsPage: FC<LayoutPageProps> = ({
 		/>
 	))
 
-	return (
-		<div
-			css={styles.roomLayout}
-			style={
-				display
-					? {
-							display: 'block',
-							width: roomShape.widthPx,
-							height: roomShape.heightPx,
-						}
-					: {
-							display: 'none',
-						}
+	const roomStyle = display
+		? {
+				display: 'block',
+				width: roomShape.widthPx,
+				height: roomShape.heightPx,
 			}
-		>
+		: {
+				display: 'none',
+			}
+
+	if (roomLayout.scene) {
+		return (
+			<SceneRoom
+				scene={roomLayout.scene}
+				nightLight={roomLayout.night_light === true}
+				roomShape={roomLayout.room_shape}
+				display={display}
+				preload={preload}
+				occupiedSeatIds={
+					new Set(
+						usedSeats.map(
+							({ seat_id }) => roomLayout.seats[seat_id - firstSeatId]?.id,
+						),
+					)
+				}
+				style={roomStyle}
+			>
+				{seatList}
+
+				{partitionList}
+			</SceneRoom>
+		)
+	}
+
+	return (
+		<div css={styles.roomLayout} style={roomStyle}>
 			{roomLayout.floor_image && (
 				<>
 					<Image

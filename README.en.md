@@ -10,11 +10,13 @@
 
 <p>
   <a href="https://www.youtube.com/channel/UCXuD2XmPTdpVy7zmwbFVZWg/live"><img alt="YouTube Live" src="https://img.shields.io/badge/YouTube-Enter%20the%20live%20room-FF0000?logo=youtube&logoColor=white"></a>
-  <a href="https://kani3camp.github.io/youtube-study-space/"><img alt="Command guide" src="https://img.shields.io/badge/Guide-Chat%20commands-4A66C7?logo=readthedocs&logoColor=white"></a>
+  <a href="https://kani3camp.github.io/youtube-study-space/en/"><img alt="Command guide" src="https://img.shields.io/badge/Guide-Chat%20commands-4A66C7?logo=readthedocs&logoColor=white"></a>
   <a href="https://github.com/kani3camp/youtube-study-space/issues/new/choose"><img alt="Report a problem" src="https://img.shields.io/badge/Feedback-Open%20an%20issue-2F8F74?logo=github&logoColor=white"></a>
 </p>
 
-[Enter the live room](https://www.youtube.com/channel/UCXuD2XmPTdpVy7zmwbFVZWg/live) · [Read the command guide](https://kani3camp.github.io/youtube-study-space/) · [日本語](./README.md)
+[Enter the live room](https://www.youtube.com/channel/UCXuD2XmPTdpVy7zmwbFVZWg/live) · [Read the command guide](https://kani3camp.github.io/youtube-study-space/en/) · [日本語](./README.md)
+
+<sub>Command guide by language: [English](https://kani3camp.github.io/youtube-study-space/en/) · [日本語](https://kani3camp.github.io/youtube-study-space/) · [한국어](https://kani3camp.github.io/youtube-study-space/ko/) · [繁體中文](https://kani3camp.github.io/youtube-study-space/zh-Hant/)</sub>
 
 </div>
 
@@ -57,8 +59,8 @@ You can also include a work name and an automatic exit time:
 | Check your current information | `!info` |
 | Leave the room | `!out` |
 
-The command system has more options, including selecting a seat, extending a session, viewing rankings, ordering virtual menu items, and using member-only seats.
-See the **[full command guide](https://kani3camp.github.io/youtube-study-space/)** for details and language options.
+The command system has more options, including selecting a seat, extending a session, ordering virtual menu items, and using member-only seats.
+See the **[full command guide](https://kani3camp.github.io/youtube-study-space/en/)** for details and language options.
 
 ## What makes the room different
 
@@ -66,7 +68,7 @@ See the **[full command guide](https://kani3camp.github.io/youtube-study-space/)
 - **Uses your existing YouTube experience** — no separate Study Space account or custom app is required.
 - **Visible shared presence** — participants occupy seats in the room and can display what they are doing.
 - **Flexible sessions** — set a task, choose a duration, take breaks, resume, or extend your time.
-- **Personal activity features** — check work information and participate in rankings.
+- **Personal activity features** — check your work information and how many days in a row you have joined.
 - **Member spaces** — YouTube members can use dedicated member-only seats.
 - **Automatic room management** — seat allocation, time limits, live-state checks, and routine maintenance are handled by the system.
 
@@ -133,7 +135,7 @@ Please remove personal information, access tokens, private messages, and anythin
 ## Links
 
 - **[Enter the live room](https://www.youtube.com/channel/UCXuD2XmPTdpVy7zmwbFVZWg/live)**
-- **[Command guide](https://kani3camp.github.io/youtube-study-space/)**
+- **[Command guide](https://kani3camp.github.io/youtube-study-space/en/)**
 - **[Public project information](https://youtube-study-space.notion.site/5021213988a34747a7513f1067deb76d)**
 - **[Discord community](https://discord.gg/h9SenAvawT)**
 - **[Development story on Zenn](https://zenn.dev/soraride/articles/a546dbfc4bb6ee)**

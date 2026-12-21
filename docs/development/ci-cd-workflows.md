@@ -6,7 +6,7 @@ GitHub Actions のワークフローを「人間が実行したいユースケ�
 > [!NOTE]
 > - 本書は **設計と移行の現在地** を記録します。実クラウドでの成否は対象 Run の実行結果で確認してください。
 > - 本書の記述と実際のコードが異なる場合は、`dev`（本番は `main`）上の現行コード・ワークフロー・GitHub / GCP / AWS の実設定を優先します。
-> - AWS CDK（`aws-cdk/`）の DEV・本番デプロイは `deploy-aws-cdk.yml`（UC8）で実行できます（本番はコード・契約・ワークフロー実装済みで、AWS 側スタック適用・`RoleARN` 切替・`aws-cdk-prod-diff` Environment 作成の初回設定はオーナー承認後に実施）。境界と初回設定は [aws-cdk/README.md](../../aws-cdk/README.md#github-actions-からのデプロイoidc) を正本とし、手元からの `pnpm cdk:deploy` も引き続き使えます。
+> - AWS CDK（`aws-cdk/`）の DEV・本番デプロイは `deploy-aws-cdk.yml`（UC8）で実行できます（本番は、初回設定が済み、`AwsCdkStack` の `RoleARN` が専用実行ロールを指し、そのロールに `main` のコードと同じポリシーが適用されているときだけ動きます）。境界と初回設定は [aws-cdk/README.md](../../aws-cdk/README.md#github-actions-からのデプロイoidc) を正本とし、手元からの `pnpm cdk:deploy` も引き続き使えます。
 
 ---
 
@@ -27,7 +27,7 @@ GitHub Actions のワークフローを「人間が実行したいユースケ�
 | MyPage Operator deployer WIF | `deploy-mypage-maintenance.yml` + `mypage-operator-authenticated.yml`、`workflow_dispatch`、Environment `mypage-dev-operator`（本番は `main` と `mypage-prod-operator`） | 同上。DEV は [`operator_identity.py`](../../infra/mypage-platform/scripts/operator_identity.py)、本番は `modules/runtime/main.tf` |
 | MyPage Hosting deployer WIF | `deploy-mypage-frontend.yml` + `mypage-hosting-authenticated.yml`、`workflow_dispatch`、Environment `mypage-dev-hosting`（本番は `main` と `mypage-prod-hosting`） | DEV は [MyPage 配備手順](../mypage/release/README.md)、本番は `modules/runtime/main.tf`（条件式は `release_condition`） |
 | Maintenance invoker WIF | `workflow_ref == mypage-maintenance.yml@<env ref>`（最上位ワークフロー直接）、Environment `mypage-maintenance-<env>` | [`modules/runtime/main.tf`](../../infra/mypage-platform/modules/runtime/main.tf) |
-| AWS CDK deploy / diff role | 上記 `sub`（`deploy-aws-cdk.yml` + `aws-cdk-authenticated.yml`、`workflow_dispatch`）と `aud`・`actor_id` の完全一致。DEV は `refs/heads/dev`・`aws-cdk-dev-deploy` で DEV bootstrap ロールへの `sts:AssumeRole` のみ。本番は `refs/heads/main` で `diff`（`aws-cdk-prod-diff`、専用 diff テンプレート公開ロール + diff stack ロールのみ・実行権限なし）と `deploy`（`aws-cdk-prod-deploy`、`file`/`image-publishing` + 専用 deploy stack ロール + 制限実行ロール `youtube-study-space-aws-cdk-cfn-exec-prod`）に分離（コード・テンプレート実装済み、本番 AWS 適用と `aws-cdk-prod-diff` 作成はオーナーの初回設定待ち） | [`deploy/github-deploy-targets.json`](../../aws-cdk/deploy/github-deploy-targets.json) / [`github-oidc-deploy-stack.ts`](../../aws-cdk/lib/github-oidc-deploy-stack.ts) / [`github-production-execution.ts`](../../aws-cdk/lib/github-production-execution.ts) |
+| AWS CDK deploy / diff role | 上記 `sub`（`deploy-aws-cdk.yml` + `aws-cdk-authenticated.yml`、`workflow_dispatch`）と `aud`・`actor_id` の完全一致。DEV は `refs/heads/dev`・`aws-cdk-dev-deploy` で DEV bootstrap ロールへの `sts:AssumeRole` のみ。本番は `refs/heads/main` で `diff`（`aws-cdk-prod-diff`、専用 diff テンプレート公開ロール + diff stack ロールのみ・実行権限なし）と `deploy`（`aws-cdk-prod-deploy`、`file`/`image-publishing` + 専用 deploy stack ロール + 制限実行ロール `youtube-study-space-aws-cdk-cfn-exec-prod`）に分離。両方の stack ロールは、実行ロール 1 つの設定を読む `iam:GetRole`・`iam:ListRolePolicies`・`iam:ListAttachedRolePolicies`・`iam:GetRolePolicy` も持つ（下記 UC8 の確認に使う） | [`deploy/github-deploy-targets.json`](../../aws-cdk/deploy/github-deploy-targets.json) / [`github-oidc-deploy-stack.ts`](../../aws-cdk/lib/github-oidc-deploy-stack.ts) / [`github-production-execution.ts`](../../aws-cdk/lib/github-production-execution.ts) |
 
 ### 新ワークフローへ移行する際の必須手順
 
@@ -65,7 +65,8 @@ GitHub Actions のワークフローを「人間が実行したいユースケ�
 | [`mypage-backend-authenticated.yml`](../../.github/workflows/mypage-backend-authenticated.yml) | API Service と maintenance Job の同一 digest 同期デプロイ | **分割** | `deploy-mypage-api.yml`（Service のみ）と `deploy-mypage-maintenance.yml`（Job のみ）へ分割 |
 | [`mypage-maintenance.yml`](../../.github/workflows/mypage-maintenance.yml) | UC7 メンテナンスモードの ON / OFF | **残す（認証分離）** | 最上位ワークフロー名は維持し、認証ジョブを reusable workflow へ分離して WIF condition に `job_workflow_ref` を追加 |
 | `gcp-user-activity-schema-audit.yml` | 読み取り専用 schema audit（`false` で無効化済み） | **撤去（#8）** | 2026 年の一回限りの監査（PR #1238）用だったため撤去。結果は [`user-activity-history-canonicalization.md`](../../infra/gcp/docs/user-activity-history-canonicalization.md) に保存 |
-| `codeql-*`、`deploy-docs.yml`、`base-image-update-report.yml`、`formal-spec-report.yml` | 本 Issue の対象外 | 対象外 | 変更なし |
+| `codeql-*`、`base-image-update-report.yml`、`formal-spec-report.yml` | 本 Issue の対象外 | 対象外 | 変更なし |
+| [`deploy-docs.yml`](../../.github/workflows/deploy-docs.yml) | 利用ガイド（`docs-site`）の GitHub Pages 公開 | 対象外（クラウド資格情報なし） | 公開方式のみ別途見直し済み（[3.8](#38-利用ガイドの公開deploy-docsyml)） |
 
 ### 2.2 資格情報付き workflow の棚卸し詳細
 
@@ -114,7 +115,7 @@ GitHub Actions のワークフローを「人間が実行したいユースケ�
 | **UC5** | `deploy-mypage-api.yml`（`Deploy MyPage API`） | `workflow_dispatch` | `environment`、`mode=build-and-deploy\|deploy-existing\|build-only`、`image_digest`、`image_source_sha` | dev / prod |
 | **UC6** | `deploy-mypage-maintenance.yml`（`Deploy Maintenance Operator`） | `workflow_dispatch` | `environment`、`mode=build-and-deploy\|deploy-existing`、`image_digest`、`image_source_sha` | dev / prod |
 | **UC7** | `mypage-maintenance.yml`（`Set Maintenance Mode`） | `workflow_dispatch` | `environment`、`enabled` | dev / prod |
-| **UC8** | `deploy-aws-cdk.yml`（`Deploy AWS CDK`） | `workflow_dispatch` | `environment=development\|production`、`mode=diff\|deploy`、`approve_security_changes`（DEV のみ、本番は常時拒否）、`approved_sha`（DEV 承認時および本番 deploy 全実行で実行コミットと一致必須） | dev / prod（本番は初回オーナー設定後に有効化） |
+| **UC8** | `deploy-aws-cdk.yml`（`Deploy AWS CDK`） | `workflow_dispatch` | `environment=development\|production`、`mode=diff\|deploy`、`approve_security_changes`（DEV のみ、本番は常時拒否）、`approved_sha`（DEV 承認時および本番 deploy 全実行で実行コミットと一致必須） | dev / prod（本番は `diff` と `deploy` の両方で、実行ロールの権限に過不足がなく、適用済みで、ほかのポリシーが付いていないことも確かめる。一致しなければ `FAILURE execution-role-unverified`） |
 
 - 内部用 reusable workflow（`gcp-terraform-authenticated.yml` 等）には `workflow_dispatch` を持たせません。
 - 選択入力のある手動 workflow では、`run-name` に選択肢が固定された主要入力（`environment`・`operation`・`mode` など）を表示し、各 Run の Job Summary（**手動実行の入力値**）に全入力の値と既定値を表で残します。空文字・`false`・既定値と同じ値も区別して表示し、`ref`・`sha`・`actor` は選択入力とは別の表に出します。
@@ -217,7 +218,9 @@ GitHub Settings → Actions → Policies（2026-10-31 オーナー設定。AWS C
 
 ### 3.7 デプロイ経路の変更の目印（Deploy Path Guard）
 
-`dev` は必須承認数 0 で CODEOWNERS もなく、PR の多くはオーナーと同じアカウントでエージェントが作るため、承認を必須にしても歯止めになりません。そこで、デプロイ経路に関わるファイルを変更した PR を CI で目立たせて、見落としを防ぎます。**マージは止めません。**
+`dev` は必須承認数 0 で、GitHub のルールセットがオーナーの Approve を強制するのは `.github/CODEOWNERS` に一致するパスだけです。そこで、デプロイ経路に関わるファイルを変更した PR を CI でも目立たせて、見落としを防ぎます。**このガードはマージを止めません。**
+
+これとは別に、[`.github/CODEOWNERS`](../../.github/CODEOWNERS) は、[`AGENTS.md`](../../AGENTS.md) の Merge boundary のオーナーの Approve が要るカテゴリのうち、エージェントの指示、CI/CD・インフラ・配備、認可・セキュリティルール、削除の専用実装と文書のパスをオーナーに割り当てます。GitHub がオーナーの Approve までマージを止めるのは、ルールセットで `require_code_owner_review` を有効にした対象ブランチだけです。
 
 - **仕組み**: `ci.yml` の `Deploy Path Guard` ジョブが PR の差分（`base...head`、改名は元のパスも対象）を [`deploy-paths.json`](../../.github/scripts/deploy-paths.json) と照らし合わせ、該当すれば次を出します。判定は [`deploy_path_guard.py`](../../.github/scripts/deploy_path_guard.py) が行い、[`test_ci_deploy_path_guard.py`](../../.github/scripts/test_ci_deploy_path_guard.py) で検証しています。
   - warning アノテーション（全体で 1 件と、ファイルごとに最大 9 件。ファイルごとのものは PR の「Files changed」にも表示されます）
@@ -232,7 +235,7 @@ GitHub Settings → Actions → Policies（2026-10-31 オーナー設定。AWS C
 
 | 区分 | パス | 対象にする理由 |
 | --- | --- | --- |
-| AWS CDK の認証付きワークフローと事前検査 | `.github/workflows/deploy-aws-cdk.yml`、`.github/workflows/aws-cdk-authenticated.yml`、`.github/workflows/ci-infra.yml`、`.github/scripts/aws_cdk_deploy.py`、`.github/scripts/test_ci_aws_cdk_deploy.py` | AWS 資格情報を取得する経路と、資格情報の取得前に同じ Run で動く検査（`ci-infra.yml`）、その境界を固定するテストです。DEV の CDK 実行ロールは当面、管理者権限を持ちます（縮小は [Issue #1740](https://github.com/kani3camp/youtube-study-space/issues/1740)。本番は専用制限実行ロール + `diff`/`deploy` 分離で実装済み）。 |
+| AWS CDK の認証付きワークフローと事前検査 | `.github/workflows/deploy-aws-cdk.yml`、`.github/workflows/aws-cdk-authenticated.yml`、`.github/workflows/ci-infra.yml`、`.github/scripts/aws_cdk_deploy.py`、`.github/scripts/test_ci_aws_cdk_deploy.py` | AWS 資格情報を取得する経路と、資格情報の取得前に同じ Run で動く検査（`ci-infra.yml`）、その境界を固定するテストです。DEV の CDK 実行ロールは当面、管理者権限を持ちます（縮小は [Issue #1740](https://github.com/kani3camp/youtube-study-space/issues/1740)。本番は専用制限実行ロール + `diff`/`deploy` 分離で実装済み）。本番の実行ロールに必要な権限は合成したテンプレートから求め、ポリシーとの過不足を `aws-cdk` の CI テストで検出します（[実行ロールの権限を変えるとき](../../aws-cdk/README.md#実行ロールの権限を変えるとき)）。 |
 | AWS CDK のアプリ・デプロイ先・依存 | `aws-cdk/**` | 管理者権限で synth / deploy されるコード、デプロイ先の正本（`deploy/github-deploy-targets.json`）、依存（`package.json`・`pnpm-lock.yaml`）です。テストは OIDC trust を固定する契約、README は境界と手順の正本のため、一部を除外せず全体を対象にします（除外の一覧を保守すると、新しいファイルの漏れが起きやすいためです）。 |
 | AWS CDK のデプロイで使う実行環境とイメージ定義 | `.node-version`、`system/Dockerfile.lambda`、`system/Dockerfile.fargate`、`system/.dockerignore` | CDK デプロイのジョブ（AWS 資格情報あり）が使う Node.js のバージョンと、そのジョブでビルドするイメージの定義です。`system/` のアプリケーションコードは対象外です。 |
 | デプロイ経路の目印の仕組み | `.github/scripts/deploy-paths.json`、`.github/scripts/deploy_path_guard.py`、`.github/scripts/test_ci_deploy_path_guard.py`、`.github/scripts/check-ci-results.py`、`.github/workflows/ci.yml` | 仕組みを弱める・無効にする変更を検知するためです。 |
@@ -257,6 +260,23 @@ GitHub Settings → Actions → Policies（2026-10-31 オーナー設定。AWS C
 - `pull_request` のワークフローは PR 側の定義で動きます。そのため、`ci.yml` から判定ジョブを消した PR には、その PR 自体に警告が出ません。`pull_request_target` や新しいワークフローを使わない方針のため、これは防げません。Checks に `Deploy Path Guard` がない PR は、この状態を疑ってください。
 - 判定はファイルのパスだけで行い、内容は読みません。対象外のファイルからデプロイ経路に影響する変更（例: CDK が読み込む `system/` のコード）は警告されません。
 - `workflow_dispatch` など PR 以外の実行では判定しません。
+
+### 3.8 利用ガイドの公開（deploy-docs.yml）
+
+利用ガイドは、GitHub Pages の **Source = GitHub Actions** で公開します（`gh-pages` ブランチへの push は使いません）。`deploy-docs.yml` は 2 ジョブに分かれています。
+
+| ジョブ | 権限 | 役割 |
+| --- | --- | --- |
+| `build` | `contents: read`、checkout は `persist-credentials: false` | 依存導入と `pnpm build`、`docs-site/build` を Pages 成果物（保持 1 日、隠しファイル込み）として保存 |
+| `deploy` | `pages: write`、`id-token: write`（`contents` なし） | Environment `github-pages` で成果物を公開するだけ。checkout・依存導入・ビルドはしない |
+
+必要な GitHub 側の設定（オーナー作業）:
+
+- Settings → Pages → Build and deployment → Source を **GitHub Actions** にする。
+- Settings → Environments → `github-pages` の Deployment branches は `main` だけにする（`release` ブランチは存在せず、`dev`・`docusaurus`・`gh-pages` は公開に使わない）。
+- Settings → Actions → General の OIDC の `sub` の設定（`environment` を含む）は変えない。AWS / GCP の信頼条件の前提です。`deploy` は Environment を持つため、この設定でもトークンを取得できます。旧方式（Source = Deploy from a branch）では GitHub が自動で動かす `pages-build-deployment` の build ジョブに Environment がなく、`the claim 'environment' cannot be null or empty` で失敗していました。
+
+緑の Run は公開完了の証拠になりません。`deploy` ジョブの Environment URL（`https://kani3camp.github.io/youtube-study-space/`）を開き、変更した内容が表示されることを確かめてください（`Last-Modified` は補助に使います）。`deploy` が手順を1つも出さずに失敗したときは、Environment の許可ブランチに `main` があるかを先に見ます。成果物は 1 日で消えるため、やり直しは Run の再実行ではなく `main` での `workflow_dispatch` で行います。
 
 ---
 
@@ -361,7 +381,7 @@ PY
 | UC5 API | DEV で有効（[run 41146478688](https://github.com/kani3camp/youtube-study-space/actions/runs/41146478688)、Service のみ、trust は `deploy-mypage-api.yml` のみ、旧ルーターと自動 CD 撤去済み） | `deploy-mypage-api.yml` |
 | UC6 Operator | 実装済み・DEV で成功（run 41178451321 で build・Job 更新・読み戻し・受領記録まで確認） | `deploy-mypage-maintenance.yml` |
 | UC7 Maintenance mode | 実装済み（認証ジョブを reusable 化）。`google.subject` 修正の DEV 未適用と `MYPAGE_MAINTENANCE_WIF_PROVIDER` 未設定のため未成功 | `mypage-maintenance.yml` → `mypage-maintenance-authenticated.yml` |
-| UC8 AWS CDK | DEV で有効。本番（`diff`/`deploy` 分離・専用制限実行ロール・変更セット/テンプレート全体照合）はコード実装済みで、AWS スタック適用・`RoleARN` 切替・`aws-cdk-prod-diff` Environment 作成はオーナー承認後の初回設定待ち | `deploy-aws-cdk.yml` → `aws-cdk-authenticated.yml` |
+| UC8 AWS CDK | DEV で有効。本番（`diff`/`deploy` 分離・専用制限実行ロール・実行ロールの権限の確認・変更セット/テンプレート全体照合）は、`RoleARN` が専用実行ロールを指し、そのポリシーが適用済みのときだけ動く | `deploy-aws-cdk.yml` → `aws-cdk-authenticated.yml` |
 
 ---
 

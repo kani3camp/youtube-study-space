@@ -12,17 +12,20 @@ import {
 	Toolkit,
 } from '@aws-cdk/toolkit-lib'
 import * as cdk from 'aws-cdk-lib'
+import { Template } from 'aws-cdk-lib/assertions'
 import * as iam from 'aws-cdk-lib/aws-iam'
 import * as sns from 'aws-cdk-lib/aws-sns'
 import { configureApp } from '../lib/app'
 import { AwsCdkStack } from '../lib/aws-cdk-stack'
 import {
+	assertDescribesPreparedChangeSet,
 	assertProductionTemplateStructure,
 	changeSetDiffMethod,
 	classifyDiff,
 	classifyFailure,
 	compareProductionTemplates,
 	containsFnTransform,
+	createAwsCliProductionCfnClient,
 	deployChangeSetName,
 	diffParameters,
 	execute,
@@ -30,6 +33,7 @@ import {
 	isAllowedBootstrapImageUri,
 	isPublishableSummary,
 	matchesSynthesizedProductionTemplate,
+	mergeChangeSetPages,
 	PUBLISHED_LINES,
 	resolveBootstrapQualifier,
 	runFromEnvironment,
@@ -38,15 +42,19 @@ import {
 	stackSelector,
 	validateProductionChangeSet,
 	validateProductionChangeSetParameters,
+	verifyProductionExecutionRole,
 	type ProductionCfnClient,
 	type ToolkitLike,
 } from '../lib/github-deploy-runner'
-import { loadGitHubDeployTargets } from '../lib/github-deploy-targets'
+import { loadGitHubDeployTargets, productionRoles } from '../lib/github-deploy-targets'
 import {
+	executionPolicyDocument,
 	PRODUCTION_BATCH_TASK_DEFINITION,
 	PRODUCTION_LAMBDA_TARGETS,
 	PRODUCTION_SFN_POLICIES,
+	resolveExecutionTargets,
 } from '../lib/github-production-execution'
+import { sampleInventory } from './support/production-inventory'
 
 const config = loadGitHubDeployTargets()
 const target = config.targets.development
@@ -64,6 +72,7 @@ const ALLOWED_LINES = [
 	'RESULT failed',
 	'FAILURE security-approval-required',
 	'FAILURE disallowed-production-change',
+	'FAILURE execution-role-unverified',
 	'FAILURE unexpected-prompt',
 	'FAILURE prompt-declined',
 	'FAILURE synth-failed',
@@ -88,6 +97,7 @@ const expectPublishable = (lines: string[]) => {
 }
 
 const CHANGE_SET_NAME = 'gha-123-1'
+const executionRoleReady = () => {}
 
 const request = <T>(
 	code: string,
@@ -587,6 +597,192 @@ describe('runner entry', () => {
 	})
 })
 
+const appliedExecutionPolicy = () =>
+	executionPolicyDocument(
+		config,
+		resolveExecutionTargets(config, sampleInventory(), 'hnb659fds'),
+		productionRoles(prodTarget).sfnBoundary,
+	)
+
+const executionRoleResponse = (
+	args: string[],
+	applied: unknown = appliedExecutionPolicy(),
+	attachedPolicies: unknown[] = [],
+): string => {
+	if (args[1] === 'list-stack-resources') {
+		expect(args[args.indexOf('--stack-name') + 1]).toBe(config.stackName)
+		return JSON.stringify({ StackResourceSummaries: sampleInventory() })
+	}
+	expect([args[0], ...args.slice(2, 4)]).toEqual(['iam', '--role-name', prodTarget.executionRoleName])
+	switch (args[1]) {
+		case 'get-role':
+			return JSON.stringify({ Role: { RoleName: prodTarget.executionRoleName } })
+		case 'list-role-policies':
+			return JSON.stringify({ PolicyNames: ['UpdateLambdaAndBatchImagesOnly'] })
+		case 'list-attached-role-policies':
+			return JSON.stringify({ AttachedPolicies: attachedPolicies })
+		default:
+			expect([args[1], ...args.slice(4, 6)]).toEqual([
+				'get-role-policy',
+				'--policy-name',
+				'UpdateLambdaAndBatchImagesOnly',
+			])
+			return JSON.stringify({ PolicyDocument: applied })
+	}
+}
+
+describe('production execution role is verified before anything is executed', () => {
+	const failing = () => {
+		throw new ToolkitError('ExecutionRoleUnverified', SECRET)
+	}
+	const client = () => ({
+		getDeployedTemplate: jest.fn(),
+		getDeployedParameters: jest.fn(),
+		getChangeSetTemplate: jest.fn(),
+		describeChangeSet: jest.fn(),
+		purgeExistingGhaChangeSets: jest.fn(),
+		deleteChangeSet: jest.fn(),
+	})
+
+	test.each([
+		['a failed check', failing],
+		['a missing check', undefined],
+	])('diff keeps its result but fails on %s', async (_label, verify) => {
+		const diff = jest.fn(async () => ({}))
+		const lines = await execute(
+			{ diff, deploy: jest.fn() } as unknown as ToolkitLike,
+			new SilentDecisionIoHost(false),
+			{} as never,
+			config,
+			prodTarget,
+			'diff',
+			CHANGE_SET_NAME,
+			changeSetDiffMethod(prodTarget),
+			undefined,
+			verify,
+		)
+		expect(diff).toHaveBeenCalledTimes(1)
+		expect(lines).toEqual(['CHANGES UNKNOWN', 'FAILURE execution-role-unverified', 'RESULT failed'])
+		expectPublishable(lines)
+	})
+
+	test.each([
+		['a failed check', failing],
+		['a missing check', undefined],
+	])('deploy stops before touching any change set on %s', async (_label, verify) => {
+		const deploy = jest.fn()
+		const cfnClient = client()
+		const empty = { Resources: {} }
+		const lines = await execute(
+			{ diff: jest.fn(), deploy } as unknown as ToolkitLike,
+			new SilentDecisionIoHost(false, {
+				stackName: config.stackName,
+				target: prodTarget,
+				templates: { deployed: empty, synthesized: empty, deployedParameters: {} },
+			}),
+			{} as never,
+			config,
+			prodTarget,
+			'deploy',
+			CHANGE_SET_NAME,
+			changeSetDiffMethod(prodTarget),
+			cfnClient,
+			verify,
+		)
+		expect(deploy).not.toHaveBeenCalled()
+		expect(cfnClient.purgeExistingGhaChangeSets).not.toHaveBeenCalled()
+		expect(lines).toEqual(['FAILURE execution-role-unverified', 'RESULT failed'])
+		expectPublishable(lines)
+	})
+
+	describe('reading the applied state with the AWS CLI', () => {
+		const roleArn = productionRoles(prodTarget).diffStack
+		const synthesized = () => Template.fromStack(new AwsCdkStack(new cdk.App(), config.stackName)).toJSON()
+		const credentials = () =>
+			JSON.stringify({ Credentials: { AccessKeyId: 'x', SecretAccessKey: 'x', SessionToken: 'x' } })
+		const verify = (respond: (args: string[]) => string, assumeRole: () => string = credentials) => {
+			// eslint-disable-next-line @typescript-eslint/no-require-imports
+			const spy = jest.spyOn(require('node:child_process'), 'execFileSync').mockImplementation(((_file: string, args: string[]) =>
+				args[1] === 'assume-role' ? assumeRole() : respond(args)) as never)
+			try {
+				verifyProductionExecutionRole(config, prodTarget, roleArn, '123', synthesized(), 'hnb659fds')
+				return spy.mock.calls.map(([, args]) => args as string[])
+			} finally {
+				spy.mockRestore()
+			}
+		}
+
+		test('only reads, with the given stack role', () => {
+			const calls = verify((args) => executionRoleResponse(args))
+			expect(calls.map((args) => args.slice(0, 2).join(' '))).toEqual([
+				'sts assume-role',
+				'cloudformation list-stack-resources',
+				'iam get-role',
+				'iam list-role-policies',
+				'iam list-attached-role-policies',
+				'iam get-role-policy',
+			])
+			expect(calls[0]).toContain(roleArn)
+		})
+
+		test.each([
+			['an outdated policy', (args: string[]) => executionRoleResponse(args, { Version: '2012-10-17', Statement: [] })],
+			['an attached managed policy', (args: string[]) => executionRoleResponse(args, undefined, [{ PolicyName: SECRET }])],
+			['a truncated resource list', () => JSON.stringify({ StackResourceSummaries: sampleInventory(), NextToken: 'n' })],
+			['an unreadable policy', (args: string[]) => {
+				if (args[1] === 'get-role-policy') throw new Error(SECRET)
+				return executionRoleResponse(args)
+			}],
+			['a refused stack role', (args: string[]) => executionRoleResponse(args), () => {
+				throw new Error(`AccessDenied ${SECRET}`)
+			}],
+		] as [string, (args: string[]) => string, (() => string)?][])('reports %s with a fixed error and no details', (_label, respond, assumeRole) => {
+			let error: unknown
+			try {
+				verify(respond, assumeRole)
+			} catch (caught) {
+				error = caught
+			}
+			expect(error).toMatchObject({ name: 'ExecutionRoleUnverified' })
+			expect((error as { cause?: unknown }).cause).toBeUndefined()
+			expect(String(error)).not.toContain(SECRET)
+			expect(classifyFailure(error, new SilentDecisionIoHost(false))).toBe('execution-role-unverified')
+		})
+	})
+})
+
+// 実行者の AWS 設定から切り離した、runFromEnvironment の通しテスト用の一時ディレクトリ。
+const useIsolatedRunnerDirectory = (): (() => string) => {
+	const TEST_ENV = {
+		AWS_CONFIG_FILE: os.devNull,
+		AWS_SHARED_CREDENTIALS_FILE: os.devNull,
+		AWS_EC2_METADATA_DISABLED: 'true',
+		// 型は tsc と ts-jest で検査済みなので、合成の子プロセスでは省いて時間を短くする。
+		TS_NODE_TRANSPILE_ONLY: 'true',
+		TS_NODE_COMPILER_OPTIONS: '{"rootDir":"."}',
+	}
+	const savedEnv = { ...process.env }
+	let dir: string
+
+	beforeEach(() => {
+		dir = fs.mkdtempSync(path.join(os.tmpdir(), 'github-deploy-e2e-'))
+		// 実行者の AWS 設定や資格情報を読まない。
+		for (const key of Object.keys(process.env)) {
+			if (key.startsWith('AWS_')) delete process.env[key]
+		}
+		Object.assign(process.env, TEST_ENV)
+	})
+	afterEach(() => {
+		jest.restoreAllMocks()
+		for (const key of Object.keys(process.env)) {
+			if (!(key in savedEnv)) delete process.env[key]
+		}
+		Object.assign(process.env, savedEnv)
+		fs.rmSync(dir, { recursive: true, force: true })
+	})
+	return () => dir
+}
+
 describe('production two-phase deploy and change-set inspection gate', () => {
 	const PROD_STACK_ARN = `arn:aws:cloudformation:${prodTarget.region}:${prodTarget.account}:stack/AwsCdkStack/11111111-2222-3333-4444-555555555555`
 	const PROD_CHANGESET_ARN = `arn:aws:cloudformation:${prodTarget.region}:${prodTarget.account}:changeSet/${CHANGE_SET_NAME}/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee`
@@ -782,6 +978,31 @@ describe('production two-phase deploy and change-set inspection gate', () => {
 		['15minutesAllowEventRuleAwsCdkStackupdateworknametrend6767A12275639045', '15minutesA7F8B756'],
 	] as const
 
+	// IncludePropertyValues 付きの応答に現れる、実行しても変わらないリソースの形。
+	const phantomChange = (logicalId: string, resourceType: string) => ({
+		Type: 'Resource',
+		ResourceChange: {
+			Action: 'Modify',
+			LogicalResourceId: logicalId,
+			ResourceType: resourceType,
+			Replacement: 'True',
+			Scope: ['Properties'],
+			Details: [
+				{
+					Target: {
+						Attribute: 'Properties',
+						Name: 'Name',
+						RequiresRecreation: 'Always',
+						BeforeValue: 'before',
+						AfterValue: '{{changeSet:KNOWN_AFTER_APPLY}}',
+					},
+					Evaluation: 'Static',
+					ChangeSource: 'DirectModification',
+				},
+			],
+		},
+	})
+
 	let realSynthesizedTemplate: Record<string, any> | undefined
 	const makeRealImageTemplateSummary = () => {
 		if (realSynthesizedTemplate === undefined) {
@@ -901,6 +1122,7 @@ describe('production two-phase deploy and change-set inspection gate', () => {
 			getDeployedTemplate: jest.fn(async () => deployed),
 			getDeployedParameters: jest.fn(async () => deployedParameters),
 			getChangeSetTemplate: jest.fn(async () => readbackMangled),
+			describeChangeSet: jest.fn(async () => changeSet as any),
 			purgeExistingGhaChangeSets: jest.fn(async () => {}),
 			deleteChangeSet: jest.fn(async () => {}),
 		}
@@ -943,11 +1165,349 @@ describe('production two-phase deploy and change-set inspection gate', () => {
 			CHANGE_SET_NAME,
 			changeSetDiffMethod(prodTarget),
 			cfnClient,
+			executionRoleReady,
 		)
 		expect(lines).toEqual(['CHANGES_PRESENT', 'RESULT ok'])
 		expect(cfnClient.getChangeSetTemplate).toHaveBeenCalledWith(PROD_CHANGESET_ARN)
 		expect(deploy).toHaveBeenCalledTimes(2)
 		expectPublishable(lines)
+	})
+
+	// 合成（cdk.json の app）・比較・確認・実行までを本物の Toolkit で通す。AWS CLI と Deployments だけを偽物にする。
+	// - executed: 変更セットを実行する
+	// - declined: Toolkit の確認で拒否し、Toolkit が変更セットを削除する
+	// - deleted: 作成後の検査で拒否し、ランナーが変更セットを削除する
+	type RunCase = {
+		name: string
+		outcome: 'executed' | 'declined' | 'deleted'
+		alterDeployed?: (deployed: Record<string, any>) => void
+		alterListed?: (listed: Record<string, any>) => void
+	}
+	describe.each<RunCase>([
+		{ name: 'the deployed Rules and the plain change list match', outcome: 'executed' },
+		{
+			name: 'the deployed template lacks CheckBootstrapVersion',
+			outcome: 'declined',
+			alterDeployed: (deployed) => {
+				delete deployed.Rules.CheckBootstrapVersion
+			},
+		},
+		{
+			name: 'the deployed CheckBootstrapVersion is altered',
+			outcome: 'declined',
+			alterDeployed: (deployed) => {
+				deployed.Rules.CheckBootstrapVersion.Assertions[0].AssertDescription = 'altered'
+			},
+		},
+		{
+			name: 'the plain change list has one resource outside the allowlist',
+			outcome: 'deleted',
+			alterListed: (listed) => {
+				listed.Changes.push(phantomChange('BatchSecurityGroup77EC865F', 'AWS::EC2::SecurityGroup'))
+			},
+		},
+		{
+			name: 'the described change set is a different one',
+			outcome: 'deleted',
+			alterListed: (listed) => {
+				listed.ChangeSetId = PROD_CHANGESET_ARN.replace('aaaaaaaa', 'bbbbbbbb')
+			},
+		},
+	])('runFromEnvironment when $name', ({ outcome, alterDeployed, alterListed }) => {
+		const executes = outcome === 'executed'
+		const directory = useIsolatedRunnerDirectory()
+
+		test(executes ? 'executes the verified change set' : 'rejects before executing', async () => {
+			const outdir = path.join(directory(), 'cdk.out')
+			const resultFile = path.join(directory(), 'result')
+			const readLocks = () => fs.readdirSync(outdir).filter((name) => name.endsWith('.lock'))
+			// CloudFormation へ送られるのは cdk.out のファイルなので、期待値も Toolkit のオブジェクトではなくファイルから作る。
+			const templateOnDisk = (): Record<string, any> =>
+				JSON.parse(fs.readFileSync(path.join(outdir, 'AwsCdkStack.template.json'), 'utf8'))
+			const mangled = (template: Record<string, any>): Record<string, any> =>
+				JSON.parse(JSON.stringify(template).replace(/[^\x00-\x7F]/g, '?'))
+			const deployedTemplate = () => {
+				const deployed = mangled(templateOnDisk())
+				for (const { logicalId } of PRODUCTION_LAMBDA_TARGETS) {
+					deployed.Resources[logicalId].Properties.Code.ImageUri = subImageUri(OLD_TAG)
+					deployed.Resources[logicalId].Metadata['aws:asset:path'] = `asset.${OLD_TAG}`
+				}
+				deployed.Resources[PRODUCTION_BATCH_TASK_DEFINITION.logicalId].Properties.ContainerDefinitions[0].Image =
+					subImageUri(OLD_TAG)
+				alterDeployed?.(deployed)
+				return deployed
+			}
+			const parameters = Object.entries({
+				...prodTarget.parameters,
+				AlarmEmail: '',
+				BootstrapVersion: '/cdk-bootstrap/hnb659fds/version',
+			}).map(([ParameterKey, ParameterValue]) => ({ ParameterKey, ParameterValue }))
+
+			// AWS CLI の応答（プロパティ値なし）。値のない項目は null になる。
+			const listedChangeSet = () => {
+				const listed = {
+					...makeChangeSet(makeObservedProductionChanges(templateOnDisk()), { Parameters: parameters }),
+					StatusReason: null,
+					ParentChangeSetId: null,
+					RootChangeSetId: null,
+				}
+				alterListed?.(listed)
+				return listed
+			}
+			// Toolkit が合成する応答（IncludePropertyValues 付き）。実際には変わらないリソースも含む。
+			const toolkitChangeSet = () => {
+				const template = templateOnDisk()
+				const changes = makeObservedProductionChanges(template)
+				const listedIds = new Set<string>(changes.map((change) => change.ResourceChange.LogicalResourceId))
+				const phantoms = Object.entries(template.Resources)
+					.filter(([logicalId]) => !listedIds.has(logicalId))
+					.slice(0, 20)
+					.map(([logicalId, resource]) => phantomChange(logicalId, (resource as { Type: string }).Type))
+				expect(phantoms).toHaveLength(20)
+				return makeChangeSet([...changes, ...phantoms], { Parameters: parameters })
+			}
+			const deletedByRunner: string[] = []
+
+			// eslint-disable-next-line @typescript-eslint/no-require-imports
+			jest.spyOn(require('node:child_process'), 'execFileSync').mockImplementation(((file: string, args: string[]) => {
+				expect(file).toBe('aws')
+				switch (args[1]) {
+					case 'assume-role':
+						return JSON.stringify({ Credentials: { AccessKeyId: 'x', SecretAccessKey: 'x', SessionToken: 'x' } })
+					case 'describe-stacks':
+						return JSON.stringify({ Stacks: [{ StackId: PROD_STACK_ARN, Parameters: parameters }] })
+					case 'list-stack-resources':
+					case 'get-role':
+					case 'list-role-policies':
+					case 'list-attached-role-policies':
+					case 'get-role-policy':
+						return executionRoleResponse(args)
+					case 'list-change-sets':
+						return JSON.stringify({ Summaries: [] })
+					case 'get-template':
+						return JSON.stringify({
+							TemplateBody: args.includes('--change-set-name') ? mangled(templateOnDisk()) : deployedTemplate(),
+						})
+					case 'describe-change-set':
+						expect(args[args.indexOf('--change-set-name') + 1]).toBe(PROD_CHANGESET_ARN)
+						expect(args).not.toContain('--include-property-values')
+						return JSON.stringify(listedChangeSet())
+					case 'delete-change-set':
+						deletedByRunner.push(args[args.indexOf('--change-set-name') + 1])
+						return ''
+					default:
+						throw new Error(`unexpected aws call: ${args[1]}`)
+				}
+			}) as never)
+
+			const toolkitDir = path.dirname(require.resolve('@aws-cdk/toolkit-lib/package.json'))
+			// toolkit-lib の内部パスを参照しているため、@aws-cdk/toolkit-lib の更新時に追随が必要。
+			// eslint-disable-next-line @typescript-eslint/no-require-imports
+			const { Deployments } = require(path.join(toolkitDir, 'lib/api/deployments/index.js'))
+			const stub = (method: string, implementation: (...args: any[]) => unknown) =>
+				jest.spyOn(Deployments.prototype, method).mockImplementation(implementation as never)
+			stub('resolveEnvironment', async () => ({ account: prodTarget.account, region: prodTarget.region, name: 'prod' }))
+			stub('isSingleAssetPublished', async () => true)
+			stub('readCurrentTemplateWithNestedStacks', async () => ({
+				deployedRootTemplate: deployedTemplate(),
+				nestedStacks: {},
+			}))
+			stub('describeChangeSet', async () => ({ changeSet: toolkitChangeSet() }))
+			const cleanupChangeSet = stub('cleanupChangeSet', async () => {})
+			const methods: unknown[] = []
+			const templates: unknown[] = []
+			const locksInUse: number[] = []
+			stub('deployStack', async ({ stack, deploymentMethod }) => {
+				methods.push(deploymentMethod)
+				templates.push(structuredClone(stack.template))
+				locksInUse.push(readLocks().length)
+				return {
+					type: 'did-deploy-stack',
+					noOp: false,
+					outputs: {},
+					stackArn: PROD_STACK_ARN,
+					deleteFailures: [],
+					stabilizingResources: [],
+					...(deploymentMethod.method === 'change-set' && { changeSet: toolkitChangeSet() }),
+				}
+			})
+
+			const code = await runFromEnvironment(
+				{
+					config,
+					targetName: 'production',
+					mode: 'deploy',
+					resultFile,
+					outdir,
+					appDirectory: path.resolve(__dirname, '..'),
+				},
+				{
+					AWS_CDK_MODE: 'deploy',
+					AWS_CDK_APPROVED_SHA: SHA,
+					GITHUB_SHA: SHA,
+					GITHUB_RUN_ID: '123',
+					GITHUB_RUN_ATTEMPT: '1',
+				},
+			)
+
+			const prepare = { method: 'change-set', changeSetName: CHANGE_SET_NAME, execute: false }
+			const result = fs.readFileSync(resultFile, 'utf8')
+			if (executes) {
+				expect(result).toBe('CHANGES_PRESENT\nRESULT ok\n')
+				expect(code).toBe(0)
+				expect(methods).toEqual([prepare, { method: 'execute-change-set', changeSetName: PROD_CHANGESET_ARN }])
+				expect(cleanupChangeSet).not.toHaveBeenCalled()
+			} else {
+				expect(result).toBe('CHANGES_PRESENT\nFAILURE disallowed-production-change\nRESULT failed\n')
+				expect(code).toBe(1)
+				expect(methods).toEqual([prepare])
+				expect(cleanupChangeSet).toHaveBeenCalledTimes(outcome === 'declined' ? 1 : 0)
+			}
+			expect(deletedByRunner).toEqual(outcome === 'deleted' ? [PROD_CHANGESET_ARN] : [])
+			expect(templates).toEqual(methods.map(() => templateOnDisk()))
+			// 使い終わるまで cdk.out のロックを保ち、終了後は残さない（cdk.out 自体は呼び出し側が消す）。
+			expect(locksInUse.every((count) => count > 0)).toBe(true)
+			expect(readLocks()).toEqual([])
+		}, 120_000)
+	})
+
+	describe('runFromEnvironment in diff mode', () => {
+		const directory = useIsolatedRunnerDirectory()
+
+		test.each([
+			['passes when the applied execution policy matches', undefined, ['CHANGES UNKNOWN', 'RESULT ok']],
+			[
+				'fails when the applied execution policy is outdated',
+				{ Version: '2012-10-17', Statement: [] },
+				['CHANGES UNKNOWN', 'FAILURE execution-role-unverified', 'RESULT failed'],
+			],
+		])('%s', async (_label, applied, expected) => {
+			const resultFile = path.join(directory(), 'result')
+			const assumed: string[] = []
+			// eslint-disable-next-line @typescript-eslint/no-require-imports
+			jest.spyOn(require('node:child_process'), 'execFileSync').mockImplementation(((_file: string, args: string[]) => {
+				switch (args[1]) {
+					case 'assume-role':
+						assumed.push(args[args.indexOf('--role-arn') + 1])
+						return JSON.stringify({ Credentials: { AccessKeyId: 'x', SecretAccessKey: 'x', SessionToken: 'x' } })
+					case 'describe-stacks':
+						return JSON.stringify({ Stacks: [{ StackId: PROD_STACK_ARN, Parameters: [] }] })
+					case 'list-stack-resources':
+					case 'get-role':
+					case 'list-role-policies':
+					case 'list-attached-role-policies':
+					case 'get-role-policy':
+						return executionRoleResponse(args, applied)
+					default:
+						throw new Error(`unexpected aws call: ${args[1]}`)
+				}
+			}) as never)
+			const diff = jest.spyOn(Toolkit.prototype, 'diff').mockResolvedValue({})
+
+			const code = await runFromEnvironment(
+				{
+					config,
+					targetName: 'production',
+					mode: 'diff',
+					resultFile,
+					outdir: path.join(directory(), 'cdk.out'),
+					appDirectory: path.resolve(__dirname, '..'),
+				},
+				{ AWS_CDK_MODE: 'diff', GITHUB_SHA: SHA, GITHUB_RUN_ID: '123', GITHUB_RUN_ATTEMPT: '1' },
+			)
+
+			expect(fs.readFileSync(resultFile, 'utf8').trimEnd().split('\n')).toEqual(expected)
+			expect(code).toBe(expected.length === 2 ? 0 : 1)
+			expect(diff).toHaveBeenCalledTimes(1)
+			// diff は、変更セットを実行できない diff 専用のロールだけを使う。
+			expect(new Set(assumed)).toEqual(new Set([productionRoles(prodTarget).diffStack]))
+		}, 120_000)
+	})
+
+	describe('the plain change set description read by the guard', () => {
+		const page = (changes: unknown, extra: Record<string, unknown> = {}) =>
+			({ ...makeChangeSet([]), Changes: changes, ...extra })
+		const prepared = { id: PROD_CHANGESET_ARN, changeSet: makeChangeSet([]) } as any
+
+		test('reads every page of the given ARN without property values', async () => {
+			const calls: string[][] = []
+			// eslint-disable-next-line @typescript-eslint/no-require-imports
+			const spy = jest.spyOn(require('node:child_process'), 'execFileSync').mockImplementation(((_file: string, args: string[]) => {
+				if (args[1] === 'assume-role') {
+					return JSON.stringify({ Credentials: { AccessKeyId: 'x', SecretAccessKey: 'x', SessionToken: 'x' } })
+				}
+				calls.push(args)
+				return JSON.stringify(
+					args.includes('--next-token') ? page([batchChange()]) : page([lambdaChange()], { NextToken: 'page-2' }),
+				)
+			}) as never)
+			try {
+				const described = await createAwsCliProductionCfnClient(config, prodTarget, '123').describeChangeSet(PROD_CHANGESET_ARN)
+				expect(described.Changes).toEqual([lambdaChange(), batchChange()])
+				expect(described.NextToken).toBeUndefined()
+				expect(calls).toHaveLength(2)
+				for (const args of calls) {
+					expect(args[1]).toBe('describe-change-set')
+					expect(args[args.indexOf('--change-set-name') + 1]).toBe(PROD_CHANGESET_ARN)
+					expect(args).toContain('--no-paginate')
+					expect(args).not.toContain('--include-property-values')
+				}
+				expect(calls[1][calls[1].indexOf('--next-token') + 1]).toBe('page-2')
+			} finally {
+				spy.mockRestore()
+			}
+		})
+
+		test.each([
+			['no page', []],
+			['a truncated last page', [page([lambdaChange()], { NextToken: 'more' })]],
+			['pages of different change sets', [page([lambdaChange()], { NextToken: 'more' }), page([], { ChangeSetId: 'other' })]],
+			['null Changes', [page(null)]],
+			['a null change', [page([lambdaChange(), null])]],
+			['a null page', [null]],
+		])('rejects %s', (_label, pages) => {
+			expect(() => mergeChangeSetPages(pages)).toThrow(
+				expect.objectContaining({ name: 'DisallowedProductionChange' }),
+			)
+		})
+
+		test('treats null fields as absent but never as approval', () => {
+			const { summary } = makeRealImageTemplateSummary()
+			const validate = (change: any, extra: Record<string, unknown> = {}) => () =>
+				validateProductionChangeSet(mergeChangeSetPages([page([change], extra)]), summary)
+			const withNull = (change: any, key: string) => ({
+				...change,
+				ResourceChange: { ...change.ResourceChange, [key]: null },
+			})
+			const nulls = { NextToken: null, ParentChangeSetId: null, RootChangeSetId: null }
+			expect(validate(withNull(lambdaChange(), 'ChangeSetId'), nulls)).not.toThrow()
+			for (const key of ['Action', 'LogicalResourceId', 'ResourceType', 'Replacement', 'Scope', 'Details']) {
+				expect(validate(withNull(lambdaChange(), key), nulls)).toThrow(ToolkitError)
+			}
+			expect(validate({ Type: 'Resource', ResourceChange: null })).toThrow(ToolkitError)
+			expect(() =>
+				validateProductionChangeSetParameters(
+					mergeChangeSetPages([page([lambdaChange()], { Parameters: null })]),
+					prodTarget,
+					{},
+					{ Parameters: { AlarmEmail: {} } },
+				),
+			).toThrow(ToolkitError)
+		})
+
+		test.each([
+			['ChangeSetId', 'other'],
+			['ChangeSetName', 'gha-999-1'],
+			['StackId', 'other'],
+			['StackName', 'OtherStack'],
+			['Status', 'CREATE_IN_PROGRESS'],
+			['ExecutionStatus', 'UNAVAILABLE'],
+		])('rejects a description whose %s differs', (key, value) => {
+			expect(() => assertDescribesPreparedChangeSet(page([]) as any, prepared)).not.toThrow()
+			for (const bad of [value, undefined]) {
+				expect(() => assertDescribesPreparedChangeSet(page([], { [key]: bad }) as any, prepared)).toThrow(ToolkitError)
+			}
+		})
 	})
 
 	test('accepts the real 38-resource change set including Static SFN references and 26 Lambda Arn downstream changes', () => {
@@ -987,6 +1547,181 @@ describe('production two-phase deploy and change-set inspection gate', () => {
 		const changes = makeObservedProductionChanges(synthesized)
 		expect(changes).toHaveLength(38)
 		expect(() => validateProductionChangeSet(makeChangeSet(changes) as any, summary)).not.toThrow()
+	})
+
+	// Node.js の版を上げると、CDK が付ける CDKMetadata の Analytics だけが変わる。
+	// 型が両側とも AWS::CDK::Metadata で Analytics の値だけが違うときに限り許し、それ以外はこれまでどおり拒否する。
+	describe('CDKMetadata Analytics drift from a Node.js upgrade', () => {
+		const CDK_METADATA_ID = 'CDKMetadata'
+		const OLD_ANALYTICS = 'v2:deflate64:built-with-older-node'
+		const NEW_ANALYTICS = 'v2:deflate64:built-with-newer-node'
+		const cdkMetadataResource = (analytics: string) => ({
+			Type: 'AWS::CDK::Metadata',
+			Properties: { Analytics: analytics },
+			Metadata: { 'aws:cdk:path': 'AwsCdkStack/CDKMetadata/Default' },
+			Condition: 'CDKMetadataAvailable',
+		})
+		const withCdkMetadata = (template: Record<string, any>, analytics: string) => {
+			const copy = structuredClone(template)
+			copy.Resources[CDK_METADATA_ID] = cdkMetadataResource(analytics)
+			return copy
+		}
+		const makeTemplatesWithAnalyticsDrift = (imageUpdates = true) => {
+			const real = makeRealImageTemplateSummary()
+			const deployedBase = imageUpdates ? real.deployed : real.synthesized
+			return {
+				deployed: withCdkMetadata(deployedBase, OLD_ANALYTICS),
+				synthesized: withCdkMetadata(real.synthesized, NEW_ANALYTICS),
+			}
+		}
+		// DEV の AwsCdkStack に、Node.js の版だけを変えて合成したテンプレートで変更セットを作り（実行せずに削除）、
+		// プロパティ値なしの DescribeChangeSet で観測した形。変更は CDKMetadata の 1 件だけだった。
+		const cdkMetadataChange = (
+			overrides: Record<string, unknown> = {},
+			detailOverrides: Record<string, unknown> = {},
+			targetOverrides: Record<string, unknown> = {},
+		) => ({
+			Type: 'Resource',
+			ResourceChange: {
+				Action: 'Modify',
+				LogicalResourceId: CDK_METADATA_ID,
+				ResourceType: 'AWS::CDK::Metadata',
+				Replacement: 'Conditional',
+				Scope: ['Properties'],
+				Details: [
+					{
+						Target: { Attribute: 'Properties', Name: 'Analytics', RequiresRecreation: 'Conditionally', ...targetOverrides },
+						Evaluation: 'Static',
+						ChangeSource: 'DirectModification',
+						...detailOverrides,
+					},
+				],
+				...overrides,
+			},
+		})
+
+		test('accepts the observed image change set plus the CDKMetadata Analytics update', () => {
+			const { deployed, synthesized } = makeTemplatesWithAnalyticsDrift()
+			const summary = compareProductionTemplates(deployed, synthesized, prodTarget)
+			expect(summary.valid).toBe(true)
+			expect([...summary.changedCdkMetadataIds]).toEqual([CDK_METADATA_ID])
+			expect(summary.unchangedResourceIds.has(CDK_METADATA_ID)).toBe(false)
+			expect(summary.validLambdaImageIds.size).toBe(PRODUCTION_LAMBDA_TARGETS.length)
+			expect(summary.validBatchImageChange).toBe(true)
+			const changes = [...makeObservedProductionChanges(synthesized), cdkMetadataChange()]
+			expect(() => validateProductionChangeSet(makeChangeSet(changes) as any, summary)).not.toThrow()
+		})
+
+		test.each<[string, Record<string, unknown>, Record<string, unknown>]>([
+			['Replacement=False and RequiresRecreation=Never', { Replacement: 'False' }, { RequiresRecreation: 'Never' }],
+			['an omitted Replacement', { Replacement: undefined }, {}],
+		])('also accepts the CDKMetadata Analytics update with %s', (_label, overrides, targetOverrides) => {
+			const { deployed, synthesized } = makeTemplatesWithAnalyticsDrift()
+			const summary = compareProductionTemplates(deployed, synthesized, prodTarget)
+			const changes = [...makeObservedProductionChanges(synthesized), cdkMetadataChange(overrides, {}, targetOverrides)]
+			expect(() => validateProductionChangeSet(makeChangeSet(changes) as any, summary)).not.toThrow()
+		})
+
+		test('accepts a change set that only updates CDKMetadata Analytics', () => {
+			const { deployed, synthesized } = makeTemplatesWithAnalyticsDrift(false)
+			const summary = compareProductionTemplates(deployed, synthesized, prodTarget)
+			expect(summary.valid).toBe(true)
+			expect(summary.validLambdaImageIds.size).toBe(0)
+			expect(() => validateProductionChangeSet(makeChangeSet([cdkMetadataChange()]) as any, summary)).not.toThrow()
+		})
+
+		test('keeps an identical CDKMetadata out of the changed set', () => {
+			const real = makeRealImageTemplateSummary()
+			const summary = compareProductionTemplates(
+				withCdkMetadata(real.deployed, OLD_ANALYTICS),
+				withCdkMetadata(real.synthesized, OLD_ANALYTICS),
+				prodTarget,
+			)
+			expect(summary.valid).toBe(true)
+			expect(summary.changedCdkMetadataIds.size).toBe(0)
+			// テンプレートで変わっていない CDKMetadata の変更は、変更セットに出ても許さない。
+			expect(() =>
+				validateProductionChangeSet(
+					makeChangeSet([...makeObservedProductionChanges(real.synthesized), cdkMetadataChange()]) as any,
+					summary,
+				),
+			).toThrow(ToolkitError)
+		})
+
+		test.each<[string, (deployed: Record<string, any>, synthesized: Record<string, any>) => void]>([
+			['another property is added to CDKMetadata', (_d, s) => {
+				s.Resources[CDK_METADATA_ID].Properties.Extra = 'x'
+			}],
+			['Analytics is not a string', (_d, s) => {
+				s.Resources[CDK_METADATA_ID].Properties.Analytics = { 'Fn::Sub': 'x' }
+			}],
+			['the Condition attribute changes', (_d, s) => {
+				s.Resources[CDK_METADATA_ID].Condition = 'Other'
+			}],
+			['the Metadata attribute changes', (_d, s) => {
+				s.Resources[CDK_METADATA_ID].Metadata = { 'aws:cdk:path': 'AwsCdkStack/Other' }
+			}],
+			['a DependsOn attribute is added', (_d, s) => {
+				s.Resources[CDK_METADATA_ID].DependsOn = [PRODUCTION_LAMBDA_TARGETS[0].logicalId]
+			}],
+			['the synthesized resource is no longer AWS::CDK::Metadata', (_d, s) => {
+				s.Resources[CDK_METADATA_ID].Type = 'AWS::SNS::Topic'
+			}],
+			['the deployed resource was not AWS::CDK::Metadata', (d) => {
+				d.Resources[CDK_METADATA_ID].Type = 'AWS::SNS::Topic'
+			}],
+			['a resource named CDKMetadata is not AWS::CDK::Metadata on either side', (d, s) => {
+				d.Resources[CDK_METADATA_ID].Type = 'AWS::SNS::Topic'
+				s.Resources[CDK_METADATA_ID].Type = 'AWS::SNS::Topic'
+			}],
+			['an existing SNS topic is turned into AWS::CDK::Metadata', (d, s) => {
+				const logicalId = Object.keys(d.Resources).find((id) => d.Resources[id].Type === 'AWS::SNS::Topic')
+				expect(logicalId).toBeDefined()
+				s.Resources[logicalId!] = cdkMetadataResource(NEW_ANALYTICS)
+			}],
+		])('rejects the template comparison when %s', (_label, mutate) => {
+			const { deployed, synthesized } = makeTemplatesWithAnalyticsDrift()
+			mutate(deployed, synthesized)
+			expect(compareProductionTemplates(deployed, synthesized, prodTarget).valid).toBe(false)
+		})
+
+		test.each<[string, unknown[]]>([
+			['a non-allowlisted resource change is mixed in', [
+				cdkMetadataChange(),
+				{ Type: 'Resource', ResourceChange: { Action: 'Modify', LogicalResourceId: 'AlarmsTopic', ResourceType: 'AWS::SNS::Topic', Replacement: 'False', Scope: ['Properties'], Details: [{ Target: { Attribute: 'Properties', Name: 'DisplayName' }, ChangeSource: 'DirectModification' }] } },
+			]],
+			['a non-resource change is mixed in', [cdkMetadataChange(), { Type: 'Transform' }]],
+			['CDKMetadata is reported as another resource type', [cdkMetadataChange({ ResourceType: 'AWS::Lambda::Function' })]],
+			['CDKMetadata would be replaced', [cdkMetadataChange({ Replacement: 'True' })]],
+			['CDKMetadata reports an unknown Replacement', [cdkMetadataChange({ Replacement: 'Maybe' })]],
+			['Analytics always requires recreation', [cdkMetadataChange({}, {}, { RequiresRecreation: 'Always' })]],
+			['RequiresRecreation is missing', [cdkMetadataChange({}, {}, { RequiresRecreation: undefined })]],
+			['the change is evaluated dynamically', [cdkMetadataChange({}, { Evaluation: 'Dynamic' })]],
+			['the Evaluation is missing', [cdkMetadataChange({}, { Evaluation: undefined })]],
+			['a CausingEntity is reported', [cdkMetadataChange({}, { CausingEntity: PRODUCTION_LAMBDA_TARGETS[0].logicalId })]],
+			['the change source is automatic', [cdkMetadataChange({}, { ChangeSource: 'Automatic' })]],
+			['CDKMetadata is added', [cdkMetadataChange({ Action: 'Add' })]],
+			['CDKMetadata is removed', [cdkMetadataChange({ Action: 'Remove' })]],
+			['the change scope includes Metadata', [cdkMetadataChange({ Scope: ['Properties', 'Metadata'] })]],
+			['a property other than Analytics changes', [cdkMetadataChange({}, {}, { Name: 'Extra' })]],
+			['the Metadata attribute changes', [cdkMetadataChange({}, {}, { Attribute: 'Metadata', Name: undefined })]],
+			['a second detail changes another property', [
+				cdkMetadataChange({
+					Details: [
+						{ Target: { Attribute: 'Properties', Name: 'Analytics', RequiresRecreation: 'Conditionally' }, Evaluation: 'Static', ChangeSource: 'DirectModification' },
+						{ Target: { Attribute: 'Properties', Name: 'Extra', RequiresRecreation: 'Conditionally' }, Evaluation: 'Static', ChangeSource: 'DirectModification' },
+					],
+				}),
+			]],
+			['the change is caused by a reference', [cdkMetadataChange({}, { ChangeSource: 'ResourceReference', CausingEntity: PRODUCTION_LAMBDA_TARGETS[0].logicalId })]],
+			['the change has no details', [cdkMetadataChange({ Details: [] })]],
+		])('rejects the change set when %s', (_label, extraChanges) => {
+			const { deployed, synthesized } = makeTemplatesWithAnalyticsDrift()
+			const summary = compareProductionTemplates(deployed, synthesized, prodTarget)
+			expect(summary.valid).toBe(true)
+			const changes = [...makeObservedProductionChanges(synthesized), ...extraChanges]
+			expect(() => validateProductionChangeSet(makeChangeSet(changes) as any, summary)).toThrow(ToolkitError)
+		})
 	})
 
 	test('allows an omitted Replacement only for a template-identical direct Lambda Arn dependent', () => {
@@ -1157,6 +1892,7 @@ describe('production two-phase deploy and change-set inspection gate', () => {
 			getDeployedTemplate: jest.fn(async () => minimalTemplate),
 			getDeployedParameters: jest.fn(async () => deployedParameters),
 			getChangeSetTemplate: jest.fn(async () => minimalTemplate),
+			describeChangeSet: jest.fn(),
 			purgeExistingGhaChangeSets: jest.fn(async () => {}),
 			deleteChangeSet: jest.fn(async () => {}),
 		}
@@ -1181,6 +1917,7 @@ describe('production two-phase deploy and change-set inspection gate', () => {
 			CHANGE_SET_NAME,
 			changeSetDiffMethod(prodTarget),
 			cfnClient,
+			executionRoleReady,
 		)
 		expect(lines).toEqual(['CHANGES UNKNOWN', 'RESULT ok'])
 		expect(deploy).toHaveBeenCalledTimes(1)
@@ -1194,6 +1931,7 @@ describe('production two-phase deploy and change-set inspection gate', () => {
 			getDeployedTemplate: jest.fn(),
 			getDeployedParameters: jest.fn(),
 			getChangeSetTemplate: jest.fn(),
+			describeChangeSet: jest.fn(),
 			purgeExistingGhaChangeSets: jest.fn(),
 			deleteChangeSet: jest.fn(),
 		}
@@ -1234,6 +1972,7 @@ describe('production two-phase deploy and change-set inspection gate', () => {
 				CHANGE_SET_NAME,
 				changeSetDiffMethod(prodTarget),
 				client,
+				executionRoleReady,
 			)
 			expect(deploy).not.toHaveBeenCalled()
 			expect(lines).toEqual(['FAILURE disallowed-production-change', 'RESULT failed'])
@@ -1362,6 +2101,7 @@ describe('production two-phase deploy and change-set inspection gate', () => {
 				getDeployedTemplate: jest.fn(async () => deployed),
 				getDeployedParameters: jest.fn(async () => deployedParameters),
 				getChangeSetTemplate: jest.fn(async () => structuredClone(synthesized)),
+				describeChangeSet: jest.fn(async () => badChangeSet as any),
 				purgeExistingGhaChangeSets,
 				deleteChangeSet,
 			}
@@ -1390,6 +2130,7 @@ describe('production two-phase deploy and change-set inspection gate', () => {
 				CHANGE_SET_NAME,
 				changeSetDiffMethod(prodTarget),
 				cfnClient,
+				executionRoleReady,
 			)
 			expect(purgeExistingGhaChangeSets).toHaveBeenCalledTimes(1)
 			expect(deploy).toHaveBeenCalledTimes(1)
@@ -1425,6 +2166,7 @@ describe('production two-phase deploy and change-set inspection gate', () => {
 			getDeployedTemplate: jest.fn(async () => deployed),
 			getDeployedParameters: jest.fn(async () => deployedParameters),
 			getChangeSetTemplate: jest.fn(async () => tamperedS3Template),
+			describeChangeSet: jest.fn(),
 			purgeExistingGhaChangeSets: jest.fn(async () => {}),
 			deleteChangeSet: deleteOnTamper,
 		}
@@ -1463,6 +2205,7 @@ describe('production two-phase deploy and change-set inspection gate', () => {
 			CHANGE_SET_NAME,
 			changeSetDiffMethod(prodTarget),
 			cfnClientTampered,
+			executionRoleReady,
 		)
 		expect(deployTampered).toHaveBeenCalledTimes(1)
 		expect(deleteOnTamper).toHaveBeenCalledWith(PROD_CHANGESET_ARN)
@@ -1857,6 +2600,7 @@ describe('production two-phase deploy and change-set inspection gate', () => {
 				getDeployedTemplate: jest.fn(async () => deployed),
 				getDeployedParameters: jest.fn(async () => deployedParameters),
 				getChangeSetTemplate: jest.fn(async () => readbackMangled),
+				describeChangeSet: jest.fn(async () => cs as any),
 				purgeExistingGhaChangeSets: jest.fn(async () => {}),
 				deleteChangeSet: jest.fn(async () => {}),
 			}
@@ -1887,6 +2631,7 @@ describe('production two-phase deploy and change-set inspection gate', () => {
 				CHANGE_SET_NAME,
 				changeSetDiffMethod(prodTarget),
 				cfnClient,
+				executionRoleReady,
 			)
 			expect(lines).toEqual(['CHANGES_PRESENT', 'RESULT ok'])
 			expect(cfnClient.purgeExistingGhaChangeSets).toHaveBeenCalledTimes(1)
@@ -1986,6 +2731,7 @@ describe('production two-phase deploy and change-set inspection gate', () => {
 			getDeployedTemplate: jest.fn(async () => deployed),
 			getDeployedParameters: jest.fn(async () => deployedParameters),
 			getChangeSetTemplate: jest.fn(async () => structuredClone(synthesized)),
+			describeChangeSet: jest.fn(async () => changeSet as any),
 			purgeExistingGhaChangeSets: jest.fn(async () => {}),
 			deleteChangeSet: jest.fn(async () => {}),
 		}
@@ -2020,6 +2766,7 @@ describe('production two-phase deploy and change-set inspection gate', () => {
 			CHANGE_SET_NAME,
 			changeSetDiffMethod(prodTarget),
 			cfnClient,
+			executionRoleReady,
 		)
 		expect(lines).toEqual(['CHANGES_PRESENT', 'RESULT ok'])
 		expect(deploy).toHaveBeenCalledTimes(2)

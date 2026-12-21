@@ -6,14 +6,18 @@ import (
 	"fmt"
 	"log/slog"
 	"reflect"
+	"strings"
 	"time"
 
 	"cloud.google.com/go/firestore"
+	openaioption "github.com/openai/openai-go/v2/option"
 	"google.golang.org/api/option"
 
+	"app.modules/core/hintjudge"
 	"app.modules/core/i18n"
 	i18nmsg "app.modules/core/i18n/typed"
 	"app.modules/core/moderatorbot"
+	"app.modules/core/replylimit"
 	"app.modules/core/repository"
 	"app.modules/core/timeutil"
 	"app.modules/core/utils"
@@ -29,6 +33,11 @@ type WorkspaceApp struct {
 	logModeratorsBot   moderatorbot.MessageBot
 	logOwnerMessages   bool
 
+	// replyFailures は、チャットへの返信の送信の連続失敗を数え、オーナーへの通知を抑える（メモリ上のみ）。
+	replyFailures replyFailureNotice
+	// logReplyFailures が true なら、返信の失敗をオーナーへ直接知らせず、ERROR ログだけに残す（LogReplyFailures を参照）。
+	logReplyFailures bool
+
 	ProcessedUserID                 string
 	ProcessedUserDisplayName        string
 	ProcessedUserProfileImageURL    string
@@ -39,12 +48,35 @@ type WorkspaceApp struct {
 
 	nowFunc func() time.Time // テストの時刻注入用
 
-	// missingPrefixHints は `!` の付け忘れへの案内の返信頻度を制限する（メモリ上のみ）。
-	missingPrefixHints missingPrefixHintLimiter
+	// missingPrefixHints は `!` の付け忘れへの案内と、席番号の案内（replySeatNumberHint）が共有する返信頻度の制限（メモリ上のみ）。
+	missingPrefixHints replylimit.Limiter
+	// firstChatWelcomes は、初めての発言への案内の返信頻度を制限する（メモリ上のみ）。付け忘れの案内とは枠を分ける。
+	firstChatWelcomes replylimit.Limiter
+
+	// commandRates は、同じ人が短い間に大量に送ったコマンドを数える（メモリ上のみ）。
+	commandRates commandRateLimiter
+
+	// recentBlocks は、少し前にブロックの対象にした人を覚える（メモリ上のみ）。
+	recentBlocks recentBlocks
+
+	// chatHintJudge は、案内が必要な発言かを判定して件数だけを数える試験機能。nil のときは無効（既定）。
+	// StartChatHintJudge がチャット処理の開始前に 1 度だけ設定する。
+	chatHintJudge *hintjudge.Judge
+	// chatHintJudgeBaseURL は案内の判定の接続先を差し替えるテスト用の注入点。空のときは公式のエンドポイントを使う。
+	chatHintJudgeBaseURL string
+
+	// myPageEntryURL はマイページの入口 URL（UTM 付き）。空のときはマイページのコマンドを無効にし、
+	// `!app` などの発言にも何も返さない。ConfigureMyPageEntryURL だけが設定する。
+	myPageEntryURL string
 
 	// transferCollectionHistoryFunc は日次バッチの前日分 BigQuery 転送を差し替えるテスト用の注入点。
 	// nil のときは transferYesterdayCollectionHistoryToBigquery を使う。
 	transferCollectionHistoryFunc func(ctx context.Context, clientOption option.ClientOption) error
+
+	// entryTimeAI は、作業名に書かれた時間を AI に読ませる機能。nil のときは無効（既定）。
+	entryTimeAI *entryTimeAI
+	// entryTimeHTTPClient は、entryTimeAI の通信を差し替えるテスト用の注入点。nil のときは公式の接続先へ送る。
+	entryTimeHTTPClient openaioption.HTTPClient
 
 	// workNameTrendOpenAIBaseURL は作業トレンド集計の OpenAI 接続先を差し替えるテスト用の注入点。
 	// 空のときは SDK のデフォルトエンドポイントを使う。
@@ -58,20 +90,99 @@ type Configs struct {
 	LiveChatBotChannelID string
 }
 
+// ErrAborted は、未設定の定数の確認で続けないと答えられた、または答えを読めなかったことを表す。
+var ErrAborted = errors.New("aborted")
+
+// ErrUninitializedConstants は、config/constants に未設定の項目があるまま、人への確認なしで起動しようとしたことを表す。
+var ErrUninitializedConstants = errors.New("uninitialized constants")
+
+// constantsCheck は、未設定の項目があったときの扱い。
+type constantsCheck int
+
+const (
+	// constantsCheckSkip は、確認せずに続ける。
+	constantsCheckSkip constantsCheck = iota
+	// constantsCheckPrompt は、項目を表示して標準入力で続けるかを確認する。
+	constantsCheckPrompt
+	// constantsCheckFail は、標準入力を使わず、未設定の項目があれば ErrUninitializedConstants で失敗する。
+	constantsCheckFail
+)
+
+// NewWorkspaceApp は WorkspaceApp を作る。interactive が true のときは、未設定の定数があれば標準入力で続けるかを確認する。
 func NewWorkspaceApp(ctx context.Context, interactive bool, clientOption option.ClientOption) (*WorkspaceApp, error) {
+	check := constantsCheckSkip
+	if interactive {
+		check = constantsCheckPrompt
+	}
+	return buildWorkspaceApp(ctx, check, "", clientOption)
+}
+
+// NewWorkspaceAppForProject は、Firestore の接続先を projectID に固定して WorkspaceApp を作る。確認はしない。
+// NewWorkspaceApp は環境変数 GOOGLE_CLOUD_PROJECT を認証情報より優先して接続先を決めるため、
+// 起動する側が接続先を照合済みのときは、こちらで照合した ID をそのまま使う。
+func NewWorkspaceAppForProject(ctx context.Context, projectID string, clientOption option.ClientOption) (*WorkspaceApp, error) {
+	return buildWorkspaceApp(ctx, constantsCheckSkip, projectID, clientOption)
+}
+
+// NewWorkspaceAppUnattended は、標準入力を一切使わず、Firestore の接続先を projectID に固定して WorkspaceApp を作る。
+// 未設定の定数があれば、待たずに ErrUninitializedConstants を含むエラーで失敗する。
+func NewWorkspaceAppUnattended(ctx context.Context, projectID string, clientOption option.ClientOption) (*WorkspaceApp, error) {
+	return buildWorkspaceApp(ctx, constantsCheckFail, projectID, clientOption)
+}
+
+// newFirestoreController は、projectID が空なら従来どおり接続先を自動検出し、空でなければその ID に固定する。
+func newFirestoreController(ctx context.Context, projectID string, clientOption option.ClientOption) (*repository.FirestoreControllerImplements, error) {
+	if projectID == "" {
+		controller, err := repository.NewFirestoreController(ctx, clientOption)
+		if err != nil {
+			return nil, fmt.Errorf("create Firestore controller: %w", err)
+		}
+		return controller, nil
+	}
+	controller, err := repository.NewFirestoreControllerForProject(ctx, projectID, clientOption)
+	if err != nil {
+		return nil, fmt.Errorf("create Firestore controller for project: %w", err)
+	}
+	return controller, nil
+}
+
+// initReadTimeout は、初期化での読み取り1回の期限。テストで短くする。
+// 居座り防止の初期化は停止の合図でキャンセルされないため、止まった読み取りが停止の期限（cmd/youtube-bot の drainTimeout）まで
+// 停止を遅らせたり、次の試行へ進めなくしたりしないようにする。
+var initReadTimeout = 10 * time.Second
+
+// initRead は、初期化での読み取りを期限つきで行う。
+// 初期化全体の ctx は、初期化の後もトークンの更新に使われ続けるため、期限を付けない。
+func initRead[T any](ctx context.Context, read func(ctx context.Context) (T, error)) (T, error) {
+	ctx, cancel := context.WithTimeout(ctx, initReadTimeout)
+	defer cancel()
+	return read(ctx)
+}
+
+func buildWorkspaceApp(ctx context.Context, check constantsCheck, projectID string, clientOption option.ClientOption) (_ *WorkspaceApp, err error) {
 	if err := i18n.LoadLocaleFolderFS(); err != nil {
 		return nil, fmt.Errorf("in LoadLocaleFolderFS(): %w", err)
 	}
 
 	slog.InfoContext(ctx, "initializing firestore client...")
-	firestoreController, err := repository.NewFirestoreController(ctx, clientOption)
+	firestoreController, err := newFirestoreController(ctx, projectID, clientOption)
 	if err != nil {
 		return nil, fmt.Errorf("in NewFirestoreController(): %w", err)
 	}
+	// 初期化を繰り返し試す呼び出し元（居座り防止）で、失敗のたびに接続が残らないようにする。
+	defer func() {
+		if err != nil {
+			if closeErr := firestoreController.FirestoreClient().Close(); closeErr != nil {
+				slog.Error("failed close firestore client after initialization failure.")
+			}
+		}
+	}()
 
 	// credentials
 	slog.InfoContext(ctx, "reading credentials config...")
-	credentialsDoc, err := firestoreController.ReadCredentialsConfig(ctx, nil)
+	credentialsDoc, err := initRead(ctx, func(ctx context.Context) (repository.CredentialsConfigDoc, error) {
+		return firestoreController.ReadCredentialsConfig(ctx, nil)
+	})
 	if err != nil {
 		return nil, fmt.Errorf("in ReadCredentialsConfig(): %w", err)
 	}
@@ -101,7 +212,9 @@ func NewWorkspaceApp(ctx context.Context, interactive bool, clientOption option.
 
 	// core constant values
 	slog.InfoContext(ctx, "reading system constants config...")
-	constantsConfig, err := firestoreController.ReadSystemConstantsConfig(ctx, nil)
+	constantsConfig, err := initRead(ctx, func(ctx context.Context) (repository.ConstantsConfigDoc, error) {
+		return firestoreController.ReadSystemConstantsConfig(ctx, nil)
+	})
 	if err != nil {
 		return nil, fmt.Errorf("in ReadSystemConstantsConfig(): %w", err)
 	}
@@ -112,34 +225,41 @@ func NewWorkspaceApp(ctx context.Context, interactive bool, clientOption option.
 	}
 
 	// 全ての項目が初期化できているか確認
-	v := reflect.ValueOf(configs.Constants)
-	var uninitializedFields []string
-	for i := 0; i < v.NumField(); i++ {
-		if v.Field(i).IsZero() {
-			fieldName := v.Type().Field(i).Name
-			fieldValue := fmt.Sprintf("%v", v.Field(i))
-			uninitializedFields = append(uninitializedFields, fieldName+" = "+fieldValue)
+	switch check {
+	case constantsCheckPrompt:
+		if uninitializedFields := uninitializedConstantFields(configs.Constants, false); len(uninitializedFields) > 0 {
+			fmt.Println("The following fields may not be initialized:")
+			for _, field := range uninitializedFields {
+				fmt.Println("- " + field)
+			}
+			fmt.Println("Continue? (yes / no)")
+			var s string
+			_, err := fmt.Scanln(&s)
+			if err != nil {
+				return nil, fmt.Errorf("%w: in fmt.Scanln(): %w", ErrAborted, err)
+			}
+			if s != "yes" {
+				return nil, ErrAborted
+			}
 		}
-	}
-
-	if interactive && len(uninitializedFields) > 0 {
-		fmt.Println("The following fields may not be initialized:")
-		for _, field := range uninitializedFields {
-			fmt.Println("- " + field)
-		}
-		fmt.Println("Continue? (yes / no)")
-		var s string
-		_, err := fmt.Scanln(&s)
+	case constantsCheckFail:
+		// bool は false が正しい値でもあるため、値ではなく欄の有無で調べる。
+		uninitializedFields := uninitializedConstantFields(configs.Constants, true)
+		missingBools, err := initRead(ctx, firestoreController.ReadSystemConstantsMissingBoolFields)
 		if err != nil {
-			return nil, fmt.Errorf("in fmt.Scanln(): %w", err)
+			return nil, fmt.Errorf("in ReadSystemConstantsMissingBoolFields(): %w", err)
 		}
-		if s != "yes" {
-			return nil, errors.New("aborted")
+		for _, name := range missingBools {
+			uninitializedFields = append(uninitializedFields, name+" (missing)")
 		}
+		if len(uninitializedFields) > 0 {
+			return nil, fmt.Errorf("%w: %s", ErrUninitializedConstants, strings.Join(uninitializedFields, ", "))
+		}
+	case constantsCheckSkip:
 	}
 
 	slog.InfoContext(ctx, "reading menu docs...")
-	sortedMenuItems, err := firestoreController.ReadAllMenuDocsOrderByCode(ctx)
+	sortedMenuItems, err := initRead(ctx, firestoreController.ReadAllMenuDocsOrderByCode)
 	if err != nil {
 		return nil, fmt.Errorf("in ReadAllMenuDocsOrderByCode(): %w", err)
 	}
@@ -156,6 +276,25 @@ func NewWorkspaceApp(ctx context.Context, interactive bool, clientOption option.
 
 		transferCollectionHistoryFunc: nil,
 	}, nil
+}
+
+// uninitializedConstantFields は、値がゼロの定数を「項目名 = 値」の形で返す。
+// ignoreBool が true のときは bool の項目を除く。false が正しい設定値でもあり、読み取り結果の値では欄がないことと区別できないため、
+// 入力なしの起動では欄の有無を別に調べる（ReadSystemConstantsMissingBoolFields）。
+func uninitializedConstantFields(constants repository.ConstantsConfigDoc, ignoreBool bool) []string {
+	v := reflect.ValueOf(constants)
+	var fields []string
+	for i := 0; i < v.NumField(); i++ {
+		if ignoreBool && v.Field(i).Kind() == reflect.Bool {
+			continue
+		}
+		if v.Field(i).IsZero() {
+			fieldName := v.Type().Field(i).Name
+			fieldValue := fmt.Sprintf("%v", v.Field(i))
+			fields = append(fields, fieldName+" = "+fieldValue)
+		}
+	}
+	return fields
 }
 
 func (app *WorkspaceApp) currentTime() time.Time {
@@ -223,7 +362,7 @@ func (app *WorkspaceApp) CloseFirestoreClient() {
 	}
 }
 
-// GoroutineCheckLongTimeSitting 長時間座席占有検出ループ。ctx がキャンセルされると、実行中のチェックを終えた時点で戻る。
+// GoroutineCheckLongTimeSitting 長時間座席占有検出ループ。ctx がキャンセルされると、処理中の席を終えた時点で戻る。
 func (app *WorkspaceApp) GoroutineCheckLongTimeSitting(ctx context.Context) {
 	minimumInterval := time.Duration(app.Configs.Constants.MinimumCheckLongTimeSittingIntervalMinutes) * time.Minute
 	slog.Info("", "居座りチェックの最小間隔", minimumInterval)
@@ -239,7 +378,7 @@ func (app *WorkspaceApp) GoroutineCheckLongTimeSitting(ctx context.Context) {
 
 		{
 			if err := app.CheckLongTimeSitting(ctx, true); err != nil {
-				app.MessageToOwnerWithError(ctx, "in CheckLongTimeSitting", err)
+				app.MessageToOwnerWithError(context.WithoutCancel(ctx), "in CheckLongTimeSitting", err)
 			}
 		}
 		if ctx.Err() != nil {
@@ -248,7 +387,7 @@ func (app *WorkspaceApp) GoroutineCheckLongTimeSitting(ctx context.Context) {
 		}
 		{
 			if err := app.CheckLongTimeSitting(ctx, false); err != nil {
-				app.MessageToOwnerWithError(ctx, "in CheckLongTimeSitting", err)
+				app.MessageToOwnerWithError(context.WithoutCancel(ctx), "in CheckLongTimeSitting", err)
 			}
 		}
 
@@ -265,65 +404,79 @@ func (app *WorkspaceApp) GoroutineCheckLongTimeSitting(ctx context.Context) {
 	}
 }
 
+// unwantedWordCheck は、NG ワードの確認の結果。
+type unwantedWordCheck int
+
+const (
+	// unwantedWordNone は、一致しなかった（確認できなかった NG ワードがあるときは、エラーも返す）。
+	unwantedWordNone unwantedWordCheck = iota
+	// unwantedWordNotified は、モデレーターへの通知だけの NG ワードに一致した。発言の処理は続く。
+	unwantedWordNotified
+	// unwantedWordBlocked は、ブロック対象の NG ワードに一致した。YouTube でのブロックに失敗しても、発言の処理は止まる。
+	unwantedWordBlocked
+)
+
+// CheckIfUnwantedWordIncluded は、発言がブロック対象の NG ワードに一致したか（この発言の処理を止めるか）を返す。
+// 通知だけの NG ワードに一致した場合は、通知して false を返す。
 func (app *WorkspaceApp) CheckIfUnwantedWordIncluded(ctx context.Context, ngWordConfig NGWordConfig, userID, message, channelName string) (bool, error) {
+	result, err := app.checkUnwantedWords(ctx, ngWordConfig, userID, message, channelName)
+	return result == unwantedWordBlocked, err
+}
+
+// checkUnwantedWords は NG ワードを確認し、ブロックまたは通知を行う。
+// 一致の種別と、確認の途中で起きたエラー（ブロック・通知の実行の失敗を含む）を返す。
+// エラーがあっても一致の種別は正しい。使えない正規表現は飛ばして残りを確認し、ブロックの API に失敗しても
+// unwantedWordBlocked を返すため、呼び出し側はエラーの有無にかかわらず種別に従う。
+func (app *WorkspaceApp) checkUnwantedWords(ctx context.Context, ngWordConfig NGWordConfig, userID, message, channelName string) (unwantedWordCheck, error) {
 	// ブロック対象チェック
-	found, index, err := utils.ContainsRegexWithIndex(ngWordConfig.blockRegexesForChatMessage, message)
-	if err != nil {
-		return false, fmt.Errorf("check chat message against block regexes: %w", err)
-	}
+	found, index, regexErr := utils.ContainsRegexWithIndex(ngWordConfig.blockRegexesForChatMessage, message)
 	if found {
 		if err := app.BanUser(ctx, userID); err != nil {
-			return false, fmt.Errorf("in BanUser(): %w", err)
+			return unwantedWordBlocked, errors.Join(regexErr, fmt.Errorf("禁止ワードに一致した利用者（%s）を YouTube でブロックできませんでした。この発言と、この後%d分間の発言は処理しません: %w", userID, int(recentBlockDuration.Minutes()), err))
 		}
-		return true, app.LogToModerators(ctx, "発言から禁止ワードを検出、ユーザーをブロックしました。"+
+		return unwantedWordBlocked, errors.Join(regexErr, app.LogToModerators(ctx, "発言から禁止ワードを検出、ユーザーをブロックしました。"+
 			"\n禁止ワード: `"+ngWordConfig.blockRegexesForChatMessage[index]+"`"+
 			"\nチャンネル名: `"+channelName+"`"+
 			"\nチャンネルURL: https://youtube.com/channel/"+userID+
 			"\nチャット内容: `"+message+"`"+
-			"\n日時: "+app.currentTime().String())
+			"\n日時: "+app.currentTime().String()))
 	}
-	found, index, err = utils.ContainsRegexWithIndex(ngWordConfig.blockRegexesForChannelName, channelName)
-	if err != nil {
-		return false, fmt.Errorf("in ContainsRegexWithIndex(): %w", err)
-	}
+	found, index, err := utils.ContainsRegexWithIndex(ngWordConfig.blockRegexesForChannelName, channelName)
+	regexErr = errors.Join(regexErr, err)
 	if found {
 		if err := app.BanUser(ctx, userID); err != nil {
-			return false, fmt.Errorf("in BanUser(): %w", err)
+			return unwantedWordBlocked, errors.Join(regexErr, fmt.Errorf("禁止ワードに一致した利用者（%s）を YouTube でブロックできませんでした。この発言と、この後%d分間の発言は処理しません: %w", userID, int(recentBlockDuration.Minutes()), err))
 		}
-		return true, app.LogToModerators(ctx, "チャンネル名から禁止ワードを検出、ユーザーをブロックしました。"+
+		return unwantedWordBlocked, errors.Join(regexErr, app.LogToModerators(ctx, "チャンネル名から禁止ワードを検出、ユーザーをブロックしました。"+
 			"\n禁止ワード: `"+ngWordConfig.blockRegexesForChannelName[index]+"`"+
 			"\nチャンネル名: `"+channelName+"`"+
 			"\nチャンネルURL: https://youtube.com/channel/"+userID+
 			"\nチャット内容: `"+message+"`"+
-			"\n日時: "+app.currentTime().String())
+			"\n日時: "+app.currentTime().String()))
 	}
 
 	// 通知対象チェック
 	found, index, err = utils.ContainsRegexWithIndex(ngWordConfig.notificationRegexesForChatMessage, message)
-	if err != nil {
-		return false, fmt.Errorf("in ContainsRegexWithIndex(): %w", err)
-	}
+	regexErr = errors.Join(regexErr, err)
 	if found {
-		return false, app.MessageToModerators(ctx, "発言から禁止ワードを検出しました。（通知のみ）"+
+		return unwantedWordNotified, errors.Join(regexErr, app.MessageToModerators(ctx, "発言から禁止ワードを検出しました。（通知のみ）"+
 			"\n禁止ワード: `"+ngWordConfig.notificationRegexesForChatMessage[index]+"`"+
 			"\nチャンネル名: `"+channelName+"`"+
 			"\nチャンネルURL: https://youtube.com/channel/"+userID+
 			"\nチャット内容: `"+message+"`"+
-			"\n日時: "+app.currentTime().String())
+			"\n日時: "+app.currentTime().String()))
 	}
 	found, index, err = utils.ContainsRegexWithIndex(ngWordConfig.notificationRegexesForChannelName, channelName)
-	if err != nil {
-		return false, fmt.Errorf("in ContainsRegexWithIndex(): %w", err)
-	}
+	regexErr = errors.Join(regexErr, err)
 	if found {
-		return false, app.MessageToModerators(ctx, "チャンネルから禁止ワードを検出しました。（通知のみ）"+
+		return unwantedWordNotified, errors.Join(regexErr, app.MessageToModerators(ctx, "チャンネルから禁止ワードを検出しました。（通知のみ）"+
 			"\n禁止ワード: `"+ngWordConfig.notificationRegexesForChannelName[index]+"`"+
 			"\nチャンネル名: `"+channelName+"`"+
 			"\nチャンネルURL: https://youtube.com/channel/"+userID+
 			"\nチャット内容: `"+message+"`"+
-			"\n日時: "+app.currentTime().String())
+			"\n日時: "+app.currentTime().String()))
 	}
-	return false, nil
+	return unwantedWordNone, regexErr
 }
 
 // ProcessMessage 入力コマンドを解析して実行
@@ -341,65 +494,175 @@ func (app *WorkspaceApp) ProcessMessage(
 	if userID == app.Configs.LiveChatBotChannelID {
 		return nil
 	}
+	// この発言の処理中に届く答えは、この発言の後で済ませる。先に届いていた分だけを数えておく。
+	arrivedResults := len(app.EntryTimeResults())
 	if !app.Configs.Constants.YoutubeMembershipEnabled {
 		isChatMember = false
 	}
 	app.SetProcessedUser(userID, userDisplayName, userProfileImageURL, isChatModerator, isChatOwner, isChatMember)
+	// コマンドの種類が分かる前の返信の種類。種類が分かった時点で、その種類へ設定し直す。
+	ctx = withReplyKind(ctx, "発言の処理中のエラーの案内")
 
 	// check if an unwanted word included
+	// ngWordFlagged は、確認が正常に終わらなかった、または通知だけの NG ワードに一致した発言。
+	// 発言の処理は続けるが、外部（案内の判定）へは送らない。
+	ngWordFlagged := false
 	if !isChatModerator && !isChatOwner {
-		blocked, err := app.CheckIfUnwantedWordIncluded(ctx, ngWordConfig, userID, commandString, userDisplayName)
+		check, err := app.checkUnwantedWords(ctx, ngWordConfig, userID, commandString, userDisplayName)
 		if err != nil {
 			app.MessageToOwnerWithError(ctx, "in CheckIfUnwantedWordIncluded", err)
 			// continue
+			ngWordFlagged = true
 		}
-		if blocked {
+		if check == unwantedWordBlocked {
 			return nil
+		}
+		// 同じページに残っている、ブロックの対象にした人の発言を処理しない。NG ワードの確認は先に済ませ、一致すればもう一度ブロックを試みる。
+		if app.recentBlocks.contains(userID, app.currentTime()) {
+			return nil
+		}
+		if check == unwantedWordNotified {
+			ngWordFlagged = true
 		}
 	}
 
+	// コマンドの解析
+	commandDetails, message := utils.ParseCommandWithOptions(commandString, isChatMember, utils.ParseOptions{
+		MyPageEnabled: app.myPageEntryURL != "",
+	})
+
+	// cancelWaitIfLeaving は、退室のコマンドを実行できないときに、AI の答えを待っている入室を取りやめる。
+	// 退室しようとした人を、後から入室させないため。ほかのコマンドの失敗では、受け付け済みの入室を待ち続ける。
+	cancelWaitIfLeaving := func() {
+		if commandDetails != nil && commandDetails.CommandType == utils.Out {
+			app.discardWaitingOf(userID)
+		}
+	}
+
+	// 連投で上限を超えた分は、返信も Firestore の読み書きもせずに無視する。
+	if !app.allowCommand(ctx, commandDetails) {
+		cancelWaitIfLeaving()
+		return nil
+	}
+
 	// 初回の利用の場合はユーザーデータを初期化
+	var user repository.UserDoc
+	// トランザクションが再試行されたときは、最後に成功した試行の登録結果だけを使う。
+	userCreated := false
 	txErr := app.RunTransaction(ctx, func(ctx context.Context, tx *firestore.Transaction) error {
-		isRegistered, err := app.IfUserRegistered(ctx, tx)
+		userCreated = false
+		var isRegistered bool
+		var err error
+		user, isRegistered, err = app.readUserIfRegistered(ctx, tx)
 		if err != nil {
-			return fmt.Errorf("in IfUserRegistered(): %w", err)
+			return fmt.Errorf("in readUserIfRegistered(): %w", err)
 		}
 		if !isRegistered {
 			if err := app.CreateUser(ctx, tx); err != nil {
 				return fmt.Errorf("in CreateUser(): %w", err)
 			}
+			userCreated = true
 		}
 		return nil
 	})
 	if txErr != nil {
+		cancelWaitIfLeaving()
 		app.MessageToLiveChat(ctx, i18nmsg.CommandError(app.ProcessedUserDisplayName))
 		return fmt.Errorf("in RunTransaction(): %w", txErr)
 	}
 
-	// コマンドの解析
-	commandDetails, message := utils.ParseCommand(commandString, isChatMember)
+	// この発言より先に答えが届いていた入室を済ませる。
+	// NOTE: この発言で待ちを取りやめる処理（ブロック・退室の失敗）より後に置く。先に済ませると、取りやめるはずの人が入室する。
+	// ここまでに return した発言の分は、次の発言か、次の取得までの待ち時間に済ませる。
+	app.enterArrivedEntries(ctx, arrivedResults)
+
 	if message != "" { // システム内部のエラーではなく入力コマンド不正のため、nilを返す
-		app.MessageToLiveChat(ctx, i18nmsg.CommonSir(app.ProcessedUserDisplayName)+message)
+		app.MessageToLiveChat(withReplyKind(ctx, "コマンドの書き方の案内"), i18nmsg.CommonSir(app.ProcessedUserDisplayName)+message)
 		return nil
 	}
 
 	// プレフィックスのない発言はコマンドとして扱わない。確実な書き間違いにだけ案内を返す。
+	// 初めての人の発言には、書き間違いの案内の対象でなければ、入室の仕方を 1 回だけ返す。
 	if commandDetails.CommandType == utils.NotCommand {
-		app.replyMissingPrefixHint(ctx, commandString)
+		matchedRule := app.replyMissingPrefixHint(ctx, commandString)
+		if userCreated && !matchedRule && !ngWordFlagged {
+			app.replyFirstChatWelcome(ctx)
+		}
+		app.submitChatHintJudge(commandString, matchedRule, ngWordFlagged)
 		return nil
 	}
 
 	if message = app.ValidateCommand(*commandDetails); message != "" {
-		app.MessageToLiveChat(ctx, i18nmsg.CommonSir(app.ProcessedUserDisplayName)+message)
+		app.MessageToLiveChat(withReplyKind(ctx, replyKindOfCommand(commandDetails.CommandType)), i18nmsg.CommonSir(app.ProcessedUserDisplayName)+message)
+		return nil
+	}
+
+	if commandDetails.CommandType != utils.InvalidCommand {
+		// 本人の前の入室が AI の答えを待っていれば、発言の順番を守るため先に済ませる。
+		app.enterWaitingOf(ctx, userID)
+	}
+	if commandDetails.CommandType == utils.In && app.waitForEntryTime(ctx, &commandDetails.InOption, user, ngWordConfig, ngWordFlagged) {
 		return nil
 	}
 
 	// コマンドの実行
-	return app.executeCommand(ctx, commandDetails, commandString)
+	if err := app.executeCommand(ctx, commandDetails, commandString); err != nil {
+		return err
+	}
+	// 入室などの結果を返した後に、席番号のつもりの作業名へ別の返信を足す。コマンドの結果は変えない。
+	app.replySeatNumberHint(ctx, commandString, commandDetails)
+	return nil
+}
+
+type delayedMessageContextKey struct{}
+
+// WithDelayedMessage は、発言を投稿から時間がたってから処理することを ctx に持たせる。
+// 取得位置の保存の失敗が続いたあとや、再起動して取り直したときなど、投稿から一定の時間が過ぎた発言に使う。
+//
+// NOTE: 席番号で相手を指す !kick と !block は、投稿の時点と処理の時点で席の人が替わっていると、別の人に当たる。
+// 発言者が見た席の人と同じ人だと確かめる手段がないため、遅れて処理する発言では実行せず、もう一度送ってもらう。
+// 席番号で相手を指すコマンドを足したら、isSeatTargetedCommand にも足す。
+func WithDelayedMessage(ctx context.Context) context.Context {
+	return context.WithValue(ctx, delayedMessageContextKey{}, true)
+}
+
+// IsDelayedMessage は、ctx が WithDelayedMessage で印を付けられているか。
+func IsDelayedMessage(ctx context.Context) bool {
+	return ctx.Value(delayedMessageContextKey{}) != nil
+}
+
+// isSeatTargetedCommand は、席番号で相手を指して、その時点で席にいる人を処分するコマンドか。
+// !check は表示だけなので含めない。
+func isSeatTargetedCommand(commandType utils.CommandType) bool {
+	return commandType == utils.Kick || commandType == utils.Block
+}
+
+// seatTargetedCommandName は、返信に書くコマンド名。
+func seatTargetedCommandName(details *utils.CommandDetails) string {
+	switch details.CommandType {
+	case utils.Kick:
+		if details.KickOption.IsTargetMemberSeat {
+			return utils.MemberKickCommand
+		}
+		return utils.KickCommand
+	case utils.Block:
+		if details.BlockOption.IsTargetMemberSeat {
+			return utils.MemberBlockCommand
+		}
+		return utils.BlockCommand
+	default:
+		return ""
+	}
 }
 
 // executeCommand 解析済みのコマンドを実行する
 func (app *WorkspaceApp) executeCommand(ctx context.Context, commandDetails *utils.CommandDetails, commandString string) error {
+	ctx = withReplyKind(ctx, replyKindOfCommand(commandDetails.CommandType))
+	// 権限のない人には、遅れの案内ではなく今までどおりの権限エラーを返す（各コマンドの権限確認に任せる）。
+	if IsDelayedMessage(ctx) && app.ProcessedUserIsModeratorOrOwner && isSeatTargetedCommand(commandDetails.CommandType) {
+		app.MessageToLiveChat(ctx, i18nmsg.CommandDelayedTarget(app.ProcessedUserDisplayName, seatTargetedCommandName(commandDetails)))
+		return nil
+	}
 	// commandDetailsに基づいて命令処理
 	switch commandDetails.CommandType {
 	case utils.NotCommand:
@@ -433,11 +696,15 @@ func (app *WorkspaceApp) executeCommand(ctx context.Context, commandDetails *uti
 	case utils.Resume:
 		return app.Resume(ctx, &commandDetails.ResumeOption)
 	case utils.Rank:
-		return app.Rank(ctx, commandDetails)
+		app.ReplyRankEnded(ctx)
+		return nil
 	case utils.Order:
 		return app.Order(ctx, &commandDetails.OrderOption)
 	case utils.Clear:
 		return app.Clear(ctx)
+	case utils.MyPage:
+		app.ReplyMyPageEntry(ctx)
+		return nil
 	default:
 		return errors.New("Unknown command: " + commandString)
 	}

@@ -2,9 +2,19 @@ import type * as Preset from '@docusaurus/preset-classic';
 import type { Config } from '@docusaurus/types';
 import { themes as prismThemes } from 'prism-react-renderer';
 
+// ページの <title> 末尾に付くサイト名。Docusaurus の `title` は言語別に設定できないため、
+// 処理中の言語（`docusaurus build` と `docusaurus start --locale` が設定する環境変数）で切り替える。
+// トップページの <title> で名前が重ならないよう、各言語の `homepage.title` と揃える。
+const siteTitles: Record<string, string> = {
+	ja: 'YouTubeオンライン作業部屋 コマンド一覧',
+	en: 'YouTube Study Space Commands',
+	'zh-Hant': 'YouTube 線上學習空間指令',
+	ko: 'YouTube 스터디 스페이스 명령어',
+};
+const siteTitle = siteTitles[process.env.DOCUSAURUS_CURRENT_LOCALE ?? 'ja'] ?? siteTitles.ja;
+
 const config: Config = {
-	title: 'YouTubeオンライン作業部屋 コマンド一覧',
-	tagline: 'ライブチャットに書き込もう',
+	title: siteTitle,
 	favicon: 'img/favicon.ico',
 
 	// Set the production url of your site here
@@ -63,6 +73,8 @@ const config: Config = {
 		[
 			'classic',
 			{
+				// 記事が無いため /blog を公開しない（サイトマップにも載せない）。
+				blog: false,
 				docs: {
 					sidebarPath: './sidebars.ts',
 					// Please change this to your repo.
@@ -80,6 +92,9 @@ const config: Config = {
 	],
 
 	themeConfig: {
+		// リンクを貼ったときの画像（OGP）。配信画面の写真（readme-hero.webp）を 1200×630 に整えたもの。
+		// 言語ごとの文字入れはせず、4言語で共通に使う。
+		image: 'img/social-card.jpg',
 		docs: {
 			sidebar: {
 				hideable: true,

@@ -21,12 +21,15 @@ import (
 	"app.modules/core/timeutil"
 	"app.modules/core/utils"
 	"app.modules/core/workspaceapp/presenter"
+	"app.modules/internal/logging"
 )
 
 // OrganizeDB 1分ごとに処理を行う。
 // - 自動退室予定時刻(until)を過ぎているルーム内のユーザーを退室させる。
 // - CurrentStateUntilを過ぎている休憩中のユーザーを作業再開させる。
-// - 一時着席制限ブラックリスト・ホワイトリストのuntilを過ぎているドキュメントを削除する。
+//
+// 期限切れの一時着席制限の掃除は遅れても影響がないため含めない。両方のルームの OrganizeDB を終えてから
+// OrganizeDBDeleteExpiredSeatLimits を呼ぶこと。
 func (app *WorkspaceApp) OrganizeDB(ctx context.Context, isMemberRoom bool) error {
 	slog.Info(utils.NameOf(app.OrganizeDB), "isMemberRoom", isMemberRoom)
 
@@ -41,15 +44,11 @@ func (app *WorkspaceApp) OrganizeDB(ctx context.Context, isMemberRoom bool) erro
 		return fmt.Errorf("in OrganizeDBResume(): %w", err)
 	}
 
-	slog.Info("一時着席制限ブラックリスト・ホワイトリストのクリーニング")
-	if err := app.OrganizeDBDeleteExpiredSeatLimits(ctx, isMemberRoom); err != nil {
-		return fmt.Errorf("in OrganizeDBDeleteExpiredSeatLimits(): %w", err)
-	}
-
 	return nil
 }
 
 func (app *WorkspaceApp) OrganizeDBAutoExit(ctx context.Context, isMemberRoom bool) error {
+	ctx = withReplyKind(ctx, "自動退室")
 	candidateSeatsSnapshot, err := app.Repository.ReadSeatsExpiredUntil(ctx, app.currentTime(), isMemberRoom)
 	if err != nil {
 		return fmt.Errorf("in ReadSeatsExpiredUntil(): %w", err)
@@ -94,22 +93,22 @@ func (app *WorkspaceApp) OrganizeDBAutoExit(ctx context.Context, isMemberRoom bo
 					return fmt.Errorf("in ReadWorkStateSegmentsBySessionID(): %w", err)
 				}
 
-				workedTimeSec, addedRP, err := app.exitRoom(ctx, tx, isMemberRoom, seat, &userDoc, workSegments)
+				workedTimeSec, err := app.exitRoom(ctx, tx, isMemberRoom, seat, &userDoc, workSegments)
 				if err != nil {
-					return fmt.Errorf("%sさん（%s）の退室処理中にエラーが発生しました: %w", app.ProcessedUserDisplayName, app.ProcessedUserID, err)
-				}
-				var rpEarned string
-				if userDoc.RankVisible {
-					rpEarned = i18nmsg.CommandRpEarned(addedRP)
+					return fmt.Errorf("利用者（%s）の退室処理中にエラーが発生しました: %w", app.ProcessedUserID, err)
 				}
 				seatIDStr := presenter.SeatIDStr(seat.SeatID, isMemberRoom)
-				liveChatMessage = i18nmsg.CommandExit(app.ProcessedUserDisplayName, workedTimeSec/60, seatIDStr, rpEarned)
+				liveChatMessage = i18nmsg.CommandExit(app.ProcessedUserDisplayName, workedTimeSec/60, seatIDStr)
 			}
 
 			return nil
 		})
 		if txErr != nil {
-			app.MessageToOwnerWithError(ctx, "failed transaction", txErr)
+			if ctx.Err() != nil {
+				// 残りの席も必ず失敗するので、席ごとに知らせず、時間切れとして呼び出し元に返す。
+				return fmt.Errorf("stopped before finishing all seats: %w", ctx.Err())
+			}
+			logSeatOrganizeFailure(ctx, seatSnapshot.SeatID, isMemberRoom, txErr)
 			continue // txErr != nil でもreturnではなく次に進む
 		}
 		if liveChatMessage != "" {
@@ -120,6 +119,7 @@ func (app *WorkspaceApp) OrganizeDBAutoExit(ctx context.Context, isMemberRoom bo
 }
 
 func (app *WorkspaceApp) OrganizeDBResume(ctx context.Context, isMemberRoom bool) error {
+	ctx = withReplyKind(ctx, "作業再開")
 	candidateSeatsSnapshot, err := app.Repository.ReadSeatsExpiredBreakUntil(ctx, app.currentTime(), isMemberRoom)
 	if err != nil {
 		return fmt.Errorf("in ReadSeatsExpiredBreakUntil(): %w", err)
@@ -191,7 +191,11 @@ func (app *WorkspaceApp) OrganizeDBResume(ctx context.Context, isMemberRoom bool
 			return nil
 		})
 		if txErr != nil {
-			app.MessageToOwnerWithError(ctx, "failed transaction", txErr)
+			if ctx.Err() != nil {
+				// 残りの席も必ず失敗するので、席ごとに知らせず、時間切れとして呼び出し元に返す。
+				return fmt.Errorf("stopped before finishing all seats: %w", ctx.Err())
+			}
+			logSeatOrganizeFailure(ctx, seatSnapshot.SeatID, isMemberRoom, txErr)
 			continue // txErr != nil でもreturnではなく次に進む
 		}
 		if liveChatMessage != "" {
@@ -201,37 +205,41 @@ func (app *WorkspaceApp) OrganizeDBResume(ctx context.Context, isMemberRoom bool
 	return nil
 }
 
-func (app *WorkspaceApp) OrganizeDBDeleteExpiredSeatLimits(ctx context.Context, isMemberRoom bool) error {
-	jstNow := app.currentTime()
-	// white list
-	for {
-		iter := app.Repository.Get500SeatLimitsAfterUntilInWHITEList(ctx, jstNow, isMemberRoom)
-		count, err := app.DeleteIteratorDocs(ctx, iter)
-		if err != nil {
-			return fmt.Errorf("in DeleteIteratorDocs(): %w", err)
-		}
-		if count == 0 {
-			break
-		}
-	}
+// logSeatOrganizeFailure は、毎分の整理での席ごとの失敗を ERROR ログに残す。error_log_notify_discord がオーナーへ送る。
+// Discord の応答を待つと残りの席の処理が Lambda の時間に収まらなくなるので、ここからは直接知らせない。
+func logSeatOrganizeFailure(ctx context.Context, seatID int, isMemberRoom bool, err error) {
+	slog.ErrorContext(ctx, "failed to organize seat",
+		append(logging.ErrorClassAttrs("seat_organize_failed", err),
+			"operation", replyKindFromContext(ctx), "seat_id", seatID, "is_member_room", isMemberRoom)...)
+}
 
-	// black list
-	for {
-		iter := app.Repository.Get500SeatLimitsAfterUntilInBLACKList(ctx, jstNow, isMemberRoom)
-		count, err := app.DeleteIteratorDocs(ctx, iter)
-		if err != nil {
-			return fmt.Errorf("in DeleteIteratorDocs(): %w", err)
-		}
-		if count == 0 {
-			break
-		}
+// OrganizeDBDeleteExpiredSeatLimits は、一時着席制限ホワイトリスト・ブラックリストのuntilを過ぎているドキュメントを削除する。
+// 1回に消すのはリストごとに最大500件で、残りは次の回に消す。期限切れのドキュメントは着席制限の判定に使われないため、
+// 残っていても影響はない。
+func (app *WorkspaceApp) OrganizeDBDeleteExpiredSeatLimits(ctx context.Context, isMemberRoom bool) error {
+	slog.Info("一時着席制限ブラックリスト・ホワイトリストのクリーニング", "isMemberRoom", isMemberRoom)
+	jstNow := app.currentTime()
+
+	whiteListIter := app.Repository.Get500SeatLimitsAfterUntilInWHITEList(ctx, jstNow, isMemberRoom)
+	if _, err := app.DeleteIteratorDocs(ctx, whiteListIter); err != nil {
+		return fmt.Errorf("delete expired white list: %w", err)
+	}
+	blackListIter := app.Repository.Get500SeatLimitsAfterUntilInBLACKList(ctx, jstNow, isMemberRoom)
+	if _, err := app.DeleteIteratorDocs(ctx, blackListIter); err != nil {
+		return fmt.Errorf("delete expired black list: %w", err)
 	}
 	return nil
 }
 
-func (app *WorkspaceApp) OrganizeDBForceMove(ctx context.Context, seatsSnapshot []repository.SeatDoc, isMemberSeat bool) error {
+// OrganizeDBForceMove は、seatsSnapshot のうち長時間入室制限にかかる利用者の席を移動する。
+// stopCtx のキャンセルは次の席へ進まないことだけに使い、1席分の書き込みと案内は途中で切らずに nil を返す。
+func (app *WorkspaceApp) OrganizeDBForceMove(stopCtx context.Context, seatsSnapshot []repository.SeatDoc, isMemberSeat bool) error {
+	ctx := withReplyKind(context.WithoutCancel(stopCtx), "長時間入室による席移動")
 	slog.Info(utils.NameOf(app.OrganizeDBForceMove), "isMemberSeat", isMemberSeat, "len(seatsSnapshot)", len(seatsSnapshot))
 	for _, seatSnapshot := range seatsSnapshot {
+		if stopCtx.Err() != nil {
+			return nil
+		}
 		var forcedMove bool // 長時間入室制限による強制席移動
 		txErr := app.RunTransaction(ctx, func(ctx context.Context, tx *firestore.Transaction) error {
 			forcedMove = false // リトライされても前の試行の結果を持ち越さない
@@ -254,7 +262,7 @@ func (app *WorkspaceApp) OrganizeDBForceMove(ctx context.Context, seatsSnapshot 
 			{
 				ifSittingTooMuch, err := app.CheckIfUserSittingTooMuchForSeat(ctx, app.ProcessedUserID, seat.SeatID, isMemberSeat)
 				if err != nil {
-					return fmt.Errorf("%sさん（%s）の席移動処理中にエラーが発生しました: %w", app.ProcessedUserDisplayName, app.ProcessedUserID, err)
+					return fmt.Errorf("利用者（%s）の席移動処理中にエラーが発生しました: %w", app.ProcessedUserID, err)
 				}
 				if ifSittingTooMuch {
 					forcedMove = true
@@ -277,7 +285,7 @@ func (app *WorkspaceApp) OrganizeDBForceMove(ctx context.Context, seatsSnapshot 
 				announcement: i18nmsg.OthersForceMove(app.ProcessedUserDisplayName, seatIDStr),
 			}
 			if err := app.moveSeatBySystem(ctx, isMemberSeat, move); err != nil {
-				return fmt.Errorf("%sさん（%s）の自動席移動処理中にエラーが発生しました: %w", app.ProcessedUserDisplayName, app.ProcessedUserID, err)
+				return fmt.Errorf("利用者（%s）の自動席移動処理中にエラーが発生しました: %w", app.ProcessedUserID, err)
 			}
 		}
 	}
@@ -331,27 +339,14 @@ func (app *WorkspaceApp) UpdateUserRP(ctx context.Context, userID string, jstNow
 			return nil
 		}
 
-		lastPenaltyImposedDays, isContinuousActive, currentActivityStateStarted, rankPoint, err := utils.DailyUpdateRankPoint(
-			userDoc.LastPenaltyImposedDays, userDoc.IsContinuousActive, userDoc.CurrentActivityStateStarted,
-			userDoc.RankPoint, userDoc.LastEntered, userDoc.LastExited, jstNow)
-		if err != nil {
-			return fmt.Errorf("in DailyUpdateRankPoint(): %w", err)
-		}
+		isContinuousActive, currentActivityStateStarted := utils.DailyUpdateRankPoint(
+			userDoc.IsContinuousActive, userDoc.CurrentActivityStateStarted,
+			userDoc.LastEntered, userDoc.LastExited, jstNow)
 
 		// 変更項目がある場合のみ変更
-		if lastPenaltyImposedDays != userDoc.LastPenaltyImposedDays {
-			if err := app.Repository.UpdateUserLastPenaltyImposedDays(ctx, tx, userID, lastPenaltyImposedDays); err != nil {
-				return fmt.Errorf("in UpdateUserLastPenaltyImposedDays(): %w", err)
-			}
-		}
 		if isContinuousActive != userDoc.IsContinuousActive || !currentActivityStateStarted.Equal(userDoc.CurrentActivityStateStarted) {
 			if err := app.Repository.UpdateUserIsContinuousActiveAndCurrentActivityStateStarted(ctx, tx, userID, isContinuousActive, currentActivityStateStarted); err != nil {
 				return fmt.Errorf("in UpdateUserIsContinuousActiveAndCurrentActivityStateStarted(): %w", err)
-			}
-		}
-		if rankPoint != userDoc.RankPoint {
-			if err := app.Repository.UpdateUserRankPoint(tx, userID, rankPoint); err != nil {
-				return fmt.Errorf("in UpdateUserRankPoint(): %w", err)
 			}
 		}
 

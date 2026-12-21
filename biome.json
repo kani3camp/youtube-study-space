@@ -6,24 +6,11 @@
 		"useIgnoreFile": false
 	},
 	"files": {
-		"ignoreUnknown": false,
-		"includes": [
-			"**",
-			"!**/.next",
-			"!**/node_modules",
-			"!**/storybook-static",
-			"!**/next-env.d.ts"
-		]
+		"ignoreUnknown": false
 	},
 	"formatter": {
 		"enabled": true,
 		"indentStyle": "tab"
-	},
-	"css": {
-		"formatter": {
-			"indentStyle": "space",
-			"indentWidth": 4
-		}
 	},
 	"assist": {
 		"actions": {
@@ -51,7 +38,6 @@
 		}
 	},
 	"javascript": {
-		"experimentalEmbeddedSnippetsEnabled": true,
 		"formatter": {
 			"quoteStyle": "single",
 			"semicolons": "asNeeded"

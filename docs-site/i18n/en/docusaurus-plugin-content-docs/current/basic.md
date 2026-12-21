@@ -1,6 +1,7 @@
 ---
 
 title: Basic Commands
+description: "Commands for while you are in the room: check your time (!info) and seat (!seat), change your task (!change), extend your stay (!more) and order (!order)."
 sidebar_position: 2
 ---
 
@@ -12,7 +13,9 @@ sidebar_position: 2
 !info
 ```
 
-The Bot will tell you your total work time and the current day's total work time.
+The Bot will tell you your total work time, the current day's total work time, and your streak.
+
+The streak is the number of days in a row you have come to the work room. Being in the room even once during a day (Japan time) counts for that day.
 
 ### Detailed option `d`
 
@@ -22,9 +25,6 @@ The Bot will tell you your total work time and the current day's total work time
 
 You can check the following additional information:
 
-- Rank display mode on/off
-- (If rank display mode is on) Rank points
-- (If rank display mode is on) Consecutive days
 - Default work time
 - Favorite color
 - Registration date for the online work room
@@ -167,7 +167,7 @@ Not only `!more`, but `!okawari` can also be used as the same command. Use which
 ### Order menu items
 
 Choose your favorite item from the menu on screen and order it with this command.
-The ordered item will be displayed in the top left of your seat on screen.
+The ordered item is displayed next to your name at your seat on screen. It stays there during break mode, until you remove it or leave the room.
 
 You can see every item and its number on the [menu page](/menu). Tap an item to copy its command.
 

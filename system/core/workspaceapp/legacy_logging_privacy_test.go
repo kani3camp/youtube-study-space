@@ -234,10 +234,9 @@ func TestExitRoomProcessLogsExcludeChannelWorkContentAndPrivateError(t *testing.
 				)
 				mockDB.EXPECT().UpdateUserLastExitedDate(gomock.Any(), channelID, now).Return(nil)
 				mockDB.EXPECT().UpdateUserTotalTime(gomock.Any(), channelID, 0, 0).Return(nil)
-				mockDB.EXPECT().UpdateUserRankPoint(gomock.Any(), channelID, 0).Return(nil)
 			}
 			app := WorkspaceApp{Repository: mockDB}
-			_, _, err := app.exitRoomAt(context.Background(), &firestore.Transaction{}, false, seat, &repository.UserDoc{}, nil, now)
+			_, err := app.exitRoomAt(context.Background(), &firestore.Transaction{}, false, seat, &repository.UserDoc{}, nil, now)
 			if tc.deleteErr == nil {
 				if err != nil || !strings.Contains(logs.String(), "room exit completed") || strings.Count(logs.String(), "work duration validation passed") != 2 {
 					t.Fatalf("expected completed exit and safe validation events: err=%v logs=%s", err, logs.String())

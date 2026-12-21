@@ -18,7 +18,7 @@ assert_output_groups() {
 	local group
 	local expected
 
-	for group in system room_image_prompt menu_image_generator video_maker_simulator figma_plugin youtube_monitor mypage docs_site aws_cdk gcp_terraform node_projects firestore_integration formal_spec all; do
+	for group in system room_image_prompt video_maker_simulator figma_plugin youtube_monitor mypage docs_site aws_cdk gcp_terraform node_projects firestore_integration formal_spec all; do
 		expected=false
 		case " $expected_groups " in
 			*" $group "*) expected=true ;;
@@ -43,8 +43,9 @@ assert_exact_groups "" .github/scripts/check-doc-references.py
 assert_exact_groups "" .github/scripts/test_check_doc_references.py
 assert_exact_groups formal_spec formal-spec/README.md
 assert_exact_groups formal_spec formal-spec/fsl/specs/seat_session.fsl
+assert_exact_groups formal_spec formal-spec/fsl/SOURCE_COMMIT
+assert_exact_groups formal_spec formal-spec/fsl/RUST_TOOLCHAIN
 assert_exact_groups formal_spec .github/scripts/run-formal-spec-tests.sh
-assert_exact_groups formal_spec .github/scripts/fsl_upstream_guard.py
 assert_exact_groups firestore_integration firebase/firebase.json
 assert_exact_groups firestore_integration firebase/firestore.rules
 assert_exact_groups firestore_integration firebase/firestore.indexes.json
@@ -52,9 +53,13 @@ assert_exact_groups youtube_monitor youtube-monitor/src/app.ts
 assert_exact_groups mypage mypage/src/main.tsx
 assert_exact_groups mypage mypage/package.json
 assert_exact_groups mypage docs/mypage/openapi.yaml
-assert_exact_groups "youtube_monitor mypage" biome.json
+assert_exact_groups "video_maker_simulator youtube_monitor mypage docs_site" biome.json
+assert_exact_groups youtube_monitor youtube-monitor/biome.json
 assert_exact_groups "system firestore_integration" system/core/mypage/store.go
 assert_exact_groups "system firestore_integration" system/cmd/mypage-server/main.go
+assert_exact_groups "system firestore_integration youtube_monitor" system/core/seatcapacity/room-capacities.json
+assert_exact_groups "system firestore_integration youtube_monitor" system/core/seatcapacity/testdata/desired-seats-golden.json
+assert_exact_groups "system firestore_integration" system/core/seatcapacity/seatcapacity.go
 assert_exact_groups "system firestore_integration" system/cmd/mypage-metadata-cleanup/main.go
 assert_exact_groups "system firestore_integration" system/scripts/check-mypage-operator-image.sh
 assert_exact_groups "system firestore_integration aws_cdk" system/Dockerfile.mypage-maintenance-operator
@@ -132,41 +137,39 @@ assert_exact_groups gcp_terraform .github/scripts/test_terraform_email_adoption_
 assert_exact_groups docs_site docs-site/docs/intro.md
 assert_exact_groups room_image_prompt tools/room-image-prompt/cmd/room-image-prompt/main.go
 assert_exact_groups room_image_prompt .agents/skills/room-art-direction/references/direction-a-clean-vivid-digital.md
-assert_exact_groups menu_image_generator tools/menu-image-generator/src/index.ts
 assert_exact_groups video_maker_simulator tools/video-maker/1000-minutes-simulator/src/pages/index.tsx
 assert_exact_groups figma_plugin tools/figma-plugin/room-layout-analyzer/code.ts
 assert_exact_groups node_projects .node-version
 assert_exact_groups node_projects .nvmrc
-assert_exact_groups "system room_image_prompt menu_image_generator video_maker_simulator figma_plugin youtube_monitor mypage docs_site aws_cdk gcp_terraform node_projects firestore_integration formal_spec all" .github/workflows/ci.yml
+assert_exact_groups "system room_image_prompt video_maker_simulator figma_plugin youtube_monitor mypage docs_site aws_cdk gcp_terraform node_projects firestore_integration formal_spec all" .github/workflows/ci.yml
 for codeql_path in .github/codeql/.gitignore .github/codeql/README.md .github/codeql/analysis-config.yml .github/codeql/build-go.sh .github/codeql/install-actionlint.sh .github/codeql/lint-workflows.py .github/codeql/requirements.txt .github/codeql/test_source_contracts.py .github/codeql/tooling.json .github/codeql/validate-source.py .github/scripts/detect-ci-paths.sh .github/scripts/test-detect-ci-paths.sh .github/workflows/codeql-advanced.yml .github/workflows/codeql-analyzer.yml .github/workflows/codeql-source-contracts.yml; do
-	assert_exact_groups "system room_image_prompt menu_image_generator video_maker_simulator figma_plugin youtube_monitor mypage docs_site aws_cdk gcp_terraform node_projects firestore_integration formal_spec all" "$codeql_path"
+	assert_exact_groups "system room_image_prompt video_maker_simulator figma_plugin youtube_monitor mypage docs_site aws_cdk gcp_terraform node_projects firestore_integration formal_spec all" "$codeql_path"
 done
-assert_exact_groups "system room_image_prompt menu_image_generator video_maker_simulator figma_plugin youtube_monitor mypage docs_site aws_cdk gcp_terraform node_projects firestore_integration formal_spec all" .github/workflows/deploy-docs.yml
-assert_exact_groups "system room_image_prompt menu_image_generator video_maker_simulator figma_plugin youtube_monitor mypage docs_site aws_cdk gcp_terraform node_projects firestore_integration formal_spec all" .github/scripts/detect-ci-paths.sh
-assert_exact_groups "system room_image_prompt menu_image_generator video_maker_simulator figma_plugin youtube_monitor mypage docs_site aws_cdk gcp_terraform node_projects firestore_integration formal_spec all" .github/scripts/test-detect-ci-paths.sh
-assert_exact_groups "system room_image_prompt menu_image_generator video_maker_simulator figma_plugin youtube_monitor mypage docs_site aws_cdk gcp_terraform node_projects firestore_integration formal_spec all" .github/scripts/run-firestore-integration-tests.sh
-assert_exact_groups "system room_image_prompt menu_image_generator video_maker_simulator figma_plugin youtube_monitor mypage docs_site aws_cdk gcp_terraform node_projects firestore_integration formal_spec all" .github/scripts/base-image-update-report.mjs
-assert_exact_groups "system room_image_prompt menu_image_generator video_maker_simulator figma_plugin youtube_monitor mypage docs_site aws_cdk gcp_terraform node_projects firestore_integration formal_spec all" .github/scripts/base-image-update-report.test.mjs
+assert_exact_groups "system room_image_prompt video_maker_simulator figma_plugin youtube_monitor mypage docs_site aws_cdk gcp_terraform node_projects firestore_integration formal_spec all" .github/workflows/deploy-docs.yml
+assert_exact_groups "system room_image_prompt video_maker_simulator figma_plugin youtube_monitor mypage docs_site aws_cdk gcp_terraform node_projects firestore_integration formal_spec all" .github/scripts/detect-ci-paths.sh
+assert_exact_groups "system room_image_prompt video_maker_simulator figma_plugin youtube_monitor mypage docs_site aws_cdk gcp_terraform node_projects firestore_integration formal_spec all" .github/scripts/test-detect-ci-paths.sh
+assert_exact_groups "system room_image_prompt video_maker_simulator figma_plugin youtube_monitor mypage docs_site aws_cdk gcp_terraform node_projects firestore_integration formal_spec all" .github/scripts/run-firestore-integration-tests.sh
+assert_exact_groups "system room_image_prompt video_maker_simulator figma_plugin youtube_monitor mypage docs_site aws_cdk gcp_terraform node_projects firestore_integration formal_spec all" .github/scripts/base-image-update-report.mjs
+assert_exact_groups "system room_image_prompt video_maker_simulator figma_plugin youtube_monitor mypage docs_site aws_cdk gcp_terraform node_projects firestore_integration formal_spec all" .github/scripts/base-image-update-report.test.mjs
 assert_exact_groups "system firestore_integration youtube_monitor" system/core/app.go youtube-monitor/src/app.ts
 # The AWS CDK deploy path: credentialed workflows and their guard run every check;
 # the shared deploy contract and trust stack run the CDK tests that pin the trust policy.
 for aws_cdk_deploy_path in .github/workflows/deploy-aws-cdk.yml .github/workflows/aws-cdk-authenticated.yml .github/scripts/aws_cdk_deploy.py .github/scripts/test_ci_aws_cdk_deploy.py; do
-	assert_exact_groups "system room_image_prompt menu_image_generator video_maker_simulator figma_plugin youtube_monitor mypage docs_site aws_cdk gcp_terraform node_projects firestore_integration formal_spec all" "$aws_cdk_deploy_path"
+	assert_exact_groups "system room_image_prompt video_maker_simulator figma_plugin youtube_monitor mypage docs_site aws_cdk gcp_terraform node_projects firestore_integration formal_spec all" "$aws_cdk_deploy_path"
 done
 assert_exact_groups aws_cdk aws-cdk/deploy/github-deploy-targets.json
 assert_exact_groups aws_cdk aws-cdk/lib/github-oidc-deploy-stack.ts
 assert_exact_groups aws_cdk aws-cdk/lib/github-deploy-runner.ts
 assert_exact_groups aws_cdk aws-cdk/bin/github-deploy.ts
 
-all_groups="system room_image_prompt menu_image_generator video_maker_simulator figma_plugin youtube_monitor mypage docs_site aws_cdk gcp_terraform node_projects firestore_integration formal_spec all"
+all_groups="system room_image_prompt video_maker_simulator figma_plugin youtube_monitor mypage docs_site aws_cdk gcp_terraform node_projects firestore_integration formal_spec all"
 assert_exact_groups "$all_groups" .github/scripts/terraform_source_pin.py
 assert_exact_groups "$all_groups" .github/scripts/test_ci_terraform_source.py
-assert_exact_groups "$all_groups" .github/scripts/test_ci_fsl_upstream_guard.py
-assert_exact_groups "$all_groups" .github/workflows/formal-spec-upstream-watch.yml
 assert_exact_groups "$all_groups" .github/ci-validation/Dockerfile
 assert_exact_groups "$all_groups" .github/scripts/base-image-pin-check.mjs
 assert_exact_groups "$all_groups" .github/ci-validation/validate.sh
 assert_exact_groups "$all_groups" .github/actions/prepare-ci-validation/action.yml
+assert_exact_groups "$all_groups" .github/actions/setup-fslc/action.yml
 # The deploy path guard and its path list are CI helpers: changing them runs every check.
 for deploy_path_guard_path in .github/scripts/deploy_path_guard.py .github/scripts/deploy-paths.json .github/scripts/test_ci_deploy_path_guard.py; do
 	assert_exact_groups "$all_groups" "$deploy_path_guard_path"

@@ -56,6 +56,7 @@ const textPlacements: TextPlacement[] = [
 	{ ink: 'name', surfaces: on('card') },
 	{ ink: 'breakInk', surfaces: on('breakCard') },
 	{ ink: 'vacantInk', surfaces: on('vacantCard') },
+	{ ink: 'sceneVacantInk', surfaces: on('sceneVacantCard') },
 	{ ink: 'icon', surfaces: on('ground') },
 ]
 
@@ -167,4 +168,14 @@ describe('monitor palette', () => {
 		expect(getMonitorLook('twilight', 'light')).toBe('twilightLight')
 		expect(getMonitorLook('night', 'light')).toBe('night')
 	})
+
+	// 薄暮の後半だけは例外。白い文字のまま夜の暗い空席へ移れるよう、先に空席を暗くする。
+	test.each(['dawn', 'day', 'sunset', 'twilightDark'] as const)(
+		'%s: vacant seats look the same in rooms drawn in 3D',
+		(look) => {
+			const { surfaces, inks } = monitorPalettes[look]
+			expect(surfaces.sceneVacantCard).toBe(surfaces.vacantCard)
+			expect(inks.sceneVacantInk).toBe(inks.vacantInk)
+		},
+	)
 })

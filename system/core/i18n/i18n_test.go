@@ -3,13 +3,37 @@ package i18n_test
 import (
 	"sync"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"app.modules/core/i18n"
 	engine "app.modules/core/i18n/internal/engine"
 	i18nmsg "app.modules/core/i18n/typed"
+	"app.modules/core/utils"
+	"app.modules/core/youtubebot"
 )
+
+func TestMembershipWelcomeFitsOneLiveChatPostInEveryLocale(t *testing.T) {
+	require.NoError(t, i18n.LoadLocaleFolderFS())
+	t.Cleanup(func() { i18n.SetDefaultLanguage(i18n.LanguageJA) })
+	for _, tc := range []struct {
+		lang i18n.Language
+		want string
+	}{
+		{i18n.LanguageJA, "メンバーになってくれてありがとうございます！\nチャットに「/in」と入力すると、メンバー限定ルームの空いている席に座れます。"},
+		{i18n.LanguageKO, "멤버십에 가입해 주셔서 감사합니다!\n채팅에 「/in」 명령어를 입력하면 빈 멤버 전용 좌석에 앉을 수 있습니다."},
+	} {
+		t.Run(string(tc.lang), func(t *testing.T) {
+			i18n.SetDefaultLanguage(tc.lang)
+			message := i18nmsg.MembershipWelcome(utils.MemberInCommand)
+			assert.Equal(t, tc.want, message)
+			assert.Contains(t, message, utils.MemberInCommand)
+			assert.LessOrEqual(t, utf8.RuneCountInString(message), youtubebot.MaxLiveChatMessageLength)
+		})
+	}
+}
 
 func TestI18nRealWorldUsage(t *testing.T) {
 	i18n.SetDefaultLanguage(i18n.LanguageJA)
@@ -29,11 +53,11 @@ func TestI18nRealWorldUsage(t *testing.T) {
 	})
 
 	t.Run("ParameterReplacement", func(t *testing.T) {
-		exitMsg := engine.TranslateDefault("command:exit", "太郎", 45, "3", "+ 5 RP✨")
+		exitMsg := engine.TranslateDefault("command:exit", "太郎", 45, "3")
 		assert.Contains(t, exitMsg, "太郎")
 		assert.Contains(t, exitMsg, "45分")
 		assert.Contains(t, exitMsg, "3番席")
-		assert.Contains(t, exitMsg, "+ 5 RP✨")
+		assert.NotContains(t, exitMsg, "RP")
 
 		startMsg := engine.TranslateDefault("command-in:start", "花子", "数学の勉強", 120, "5")
 		assert.Contains(t, startMsg, "花子")
@@ -47,7 +71,7 @@ func TestI18nRealWorldUsage(t *testing.T) {
 		assert.NotEmpty(t, workMsg)
 		assert.Contains(t, workMsg, "作業中")
 
-		exitMsg := i18nmsg.CommandExit("太郎", 45, "3", "+ 5 RP✨")
+		exitMsg := i18nmsg.CommandExit("太郎", 45, "3")
 		assert.Contains(t, exitMsg, "太郎")
 		assert.Contains(t, exitMsg, "45分")
 
@@ -74,7 +98,7 @@ func TestI18nRealWorldUsage(t *testing.T) {
 
 	t.Run("ComplexMessageWithMultipleParameters", func(t *testing.T) {
 		seatMoveMsg := engine.TranslateDefault("command-in:seat-move",
-			"ユーザー", "勉強", "1", "2", 30, "+ 10 RP", 90)
+			"ユーザー", "勉強", "1", "2", 30, 90)
 		assert.Contains(t, seatMoveMsg, "ユーザー")
 		assert.Contains(t, seatMoveMsg, "勉強")
 		assert.Contains(t, seatMoveMsg, "1→2")
@@ -159,4 +183,32 @@ func TestI18nEdgeCases(t *testing.T) {
 		result := engine.TranslateDefault("common:")
 		assert.Contains(t, result, "TRANSLATION DATA NOT FOUND", "Empty key should return error message")
 	})
+}
+
+// 翻訳の読み取り（チャットの応答）と、埋め込みデータの読み込み（NewWorkspaceApp が通る処理）が重なっても、
+// 翻訳データへの並行アクセスにならない。`go test -race` で確かめる。
+func TestLoadLocaleFolderFSWhileTranslating(t *testing.T) {
+	i18n.SetDefaultLanguage(i18n.LanguageJA)
+	i18n.SetDefaultFallback(i18n.LanguageJA)
+	require.NoError(t, i18n.LoadLocaleFolderFS())
+	want := engine.TranslateDefault("common:work")
+	require.NotEmpty(t, want)
+
+	var wg sync.WaitGroup
+	for range 4 {
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			for range 200 {
+				assert.NoError(t, i18n.LoadLocaleFolderFS())
+			}
+		}()
+		go func() {
+			defer wg.Done()
+			for range 2000 {
+				assert.Equal(t, want, engine.TranslateDefault("common:work"), "再読み込み中も訳が欠けない")
+			}
+		}()
+	}
+	wg.Wait()
 }

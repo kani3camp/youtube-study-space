@@ -12,7 +12,6 @@ import (
 	"cloud.google.com/go/firestore"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"google.golang.org/api/youtube/v3"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
@@ -21,6 +20,7 @@ import (
 	"app.modules/core/repository"
 	"app.modules/core/timeutil"
 	"app.modules/core/utils"
+	"app.modules/core/youtubebot"
 	"app.modules/internal/integrationtest"
 )
 
@@ -30,8 +30,8 @@ type recordingLiveChatBot struct {
 	messages []string
 }
 
-func (b *recordingLiveChatBot) ListMessages(context.Context, string) ([]*youtube.LiveChatMessage, string, int, error) {
-	return nil, "", 0, nil
+func (b *recordingLiveChatBot) ListMessages(context.Context, repository.LiveChatPosition) (youtubebot.LiveChatPage, error) {
+	return youtubebot.LiveChatPage{}, nil
 }
 
 func (b *recordingLiveChatBot) PostMessage(_ context.Context, message string) error {
@@ -39,6 +39,10 @@ func (b *recordingLiveChatBot) PostMessage(_ context.Context, message string) er
 	defer b.mu.Unlock()
 	b.messages = append(b.messages, message)
 	return nil
+}
+
+func (b *recordingLiveChatBot) PostMessageOnce(ctx context.Context, _ string, message string) error {
+	return b.PostMessage(ctx, message)
 }
 
 func (b *recordingLiveChatBot) BanUser(context.Context, string) error { return nil }

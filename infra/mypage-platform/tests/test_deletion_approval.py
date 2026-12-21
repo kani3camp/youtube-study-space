@@ -15,7 +15,7 @@ import unittest
 from unittest.mock import patch
 
 from test_foundation import c, ops, plan_fixture
-from test_runtime import fixture as runtime_fixture
+from test_runtime import fixture as runtime_fixture, rotation_plan
 import deletion_approval as approval
 
 
@@ -55,6 +55,29 @@ class DeletionPlanTest(unittest.TestCase):
                 changed["resource_changes"][-1]["change"]["before"]["id"] = "different"
                 self.assertNotEqual(c.commitment(plan, "v1", "a" * 40, "k" * 32),
                                     c.commitment(changed, "v1", "a" * 40, "k" * 32))
+
+    def test_secret_version_change_cannot_carry_a_deletion(self):
+        # 削除を取り除く前のPlan全体で、版の差し替えが唯一の変更であることを確かめる。
+        plan, _ = rotation_plan()
+        self.assertEqual(ops.validate_plan(plan)[1], ())
+        values = {"id": PRIVATE}
+        item = {"address": ADDRESS, "mode": "managed", "provider_name": PROVIDER}
+        plan["resource_changes"].append(item | {"change": {"actions": ["delete"], "before": values, "after": None}})
+        plan["prior_state"] = {"values": {"root_module": {"child_modules": [
+            {"address": "module.platform", "resources": [item | {"values": deepcopy(values)}]},
+        ]}}}
+        with self.assertRaisesRegex(c.ContractError, "^runtime-secret-rotation-alone$"):
+            ops.validate_plan(plan)
+        # 対象Service自身の移動や、root outputの変化も、削除を除く前のPlan全体で止める。
+        for name, mutate, label in (
+            ("moved", lambda p: next(i for i in p["resource_changes"] if i["address"] == ops.runtime_contract.SERVICE).update(
+                previous_address="module.platform.google_cloud_run_v2_service.old_api[0]"), "alone"),
+            ("output", lambda p: p.update(output_changes={"service_url": {"actions": ["update"]}}), "outputs"),
+        ):
+            plan, _ = rotation_plan()
+            mutate(plan)
+            with self.subTest(name=name), self.assertRaisesRegex(c.ContractError, "^runtime-secret-rotation-" + label + "$"):
+                ops.validate_plan(plan)
 
     def test_invalid_or_protected_deletions_cannot_enter_the_approval_path(self):
         for mutation in (

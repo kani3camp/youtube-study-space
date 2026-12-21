@@ -18,6 +18,12 @@ var (
 
 // ParseCommand コマンドを解析
 func ParseCommand(fullString string, isMember bool) (*CommandDetails, string) {
+	return ParseCommandWithOptions(fullString, isMember, ParseOptions{})
+}
+
+// ParseCommandWithOptions は ParseCommand に、環境によって有効にするコマンドの切り替えを加えたもの。
+// opts がゼロ値のときの結果は ParseCommand と同じ。
+func ParseCommandWithOptions(fullString string, isMember bool, opts ParseOptions) (*CommandDetails, string) {
 	// コマンド解析前に文字列を整形
 	fullString = FormatStringToParse(fullString)
 
@@ -40,7 +46,11 @@ func ParseCommand(fullString string, isMember bool) (*CommandDetails, string) {
 		// 引数は入力どおりの先頭トークン境界で切り出し、作業名などの表記を保つ。
 		commandToken := slice[0]
 		argStr := strings.TrimPrefix(fullString, commandToken)
-		switch toLowerASCII(commandToken) {
+		commandName := toLowerASCII(commandToken)
+		if opts.MyPageEnabled && isMyPageCommandName(commandName) {
+			return &CommandDetails{CommandType: MyPage}, ""
+		}
+		switch commandName {
 		case MemberInCommand:
 			return ParseIn(argStr, true, false, 0)
 		case InCommand:
@@ -56,6 +66,9 @@ func ParseCommand(fullString string, isMember bool) (*CommandDetails, string) {
 		case InfoCommand:
 			return ParseInfo(argStr)
 		case MyCommand:
+			if opts.MyPageEnabled && isMyPageMyOption(argStr) {
+				return &CommandDetails{CommandType: MyPage}, ""
+			}
 			return ParseMy(argStr)
 		case ChangeCommand:
 			return ParseChange(argStr)
@@ -180,9 +193,9 @@ func ReplaceEmojiCommandToText(fullString string) (string, string) {
 		case MatchEmojiCommand(s, ColorString):
 			fullString = strings.Replace(fullString, s, HalfWidthSpace+FavoriteColorMyOptionKey+HalfWidthSpace, 1)
 		case MatchEmojiCommand(s, RankOnString):
-			fullString = strings.Replace(fullString, s, HalfWidthSpace+RankVisibleMyOptionKey+HalfWidthSpace+RankVisibleMyOptionOn+HalfWidthSpace, 1)
+			fullString = strings.Replace(fullString, s, HalfWidthSpace+RetiredRankMyOptionKey+HalfWidthSpace+MyOptionValueOn+HalfWidthSpace, 1)
 		case MatchEmojiCommand(s, RankOffString):
-			fullString = strings.Replace(fullString, s, HalfWidthSpace+RankVisibleMyOptionKey+HalfWidthSpace+RankVisibleMyOptionOff+HalfWidthSpace, 1)
+			fullString = strings.Replace(fullString, s, HalfWidthSpace+RetiredRankMyOptionKey+HalfWidthSpace+MyOptionValueOff+HalfWidthSpace, 1)
 		}
 	}
 
@@ -310,8 +323,7 @@ func ParseMyOptions(argStr string) ([]MyOption, string) {
 	)
 	currentMode := Any
 
-	isRankVisibleSet := false
-	var rankVisibleValue bool
+	isRetiredRankSet := false
 	isDefaultStudyMinSet := false
 	var defaultStudyMinValue int
 	isFavoriteColorSet := false
@@ -320,21 +332,18 @@ func ParseMyOptions(argStr string) ([]MyOption, string) {
 	for _, field := range fields {
 		switch currentMode {
 		case Rank:
+			// 値（on/off）は使わない。ランク機能は終了しており、終了の案内だけを返す。
 			switch field {
-			case RankVisibleMyOptionOn:
-				rankVisibleValue = true
-				isRankVisibleSet = true
-			case RankVisibleMyOptionOff:
-				rankVisibleValue = false
-				isRankVisibleSet = true
+			case MyOptionValueOn, MyOptionValueOff:
+				isRetiredRankSet = true
 			default:
-				return []MyOption{}, i18nmsg.ParseCheckOption(RankVisibleMyOptionPrefix)
+				return []MyOption{}, i18nmsg.ParseCheckOption(RetiredRankMyOptionPrefix)
 			}
 			currentMode = Any
 			continue
 		case Min:
 			// 0もしくは空欄ならリセットとする。リセットは内部的には0で扱う。
-			if field == RankVisibleMyOptionOn || field == RankVisibleMyOptionOff {
+			if field == MyOptionValueOn || field == MyOptionValueOff {
 				defaultStudyMinValue = 0
 			} else {
 				value, err := strconv.Atoi(field)
@@ -353,7 +362,7 @@ func ParseMyOptions(argStr string) ([]MyOption, string) {
 			// pass
 		}
 
-		if field == RankVisibleMyOptionKey && !isRankVisibleSet {
+		if field == RetiredRankMyOptionKey && !isRetiredRankSet {
 			currentMode = Rank
 		} else if field == TimeOptionKey && !isDefaultStudyMinSet {
 			currentMode = Min
@@ -366,11 +375,8 @@ func ParseMyOptions(argStr string) ([]MyOption, string) {
 
 	options := make([]MyOption, 0)
 
-	if isRankVisibleSet {
-		options = append(options, MyOption{
-			Type:      RankVisible,
-			BoolValue: rankVisibleValue,
-		})
+	if isRetiredRankSet {
+		options = append(options, MyOption{Type: RetiredRank})
 	}
 	if isDefaultStudyMinSet {
 		options = append(options, MyOption{

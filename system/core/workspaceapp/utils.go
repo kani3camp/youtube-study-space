@@ -7,18 +7,18 @@ import (
 	"log/slog"
 	"math/rand"
 	"time"
+	"unicode/utf8"
 
 	"cloud.google.com/go/firestore"
 	"google.golang.org/api/iterator"
-	"google.golang.org/api/youtube/v3"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
-	"app.modules/core/guardians"
 	"app.modules/core/repository"
 	"app.modules/core/studyspaceerror"
 	"app.modules/core/timeutil"
 	"app.modules/core/utils"
+	"app.modules/core/youtubebot"
 	"app.modules/internal/logging"
 )
 
@@ -53,16 +53,24 @@ func (app *WorkspaceApp) IfSeatVacant(ctx context.Context, tx *firestore.Transac
 	return false, nil
 }
 
-func (app *WorkspaceApp) IfUserRegistered(ctx context.Context, tx *firestore.Transaction) (bool, error) {
-	_, err := app.Repository.ReadUser(ctx, tx, app.ProcessedUserID)
+// readUserIfRegistered は処理中の本人のユーザー文書を返す。未登録なら false を返す。
+func (app *WorkspaceApp) readUserIfRegistered(ctx context.Context, tx *firestore.Transaction) (repository.UserDoc, bool, error) {
+	user, err := app.Repository.ReadUser(ctx, tx, app.ProcessedUserID)
 	if err != nil {
 		if status.Code(err) == codes.NotFound {
-			return false, nil
-		} else {
-			return false, fmt.Errorf("in ReadUser: %w", err)
+			return repository.UserDoc{}, false, nil
 		}
+		return repository.UserDoc{}, false, fmt.Errorf("in ReadUser: %w", err)
 	}
-	return true, nil
+	return user, true, nil
+}
+
+// defaultWorkMin は、時間の指定がない入室の作業時間（分）を返す。
+func (app *WorkspaceApp) defaultWorkMin(user repository.UserDoc) int {
+	if user.DefaultStudyMin == 0 {
+		return app.Configs.Constants.DefaultWorkTimeMin
+	}
+	return user.DefaultStudyMin
 }
 
 // IsUserInRoom 登録済みかに関わらず、そのユーザーがルーム内にいるかを返す。
@@ -105,19 +113,32 @@ func (app *WorkspaceApp) CreateUser(ctx context.Context, tx *firestore.Transacti
 	return nil
 }
 
-func (app *WorkspaceApp) GetNextPageToken(ctx context.Context, tx *firestore.Transaction) (string, error) {
-	pageToken, err := app.Repository.ReadNextPageToken(ctx, tx)
+func (app *WorkspaceApp) GetLiveChatPosition(ctx context.Context) (repository.LiveChatPosition, error) {
+	position, err := app.Repository.ReadLiveChatPosition(ctx)
 	if err != nil {
-		return "", fmt.Errorf("read next page token: %w", err)
+		return repository.LiveChatPosition{}, fmt.Errorf("read live chat position: %w", err)
 	}
-	return pageToken, nil
+	return position, nil
 }
 
-func (app *WorkspaceApp) SaveNextPageToken(ctx context.Context, nextPageToken string) error {
-	if err := app.Repository.UpdateNextPageToken(ctx, nextPageToken); err != nil {
-		return fmt.Errorf("update next page token: %w", err)
+func (app *WorkspaceApp) SaveLiveChatPosition(ctx context.Context, position repository.LiveChatPosition) error {
+	if err := app.Repository.UpdateLiveChatPosition(ctx, position); err != nil {
+		return fmt.Errorf("update live chat position: %w", err)
 	}
 	return nil
+}
+
+// markBotActiveTimeout は、動いていることの記録1回の期限。記録が詰まっても、チャットの再試行や停止を長く待たせない。
+const markBotActiveTimeout = 10 * time.Second
+
+// MarkBotActive は、取得位置を保存しない回にも、Bot が動いていることを配信監視へ伝える。
+// 書けなくても Bot の処理には影響しないため、ログにだけ残す。
+func (app *WorkspaceApp) MarkBotActive(ctx context.Context) {
+	ctx, cancel := context.WithTimeout(ctx, markBotActiveTimeout)
+	defer cancel()
+	if err := app.Repository.MarkBotActive(ctx); err != nil {
+		slog.WarnContext(ctx, "failed to mark the bot active", logging.ErrorClassAttrs("mark_active_failed", err)...)
+	}
 }
 
 // CurrentSeat はユーザーが現在座っている席を返す。IsUserInRoom と同じくトランザクション内で検索する。
@@ -229,7 +250,7 @@ func (app *WorkspaceApp) ExitAllUsersInRoom(ctx context.Context, isMemberRoom bo
 				}
 
 				// 退室処理
-				_, _, err = app.exitRoom(ctx, tx, isMemberRoom, seat, &userDoc, workSegments)
+				_, err = app.exitRoom(ctx, tx, isMemberRoom, seat, &userDoc, workSegments)
 				if err != nil {
 					return fmt.Errorf("failed to exitRoom for %s: %w", app.ProcessedUserID, err)
 				}
@@ -249,18 +270,55 @@ func logSeatExitResult(ctx context.Context, err error) {
 	slog.InfoContext(ctx, "seat exit completed")
 }
 
-func (app *WorkspaceApp) ListLiveChatMessages(ctx context.Context, pageToken string) ([]*youtube.LiveChatMessage, string, int, error) {
-	messages, nextPageToken, pollingIntervalMillis, err := app.LiveChatBot.ListMessages(ctx, pageToken)
+func (app *WorkspaceApp) ListLiveChatMessages(ctx context.Context, position repository.LiveChatPosition) (youtubebot.LiveChatPage, error) {
+	page, err := app.LiveChatBot.ListMessages(ctx, position)
 	if err != nil {
-		return nil, "", 0, fmt.Errorf("list live chat messages: %w", err)
+		return youtubebot.LiveChatPage{}, fmt.Errorf("list live chat messages: %w", err)
 	}
-	return messages, nextPageToken, pollingIntervalMillis, nil
+	return page, nil
 }
 
+// MessageToLiveChat はチャットへ返信する。送信に失敗してもエラーは返さず、オーナーへ知らせる。
+// 返信の文には視聴者の表示名や作業名が入るため、オーナーの Discord にも失敗のログにも、返信の文もエラー本文も出さない。
+// 知らせるのは、何の処理の返信か・文字数・エラーの種類だけで、連続して失敗しても初報・まとめ・復旧の3種類に抑える。
+// LogReplyFailures を呼んだ後は、オーナーへ直接知らせず、同じ項目を ERROR ログに残す。
 func (app *WorkspaceApp) MessageToLiveChat(ctx context.Context, message string) {
-	if err := app.LiveChatBot.PostMessage(ctx, message); err != nil {
-		app.MessageToOwnerWithError(ctx, "failed to send live chat message \""+message+"\"\n", err)
+	app.sendLiveChatReply(ctx, message, app.LiveChatBot.PostMessage)
+}
+
+func (app *WorkspaceApp) sendLiveChatReply(ctx context.Context, message string, post func(context.Context, string) error) {
+	ctx, skipRecorder := youtubebot.WithPostSkipRecorder(ctx)
+	err := post(ctx, message)
+	if err == nil {
+		// 配信が終わっていて投稿しなかったときも PostMessage は nil を返す。投稿できていないため、復旧とは数えない。
+		if skipRecorder.Skipped() {
+			return
+		}
+		if notice := app.replyFailures.succeeded(); notice != "" {
+			app.MessageToOwner(ctx, notice)
+		}
+		return
 	}
+	kind := replyKindFromContext(ctx)
+	replyLength := utf8.RuneCountInString(message)
+	level := slog.LevelWarn
+	if app.logReplyFailures {
+		level = slog.LevelError
+	}
+	slog.Log(ctx, level, "live chat reply failed",
+		append(logging.ErrorClassAttrs("reply_failed", err), "reply_kind", kind, "reply_length", replyLength)...)
+	if app.logReplyFailures {
+		return
+	}
+	if notice := app.replyFailures.failed(kind, replyLength, logging.ErrorSummary(err)); notice != "" {
+		app.MessageToOwner(ctx, notice)
+	}
+}
+
+// LogReplyFailures は、返信の失敗の知らせを ERROR ログだけにする。1回の実行ごとに WorkspaceApp を作り直す Lambda が、処理の前に呼ぶ。
+// 失敗の数をメモリに持ち越せず、初報・まとめ・復旧に絞れないためである。ERROR ログは error_log_notify_discord がオーナーへ送る。
+func (app *WorkspaceApp) LogReplyFailures() {
+	app.logReplyFailures = true
 }
 
 // LogOwnerMessages は定時バッチの開始前に設定し、MessageToOwner の出力先を実行ログに切り替える。
@@ -309,29 +367,21 @@ func (app *WorkspaceApp) LogToModerators(ctx context.Context, logMessage string)
 	return nil
 }
 
-// CheckLongTimeSitting 長時間入室しているユーザーを席移動させる。
+// CheckLongTimeSitting は、長時間座り続けている利用者の席を移動する。ctx のキャンセルの扱いは OrganizeDBForceMove と同じ。
 func (app *WorkspaceApp) CheckLongTimeSitting(ctx context.Context, isMemberRoom bool) error {
 	// 全座席のスナップショットをとる（トランザクションなし）
 	var seatsSnapshot []repository.SeatDoc
 	var err error
 	if isMemberRoom {
-		seatsSnapshot, err = app.Repository.ReadMemberSeats(ctx)
+		seatsSnapshot, err = app.Repository.ReadMemberSeats(context.WithoutCancel(ctx))
 	} else {
-		seatsSnapshot, err = app.Repository.ReadGeneralSeats(ctx)
+		seatsSnapshot, err = app.Repository.ReadGeneralSeats(context.WithoutCancel(ctx))
 	}
 	if err != nil {
 		return fmt.Errorf("failed to read seats: %w", err)
 	}
 
 	return app.OrganizeDBForceMove(ctx, seatsSnapshot, isMemberRoom)
-}
-
-func (app *WorkspaceApp) CheckLiveStreamStatus(ctx context.Context) error {
-	checker := guardians.NewLiveStreamChecker(app.Repository, app.LiveChatBot, app.alertOwnerBot)
-	if err := checker.Check(ctx); err != nil {
-		return fmt.Errorf("check live stream status: %w", err)
-	}
-	return nil
 }
 
 func (app *WorkspaceApp) GetUserIDsToProcessRP(ctx context.Context) ([]string, error) {
@@ -623,7 +673,11 @@ func (app *WorkspaceApp) GetRecentUserSittingTimeForSeat(ctx context.Context, us
 	return totalEntryDuration, nil
 }
 
+// BanUser は、userID を YouTube でブロックする。
+// 取得済みのページに残っている本人の発言（recentBlocks）と、AI の答えを待っている入室は、ブロックに失敗しても処理しない。
 func (app *WorkspaceApp) BanUser(ctx context.Context, userID string) error {
+	app.recentBlocks.add(userID, app.currentTime())
+	app.discardWaitingOf(userID)
 	if err := app.LiveChatBot.BanUser(ctx, userID); err != nil {
 		return fmt.Errorf("in BanUser: %w", err)
 	}
@@ -648,7 +702,7 @@ func (app *WorkspaceApp) GetUserRealtimeSeatAppearance(ctx context.Context, tx *
 	if err != nil {
 		return repository.SeatAppearance{}, fmt.Errorf("in GetUserRealtimeTotalStudyDurations(): %w", err)
 	}
-	seatAppearance, err := utils.GetSeatAppearance(int(totalStudyDuration.Seconds()), userDoc.RankVisible, userDoc.RankPoint, userDoc.FavoriteColor)
+	seatAppearance, err := utils.GetSeatAppearance(int(totalStudyDuration.Seconds()), userDoc.FavoriteColor)
 	if err != nil {
 		return repository.SeatAppearance{}, fmt.Errorf("in GetSeatAppearance(): %w", err)
 	}
@@ -656,8 +710,9 @@ func (app *WorkspaceApp) GetUserRealtimeSeatAppearance(ctx context.Context, tx *
 }
 
 // RandomAvailableSeatIDForUser
-// ルームの席が空いているならその中からランダムな席番号（該当ユーザーの入室上限にかからない範囲に限定）を、
-// 空いていないならmax-seatsを増やし、最小の空席番号を返す。
+// ルームの席が空いているならその中からランダムな席番号（該当ユーザーの入室上限にかからない範囲に限定）を返す。
+// 席の埋まりが少ない間は、だれかの席の近く（番号が2〜4離れた席）を先に試す（prioritizeNearSeatCandidates）。
+// 空席がない（または入室上限にかからない空席がない）ときは ErrNoSeatAvailable を返す。
 func (app *WorkspaceApp) RandomAvailableSeatIDForUser(ctx context.Context, tx *firestore.Transaction, userID string, isMemberSeat bool) (int,
 	error,
 ) {
@@ -704,6 +759,7 @@ func (app *WorkspaceApp) RandomAvailableSeatIDForUser(ctx context.Context, tx *f
 		// 入室制限にかからない席を選ぶ
 		r := rand.New(rand.NewSource(app.currentTime().UnixNano()))
 		r.Shuffle(len(vacantSeatIDList), func(i, j int) { vacantSeatIDList[i], vacantSeatIDList[j] = vacantSeatIDList[j], vacantSeatIDList[i] })
+		vacantSeatIDList = prioritizeNearSeatCandidates(vacantSeatIDList, seats, maxSeats)
 		for _, seatID := range vacantSeatIDList {
 			ifSittingTooMuch, err := app.CheckIfUserSittingTooMuchForSeat(ctx, userID, seatID, isMemberSeat)
 			if err != nil {
@@ -732,6 +788,7 @@ func (app *WorkspaceApp) enterRoom(
 	menuCode string,
 	state repository.SeatState,
 	isContinuousActive bool,
+	lastActiveAt time.Time, // 入室する前の最後の活動（utils.LastActiveAt）。連続の状態が古いかの判定に使う
 	breakStartedAt time.Time, // set when moving seat
 	breakUntil time.Time, // set when moving seat
 	enterDate time.Time,
@@ -790,13 +847,12 @@ func (app *WorkspaceApp) enterRoom(
 	if err := app.Repository.CreateUserActivityDoc(ctx, tx, enterActivity); err != nil {
 		return 0, fmt.Errorf("in CreateUserActivityDoc: %w", err)
 	}
-	// 久しぶりの入室であれば、isContinuousActiveをtrueに、lastPenaltyImposedDaysを0に更新
-	if !isContinuousActive {
+	// 久しぶりの入室であれば、isContinuousActiveをtrueに更新。
+	// 連続中の状態が残っていても、最後の活動が一昨日以前なら、休んだ日をまたいで日数を数えないよう開始日を置き直す
+	// （日次処理が連続の状態を戻す前に入室した場合や、日次処理が動かなかった場合）。
+	if !isContinuousActive || utils.ContinuousActiveLapsed(lastActiveAt, enterDate) {
 		if err := app.Repository.UpdateUserIsContinuousActiveAndCurrentActivityStateStarted(ctx, tx, userID, true, enterDate); err != nil {
 			return 0, fmt.Errorf("in UpdateUserIsContinuousActiveAndCurrentActivityStateStarted: %w", err)
-		}
-		if err := app.Repository.UpdateUserLastPenaltyImposedDays(ctx, tx, userID, 0); err != nil {
-			return 0, fmt.Errorf("in UpdateUserLastPenaltyImposedDays: %w", err)
 		}
 	}
 
@@ -814,7 +870,7 @@ func (app *WorkspaceApp) exitRoom(
 	previousSeat repository.SeatDoc,
 	previousUserDoc *repository.UserDoc,
 	previousWorkSegments []repository.WorkSegmentDoc,
-) (int, int, error) {
+) (int, error) {
 	return app.exitRoomAt(ctx, tx, isMemberSeat, previousSeat, previousUserDoc, previousWorkSegments, app.currentTime())
 }
 
@@ -828,12 +884,12 @@ func (app *WorkspaceApp) exitRoomAt(
 	previousUserDoc *repository.UserDoc,
 	previousWorkSegments []repository.WorkSegmentDoc,
 	exitDate time.Time,
-) (int, int, error) {
+) (int, error) {
 	// DeleteSeatや活動記録の書き込み前に準備する。
 	// 同じ境界を準備済みの呼び出し元（注文と移動を伴うIn）は、トランザクションに固定した計画を再利用する。
 	workSegment, err := previousSeat.GenerateWorkSegment(exitDate, isMemberSeat)
 	if err != nil {
-		return 0, 0, fmt.Errorf("generate exit interval: %w", err)
+		return 0, fmt.Errorf("generate exit interval: %w", err)
 	}
 
 	// 作業時間を計算
@@ -862,7 +918,7 @@ func (app *WorkspaceApp) exitRoomAt(
 
 	// 退室処理
 	if err := app.Repository.DeleteSeat(ctx, tx, previousSeat.SeatID, isMemberSeat); err != nil {
-		return 0, 0, fmt.Errorf("in DeleteSeat: %w", err)
+		return 0, fmt.Errorf("in DeleteSeat: %w", err)
 	}
 
 	// DEPRECATED: activityログ記録
@@ -874,15 +930,15 @@ func (app *WorkspaceApp) exitRoomAt(
 		TakenAt:      exitDate,
 	}
 	if err := app.Repository.CreateUserActivityDoc(ctx, tx, exitActivity); err != nil {
-		return 0, 0, fmt.Errorf("in CreateUserActivityDoc: %w", err)
+		return 0, fmt.Errorf("in CreateUserActivityDoc: %w", err)
 	}
 	// work segmentログ記録
 	if err := app.Repository.CreateWorkSegmentDoc(ctx, tx, workSegment); err != nil {
-		return 0, 0, fmt.Errorf("in CreateWorkSegmentDoc: %w", err)
+		return 0, fmt.Errorf("in CreateWorkSegmentDoc: %w", err)
 	}
 	// 退室時刻を記録
 	if err := app.Repository.UpdateUserLastExitedDate(tx, previousSeat.UserID, exitDate); err != nil {
-		return 0, 0, fmt.Errorf("in UpdateUserLastExitedDate: %w", err)
+		return 0, fmt.Errorf("in UpdateUserLastExitedDate: %w", err)
 	}
 
 	// 検算：addedWorkedTimeSec
@@ -945,21 +1001,11 @@ func (app *WorkspaceApp) exitRoomAt(
 
 	// 累計作業時間を更新
 	if err := app.UpdateTotalWorkTime(tx, previousSeat.UserID, previousUserDoc, addedWorkedTimeSec, addedDailyWorkedTimeSec); err != nil {
-		return 0, 0, fmt.Errorf("in UpdateTotalWorkTime: %w", err)
+		return 0, fmt.Errorf("in UpdateTotalWorkTime: %w", err)
 	}
-	// RP更新
-	netStudyDuration := time.Duration(addedWorkedTimeSec) * time.Second
-	newRP, err := utils.CalcNewRPExitRoom(netStudyDuration, previousSeat.WorkName != "", previousUserDoc.IsContinuousActive, previousUserDoc.CurrentActivityStateStarted, exitDate, previousUserDoc.RankPoint)
-	if err != nil {
-		return 0, 0, fmt.Errorf("in CalcNewRPExitRoom: %w", err)
-	}
-	if err := app.Repository.UpdateUserRankPoint(tx, previousSeat.UserID, newRP); err != nil {
-		return 0, 0, fmt.Errorf("in UpdateUserRP: %w", err)
-	}
-	addedRP := newRP - previousUserDoc.RankPoint
 
 	slog.InfoContext(ctx, "room exit completed")
-	return addedWorkedTimeSec, addedRP, nil
+	return addedWorkedTimeSec, nil
 }
 
 // systemSeatMove は、長時間入室制限や座席数の削減などシステム都合の席移動の条件を表す。
@@ -984,7 +1030,7 @@ func (app *WorkspaceApp) moveSeatBySystem(ctx context.Context, isMemberSeat bool
 		SeatID:             0,
 		MinWorkOrderOption: &utils.MinWorkOrderOption{},
 		IsMemberSeat:       isMemberSeat,
-	}, &move)
+	}, &move, nil)
 }
 
 func (app *WorkspaceApp) moveSeat(
@@ -999,7 +1045,7 @@ func (app *WorkspaceApp) moveSeat(
 	previousUserDoc *repository.UserDoc,
 	previousWorkSegments []repository.WorkSegmentDoc,
 	boundary ...time.Time,
-) (int, int, int, error) {
+) (int, int, error) {
 	jstNow := app.currentTime()
 	if len(boundary) == 1 {
 		jstNow = boundary[0]
@@ -1007,13 +1053,13 @@ func (app *WorkspaceApp) moveSeat(
 
 	// 値チェック
 	if targetSeatID == previousSeat.SeatID && beforeIsMemberSeat == afterIsMemberSeat {
-		return 0, 0, 0, errors.New("targetSeatID == previousSeat.SeatID && beforeIsMemberSeat == afterIsMemberSeat")
+		return 0, 0, errors.New("targetSeatID == previousSeat.SeatID && beforeIsMemberSeat == afterIsMemberSeat")
 	}
 
 	// 退室
-	workedTimeSec, addedRP, err := app.exitRoomAt(ctx, tx, beforeIsMemberSeat, previousSeat, previousUserDoc, previousWorkSegments, jstNow)
+	workedTimeSec, err := app.exitRoomAt(ctx, tx, beforeIsMemberSeat, previousSeat, previousUserDoc, previousWorkSegments, jstNow)
 	if err != nil {
-		return 0, 0, 0, fmt.Errorf("in exitRoom for %s: %w", app.ProcessedUserID, err)
+		return 0, 0, fmt.Errorf("in exitRoom for %s: %w", app.ProcessedUserID, err)
 	}
 
 	// 入室の準備
@@ -1030,10 +1076,9 @@ func (app *WorkspaceApp) moveSeat(
 		workMin = previousSeat.RemainingWorkMin(jstNow)
 	}
 	newTotalStudyDuration := time.Duration(previousUserDoc.TotalStudySec+workedTimeSec) * time.Second
-	newRP := previousUserDoc.RankPoint + addedRP
-	newSeatAppearance, err := utils.GetSeatAppearance(int(newTotalStudyDuration.Seconds()), previousUserDoc.RankVisible, newRP, previousUserDoc.FavoriteColor)
+	newSeatAppearance, err := utils.GetSeatAppearance(int(newTotalStudyDuration.Seconds()), previousUserDoc.FavoriteColor)
 	if err != nil {
-		return 0, 0, 0, fmt.Errorf("in GetSeatAppearance: %w", err)
+		return 0, 0, fmt.Errorf("in GetSeatAppearance: %w", err)
 	}
 
 	// 入室
@@ -1051,12 +1096,13 @@ func (app *WorkspaceApp) moveSeat(
 		previousSeat.MenuCode,
 		previousSeat.State,
 		previousUserDoc.IsContinuousActive,
+		jstNow, // 席を移る人は、いま入室中（活動中）である
 		previousSeat.CurrentStateStartedAt,
 		previousSeat.CurrentStateUntil,
 		jstNow)
 	if err != nil {
-		return 0, 0, 0, fmt.Errorf("failed to enterRoom for %s: %w", previousSeat.UserID, err)
+		return 0, 0, fmt.Errorf("failed to enterRoom for %s: %w", previousSeat.UserID, err)
 	}
 
-	return workedTimeSec, addedRP, untilExitMin, nil
+	return workedTimeSec, untilExitMin, nil
 }

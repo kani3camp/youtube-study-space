@@ -6,8 +6,11 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
+	"strconv"
+	"strings"
 
 	"github.com/openai/openai-go/v2"
+	"golang.org/x/oauth2"
 	"google.golang.org/api/googleapi"
 	"google.golang.org/grpc/status"
 )
@@ -17,8 +20,8 @@ import (
 // 型の検査だけで値を決め、err.Error() や各SDKのメッセージ・本文・URLは使わない。
 // 認証情報、メールアドレス、チャンネルID、チャット本文、作業名などが混ざり得るためである。
 // 返す属性は次のとおり（該当しないものは含めない）。
-//   - error_kind: timeout / canceled / grpc / http / openai / aws_api / net_timeout / unknown
-//   - error_code: gRPCコード名、googleapiの先頭reason、OpenAI/AWSのエラーコード
+//   - error_kind: timeout / canceled / grpc / http / oauth2 / openai / aws_api / net_timeout / unknown
+//   - error_code: gRPCコード名、googleapiの先頭reason、OAuth2/OpenAI/AWSのエラーコード
 //   - error_status: HTTPステータスコード
 //   - error_type: 最も内側のエラーのGo型名
 //
@@ -36,6 +39,25 @@ func ErrorAttrs(err error) []any {
 		attrs = append(attrs, slog.Int("error_status", httpStatus))
 	}
 	return append(attrs, slog.String("error_type", innermostTypeName(err)))
+}
+
+// ErrorSummary は ErrorAttrs と同じ安全な診断項目を、オーナー向け通知に書ける1行の文字列にする。
+// 例: "kind=http status=403 code=quotaExceeded type=*googleapi.Error"
+// err.Error() は使わないため、外部サービスが返したエラーの詳細や、そこに混ざり得る個人情報は含まれない。
+func ErrorSummary(err error) string {
+	if err == nil {
+		return ""
+	}
+	kind, code, httpStatus := classifyError(err)
+	parts := []string{"kind=" + kind}
+	if httpStatus != 0 {
+		parts = append(parts, "status="+strconv.Itoa(httpStatus))
+	}
+	if code != "" {
+		parts = append(parts, "code="+code)
+	}
+	parts = append(parts, "type="+innermostTypeName(err))
+	return strings.Join(parts, " ")
 }
 
 // awsAPIError は smithy.APIError のうち、コードの取得に必要な部分だけを表す。
@@ -69,6 +91,14 @@ func classifyError(err error) (kind, code string, httpStatus int) {
 			code = sanitizeCode(googleErr.Errors[0].Reason)
 		}
 		return "http", code, googleErr.Code
+	}
+
+	var oauthErr *oauth2.RetrieveError
+	if errors.As(err, &oauthErr) {
+		if oauthErr.Response != nil {
+			httpStatus = oauthErr.Response.StatusCode
+		}
+		return "oauth2", sanitizeCode(oauthErr.ErrorCode), httpStatus
 	}
 
 	if st, ok := status.FromError(err); ok {

@@ -39,8 +39,10 @@ def release_target(script, target):
     result = subprocess.run([sys.executable, '-c', code, str(SCRIPTS), script],
                             env=env | {'MYPAGE_TARGET': target}, capture_output=True, text=True, check=True)
     return result.stdout.split()
-# 最上位workflowのjobで直接認証してよい例外はない（#6でmaintenanceもreusable化した）。
-DIRECT_AUTH_EXCEPTIONS = set()
+# クラウド資格情報を取得する最上位workflowのjobに例外はない（#6でmaintenanceもreusable化した）。
+# 唯一の例外は利用ガイドの公開で、id-token は GitHub Pages の公開 API へ渡す OIDC トークンの取得だけに使い、
+# AWS / GCP の信頼条件には使わない（deploy-docs.yml、test_ci_security.py の DocsPublishBoundaryTest が境界を固定する）。
+DIRECT_AUTH_EXCEPTIONS = {('deploy-docs.yml', 'deploy')}
 
 
 def triggers(workflow):

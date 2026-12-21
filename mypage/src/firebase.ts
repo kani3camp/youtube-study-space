@@ -12,6 +12,7 @@ import {
 	signOut,
 } from 'firebase/auth'
 import { RequestError } from './features/mypage/memory'
+import { sessionToken } from './lib/auth-error'
 import { POLICY_VERSIONS } from './public-policy-config'
 import { BrowserRuntime, type BrowserSession } from './runtime'
 
@@ -41,7 +42,8 @@ export function initializeRuntime() {
 			idToken: async (uid, force) => {
 				if (!auth.currentUser || auth.currentUser.uid !== uid)
 					throw new RequestError(401, 'AUTH_REQUIRED')
-				return auth.currentUser.getIdToken(force)
+				const user = auth.currentUser
+				return sessionToken(() => user.getIdToken(force))
 			},
 			appCheck: async (force) => {
 				try {

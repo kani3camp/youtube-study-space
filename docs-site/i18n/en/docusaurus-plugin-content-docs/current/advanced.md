@@ -1,43 +1,23 @@
 ---
 
 title: Advanced Commands
+description: "Take a break (!break), get back to work (!resume), and set your favorite work time or color (!my)."
 sidebar_position: 3
 ---
-
-## !rank
-
-### Toggle rank display mode
-
-```
-!rank
-```
-
-Toggle rank display mode on/off.
 
 ## !my
 
 You can set your favorite settings for each user.
 Currently supported settings are:
 
-- Rank display mode on/off
 - Change/reset your favorite work time (default work time)
 - Set/reset your favorite color
 
 You need to specify at least one option.
 
-### Set rank display mode on/off
-
-#### Turn rank display mode on.
-
-```
-!my rank on
-```
-
-#### Turn rank display mode off.
-
-```
-!my rank off
-```
+:::info
+Rank points (RP) and rank display (`!rank`, `!my rank on/off`) have ended. Your seat color changes with your total work time, and you get one ★ for every 1000 hours.
+:::
 
 ### Set favorite work time
 
@@ -67,6 +47,14 @@ You can set your [favorite color](https://youtube-study-space.notion.site/3fc22e
 ```text title="Example: Reset favorite color."
 !my color
 ```
+
+:::info
+Color names must be entered in Japanese, exactly as they appear in the list (for example, `アクアマリン`).
+:::
+
+:::info
+Your favorite color is applied to your seat color only once your total work time reaches 1000 hours. If you set it before then, your choice is still saved.
+:::
 
 ## !break
 

@@ -268,7 +268,7 @@ describe('private MyPage memory', () => {
 			memory.dispose()
 		})
 
-		it('同じ日の初回が部分応答でも、その日の定期取得はcurrentOnlyのままにする', async () => {
+		it('同じ日の初回で集計が欠けたら、次の定期取得で全項目を取り直し、揃えばcurrentOnlyに戻る', async () => {
 			const load = vi
 				.fn()
 				.mockResolvedValueOnce(historyDown('2026-10-06T03:00:00Z'))
@@ -276,13 +276,54 @@ describe('private MyPage memory', () => {
 			const memory = new MyPageMemory(load, async () => {})
 			memory.setIdentity('synthetic')
 			await settle()
+			expect(memory.getSnapshot().data?.summary.today.data).toBeNull()
 			await vi.advanceTimersByTimeAsync(5 * 60_000)
+			expect(memory.getSnapshot().data?.summary.today).toMatchObject({
+				data: 3600,
+				stale: false,
+			})
 			await vi.advanceTimersByTimeAsync(5 * 60_000)
-			expect(flags(load)).toEqual([false, true, true])
+			expect(flags(load)).toEqual([false, false, true])
 			memory.dispose()
 		})
 
-		it('日付をまたいだ後の手動更新は、部分応答でもその日の同期試行として扱う', async () => {
+		it('集計が欠けたままなら、全項目の取り直しの間隔を60分まで広げ、通信の回数は増やさない', async () => {
+			const load = vi.fn(async () => historyDown('2026-10-06T03:00:00Z'))
+			const memory = new MyPageMemory(load, async () => {})
+			memory.setIdentity('synthetic')
+			await settle()
+			await vi.advanceTimersByTimeAsync(5 * 60 * 60_000)
+			const fullAt = flags(load).flatMap((currentOnly, index) =>
+				currentOnly ? [] : [index * 5],
+			)
+			expect(fullAt).toEqual([0, 5, 10, 20, 40, 80, 140, 200, 260])
+			expect(load).toHaveBeenCalledTimes(61)
+			memory.dispose()
+		})
+
+		it('日付が変わったら、間隔の途中でも次の定期取得で全項目を取る', async () => {
+			vi.setSystemTime(new Date('2026-10-06T14:32:00Z'))
+			const load = vi.fn(async () =>
+				historyDown(new Date(Date.now()).toISOString()),
+			)
+			const memory = new MyPageMemory(load, async () => {})
+			memory.setIdentity('synthetic')
+			await settle()
+			await vi.advanceTimersByTimeAsync(30 * 60_000)
+			// 開始から0・5・10・20分の次は40分だが、日付が変わった30分で取り直す。
+			expect(flags(load)).toEqual([
+				false,
+				false,
+				false,
+				true,
+				false,
+				true,
+				false,
+			])
+			memory.dispose()
+		})
+
+		it('手動更新で集計が欠けた場合も、次の定期取得で全項目を取り直す', async () => {
 			vi.setSystemTime(new Date('2026-10-06T14:56:00Z'))
 			const load = vi
 				.fn()
@@ -295,7 +336,8 @@ describe('private MyPage memory', () => {
 			await vi.advanceTimersByTimeAsync(4 * 60_000 + 30_000)
 			await memory.refresh(true)
 			await vi.advanceTimersByTimeAsync(5 * 60_000)
-			expect(flags(load)).toEqual([false, false, true])
+			await vi.advanceTimersByTimeAsync(5 * 60_000)
+			expect(flags(load)).toEqual([false, false, false, true])
 			memory.dispose()
 		})
 	})
@@ -504,6 +546,27 @@ describe('private MyPage memory', () => {
 		expect(load).toHaveBeenCalledTimes(1)
 		memory.setVisible(true)
 		await settle()
+		expect(load).toHaveBeenCalledTimes(2)
+		memory.dispose()
+	})
+
+	it('ends a Retry-After wait by elapsed time even if the device clock is set back', async () => {
+		const load = vi
+			.fn()
+			.mockRejectedValueOnce(new RequestError(429, 'RATE_LIMITED', 120))
+			.mockResolvedValue(sample())
+		const memory = new MyPageMemory(load, async () => {})
+		memory.setIdentity('sample')
+		await settle()
+		expect(memory.manualRetryWait).toBeGreaterThan(100_000)
+		vi.setSystemTime(Date.now() - 3_600_000)
+		await vi.advanceTimersByTimeAsync(119_000)
+		expect(memory.manualRetryWait).toBeGreaterThan(0)
+		await memory.refresh(true)
+		expect(load).toHaveBeenCalledTimes(1)
+		await vi.advanceTimersByTimeAsync(2_000)
+		expect(memory.manualRetryWait).toBeLessThanOrEqual(0)
+		await memory.refresh(true)
 		expect(load).toHaveBeenCalledTimes(2)
 		memory.dispose()
 	})

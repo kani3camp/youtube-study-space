@@ -29,7 +29,6 @@ func TestDetectMissingPrefixHint(t *testing.T) {
 		{name: "i_info", input: "iinfo", want: addPrefix("!info")},
 		{name: "i_break", input: "ibreak", want: addPrefix("!break")},
 		{name: "i_resume", input: "iresume", want: addPrefix("!resume")},
-		{name: "i_rank", input: "irank", want: addPrefix("!rank")},
 		{name: "i_clear", input: "iclear", want: addPrefix("!clear")},
 		{name: "i_seat_uppercase", input: "ISEAT", want: addPrefix("!seat")},
 		{name: "i_seat_mixed_case", input: "iSeat", want: addPrefix("!seat")},
@@ -79,7 +78,6 @@ func TestDetectMissingPrefixHint(t *testing.T) {
 		{name: "resume_only", input: "resume", want: addPrefix("!resume")},
 		{name: "info_only", input: "info", want: addPrefix("!info")},
 		{name: "seat_only", input: "seat", want: addPrefix("!seat")},
-		{name: "rank_only", input: "rank", want: addPrefix("!rank")},
 
 		// コマンド名 + オプション
 		{name: "in_work_equal", input: "in work=簿記 min=45", want: addPrefix("!in work …")},
@@ -107,6 +105,9 @@ func TestDetectMissingPrefixHint(t *testing.T) {
 		{name: "order_only", input: "order", want: none},
 		{name: "change_only", input: "change", want: none},
 		{name: "i_only", input: "i", want: none},
+		// 終了したランク機能は、`!` の付け忘れも案内しない。
+		{name: "rank_only_is_retired", input: "rank", want: none},
+		{name: "i_rank_is_retired", input: "irank", want: none},
 
 		// 反応しない: 普通の会話
 		{name: "in_with_unit", input: "in 10 min", want: none},
@@ -165,6 +166,16 @@ func TestDetectMissingPrefixHint(t *testing.T) {
 }
 
 // 判定は、整形後の発言が ParseCommand でコマンドとして扱われないものにだけ案内する。
+// マイページのコマンド名（app など）は、普通の単語や名前として発言されうる。さらに、マイページは環境変数で有効にするまで
+// 告知しないため、`!` の付け忘れの案内の対象にしない。
+func TestDetectMissingPrefixHint_IgnoresMyPageCommandNames(t *testing.T) {
+	for _, input := range []string{"app", "App", "mypage", "page", "my page", "iapp", "imypage", "ipage", "app 30", "page min 30", "page work=数学"} {
+		t.Run(input, func(t *testing.T) {
+			assert.Equal(t, MissingPrefixHint{}, DetectMissingPrefixHint(FormatStringToParse(input)))
+		})
+	}
+}
+
 func TestDetectMissingPrefixHint_OnlyForNotCommand(t *testing.T) {
 	inputs := []string{"iseat", "iin", "in 117", "more 30", "break 30", "order 3", "!in 117", "/in 117", "!seat", "in", "out", "in work=数学", "break min 10"}
 	for _, input := range inputs {

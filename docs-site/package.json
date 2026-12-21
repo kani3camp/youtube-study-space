@@ -8,7 +8,7 @@
 		"start": "docusaurus start",
 		"build": "pnpm test && pnpm check:menu && docusaurus build",
 		"check:menu": "node --no-warnings scripts/check-menu-data.ts",
-		"test": "node --no-warnings --test src/menu/*.test.ts",
+		"test": "node --no-warnings --test \"src/**/*.test.ts\"",
 		"swizzle": "docusaurus swizzle",
 		"clear": "docusaurus clear",
 		"serve": "docusaurus serve",
@@ -32,11 +32,11 @@
 		"react-dom": "^19.3.1"
 	},
 	"devDependencies": {
-		"@biomejs/biome": "2.6.10",
+		"@biomejs/biome": "2.6.11",
 		"@docusaurus/module-type-aliases": "3.10.2",
 		"@docusaurus/tsconfig": "3.10.2",
 		"@docusaurus/types": "3.10.2",
-		"@types/react": "^19.3.3",
+		"@types/react": "^19.3.4",
 		"typescript": "~6.0.3"
 	},
 	"browserslist": {
@@ -52,7 +52,7 @@
 		]
 	},
 	"engines": {
-		"node": ">=24.22.1 <25"
+		"node": ">=24.24.0 <25"
 	},
 	"pnpm": {
 		"overrides": {

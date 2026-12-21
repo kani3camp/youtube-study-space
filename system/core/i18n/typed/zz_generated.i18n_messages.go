@@ -36,6 +36,11 @@ func CommonVipSeatId(seatID int) string {
 	return engine.TranslateDefault("common:vip-seat-id", seatID)
 }
 
+// MembershipWelcome: key "membership:welcome"
+func MembershipWelcome(inCommand string) string {
+	return engine.TranslateDefault("membership:welcome", inCommand)
+}
+
 // CommandOptionWarn: key "command:option-warn"
 func CommandOptionWarn(username string) string {
 	return engine.TranslateDefault("command:option-warn", username)
@@ -44,11 +49,6 @@ func CommandOptionWarn(username string) string {
 // CommandError: key "command:error"
 func CommandError(username string) string {
 	return engine.TranslateDefault("command:error", username)
-}
-
-// CommandRpEarned: key "command:rp-earned"
-func CommandRpEarned(earned int) string {
-	return engine.TranslateDefault("command:rp-earned", earned)
 }
 
 // CommandNotEnter: key "command:not-enter"
@@ -66,9 +66,14 @@ func CommandPermission(username string, command string) string {
 	return engine.TranslateDefault("command:permission", username, command)
 }
 
+// CommandDelayedTarget: key "command:delayed-target"
+func CommandDelayedTarget(username string, command string) string {
+	return engine.TranslateDefault("command:delayed-target", username, command)
+}
+
 // CommandExit: key "command:exit"
-func CommandExit(username string, workedMin int, seat string, earn string) string {
-	return engine.TranslateDefault("command:exit", username, workedMin, seat, earn)
+func CommandExit(username string, workedMin int, seat string) string {
+	return engine.TranslateDefault("command:exit", username, workedMin, seat)
 }
 
 // CommandUnused: key "command:unused"
@@ -76,14 +81,19 @@ func CommandUnused(username string) string {
 	return engine.TranslateDefault("command:unused", username)
 }
 
+// CommandSeatChanged: key "command:seat-changed"
+func CommandSeatChanged(username string, seat string, command string) string {
+	return engine.TranslateDefault("command:seat-changed", username, seat, command)
+}
+
 // CommandSent: key "command:sent"
 func CommandSent(username string) string {
 	return engine.TranslateDefault("command:sent", username)
 }
 
-// CommandRank: key "command:rank"
-func CommandRank(username string, value string) string {
-	return engine.TranslateDefault("command:rank", username, value)
+// CommandRankEnded: key "command:rank-ended"
+func CommandRankEnded() string {
+	return engine.TranslateDefault("command:rank-ended")
 }
 
 // CommandInNoSeat: key "command-in:no-seat"
@@ -102,13 +112,13 @@ func CommandInAlreadySeat(username string, seat string) string {
 }
 
 // CommandInSeatMove: key "command-in:seat-move"
-func CommandInSeatMove(username string, workName string, fromSeat string, toSeat string, workedMin int, rpEarned string, untilExitMin int) string {
-	return engine.TranslateDefault("command-in:seat-move", username, workName, fromSeat, toSeat, workedMin, rpEarned, untilExitMin)
+func CommandInSeatMove(username string, workName string, fromSeat string, toSeat string, workedMin int, untilExitMin int) string {
+	return engine.TranslateDefault("command-in:seat-move", username, workName, fromSeat, toSeat, workedMin, untilExitMin)
 }
 
 // CommandInSeatMoveNoWork: key "command-in:seat-move-no-work"
-func CommandInSeatMoveNoWork(username string, fromSeat string, toSeat string, workedMin int, rpEarned string, untilExitMin int) string {
-	return engine.TranslateDefault("command-in:seat-move-no-work", username, fromSeat, toSeat, workedMin, rpEarned, untilExitMin)
+func CommandInSeatMoveNoWork(username string, fromSeat string, toSeat string, workedMin int, untilExitMin int) string {
+	return engine.TranslateDefault("command-in:seat-move-no-work", username, fromSeat, toSeat, workedMin, untilExitMin)
 }
 
 // CommandInStart: key "command-in:start"
@@ -119,6 +129,11 @@ func CommandInStart(username string, workName string, untilExitMin int, seat str
 // CommandInStartNoWork: key "command-in:start-no-work"
 func CommandInStartNoWork(username string, untilExitMin int, seat string) string {
 	return engine.TranslateDefault("command-in:start-no-work", username, untilExitMin, seat)
+}
+
+// CommandInFirstEntryOutHint: key "command-in:first-entry-out-hint"
+func CommandInFirstEntryOutHint(outCommand string) string {
+	return engine.TranslateDefault("command-in:first-entry-out-hint", outCommand)
 }
 
 // CommandInMemberSeatForbidden: key "command-in:member-seat-forbidden"
@@ -141,6 +156,11 @@ func CommandInTooManyOrders(maxOrderCount int) string {
 	return engine.TranslateDefault("command-in:too-many-orders", maxOrderCount)
 }
 
+// CommandInTimeRead: key "command-in:time-read"
+func CommandInTimeRead(timeExpression string, changeCommand string) string {
+	return engine.TranslateDefault("command-in:time-read", timeExpression, changeCommand)
+}
+
 // CommandOutAlreadyExit: key "command-out:already-exit"
 func CommandOutAlreadyExit(username string) string {
 	return engine.TranslateDefault("command-out:already-exit", username)
@@ -156,24 +176,14 @@ func CommandUserInfoBase(username string, dailyTotalTime string, totalTime strin
 	return engine.TranslateDefault("command-user-info:base", username, dailyTotalTime, totalTime)
 }
 
-// CommandUserInfoRank: key "command-user-info:rank"
-func CommandUserInfoRank(rp int) string {
-	return engine.TranslateDefault("command-user-info:rank", rp)
+// CommandUserInfoStreak: key "command-user-info:streak"
+func CommandUserInfoStreak(days int) string {
+	return engine.TranslateDefault("command-user-info:streak", days)
 }
 
-// CommandUserInfoRankOn: key "command-user-info:rank-on"
-func CommandUserInfoRankOn() string {
-	return engine.TranslateDefault("command-user-info:rank-on")
-}
-
-// CommandUserInfoRankOnContinuous: key "command-user-info:rank-on-continuous"
-func CommandUserInfoRankOnContinuous(days int, continuousDays int) string {
-	return engine.TranslateDefault("command-user-info:rank-on-continuous", days, continuousDays)
-}
-
-// CommandUserInfoRankOff: key "command-user-info:rank-off"
-func CommandUserInfoRankOff() string {
-	return engine.TranslateDefault("command-user-info:rank-off")
+// CommandUserInfoStreakNone: key "command-user-info:streak-none"
+func CommandUserInfoStreakNone() string {
+	return engine.TranslateDefault("command-user-info:streak-none")
 }
 
 // CommandUserInfoDefaultWorkOff: key "command-user-info:default-work-off"
@@ -244,16 +254,6 @@ func CommandKickKick(username string, seat string, targetUser string) string {
 // CommandBlockBlock: key "command-block:block"
 func CommandBlockBlock(username string, seat string, targetUser string) string {
 	return engine.TranslateDefault("command-block:block", username, seat, targetUser)
-}
-
-// CommandMyAlreadyRank: key "command-my:already-rank"
-func CommandMyAlreadyRank(value string) string {
-	return engine.TranslateDefault("command-my:already-rank", value)
-}
-
-// CommandMySetRank: key "command-my:set-rank"
-func CommandMySetRank(value string) string {
-	return engine.TranslateDefault("command-my:set-rank", value)
 }
 
 // CommandMyResetDefaultWork: key "command-my:reset-default-work"
@@ -391,6 +391,16 @@ func CommandOrderCleared(username string) string {
 	return engine.TranslateDefault("command-order:cleared", username)
 }
 
+// CommandMyPageEntry: key "command-my-page:entry"
+func CommandMyPageEntry(username string, url string) string {
+	return engine.TranslateDefault("command-my-page:entry", username, url)
+}
+
+// CommandMyPageEntryAnonymous: key "command-my-page:entry-anonymous"
+func CommandMyPageEntryAnonymous(url string) string {
+	return engine.TranslateDefault("command-my-page:entry-anonymous", url)
+}
+
 // OthersForceMove: key "others:force-move"
 func OthersForceMove(username string, seat string) string {
 	return engine.TranslateDefault("others:force-move", username, seat)
@@ -409,6 +419,16 @@ func HintAddPrefix(example string) string {
 // HintInSeatNumber: key "hint:in-seat-number"
 func HintInSeatNumber(seatCommand string, inCommand string) string {
 	return engine.TranslateDefault("hint:in-seat-number", seatCommand, inCommand)
+}
+
+// HintSeatNumber: key "hint:seat-number"
+func HintSeatNumber(seatLabel string, seatCommand string, clearCommand string) string {
+	return engine.TranslateDefault("hint:seat-number", seatLabel, seatCommand, clearCommand)
+}
+
+// HintFirstChatWelcome: key "hint:first-chat-welcome"
+func HintFirstChatWelcome(inCommand string, outCommand string) string {
+	return engine.TranslateDefault("hint:first-chat-welcome", inCommand, outCommand)
 }
 
 // ParseInvalidSeatId: key "parse:invalid-seat-id"

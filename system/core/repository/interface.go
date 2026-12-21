@@ -25,8 +25,14 @@ type Repository interface {
 	ReadCredentialsConfig(ctx context.Context, tx *firestore.Transaction) (CredentialsConfigDoc, error)
 	ReadSystemConstantsConfig(ctx context.Context, tx *firestore.Transaction) (ConstantsConfigDoc, error)
 	ReadLiveChatID(ctx context.Context, tx *firestore.Transaction) (string, error)
-	ReadNextPageToken(ctx context.Context, tx *firestore.Transaction) (string, error)
-	UpdateNextPageToken(ctx context.Context, nextPageToken string) error
+	ReadLiveChatPosition(ctx context.Context) (LiveChatPosition, error)
+	UpdateLiveChatPosition(ctx context.Context, position LiveChatPosition) error
+	SwitchLiveChat(ctx context.Context, liveChatID string) error
+	MarkBotActive(ctx context.Context) error
+
+	// Live Stream Watch Operations
+	ReadLiveStreamWatchState(ctx context.Context) (LiveStreamWatchStateDoc, error)
+	ReplaceLiveStreamWatchState(ctx context.Context, expected, next LiveStreamWatchStateDoc) error
 
 	// Seat Operations
 	ReadGeneralSeats(ctx context.Context) ([]SeatDoc, error)
@@ -35,6 +41,7 @@ type Repository interface {
 	ReadSeatsExpiredBreakUntil(ctx context.Context, thresholdTime time.Time, isMemberSeat bool) ([]SeatDoc, error)
 	ReadSeat(ctx context.Context, tx *firestore.Transaction, seatID int, isMemberSeat bool) (SeatDoc, error)
 	ReadSeatWithUserID(ctx context.Context, tx *firestore.Transaction, userID string, isMemberSeat bool) (SeatDoc, error)
+	ReadSeatControlSnapshot(ctx context.Context) (SeatControlSnapshot, error)
 	ReadActiveWorkNameSeats(ctx context.Context, isMemberSeat bool) ([]SeatDoc, error)
 	CreateSeat(tx *firestore.Transaction, seat SeatDoc, isMemberSeat bool) error
 	UpdateSeat(ctx context.Context, tx *firestore.Transaction, seat SeatDoc, isMemberSeat bool) error
@@ -45,17 +52,13 @@ type Repository interface {
 	CreateUser(ctx context.Context, tx *firestore.Transaction, userID string, userData UserDoc) error
 	UpdateUserLastEnteredDate(tx *firestore.Transaction, userID string, enteredDate time.Time) error
 	UpdateUserLastExitedDate(tx *firestore.Transaction, userID string, exitedDate time.Time) error
-	UpdateUserRankVisible(tx *firestore.Transaction, userID string, rankVisible bool) error
 	UpdateUserDefaultStudyMin(tx *firestore.Transaction, userID string, defaultStudyMin int) error
 	UpdateUserFavoriteColor(tx *firestore.Transaction, userID string, colorCode string) error
 	UpdateUserTotalTime(tx *firestore.Transaction, userID string, newTotalTimeSec int, newDailyTotalTimeSec int) error
-	UpdateUserRankPoint(tx *firestore.Transaction, userID string, rp int) error
 	UpdateUserLastRPProcessed(tx *firestore.Transaction, userID string, date time.Time) error
 	UpdateUserIsContinuousActiveAndCurrentActivityStateStarted(ctx context.Context, tx *firestore.Transaction, userID string, isContinuousActive bool, currentActivityStateStarted time.Time) error
-	UpdateUserLastPenaltyImposedDays(ctx context.Context, tx *firestore.Transaction, userID string, lastPenaltyImposedDays int) error
 
 	// Live Chat Operations
-	UpdateLiveChatID(ctx context.Context, tx *firestore.Transaction, liveChatID string) error
 	Get500LiveChatHistoryDocIDsBeforeDate(ctx context.Context, date time.Time) *firestore.DocumentIterator
 
 	// User Activity Operations

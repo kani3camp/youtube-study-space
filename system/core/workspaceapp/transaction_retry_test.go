@@ -169,7 +169,7 @@ func TestIn_RetriedTransactionReresolvesAutoSeatAndRegistersSeatLimitOnce(t *tes
 	mockDB.EXPECT().ReadSeatLimitsBLACKListWithSeatIDAndUserID(gomock.Any(), gomock.Any(), userID, false).Return(nil, nil).AnyTimes()
 	mockDB.EXPECT().GetEnterRoomUserActivityDocIDsAfterDateForUserAndSeat(gomock.Any(), gomock.Any(), userID, gomock.Any(), false).Return(nil, nil).AnyTimes()
 	mockDB.EXPECT().GetExitRoomUserActivityDocIDsAfterDateForUserAndSeat(gomock.Any(), gomock.Any(), userID, gomock.Any(), false).Return(nil, nil).AnyTimes()
-	mockDB.EXPECT().ReadUser(gomock.Any(), gomock.Any(), userID).Return(repository.UserDoc{IsContinuousActive: true}, nil).AnyTimes()
+	mockDB.EXPECT().ReadUser(gomock.Any(), gomock.Any(), userID).Return(repository.UserDoc{IsContinuousActive: true, LastEntered: fixedNow.AddDate(0, 0, -1).Add(-time.Hour), LastExited: fixedNow.AddDate(0, 0, -1)}, nil).AnyTimes()
 	mockDB.EXPECT().ReadSeatWithUserID(gomock.Any(), gomock.Any(), userID, gomock.Any()).Return(repository.SeatDoc{}, status.Error(codes.NotFound, "")).AnyTimes()
 	var createdSeatIDs []int
 	mockDB.EXPECT().CreateSeat(gomock.Any(), gomock.Any(), false).DoAndReturn(func(_ *firestore.Transaction, seat repository.SeatDoc, _ bool) error {
@@ -307,7 +307,6 @@ func TestBlock_BansAndLogsOnceAfterCommit(t *testing.T) {
 			mockDB.EXPECT().CreateWorkSegmentDoc(gomock.Any(), gomock.Any(), gomock.Any()).Return(nil).AnyTimes()
 			mockDB.EXPECT().UpdateUserLastExitedDate(gomock.Any(), seat.UserID, gomock.Any()).Return(nil).AnyTimes()
 			mockDB.EXPECT().UpdateUserTotalTime(gomock.Any(), seat.UserID, gomock.Any(), gomock.Any()).Return(nil).AnyTimes()
-			mockDB.EXPECT().UpdateUserRankPoint(gomock.Any(), seat.UserID, gomock.Any()).Return(nil).AnyTimes()
 
 			bot := mock_youtubebot.NewMockLiveChatBot(ctrl)
 			bot.EXPECT().BanUser(gomock.Any(), seat.UserID).Return(nil).Times(tc.wantBan)

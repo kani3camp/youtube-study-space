@@ -1,0 +1,286 @@
+{
+  "source": "https://schema.cloudformation.ap-northeast-1.amazonaws.com/CloudformationSchema.zip",
+  "retrieved": "2026-12-18",
+  "handlers": {
+    "AWS::Lambda::Function": {
+      "create": [
+        "ec2:DescribeSecurityGroups",
+        "ec2:DescribeSubnets",
+        "ec2:DescribeVpcs",
+        "ecr:BatchGetImage",
+        "ecr:GetDownloadUrlForLayer",
+        "elasticfilesystem:DescribeMountTargets",
+        "iam:PassRole",
+        "kms:CreateGrant",
+        "kms:Decrypt",
+        "kms:DescribeKey",
+        "kms:Encrypt",
+        "kms:GenerateDataKey",
+        "lambda:AssociateRuntimeAlias",
+        "lambda:CreateFunction",
+        "lambda:GetCodeSigningConfig",
+        "lambda:GetFunction",
+        "lambda:GetFunctionCodeSigningConfig",
+        "lambda:GetFunctionRecursionConfig",
+        "lambda:GetLayerVersion",
+        "lambda:GetRuntimeManagementConfig",
+        "lambda:PassCapacityProvider",
+        "lambda:PutFunctionConcurrency",
+        "lambda:PutFunctionRecursionConfig",
+        "lambda:PutFunctionScalingConfig",
+        "lambda:PutRuntimeManagementConfig",
+        "lambda:TagResource",
+        "s3:GetObject",
+        "s3:GetObjectVersion",
+        "s3files:ListMountTargets"
+      ],
+      "delete": [
+        "ec2:DescribeNetworkInterfaces",
+        "lambda:DeleteFunction",
+        "lambda:GetFunction"
+      ],
+      "read": [
+        "kms:Decrypt",
+        "lambda:GetFunction",
+        "lambda:GetFunctionCodeSigningConfig",
+        "lambda:GetFunctionRecursionConfig",
+        "lambda:GetFunctionScalingConfig",
+        "lambda:GetRuntimeManagementConfig"
+      ],
+      "update": [
+        "ec2:DescribeSecurityGroups",
+        "ec2:DescribeSubnets",
+        "ec2:DescribeVpcs",
+        "ecr:BatchGetImage",
+        "ecr:GetDownloadUrlForLayer",
+        "elasticfilesystem:DescribeMountTargets",
+        "iam:PassRole",
+        "kms:CreateGrant",
+        "kms:Decrypt",
+        "kms:DescribeKey",
+        "kms:GenerateDataKey",
+        "lambda:AssociateRuntimeAlias",
+        "lambda:DeleteFunctionCodeSigningConfig",
+        "lambda:DeleteFunctionConcurrency",
+        "lambda:GetCodeSigningConfig",
+        "lambda:GetFunction",
+        "lambda:GetFunctionCodeSigningConfig",
+        "lambda:GetFunctionRecursionConfig",
+        "lambda:GetRuntimeManagementConfig",
+        "lambda:PassCapacityProvider",
+        "lambda:PublishVersion",
+        "lambda:PutFunctionCodeSigningConfig",
+        "lambda:PutFunctionConcurrency",
+        "lambda:PutFunctionRecursionConfig",
+        "lambda:PutFunctionScalingConfig",
+        "lambda:PutRuntimeManagementConfig",
+        "lambda:TagResource",
+        "lambda:UntagResource",
+        "lambda:UpdateFunctionCode",
+        "lambda:UpdateFunctionConfiguration",
+        "s3:GetObject",
+        "s3:GetObjectVersion",
+        "s3files:ListMountTargets"
+      ]
+    },
+    "AWS::ECS::TaskDefinition": {
+      "create": [
+        "ecs:DescribeTaskDefinition",
+        "ecs:RegisterTaskDefinition",
+        "ecs:TagResource",
+        "iam:GetRole",
+        "iam:PassRole"
+      ],
+      "delete": [
+        "ecs:DeregisterTaskDefinition",
+        "ecs:DescribeTaskDefinition",
+        "iam:GetRole",
+        "iam:PassRole"
+      ],
+      "read": [
+        "ecs:DescribeTaskDefinition"
+      ],
+      "update": [
+        "ecs:DescribeTaskDefinition",
+        "ecs:ListTagsForResource",
+        "ecs:TagResource",
+        "ecs:UntagResource",
+        "iam:GetRole",
+        "iam:PassRole"
+      ]
+    },
+    "AWS::IAM::Policy": {
+      "create": [
+        "iam:GetGroupPolicy",
+        "iam:GetRolePolicy",
+        "iam:GetUserPolicy",
+        "iam:PutGroupPolicy",
+        "iam:PutRolePolicy",
+        "iam:PutUserPolicy"
+      ],
+      "delete": [
+        "iam:DeleteGroupPolicy",
+        "iam:DeleteRolePolicy",
+        "iam:DeleteUserPolicy"
+      ],
+      "update": [
+        "iam:DeleteGroupPolicy",
+        "iam:DeleteRolePolicy",
+        "iam:DeleteUserPolicy",
+        "iam:PutGroupPolicy",
+        "iam:PutRolePolicy",
+        "iam:PutUserPolicy"
+      ]
+    },
+    "AWS::Logs::SubscriptionFilter": {
+      "create": [
+        "iam:PassRole",
+        "logs:DescribeSubscriptionFilters",
+        "logs:PutSubscriptionFilter"
+      ],
+      "delete": [
+        "logs:DeleteSubscriptionFilter"
+      ],
+      "read": [
+        "logs:DescribeSubscriptionFilters"
+      ],
+      "update": [
+        "iam:PassRole",
+        "logs:DescribeSubscriptionFilters",
+        "logs:PutSubscriptionFilter"
+      ]
+    },
+    "AWS::IAM::Role": {
+      "create": [
+        "iam:AttachRolePolicy",
+        "iam:CreateRole",
+        "iam:GetRole",
+        "iam:GetRolePolicy",
+        "iam:PutRolePolicy",
+        "iam:TagRole",
+        "iam:UntagRole"
+      ],
+      "delete": [
+        "iam:DeleteRole",
+        "iam:DeleteRolePolicy",
+        "iam:DetachRolePolicy",
+        "iam:GetRole",
+        "iam:ListAttachedRolePolicies",
+        "iam:ListRolePolicies",
+        "iam:TagRole",
+        "iam:UntagRole"
+      ],
+      "read": [
+        "iam:GetRole",
+        "iam:GetRolePolicy",
+        "iam:ListAttachedRolePolicies",
+        "iam:ListRolePolicies"
+      ],
+      "update": [
+        "iam:AttachRolePolicy",
+        "iam:DeleteRolePermissionsBoundary",
+        "iam:DeleteRolePolicy",
+        "iam:DetachRolePolicy",
+        "iam:PutRolePermissionsBoundary",
+        "iam:PutRolePolicy",
+        "iam:TagRole",
+        "iam:UntagRole",
+        "iam:UpdateAssumeRolePolicy",
+        "iam:UpdateRole",
+        "iam:UpdateRoleDescription"
+      ]
+    },
+    "AWS::Events::Rule": {
+      "create": [
+        "events:DescribeRule",
+        "events:PutRule",
+        "events:PutTargets",
+        "events:TagResource",
+        "iam:PassRole"
+      ],
+      "delete": [
+        "events:DeleteRule",
+        "events:DescribeRule",
+        "events:ListTargetsByRule",
+        "events:RemoveTargets",
+        "iam:PassRole"
+      ],
+      "read": [
+        "events:DescribeRule",
+        "events:ListTagsForResource",
+        "events:ListTargetsByRule",
+        "iam:PassRole"
+      ],
+      "update": [
+        "events:DescribeRule",
+        "events:PutRule",
+        "events:PutTargets",
+        "events:RemoveTargets",
+        "events:TagResource",
+        "events:UntagResource",
+        "iam:PassRole"
+      ]
+    },
+    "AWS::ECS::Cluster": {
+      "create": [
+        "ecs:CreateCluster",
+        "ecs:DescribeClusters",
+        "ecs:TagResource",
+        "iam:CreateServiceLinkedRole",
+        "kms:DescribeKey"
+      ],
+      "delete": [
+        "ecs:DeleteCluster",
+        "ecs:DescribeClusters",
+        "kms:DescribeKey"
+      ],
+      "read": [
+        "ecs:DescribeClusters",
+        "kms:DescribeKey"
+      ],
+      "update": [
+        "ecs:DescribeClusters",
+        "ecs:ListTagsForResource",
+        "ecs:PutAccountSetting",
+        "ecs:PutAccountSettingDefault",
+        "ecs:PutClusterCapacityProviders",
+        "ecs:TagResource",
+        "ecs:UntagResource",
+        "ecs:UpdateCluster",
+        "ecs:UpdateClusterSettings",
+        "kms:DescribeKey"
+      ]
+    },
+    "AWS::EC2::SecurityGroup": {
+      "create": [
+        "ec2:AuthorizeSecurityGroupEgress",
+        "ec2:AuthorizeSecurityGroupIngress",
+        "ec2:CreateSecurityGroup",
+        "ec2:CreateTags",
+        "ec2:DescribeSecurityGroups",
+        "ec2:RevokeSecurityGroupEgress"
+      ],
+      "delete": [
+        "ec2:DeleteSecurityGroup",
+        "ec2:DescribeInstances",
+        "ec2:DescribeSecurityGroups"
+      ],
+      "read": [
+        "ec2:DescribeSecurityGroups"
+      ],
+      "update": [
+        "ec2:AuthorizeSecurityGroupEgress",
+        "ec2:AuthorizeSecurityGroupIngress",
+        "ec2:CreateTags",
+        "ec2:DeleteTags",
+        "ec2:DescribeSecurityGroups",
+        "ec2:ModifySecurityGroupAttribute",
+        "ec2:ResetSecurityGroupAttribute",
+        "ec2:RevokeSecurityGroupEgress",
+        "ec2:RevokeSecurityGroupIngress",
+        "ec2:UpdateSecurityGroupRuleDescriptionsEgress",
+        "ec2:UpdateSecurityGroupRuleDescriptionsIngress"
+      ]
+    }
+  }
+}

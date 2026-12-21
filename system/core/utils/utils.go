@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"reflect"
 	"regexp"
@@ -27,10 +28,31 @@ var compiledRegexCache sync.Map // map[string]*regexp.Regexp
 
 // LoadEnv TODO さらに上の階層に書くべき
 func LoadEnv(relativeEnvPath string) {
-	if err := godotenv.Load(relativeEnvPath); err != nil {
-		slog.Error("Error loading .env file")
+	if err := TryLoadEnv(relativeEnvPath); err != nil {
 		panic(err)
 	}
+}
+
+// ErrEnvFileNotFound は、.env がないことを表す。
+var ErrEnvFileNotFound = errors.New(".env がありません")
+
+// ErrEnvFileUnreadable は、.env を読めない（書き方の誤りなど）ことを表す。
+var ErrEnvFileUnreadable = errors.New(".env を読み込めません（書式の誤り、またはファイルのアクセス権限を確認してください）")
+
+// TryLoadEnv は、.env を読み込む。読めなければログを出してエラーを返す。呼び出し側が終了コードなどで失敗を伝えたいときに使う。
+// すでに設定されている環境変数は上書きしない。
+//
+// NOTE: パーサーのエラーには、読んでいた行の内容（秘密の値を含み得る）が入るため、そのまま返さず、固定の文のエラーにする。
+func TryLoadEnv(relativeEnvPath string) error {
+	err := godotenv.Load(relativeEnvPath)
+	if err == nil {
+		return nil
+	}
+	slog.Error("Error loading .env file")
+	if errors.Is(err, fs.ErrNotExist) {
+		return ErrEnvFileNotFound
+	}
+	return ErrEnvFileUnreadable
 }
 
 // NumTrue from https://stackoverflow.com/questions/57983764/how-to-get-sum-of-true-bools
@@ -84,17 +106,22 @@ func cachedRegex(pattern string) (*regexp.Regexp, error) {
 	return actualRegex, nil
 }
 
+// ContainsRegexWithIndex は、s のうち e に一致する最初の正規表現の番号を返す。
+// 使えない正規表現があっても、残りの確認は続ける。そのため、一致が見つかったときも、
+// その手前にあった使えない正規表現のエラーを一緒に返すことがある。呼び出し側は、エラーの有無にかかわらず一致を確かめる。
 func ContainsRegexWithIndex(s []string, e string) (bool, int, error) {
+	var errs []error
 	for i, a := range s {
 		r, err := cachedRegex(a)
 		if err != nil {
-			return false, 0, fmt.Errorf("compile regex at index %d: %w", i, err)
+			errs = append(errs, fmt.Errorf("compile regex at index %d: %w", i, err))
+			continue
 		}
 		if r.MatchString(e) {
-			return true, i, nil
+			return true, i, errors.Join(errs...)
 		}
 	}
-	return false, 0, nil
+	return false, 0, errors.Join(errs...)
 }
 
 func RealTimeTotalStudyDurationOfSeat(seat repository.SeatDoc, now time.Time) (time.Duration, error) {

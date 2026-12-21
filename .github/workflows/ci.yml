@@ -24,7 +24,6 @@ jobs:
     outputs:
       system: ${{ steps.detect.outputs.system }}
       room_image_prompt: ${{ steps.detect.outputs.room_image_prompt }}
-      menu_image_generator: ${{ steps.detect.outputs.menu_image_generator }}
       video_maker_simulator: ${{ steps.detect.outputs.video_maker_simulator }}
       figma_plugin: ${{ steps.detect.outputs.figma_plugin }}
       youtube_monitor: ${{ steps.detect.outputs.youtube_monitor }}
@@ -148,12 +147,11 @@ jobs:
   tools:
     name: Tools
     needs: changes
-    if: ${{ needs.changes.outputs.formal_spec == 'true' || needs.changes.outputs.all == 'true' || needs.changes.outputs.room_image_prompt == 'true' || needs.changes.outputs.menu_image_generator == 'true' || needs.changes.outputs.node_projects == 'true' || needs.changes.outputs.video_maker_simulator == 'true' || needs.changes.outputs.figma_plugin == 'true' }}
+    if: ${{ needs.changes.outputs.formal_spec == 'true' || needs.changes.outputs.all == 'true' || needs.changes.outputs.room_image_prompt == 'true' || needs.changes.outputs.node_projects == 'true' || needs.changes.outputs.video_maker_simulator == 'true' || needs.changes.outputs.figma_plugin == 'true' }}
     uses: ./.github/workflows/ci-tools.yml
     with:
       formal_spec: ${{ needs.changes.outputs.formal_spec == 'true' || needs.changes.outputs.all == 'true' }}
       room_image_prompt: ${{ needs.changes.outputs.room_image_prompt == 'true' || needs.changes.outputs.all == 'true' }}
-      menu_image_generator: ${{ needs.changes.outputs.menu_image_generator == 'true' || needs.changes.outputs.node_projects == 'true' || needs.changes.outputs.all == 'true' }}
       video_maker_simulator: ${{ needs.changes.outputs.video_maker_simulator == 'true' || needs.changes.outputs.node_projects == 'true' || needs.changes.outputs.all == 'true' }}
       figma_plugin: ${{ needs.changes.outputs.figma_plugin == 'true' || needs.changes.outputs.node_projects == 'true' || needs.changes.outputs.all == 'true' }}
 

@@ -96,17 +96,13 @@ function readSeatAppearanceV2(
 		)
 	}
 
+	// ランク機能は終了した。席のデータに残る rank・rank-visible は表示に使わず、
+	// 有無や型にかかわらず読み飛ばす（これらの値を理由に席の一覧の購読を失敗させない）。
 	const topBarColor = appearance['top-bar-color']
-	const rank = appearance.rank
-	const rankVisible = appearance['rank-visible']
 	const numStars = appearance['num-stars']
 	if (
 		typeof topBarColor !== 'string' ||
 		topBarColor.length === 0 ||
-		!Number.isInteger(rank) ||
-		rank < 1 ||
-		rank > 10 ||
-		typeof rankVisible !== 'boolean' ||
 		!Number.isInteger(numStars) ||
 		numStars < 0
 	) {
@@ -116,8 +112,6 @@ function readSeatAppearanceV2(
 	return {
 		schema_version: seatAppearanceV2SchemaVersion,
 		top_bar_color: topBarColor,
-		rank,
-		rank_visible: rankVisible,
 		num_stars: numStars,
 	}
 }
@@ -139,8 +133,6 @@ export const firestoreSeatConverter: FirestoreDataConverter<Seat> = {
 			appearance: {
 				'schema-version': seatAppearanceV2SchemaVersion,
 				'top-bar-color': appearance.top_bar_color,
-				rank: appearance.rank,
-				'rank-visible': appearance.rank_visible,
 				'num-stars': appearance.num_stars,
 			},
 			'menu-code': seat.menu_code,

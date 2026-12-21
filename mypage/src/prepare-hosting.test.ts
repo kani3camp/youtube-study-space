@@ -77,7 +77,7 @@ it('refuses an empty build and prepares exact public assets only after all requi
 		expect(run().status).toBe(1)
 		writeFileSync(join(dist, 'index.html'), '<!doctype html>')
 		expect(run().status).toBe(1)
-		for (const page of ['privacy.html', 'terms.html'])
+		for (const page of ['app.html', 'privacy.html', 'terms.html'])
 			writeFileSync(join(dist, page), '<!doctype html>')
 		const sibling = join(temp, 'other-release')
 		mkdirSync(sibling)

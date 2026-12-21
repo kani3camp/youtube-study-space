@@ -1,6 +1,7 @@
 package repository
 
 import (
+	"errors"
 	"time"
 )
 
@@ -63,6 +64,26 @@ type ConstantsConfigDoc struct {
 	FixedMaxSeatsEnabled bool `firestore:"fixed-max-seats-enabled" json:"fixed_max_seats_enabled"`
 }
 
+// ErrInvalidSeatControlConstants は、config/constants は読めたが、席数の制御に使う項目が欠けているか型が合わないことを表す。
+var ErrInvalidSeatControlConstants = errors.New("invalid seat control constants")
+
+// SeatControlSnapshot は、希望席数の計算と照合に使う値だけをまとめたもの。利用者の情報は含めない。
+type SeatControlSnapshot struct {
+	MaxSeats              int
+	MemberMaxSeats        int
+	DesiredMaxSeats       int
+	DesiredMemberMaxSeats int
+
+	// MinVacancyRate は保存された倍精度のまま持つ。ConstantsConfigDoc の単精度の値から戻すと、
+	// 倍精度で計算するモニターと、切り上げの境目で結果が変わる。
+	MinVacancyRate           float64
+	YoutubeMembershipEnabled bool
+	FixedMaxSeatsEnabled     bool
+
+	NumGeneralSeats int // 使用中の一般席の数
+	NumMemberSeats  int // 使用中のメンバー席の数
+}
+
 // CredentialsConfigDoc defines credentials for various services.
 type CredentialsConfigDoc struct {
 	DiscordOwnerBotToken         string `firestore:"discord-owner-bot-token"`
@@ -83,6 +104,53 @@ type CredentialsConfigDoc struct {
 
 	YoutubeLiveChatID            string `firestore:"youtube-live-chat-id"`
 	YoutubeLiveChatNextPageToken string `firestore:"youtube-live-chat-next-page-token"`
+
+	// BotActiveAt は、Bot のチャットの処理のループが最後に進んだ時刻。配信監視の Lambda が、Bot の停止に気づくために読む。
+	// 認証情報ではないが、取得位置の保存に相乗りして書き込みを増やさないよう、同じ文書に置く。
+	// NOTE: 文書の更新時刻では代わりにならない。中身が同じ保存では進まず、Bot 以外の更新（配信の切り替わりなど）では進むため。
+	BotActiveAt time.Time `firestore:"bot-active-at"`
+}
+
+// LiveChatPosition は、どのライブチャットのどこまでを取得したかを表す。
+// PageToken は LiveChatID のチャットでだけ意味を持つため、必ず組で読み書きする。空なら、まだ一度も取得していない。
+type LiveChatPosition struct {
+	LiveChatID string
+	PageToken  string
+}
+
+// LiveStreamWatchNotice は、続いている1つの異常と、それを知らせた記録。異常がないときはゼロ値。
+type LiveStreamWatchNotice struct {
+	Since          time.Time `firestore:"since"` // 最初に見つけた時刻
+	LastNotifiedAt time.Time `firestore:"last-notified-at"`
+	NotifiedKind   string    `firestore:"notified-kind"` // 最後に知らせた異常の種類
+	Count          int       `firestore:"count"`         // 同じ種類の異常を知らせた回数。0 のときは、まだ知らせていない
+}
+
+// LiveStreamWatchStateDoc は、配信監視の Lambda が次の回へ引き継ぐ通知の記録（config/live-stream-watch-state）。
+// 異常がないときはゼロ値。サーバーだけが読み書きする。
+type LiveStreamWatchStateDoc struct {
+	Problem      LiveStreamWatchNotice `firestore:"problem"`       // 配信の異常
+	CheckFailure LiveStreamWatchNotice `firestore:"check-failure"` // 確認そのものの失敗
+	BotStopped   LiveStreamWatchNotice `firestore:"bot-stopped"`   // Bot の停止
+	// NoBroadcastSince は、配信中の枠がない状態が続いている始まりの時刻。枠があると確かめられたら空にする。
+	// 配信の異常の通知の記録（Problem）とは別に持つ。別の異常を知らせた後で枠がなくなっても、枠がない長さを数えられるようにするため。
+	NoBroadcastSince time.Time `firestore:"no-broadcast-since"`
+	SavedAt          time.Time `firestore:"saved-at"`
+}
+
+// ErrLiveStreamWatchStateChanged は、配信監視の記録が、読んだ後にほかの回に書き換えられていたことを表す。
+var ErrLiveStreamWatchStateChanged = errors.New("live stream watch state changed")
+
+// Equal は、時刻を time.Equal で比べる（Firestore から読んだ時刻は UTC になるため、== では比べられない）。
+func (n LiveStreamWatchNotice) Equal(other LiveStreamWatchNotice) bool {
+	return n.Since.Equal(other.Since) && n.LastNotifiedAt.Equal(other.LastNotifiedAt) &&
+		n.NotifiedKind == other.NotifiedKind && n.Count == other.Count
+}
+
+// Equal は、記録の中身が同じかを返す。
+func (s LiveStreamWatchStateDoc) Equal(other LiveStreamWatchStateDoc) bool {
+	return s.Problem.Equal(other.Problem) && s.CheckFailure.Equal(other.CheckFailure) && s.BotStopped.Equal(other.BotStopped) &&
+		s.NoBroadcastSince.Equal(other.NoBroadcastSince) && s.SavedAt.Equal(other.SavedAt)
 }
 
 type SeatState string
@@ -147,19 +215,22 @@ type UserDoc struct {
 	// 前回の退室日時
 	LastExited time.Time `json:"last_exited" firestore:"last-exited"`
 
-	// ランク表示をするかどうか
+	// 廃止済み。ランク表示の設定（ランク機能は終了した）。どこにも書かず、読んでも使わない。
+	// 既存の文書に残った値は、期限つきで保管したあとに削除する。削除を終えたら、この項目を構造体から外す。
 	RankVisible bool `json:"rank_visible" firestore:"rank-visible"`
 
 	// そのユーザーのデフォルト入室時間（分）
 	DefaultStudyMin int `json:"default_study_min" firestore:"default-study-min"`
 
-	// ランクポイント。ランク表示のオンオフに関わらずランクの計算は行われる
+	// 廃止済み。ランクポイント（RPの仕組みは終了した）。どこにも書かず、読んでも使わない。
+	// 既存の文書に残った値は、期限つきで保管したあとに削除する。削除を終えたら、この項目を構造体から外す。
 	RankPoint int `json:"rank_point" firestore:"rank-point"`
 
 	// 前回RP更新をした日付（同日に処理が重複しないように）
 	LastRPProcessed time.Time `json:"last_rp_processed" firestore:"last-rp-processed"`
 
-	// 前回の連続非アクティブ日数によるRPペナルティ処理が行われたときの、該当非アクティブ連続日数
+	// 廃止済み。休んだ日数に応じたRPの減点は行わない。減点をしていた時期に保存された値が既存の文書に残っているため、
+	// 読み取りの互換のために項目だけ残している。
 	LastPenaltyImposedDays int `json:"last_penalty_imposed_days" firestore:"last-penalty-imposed-days"`
 
 	// 昨日時点で連続してアクティブか

@@ -25,6 +25,14 @@ pnpm build
 
 Inspect [`package.json`](./package.json) before assuming whether a command modifies files. The current `lint` and `check` scripts are non-writing; `format` and `check:fix` include `--write` and modify the working tree.
 
+## トップページ（`/`）
+
+初めて来た人に、どんな場所かと入り方を見せるページです。本体は`src/pages/index.tsx`と`src/home/`にあります。
+
+- **チャットに書き込める人の案内**（「チャンネル登録者だけ」）は、配信のチャットの設定に合わせた文です。設定を変えたら`homepage.subscribersOnly`を直します（日本語は`src/home/HowToJoin.tsx`、ほかの言語は`i18n/<言語>/code.json`）。ほかの場所には同じことを書きません。
+- **配信画面の絵**は`static/img/readme-hero.webp`（リポジトリのREADMEと共用）です。実在の利用者の名前を含まない見本の画面だけを使います。手順の絵（2と3）は、この絵から1つの席を`src/home/HowToJoin.module.css`のCSSで切り出し、元の札の真上に札を重ねています。絵を差し替えるときは、1200×675で150KB以下にし、`--seat-x`・`--seat-y`（絵の中の札の中心）を測り直し、札と近くの席が重ならないか確かめ、`HowToJoin.tsx`の`SEAT_NUMBER`を合わせます。大きさと容量は`pnpm test`が検査します。
+- 文を足したら、日本語以外の3言語（`i18n/{en,ko,zh-Hant}/code.json`）にも同じキーを足します。`pnpm test`が、訳の抜けと使われていない訳を検査します。
+
 ## メニューのページ（`/menu`）
 
 配信の`!order`で頼める品の全品を、番号つきで見られるページです。品を押すと`!order 5`のようなコマンドがクリップボードに入ります。
@@ -56,14 +64,19 @@ Inspect [`package.json`](./package.json) before assuming whether a command modif
 
 公開へつながる実行では、見本のままだと失敗します。対象は、サイトを公開するワークフロー（手動実行を含む）、`main`/`release`へのpush、`main`/`release`向けのPRです。`dev`向けのPRや、`main`/`release`以外のブランチで手動で動かした検証用のワークフローは対象外です。PRの向き先を後から変えただけでは検査は動き直しませんが、公開のワークフローが必ず検査します。
 
-## Normal publication path
+## Publication path
 
-The normal publication path is GitHub Actions, defined in [`../.github/workflows/deploy-docs.yml`](../.github/workflows/deploy-docs.yml).
+The only publication path is GitHub Actions, defined in [`../.github/workflows/deploy-docs.yml`](../.github/workflows/deploy-docs.yml). The site is served by GitHub Pages with **Source = GitHub Actions** (Settings → Pages → Build and deployment); the `gh-pages` branch is no longer used.
 
-- pushes that change `docs-site/**` on `main` or `release` trigger the deploy workflow;
-- `workflow_dispatch` can run the same workflow manually;
-- the workflow builds the site and publishes `docs-site/build` to GitHub Pages.
+- pushes to `main` that change `docs-site/**` or `.github/workflows/deploy-docs.yml` trigger the workflow;
+- `workflow_dispatch` can run the same workflow manually, but only a run on `main` reaches the `deploy` job;
+- the `build` job (`contents: read`, no persisted checkout credentials) installs dependencies, builds the site, and uploads `docs-site/build` as a one-day Pages artifact (hidden files included);
+- the `deploy` job (`pages: write` and `id-token: write` only, no checkout) installs and builds nothing: it only deploys that artifact to the `github-pages` Environment, whose allowed branch must be `main`.
+
+A green run is not proof of publication. After a publish, open the site and confirm that a page changed by the commit shows the new content. `curl -sI https://kani3camp.github.io/youtube-study-space/ | grep -i last-modified` is only a supporting signal.
 
 A documentation PR should normally validate the build and then rely on the repository's branch/release workflow. Do not run a manual production publish just to preview a PR.
 
-手元から直接公開するコマンドは用意していません。手動で公開するときも、上のワークフローを`workflow_dispatch`で動かします。公開用の検査を必ず通すためです。
+## No manual `pnpm deploy`
+
+There is no manual push-to-branch deploy. `docusaurus deploy` writes a branch that Pages (Source = GitHub Actions) never serves, and `pnpm deploy` is otherwise pnpm's own workspace command. To republish, dispatch the workflow on `main` (`workflow_dispatch`); do not re-run an old run, because its artifact expires after one day. Required GitHub-side settings and the Pages rationale are in [`../docs/development/ci-cd-workflows.md`](../docs/development/ci-cd-workflows.md#38-利用ガイドの公開deploy-docsyml).

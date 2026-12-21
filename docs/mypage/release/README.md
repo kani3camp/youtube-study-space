@@ -3,7 +3,7 @@
 この文書は MyPage の設定事前検査・CI 配備・公開前の確認条件を案内します。メンテナンスモードの初期化・開始・解除や利用拒否からの復旧は [メンテナンスモード v1 の手順書](../maintenance-mode.md) を参照してください（通常リリース・Terraform apply・Hosting 公開とは独立した手動操作であり、同手順書にあるワークフロー以外から Firestore 状態を直接変更しません）。
 
 > [!IMPORTANT]
-> 設定検査やローカルの合成 QA、設計決定を実経路の合格や公開承認とはみなしません。実装仕様は [MyPage 実装仕様](../README.md)、API は [OpenAPI](../openapi.yaml)、受入項目と復旧試験は [E2E 手順](e2e.md)、最新の統合状況は [PR #1236](https://github.com/kani3camp/youtube-study-space/pull/1236)、未完の公開受入は [Issue #1133](https://github.com/kani3camp/youtube-study-space/issues/1133) を参照してください。
+> 設定検査やローカルの合成 QA、設計決定を実経路の合格や公開承認とはみなしません。実装仕様は [MyPage 実装仕様](../README.md)、API は [OpenAPI](../openapi.yaml)、受入項目と復旧試験は [E2E 手順](e2e.md)、未完の公開受入と最新の状況は [Issue #1133](https://github.com/kani3camp/youtube-study-space/issues/1133) を参照してください。
 
 プロダクト方針は Current Canon の [04 認証](https://app.notion.com/p/3ec357a8d0ce812f8520f787fedcc6bd)、[05 Privacy](https://app.notion.com/p/3ed357a8d0ce81e7b7d2cc85ec8ab4cf)、[06 Security](https://app.notion.com/p/3ee357a8d0ce81038e27d0ad4c7eb634)、[09 判断記録](https://app.notion.com/p/3f0357a8d0ce81a5b0e4e108231bda0f) を参照します。
 
@@ -19,6 +19,7 @@
 | --- | --- |
 | 基盤・鍵を使わない認証・環境別 State | [MyPage 基盤](../../../infra/mypage-platform/README.md) |
 | OAuth トランザクションの TTL | [専用 Terraform](../../../infra/mypage-oauth-ttl/README.md)（アプリ側の 10 分失効と非同期 TTL 削除を区別） |
+| OAuth クライアントと Secret の版の差し替え | [MyPage 基盤の「番号固定の Secret 版の差し替え」](../../../infra/mypage-platform/README.md#番号固定の-secret-版の差し替え)（OAuth の同意画面とクライアントだけを別のプロジェクトへ移す手順と、戻し方を含む） |
 | バックエンドイメージ更新 | [バックエンド CI](backend-ci.md)（PR 統合後検査 → image-build → digest 検証 → Cloud Run image 配備。Terraform は通常リリースで起動しません。本番の差分は同文書の「本番の配備」） |
 | フロントエンド | 本ページの「[Hosting を CI で配備する](#hosting-を-ci-で配備する)」と「[静的配信キャッシュの仕様](#静的配信キャッシュの仕様)」 |
 | メタデータ保持・監視 | [削除処理と独立監視](metadata-monitoring.md)（ソース実装と実スケジューラー・出力先接続を区別） |
@@ -78,7 +79,7 @@ Hosting の画像接続先一覧（`img-src` 専用で `script` / `connect` / `f
 | 公開案内 | [`public-policy-config.ts`](../../../mypage/src/public-policy-config.ts) の `OPERATOR_NAME`・`POLICY_EFFECTIVE_DATE`・`POLICY_PRIVACY_REVISED_DATE` | 運営者の公開表記は `らいど開発`。施行日は両文書で共通とし、未設定の間は表示しない（本番公開向けの設定事前検査では `YYYY-MM-DD` の有効な日付を必須化）。管轄裁判所は特定せず、利用規約で法令の定めに従うと記載 |
 | お問い合わせ先 | [`public-policy-config.ts`](../../../mypage/src/public-policy-config.ts) の `contactForms` | 一般・プライバシーのお問い合わせで共通フォームを使用。`VITE_FIREBASE_PROJECT_ID` が `test-youtube-study-space` または `youtube-study-space` の場合だけ環境別固定 URL を表示し、未知・未設定プロジェクトではお問い合わせボタンを表示しない |
 | ライブ・メンテナンス告知 | [`youtube-channel.ts`](../../../mypage/src/youtube-channel.ts)（キーは `VITE_FIREBASE_PROJECT_ID`） | DEV は `UChBj4xZePvWyGmTKct5FBcg`、PROD は `UCXuD2XmPTdpVy7zmwbFVZWg` の `/live`・`/posts` を使用（公開トップとマイページで共通）。未知・未設定プロジェクトでは両導線を非表示にしフォールバックせず、変更にはソースレビューと再ビルドを必須化 |
-| Bot 設定案 | `MYPAGE_PUBLIC_ENTRY_URL`（runtime 未接続） | 承認済み public 入口のみ（user 固有 query/token 不可）。0A/0B は未設定、Phase 1 承認後に設定 |
+| Bot 設定 | `MYPAGE_PUBLIC_ENTRY_URL`（`system/cmd/youtube-bot` が起動時に読む。運用手順は [`system/README.md`](../../../system/README.md#マイページの入口-url-コマンド)） | 承認済み public 入口のみ（user 固有 query/token 不可）。未設定・不正な値ではコマンド（`!app` / `!mypage` / `!page` / `!my page`）を無効にし、利用者には存在を見せない。0A/0B は未設定、Phase 1 承認後に設定。コマンド一覧・利用者向け文書への掲載も Phase 1 の公開時に行う |
 
 ### お問い合わせ窓口の設定と受入
 
@@ -96,7 +97,7 @@ Hosting の画像接続先一覧（`img-src` 専用で `script` / `connect` / `f
 確定済みの事項:
 
 - 受付担当は運営者本人（らいど開発）が担う。返信は元の窓口から行い、内部目標は数営業日以内とする（公開約束は受付から7暦日以内）。通知先・保管場所・閲覧権限・保持期間・削除方法の実値は0A初回リリース前に実フォームで確定し、受信・返信の到達を実証する。
-- 公開本文は privacy v2 / terms v1 とする。v1 は2026-11-17に運営者が正式承認した。v2 は、OpenAI API への情報の送信を第8節「AIサービスへの送信」などに明記する改定で、文面と再同意を求めることを2026-12-16に運営者が確認した（利用規約は改定しない）。施行日は初回本番公開日（両文書同日）、プライバシーポリシーの最終改定日は2026-12-16とする。
+- 公開本文は privacy v4 / terms v1 とする。v1 は2026-11-17に運営者が正式承認した。v2 は、OpenAI API への情報の送信を第8節「AIサービスへの送信」などに明記する改定で、文面と再同意を求めることを2026-12-16に運営者が確認した。v3 は、入室のコマンドに書かれた入室時間を読み取るため、そのコマンドの作業名を OpenAI API へ送ることを第3節と第8節に足す改定で、再同意を求める（利用規約は改定しない）。v4 は、作業名をもとに作業の種類ごとの件数を時間帯別に集計し、特定の利用者を識別できない形で運営内部の改善に使う目的と、入室・退室の時刻や作業時間などの利用記録を識別できない統計に加工して改善や運営の判断に使う目的を第3節に足す改定で、あわせて、ライブチャットに投稿する方（コマンドを使わない方を含む）と支援を行う方への適用（第1節）、OpenAI と Discord が米国の事業者であることと外国にある第三者への提供について法令で定める情報を求めに応じて提供すること（第8節）、運営者・モデレーターへの通知の宛先ごとの内容と、YouTube から取得した情報を含む通知を取得から30日以内に削除すること（第8節・第10節・第12節）、外的環境の把握（第14節）を明記する。再同意を求める（利用規約は改定しない）。施行日は初回本番公開日（両文書同日）、プライバシーポリシーの最終改定日は、その版を本番に公開する日とする（`POLICY_PRIVACY_REVISED_DATE`）。
 
 ---
 
@@ -135,6 +136,16 @@ Go 変更の必須検査は [AGENTS.md](../../../AGENTS.md) に従い生成後�
 
 ビルド時に既存の React コンポーネントから規約本文を含む静的 HTML を生成します。Firebase Hosting は `/privacy` と `/terms` にその HTML を返すため、ログインや JavaScript の実行なしで本文を読めます（JavaScript が動くブラウザでは Cookie 設定や画面内遷移も引き続き利用可能）。Google OAuth 同意画面に登録済みの `/privacy_policy` は HTTP 302 で `/privacy` へ転送します（反映にはフロントエンド再デプロイが必要）。
 
+トップ（`/`）も同じ仕組みで、サービスの説明・YouTube データの利用目的・`/privacy` と `/terms` へのリンクを含む静的 HTML をビルド時に生成して `index.html` にします（本文はアプリ本体のトップと同じ [home.tsx](../../../mypage/src/home.tsx) を使い、文言を二重に持ちません）。Hosting は「/」を静的ファイルの `index.html` で返し、ログイン・callback・マイページ・不明な経路など残りの経路は、本文を持たないアプリ本体の `app.html` へ書き換えます。静的なトップの本文がほかの経路で表示されないよう、フォールバックを `index.html` にしない構造にしています。`vite preview` も同じ振り分けで動きます（`vite dev` は元の `index.html` のみを返し、静的トップは含みません）。
+
+#### Hosting のフォールバック設定の移行
+
+配備スクリプトは、公開中の版と配備する版で Hosting の設定（書き換え・転送・ヘッダー）が違うと `hosting-settings-changed` で止まります。`**` の書き換え先が `/index.html` から `/app.html` に変わる最初の公開だけは、移行用の一時規則（`hosting_release.py` の `hosting_settings_match`）が公開済みの旧設定を受け入れます。削除条件は「開発・本番の両方で `**` が `/app.html` の版が公開済みになったら」で、条件を満たしたら規則を削除します。
+
+配備スクリプトは、公開中のリリースの種別が `DEPLOY` または `ROLLBACK`（コンソールで旧版へ戻したときにできるリリース）のとき、そのリリースが指す版の状態（`FINALIZED`）と設定を、どちらも同じ基準で検査します。`SITE_DISABLE` など版を持たないリリースや未知の種別は `current-release` で止まります（公開後の読み戻しは、自分が作った `DEPLOY` だけを受け入れます）。
+
+移行用の一時規則を削除した後に、公開中の版を `**` が `/index.html` の旧版へ手動で戻した場合、次の配備は `hosting-settings-changed` で止まります。復旧は、コンソールで `**` が `/app.html` の版（直近に配備された版）へロールバックしてから、新しく配備を実行します（そのロールバックのリリースは受け入れられ、設定が一致するため配備が進みます）。その版が見つからないときは、移行用の一時規則を戻す PR を出して配備し、再度削除します。
+
 ページの更新は基盤 Terraform Apply とは別に `Deploy MyPage Frontend`（[`deploy-mypage-frontend.yml`](../../../.github/workflows/deploy-mypage-frontend.yml)）を手動実行します。DEV は `dev` から `environment=development`、本番は `main` から `environment=production` で実行し、同じジョブとスクリプトを使います（実行 SHA には選択した ref の `github.sha` を使い、手入力しません。PR 実行・環境と ref の組み合わせ違い・別所有者・再実行・SHA 不一致は拒否し、失敗時は同じ Run を再実行せず、現在の状態を確認して新しく実行します）。以下は DEV の値で説明し、本番の差分は手順の後に示します。
 
 1. 同じ Run 内でまず MyPage の認証なし CI（`ci-frontend.yml` の `mypage`: audit・cost model・フォント整合性・check・test・build）を通し、続くクラウド認証情報なしの Build ジョブで固定依存検査・check・typecheck・テスト・DEV 公開設定検査・ビルドを実行します。
@@ -172,9 +183,14 @@ Go 変更の必須検査は [AGENTS.md](../../../AGENTS.md) に従い生成後�
 - 同じコミットから Backend（`Deploy MyPage API`）を先に配備し、続けて Frontend（`Deploy MyPage Frontend`）を配備します。画面と API の版が異なる間は、ログイン開始が `POLICY_VERSION_OUTDATED` で拒否されます（誤った版の同意は記録されません）。
 - 削除・開示などの依頼の本人確認も、同じ版の検査を通るため、この間は開始も完了もできません。期限のある依頼の本人確認を待っているときは避け、両方の配備を続けて行います。切り替えをまたいで失敗した場合、本人確認リンクは使用済みにならないため、両方の配備後に、有効期限内の同じリンクから最初からやり直してもらいます。期限が切れていれば新しいリンクを発行します。
 - 配備後に実ブラウザで同意してログインを開始し、Google の認証画面へ進むことを確認します。
+- 片方だけ失敗したときの復旧: 画面と API の版が異なる間は、旧画面でも新画面でも、ログイン開始と依頼の本人確認が `POLICY_VERSION_OUTDATED` で拒否されます。まず公開中の画面の版と、API の配備記録（digest と source SHA）を読み戻します。
+  - 失敗した Run の再実行（Re-run）は使えません。Hosting の配備は手動実行の初回の試行だけを受け付けます。
+  - API だけが新しく画面の配備が失敗したとき、API を配備したコミットが実行ブランチ（本番は `main`）の HEAD のままなら、`Deploy MyPage Frontend` を新しく手動実行して版をそろえます。
+  - 手動実行は実行ブランチの HEAD を配備するため、HEAD が進んでいると同じコミットから画面を配備できません。そのときや、原因を直すまで利用者を止めたくないときは、`Deploy MyPage API` の `mode=deploy-existing` で、公開中の画面と同じ同意版の既知の digest と source SHA に API を戻します（[手動配備・ロールバック](backend-ci.md#手動配備ロールバック)）。原因を直してから、あらためて API、画面の順で配備します。
+  - 揃えた後は、すでに開いている旧版のタブを再読み込みしてもらい、実ブラウザで両方の経路（ログインの開始と、依頼の本人確認のリンク）を確認します。
 - Backend は旧環境変数 `MYPAGE_PRIVACY_VERSION` / `MYPAGE_TERMS_VERSION` を参照せず、Terraform もこの 2 変数を Cloud Run に設定しません。既存の Service に残っている場合、次の基盤 Plan は 2 変数だけを外す in-place update を計画し、Plan 契約はこの更新だけを許可します（image・他の環境変数とその順序・Secret 参照・権限・トラフィックの変更や置換が混ざれば停止します。2 変数が消えた後は該当しないため、許可は一度で失効します）。この Apply は新しいリビジョンを作るため、実行中は `Deploy MyPage API` を走らせないでください。
 - GitHub Environment の `MYPAGE_RUNTIME_SETTINGS_JSON` に残る旧 `privacy_version` / `terms_version` は読み込み時に除外されるため、編集は不要です。
-- 同意版が変わると、旧版で同意したアカウントは次回ログイン時に再同意を求められます（DEV の旧版は `dev-draft-*-30102f3`、本番のプライバシーポリシーの旧版は `v1`）。ログイン中の利用者は、ページを開き直したとき、または次のマイページ取得で `PRIVACY_RECONSENT_REQUIRED` を受け、ログアウトしてログイン画面で更新の案内とあらためての同意を求められます。同意を記録した後は、同じアカウントで続けて使えます。
+- 同意版が変わると、旧版で同意したアカウントは次回ログイン時に再同意を求められます（DEV の旧版は `dev-draft-*-30102f3`、本番のプライバシーポリシーの旧版は `v1`〜`v3`）。ログイン中の利用者は、ページを開き直したとき、または次のマイページ取得で `PRIVACY_RECONSENT_REQUIRED` を受け、ログアウトしてログイン画面で更新の案内とあらためての同意を求められます。同意を記録した後は、同じアカウントで続けて使えます。
 
 ### 静的配信キャッシュの仕様
 

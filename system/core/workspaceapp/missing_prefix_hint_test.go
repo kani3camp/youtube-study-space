@@ -189,7 +189,9 @@ func TestProcessMessage_MissingPrefixHint_SkipsBotItself(t *testing.T) {
 	h.send(t, testBotChannelID, "iseat")
 
 	assert.Empty(t, h.takePosts())
-	assert.True(t, h.app.missingPrefixHints.lastAny.IsZero(), "Bot 自身の発言は案内の枠を消費しない")
+
+	h.send(t, "user_a", "iseat")
+	assert.Len(t, h.takePosts(), 1, "Bot 自身の発言は案内の枠を消費しない")
 }
 
 func TestProcessMessage_MissingPrefixHint_NGWordCheckRunsFirst(t *testing.T) {
@@ -198,6 +200,7 @@ func TestProcessMessage_MissingPrefixHint_NGWordCheckRunsFirst(t *testing.T) {
 	mockLiveChatBot := mock_youtubebot.NewMockLiveChatBot(ctrl)
 	mockLiveChatBot.EXPECT().BanUser(gomock.Any(), "user_a").Return(nil).Times(1)
 	logBot := &spyMessageBot{}
+	originalLiveChatBot := h.app.LiveChatBot
 	h.app.LiveChatBot = mockLiveChatBot // PostMessage が呼ばれたら gomock が失敗する
 	h.app.logModeratorsBot = logBot
 
@@ -206,29 +209,9 @@ func TestProcessMessage_MissingPrefixHint_NGWordCheckRunsFirst(t *testing.T) {
 
 	require.NoError(t, err)
 	assert.Len(t, logBot.messages, 1)
-	assert.True(t, h.app.missingPrefixHints.lastAny.IsZero(), "禁止ワードでブロックした発言には案内しない")
-}
+	assert.Empty(t, h.takePosts(), "禁止ワードでブロックした発言には案内しない")
 
-func TestMissingPrefixHintLimiter_KeepsBoundedState(t *testing.T) {
-	var limiter missingPrefixHintLimiter
-	now := time.Date(2026, time.January, 1, 10, 0, 0, 0, time.UTC)
-
-	// 全体の最短間隔ちょうどで、毎回別の人が付け忘れ続ける。
-	maxEntries := int(missingPrefixHintUserInterval/missingPrefixHintGlobalInterval) + 1
-	for i := 0; i < 1000; i++ {
-		now = now.Add(missingPrefixHintGlobalInterval)
-		require.True(t, limiter.tryAcquire(fmt.Sprintf("user_%d", i), now))
-		require.LessOrEqual(t, len(limiter.lastByUser), maxEntries)
-	}
-}
-
-func TestMissingPrefixHintLimiter_RejectedAttemptDoesNotRecord(t *testing.T) {
-	var limiter missingPrefixHintLimiter
-	now := time.Date(2026, time.January, 1, 10, 0, 0, 0, time.UTC)
-
-	require.True(t, limiter.tryAcquire("user_a", now))
-	require.False(t, limiter.tryAcquire("user_b", now.Add(time.Second)))
-
-	assert.NotContains(t, limiter.lastByUser, "user_b")
-	assert.Equal(t, now, limiter.lastAny)
+	h.app.LiveChatBot = originalLiveChatBot
+	h.send(t, "user_b", "iseat")
+	assert.Len(t, h.takePosts(), 1, "ブロックした発言は案内の枠を消費しない")
 }

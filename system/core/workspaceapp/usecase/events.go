@@ -19,8 +19,6 @@ type SeatMoved struct {
 	ToIsMemberSeat   bool
 	WorkName         string
 	WorkedTimeSec    int
-	AddedRP          int
-	RankVisible      bool
 	UntilExitMin     int
 }
 
@@ -32,6 +30,7 @@ type SeatEntered struct {
 	IsMemberSeat bool
 	WorkName     string
 	UntilExitMin int
+	IsFirstEntry bool // これまで一度も入室したことがない利用者の入室
 }
 
 func (SeatEntered) isEvent() {}

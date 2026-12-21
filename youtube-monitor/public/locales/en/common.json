@@ -1,7 +1,8 @@
 {
 	"usage.description": "Join via Chat",
 	"usage.leave": "{{command}} to leave",
-	"usage.work": "your task",
+	"usage.optionalWork": "Task name optional (e.g. {{example}})",
+	"usage.workExample": "math",
 	"colorBar.title": "Total work time colors",
 	"colorBar.unit": "in hours",
 	"menu.title": "Menu",
@@ -25,7 +26,7 @@
 	"part_type.early_morning": "Early Morning Part",
 	"message.room": "Room {{index}}",
 	"member": "Members only",
-	"message.num_studying_people": "{{value}} working",
+	"message.num_studying_people": "{{value}} seated",
 	"work_name_trend.title": "Work trends",
 	"work_name_trend.updating": "Counting…",
 	"work_name_trend.count": "{{value}} people"

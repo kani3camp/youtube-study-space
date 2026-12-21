@@ -206,7 +206,8 @@ def verify_production_stack_role(env: dict, config: dict, target: dict, mode: st
 
 # 公開してよい行の完全な集合。aws-cdk/lib/github-deploy-runner.ts の PUBLISHED_LINES と同じ。
 FAILURE_CODES = (
-    'security-approval-required', 'disallowed-production-change', 'unexpected-prompt', 'prompt-declined', 'synth-failed',
+    'security-approval-required', 'disallowed-production-change', 'execution-role-unverified', 'unexpected-prompt',
+    'prompt-declined', 'synth-failed',
     'authentication-failed', 'bootstrap-required', 'change-set-creation-failed', 'asset-build-failed',
     'asset-publish-failed', 'stack-deployment-failed', 'access-denied', 'cloudformation-validation-error',
     'throttled', 'unclassified',

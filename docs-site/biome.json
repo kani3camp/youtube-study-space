@@ -1,34 +1,15 @@
 {
-	"$schema": "https://biomejs.dev/schemas/2.6.10/schema.json",
+	"$schema": "https://biomejs.dev/schemas/2.6.11/schema.json",
+	"root": false,
+	"extends": "//",
 	"files": {
 		"includes": ["**", "!build", "!.docusaurus"]
 	},
-	"assist": { "actions": { "source": { "organizeImports": "on" } } },
-	"linter": {
-		"enabled": true,
-		"rules": {
-			"preset": "recommended",
-			"style": {
-				"noParameterAssign": "error",
-				"useAsConstAssertion": "error",
-				"useDefaultParameterLast": "error",
-				"useEnumInitializers": "error",
-				"useSelfClosingElements": "error",
-				"useSingleVarDeclarator": "error",
-				"noUnusedTemplateLiteral": "error",
-				"useNumberNamespace": "error",
-				"noInferrableTypes": "error",
-				"noUselessElse": "error"
-			}
-		}
-	},
 	"formatter": {
-		"enabled": true,
 		"lineWidth": 100
 	},
 	"javascript": {
 		"formatter": {
-			"quoteStyle": "single",
 			"semicolons": "always",
 			"trailingCommas": "es5"
 		}

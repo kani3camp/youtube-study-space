@@ -2,7 +2,15 @@
 
 import Image from 'next/image'
 import { useTranslation } from 'next-i18next/pages'
-import { type FC, type SyntheticEvent, useCallback, useMemo } from 'react'
+import {
+	type FC,
+	type SyntheticEvent,
+	useCallback,
+	useLayoutEffect,
+	useMemo,
+	useRef,
+	useState,
+} from 'react'
 import { useMeasuredText } from '../hooks/use-measured-text'
 import { validateString } from '../lib/common'
 import {
@@ -19,7 +27,6 @@ import {
 import { generalSeatMetrics, memberSeatMetrics } from '../styles/seatBoxMetrics'
 import type { Seat } from '../types/api'
 import { LeafIcon } from './MonitorIcons'
-import RankBadge from './RankBadge'
 import { SeatState } from './SeatsPage'
 
 export type SeatProps = {
@@ -119,10 +126,22 @@ const WorkName: FC<FittedTextProps> = ({ text, lineWidthPx, memberOnly }) => {
 		[text, lineWidthPx, workNameSizes],
 	)
 	const sizePx = useMeasuredText(seatStrongFontWeight, computeSize)
+	const ref = useRef<HTMLDivElement>(null)
+	const [isTruncated, setIsTruncated] = useState(false)
+	// 折り返しは文字の大きさのほか、フォントやページの表示でも変わるため、描画のたびに確かめる。
+	useLayoutEffect(() => {
+		const { scrollHeight = 0, clientHeight = 0 } = ref.current ?? {}
+		// 非表示のページでは測れない。省略がなくても、文字の高さの分だけ scrollHeight が少し大きい。
+		if (clientHeight > 0) {
+			setIsTruncated(scrollHeight > clientHeight * 1.25)
+		}
+	})
 	const breakableText = useMemo(() => withBreakOpportunities(text), [text])
 	return (
 		<div
-			css={styles.workName}
+			ref={ref}
+			// 省略した3行目は2行目のすぐ下に隠れている。切り取る範囲を広げると、その上端が見える。
+			css={[styles.workName, !isTruncated && styles.descenderSpace]}
 			data-testid="seat-work-name"
 			style={{ fontSize: styles.seatPx(sizePx) }}
 		>
@@ -135,6 +154,8 @@ type DisplayNameProps = FittedTextProps & {
 	/** 作業名がないときは、空いた場所を使って名前を大きくする。 */
 	isAlone: boolean
 	menuImageSrc: string | undefined
+	/** 注文の絵を読み込めなかったとき。呼び出し側が絵を外し、名前の幅を戻す。 */
+	onMenuImageError: () => void
 }
 
 const DisplayName: FC<DisplayNameProps> = ({
@@ -143,6 +164,7 @@ const DisplayName: FC<DisplayNameProps> = ({
 	memberOnly,
 	isAlone,
 	menuImageSrc,
+	onMenuImageError,
 }) => {
 	const { nameSize, nameOnlySize } = memberOnly
 		? memberSeatMetrics
@@ -166,6 +188,7 @@ const DisplayName: FC<DisplayNameProps> = ({
 		<Image
 			alt="menu item"
 			src={menuImageSrc}
+			onError={onMenuImageError}
 			css={memberOnly ? styles.memberMenuImage : styles.generalMenuImage}
 			width={30}
 			height={30}
@@ -190,6 +213,18 @@ const SeatBox: FC<SeatProps> = (props) => {
 	const { t } = useTranslation()
 	const { globalSeatId, isUsed, memberOnly, seatPosition, seatShape } = props
 	const seat = isUsed ? props.processingSeat : undefined
+	const orderedImageSrc =
+		seat && validateString(seat.menu_code)
+			? props.menuImageMap.get(seat.menu_code)
+			: undefined
+	// 読み込みに失敗した注文の絵（利用者, 入室時刻, 絵の URL）。同じ入室の間は、作業・休憩・再開と
+	// 更新されても外したままにする。どれかが変わった時点で忘れ、次からはまた出す。
+	const menuImageKey =
+		seat && `${seat.user_id}|${seat.entered_at.seconds}|${orderedImageSrc}`
+	const [failedMenuImage, setFailedMenuImage] = useState<string>()
+	if (failedMenuImage !== undefined && failedMenuImage !== menuImageKey) {
+		setFailedMenuImage(undefined)
+	}
 	if (isUsed && seat === undefined) {
 		throw new Error(
 			`Seat ${globalSeatId.toString()} is marked used without processingSeat`,
@@ -228,13 +263,11 @@ const SeatBox: FC<SeatProps> = (props) => {
 
 	const { appearance, work_name: workName } = seat
 	const isBreak = seat.state === SeatState.Break
-	const showRank = appearance.rank_visible
-	const showStars = !showRank && appearance.num_stars > 0
+	const showStars = appearance.num_stars > 0
 	const hasWorkName = validateString(workName)
+	// 注文した絵は休憩中でも表示する。読み込めなかった絵は外し、名前の幅を戻す。
 	const menuImageSrc =
-		!isBreak && validateString(seat.menu_code)
-			? props.menuImageMap.get(seat.menu_code)
-			: undefined
+		failedMenuImage === menuImageKey ? undefined : orderedImageSrc
 	const hasProfileImage =
 		memberOnly && validateString(seat.user_profile_image_url)
 
@@ -265,12 +298,13 @@ const SeatBox: FC<SeatProps> = (props) => {
 				memberOnly={memberOnly}
 				isAlone={!hasWorkName}
 				menuImageSrc={menuImageSrc}
+				onMenuImageError={() => setFailedMenuImage(menuImageKey)}
 			/>
 		</>
 	)
 
-	// 一般席は幅が足りないため、ランクや★と並ぶときは葉だけにする。
-	const showBreakLabel = memberOnly || !(showRank || showStars)
+	// 一般席は幅が足りないため、★と並ぶときは葉だけにする。
+	const showBreakLabel = memberOnly || !showStars
 
 	return (
 		<div
@@ -301,7 +335,6 @@ const SeatBox: FC<SeatProps> = (props) => {
 				{showStars && (
 					<div css={styles.starsBadge}>{`★×${appearance.num_stars}`}</div>
 				)}
-				{showRank && <RankBadge rank={appearance.rank} />}
 			</div>
 
 			{memberOnly ? (

@@ -18,6 +18,7 @@ const ( // TODO: ~~CollectionName, DocProperty~~に変更
 
 	CredentialsConfigDocName     = "credentials"
 	SystemConstantsConfigDocName = "constants"
+	LiveStreamWatchStateDocName  = "live-stream-watch-state"
 	WorkNameTrendDocName         = "work-name-trend"
 
 	PublishedAtDocProperty = "published-at"
@@ -47,19 +48,17 @@ const ( // TODO: ~~CollectionName, DocProperty~~に変更
 
 	NextPageTokenDocProperty = "youtube-live-chat-next-page-token"
 	LiveChatIDDocProperty    = "youtube-live-chat-id"
+	BotActiveAtDocProperty   = "bot-active-at"
 
 	LastEnteredDocProperty                 = "last-entered"
 	LastExitedDocProperty                  = "last-exited"
 	DailyTotalStudySecDocProperty          = "daily-total-study-sec"
 	TotalStudySecDocProperty               = "total-study-sec"
-	RankVisibleDocProperty                 = "rank-visible"
 	DefaultStudyMinDocProperty             = "default-study-min"
 	FavoriteColorDocProperty               = "favorite-color"
-	RankPointDocProperty                   = "rank-point"
 	LastRPProcessedDocProperty             = "last-rp-processed"
 	IsContinuousActiveDocProperty          = "is-continuous-active"
 	CurrentActivityStateStartedDocProperty = "current-activity-state-started"
-	LastPenaltyImposedDaysDocProperty      = "last-penalty-imposed-days"
 	IsMemberSeatDocProperty                = "is-member-seat"
 
 	OrderedAtDocProperty = "ordered-at"

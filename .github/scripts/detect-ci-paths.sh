@@ -5,7 +5,6 @@ set -euo pipefail
 readonly CI_GROUPS=(
 	system
 	room_image_prompt
-	menu_image_generator
 	video_maker_simulator
 	figma_plugin
 	youtube_monitor
@@ -21,7 +20,6 @@ readonly CI_GROUPS=(
 
 system=false
 room_image_prompt=false
-menu_image_generator=false
 video_maker_simulator=false
 figma_plugin=false
 youtube_monitor=false
@@ -53,7 +51,6 @@ EOF
 set_all_groups() {
 	system=true
 	room_image_prompt=true
-	menu_image_generator=true
 	video_maker_simulator=true
 	figma_plugin=true
 	youtube_monitor=true
@@ -106,6 +103,10 @@ classify_path() {
 				system/core/mypage/policy.go)
 					mypage=true
 					;;
+				# The YouTube monitor tests read the generated room capacities and the shared golden cases.
+				system/core/seatcapacity/*.json)
+					youtube_monitor=true
+					;;
 			esac
 			matched=true
 			;;
@@ -113,7 +114,7 @@ classify_path() {
 			formal_spec=true
 			matched=true
 			;;
-		.github/scripts/run-formal-spec-tests.sh|.github/scripts/fsl_upstream_guard.py)
+		.github/scripts/run-formal-spec-tests.sh)
 			formal_spec=true
 			matched=true
 			;;
@@ -125,10 +126,6 @@ classify_path() {
 			;;
 		.agents/skills/room-art-direction/references/*|tools/room-image-prompt/*)
 			room_image_prompt=true
-			matched=true
-			;;
-		tools/menu-image-generator/*)
-			menu_image_generator=true
 			matched=true
 			;;
 		tools/video-maker/1000-minutes-simulator/*)
@@ -147,9 +144,12 @@ classify_path() {
 			mypage=true
 			matched=true
 			;;
+		# 各パッケージの biome.json が "extends": "//" で継承する共通設定。
 		biome.json)
 			youtube_monitor=true
 			mypage=true
+			docs_site=true
+			video_maker_simulator=true
 			matched=true
 			;;
 		docs-site/*)
@@ -253,7 +253,6 @@ group_value() {
 	case "$1" in
 		system) printf '%s' "$system" ;;
 		room_image_prompt) printf '%s' "$room_image_prompt" ;;
-		menu_image_generator) printf '%s' "$menu_image_generator" ;;
 		video_maker_simulator) printf '%s' "$video_maker_simulator" ;;
 		figma_plugin) printf '%s' "$figma_plugin" ;;
 		youtube_monitor) printf '%s' "$youtube_monitor" ;;

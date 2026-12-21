@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"reflect"
 	"strconv"
+	"strings"
 	"time"
 
 	"cloud.google.com/go/firestore"
@@ -214,6 +216,36 @@ func (c *FirestoreControllerImplements) ReadSystemConstantsConfig(ctx context.Co
 	return constantsConfig, nil
 }
 
+// ReadSystemConstantsMissingBoolFields は、config/constants の文書に存在しない（または null の）bool 項目の名前を返す。
+// ReadSystemConstantsConfig の結果では、欄がないことと false は区別できないため、起動前の確認に使う。
+func (c *FirestoreControllerImplements) ReadSystemConstantsMissingBoolFields(ctx context.Context) ([]string, error) {
+	doc, err := c.get(ctx, nil, c.configCollection().Doc(SystemConstantsConfigDocName))
+	if err != nil {
+		return nil, err
+	}
+	return missingConstantsBoolFields(doc.Data()), nil
+}
+
+// missingConstantsBoolFields は、ConstantsConfigDoc の bool 項目のうち、data に値がないものの Go のフィールド名を返す。
+func missingConstantsBoolFields(data map[string]any) []string {
+	t := reflect.TypeFor[ConstantsConfigDoc]()
+	var missing []string
+	for i := range t.NumField() {
+		field := t.Field(i)
+		if field.Type.Kind() != reflect.Bool {
+			continue
+		}
+		name, _, _ := strings.Cut(field.Tag.Get("firestore"), ",")
+		if name == "" {
+			name = field.Name
+		}
+		if data[name] == nil {
+			missing = append(missing, field.Name)
+		}
+	}
+	return missing
+}
+
 func (c *FirestoreControllerImplements) ReadLiveChatID(ctx context.Context, tx *firestore.Transaction) (string, error) {
 	credentialsDoc, err := c.ReadCredentialsConfig(ctx, tx)
 	if err != nil {
@@ -222,21 +254,96 @@ func (c *FirestoreControllerImplements) ReadLiveChatID(ctx context.Context, tx *
 	return credentialsDoc.YoutubeLiveChatID, nil
 }
 
-func (c *FirestoreControllerImplements) ReadNextPageToken(ctx context.Context, tx *firestore.Transaction) (string, error) {
-	credentialsDoc, err := c.ReadCredentialsConfig(ctx, tx)
+// ReadLiveChatPosition は、保存されているライブチャット ID と取得位置を、1回の読み取りで組にして返す。
+func (c *FirestoreControllerImplements) ReadLiveChatPosition(ctx context.Context) (LiveChatPosition, error) {
+	credentialsDoc, err := c.ReadCredentialsConfig(ctx, nil)
 	if err != nil {
-		return "", fmt.Errorf("in ReadCredentialsConfig: %w", err)
+		return LiveChatPosition{}, fmt.Errorf("in ReadCredentialsConfig: %w", err)
 	}
-	return credentialsDoc.YoutubeLiveChatNextPageToken, nil
+	return LiveChatPosition{
+		LiveChatID: credentialsDoc.YoutubeLiveChatID,
+		PageToken:  credentialsDoc.YoutubeLiveChatNextPageToken,
+	}, nil
 }
 
-func (c *FirestoreControllerImplements) UpdateNextPageToken(ctx context.Context, nextPageToken string) error {
+// UpdateLiveChatPosition は、ライブチャット ID と取得位置を、Bot が動いている時刻と一緒に1回の更新で保存する。
+// 取得している間に返信側が SwitchLiveChat で切り替えていても、別のチャットの取得位置と混ざらない。
+// そのときは前のチャットの組に戻るが、次の取得が終了したチャットとして拒否され、もう一度切り替わる。
+func (c *FirestoreControllerImplements) UpdateLiveChatPosition(ctx context.Context, position LiveChatPosition) error {
 	ref := c.configCollection().Doc(CredentialsConfigDocName)
-	_, err := ref.Update(ctx, []firestore.Update{
-		{Path: NextPageTokenDocProperty, Value: nextPageToken},
+	return c.update(ctx, nil, ref, []firestore.Update{
+		{Path: LiveChatIDDocProperty, Value: position.LiveChatID},
+		{Path: NextPageTokenDocProperty, Value: position.PageToken},
+		{Path: BotActiveAtDocProperty, Value: firestore.ServerTimestamp},
+	})
+}
+
+// MarkBotActive は、取得位置を変えずに、Bot が動いている時刻だけを進める。
+func (c *FirestoreControllerImplements) MarkBotActive(ctx context.Context) error {
+	ref := c.configCollection().Doc(CredentialsConfigDocName)
+	return c.update(ctx, nil, ref, []firestore.Update{{Path: BotActiveAtDocProperty, Value: firestore.ServerTimestamp}})
+}
+
+// SwitchLiveChat は、ライブチャット ID の変更と、前のチャットの取得位置の破棄を1回の更新で行う。
+// すでに同じ ID なら何も書かず、取得位置を保つ。
+func (c *FirestoreControllerImplements) SwitchLiveChat(ctx context.Context, liveChatID string) error {
+	ref := c.configCollection().Doc(CredentialsConfigDocName)
+	err := c.firestoreClient.RunTransaction(ctx, func(ctx context.Context, tx *firestore.Transaction) error {
+		credentialsDoc, err := c.ReadCredentialsConfig(ctx, tx)
+		if err != nil {
+			return fmt.Errorf("in ReadCredentialsConfig: %w", err)
+		}
+		if credentialsDoc.YoutubeLiveChatID == liveChatID {
+			return nil
+		}
+		return c.update(ctx, tx, ref, []firestore.Update{
+			{Path: LiveChatIDDocProperty, Value: liveChatID},
+			{Path: NextPageTokenDocProperty, Value: ""},
+		})
 	})
 	if err != nil {
-		return fmt.Errorf("update next page token: %w", err)
+		return fmt.Errorf("switch live chat: %w", err)
+	}
+	return nil
+}
+
+// ReadLiveStreamWatchState は配信監視の通知の記録を読む。まだ保存していないときはゼロ値を返す。
+func (c *FirestoreControllerImplements) ReadLiveStreamWatchState(ctx context.Context) (LiveStreamWatchStateDoc, error) {
+	return c.readLiveStreamWatchState(ctx, nil)
+}
+
+func (c *FirestoreControllerImplements) readLiveStreamWatchState(ctx context.Context, tx *firestore.Transaction) (LiveStreamWatchStateDoc, error) {
+	doc, err := c.get(ctx, tx, c.configCollection().Doc(LiveStreamWatchStateDocName))
+	if status.Code(err) == codes.NotFound {
+		return LiveStreamWatchStateDoc{}, nil
+	}
+	if err != nil {
+		return LiveStreamWatchStateDoc{}, err
+	}
+	var state LiveStreamWatchStateDoc
+	if err := doc.DataTo(&state); err != nil {
+		return LiveStreamWatchStateDoc{}, fmt.Errorf("in doc.DataTo: %w", err)
+	}
+	return state, nil
+}
+
+// ReplaceLiveStreamWatchState は、保存されている記録が expected と同じときだけ next に置き換える。
+// 違うとき（ほかの回が先に書き換えたとき）は何も書かず、ErrLiveStreamWatchStateChanged を返す。
+// 配信監視の Lambda が重なって動いても、同じ通知を二重に送ったり、古い記録で上書きしたりしないために使う。
+func (c *FirestoreControllerImplements) ReplaceLiveStreamWatchState(ctx context.Context, expected, next LiveStreamWatchStateDoc) error {
+	ref := c.configCollection().Doc(LiveStreamWatchStateDocName)
+	err := c.firestoreClient.RunTransaction(ctx, func(ctx context.Context, tx *firestore.Transaction) error {
+		current, err := c.readLiveStreamWatchState(ctx, tx)
+		if err != nil {
+			return fmt.Errorf("read live stream watch state: %w", err)
+		}
+		if !current.Equal(expected) {
+			return ErrLiveStreamWatchStateChanged
+		}
+		return c.set(ctx, tx, ref, next)
+	})
+	if err != nil {
+		return fmt.Errorf("replace live stream watch state: %w", err)
 	}
 	return nil
 }
@@ -309,6 +416,54 @@ func (c *FirestoreControllerImplements) ReadActiveWorkNameSeats(ctx context.Cont
 	return getDocDataFromIterator[SeatDoc](iter)
 }
 
+// ReadSeatControlSnapshot は、席数の設定と使用中の席数を読む。席の文書は取得せず、件数だけを集計する。
+// 設定と件数は別々の読み取りなので、読む間の変更で数秒分ずれることがある。
+// モニターは必要な項目が欠けるか型が合わないと席数を計算しないため、その場合は ErrInvalidSeatControlConstants を返す。
+func (c *FirestoreControllerImplements) ReadSeatControlSnapshot(ctx context.Context) (SeatControlSnapshot, error) {
+	doc, err := c.get(ctx, nil, c.configCollection().Doc(SystemConstantsConfigDocName))
+	if err != nil {
+		return SeatControlSnapshot{}, fmt.Errorf("read seat control constants: %w", err)
+	}
+	var constants struct {
+		MaxSeats                 *int     `firestore:"max-seats"`
+		MemberMaxSeats           *int     `firestore:"member-max-seats"`
+		DesiredMaxSeats          *int     `firestore:"desired-max-seats"`
+		DesiredMemberMaxSeats    *int     `firestore:"desired-member-max-seats"`
+		MinVacancyRate           *float64 `firestore:"min-vacancy-rate"`
+		YoutubeMembershipEnabled *bool    `firestore:"youtube-membership-enabled"`
+		FixedMaxSeatsEnabled     *bool    `firestore:"fixed-max-seats-enabled"`
+	}
+	if err := doc.DataTo(&constants); err != nil {
+		return SeatControlSnapshot{}, fmt.Errorf("decode seat control constants: %w: %w", ErrInvalidSeatControlConstants, err)
+	}
+	if constants.MaxSeats == nil || constants.MemberMaxSeats == nil ||
+		constants.DesiredMaxSeats == nil || constants.DesiredMemberMaxSeats == nil ||
+		constants.MinVacancyRate == nil || constants.YoutubeMembershipEnabled == nil || constants.FixedMaxSeatsEnabled == nil {
+		return SeatControlSnapshot{}, fmt.Errorf("missing fields: %w", ErrInvalidSeatControlConstants)
+	}
+
+	numGeneralSeats, err := countDocuments(ctx, c.generalSeatsCollection().Query)
+	if err != nil {
+		return SeatControlSnapshot{}, fmt.Errorf("count general seats: %w", err)
+	}
+	numMemberSeats, err := countDocuments(ctx, c.memberSeatsCollection().Query)
+	if err != nil {
+		return SeatControlSnapshot{}, fmt.Errorf("count member seats: %w", err)
+	}
+
+	return SeatControlSnapshot{
+		MaxSeats:                 *constants.MaxSeats,
+		MemberMaxSeats:           *constants.MemberMaxSeats,
+		DesiredMaxSeats:          *constants.DesiredMaxSeats,
+		DesiredMemberMaxSeats:    *constants.DesiredMemberMaxSeats,
+		MinVacancyRate:           *constants.MinVacancyRate,
+		YoutubeMembershipEnabled: *constants.YoutubeMembershipEnabled,
+		FixedMaxSeatsEnabled:     *constants.FixedMaxSeatsEnabled,
+		NumGeneralSeats:          int(numGeneralSeats),
+		NumMemberSeats:           int(numMemberSeats),
+	}, nil
+}
+
 func (c *FirestoreControllerImplements) UpdateUserLastEnteredDate(tx *firestore.Transaction, userID string, enteredDate time.Time) error {
 	ref := c.usersCollection().Doc(userID)
 	return updateInTransaction(tx, ref, []firestore.Update{
@@ -320,15 +475,6 @@ func (c *FirestoreControllerImplements) UpdateUserLastExitedDate(tx *firestore.T
 	ref := c.usersCollection().Doc(userID)
 	return updateInTransaction(tx, ref, []firestore.Update{
 		{Path: LastExitedDocProperty, Value: exitedDate},
-	})
-}
-
-func (c *FirestoreControllerImplements) UpdateUserRankVisible(tx *firestore.Transaction, userID string,
-	rankVisible bool,
-) error {
-	ref := c.usersCollection().Doc(userID)
-	return updateInTransaction(tx, ref, []firestore.Update{
-		{Path: RankVisibleDocProperty, Value: rankVisible},
 	})
 }
 
@@ -372,24 +518,10 @@ func (c *FirestoreControllerImplements) UpdateUserTotalTime(
 	})
 }
 
-func (c *FirestoreControllerImplements) UpdateUserRankPoint(tx *firestore.Transaction, userID string, rp int) error {
-	ref := c.usersCollection().Doc(userID)
-	return updateInTransaction(tx, ref, []firestore.Update{
-		{Path: RankPointDocProperty, Value: rp},
-	})
-}
-
 func (c *FirestoreControllerImplements) UpdateUserLastRPProcessed(tx *firestore.Transaction, userID string, date time.Time) error {
 	ref := c.usersCollection().Doc(userID)
 	return updateInTransaction(tx, ref, []firestore.Update{
 		{Path: LastRPProcessedDocProperty, Value: date},
-	})
-}
-
-func (c *FirestoreControllerImplements) UpdateLiveChatID(ctx context.Context, tx *firestore.Transaction, liveChatID string) error {
-	ref := c.configCollection().Doc(CredentialsConfigDocName)
-	return c.update(ctx, tx, ref, []firestore.Update{
-		{Path: LiveChatIDDocProperty, Value: liveChatID},
 	})
 }
 
@@ -575,13 +707,6 @@ func (c *FirestoreControllerImplements) UpdateUserIsContinuousActiveAndCurrentAc
 	})
 }
 
-func (c *FirestoreControllerImplements) UpdateUserLastPenaltyImposedDays(ctx context.Context, tx *firestore.Transaction, userID string, lastPenaltyImposedDays int) error {
-	ref := c.usersCollection().Doc(userID)
-	return c.update(ctx, tx, ref, []firestore.Update{
-		{Path: LastPenaltyImposedDaysDocProperty, Value: lastPenaltyImposedDays},
-	})
-}
-
 func (c *FirestoreControllerImplements) ReadSeatLimitsWHITEListWithSeatIDAndUserID(ctx context.Context, seatID int, userID string, isMemberSeat bool) ([]SeatLimitDoc, error) {
 	var collection *firestore.CollectionRef
 	if isMemberSeat {
@@ -672,10 +797,18 @@ func (c *FirestoreControllerImplements) CountUserOrdersOfTheDay(ctx context.Cont
 		Where(UserIDDocProperty, "==", userID).
 		Where(OrderedAtDocProperty, ">=", start).
 		Where(OrderedAtDocProperty, "<", end)
-	aggregationQuery := query.NewAggregationQuery().WithCount("all")
-	results, err := aggregationQuery.Get(ctx)
+	count, err := countDocuments(ctx, query)
 	if err != nil {
 		return -1, fmt.Errorf("count user orders for day: %w", err)
+	}
+	return count, nil
+}
+
+// countDocuments は、文書を取得せずに件数だけを集計する。
+func countDocuments(ctx context.Context, query firestore.Query) (int64, error) {
+	results, err := query.NewAggregationQuery().WithCount("all").Get(ctx)
+	if err != nil {
+		return -1, fmt.Errorf("run count aggregation: %w", err)
 	}
 
 	count, ok := results["all"]

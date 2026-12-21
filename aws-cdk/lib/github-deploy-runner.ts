@@ -4,6 +4,7 @@ import * as path from 'node:path'
 import * as util from 'node:util'
 import {
 	BaseCredentials,
+	CachedCloudAssembly,
 	DiffMethod,
 	ExpandStackSelection,
 	type ICloudAssemblySource,
@@ -28,7 +29,10 @@ import {
 import {
 	ALLOWED_PRODUCTION_LAMBDA_IDS,
 	ALLOWED_PRODUCTION_SFN_POLICY_IDS,
+	assertExecutionRoleReady,
 	PRODUCTION_BATCH_TASK_DEFINITION,
+	PRODUCTION_EXECUTION_POLICY_NAME,
+	type StackResourceSummary,
 } from './github-production-execution'
 
 // GitHub Actions から AwsCdkStack を diff / deploy する。公開ログに出してよいのは次の固定コードだけで、
@@ -38,6 +42,7 @@ import {
 export const FAILURE_CODES = [
 	'security-approval-required',
 	'disallowed-production-change',
+	'execution-role-unverified',
 	'unexpected-prompt',
 	'prompt-declined',
 	'synth-failed',
@@ -105,6 +110,8 @@ export type ProductionTemplateDiffSummary = {
 	unchangedResourceIds: ReadonlySet<string>
 	unchangedResourceTypes: ReadonlyMap<string, string>
 	arnReferenceDependents: ReadonlyMap<string, ReadonlyMap<string, ReadonlySet<string>>>
+	// 合成側と適用済みの両方で型が AWS::CDK::Metadata で、Properties.Analytics の文字列だけが異なるリソース。
+	changedCdkMetadataIds: ReadonlySet<string>
 }
 
 export type PreparedChangeSet = {
@@ -116,6 +123,7 @@ export type ProductionCfnClient = {
 	getDeployedTemplate(): Promise<Record<string, unknown>>
 	getDeployedParameters(): Promise<Record<string, string>>
 	getChangeSetTemplate(changeSetId: string): Promise<Record<string, unknown>>
+	describeChangeSet(changeSetId: string): Promise<PreparedChangeSet['changeSet']>
 	purgeExistingGhaChangeSets(): Promise<void>
 	deleteChangeSet(changeSetIdOrName: string): Promise<void>
 }
@@ -426,6 +434,27 @@ const isPureUnchangedSfnPolicy = (deployed: unknown, synthesized: unknown): bool
 	return util.isDeepStrictEqual(deployed, synthesized)
 }
 
+// CDK が合成時に付ける利用状況の記録（CDKMetadata）。Properties.Analytics には合成した Node.js の版などが入るため、
+// コードを変えなくても Node.js の版を上げるだけで値が変わる。AWS::CDK::Metadata は AWS 側の実体を持たず、
+// 更新しても他のリソースに影響しないので、本番の検査では「両側とも AWS::CDK::Metadata 型で、
+// Properties が Analytics の文字列 1 つだけ、それ以外の属性（Condition / Metadata / DependsOn 等）は完全一致」
+// のときに限り、Analytics の値の違いを許す。判定は論理 ID ではなく両側の Type で行う。
+const CDK_METADATA_RESOURCE_TYPE = 'AWS::CDK::Metadata'
+
+const hasOnlyAnalyticsProperty = (resource: Record<string, unknown>): boolean => {
+	const properties = resource.Properties
+	if (!isRecord(properties)) return false
+	const keys = Object.keys(properties)
+	return keys.length === 1 && keys[0] === 'Analytics' && typeof properties.Analytics === 'string'
+}
+
+const isCdkMetadataAnalyticsOnlyChange = (deployed: unknown, synthesized: unknown): boolean => {
+	if (!isRecord(deployed) || !isRecord(synthesized)) return false
+	if (deployed.Type !== CDK_METADATA_RESOURCE_TYPE || synthesized.Type !== CDK_METADATA_RESOURCE_TYPE) return false
+	if (!hasOnlyAnalyticsProperty(deployed) || !hasOnlyAnalyticsProperty(synthesized)) return false
+	return util.isDeepStrictEqual(withoutKey(deployed, 'Properties'), withoutKey(synthesized, 'Properties'))
+}
+
 const DAILY_BATCH_SFN_LOGICAL_ID = 'dailybatchsfn40EFB89E'
 // dailybatchsfn40EFB89E の完了通知（notify-on-success-sns）に含まれる既知の日本語 Message / Subject のみ。
 // CloudFormation の GetTemplate はこれら非 ASCII 文字を '?' に置き換えて返すため、この 2 か所の値位置についてのみ
@@ -581,6 +610,7 @@ export const compareProductionTemplates = (
 		unchangedResourceIds: new Set(),
 		unchangedResourceTypes: new Map(),
 		arnReferenceDependents: new Map(),
+		changedCdkMetadataIds: new Set(),
 	}
 	if (!isRecord(deployedTemplate) || !isRecord(synthesizedTemplate)) return empty
 	if (!isRecord(deployedTemplate.Resources) || !isRecord(synthesizedTemplate.Resources)) return empty
@@ -617,6 +647,7 @@ export const compareProductionTemplates = (
 	const unchangedSfnPolicyIds = new Set<string>()
 	const unchangedResourceIds = new Set<string>()
 	const unchangedResourceTypes = new Map<string, string>()
+	const changedCdkMetadataIds = new Set<string>()
 
 	for (const logicalId of synthesizedIds) {
 		const deployedRes = deployedTemplate.Resources[logicalId]
@@ -671,11 +702,16 @@ export const compareProductionTemplates = (
 			}
 			return empty
 		}
+		if (util.isDeepStrictEqual(deployedRes, synthesizedRes)) {
+			continue
+		}
+		if (isCdkMetadataAnalyticsOnlyChange(deployedRes, synthesizedRes)) {
+			changedCdkMetadataIds.add(logicalId)
+			continue
+		}
 		// 許可リスト外の全リソースは全属性（DeletionPolicy / UpdateReplacePolicy / DependsOn / Metadata / Properties 等）
 		// を含めて完全一致でなければ拒否する。
-		if (!util.isDeepStrictEqual(deployedRes, synthesizedRes)) {
-			return empty
-		}
+		return empty
 	}
 
 	return {
@@ -686,6 +722,7 @@ export const compareProductionTemplates = (
 		unchangedResourceIds,
 		unchangedResourceTypes,
 		arnReferenceDependents: collectArnReferenceDependents(synthesizedTemplate.Resources, unchangedResourceIds),
+		changedCdkMetadataIds,
 	}
 }
 
@@ -719,6 +756,7 @@ export const inspectProductionTemplateDiff = (
 		unchangedResourceIds: new Set(),
 		unchangedResourceTypes: new Map(),
 		arnReferenceDependents: new Map(),
+		changedCdkMetadataIds: new Set(),
 	}
 	if (!isRecord(templateDiffs)) return empty
 	const stackNames = Object.keys(templateDiffs)
@@ -777,6 +815,7 @@ export const inspectProductionTemplateDiff = (
 		unchangedResourceIds: new Set(),
 		unchangedResourceTypes: new Map(),
 		arnReferenceDependents: new Map(),
+		changedCdkMetadataIds: new Set(),
 	}
 }
 
@@ -792,6 +831,78 @@ export const assertProductionTemplateStructure = (template: unknown): void => {
 		if (!isRecord(resource) || resource.Type === 'AWS::CloudFormation::Stack') {
 			throw new ToolkitError('DisallowedProductionChange', 'nested stacks are disallowed in production')
 		}
+	}
+}
+
+// AWS CLI は値のない項目を null で返す。SDK と同じく項目なしにそろえる。配列の要素の null は欠落を隠すため拒否する。
+const omitNullFields = (node: unknown): unknown => {
+	if (Array.isArray(node)) {
+		return node.map((value) => {
+			if (value === null) {
+				throw new ToolkitError('DisallowedProductionChange', 'null entry in change set description')
+			}
+			return omitNullFields(value)
+		})
+	}
+	if (!isRecord(node)) return node
+	return Object.fromEntries(
+		Object.entries(node)
+			.filter(([, value]) => value !== null)
+			.map(([key, value]) => [key, omitNullFields(value)]),
+	)
+}
+
+const CHANGE_SET_HEADER_KEYS = [
+	'ChangeSetId',
+	'ChangeSetName',
+	'StackId',
+	'StackName',
+	'Status',
+	'ExecutionStatus',
+	'ParentChangeSetId',
+	'RootChangeSetId',
+] as const
+
+// DescribeChangeSet の全ページを 1 つにまとめる。途中で切れた応答や、ページ間で食い違う応答は全件として扱わない。
+export const mergeChangeSetPages = (pages: readonly unknown[]): PreparedChangeSet['changeSet'] => {
+	const reject = (reason: string): never => {
+		throw new ToolkitError('DisallowedProductionChange', reason)
+	}
+	const normalized = pages.map(omitNullFields).filter(isRecord)
+	if (normalized.length === 0 || normalized.length !== pages.length) {
+		reject('invalid change set description')
+	}
+	const [first] = normalized
+	const changes: unknown[] = []
+	normalized.forEach((page, index) => {
+		if ((page.NextToken !== undefined) !== index < normalized.length - 1) {
+			reject('incomplete change set description')
+		}
+		if (!CHANGE_SET_HEADER_KEYS.every((key) => util.isDeepStrictEqual(page[key], first[key]))) {
+			reject('inconsistent change set description')
+		}
+		if (!Array.isArray(page.Changes)) {
+			return reject('missing changes in change set description')
+		}
+		changes.push(...page.Changes)
+	})
+	return { ...withoutKey(first, 'NextToken'), Changes: changes } as PreparedChangeSet['changeSet']
+}
+
+// 読み直した変更セットが、Toolkit が作成し、これから実行するものと同一で、実行可能であることを確かめる。
+export const assertDescribesPreparedChangeSet = (
+	described: PreparedChangeSet['changeSet'],
+	prepared: PreparedChangeSet,
+): void => {
+	if (
+		described.ChangeSetId !== prepared.id ||
+		described.ChangeSetName !== prepared.changeSet.ChangeSetName ||
+		described.StackId !== prepared.changeSet.StackId ||
+		described.StackName !== prepared.changeSet.StackName ||
+		described.Status !== 'CREATE_COMPLETE' ||
+		described.ExecutionStatus !== 'AVAILABLE'
+	) {
+		throw new ToolkitError('DisallowedProductionChange', 'described change set is not the prepared one')
 	}
 }
 
@@ -843,6 +954,8 @@ export const validateProductionChangeSetParameters = (
 
 const ALLOWED_LAMBDA_SCOPES = new Set(['Properties', 'Metadata'])
 const ALLOWED_BATCH_REPLACEMENTS = new Set(['True', 'False', 'Conditional'])
+const ALLOWED_CDK_METADATA_REPLACEMENTS = new Set(['False', 'Conditional'])
+const ALLOWED_CDK_METADATA_RECREATIONS = new Set(['Never', 'Conditionally'])
 
 // CloudFormation の実際の DescribeChangeSet 結果とテンプレート差分の両方を突き合わせ、
 // 許可対象以外の変更（新規作成・削除・ネットワーク・その他 IAM・Lambda 権限・API・シークレット・
@@ -1002,6 +1115,34 @@ export const validateProductionChangeSet = (
 			continue
 		}
 
+		// テンプレート比較で「両側とも AWS::CDK::Metadata 型、Analytics の値だけが違う」と確かめたリソースに限り、
+		// Properties.Analytics の直接の変更だけを許す。CloudFormation は AWS::CDK::Metadata の Analytics の変更を
+		// Replacement=Conditional / RequiresRecreation=Conditionally / Evaluation=Static / ChangeSource=DirectModification
+		// として返す（DEV の実測）。AWS::CDK::Metadata は AWS 側の実体を持たないので、Conditional も許す。
+		// Replacement=True、RequiresRecreation=Always、他の属性・プロパティ、参照による変更（CausingEntity あり）は拒否する。
+		if (summary.changedCdkMetadataIds.has(logicalId)) {
+			if (
+				rc.ResourceType !== CDK_METADATA_RESOURCE_TYPE ||
+				!ALLOWED_CDK_METADATA_REPLACEMENTS.has(rc.Replacement ?? 'False') ||
+				!scope!.every((s) => s === 'Properties')
+			) {
+				reject('disallowed cdk metadata change')
+			}
+			for (const detail of details!) {
+				if (
+					detail.Target?.Attribute !== 'Properties' ||
+					detail.Target?.Name !== 'Analytics' ||
+					!ALLOWED_CDK_METADATA_RECREATIONS.has(detail.Target?.RequiresRecreation ?? '') ||
+					detail.Evaluation !== 'Static' ||
+					detail.ChangeSource !== 'DirectModification' ||
+					detail.CausingEntity !== undefined
+				) {
+					reject('cdk metadata change must be limited to a static Properties.Analytics update')
+				}
+			}
+			continue
+		}
+
 		// Lambda Permission / SNS Subscription の観測済み Conditional は、ARN 参照プロパティと
 		// 実テンプレートの型・プロパティに限定する。参照元も非置換なので実行時 ARN は変わらない。
 		const expectedResourceType = summary.unchangedResourceTypes.get(logicalId)
@@ -1127,6 +1268,53 @@ export const readDeployedStackParameters = (
 	return result
 }
 
+// 本番の実行ロールが、合成したテンプレートのイメージ更新を最後まで実行できることを、変更セットの実行前に確かめる。
+// 実際の物理名と適用済みのポリシーを読み、CI と同じ比較（assertExecutionRoleReady）をする。
+// 読めないときも確かめられていないので、同じ固定コードで止める。
+export const verifyProductionExecutionRole = (
+	config: GitHubDeployTargets,
+	target: GitHubDeployTarget,
+	stackRoleArn: string,
+	runId: string,
+	synthesizedTemplate: unknown,
+	bootstrapQualifier: string,
+): void => {
+	try {
+		const env = assumeRoleForCloudFormation(stackRoleArn, target.region, `aws-cdk-exec-role-${runId}`)
+		const aws = (...args: string[]): Record<string, unknown> =>
+			JSON.parse(
+				execFileSync('aws', [...args, '--region', target.region, '--output', 'json'], {
+					encoding: 'utf8',
+					env,
+					stdio: ['ignore', 'pipe', 'ignore'],
+					maxBuffer: 16 * 1024 * 1024,
+				}),
+			)
+		// NextToken は AWS CLI がたどる。残っていれば一覧が途中で切れている。
+		const listed = aws('cloudformation', 'list-stack-resources', '--stack-name', config.stackName)
+		if (listed.NextToken != null || !Array.isArray(listed.StackResourceSummaries)) {
+			throw new Error('Incomplete inventory response')
+		}
+		const readRole = (command: string, ...args: string[]) =>
+			aws('iam', command, '--role-name', target.executionRoleName!, ...args)
+		assertExecutionRoleReady(
+			config,
+			synthesizedTemplate,
+			listed.StackResourceSummaries as StackResourceSummary[],
+			{
+				role: readRole('get-role'),
+				inlinePolicies: readRole('list-role-policies'),
+				attachedPolicies: readRole('list-attached-role-policies'),
+				policy: readRole('get-role-policy', '--policy-name', PRODUCTION_EXECUTION_POLICY_NAME),
+			},
+			bootstrapQualifier,
+		)
+	} catch {
+		// 原因には ARN や物理名が入りうるため、cause にも残さない。
+		throw new ToolkitError('ExecutionRoleUnverified', 'production execution role is not ready')
+	}
+}
+
 // 本番専用 stack ロールを引き受け、デプロイ済みテンプレート/パラメータ取得、変更セット本体のテンプレート取得、
 // 既存 gha-* 変更セットの事前掃除、および拒否済み変更セットの削除を行う。
 export const createAwsCliProductionCfnClient = (
@@ -1190,6 +1378,39 @@ export const createAwsCliProductionCfnClient = (
 		},
 		async getChangeSetTemplate(changeSetId: string): Promise<Record<string, unknown>> {
 			return getTemplate(['--change-set-name', changeSetId])
+		},
+		async describeChangeSet(changeSetId: string): Promise<PreparedChangeSet['changeSet']> {
+			const env = assumedEnv()
+			const pages: unknown[] = []
+			let nextToken: string | undefined
+			do {
+				if (pages.length >= 20) {
+					throw new ToolkitError('DisallowedProductionChange', 'too many change set description pages')
+				}
+				const raw = execFileSync(
+					'aws',
+					[
+						'cloudformation',
+						'describe-change-set',
+						'--stack-name',
+						config.stackName,
+						'--change-set-name',
+						changeSetId,
+						'--region',
+						target.region,
+						'--output',
+						'json',
+						// 自動のページ送りに頼らず NextToken を自分で確かめる。
+						'--no-paginate',
+						...(nextToken ? ['--next-token', nextToken] : []),
+					],
+					{ encoding: 'utf8', env, stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 16 * 1024 * 1024 },
+				)
+				const page = JSON.parse(raw) as { NextToken?: string | null }
+				pages.push(page)
+				nextToken = page?.NextToken ?? undefined
+			} while (nextToken)
+			return mergeChangeSetPages(pages)
 		},
 		async purgeExistingGhaChangeSets(): Promise<void> {
 			const env = assumedEnv()
@@ -1422,6 +1643,7 @@ const FAILURE_BY_ERROR_NAME: Readonly<Record<string, FailureCode>> = {
 	AmbiguousStackSelection: 'synth-failed',
 	ChangeSetCreationFailed: 'change-set-creation-failed',
 	DisallowedProductionChange: 'disallowed-production-change',
+	ExecutionRoleUnverified: 'execution-role-unverified',
 	AssetBuildFailed: 'asset-build-failed',
 	AssetPublishFailed: 'asset-publish-failed',
 	DeploymentError: 'stack-deployment-failed',
@@ -1553,8 +1775,17 @@ export const execute = async (
 	changeSetName: string,
 	diffMethod: DiffMethod = changeSetDiffMethod(target),
 	productionCfnClient?: ProductionCfnClient,
+	verifyExecutionRole?: () => void,
 ): Promise<string[]> => {
 	const stacks = stackSelector(config.stackName)
+	const production = !isDevelopmentTarget(config, target)
+	const requireExecutionRole = (): void => {
+		if (verifyExecutionRole === undefined) {
+			throw new ToolkitError('ExecutionRoleUnverified', 'missing execution role verification')
+		}
+		verifyExecutionRole()
+	}
+	let diffLines: string[] = []
 	// deploy で確認が求められたら、変更セットに変更があった。確認なしで成功しても、何も変えなかったとは
 	// 確定できない。toolkit-lib（1.46.2）は変更セットが空かどうかを判定する前に削除保護（termination
 	// protection）を更新し、アセットも公開する。それを示す構造化された通知はなく（debug の文字列だけ）、
@@ -1570,12 +1801,11 @@ export const execute = async (
 	try {
 		if (mode === 'diff') {
 			const diffs = await toolkit.diff(cx, { stacks, method: diffMethod })
-			return [
-				...classifyDiff(host.diffReports, diffs, config.stackName),
-				'RESULT ok',
-			]
+			diffLines = classifyDiff(host.diffReports, diffs, config.stackName)
+			// 差分の結果は残したまま、deploy が途中で権限不足になる状態を失敗として伝える。
+			if (production) requireExecutionRole()
+			return [...diffLines, 'RESULT ok']
 		}
-		const production = !isDevelopmentTarget(config, target)
 		if (production) {
 			const templates = host.productionTemplates
 			if (
@@ -1588,6 +1818,7 @@ export const execute = async (
 					'missing production verification context',
 				)
 			}
+			requireExecutionRole()
 			// 管理者ロール等で過去に作成された gha-* 変更セットが残っていないように、作成前に一掃する。
 			await productionCfnClient.purgeExistingGhaChangeSets()
 		}
@@ -1614,13 +1845,18 @@ export const execute = async (
 							'change set template does not match synthesized template',
 						)
 					}
+					// NOTE: 内容の検査には prepared.changeSet を使わない。Toolkit は IncludePropertyValues 付きの応答を
+					// 合成するが、その応答は実際には変わらないリソースも変更として含むことがある。
+					// プロパティ値なしで読み直した標準の一覧（全件）を正とする。
+					const changeSet = await client.describeChangeSet(prepared.id)
+					assertDescribesPreparedChangeSet(changeSet, prepared)
 					validateProductionChangeSetParameters(
-						prepared.changeSet,
+						changeSet,
 						target,
 						templates.deployedParameters!,
 						templates.synthesized,
 					)
-					validateProductionChangeSet(prepared.changeSet, host.productionTemplateDiff)
+					validateProductionChangeSet(changeSet, host.productionTemplateDiff)
 				} catch (validationError) {
 					try {
 						await client.deleteChangeSet(prepared.id)
@@ -1638,7 +1874,7 @@ export const execute = async (
 		return [...deployChanges(true), 'RESULT ok']
 	} catch (error) {
 		return [
-			...(mode === 'deploy' ? deployChanges(false) : []),
+			...(mode === 'deploy' ? deployChanges(false) : diffLines),
 			`FAILURE ${classifyFailure(error, host)}`,
 			'RESULT failed',
 		]
@@ -1745,10 +1981,12 @@ export const runFromEnvironment = async (
 				env: production ? { CDK_GITHUB_PRODUCTION_MODE: args.mode } : {},
 			})
 			// 本番の作成・実行で同じ合成結果を使い、Transform / Fn::Transform やネストスタックがないことも確かめる。
-			await using assembly = productionDeploy ? await synthToolkit.synth(cx) : undefined
+			// NOTE: Toolkit.synth() は使わない。表示のためにキャッシュ中のテンプレートから Rules.CheckBootstrapVersion を
+			// 取り除くため、CloudFormation へ送るテンプレートと異なるものを比較・確認に使うことになる。
+			await using assembly = production ? new CachedCloudAssembly(await cx.produce()) : undefined
+			const synthesizedTemplate = assembly?.cloudAssembly.getStackByName(args.config.stackName).template
 			let activeToolkit = synthToolkit
-			if (assembly !== undefined && productionCfnClient !== undefined) {
-				const synthesizedTemplate = assembly.cloudAssembly.getStackByName(args.config.stackName).template
+			if (productionCfnClient !== undefined) {
 				assertProductionTemplateStructure(synthesizedTemplate)
 				const [deployedTemplate, deployedParameters] = await Promise.all([
 					productionCfnClient.getDeployedTemplate(),
@@ -1795,6 +2033,17 @@ export const runFromEnvironment = async (
 				changeSetName,
 				changeSetDiffMethod(target, deployedDiffParameters),
 				productionCfnClient,
+				production
+					? () =>
+							verifyProductionExecutionRole(
+								args.config,
+								target,
+								productionRoles(target)[args.mode === 'diff' ? 'diffStack' : 'stack'],
+								env.GITHUB_RUN_ID ?? '0',
+								synthesizedTemplate,
+								bootstrapQualifier,
+							)
+					: undefined,
 			)
 		} catch (error) {
 			lines = [`FAILURE ${classifyFailure(error, host)}`, 'RESULT failed']
