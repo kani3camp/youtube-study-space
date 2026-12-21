@@ -22,6 +22,18 @@ type supportChallengeIndex struct {
 	Environment string `firestore:"environment"`
 }
 
+func checkSupportIndex(tx *firestore.Transaction, ref *firestore.DocumentRef, environment, requestRef string) error {
+	doc, err := tx.Get(ref)
+	if err != nil {
+		return fmt.Errorf("read support index: %w", err)
+	}
+	var binding supportChallengeIndex
+	if len(doc.Data()) != 2 || doc.DataTo(&binding) != nil || binding.Environment != environment || binding.RequestRef != requestRef {
+		return apiError("SUPPORT_CHALLENGE_INVALID")
+	}
+	return nil
+}
+
 func (s *FirestoreSupportStore) recordRef(ref string) (*firestore.DocumentRef, error) {
 	if !validSupportEnvironment(s.Environment) || !validOpaque(ref) {
 		return nil, apiError("SUPPORT_CHALLENGE_INVALID")
@@ -184,7 +196,11 @@ func stageSupportReissue(tx *firestore.Transaction, ref *firestore.DocumentRef, 
 	if !validOpaque(value.ChallengeHash) {
 		return apiError("SUPPORT_CHALLENGE_INVALID")
 	}
-	if err := tx.Delete(client.Collection("support-challenges").Doc(value.ChallengeHash)); err != nil {
+	old := client.Collection("support-challenges").Doc(value.ChallengeHash)
+	if err := checkSupportIndex(tx, old, environment, ref.ID); err != nil {
+		return fmt.Errorf("check previous support challenge: %w", err)
+	}
+	if err := tx.Delete(old); err != nil {
 		return fmt.Errorf("remove previous support challenge: %w", err)
 	}
 	if err := tx.Create(client.Collection("support-challenges").Doc(next.ChallengeHash), supportChallengeIndex{RequestRef: ref.ID, Environment: environment}); err != nil {

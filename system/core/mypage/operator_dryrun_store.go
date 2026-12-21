@@ -67,32 +67,31 @@ func (r *FirestoreDryRunReader) Inspect(ctx context.Context, s DryRunSelector) (
 		if err := validateDryRunReceipt(receipt, s); err != nil {
 			return err
 		}
-		proof, err := tx.Get(r.Client.Collection("oauth-transactions").Doc(receipt.OAuthTransactionID))
-		missing := status.Code(err) == codes.NotFound
 		var oauth OAuthTransaction
-		if err != nil && !missing {
-			return fmt.Errorf("read dryrun proof: %w", err)
-		}
-		if !missing {
-			if err := proof.DataTo(&oauth); err != nil {
-				return fmt.Errorf("decode dryrun proof: %w", err)
+		var missing bool
+		if receipt.DeleteVerification == nil {
+			proof, err := tx.Get(r.Client.Collection("oauth-transactions").Doc(receipt.OAuthTransactionID))
+			missing = status.Code(err) == codes.NotFound
+			if err != nil && !missing {
+				return fmt.Errorf("read dryrun proof: %w", err)
 			}
-			if err := validateDryRunProof(receipt, oauth, s); err != nil {
-				return err
+			if !missing {
+				if err := proof.DataTo(&oauth); err != nil {
+					return fmt.Errorf("decode dryrun proof: %w", err)
+				}
 			}
 		}
-		index, err := tx.Get(r.Client.Collection("support-request-ids").Doc(digest(s.Environment + ":" + receipt.RequestID)))
-		if err != nil {
-			return fmt.Errorf("read dryrun receipt index: %w", err)
-		}
-		var binding supportChallengeIndex
-		if err := index.DataTo(&binding); err != nil {
-			return fmt.Errorf("decode dryrun receipt index: %w", err)
-		}
-		if binding.Environment != s.Environment || binding.RequestRef != s.RequestRef {
-			return ErrDryRunUnavailable
+		index := r.Client.Collection("support-request-ids").Doc(digest(s.Environment + ":" + receipt.RequestID))
+		if err := checkSupportIndex(tx, index, s.Environment, s.RequestRef); err != nil {
+			if errorCode(err) == "SUPPORT_CHALLENGE_INVALID" {
+				return ErrDryRunUnavailable
+			}
+			return fmt.Errorf("check dryrun receipt index: %w", err)
 		}
 		result = DryRunSnapshot{Project: s.ExpectedProject, AsOf: doc.ReadTime, Receipt: receipt, OAuth: oauth, OAuthMissing: missing, Counts: make(map[string]InventoryCount, len(dryRunLookups))}
+		if _, err := dryRunProofTrace(result, s); err != nil {
+			return err
+		}
 		for name, lookup := range dryRunLookups {
 			value := receipt.TargetChannel
 			if lookup.scope == "receipt" {

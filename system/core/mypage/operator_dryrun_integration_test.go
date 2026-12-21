@@ -131,7 +131,7 @@ func TestOperatorDryRunUsesCurrentProofSchemaWithoutMutations(t *testing.T) {
 	selector.Now = time.Now().UTC()
 	report, err = BuildDryRun(ctx, selector, &FirestoreDryRunReader{Client: client})
 	require.NoError(t, err)
-	require.Equal(t, "unknown", report.ProofTrace)
+	require.Equal(t, "verified", report.ProofTrace)
 	require.False(t, report.ExecutionAuthorized)
 	require.False(t, report.InventoryComplete)
 

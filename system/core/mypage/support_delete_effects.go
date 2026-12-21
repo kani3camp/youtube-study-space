@@ -2,6 +2,7 @@ package mypage
 
 import (
 	"context"
+	"slices"
 	"time"
 
 	"cloud.google.com/go/firestore"
@@ -38,14 +39,138 @@ func sourceDeletionLookups(op supportdelete.Operation) ([]deletionLookup, bool) 
 	case "firestore-web":
 		return []deletionLookup{{"web-accounts", "", channel, ""}}, true
 	case "firestore-oauth":
-		return []deletionLookup{{"oauth-transactions", "channel.channelId", channel, ""}}, true
+		return []deletionLookup{
+			{"oauth-transactions", "channel.channelId", channel, ""},
+			{"oauth-transactions", "support.requestRef", op.Execution.Selector.RequestRef, ""},
+		}, true
 	case "firestore-support-relations":
-		// 現在の受付・証拠・確保情報はアトミックな完了処理まで保持する。
-		// この依頼で、別の未完了受付を暗黙に完了させない。
-		return []deletionLookup{{"support-requests", "targetChannel", channel, op.Execution.Selector.RequestRef}, {"support-challenges", "requestRef", op.Execution.Selector.RequestRef, ""}, {supportDeleteExecutions, "selector.target.channelID", channel, op.Execution.Selector.ExecutionRef}, {supportDeleteClaims, "requestRef", op.Execution.Selector.RequestRef, op.Execution.Selector.ProofRef}}, true
+		return append(receiptDeletionLookups(op.Execution.Selector),
+			deletionLookup{"support-requests", "targetChannel", channel, op.Execution.Selector.RequestRef},
+			deletionLookup{supportDeleteExecutions, "selector.target.channelID", channel, op.Execution.Selector.ExecutionRef},
+		), true
 	default:
 		return nil, false
 	}
+}
+
+func receiptDeletionLookups(selector supportdelete.Selector) []deletionLookup {
+	return []deletionLookup{
+		{"support-requests", "oauthTransactionId", "", selector.RequestRef},
+		{"support-requests", "proofRef", selector.ProofRef, selector.RequestRef},
+		{"support-challenges", "requestRef", selector.RequestRef, ""},
+		{"support-request-ids", "requestRef", selector.RequestRef, ""},
+		{supportDeleteClaims, "requestRef", selector.RequestRef, selector.ProofRef},
+	}
+}
+
+// 正規の索引と消費済み OAuth は readFence で照合し、完了時だけ消去する。
+func (s *FirestoreDeletionStore) deletionPage(tx *firestore.Transaction, lookup deletionLookup, receipt SupportRequest) ([]*firestore.DocumentSnapshot, error) {
+	collection := s.Client.Collection(lookup.collection)
+	if lookup.field == "" {
+		doc, err := tx.Get(collection.Doc(lookup.value))
+		if status.Code(err) == codes.NotFound {
+			return nil, nil
+		}
+		if err != nil {
+			return nil, supportdelete.ErrUnavailable
+		}
+		return []*firestore.DocumentSnapshot{doc}, nil
+	}
+	if lookup.collection == "support-requests" && lookup.field == "oauthTransactionId" {
+		lookup.value = receipt.OAuthTransactionID
+	}
+	q := collection.Where(lookup.field, "==", lookup.value).Limit(101)
+	switch lookup.collection {
+	case "oauth-transactions":
+		lookup.except = receipt.OAuthTransactionID
+		q = q.Select("purpose", "support", "channel.channelId", "status", "consumedAt")
+	case repository.WorkMonths:
+		q = q.Select("month")
+	default:
+		if lookup.collection == "support-request-ids" {
+			lookup.except = s.deletionIndex(receipt).ID
+		}
+		q = q.Select()
+	}
+	docs, err := tx.Documents(q).GetAll()
+	if err != nil {
+		return nil, supportdelete.ErrUnavailable
+	}
+	return slices.DeleteFunc(docs, func(doc *firestore.DocumentSnapshot) bool {
+		return doc.Ref.ID == lookup.except
+	}), nil
+}
+
+func matchesDeletionOAuth(doc *firestore.DocumentSnapshot, selector supportdelete.Selector, receipt SupportRequest) bool {
+	var oauth OAuthTransaction
+	if !validOpaque(doc.Ref.ID) || doc.DataTo(&oauth) != nil {
+		return false
+	}
+	data := doc.Data()
+	if purpose, present := data["purpose"]; present && purpose == nil {
+		return false
+	}
+	channel := oauth.Channel.ID
+	switch transactionPurpose(oauth) {
+	case "login":
+		// purpose 導入前のログインにも受付への参照はない。
+		return oauth.Support == nil && channel == receipt.TargetChannel &&
+			(oauth.Status == "channel_verified" || oauth.Status == "failed" || oauth.Status == "consumed")
+	case "support":
+		b := oauth.Support
+		fields, ok := data["support"].(map[string]any)
+		if !ok || len(fields) != 5 || b == nil || b.RequestRef != selector.RequestRef || b.RequestID != receipt.RequestID ||
+			b.Environment != receipt.Environment || b.Purpose != receipt.Purpose || !validOpaque(b.ChallengeHash) ||
+			!oauth.ConsumedAt.IsZero() || (channel != "" && channel != receipt.TargetChannel) {
+			return false
+		}
+		// 再発行前や未確定の試行も、同じ受付に属する場合に限り消去する。
+		switch oauth.Status {
+		case "pending", "processing":
+			return channel == ""
+		case "channel_verified":
+			return channel != ""
+		case "failed":
+			return true
+		}
+	}
+	return false
+}
+
+// 検索に一致しても、受付側から証跡として参照されている文書は削除できない。
+// 全候補の読み取りを終えてからページの書き込みを開始する。
+func (s *FirestoreDeletionStore) checkDeletionPage(tx *firestore.Transaction, lookup deletionLookup, docs []*firestore.DocumentSnapshot, selector supportdelete.Selector, receipt SupportRequest) error {
+	switch lookup.collection {
+	case "support-requests", "support-challenges", "support-request-ids", supportDeleteExecutions, supportDeleteClaims:
+		// 確認済み受付には未消費チャレンジも追加の正規索引も存在しない。
+		return supportdelete.ErrConflict
+	case "oauth-transactions":
+		ids := make([]string, 0, len(docs))
+		for _, doc := range docs {
+			if !matchesDeletionOAuth(doc, selector, receipt) {
+				return supportdelete.ErrConflict
+			}
+			ids = append(ids, doc.Ref.ID)
+		}
+		for batch := range slices.Chunk(ids, 10) {
+			q := s.Client.Collection("support-requests").Where("oauthTransactionId", "in", batch).Select().Limit(1)
+			owners, err := tx.Documents(q).GetAll()
+			if err != nil {
+				return supportdelete.ErrUnavailable
+			}
+			if len(owners) != 0 {
+				return supportdelete.ErrConflict
+			}
+		}
+	case repository.WorkMonths:
+		for _, doc := range docs {
+			month, ok := doc.Data()["month"].(string)
+			if !ok || month == "" || doc.Ref.ID != repository.WorkMonthID(selector.Target.ChannelID, month) {
+				return supportdelete.ErrConflict
+			}
+		}
+	}
+	return nil
 }
 
 func (a *FirestoreDeletionEffects) Apply(ctx context.Context, op supportdelete.Operation) (supportdelete.Evidence, error) {
@@ -60,65 +185,29 @@ func (a *FirestoreDeletionEffects) Apply(ctx context.Context, op supportdelete.O
 	if err != nil || v.Validate(op, a.Clock()) != nil {
 		return supportdelete.Evidence{}, supportdelete.ErrEvidence
 	}
-	if op.Step.Scope == "firestore-oauth" || op.Step.Scope == "firestore-support-relations" {
-		var receipt SupportRequest
-		err = a.Store.Client.RunTransaction(ctx, func(_ context.Context, tx *firestore.Transaction) error {
-			if _, _, err := a.Store.readFence(tx, op.Execution, true); err != nil {
-				return err
-			}
-			doc, err := tx.Get(a.Store.Client.Collection("support-requests").Doc(op.Execution.Selector.RequestRef))
-			if err != nil || doc.DataTo(&receipt) != nil || receipt.ProofRef != op.Execution.Selector.ProofRef || receipt.TargetChannel != op.Execution.Selector.Target.ChannelID || !validOpaque(receipt.OAuthTransactionID) {
-				return supportdelete.ErrConflict
-			}
-			return nil
-		})
-		if err != nil {
-			return supportdelete.Evidence{}, deletionStoreError(err)
-		}
-		if op.Step.Scope == "firestore-oauth" {
-			// Keep the current fresh proof until the atomic terminal scrub.
-			for i := range lookups {
-				lookups[i].except = receipt.OAuthTransactionID
-			}
-			lookups = append(lookups, deletionLookup{"oauth-transactions", "support.requestRef", op.Execution.Selector.RequestRef, receipt.OAuthTransactionID})
-		} else {
-			lookups = append(lookups, deletionLookup{"support-request-ids", "requestRef", op.Execution.Selector.RequestRef, digest(receipt.Environment + ":" + receipt.RequestID)})
-		}
-	}
 	for _, lookup := range lookups {
 		// 上限付きの先頭ページから順に削除し、部分コミットや ACK 消失による文書の読み飛ばしを防ぐ。
 		// 各ページの削除トランザクション内で、同じ所有者の実行保護状態も毎回読み直す。
 		for page := 0; page < 10000; page++ {
 			found := 0
 			err = a.Store.Client.RunTransaction(ctx, func(_ context.Context, tx *firestore.Transaction) error {
-				if _, _, err := a.Store.readFence(tx, op.Execution, true); err != nil {
+				receipt, _, err := a.Store.readFence(tx, op.Execution, true)
+				if err != nil {
 					return err
 				}
-				var docs []*firestore.DocumentSnapshot
-				if lookup.field == "" {
-					doc, err := tx.Get(a.Store.Client.Collection(lookup.collection).Doc(lookup.value))
-					if err == nil {
-						docs = append(docs, doc)
-					} else if status.Code(err) != codes.NotFound {
-						return supportdelete.ErrUnavailable
-					}
-				} else {
-					q := a.Store.Client.Collection(lookup.collection).Where(lookup.field, "==", lookup.value).Select().Limit(101)
-					var err error
-					docs, err = tx.Documents(q).GetAll()
-					if err != nil {
-						return supportdelete.ErrUnavailable
-					}
+				docs, err := a.Store.deletionPage(tx, lookup, receipt)
+				if err != nil {
+					return err
+				}
+				found = len(docs)
+				if found == 0 || op.Step.Action == "inspect" {
+					return nil
+				}
+				if err := a.Store.checkDeletionPage(tx, lookup, docs, op.Execution.Selector, receipt); err != nil {
+					return err
 				}
 				for _, doc := range docs {
-					if doc.Ref.ID == lookup.except {
-						continue
-					}
-					found++
-					if lookup.collection == "support-requests" || lookup.collection == supportDeleteExecutions || lookup.collection == supportDeleteClaims {
-						return supportdelete.ErrEvidence
-					}
-					if op.Step.Action == "delete" && tx.Delete(doc.Ref) != nil {
+					if tx.Delete(doc.Ref) != nil {
 						return supportdelete.ErrUnavailable
 					}
 				}

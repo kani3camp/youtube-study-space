@@ -26,6 +26,7 @@ type currentTestAuth struct {
 	created  int64
 	missing  bool
 	notFound error
+	revokes  int
 	deletes  int
 }
 
@@ -35,7 +36,10 @@ func (a *currentTestAuth) GetUser(context.Context, string) (*auth.UserRecord, er
 	}
 	return &auth.UserRecord{UserInfo: &auth.UserInfo{UID: a.uid}, UserMetadata: &auth.UserMetadata{CreationTimestamp: a.created}}, nil
 }
-func (*currentTestAuth) RevokeRefreshTokens(context.Context, string) error { return nil }
+func (a *currentTestAuth) RevokeRefreshTokens(context.Context, string) error {
+	a.revokes++
+	return nil
+}
 func (a *currentTestAuth) DeleteUser(context.Context, string) error {
 	a.missing = true
 	a.deletes++
@@ -186,4 +190,37 @@ func TestCurrentDeletionRejectsEarlyWriterResumeAndTimestampRewrite(t *testing.T
 			require.True(t, control.Control.PrivacyDeletion.Active)
 		})
 	}
+}
+
+type deletionBQFunc func() error
+
+func (f deletionBQFunc) ApplyChannelDeletion(context.Context, string, string, bool) error {
+	return f()
+}
+
+func TestCurrentDeletionStopsAfterBigQueryWhenClaimIsLost(t *testing.T) {
+	ctx := context.Background()
+	a, start, identity := currentAdapterFixture(t)
+	s := a.Store
+	calls := 0
+	a.BigQuery = deletionBQFunc(func() error {
+		calls++
+		_, err := s.Client.Collection(supportDeleteClaims).Doc(start.Selector.ProofRef).Delete(ctx)
+		return err
+	})
+	run := supportdelete.Engine{Store: s, Effects: a, Manifest: start.Manifest, Clock: a.Clock}
+	_, err := run.Run(ctx, start.Selector, start.OwnerRef)
+	require.ErrorIs(t, err, supportdelete.ErrConflict)
+	_, err = run.Run(ctx, start.Selector, start.OwnerRef)
+	require.ErrorIs(t, err, supportdelete.ErrConflict)
+	require.Equal(t, 1, calls)
+	require.Zero(t, identity.deletes)
+	doc, err := s.Client.Collection(supportDeleteExecutions).Doc(start.Selector.ExecutionRef).Get(ctx)
+	require.NoError(t, err)
+	var e supportdelete.Execution
+	require.NoError(t, doc.DataTo(&e))
+	require.Equal(t, "bigquery", supportdelete.Steps()[e.Cursor].Scope)
+	control, err := (&serviceaccess.FirestoreStore{Client: s.Client}).Read(ctx, e.Selector.Target.ChannelID)
+	require.NoError(t, err)
+	require.True(t, control.Control.PrivacyDeletion.Active)
 }

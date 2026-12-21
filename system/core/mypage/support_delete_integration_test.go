@@ -15,11 +15,13 @@ import (
 	"time"
 
 	"cloud.google.com/go/firestore"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/api/option"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
+	"app.modules/core/repository"
 	"app.modules/core/serviceaccess"
 	"app.modules/core/supportdelete"
 	"app.modules/internal/integrationtest"
@@ -80,6 +82,10 @@ func advanceDeletion(t *testing.T, s *FirestoreDeletionStore, e supportdelete.Ex
 func TestDeletionClaimGuardAndProofAreAtomicAndSingleExecution(t *testing.T) {
 	s, start, oauthRef := deletionFixture(t)
 	ctx := context.Background()
+	// TTL 後の初回確保でも確認記録から一つの実行だけが claim を得る。
+	_, err := s.Client.Collection("oauth-transactions").Doc(oauthRef).Delete(ctx)
+	require.NoError(t, err)
+	start.Now = start.Now.Add(48 * time.Hour)
 	var successes atomic.Int32
 	var wg sync.WaitGroup
 	for i := range 8 {
@@ -111,12 +117,10 @@ func TestDeletionClaimGuardAndProofAreAtomicAndSingleExecution(t *testing.T) {
 	e, err := readDeletionExecution(doc)
 	require.NoError(t, err)
 	start.OwnerRef = e.OwnerRef
-	_, err = s.Client.Collection("oauth-transactions").Doc(oauthRef).Delete(ctx)
-	require.NoError(t, err)
 	start.Now = start.Now.Add(24 * time.Hour)
 	resumed, err := s.Acquire(ctx, start)
 	require.NoError(t, err)
-	require.Equal(t, e, resumed, "same execution uses its bound proof after TTL, without resetting SLA")
+	require.Equal(t, e.Execution, resumed, "same execution uses its bound proof after TTL, without resetting SLA")
 	otherOwner := start
 	otherOwner.OwnerRef = digest("new-owner")
 	_, err = s.Acquire(ctx, otherOwner)
@@ -130,20 +134,45 @@ func TestDeletionClaimGuardAndProofAreAtomicAndSingleExecution(t *testing.T) {
 }
 
 func TestDeletionMissingTraceWrongTargetAndBindingLeaveNoGuard(t *testing.T) {
-	for _, change := range []string{"missing-trace", "wrong-project", "wrong-channel", "wrong-proof", "wrong-purpose"} {
+	for _, change := range []string{"missing-verification", "missing-legacy-trace", "wrong-project", "wrong-channel", "wrong-proof", "wrong-purpose", "wrong-environment", "wrong-request", "corrupt-verification", "cancelled"} {
 		t.Run(change, func(t *testing.T) {
 			s, start, oauthRef := deletionFixture(t)
 			ctx := context.Background()
-			switch change {
-			case "missing-trace":
-				_, err := s.Client.Collection("oauth-transactions").Doc(oauthRef).Delete(ctx)
+			receipt := s.Client.Collection("support-requests").Doc(start.Selector.RequestRef)
+			update := func(field string, value any) {
+				t.Helper()
+				_, err := receipt.Update(ctx, []firestore.Update{{Path: field, Value: value}})
 				require.NoError(t, err)
+			}
+			switch change {
+			case "missing-legacy-trace", "missing-verification":
+				update("deleteVerification", firestore.Delete)
+				if change == "missing-legacy-trace" {
+					_, err := s.Client.Collection("oauth-transactions").Doc(oauthRef).Delete(ctx)
+					require.NoError(t, err)
+				}
+			case "corrupt-verification":
+				update("deleteVerification.version", 2)
+			case "cancelled":
+				update("status", "cancelled")
+			case "wrong-environment":
+				start.Selector.Target.Environment = "production"
+				update("environment", start.Selector.Target.Environment)
+			case "wrong-request":
+				update("requestId", "synthetic-unrelated")
+				// インデックスが差し替わっても、最初に照合した依頼の記録に結び付く。
+				index := s.Client.Collection("support-request-ids").Doc(digest("development:synthetic-unrelated"))
+				_, err := index.Set(ctx, supportChallengeIndex{Environment: "development", RequestRef: start.Selector.RequestRef})
+				require.NoError(t, err)
+				t.Cleanup(func() { _, err := index.Delete(ctx); require.NoError(t, err) })
 			case "wrong-project":
 				start.Selector.Target.ProjectID = "demo-other-project"
 			case "wrong-channel":
 				start.Selector.Target.ChannelID = "UCsynthetic0000000000001"
+				update("targetChannel", start.Selector.Target.ChannelID)
 			case "wrong-proof":
 				start.Selector.ProofRef = digest("wrong-proof")
+				update("proofRef", start.Selector.ProofRef)
 			case "wrong-purpose":
 				_, err := s.Client.Collection("support-requests").Doc(start.Selector.RequestRef).Update(ctx, []firestore.Update{{Path: "purpose", Value: "disclosure"}})
 				require.NoError(t, err)
@@ -154,8 +183,41 @@ func TestDeletionMissingTraceWrongTargetAndBindingLeaveNoGuard(t *testing.T) {
 			require.Equal(t, codes.NotFound, status.Code(err))
 			_, err = s.Client.Collection(serviceaccess.Collection).Doc(start.Selector.Target.ChannelID).Get(ctx)
 			require.Equal(t, codes.NotFound, status.Code(err))
+			_, err = s.Client.Collection(supportDeleteClaims).Doc(start.Selector.ProofRef).Get(ctx)
+			require.Equal(t, codes.NotFound, status.Code(err))
 		})
 	}
+}
+
+func TestDeletionLegacyProofRequiresOriginalOAuthTrace(t *testing.T) {
+	s, start, oauthID := deletionFixture(t)
+	ctx := context.Background()
+	receipt := s.Client.Collection("support-requests").Doc(start.Selector.RequestRef)
+	_, err := receipt.Update(ctx, []firestore.Update{{Path: "deleteVerification", Value: firestore.Delete}})
+	require.NoError(t, err)
+	oauth := s.Client.Collection("oauth-transactions").Doc(oauthID)
+	_, err = oauth.Update(ctx, []firestore.Update{{Path: "support.challengeHash", Value: digest("synthetic-legacy-challenge")}})
+	require.NoError(t, err)
+	e, err := s.Acquire(ctx, start)
+	require.NoError(t, err)
+	_, err = oauth.Update(ctx, []firestore.Update{{Path: "support.challengeHash", Value: digest("synthetic-other-legacy-challenge")}})
+	require.NoError(t, err)
+	_, err = s.Acquire(ctx, start)
+	require.ErrorIs(t, err, supportdelete.ErrConflict)
+
+	// Restore the fixture's original proof before simulating the independent TTL delete.
+	_, err = oauth.Update(ctx, []firestore.Update{{Path: "support.challengeHash", Value: digest("synthetic-legacy-challenge")}})
+	require.NoError(t, err)
+	_, err = oauth.Delete(ctx)
+	require.NoError(t, err)
+	start.Now = start.Now.Add(time.Hour)
+	resumed, err := s.Acquire(ctx, start)
+	require.NoError(t, err)
+	require.Equal(t, e, resumed)
+	e = advanceDeletion(t, s, resumed, len(supportdelete.Steps()), start.Now)
+	require.NoError(t, s.Finalize(ctx, e, start.Now))
+	_, err = s.Acquire(ctx, start)
+	require.ErrorIs(t, err, supportdelete.ErrCompleted)
 }
 
 func TestDeletionFreshGenerationAndRequestCASPreserveModerationAndScrubLinks(t *testing.T) {
@@ -228,6 +290,94 @@ func TestDeletionFreshGenerationAndRequestCASPreserveModerationAndScrubLinks(t *
 	require.ErrorIs(t, err, supportdelete.ErrConflict)
 }
 
+func TestDeletionCancelledReceiptBlocksStartedExecutionAndPreservesProtection(t *testing.T) {
+	s, start, oauthRef := deletionFixture(t)
+	ctx := context.Background()
+	e, err := s.Acquire(ctx, start)
+	require.NoError(t, err)
+	e = advanceDeletion(t, s, e, 6, start.Now) // Firestore primary deletion.
+	receiptRef := s.Client.Collection("support-requests").Doc(e.Selector.RequestRef)
+	execRef := s.Client.Collection(supportDeleteExecutions).Doc(e.Selector.ExecutionRef)
+	claimRef := s.Client.Collection(supportDeleteClaims).Doc(e.Selector.ProofRef)
+	guardRef := s.Client.Collection(serviceaccess.Collection).Doc(e.Selector.Target.ChannelID)
+	targetRef := s.Client.Collection("users").Doc(e.Selector.Target.ChannelID)
+	_, err = targetRef.Set(ctx, map[string]any{"synthetic": true})
+	require.NoError(t, err)
+
+	updateStatus := func(value string) {
+		t.Helper()
+		_, err := receiptRef.Update(ctx, []firestore.Update{{Path: "status", Value: value}})
+		require.NoError(t, err)
+	}
+	updateStatus("cancelled")
+	protected := []*firestore.DocumentRef{receiptRef, execRef, claimRef, guardRef, targetRef}
+	versions := make([]time.Time, len(protected))
+	for i, ref := range protected {
+		doc, err := ref.Get(ctx)
+		require.NoError(t, err)
+		versions[i] = doc.UpdateTime
+	}
+
+	resumed, acquireErr := s.Acquire(ctx, start)
+	assert.ErrorIs(t, acquireErr, supportdelete.ErrConflict)
+	assert.Zero(t, resumed)
+	_, err = s.Refresh(ctx, e, start.Now)
+	assert.ErrorIs(t, err, supportdelete.ErrConflict)
+	adapter := &FirestoreDeletionEffects{Store: s, RestoreGuard: deletionFixtureEffects{}, Clock: func() time.Time { return start.Now }}
+	op := supportdelete.NewOperation(e, start.Now)
+	_, err = adapter.Apply(ctx, op)
+	assert.ErrorIs(t, err, supportdelete.ErrConflict)
+	v, err := (deletionFixtureEffects{}).Apply(ctx, op)
+	require.NoError(t, err)
+	_, err = s.Commit(ctx, e, v, start.Now)
+	assert.ErrorIs(t, err, supportdelete.ErrConflict)
+	for i, ref := range protected {
+		doc, err := ref.Get(ctx)
+		if assert.NoError(t, err) {
+			assert.Equal(t, versions[i], doc.UpdateTime)
+		}
+	}
+	if t.Failed() {
+		return
+	}
+
+	// Restore the synthetic fixture and simulate TTL removal after acquisition.
+	updateStatus("verified")
+	_, err = s.Client.Collection("oauth-transactions").Doc(oauthRef).Delete(ctx)
+	require.NoError(t, err)
+	start.Now = start.Now.Add(48 * time.Hour)
+	resumed, err = s.Acquire(ctx, start)
+	require.NoError(t, err)
+	require.Equal(t, e, resumed)
+	op = supportdelete.NewOperation(resumed, start.Now)
+	_, err = adapter.Apply(ctx, op)
+	require.NoError(t, err)
+	_, err = targetRef.Get(ctx)
+	require.Equal(t, codes.NotFound, status.Code(err))
+
+	terminal := advanceDeletion(t, s, resumed, len(supportdelete.Steps()), start.Now)
+	updateStatus("cancelled")
+	require.ErrorIs(t, s.Finalize(ctx, terminal, start.Now), supportdelete.ErrConflict)
+	control, err := (&serviceaccess.FirestoreStore{Client: s.Client}).Read(ctx, e.Selector.Target.ChannelID)
+	require.NoError(t, err)
+	require.True(t, control.Control.PrivacyDeletion.Active)
+
+	updateStatus("verified")
+	require.NoError(t, s.Finalize(ctx, terminal, start.Now))
+	doc, err := receiptRef.Get(ctx)
+	require.NoError(t, err)
+	require.True(t, deletionComplete(doc))
+	require.NotContains(t, doc.Data(), "deleteVerification")
+	require.Equal(t, e.AcceptedAt, doc.Data()["acceptedAt"])
+	require.Equal(t, e.DeleteBy, doc.Data()["deleteBy"])
+	_, err = claimRef.Get(ctx)
+	require.Equal(t, codes.NotFound, status.Code(err))
+	t.Cleanup(func() {
+		_, err := s.Client.Collection(supportOperatorAudit).Doc(digest("delete-finalized:" + e.Selector.ExecutionRef)).Delete(ctx)
+		require.NoError(t, err)
+	})
+}
+
 func TestDeletionOtherPrivacyRequestCannotBeCleared(t *testing.T) {
 	s, start, _ := deletionFixture(t)
 	ctx := context.Background()
@@ -254,13 +404,13 @@ func TestDeletionSourceAdapterPaginationIsolationAndUnknownRestore(t *testing.T)
 	}
 	other := s.Client.Collection("work-segments").Doc(digest(start.Selector.ExecutionRef + "other"))
 	refs = append(refs, other)
-	month := s.Client.Collection("work-months").Doc(digest(start.Selector.ExecutionRef + "month"))
+	month := s.Client.Collection("work-months").Doc(repository.WorkMonthID(start.Selector.Target.ChannelID, "2026-10"))
 	otherMonth := s.Client.Collection("work-months").Doc(digest(start.Selector.ExecutionRef + "other-month"))
 	quota := s.Client.Collection(historyBudgets).Doc(digest(start.Selector.ExecutionRef + "quota"))
 	_, err = quota.Set(ctx, map[string]any{"user-id": start.Selector.Target.ChannelID})
 	require.NoError(t, err)
 	t.Cleanup(func() { _, err := quota.Delete(context.Background()); require.NoError(t, err) })
-	_, err = month.Set(ctx, map[string]any{"user-id": start.Selector.Target.ChannelID})
+	_, err = month.Set(ctx, map[string]any{"user-id": start.Selector.Target.ChannelID, "month": "2026-10"})
 	require.NoError(t, err)
 	_, err = otherMonth.Set(ctx, map[string]any{"user-id": "UCsynthetic0000000000002"})
 	require.NoError(t, err)
@@ -320,8 +470,11 @@ func TestDeletionCheckpointClientRulesDenyReadAndWrite(t *testing.T) {
 	client := &http.Client{Timeout: 5 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	for _, collection := range []string{supportDeleteExecutions, supportDeleteClaims, currentAuthTargets, supportOperatorAudit, "support-requests"} {
 		ref := start.Selector.ExecutionRef
-		if collection == supportDeleteClaims {
+		switch collection {
+		case supportDeleteClaims:
 			ref = start.Selector.ProofRef
+		case "support-requests":
+			ref = start.Selector.RequestRef
 		}
 		endpoint := "http://" + os.Getenv("FIRESTORE_EMULATOR_HOST") + "/v1/projects/demo-youtube-study-space-ci/databases/(default)/documents/" + collection + "/" + ref
 		for _, auth := range []string{"", "Bearer " + token} {
@@ -352,14 +505,15 @@ func TestDeletionSupportRelationsPreserveCurrentProofAndRejectOtherOwnedCases(t 
 	duplicateIndex := s.Client.Collection("support-request-ids").Doc(digest(start.Selector.ExecutionRef + "duplicate-index"))
 	otherReceipt := s.Client.Collection("support-requests").Doc(digest(start.Selector.ExecutionRef + "other-receipt"))
 	otherClaim := s.Client.Collection(supportDeleteClaims).Doc(digest(start.Selector.ExecutionRef + "other-claim"))
-	for _, r := range []*firestore.DocumentRef{oldOAuth, challenge, duplicateIndex} {
-		data := map[string]interface{}{"requestRef": start.Selector.RequestRef}
-		if r == oldOAuth {
-			data = map[string]interface{}{"support": map[string]interface{}{"requestRef": start.Selector.RequestRef}}
-		}
-		_, err := r.Set(ctx, data)
-		require.NoError(t, err)
-	}
+	doc, err := s.Client.Collection("support-requests").Doc(start.Selector.RequestRef).Get(ctx)
+	require.NoError(t, err)
+	var receipt SupportRequest
+	require.NoError(t, doc.DataTo(&receipt))
+	_, err = oldOAuth.Set(ctx, OAuthTransaction{Purpose: "support", Status: "failed", Support: &SupportBinding{
+		RequestRef: start.Selector.RequestRef, RequestID: receipt.RequestID, Environment: receipt.Environment,
+		Purpose: receipt.Purpose, ChallengeHash: digest("reissued"),
+	}})
+	require.NoError(t, err)
 	t.Cleanup(func() {
 		for _, r := range []*firestore.DocumentRef{oldOAuth, challenge, duplicateIndex, otherReceipt, otherClaim} {
 			_, err := r.Delete(ctx)
@@ -393,17 +547,19 @@ func TestDeletionSupportRelationsPreserveCurrentProofAndRejectOtherOwnedCases(t 
 	require.NoError(t, err, "another claim cannot be silently unbound")
 	_, err = otherClaim.Delete(ctx)
 	require.NoError(t, err)
+	for _, r := range []*firestore.DocumentRef{challenge, duplicateIndex} {
+		_, err = r.Set(ctx, supportChallengeIndex{RequestRef: start.Selector.RequestRef, Environment: receipt.Environment})
+		require.NoError(t, err)
+		_, err = adapter.Apply(ctx, op)
+		require.ErrorIs(t, err, supportdelete.ErrConflict)
+		_, err = r.Get(ctx)
+		require.NoError(t, err, "unattributed index must survive")
+		_, err = r.Delete(ctx)
+		require.NoError(t, err)
+	}
 	v, err = adapter.Apply(ctx, op)
 	require.NoError(t, err)
 	require.NoError(t, v.Validate(op, start.Now))
-	for _, r := range []*firestore.DocumentRef{challenge, duplicateIndex} {
-		_, err := r.Get(ctx)
-		require.Equal(t, codes.NotFound, status.Code(err))
-	}
-	doc, err := s.Client.Collection("support-requests").Doc(start.Selector.RequestRef).Get(ctx)
-	require.NoError(t, err)
-	var receipt SupportRequest
-	require.NoError(t, doc.DataTo(&receipt))
 	_, err = s.Client.Collection("support-request-ids").Doc(digest(receipt.Environment + ":" + receipt.RequestID)).Get(ctx)
 	require.NoError(t, err, "canonical receipt index survives until finalization")
 }

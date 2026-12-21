@@ -7,6 +7,8 @@ import (
 	"time"
 
 	"cloud.google.com/go/firestore"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
 
 func (s *FirestoreAuthStore) CreateSupport(ctx context.Context, id, previous string, value OAuthTransaction, environment string, now time.Time) error {
@@ -86,7 +88,32 @@ func (s *FirestoreAuthStore) ConsumeSupport(ctx context.Context, id, confirmatio
 		if err != nil {
 			return err
 		}
-		if err := tx.Delete(s.Client.Collection("support-challenges").Doc(request.ChallengeHash)); err != nil {
+		challenge := s.Client.Collection("support-challenges").Doc(request.ChallengeHash)
+		indexes := []*firestore.DocumentRef{challenge}
+		if next.Purpose == SupportDelete {
+			if !supportOAuthWindowValid(next.AcceptedAt, value.CreatedAt, value.VerifiedAt, now, value.ExpiresAt) {
+				return apiError("SUPPORT_CHALLENGE_INVALID")
+			}
+			indexes = append(indexes, s.Client.Collection("support-request-ids").Doc(digest(environment+":"+next.RequestID)))
+		}
+		for _, index := range indexes {
+			if err := checkSupportIndex(tx, index, environment, requestRef.ID); err != nil {
+				if status.Code(err) == codes.NotFound {
+					return apiError("SUPPORT_CHALLENGE_INVALID")
+				}
+				return fmt.Errorf("check support verification index: %w", err)
+			}
+		}
+		if next.Purpose == SupportDelete {
+			verification := &supportDeleteVerification{
+				Version: 1, OAuthStartedAt: value.CreatedAt, OAuthVerifiedAt: value.VerifiedAt, OAuthExpiresAt: value.ExpiresAt,
+			}
+			verification.Binding = verification.bindingFor(requestRef.ID, next)
+			next.DeleteVerification = verification
+			// 新形式の確認記録が欠落しても、旧形式の証跡として扱われないようにする。
+			value.Support.ChallengeHash = ""
+		}
+		if err := tx.Delete(challenge); err != nil {
 			return fmt.Errorf("consume support challenge: %w", err)
 		}
 		if err := tx.Set(requestRef, next); err != nil {

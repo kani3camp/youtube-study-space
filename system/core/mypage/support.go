@@ -40,6 +40,8 @@ type SupportRequest struct {
 	ProofRef           string         `firestore:"proofRef"`
 	OAuthTransactionID string         `firestore:"oauthTransactionId"`
 	CompletedAt        *time.Time     `firestore:"completedAt"`
+
+	DeleteVerification *supportDeleteVerification `firestore:"deleteVerification,omitempty"`
 }
 
 func validSupportEnvironment(environment string) bool {
@@ -77,7 +79,7 @@ func newSupportRecord(requestID, environment, channel string, purpose SupportPur
 }
 
 func checkSupport(value SupportRequest, environment, hash string, now time.Time) error {
-	if !validSupportEnvironment(environment) || value.Environment != environment || !validRequestID(value.RequestID) || !validSupportPurpose(value.Purpose) || value.TargetChannel == "" || strings.Contains(value.TargetChannel, "/") || value.Status != "awaiting_proof" || value.AcceptedAt.IsZero() || value.AcceptedAt.After(now) || !now.Before(value.ChallengeExpiresAt) || !validOpaque(hash) || subtle.ConstantTimeCompare([]byte(value.ChallengeHash), []byte(hash)) != 1 {
+	if !validSupportEnvironment(environment) || value.Environment != environment || !validRequestID(value.RequestID) || !validSupportPurpose(value.Purpose) || value.TargetChannel == "" || strings.Contains(value.TargetChannel, "/") || value.Status != "awaiting_proof" || value.DeleteVerification != nil || value.AcceptedAt.IsZero() || value.AcceptedAt.After(now) || !now.Before(value.ChallengeExpiresAt) || !validOpaque(hash) || subtle.ConstantTimeCompare([]byte(value.ChallengeHash), []byte(hash)) != 1 {
 		return apiError("SUPPORT_CHALLENGE_INVALID")
 	}
 	return nil
@@ -105,7 +107,7 @@ func verifySupportRecord(value SupportRequest, binding SupportBinding, channel, 
 }
 
 func reissueSupportRecord(value SupportRequest, environment, hash string, now time.Time) (SupportRequest, error) {
-	if !validSupportEnvironment(environment) || value.Environment != environment || value.Status != "awaiting_proof" || value.AcceptedAt.IsZero() || value.AcceptedAt.After(now) || !validSupportPurpose(value.Purpose) || !validOpaque(hash) {
+	if !validSupportEnvironment(environment) || value.Environment != environment || value.Status != "awaiting_proof" || value.DeleteVerification != nil || value.AcceptedAt.IsZero() || value.AcceptedAt.After(now) || !validSupportPurpose(value.Purpose) || !validOpaque(hash) {
 		return value, apiError("SUPPORT_CHALLENGE_INVALID")
 	}
 	value.ChallengeHash = hash
