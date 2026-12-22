@@ -80,7 +80,7 @@ DEV の API と画面は、オーナー用の入口のほかに、DEV 専用の�
    1. 入口 2 つを対象に、オーナーと `chee-su` の `workflow_dispatch` を許すポリシーを新しく作ります。「Restrict manual MyPage operations」はオーナーだけのまま変えません。
    2. `mypage-image-authenticated.yml`・`mypage-backend-authenticated.yml`・`mypage-hosting-authenticated.yml` を対象に、オーナーと `chee-su` の `workflow_call` を許すポリシーを新しく作ります。
    3. 「Protect authenticated reusable workflows」の対象から、2 の 3 つを外します（ほかの reusable も対象なので、ここに `chee-su` は足しません）。
-   4. 最後に、入口 2 つを「Block unregistered workflows」の除外リストに加え、登録漏れの検査（3.6 節のコマンド）を通します。
+   4. 最後に、入口 2 つと `mypage-image-authenticated.yml` を「Block unregistered workflows」の除外リストに加え、登録漏れの検査（3.6 節のコマンド）を通します。
 4. 確かめる: `chee-su` で `deploy-mypage-api-dev.yml` と `deploy-mypage-frontend-dev.yml` を `dev` から起動し、配備後の確認まで成功することと、オーナー用の入口が従来どおり動くことを確かめます。
 
 止めるときは、`python3 infra/mypage-platform/scripts/dev_dispatch_identity.py --revoke --apply` で `chee-su` の許可を GCP から外します（発行済みのトークンは最長 15 分有効です）。入口ごと閉じるときは、続けて 3 の変更を逆の順に戻します。
