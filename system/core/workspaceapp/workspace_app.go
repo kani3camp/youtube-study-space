@@ -159,6 +159,30 @@ func initRead[T any](ctx context.Context, read func(ctx context.Context) (T, err
 	return read(ctx)
 }
 
+type discordBots struct {
+	alertOwner      moderatorbot.MessageBot
+	alertModerators moderatorbot.MessageBot
+	logModerators   moderatorbot.MessageBot
+}
+
+// newDiscordBots は、3つの宛先へ送る Bot を作る。どの宛先でも、DEV からの通知には先頭に開発用の印が付く。
+func newDiscordBots(ctx context.Context, client repository.DBClient, credentials repository.CredentialsConfigDoc) (discordBots, error) {
+	label := moderatorbot.EnvironmentLabel(ctx, client)
+	alertOwner, err := moderatorbot.NewDiscordBot(credentials.DiscordOwnerBotToken, credentials.DiscordOwnerBotTextChannelID, label)
+	if err != nil {
+		return discordBots{}, fmt.Errorf("create owner Discord bot: %w", err)
+	}
+	alertModerators, err := moderatorbot.NewDiscordBot(credentials.DiscordSharedBotToken, credentials.DiscordSharedBotTextChannelID, label)
+	if err != nil {
+		return discordBots{}, fmt.Errorf("create moderators Discord bot: %w", err)
+	}
+	logModerators, err := moderatorbot.NewDiscordBot(credentials.DiscordSharedBotToken, credentials.DiscordSharedBotLogChannelID, label)
+	if err != nil {
+		return discordBots{}, fmt.Errorf("create moderators log Discord bot: %w", err)
+	}
+	return discordBots{alertOwner: alertOwner, alertModerators: alertModerators, logModerators: logModerators}, nil
+}
+
 func buildWorkspaceApp(ctx context.Context, check constantsCheck, projectID string, clientOption option.ClientOption) (_ *WorkspaceApp, err error) {
 	if err := i18n.LoadLocaleFolderFS(); err != nil {
 		return nil, fmt.Errorf("in LoadLocaleFolderFS(): %w", err)
@@ -194,20 +218,9 @@ func buildWorkspaceApp(ctx context.Context, check constantsCheck, projectID stri
 		return nil, fmt.Errorf("in NewYoutubeLiveChatBot(): %w", err)
 	}
 
-	discordOwnerBot, err := moderatorbot.NewDiscordBot(credentialsDoc.DiscordOwnerBotToken, credentialsDoc.DiscordOwnerBotTextChannelID)
+	discordBots, err := newDiscordBots(ctx, firestoreController.FirestoreClient(), credentialsDoc)
 	if err != nil {
-		return nil, fmt.Errorf("in NewDiscordBot(): %w", err)
-	}
-
-	discordSharedBot, err := moderatorbot.NewDiscordBot(credentialsDoc.DiscordSharedBotToken, credentialsDoc.DiscordSharedBotTextChannelID)
-	if err != nil {
-		return nil, fmt.Errorf("in NewDiscordBot(): %w", err)
-	}
-
-	// discord bot for logging
-	discordSharedLogBot, err := moderatorbot.NewDiscordBot(credentialsDoc.DiscordSharedBotToken, credentialsDoc.DiscordSharedBotLogChannelID)
-	if err != nil {
-		return nil, fmt.Errorf("in NewDiscordBot(): %w", err)
+		return nil, err
 	}
 
 	// core constant values
@@ -268,9 +281,9 @@ func buildWorkspaceApp(ctx context.Context, check constantsCheck, projectID stri
 		Configs:            &configs,
 		Repository:         firestoreController,
 		LiveChatBot:        liveChatBot,
-		alertOwnerBot:      discordOwnerBot,
-		alertModeratorsBot: discordSharedBot,
-		logModeratorsBot:   discordSharedLogBot,
+		alertOwnerBot:      discordBots.alertOwner,
+		alertModeratorsBot: discordBots.alertModerators,
+		logModeratorsBot:   discordBots.logModerators,
 		SortedMenuItems:    sortedMenuItems,
 		nowFunc:            nil,
 
