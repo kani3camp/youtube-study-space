@@ -88,6 +88,16 @@ jobs:
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
+          # Only what this job uses. pnpm, npm and Node.js also read configuration and
+          # modules from parent directories (pnpm-workspace.yaml, .npmrc, .pnpmfile.cjs,
+          # package.json, node_modules), which could run code with this job's OIDC token
+          # or AWS credentials; nothing else from the repository root may exist here.
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /.github/scripts/
+            /.node-version
+            /aws-cdk/
+            /system/
       - name: Reject unreviewed context and Environment variables before authentication
         run: python3 -I .github/scripts/aws_cdk_deploy.py context --require-vars
       - name: Install pnpm
@@ -103,7 +113,8 @@ jobs:
           package-manager-cache: false
       - name: Install dependencies
         working-directory: aws-cdk
-        run: pnpm install --frozen-lockfile
+        # aws-cdk is standalone: never take a workspace or an install hook from a parent directory.
+        run: pnpm install --frozen-lockfile --ignore-workspace --ignore-pnpmfile
       - name: Authenticate CDK deploy role
         uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
         with:

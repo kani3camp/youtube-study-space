@@ -1,5 +1,5 @@
 {
-  "app": "npx ts-node --prefer-ts-exts bin/aws-cdk.ts",
+  "app": "node node_modules/ts-node/dist/bin.js --prefer-ts-exts bin/aws-cdk.ts",
   "watch": {
     "include": [
       "**"

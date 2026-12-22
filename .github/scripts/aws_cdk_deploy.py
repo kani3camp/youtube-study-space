@@ -272,7 +272,9 @@ RUNNER_DROPPED_ENV = ('GITHUB_STEP_SUMMARY', 'GITHUB_OUTPUT', 'GITHUB_ENV', 'GIT
 def runner_command(target_name: str, mode: str, result_file: Path, outdir: Path) -> list[str]:
     # CDK は CLI ではなく toolkit-lib で動かす（aws-cdk/bin/github-deploy.ts）。差分の有無・権限の拡大・失敗を
     # 構造化された値と例外で判定し、CDK の出力の文字列は解析しない。
-    return ['pnpm', 'exec', 'ts-node', '--prefer-ts-exts', 'bin/github-deploy.ts',
+    # NOTE: pnpm exec / npx を挟まない。どちらも親ディレクトリの設定（node-options・script-shell など）を読み、
+    # AWS 資格情報を持つプロセスで別のコードを動かせるため。aws-cdk/cdk.json の app も同じ形にしている。
+    return ['node', 'node_modules/ts-node/dist/bin.js', '--prefer-ts-exts', 'bin/github-deploy.ts',
             target_name, mode, str(result_file), str(outdir)]
 
 

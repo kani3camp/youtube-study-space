@@ -18,6 +18,11 @@ on:
         options:
           - diff
           - deploy
+      diff_sha:
+        description: "deploy only: the 40-character SHA whose diff was checked (sha in the diff run's Job Summary)"
+        required: false
+        default: ""
+        type: string
 
 permissions:
   contents: read
@@ -31,12 +36,15 @@ jobs:
       contents: read
     env:
       MODE: ${{ inputs.mode }}
+      DIFF_SHA: ${{ inputs.diff_sha }}
     steps:
       - name: Record dispatch inputs
         env:
-          DISPATCH_INPUTS: mode
+          DISPATCH_INPUTS: mode diff_sha
           DISPATCH_VALUE_MODE: ${{ inputs.mode }}
           DISPATCH_DEFAULT_MODE: diff
+          DISPATCH_VALUE_DIFF_SHA: ${{ inputs.diff_sha }}
+          DISPATCH_DEFAULT_DIFF_SHA: ""
         # Records only the inputs listed in DISPATCH_INPUTS, before any credential.
         # Values arrive through env only and are escaped for a Markdown table.
         # continue-on-error: recording never changes whether the run proceeds.
@@ -96,6 +104,14 @@ jobs:
             54093651:kani3camp:1|370935761:chee-su:1) ;;
             *)
               echo "::error::Only the first attempt dispatched by an allowed account may run."
+              exit 1
+              ;;
+          esac
+          # dev may have moved since the diff: deploy only the commit whose diff was checked.
+          case "${MODE}:${DIFF_SHA}" in
+            "diff:"|"deploy:${GITHUB_SHA}") ;;
+            *)
+              echo "::error::deploy needs diff_sha equal to the dispatched dev commit; diff takes no diff_sha."
               exit 1
               ;;
           esac

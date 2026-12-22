@@ -116,7 +116,7 @@ GitHub Actions のワークフローを「人間が実行したいユースケ�
 | **UC6** | `deploy-mypage-maintenance.yml`（`Deploy Maintenance Operator`） | `workflow_dispatch` | `environment`、`mode=build-and-deploy\|deploy-existing`、`image_digest`、`image_source_sha` | dev / prod |
 | **UC7** | `mypage-maintenance.yml`（`Set Maintenance Mode`） | `workflow_dispatch` | `environment`、`enabled` | dev / prod |
 | **UC8** | `deploy-aws-cdk.yml`（`Deploy AWS CDK`） | `workflow_dispatch` | `environment=development\|production`、`mode=diff\|deploy`、`approve_security_changes`（DEV のみ、本番は常時拒否）、`approved_sha`（DEV 承認時および本番 deploy 全実行で実行コミットと一致必須） | dev / prod（本番は `diff` と `deploy` の両方で、実行ロールの権限に過不足がなく、適用済みで、ほかのポリシーが付いていないことも確かめる。一致しなければ `FAILURE execution-role-unverified`） |
-| **UC8（DEV 専用）** | `deploy-aws-cdk-dev.yml`（`Deploy AWS CDK (development)`） | `workflow_dispatch` | `mode=diff\|deploy`（対象は DEV に固定。セキュリティ変更の承認は受け付けず、`deploy-aws-cdk.yml` で行う） | dev（`dev` から、`developmentCaller` の許可リストの actor の初回実行だけ） |
+| **UC8（DEV 専用）** | `deploy-aws-cdk-dev.yml`（`Deploy AWS CDK (development)`） | `workflow_dispatch` | `mode=diff\|deploy`、`diff_sha`（`deploy` では、差分を確かめた SHA として実行コミットと一致必須）（対象は DEV に固定。セキュリティ変更の承認は受け付けず、`deploy-aws-cdk.yml` で行う） | dev（`dev` から、`developmentCaller` の許可リストの actor の初回実行だけ） |
 
 - 内部用 reusable workflow（`gcp-terraform-authenticated.yml` 等）には `workflow_dispatch` を持たせません。
 - 選択入力のある手動 workflow では、`run-name` に選択肢が固定された主要入力（`environment`・`operation`・`mode` など）を表示し、各 Run の Job Summary（**手動実行の入力値**）に全入力の値と既定値を表で残します。空文字・`false`・既定値と同じ値も区別して表示し、`ref`・`sha`・`actor` は選択入力とは別の表に出します。
@@ -217,7 +217,7 @@ GitHub Settings → Actions → Policies（2026-10-31 オーナー設定。AWS C
 
 AWS CDK の DEV 専用の入口（`deploy-aws-cdk-dev.yml`）は上表に含まれず、オーナーが [aws-cdk/README の有効にする手順](../../aws-cdk/README.md#有効にする手順オーナーdev-へのマージ後) で登録するまで `startup_failure` で起動しません（入口と `aws-cdk-authenticated.yml` に AI 用アカウントを許すポリシーの分け方も同じ手順にあります）。
 
-これにより協力者や外部 PR が新しいワークフローを追加して起動することや、制限対象をオーナー以外が起動することを防げます。既存 `ci.yml` などの書き換え自体は防げませんが、その場合も DEV Environment の Secret に資格情報はなく、クラウド資格情報は trust の actor 検査で取得できません（3.2）。なお参照されていても呼ばれない reusable（`main` の `ci.yml` が参照する撤去済み `gcp-user-activity-schema-audit.yml`）は起動の妨げになりません。
+これにより協力者や外部 PR が新しいワークフローを追加して起動することや、許可した actor 以外が制限対象を起動することを防げます。ポリシーはワークフローのパス・actor・イベントで決まり、ブランチは条件にできません。そのため、既存 `ci.yml` などの書き換えや、起動を許可した actor が別のブランチで書き換えた同名のワークフローを起動すること自体は防げません。その場合もクラウド資格情報は trust の actor 検査で取得できませんが（3.2）、ブランチを制限していない DEV Environment の Secret は読めます。そこにクラウドへのログインに使える鍵は置いていませんが、公開していない設定値と、Plan と Apply の一致を確かめる鍵（`plan_integrity_key`・`MYPAGE_PLAN_HMAC_KEY`）が入っています（AWS CDK の DEV 専用の入口との関係は [aws-cdk/README](../../aws-cdk/README.md#有効にする手順オーナーdev-へのマージ後)）。なお参照されていても呼ばれない reusable（`main` の `ci.yml` が参照する撤去済み `gcp-user-activity-schema-audit.yml`）は起動の妨げになりません。
 
 ### 3.7 デプロイ経路の変更の目印（Deploy Path Guard）
 

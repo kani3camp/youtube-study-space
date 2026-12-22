@@ -147,6 +147,8 @@ CDK の出力には、デプロイ済みテンプレートとの差分本文（�
 
 **DEV 環境:**
 
+認証付きジョブ（DEV・本番共通）は、`aws-cdk/`・`system/`・`.github/scripts/`・`.node-version` だけを取り出し、pnpm・npm・Node.js が親ディレクトリの設定やモジュール（`pnpm-workspace.yaml`・`.npmrc`・`.pnpmfile.cjs`・`package.json`・`node_modules` など）を読めないようにしている。依存のインストールは `--ignore-workspace --ignore-pnpmfile` で行い、`ts-node` は `pnpm exec` や `npx` を挟まず `node` で直接起動する。`system/` のコードは Docker のビルドの中だけで動き、資格情報は渡さない。
+
 CDK の `deploy` ロールは CloudFormation に `cfn-exec-role` を渡す。既定の bootstrap ではこのロールが AdministratorAccess を持つため、DEV のワークフローからのデプロイはアカウント内の任意のリソースを変更できる。DEV 専用の入口から AI 用アカウントが起動した場合も同じで、デプロイするのはレビュー済みの `dev` のテンプレートだが、権限を広げない変更（リソースの追加・削除を含む）は承認なしで適用される。テンプレート・ワークフロー・Dockerfile の変更には `.github/CODEOWNERS` でオーナーの承認が要るが、`system/` の通常のコードはオーナーの承認なしに `dev` へ入ることがあり、そのまま DEV の Lambda とバッチで動く。信頼スタック（`AwsCdkGitHubDeployDev`）はどのワークフローもデプロイしないので、AI 用アカウントはこの経路のまま自分の許可を広げられない。ただしこれはコードと `dev` の保護で守っているもので、IAM の権限としては禁じていない。STS もセキュリティ変更の承認の有無を区別しない。また `deploy` ロールは `AwsCdkStack` 以外のスタックも操作できる。DEV はワークフローとテンプレートを `dev` ブランチで管理し、`deploy` ロールの引き受けを上記の `sub` に限定することで抑えている（今後の縮小は [#1740](https://github.com/kani3camp/youtube-study-space/issues/1740)）。DEV の `mode=deploy` は確認プロンプトで判定した変更セットと実行する変更セットを Run ごとに一意な名前 `gha-<run id>-<run attempt>` で結び付けている。
 
 **本番環境（信頼前提・緩和済みの脅威と残存リスク）:**
@@ -304,10 +306,11 @@ DEV の `AwsCdkStack` を、オーナーに加えて AI 用アカウントから
 
 ```text
 gh workflow run deploy-aws-cdk-dev.yml --ref dev -f mode=diff
-gh workflow run deploy-aws-cdk-dev.yml --ref dev -f mode=deploy
+gh workflow run deploy-aws-cdk-dev.yml --ref dev -f mode=deploy -f diff_sha=<diff で確かめた 40 桁の SHA>
 ```
 
-- 入力は `mode`（`diff` / `deploy`）だけ。対象環境は DEV に固定し、`approve_security_changes=false`・`approved_sha` は空のまま reusable に渡す。権限を広げる変更（`SECURITY_CHANGES`）は `FAILURE security-approval-required` で止まるので、オーナーが内容を確かめてから `deploy-aws-cdk.yml` で承認する。
+- 入力は `mode`（`diff` / `deploy`）と `diff_sha` だけ。`deploy` では、`mode=diff` の Job Summary にある `sha` を `diff_sha` に渡す。起動時点の `dev` の SHA と違えば（差分を確かめた後に `dev` が進んでいれば）最初の `select` ジョブで止まるので、diff からやり直す。`diff` では空にする。
+- 対象環境は DEV に固定し、`approve_security_changes=false`・`approved_sha` は空のまま reusable に渡す。権限を広げる変更（`SECURITY_CHANGES`）は `FAILURE security-approval-required` で止まるので、オーナーが内容を確かめてから `deploy-aws-cdk.yml` で承認する。
 - 次の条件をすべて満たす実行だけが資格情報を得る。どれかに外れると、最初の `select` ジョブと、Environment より前の `aws_cdk_deploy.py context`（認証直前にもう一度）で止まる。
   - `refs/heads/dev` の `deploy-aws-cdk-dev.yml`（`GITHUB_WORKFLOW_REF`）からの `workflow_dispatch` で、実行するコミットは起動時点の `dev` の SHA（`expected_sha` と一致）。
   - `run_attempt == 1`。actor の数値 ID が許可リストにあり、起動者（`triggering_actor`）がその ID と組の login。
@@ -317,21 +320,25 @@ gh workflow run deploy-aws-cdk-dev.yml --ref dev -f mode=deploy
 
 #### 有効にする手順（オーナー、`dev` へのマージ後）
 
-信頼は `refs/heads/dev` の定義に固定されるため、コードが `dev` に入ってから行う。AWS の信頼を先に更新して読み戻し、GitHub の起動の許可を最後に足す。オーナー専用の `deploy-aws-cdk.yml` は、どの段階でも従来どおり動く（信頼の既存の statement も、対象のポリシーも変えない）。始める前に次の 2 つを確かめ、満たさなければ信頼の更新も Actions の許可も行わない。
+コマンドはすべて、最新の `dev` を checkout したリポジトリの直下で実行する。信頼は `refs/heads/dev` の定義に固定されるため、コードが `dev` に入ってから行う。AWS の信頼を先に更新して読み戻し、GitHub の起動の許可を最後に足す。オーナー専用の `deploy-aws-cdk.yml` は、どの段階でも従来どおり動く（信頼の既存の statement も、対象のポリシーも変えない）。始める前に次の 2 つを確かめ、満たさなければ信頼の更新も Actions の許可も行わない。
 
 - Environment `aws-cdk-dev-deploy` のデプロイできるブランチが `dev` だけで、Secret が 1 つもない。
-- `dev` のルールセットが有効で、コードオーナーの承認（`require_code_owner_review`）を必須にしており、AI 用アカウントが bypass の対象に入っていない。`aws-cdk/`・`.github/workflows/`・`.github/scripts/`・`Dockerfile*` をオーナーの承認なしに変えられないことが、この委任の前提になる。
+- `dev` のルールセットが有効で、コードオーナーの承認（`require_code_owner_review`）を必須にしており、AI 用アカウントが bypass の対象に入っていない。`aws-cdk/`・`.github/workflows/`・`.github/scripts/`・`Dockerfile*` と、リポジトリ直下の pnpm・npm・Node.js の設定をオーナーの承認なしに変えられないことが、この委任の前提になる。
 
-DEV Terraform の Environment に置いた Secret の扱いは、この入口の前提にしない。この入口は Terraform の Environment・ロール・State（[専用の AWS アカウント](../infra/gcp/README.md)に置く）を使わず、有効にしてもそれらの Secret に届く範囲は変わらない。Terraform の起動を委任するときは、別に確かめる。
+**ほかの DEV Environment の Secret に届く経路**: この入口は Terraform・MyPage の Environment もロールも使わない。ただし、`terraform-dev-*` と `mypage-dev-*` の Environment はブランチで制限しておらず、リポジトリに書き込めるアカウントが書き換えたワークフローから名指しできる。
+
+- この入口を有効にしなくても既にある経路: 自分のブランチで `ci.yml` を書き換え、PR などで起動する。Actions の実行保護は `ci.yml` の起動者を制限せず、`.github/CODEOWNERS` が止めるのはマージだけで、PR での実行は止めない。
+- 有効にすると増える経路: 自分のブランチで `deploy-aws-cdk-dev.yml` を書き換え、`workflow_dispatch` で起動する。実行保護のポリシーはワークフローのパス・起動者・イベントで決まり、ブランチを条件にできないため、`dev` 以外からの起動もポリシーでは止まらない。`dev` の限定は、ワークフロー自身の検査・Environment `aws-cdk-dev-deploy`・AWS の信頼で行う。
+
+増えるのは同じ Secret への入口の数で、届く Secret の範囲は変わらない。どちらの経路でも、クラウドの資格情報は AWS / GCP の信頼が起動者の ID とワークフローを検査するため取得できない。読めるのは Secret に置いた値そのもので、クラウドへのログインに使える鍵ではないが、公開していない設定値と、Plan と Apply の一致を確かめる鍵（`plan_integrity_key`・`MYPAGE_PLAN_HMAC_KEY`）を含む。この範囲を受け入れられない場合は有効にせず、先にこれらの Environment の Secret を減らすかブランチで制限する。
 
 1. DEV の信頼スタックを更新する。アカウント `657533259235`・リージョン `ap-northeast-1` を確かめ、`CreateGitHubOidcProvider` は渡さない。
 
    ```text
-   cd aws-cdk
    aws sso login --profile soraride-dev
    aws sts get-caller-identity --profile soraride-dev
-   pnpm cdk:diff AwsCdkGitHubDeployDev -c githubOidcTrust=true --profile soraride-dev
-   pnpm cdk:deploy AwsCdkGitHubDeployDev -c githubOidcTrust=true --profile soraride-dev
+   (cd aws-cdk && pnpm cdk:diff AwsCdkGitHubDeployDev -c githubOidcTrust=true --profile soraride-dev)
+   (cd aws-cdk && pnpm cdk:deploy AwsCdkGitHubDeployDev -c githubOidcTrust=true --profile soraride-dev)
    aws iam get-role --role-name youtube-study-space-aws-cdk-deploy-dev --query Role.AssumeRolePolicyDocument --profile soraride-dev
    ```
 
@@ -351,7 +358,15 @@ DEV Terraform の Environment に置いた Secret の扱いは、この入口の
    - `chee-su` の `deploy-aws-cdk.yml` の起動は、Actions の保護で起動しないか、認証前に `actor` で止まる。`dev` 以外の ref からの `deploy-aws-cdk-dev.yml` は認証前に止まる。
    - オーナーの `deploy-aws-cdk.yml`（DEV・本番の diff）が従来どおり動く。
 
-戻し方: 1 つ目に `deploy-aws-cdk-dev.yml` のポリシーから `chee-su` を外す（新しい起動が止まる）。恒久的に戻すときは、`developmentCaller` と `deploy-aws-cdk-dev.yml` を消すコードを `dev` に入れてから 1 と同じ手順で信頼スタックを更新し、`deploy-aws-cdk.yml` の statement だけに戻ったことを読み戻す。分けたポリシーは、共有のポリシーが `aws-cdk-authenticated.yml` を再び対象にしてから片付ける。発行済みの一時資格情報は、信頼を戻しても有効期限（最長 1 時間）まで失効しない。
+戻し方: 1 つ目に `deploy-aws-cdk-dev.yml` のポリシーから `chee-su` を外す（新しい起動が止まる）。恒久的に戻すときは、`developmentCaller` と `deploy-aws-cdk-dev.yml` を消すコードを `dev` に入れてから 1 と同じ手順で信頼スタックを更新し、`deploy-aws-cdk.yml` の statement だけに戻ったことを読み戻す。続けて Actions の実行保護を、対象が保護されない時間を作らないよう次の順に片付ける。
+
+1. `deploy-aws-cdk-dev.yml` を「Block unregistered workflows」の除外リストから外す。先に専用のポリシーを消すと、別のブランチに残る同名のワークフローを誰でも起動できる。
+2. `deploy-aws-cdk-dev.yml` 専用のポリシーを削除する。
+3. 「Protect authenticated reusable workflows」の対象に `aws-cdk-authenticated.yml` を戻す。
+4. `aws-cdk-authenticated.yml` 専用のポリシーを削除する。
+5. 有効にする手順の登録漏れの検査を、入口を消したあとの `dev` でもう一度実行する。
+
+発行済みの一時資格情報は、信頼を戻しても有効期限（最長 1 時間）まで失効しない。
 
 ### 本番の初回設定と移行手順（オーナーが一度だけ行う）
 

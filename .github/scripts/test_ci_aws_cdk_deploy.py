@@ -118,9 +118,9 @@ class AwsCdkDeployWorkflowTest(unittest.TestCase):
         self.assertEqual(self.caller['jobs']['validate']['uses'], './.github/workflows/ci-infra.yml')
 
     def test_development_caller_deploys_only_development_without_security_approval(self):
-        # DEV 専用の入口は mode だけを受け付け、対象環境・承認を入力から選ばせない。
+        # DEV 専用の入口は mode と確認済みの SHA だけを受け付け、対象環境・承認を入力から選ばせない。
         inputs = self.dev_caller['on']['workflow_dispatch']['inputs']
-        self.assertEqual(set(inputs), {'mode'})
+        self.assertEqual(set(inputs), {'mode', 'diff_sha'})
         self.assertEqual(inputs['mode']['options'], list(deploy.MODES))
         self.assertEqual(inputs['mode']['default'], 'diff')
         jobs = self.dev_caller['jobs']
@@ -149,9 +149,13 @@ class AwsCdkDeployWorkflowTest(unittest.TestCase):
         pairs = '|'.join(f'{actor_id}:{login}:1' for actor_id, login in actors.items())
         self.assertIn('\n  ' + pairs + ') ;;', re.sub(r'\n +', '\n  ', script))
 
-        def passes(ref='refs/heads/dev', mode='diff', actor_id='370935761', login='chee-su', attempt='1'):
+        sha = 'a' * 40
+
+        def passes(ref='refs/heads/dev', mode='diff', actor_id='370935761', login='chee-su', attempt='1',
+                   diff_sha=None):
             env = {'PATH': os.environ['PATH'], 'GITHUB_REF': ref, 'MODE': mode, 'GITHUB_ACTOR_ID': actor_id,
-                   'GITHUB_TRIGGERING_ACTOR': login, 'GITHUB_RUN_ATTEMPT': attempt}
+                   'GITHUB_TRIGGERING_ACTOR': login, 'GITHUB_RUN_ATTEMPT': attempt, 'GITHUB_SHA': sha,
+                   'DIFF_SHA': diff_sha if diff_sha is not None else sha if mode == 'deploy' else ''}
             return subprocess.run(['bash', '-c', script], env=env, capture_output=True, text=True).returncode == 0
 
         for mode in deploy.MODES:
@@ -163,6 +167,11 @@ class AwsCdkDeployWorkflowTest(unittest.TestCase):
                         {'actor_id': '1', 'login': 'someone'}, {'actor_id': '', 'login': ''}):
             with self.subTest(changes=changes):
                 self.assertFalse(passes(**changes))
+        # deploy は、差分を確かめたコミットが実行するコミットと同じときだけ進む。
+        for mode, diff_sha in (('deploy', ''), ('deploy', 'b' * 40), ('deploy', sha[:7]), ('deploy', '*'),
+                               ('diff', sha)):
+            with self.subTest(mode=mode, diff_sha=diff_sha):
+                self.assertFalse(passes(mode=mode, diff_sha=diff_sha))
 
     def test_owner_only_caller_keeps_its_dispatch_contract(self):
         # 旧入口（deploy-aws-cdk.yml）は DEV と本番を選べ、セキュリティ変更の承認もここでだけ受け付ける。
@@ -235,6 +244,26 @@ class AwsCdkDeployWorkflowTest(unittest.TestCase):
         # （遅いうえ、資格情報のあるジョブで動く外部イメージが増える）。Dockerfile 側の形は aws-cdk/test で検査する。
         for step in steps:
             self.assertNotRegex(str(step), r'(?i)qemu|binfmt')
+
+    def test_credentialed_job_reads_no_package_configuration_from_the_repository_root(self):
+        # pnpm・npm・Node.js は親ディレクトリの設定やモジュールも読む。直下に置いたファイルが、OIDC トークンや
+        # AWS 資格情報を持つジョブで動かないように、取り出す範囲・起動のしかた・所有者の 3 つで防ぐ。
+        steps = steps_of(self.reusable['jobs']['cdk'])
+        checkout = next(s for s in steps if s.get('uses', '').startswith('actions/checkout@'))
+        self.assertIs(checkout['with']['sparse-checkout-cone-mode'], False)
+        self.assertEqual(checkout['with']['sparse-checkout'].split(),
+                         ['/.github/scripts/', '/.node-version', '/aws-cdk/', '/system/'])
+        commands = [s['run'] for s in steps if re.search(r'\b(pnpm|npm|npx|node)\b', s.get('run', ''))]
+        self.assertEqual(commands, ['pnpm install --frozen-lockfile --ignore-workspace --ignore-pnpmfile'])
+        app = json.loads((ROOT / 'aws-cdk/cdk.json').read_text(encoding='utf-8'))['app']
+        runner = deploy.runner_command('development', 'diff', Path('/tmp/r'), Path('/tmp/o'))
+        for command in (app.split(), runner):
+            self.assertEqual(command[:2], ['node', 'node_modules/ts-node/dist/bin.js'])
+        owned = {line.split()[0] for line in (ROOT / '.github/CODEOWNERS').read_text(encoding='utf-8').splitlines()
+                 if line.strip() and not line.startswith('#')}
+        self.assertLessEqual({'/.node-version', '/.npmrc', '/.pnpmfile.*', '/node_modules', '/package.json',
+                              '/package-lock.json', '/pnpm-lock.yaml', '/pnpm-workspace.yaml', '/tsconfig*.json',
+                              '/aws-cdk/', '/.github/scripts/'}, owned)
 
     def test_every_action_is_pinned_to_a_commit(self):
         for workflow in (self.caller, self.dev_caller, self.reusable):
@@ -595,7 +624,7 @@ class AwsCdkDeployGuardTest(unittest.TestCase):
 
     def test_runner_is_the_toolkit_lib_entry_for_the_application_stack(self):
         command = deploy.runner_command('development', 'diff', Path('/tmp/r'), Path('/tmp/o'))
-        self.assertEqual(command, ['pnpm', 'exec', 'ts-node', '--prefer-ts-exts', 'bin/github-deploy.ts',
+        self.assertEqual(command, ['node', 'node_modules/ts-node/dist/bin.js', '--prefer-ts-exts', 'bin/github-deploy.ts',
                                    'development', 'diff', '/tmp/r', '/tmp/o'])
         self.assertTrue((ROOT / 'aws-cdk/bin/github-deploy.ts').is_file())
         # CDK CLI を呼ばない（出力の文字列を解析する経路を作らない）。
