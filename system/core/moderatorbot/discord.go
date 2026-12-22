@@ -24,13 +24,16 @@ const (
 type DiscordBot struct {
 	token         string
 	textChannelID string
+	label         string
 	client        *http.Client
 }
 
-func NewDiscordBot(token string, textChannelID string) (*DiscordBot, error) {
+// NewDiscordBot は textChannelID へ送る Bot を作る。label は、送るすべての通知の先頭に付ける（EnvironmentLabel で決める）。空なら何も付けない。
+func NewDiscordBot(token string, textChannelID string, label string) (*DiscordBot, error) {
 	bot := &DiscordBot{
 		token:         token,
 		textChannelID: textChannelID,
+		label:         label,
 		// NOTE: リクエストには呼び出し元のcontextも渡すが、期限のないcontextで呼ばれても待ち続けないよう、HTTPクライアントレベルでも上限を設ける
 		client: &http.Client{Timeout: discordHTTPTimeout},
 	}
@@ -83,6 +86,7 @@ func (bot *DiscordBot) SendMessage(ctx context.Context, message string) error {
 	ctx, cancel := context.WithTimeout(ctx, maxSendDuration)
 	defer cancel()
 	deadline, _ := ctx.Deadline()
+	message = withLabel(bot.label, message)
 	for {
 		err := bot.send(ctx, message)
 		var rateLimit *discordgo.RateLimitError
