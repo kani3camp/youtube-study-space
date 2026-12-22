@@ -8,6 +8,8 @@
       "patterns": [
         ".github/workflows/deploy-aws-cdk.yml",
         ".github/workflows/deploy-aws-cdk.yaml",
+        ".github/workflows/deploy-aws-cdk-dev.yml",
+        ".github/workflows/deploy-aws-cdk-dev.yaml",
         ".github/workflows/aws-cdk-authenticated.yml",
         ".github/workflows/aws-cdk-authenticated.yaml",
         ".github/workflows/ci-infra.yml",
