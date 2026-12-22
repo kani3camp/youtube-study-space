@@ -132,6 +132,93 @@ def release_condition(component):
     return condition
 
 
+# DEV 専用の入口（deploy-mypage-*-dev.yml）。オーナーのほかに AI 用マシンアカウントも起動できる。
+# 上の RELEASES（オーナー用の入口）の provider・条件・許可は変えず、同じ pool に別の provider を足して分ける。
+# 本番・Operator・メンテナンス切替・Terraform の入口はここに加えない。
+DEV_DISPATCHERS = {"54093651": "kani3camp", "370935761": "chee-su"}  # 不変の actor ID → login
+DEV_DISPATCH_PROVIDER = "github-actions-dev"
+DEV_DISPATCHES = {
+    "backend": RELEASES["backend"] | {"caller": workflow_ref("deploy-mypage-api-dev.yml")},
+    "hosting": RELEASES["hosting"] | {"caller": workflow_ref("deploy-mypage-frontend-dev.yml")},
+    # API image の登録だけを行う専用の本人情報。Terraform の Apply 用 SA は使わない。
+    "image": {"caller": workflow_ref("deploy-mypage-api-dev.yml"),
+              "reusable": workflow_ref("mypage-image-authenticated.yml"),
+              "account_id": "mypage-image-push", "pool": "mypage-image"},
+}
+
+
+def dev_dispatch(component):
+    need(TARGET == "development", "dev-dispatch-target")
+    need(component in DEV_DISPATCHES, "dev-dispatch-component")
+    return DEV_DISPATCHES[component]
+
+
+def dev_dispatch_environment(component):
+    dev_dispatch(component)
+    return GITHUB_ENVIRONMENT + "-" + component
+
+
+def dev_dispatch_account(component):
+    return dev_dispatch(component)["account_id"] + "@" + PROJECT + ".iam.gserviceaccount.com"
+
+
+def dev_dispatch_provider(component):
+    return ("projects/" + PROJECT_NUMBER + "/locations/global/workloadIdentityPools/" +
+            dev_dispatch(component)["pool"] + "/providers/" + DEV_DISPATCH_PROVIDER)
+
+
+def dev_dispatch_members(component):
+    """The exact principals (one per allowed account) that may impersonate the component's DEV SA."""
+    prefix = ("principal://iam.googleapis.com/projects/" + PROJECT_NUMBER + "/locations/global/workloadIdentityPools/" +
+              dev_dispatch(component)["pool"] + "/subject/340900071:" + dev_dispatch_environment(component) + ":")
+    return [prefix + actor_id for actor_id in DEV_DISPATCHERS]
+
+
+def dev_dispatch_condition(component):
+    """Only an allowed account's first manual run of the DEV-only entry workflow on dev."""
+    entry = dev_dispatch(component)
+    values = {"repository_id": "340900071", "repository_owner_id": "54093651", "repository": REPOSITORY,
+              "ref": REF, "workflow_ref": entry["caller"], "job_workflow_ref": entry["reusable"],
+              "event_name": "workflow_dispatch", "run_attempt": "1",
+              "environment": dev_dispatch_environment(component)}
+    values["sub"] = ":".join(key + ":" + values[key].replace(":", "%3A") for key in CLAIM_KEYS)
+    actors = " || ".join("(assertion.actor_id == " + json.dumps(actor_id) + " && assertion.actor == " +
+                         json.dumps(login) + ")" for actor_id, login in DEV_DISPATCHERS.items())
+    condition = ("(" + " && ".join("assertion." + key + " == " + json.dumps(value) for key, value in values.items()) +
+                 " && (" + actors + ") && assertion.workflow_sha == assertion.job_workflow_sha)")
+    need(len(condition) <= CONDITION_LIMIT, "dev-dispatch-condition-length")
+    return condition
+
+
+def is_dev_dispatch(env, component):
+    return (TARGET == "development" and component in DEV_DISPATCHES and
+            env.get("GITHUB_WORKFLOW_REF") == DEV_DISPATCHES[component]["caller"])
+
+
+def release_dispatcher(env, component):
+    """入口と起動者について、この実行に求める値。許可リストを使うのは DEV 専用の入口だけ。"""
+    if not is_dev_dispatch(env, component):
+        need(component in RELEASES, "release-component")
+        return {"GITHUB_WORKFLOW_REF": RELEASES[component]["caller"], "GITHUB_ACTOR_ID": "54093651",
+                "GITHUB_ACTOR": "kani3camp", "GITHUB_TRIGGERING_ACTOR": "kani3camp"}
+    actor_id = env.get("GITHUB_ACTOR_ID")
+    need(actor_id in DEV_DISPATCHERS, "dev-dispatch-actor")
+    login = DEV_DISPATCHERS[actor_id]
+    return {"GITHUB_WORKFLOW_REF": DEV_DISPATCHES[component]["caller"], "GITHUB_ACTOR_ID": actor_id,
+            "GITHUB_ACTOR": login, "GITHUB_TRIGGERING_ACTOR": login}
+
+
+def auth_outputs(env, component):
+    """ワークフローの認証ステップへ渡す、ソースで決めた認証先。入力からは作らない。
+
+    DEV 専用の入口だけ provider を出力する。オーナー用の入口は Environment の変数を使い続ける。
+    """
+    if is_dev_dispatch(env, component):
+        return {"service_account": dev_dispatch_account(component), "project": PROJECT,
+                "workload_identity_provider": dev_dispatch_provider(component)}
+    return {"service_account": release_account(component), "project": PROJECT}
+
+
 # 環境ルートが呼ぶ唯一のmodule。count/for_eachを持たない。
 MODULE = "module.platform"
 STATE_KEY = "youtube-study-space/mypage-platform/" + CONFIG["state"] + "/terraform.tfstate"

@@ -12,7 +12,7 @@
 
 ## 通常のアプリケーションリリース
 
-PR や `push` を契機とした自動配備は行いません。以下は DEV（`environment=development`）の手順です。本番も同じ手順を `main` から `environment=production` で実行します。
+PR や `push` を契機とした自動配備は行いません。以下は DEV（`environment=development`）の手順です。本番も同じ手順を `main` から `environment=production` で実行します。DEV だけは、AI 用マシンアカウント（`chee-su`）も起動できる [DEV 専用の入口](#dev-専用の入口)からも配備できます。
 
 1. コード PR の統合: レビューと必須チェック（`CI Gate`）を通し、`dev` へ統合します（PR の `CI` にはクラウド資格情報を渡しません）。
 2. デプロイワークフローの起動: オーナーが `dev` 上で `Deploy MyPage API`（[`deploy-mypage-api.yml`](../../../.github/workflows/deploy-mypage-api.yml)）を `mode=build-and-deploy` で実行します。
@@ -41,6 +41,52 @@ flowchart TD
 
 ---
 
+## DEV 専用の入口
+
+DEV の API と画面は、オーナー用の入口のほかに、DEV 専用の入口からも配備できます。起動できるのは、オーナーと AI 用マシンアカウント `chee-su`（actor ID `370935761`）です。[有効にする手順](#dev-専用の入口を有効にする手順オーナー)が済むまでは、どちらのアカウントでも `startup_failure` で起動しません。
+
+| 入口 | 行うこと | 使うワークフローと本人情報 |
+| --- | --- | --- |
+| [`deploy-mypage-api-dev.yml`](../../../.github/workflows/deploy-mypage-api-dev.yml)（`Deploy MyPage API (development)`） | `mode=build-and-deploy`（ビルドして配備）か `mode=deploy-existing`（既知のイメージへ戻す） | イメージの登録: [`mypage-image-authenticated.yml`](../../../.github/workflows/mypage-image-authenticated.yml)（Environment `mypage-dev-image`、SA `mypage-image-push`）。配備: `mypage-backend-authenticated.yml`（`mypage-dev-backend`、`mypage-backend-deploy`） |
+| [`deploy-mypage-frontend-dev.yml`](../../../.github/workflows/deploy-mypage-frontend-dev.yml)（`Deploy MyPage Frontend (development)`） | DEV の画面を公開する（入力なし） | `mypage-hosting-authenticated.yml`（`mypage-dev-hosting`、`mypage-hosting-deploy`） |
+
+- 配備の中身は「[通常のアプリケーションリリース](#通常のアプリケーションリリース)」の 4 以降、画面は [公開条件](README.md)の手順と同じです。`dev` の先頭のコミットだけを配備し、再実行はできません（新しく起動します）。API と画面の両方を配備するときは API を先にします。
+- イメージは、資格情報を持たないジョブでビルドと検査を行い、SHA-256 で封をして、登録だけを行う別のジョブへ渡します。オーナー用の入口が使う Terraform の Apply 用の本人情報（`mypage-foundation-apply`、Environment `mypage-dev-apply`）は使いません。
+- 初回構築用の `build-only` は、オーナー用の入口だけにあります。
+- 本番・Maintenance Operator・メンテナンスの切り替え・Terraform は対象外で、オーナーだけのままです。
+
+### 許可の境界
+
+- 入口・ref（`dev`）・初回の実行・actor の数値 ID と login の組を、入口の `select`、資格情報の取得前の `context`、GCP の WIF の条件の 3 か所で検査します。許可リストの正本は [`foundation_contract.py`](../../../infra/mypage-platform/scripts/foundation_contract.py) の `DEV_DISPATCHERS` です。
+- DEV 専用の入口は、専用の provider `github-actions-dev` で認証します。オーナー用の provider `github-actions` の条件は変わらず、オーナー以外を受け付けません。配備用の SA は同じなので、権限の範囲は「[専用 Backend identity の境界](#専用-backend-identity-の境界)」と [公開条件](README.md)の Hosting の記述のとおりです。
+- `mypage-image-push` の権限は、DEV の Artifact Registry の `mypage` リポジトリへの `roles/artifactregistry.writer` だけです。イメージとタグの削除はできず、タグは不変です。権限はリポジトリ単位なので、IAM の上では Operator のイメージの置き場所にも新しいタグを登録できます。API のイメージだけに限っているのは、レビュー済みのワークフローとスクリプトです（登録だけでは Job は変わりません）。
+- 資格情報を持つジョブが実行するのは、`.github/CODEOWNERS` がオーナーに割り当てたファイルだけです。イメージの登録と画面の公開では、それ以外のファイルを checkout しません。
+- `system/` と `mypage/` の通常のコードは、オーナーの Approve なしに `dev` へ入ることがあり、この入口から DEV へ配備できます。配備された API は DEV の実行用 SA `mypage-api` で動くため、そのコードからは DEV の Firestore と、DEV の Secret Manager にある OAuth クライアントの ID・シークレットと YouTube API キーを使えます。画面のコードは DEV のサイトで動きます。
+- `mypage-dev-image`・`mypage-dev-backend`・`mypage-dev-hosting` の Environment には Secret を置きません。ほかの DEV Environment の Secret との関係は [aws-cdk/README](../../../aws-cdk/README.md#有効にする手順オーナーdev-へのマージ後)の「ほかの DEV Environment の Secret に届く経路」と同じで、同じ Secret へ届く入口が 2 つ増えますが、届く Secret の範囲は変わりません。
+
+### DEV 専用の入口を有効にする手順（オーナー）
+
+入口のコードが `dev` に入ってから、次の順に行います。オーナー用の入口は、どの段階でも従来どおり動きます。
+
+1. GCP: `test-youtube-study-space` のオーナー権限で、`dev` のリポジトリの直下から実行します（Cloud Shell でも可）。引数なしでは予定の表示だけを行い、想定と違う現状を見つけたら書き込む前に止まります。途中で止まったときは同じコマンドをもう一度実行します。
+
+   ```bash
+   python3 infra/mypage-platform/scripts/dev_dispatch_identity.py
+   python3 infra/mypage-platform/scripts/dev_dispatch_identity.py --apply
+   ```
+
+2. GitHub の Environment: `mypage-dev-image` を作り、配備できるブランチを `dev` だけにします。Secret と Variable は置きません。
+3. GitHub の Actions の実行保護（[workflow 設計 3.6](../../development/ci-cd-workflows.md#36-actions-の実行保護オーナー設定)）を、次の順で変えます。
+   1. 入口 2 つを対象に、オーナーと `chee-su` の `workflow_dispatch` を許すポリシーを新しく作ります。「Restrict manual MyPage operations」はオーナーだけのまま変えません。
+   2. `mypage-image-authenticated.yml`・`mypage-backend-authenticated.yml`・`mypage-hosting-authenticated.yml` を対象に、オーナーと `chee-su` の `workflow_call` を許すポリシーを新しく作ります。
+   3. 「Protect authenticated reusable workflows」の対象から、2 の 3 つを外します（ほかの reusable も対象なので、ここに `chee-su` は足しません）。
+   4. 最後に、入口 2 つを「Block unregistered workflows」の除外リストに加え、登録漏れの検査（3.6 節のコマンド）を通します。
+4. 確かめる: `chee-su` で `deploy-mypage-api-dev.yml` と `deploy-mypage-frontend-dev.yml` を `dev` から起動し、配備後の確認まで成功することと、オーナー用の入口が従来どおり動くことを確かめます。
+
+止めるときは、`python3 infra/mypage-platform/scripts/dev_dispatch_identity.py --revoke --apply` で `chee-su` の許可を GCP から外します（発行済みのトークンは最長 15 分有効です）。入口ごと閉じるときは、続けて 3 の変更を逆の順に戻します。
+
+---
+
 ## 本番の配備
 
 本番も DEV と同じ `Deploy MyPage API` / `Deploy Maintenance Operator` を使い、`main` から `environment=production` で実行します。DEV のワークフローの project 名を置き換えた別ファイルは作らず、環境ごとの値は [`foundation_contract.py`](../../../infra/mypage-platform/scripts/foundation_contract.py) の `TARGETS` / `RELEASES` に集約しています。
@@ -49,7 +95,7 @@ flowchart TD
 | --- | --- | --- |
 | 実行できる ref | `dev` | `main` |
 | GCP project / region | `test-youtube-study-space` / `asia-southeast2` | `youtube-study-space` / `asia-northeast2` |
-| image build の Environment | `mypage-dev-apply` | `mypage-prod-apply` |
+| image build の Environment | `mypage-dev-apply`（DEV 専用の入口は `mypage-dev-image`） | `mypage-prod-apply` |
 | Backend / Operator の Environment | `mypage-dev-backend` / `mypage-dev-operator` | `mypage-prod-backend` / `mypage-prod-operator`（`main` 限定・承認者なし・管理者バイパス無効） |
 | 配備者 SA・WIF pool の作成 | オーナーのスクリプト（[backend_identity.py](../../../infra/mypage-platform/scripts/backend_identity.py)・[operator_identity.py](../../../infra/mypage-platform/scripts/operator_identity.py)） | MyPage Terraform（[modules/runtime](../../../infra/mypage-platform/modules/runtime/main.tf)） |
 | Hosting サイト ID | ソースの固定値（`test--study-space`） | ソースの固定値（既定サイト `study-space`） |
@@ -94,7 +140,7 @@ flowchart TD
 
 - foundation GCP WIF の更新: DEV の `mypage-foundation` pool / `github-actions` provider の condition を `python3 infra/mypage-platform/scripts/foundation_contract.py provider-condition` の出力で置き換えます（`workflow_ref` と完全一致の `sub` を組で更新し、`workflow_dispatch` のみ許可・旧 `ci.yml` の `push` を除外。image-build では AWS State Role を使いません）。
 - Backend 専用 WIF の更新: DEV の `mypage-dev-backend` 用 WIF の condition を [backend_identity.py](../../../infra/mypage-platform/scripts/backend_identity.py) の `--update-condition` で置き換えます（`workflow_dispatch` のみ、caller `deploy-mypage-api.yml`、reusable `mypage-backend-authenticated.yml`、同一 workflow SHA、Environment `mypage-dev-backend` を要求し、`push` は不可）。Cloud Run `mypage-api` への限定 IAM は維持し、Production の IAM・WIF・Environment は変更しません。
-- 資格情報の露出防止: GitHub Environment は実行 ref（DEV は `dev`、本番は `main`）に限定し、配備用資格情報を PR ワークフローに露出しません。
+- 資格情報の露出防止: 配備用資格情報は、WIF の条件で実行 ref（DEV は `dev`、本番は `main`）と入口に固定し、PR ワークフローに露出しません。本番の GitHub Environment は `main` に限定します。
 - 実測での有効化判断: 最初の `Deploy MyPage API` で「ビルド → digest 検証 → Cloud Run 更新 → 匿名 smoke → 配備記録」を実測してから運用を有効と判断します（condition 未更新なら認証で失敗するのが正しい挙動であり、再実行で迂回しません）。
 
 ---

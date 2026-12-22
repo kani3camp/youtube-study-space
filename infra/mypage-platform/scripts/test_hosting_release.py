@@ -46,11 +46,13 @@ class ReleaseTest(unittest.TestCase):
                            ('GITHUB_WORKFLOW_REF', h.WORKFLOWS + 'deploy-mypage-api.yml@' + h.REF)]:
             with self.subTest(key=key), self.assertRaises(ValueError):
                 h.context(environment() | {key: value})
-        # An explicit caller must still be one of the reviewed Deploy workflows.
-        for caller in (h.WORKFLOWS + 'ci.yml@' + h.REF, h.WORKFLOWS + 'unrelated.yml@' + h.REF,
-                       h.WORKFLOWS + 'deploy-mypage-api.yml@refs/heads/main'):
-            with self.subTest(caller=caller), self.assertRaises(ValueError):
-                h.context(environment() | {'GITHUB_WORKFLOW_REF': caller}, caller=caller)
+        # Each component admits only its own reviewed Deploy workflows.
+        for component, caller in (('backend', h.WORKFLOWS + 'ci.yml@' + h.REF),
+                                  ('backend', h.WORKFLOWS + 'unrelated.yml@' + h.REF),
+                                  ('backend', h.WORKFLOWS + 'deploy-mypage-api.yml@refs/heads/main'),
+                                  ('operator', h.WORKFLOWS + 'deploy-mypage-maintenance.yml@' + h.REF)):
+            with self.subTest(component=component, caller=caller), self.assertRaises(ValueError):
+                h.context(environment() | {'GITHUB_WORKFLOW_REF': caller}, component=component)
 
     def make_dist(self, base):
         dist = base / 'dist'

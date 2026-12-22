@@ -40,8 +40,8 @@ REPOSITORY = c.REPOSITORY
 REF = c.REF
 WORKFLOWS = c.WORKFLOWS
 CALLER = c.RELEASES['hosting']['caller']
-# Deploy workflows whose release scripts share this owner/ref/run admission.
-CALLERS = frozenset({CALLER, c.RELEASES['backend']['caller']})
+# Release scripts that share this dispatcher/ref/run admission.
+COMPONENTS = frozenset({'hosting', 'backend'})
 API = 'https://firebasehosting.googleapis.com/v1beta1/'
 RUN = 'https://run.googleapis.com/v2/projects/' + PROJECT + '/locations/' + c.REGION + '/services/mypage-api'
 MAX_FILE = 4 * 1024 * 1024
@@ -82,16 +82,19 @@ def sha(data):
     return hashlib.sha256(data).hexdigest()
 
 
-def context(env, *, caller=CALLER):
-    """Admit only the owner's first manual run of the use-case Deploy workflow."""
-    need(caller in CALLERS, 'execution-caller')
+def context(env, *, component='hosting'):
+    """Admit only the first manual run of the component's Deploy workflow.
+
+    The owner's workflow admits only the owner; the DEV-only entry also admits
+    the accounts in c.DEV_DISPATCHERS.
+    """
+    need(component in COMPONENTS, 'execution-component')
     expected = {
         'GITHUB_REPOSITORY': REPOSITORY, 'GITHUB_REPOSITORY_ID': '340900071',
-        'GITHUB_REPOSITORY_OWNER_ID': '54093651', 'GITHUB_ACTOR_ID': '54093651',
-        'GITHUB_ACTOR': 'kani3camp', 'GITHUB_TRIGGERING_ACTOR': 'kani3camp',
+        'GITHUB_REPOSITORY_OWNER_ID': '54093651',
         'GITHUB_EVENT_NAME': 'workflow_dispatch', 'GITHUB_RUN_ATTEMPT': '1',
-        'GITHUB_REF': REF, 'GITHUB_WORKFLOW_REF': caller,
-    }
+        'GITHUB_REF': REF,
+    } | c.release_dispatcher(env, component)
     need(all(env.get(k) == v for k, v in expected.items()), 'execution-context')
     need(re.fullmatch('[a-f0-9]{40}', env.get('GITHUB_SHA', '')), 'source-sha')
     need(env.get('MYPAGE_HOSTING_EXPECTED_SHA') == env['GITHUB_SHA'], 'expected-sha')
@@ -105,8 +108,7 @@ def publish_target(env):
     output = env.get('GITHUB_OUTPUT')
     if output:
         with open(output, 'a', encoding='utf-8') as stream:
-            stream.write('service_account=' + c.release_account('hosting') + '\n')
-            stream.write('project=' + PROJECT + '\n')
+            stream.writelines(key + '=' + value + '\n' for key, value in c.auth_outputs(env, 'hosting').items())
 
 
 def context_command(env):
