@@ -6,6 +6,13 @@
   "ownerLogin": "kani3camp",
   "callerWorkflow": "deploy-aws-cdk.yml",
   "reusableWorkflow": "aws-cdk-authenticated.yml",
+  "developmentCaller": {
+    "workflow": "deploy-aws-cdk-dev.yml",
+    "allowedActors": [
+      { "id": "54093651", "login": "kani3camp" },
+      { "id": "370935761", "login": "chee-su" }
+    ]
+  },
   "eventName": "workflow_dispatch",
   "subjectClaimKeys": [
     "repository_id",

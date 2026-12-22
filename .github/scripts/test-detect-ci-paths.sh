@@ -154,7 +154,7 @@ assert_exact_groups "system room_image_prompt video_maker_simulator figma_plugin
 assert_exact_groups "system firestore_integration youtube_monitor" system/core/app.go youtube-monitor/src/app.ts
 # The AWS CDK deploy path: credentialed workflows and their guard run every check;
 # the shared deploy contract and trust stack run the CDK tests that pin the trust policy.
-for aws_cdk_deploy_path in .github/workflows/deploy-aws-cdk.yml .github/workflows/aws-cdk-authenticated.yml .github/scripts/aws_cdk_deploy.py .github/scripts/test_ci_aws_cdk_deploy.py; do
+for aws_cdk_deploy_path in .github/workflows/deploy-aws-cdk.yml .github/workflows/deploy-aws-cdk-dev.yml .github/workflows/aws-cdk-authenticated.yml .github/scripts/aws_cdk_deploy.py .github/scripts/test_ci_aws_cdk_deploy.py; do
 	assert_exact_groups "system room_image_prompt video_maker_simulator figma_plugin youtube_monitor mypage docs_site aws_cdk gcp_terraform node_projects firestore_integration formal_spec all" "$aws_cdk_deploy_path"
 done
 assert_exact_groups aws_cdk aws-cdk/deploy/github-deploy-targets.json
