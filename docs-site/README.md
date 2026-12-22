@@ -25,6 +25,12 @@ pnpm build
 
 Inspect [`package.json`](./package.json) before assuming whether a command modifies files. The current `lint` and `check` scripts are non-writing; `format` and `check:fix` include `--write` and modify the working tree.
 
+## 依存の上書き（`pnpm.overrides`）
+
+`package.json`の`pnpm.overrides`のうち、`"パッケージ@<修正版"`の形のものは、Docusaurusなどの親が脆弱性のある古い版を指しているあいだだけ、修正版に差し替えます。親が指定する版の範囲に修正版より古い版が含まれなくなると、効かなくなります。Docusaurusを上げたら、上書きを外して`pnpm install`し、`pnpm why <パッケージ>`で古い版に戻らないものを消します。
+
+`tinypool`（ページ生成のワーカースレッド）と`sockjs`の下の`uuid`・`websocket-driver`（開発サーバーのSockJS）は、今の設定の`pnpm build`と`pnpm start`では動きません。版を変えるときは、その機能を有効にして確かめます。
+
 ## トップページ（`/`）
 
 初めて来た人に、どんな場所かと入り方を見せるページです。本体は`src/pages/index.tsx`と`src/home/`にあります。
