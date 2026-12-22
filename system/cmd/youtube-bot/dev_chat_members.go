@@ -2,10 +2,7 @@ package main
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"log/slog"
-	"strings"
 
 	"google.golang.org/api/option"
 
@@ -28,7 +25,7 @@ const (
 	// devTreatAllChatAsMembersEnabledValue は、有効にする唯一の値。大文字・前後の空白の違いは受け付けない。
 	devTreatAllChatAsMembersEnabledValue = "true"
 	// devGcpProjectID は、全員をメンバー扱いにしてよい唯一の GCP プロジェクト ID（DEV）。
-	devGcpProjectID = "test-youtube-study-space"
+	devGcpProjectID = repository.DevGCPProjectID
 )
 
 // devMembersDecision は、DEV のテスト用メンバー扱いを有効にするかの判断結果。
@@ -105,25 +102,7 @@ func configureDevTreatAllChatAsMembers(ctx context.Context, envValue string, cre
 func configureDevTreatAllChatAsMembersForConnection(ctx context.Context, envValue string, clientOption option.ClientOption, firestoreClient repository.DBClient) bool {
 	return configureDevTreatAllChatAsMembers(ctx, envValue,
 		func(ctx context.Context) (string, error) { return utils.GetGcpProjectID(ctx, clientOption) },
-		func(context.Context) (string, error) { return connectedFirestoreProjectID(firestoreClient) })
-}
-
-// connectedFirestoreProjectID は、接続済みの Firestore クライアントが使っているプロジェクト ID を返す。
-// 環境変数や認証情報を読み直さず、クライアントが作るドキュメント参照の完全なパス
-// （projects/{プロジェクト ID}/databases/{データベース}/documents/...）から確定する。
-func connectedFirestoreProjectID(client repository.DBClient) (string, error) {
-	if client == nil {
-		return "", errors.New("firestore client is not available")
-	}
-	ref := client.Doc("projectprobe/probe")
-	if ref == nil || ref.Path == "" {
-		return "", errors.New("firestore document path is not available")
-	}
-	parts := strings.Split(ref.Path, "/")
-	if len(parts) < 4 || parts[0] != "projects" || parts[1] == "" || parts[2] != "databases" {
-		return "", fmt.Errorf("unexpected firestore document path format")
-	}
-	return parts[1], nil
+		func(context.Context) (string, error) { return repository.ConnectedProjectID(firestoreClient) })
 }
 
 // chatAuthorIsMember は、ProcessMessage に渡す発言者のメンバー判定。
