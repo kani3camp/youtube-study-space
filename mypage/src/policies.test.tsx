@@ -266,7 +266,7 @@ describe('public policy rendering', () => {
 			.split('第12節 保存データの削除')[1]
 			?.split('<h2>第13節')[0]
 		expect(deletion).toContain(
-			'バックアップ、運営者・モデレーターへの通知などの複製も削除対象として確認します。',
+			'バックアップなどの複製や、運営者・モデレーターへの通知も削除対象として確認します。',
 		)
 	})
 	it('names the United States for foreign providers and offers the legally required information on request', () => {
@@ -278,6 +278,16 @@ describe('public policy rendering', () => {
 			'OpenAIは米国の事業者です。送信した情報は米国で取り扱われる場合があります。この送信は、個人情報の保護に関する法律に定める外国にある第三者への提供（取り扱いを委託する場合を含みます）に当たる場合があります。',
 		)
 		expect(sending).toContain('法令で定める情報は、ご請求に応じて提供します。')
+		const notifications = html
+			.split('<h3 id="operator-notifications">')[1]
+			?.split('<h2>第9節')[0]
+		expect(notifications).toContain(
+			'通知は米国で取り扱われる場合があります。この送信は、個人情報の保護に関する法律に定める外国にある第三者への提供（取り扱いを委託する場合を含みます）に当たる場合があります。提供する事業者の名前、その事業者が講じている個人情報の保護のための措置、米国の個人情報の保護に関する制度など、法令で定める情報は、ご請求に応じて提供します。ご請求は',
+		)
+		const purposes = html.split('<h2>第3節')[1]?.split('<h2>第4節')[0]
+		expect(purposes).toContain(
+			'<li>メンバーシップへの加入やスーパーチャットなどの支援を確認するため</li>',
+		)
 		const safeguards = html.split('<h2>第14節')[1]?.split('<h2')[0]
 		expect(safeguards).toContain(
 			'国外で情報を取り扱う場合の安全管理（外的環境の把握）：',
@@ -443,7 +453,7 @@ describe('public policy rendering', () => {
 		const html = markup(<PrivacyPolicy config={unset} />)
 		const terms = markup(<TermsOfUse config={unset} />)
 		expect(html).toContain(
-			'ライブチャットのメッセージは指示の解析や、使い方の案内が必要かどうかの判定などに利用します。',
+			'ライブチャットのメッセージは、指示の解析、使い方の案内が必要かどうかの判定、ライブチャットの秩序の維持などに利用します。',
 		)
 		const purposes = html.split('<h2>第3節')[1]?.split('<h2>第4節')[0]
 		expect(purposes).toContain(
