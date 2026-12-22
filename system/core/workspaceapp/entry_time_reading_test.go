@@ -1,0 +1,221 @@
+package workspaceapp
+
+import (
+	"context"
+	"strings"
+	"testing"
+	"time"
+	"unicode/utf8"
+
+	"cloud.google.com/go/firestore"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"go.uber.org/mock/gomock"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+
+	"app.modules/core/entrytime"
+	"app.modules/core/i18n"
+	"app.modules/core/moderatorbot"
+	"app.modules/core/repository"
+	mock_repository "app.modules/core/repository/mocks"
+	"app.modules/core/timeutil"
+	"app.modules/core/utils"
+	"app.modules/core/youtubebot"
+	mock_youtubebot "app.modules/core/youtubebot/mocks"
+)
+
+// 作業名から読み取った時間は、時間の指定がない新規入室でだけ使う。
+func TestEnterOrMoveSeat_TimeReadingOnNewEntry(t *testing.T) {
+	longName := strings.Repeat("簿", 140)
+	veryLongName := strings.Repeat("簿", youtubebot.MaxLiveChatMessageLength)
+	tests := []struct {
+		name           string
+		userDefaultMin int
+		displayName    string // 空なら「テストユーザー」
+		option         utils.MinWorkOrderOption
+		reading        *entrytime.Reading
+		wantWorkName   string
+		wantMinutes    int
+		wantReplies    []string
+	}{
+		{
+			name:         "読み取った時間と残りの作業名で入室し、直し方を同じ返信で知らせる",
+			option:       utils.MinWorkOrderOption{IsWorkNameSet: true, WorkName: "漢検 35分"},
+			reading:      &entrytime.Reading{Minutes: 35, WorkName: "漢検", Expression: "35分"},
+			wantWorkName: "漢検",
+			wantMinutes:  35,
+			wantReplies: []string{
+				"@テストユーザー さんが作業を始めました🔥（作業内容：\"漢検\"、最大35分、1番席）" +
+					"「35分」を作業時間として読み取りました⏱️ 違うときは「!change min 120」と入力してください",
+			},
+		},
+		{
+			name:           "直し方には本人の既定の時間を入れ、時間だけなら作業名は空にする",
+			userDefaultMin: 90,
+			option:         utils.MinWorkOrderOption{IsWorkNameSet: true, WorkName: "35分"},
+			reading:        &entrytime.Reading{Minutes: 35, WorkName: "", Expression: "35分"},
+			wantWorkName:   "",
+			wantMinutes:    35,
+			wantReplies: []string{
+				"@テストユーザー さんが作業を始めました🔥（最大35分、1番席）" +
+					"「35分」を作業時間として読み取りました⏱️ 違うときは「!change min 90」と入力してください",
+			},
+		},
+		{
+			name:         "1通に収まらないときは、直し方を別の返信にして途中で切らない",
+			option:       utils.MinWorkOrderOption{IsWorkNameSet: true, WorkName: longName + "と漢検 35分"},
+			reading:      &entrytime.Reading{Minutes: 35, WorkName: longName + "と漢検", Expression: "35分"},
+			wantWorkName: longName + "と漢検",
+			wantMinutes:  35,
+			wantReplies: []string{
+				"@テストユーザー さんが作業を始めました🔥（作業内容：\"" + longName + "と漢検\"、最大35分、1番席）",
+				"@テストユーザー さん、「35分」を作業時間として読み取りました⏱️ 違うときは「!change min 120」と入力してください",
+			},
+		},
+		{
+			name:         "表示名が100文字でも、宛名を付けた2通目が1通に収まる",
+			displayName:  strings.Repeat("名", 100),
+			option:       utils.MinWorkOrderOption{IsWorkNameSet: true, WorkName: "漢検の過去問と単語の暗記 1時間35分"},
+			reading:      &entrytime.Reading{Minutes: 95, WorkName: "漢検の過去問と単語の暗記", Expression: "1時間35分"},
+			wantWorkName: "漢検の過去問と単語の暗記",
+			wantMinutes:  95,
+			wantReplies: []string{
+				"@" + strings.Repeat("名", 100) + " さんが作業を始めました🔥（作業内容：\"漢検の過去問と単語の暗記\"、最大95分、1番席）",
+				"@" + strings.Repeat("名", 100) + " さん、「1時間35分」を作業時間として読み取りました⏱️ 違うときは「!change min 120」と入力してください",
+			},
+		},
+		{
+			name:         "既定の時間と同じなら、作業名を変えず案内もしない",
+			option:       utils.MinWorkOrderOption{IsWorkNameSet: true, WorkName: "漢検 2時間"},
+			reading:      &entrytime.Reading{Minutes: 120, WorkName: "漢検", Expression: "2時間"},
+			wantWorkName: "漢検 2時間",
+			wantMinutes:  120,
+			wantReplies:  []string{"@テストユーザー さんが作業を始めました🔥（作業内容：\"漢検 2時間\"、最大120分、1番席）"},
+		},
+		{
+			name:         "min の指定があるときは、指定のほうを使う",
+			option:       utils.MinWorkOrderOption{IsWorkNameSet: true, WorkName: "漢検 35分", IsDurationMinSet: true, DurationMin: 60},
+			reading:      &entrytime.Reading{Minutes: 35, WorkName: "漢検", Expression: "35分"},
+			wantWorkName: "漢検 35分",
+			wantMinutes:  60,
+			wantReplies:  []string{"@テストユーザー さんが作業を始めました🔥（作業内容：\"漢検 35分\"、最大60分、1番席）"},
+		},
+		{
+			name:         "読み取りがなければ、今までどおり入室する",
+			option:       utils.MinWorkOrderOption{IsWorkNameSet: true, WorkName: "漢検 35分"},
+			wantWorkName: "漢検 35分",
+			wantMinutes:  120,
+			wantReplies:  []string{"@テストユーザー さんが作業を始めました🔥（作業内容：\"漢検 35分\"、最大120分、1番席）"},
+		},
+		{
+			name:         "読み取りがなければ、1通に収まらない返信でも空の返信を足さない",
+			option:       utils.MinWorkOrderOption{IsWorkNameSet: true, WorkName: veryLongName},
+			wantWorkName: veryLongName,
+			wantMinutes:  120,
+			wantReplies:  []string{"@テストユーザー さんが作業を始めました🔥（作業内容：\"" + veryLongName + "\"、最大120分、1番席）"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ctrl := gomock.NewController(t)
+			app, mockDB, replies := newTimeReadingTestApp(t, ctrl, repository.UserDoc{IsContinuousActive: true, DefaultStudyMin: tt.userDefaultMin})
+			mockDB.EXPECT().ReadSeatWithUserID(gomock.Any(), gomock.Any(), app.ProcessedUserID, gomock.Any()).
+				Return(repository.SeatDoc{}, status.Error(codes.NotFound, "")).AnyTimes()
+			mockDB.EXPECT().ReadSeat(gomock.Any(), gomock.Any(), 1, false).Return(repository.SeatDoc{}, status.Error(codes.NotFound, "")).AnyTimes()
+			mockDB.EXPECT().ReadSeatLimitsWHITEListWithSeatIDAndUserID(gomock.Any(), 1, app.ProcessedUserID, false).
+				Return([]repository.SeatLimitDoc{{SeatID: 1, UserID: app.ProcessedUserID, Until: app.currentTime().Add(time.Hour)}}, nil).AnyTimes()
+			mockDB.EXPECT().ReadSeatLimitsBLACKListWithSeatIDAndUserID(gomock.Any(), 1, app.ProcessedUserID, false).Return(nil, nil).AnyTimes()
+			mockDB.EXPECT().UpdateUserLastEnteredDate(gomock.Any(), app.ProcessedUserID, gomock.Any()).Return(nil).AnyTimes()
+			mockDB.EXPECT().UpdateUserIsContinuousActiveAndCurrentActivityStateStarted(gomock.Any(), gomock.Any(), app.ProcessedUserID, true, gomock.Any()).Return(nil).AnyTimes()
+			mockDB.EXPECT().CreateUserActivityDoc(gomock.Any(), gomock.Any(), gomock.Any()).Return(nil).AnyTimes()
+			if tt.displayName != "" {
+				app.ProcessedUserDisplayName = tt.displayName
+			}
+			var created []repository.SeatDoc
+			mockDB.EXPECT().CreateSeat(gomock.Any(), gomock.Any(), false).DoAndReturn(func(_ *firestore.Transaction, seat repository.SeatDoc, _ bool) error {
+				created = append(created, seat)
+				return nil
+			}).AnyTimes()
+			option := utils.InOption{IsSeatIDSet: true, SeatID: 1, MinWorkOrderOption: &tt.option}
+			before := tt.option
+
+			require.NoError(t, app.enterOrMoveSeat(context.Background(), &option, nil, tt.reading))
+
+			// トランザクションは2回試行される。前の試行の差し替えや案内を持ち越さない。
+			require.Len(t, created, 2)
+			for _, seat := range created {
+				assert.Equal(t, tt.wantWorkName, seat.WorkName)
+				assert.Equal(t, time.Duration(tt.wantMinutes)*time.Minute, seat.Until.Sub(seat.EnteredAt))
+			}
+			assert.Equal(t, tt.wantReplies, *replies)
+			if len(tt.wantReplies) > 1 {
+				for _, reply := range *replies {
+					assert.LessOrEqual(t, utf8.RuneCountInString(reply), youtubebot.MaxLiveChatMessageLength)
+				}
+			}
+			assert.Equal(t, before, tt.option, "呼び出し元のオプションを書き換えない")
+		})
+	}
+}
+
+// AI を待つ間に席に座っていた場合は、同じ席で時間を入室時刻から数えて早く退室させないよう、読み取りを使わない。
+func TestEnterOrMoveSeat_TimeReadingIsIgnoredWhenAlreadySeated(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	app, mockDB, replies := newTimeReadingTestApp(t, ctrl, repository.UserDoc{IsContinuousActive: true})
+	now := app.currentTime()
+	until := now.Add(70 * time.Minute)
+	seat := repository.SeatDoc{
+		SeatID: 1, UserID: app.ProcessedUserID, SessionID: "session", WorkName: "簿記", State: repository.WorkState,
+		EnteredAt: now.Add(-50 * time.Minute), CurrentStateStartedAt: now.Add(-50 * time.Minute),
+		CurrentSegmentStartedAt: now.Add(-50 * time.Minute), Until: until, CurrentStateUntil: until,
+	}
+	mockDB.EXPECT().ReadSeatWithUserID(gomock.Any(), gomock.Any(), app.ProcessedUserID, false).Return(seat, nil).AnyTimes()
+	mockDB.EXPECT().ReadSeatWithUserID(gomock.Any(), gomock.Any(), app.ProcessedUserID, true).
+		Return(repository.SeatDoc{}, status.Error(codes.NotFound, "")).AnyTimes()
+	mockDB.EXPECT().CreateWorkSegmentDoc(gomock.Any(), gomock.Any(), gomock.Any()).Return(nil).AnyTimes()
+	var updated repository.SeatDoc
+	mockDB.EXPECT().UpdateSeat(gomock.Any(), gomock.Any(), gomock.Any(), false).
+		DoAndReturn(func(_ context.Context, _ *firestore.Transaction, seat repository.SeatDoc, _ bool) error {
+			updated = seat
+			return nil
+		}).AnyTimes()
+	option := utils.InOption{MinWorkOrderOption: &utils.MinWorkOrderOption{IsWorkNameSet: true, WorkName: "漢検 35分"}}
+
+	require.NoError(t, app.enterOrMoveSeat(context.Background(), &option, nil, &entrytime.Reading{Minutes: 35, WorkName: "漢検", Expression: "35分"}))
+
+	assert.Equal(t, "漢検 35分", updated.WorkName)
+	assert.Equal(t, until, updated.Until)
+	require.Len(t, *replies, 1)
+	assert.NotContains(t, (*replies)[0], "読み取りました")
+}
+
+// newTimeReadingTestApp は、トランザクションを2回試行し、返信を記録する WorkspaceApp を作る。
+func newTimeReadingTestApp(t *testing.T, ctrl *gomock.Controller, user repository.UserDoc) (*WorkspaceApp, *mock_repository.MockRepository, *[]string) {
+	t.Helper()
+	require.NoError(t, i18n.LoadLocaleFolderFS())
+	fixedNow := time.Date(2026, time.January, 1, 10, 0, 0, 0, timeutil.JapanLocation())
+	constants := repository.ConstantsConfigDoc{MaxSeats: 10, MinWorkTimeMin: 5, MaxWorkTimeMin: 360, DefaultWorkTimeMin: 120, RecentRangeMin: 180, RecentThresholdMin: 60}
+
+	mockDB := mock_repository.NewMockRepository(ctrl)
+	mockDB.EXPECT().FirestoreClient().Return(retryingDBClient(ctrl, 2, nil)).AnyTimes()
+	mockDB.EXPECT().ReadSystemConstantsConfig(gomock.Any(), gomock.Any()).Return(constants, nil).AnyTimes()
+	mockDB.EXPECT().ReadUser(gomock.Any(), gomock.Any(), "test-user").Return(user, nil).AnyTimes()
+
+	var replies []string
+	bot := mock_youtubebot.NewMockLiveChatBot(ctrl)
+	bot.EXPECT().PostMessage(gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, message string) error {
+		replies = append(replies, message)
+		return nil
+	}).AnyTimes()
+
+	return &WorkspaceApp{
+		Configs:                  &Configs{Constants: constants},
+		Repository:               mockDB,
+		LiveChatBot:              bot,
+		alertOwnerBot:            moderatorbot.DummyMessageBot{},
+		ProcessedUserID:          "test-user",
+		ProcessedUserDisplayName: "テストユーザー",
+		nowFunc:                  func() time.Time { return fixedNow },
+	}, mockDB, &replies
+}

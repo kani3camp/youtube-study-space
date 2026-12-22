@@ -12,6 +12,7 @@ import (
 	"github.com/aws/aws-lambda-go/lambda"
 
 	"app.modules/core/repository"
+	"app.modules/core/seatcapacity"
 	"app.modules/core/utils"
 	"app.modules/core/workspaceapp"
 	"app.modules/internal/awsruntime"
@@ -42,6 +43,12 @@ func SetDesiredMaxSeats(ctx context.Context, request events.APIGatewayProxyReque
 	var params SetMaxSeatsParams
 	if err := json.Unmarshal([]byte(request.Body), &params); err != nil {
 		return events.APIGatewayProxyResponse{}, fmt.Errorf("unmarshal request body: %w", err)
+	}
+
+	if params.DesiredMaxSeats > seatcapacity.MaxSeats || params.DesiredMemberMaxSeats > seatcapacity.MaxSeats {
+		slog.WarnContext(ctx, "desired seats exceed the limit",
+			"desired_general", params.DesiredMaxSeats, "desired_member", params.DesiredMemberMaxSeats, "limit", seatcapacity.MaxSeats)
+		return errorResponse(http.StatusBadRequest, "desired seats exceed the limit"), nil
 	}
 
 	clientOption, err := awsruntime.FirestoreClientOption()

@@ -314,16 +314,16 @@ func (f *fakeBotSteps) steps() botSteps {
 		},
 		closeApp: func(*workspaceapp.WorkspaceApp) { f.calls = append(f.calls, "closeApp") },
 		prepare:  func(context.Context, *workspaceapp.WorkspaceApp) { f.calls = append(f.calls, "prepare") },
-		loadNGWords: func(context.Context, *workspaceapp.WorkspaceApp) (workspaceapp.NGWordConfig, error) {
+		loadNGWords: func(context.Context, *workspaceapp.WorkspaceApp) (*ngWords, error) {
 			f.calls = append(f.calls, "loadNGWords")
-			return workspaceapp.NGWordConfig{}, f.ngErr
+			return &ngWords{}, f.ngErr
 		},
 		reportInitFailure: func(ctx context.Context, _ *workspaceapp.WorkspaceApp, message string, err error) {
 			f.calls = append(f.calls, "report:"+message)
 			f.reportCtxErr = ctx.Err()
 			f.reportDeadline, f.reportHasDeadline = ctx.Deadline()
 		},
-		serve: func(context.Context, *workspaceapp.WorkspaceApp, workspaceapp.NGWordConfig) error {
+		serve: func(context.Context, *workspaceapp.WorkspaceApp, *ngWords) error {
 			f.calls = append(f.calls, "serve")
 			return f.serveErr
 		},
