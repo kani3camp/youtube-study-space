@@ -65,7 +65,7 @@ Read these before changing the corresponding behavior:
 | Seat state/allocation semantics | [`formal-spec/README.md`](formal-spec/README.md), [`formal-spec/fsl/README.md`](formal-spec/fsl/README.md) | Distinguishes executable/linked specifications from specifications that are not yet connected to implementation tests. Never weaken a specification just to make CI pass. |
 | Firestore repository/application semantics | [`firebase/README.md`](firebase/README.md) | Distinguishes normal Go tests, Firestore Emulator integration tests, and client security-rule behavior. |
 | Data storage, forwarding, retention, or deletion | [`docs/privacy/`](docs/privacy/) | Privacy runbooks define retained vs retired data paths and migration constraints. |
-| Monitor room/seat layout behavior or room definitions | [`youtube-monitor/README.md`](youtube-monitor/README.md), [`docs/development/architecture.md`](docs/development/architecture.md) | The monitor computes desired seat counts and may send control requests. |
+| Monitor layout (including room/seat layout behavior) or room definitions | [`youtube-monitor/README.md`](youtube-monitor/README.md), [`docs/development/architecture.md`](docs/development/architecture.md) | The monitor computes desired seat counts and may send control requests. |
 | MyPage frontend, API, or release config | マイページの意思決定の照合（下記）、[`docs/mypage/README.md`](docs/mypage/README.md), [`docs/mypage/release/README.md`](docs/mypage/release/README.md) | Distinguishes product decisions, implemented behavior, credentialless release-config checks, and live-environment E2E/release gates. Local checks do not prove live readiness or release approval. |
 | AWS CDK / OIDC deploy path | [`aws-cdk/README.md`](aws-cdk/README.md), [`docs/development/ci-cd-workflows.md`](docs/development/ci-cd-workflows.md) | Defines OIDC trust conditions, production least-privilege execution role and `diff`/`deploy` separation, pre-execution change-set inspection, and `deploy-path` guard boundaries. |
 | GCP / MyPage Terraform & authenticated workflows | [`infra/gcp/README.md`](infra/gcp/README.md), [`infra/mypage-platform/README.md`](infra/mypage-platform/README.md), [`infra/gcp/docs/terraform-authentication-boundary.md`](infra/gcp/docs/terraform-authentication-boundary.md) | Separates credentialless local/CI validation from owner-authenticated normal/protected Plan/Apply boundaries, isolated per-environment States, Environment/OIDC trust, protected destructive changes, and non-secret input rules. |
@@ -203,7 +203,8 @@ A new file/path that should trigger existing validation must be classified by CI
 
 ## Implementation Rules That Matter Across the Repository
 
-- Include useful context when returning external/dependency errors. When callers depend on error identity, preserve it (in Go, wrap so that `errors.Is` still works).
+- Include useful context when returning external/dependency errors.
+- Preserve error identity when callers depend on it, including errors returned from transaction callbacks. In Go, keep `errors.Is` working through wrappers.
 - Use Firestore transactions where a business invariant spans multiple reads/writes or collections.
 - Keep server-only configuration and credentials behind server authorization boundaries. A public client contract should expose only the minimum explicit fields it needs.
 - Avoid unrelated refactors in a behavioral/security fix unless they are required to make the invariant enforceable.
