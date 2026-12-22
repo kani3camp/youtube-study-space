@@ -278,9 +278,13 @@ class FakeGcloud:
     def __init__(self):
         self.accounts = {c.release_account(name): self.owner_policy(name) for name in ("backend", "hosting")}
         self.pools = {name: {} for name in ("mypage-backend", "mypage-hosting", "mypage-operator", "mypage-foundation")}
-        for name in ("mypage-backend", "mypage-hosting"):
-            self.pools[name]["github-actions"] = {"attributeCondition": "owner-managed"}
-        self.repository, self.project, self.keys = [], [], []
+        for name in ("backend", "hosting"):
+            # DEV の実物は手作業で作られ、括弧・並び順・run_attempt の有無が正本と違う。
+            terms = [term for term in c.release_condition(name)[1:-1].split(" && ") if "run_attempt ==" not in term]
+            self.pools["mypage-" + name]["github-actions"] = {
+                "attributeCondition": " && ".join(reversed(terms)), "attributeMapping": {"google.subject": c.RELEASE_SUBJECT},
+                "oidc": {"issuerUri": identity.ISSUER}}
+        self.repository, self.project, self.keys, self.disabled = [], [], [], set()
         self.writes, self.fail_at = [], None
 
     @staticmethod
@@ -313,7 +317,7 @@ class FakeGcloud:
         if action.startswith("projects get-iam-policy"):
             return {"bindings": self.project}
         if action == "iam service-accounts list":
-            return [{"email": email} for email in self.accounts]
+            return [{"email": email} | ({"disabled": True} if email in self.disabled else {}) for email in self.accounts]
         if action.startswith("iam service-accounts keys list"):
             return self.keys
         if action.startswith("iam service-accounts get-iam-policy"):
@@ -458,6 +462,35 @@ class IdentityScriptTest(unittest.TestCase):
                         self.assertRaisesRegex(c.ContractError, "dev-identity-extra-provider"):
                     self.run_script(*arguments)
 
+    def test_revoke_removes_every_dev_grant_even_when_an_account_is_disabled(self):
+        self.run_script("--apply")
+        self.cloud.disabled.add(c.dev_dispatch_account("image"))
+        self.run_script("--revoke", "--apply")
+        self.assertNotIn("workloadIdentityPools/mypage-dev-", json.dumps(self.cloud.accounts))
+
+    def test_owner_pool_with_another_or_a_loosened_provider_stops_enabling_and_fails_after_revoking(self):
+        owner = "mypage-backend"
+        condition = FakeGcloud().pools[owner]["github-actions"]["attributeCondition"]
+        cases = {
+            "another": lambda pool: pool.update({"another": dict(pool["github-actions"])}),
+            "loosened": lambda pool: pool["github-actions"].update(
+                attributeCondition=condition.replace('assertion.actor_id == "54093651" && ', "")),
+        }
+        for name, change in cases.items():
+            self.cloud = FakeGcloud()
+            self.run_script("--apply")
+            change(self.cloud.pools[owner])
+            before = copy.deepcopy(self.cloud.pools)
+            with self.subTest(case=name):
+                self.cloud.writes.clear()
+                with self.assertRaisesRegex(c.ContractError, "dev-identity-owner-provider"):
+                    self.run_script("--apply")
+                self.assertEqual(self.cloud.writes, [])
+                with self.assertRaisesRegex(c.ContractError, "dev-identity-owner-provider"):
+                    self.run_script("--revoke", "--apply")
+                self.assertNotIn("workloadIdentityPools/mypage-dev-", json.dumps(self.cloud.accounts))
+                self.assertEqual(self.cloud.pools, before)
+
     def test_unexpected_cloud_state_stops_before_any_write(self):
         member = "serviceAccount:" + c.dev_dispatch_account("image")
 
@@ -471,6 +504,7 @@ class IdentityScriptTest(unittest.TestCase):
             "provider-drift": lambda cloud: cloud.pools.update(
                 {"mypage-dev-backend": {c.DEV_DISPATCH_PROVIDER: {"attributeCondition": "true"}}}),
             "missing-owner-provider": lambda cloud: cloud.pools["mypage-hosting"].clear(),
+            "disabled-account": lambda cloud: cloud.disabled.add(c.release_account("backend")),
             "missing-backend": lambda cloud: cloud.accounts.pop(c.release_account("backend")),
             "project-wide-impersonation": lambda cloud: cloud.add(
                 cloud.project, "roles/iam.serviceAccountTokenCreator", cloud.pool_member("another")),

@@ -118,10 +118,10 @@ def unexpected_shared_grants(pools):
     return result
 
 
-def refuse(grants, code):
-    for grant in grants:
-        print("想定外の許可: " + grant, file=sys.stderr)
-    c.need(not grants, code)
+def refuse(items, code, label="想定外の許可"):
+    for item in items:
+        print(label + ": " + item, file=sys.stderr)
+    c.need(not items, code)
 
 
 def provider_list(pool):
@@ -144,10 +144,46 @@ def provider(component):
     return found
 
 
+def clauses(condition):
+    """&& だけでつないだ条件を、括弧・並び順・引用符・空白の違いを除いた項の集合にする。"""
+    text = "".join((condition or "").replace("'", '"').split())
+    if "||" in text or "?" in text:
+        return set()
+    return set(text.replace("(", "").replace(")", "").split("&&"))
+
+
+def owner_provider_problems():
+    """オーナー用の pool に、正本(foundation_contract.py)と同じ条件の provider が1つだけあることを確かめる。
+
+    別の provider や条件の緩んだ provider があると、配備用の SA のオーナー用の許可に一致する本人情報を作れるため。
+    NOTE: DEV のオーナー用 provider は手作業で作られ、条件の書き方と run_attempt の有無が正本と違うものがある。
+    そのため文字列の一致は求めず、run_attempt 以外のすべての項を含むことを見る（項が多いぶんには狭くなるだけ）。
+    """
+    problems = []
+    for component in COMPONENTS:
+        if component not in c.RELEASES:
+            continue
+        pool, expected = c.RELEASES[component]["pool"], c.release_provider(component)
+        listed = provider_list(pool)
+        problems += [pool + ": 余分な provider " + str(item.get("name")) for item in listed if item.get("name") != expected]
+        found = [item for item in listed if item.get("name") == expected]
+        if len(found) != 1:
+            problems.append(pool + ": provider " + c.RELEASE_PROVIDER + " がない")
+            continue
+        oidc = found[0].get("oidc") or {}
+        if oidc.get("issuerUri") != ISSUER or oidc.get("jwksJson"):
+            problems.append(pool + ": 発行元が違う")
+        mapped = "".join(((found[0].get("attributeMapping") or {}).get("google.subject") or "").replace("'", '"').split())
+        if mapped != c.RELEASE_SUBJECT:
+            problems.append(pool + ": google.subject の対応づけが違う")
+        missing = clauses(c.release_condition(component)) - clauses(found[0].get("attributeCondition")) - {'assertion.run_attempt=="1"'}
+        if missing:
+            problems.append(pool + ": 受入条件に足りない項 " + ", ".join(sorted(missing)))
+    return problems
+
+
 def existing_account(component):
-    account = find(["iam", "service-accounts", "list"], "email", c.dev_dispatch_account(component))
-    c.need(account is None or not account.get("disabled", False), "dev-identity-account-disabled")
-    return account
+    return find(["iam", "service-accounts", "list"], "email", c.dev_dispatch_account(component))
 
 
 def existing_pool(component):
@@ -181,10 +217,12 @@ def image_scope(account):
 
 def enable_steps():
     refuse(unexpected_shared_grants(dev_pools() | owner_pools()), "dev-identity-unexpected-grant")
+    refuse(owner_provider_problems(), "dev-identity-owner-provider", "想定外の provider")
     steps, grants = [], []
     for component in COMPONENTS:
         entry, email = c.dev_dispatch(component), c.dev_dispatch_account(component)
         account, pool = existing_account(component), existing_pool(component)
+        c.need(account is None or not account.get("disabled", False), "dev-identity-account-disabled")
         policy = account_policy(component) if account is not None else None
         refuse(unexpected_account_grants(component, policy), "dev-identity-unexpected-grant")
         if component == "image":
@@ -198,10 +236,8 @@ def enable_steps():
                               ["artifacts", "repositories", "add-iam-policy-binding", "mypage", "--location=" + c.REGION,
                                "--role=" + IMAGE_ROLE, "--member=serviceAccount:" + email], RETRIES))
         else:
-            # 配備用の SA とオーナー用の pool は backend_identity.py などで作ったもの。ここでは作らず、余分な provider がないことだけを見る。
+            # 配備用の SA は backend_identity.py などで作ったもの。ここでは作らない。
             c.need(account is not None, "dev-identity-" + component + "-missing")
-            c.need([item.get("name") for item in provider_list(c.RELEASES[component]["pool"])] ==
-                   [c.release_provider(component)], "dev-identity-owner-provider")
         if pool is None:
             steps.append(("WIF pool " + entry["pool"] + " を作る",
                           ["iam", "workload-identity-pools", "create", entry["pool"], "--location=global",
@@ -223,7 +259,10 @@ def enable_steps():
 
 
 def revoke_steps():
-    """DEV 専用の pool から3つの SA への許可を、広い許可も含めてすべて外す。pool・provider とほかの許可は残す。"""
+    """DEV 専用の pool から3つの SA への許可を、広い許可も含めてすべて外す。pool・provider とほかの許可は残す。
+
+    無効化された SA があっても止まらず、その SA も含めて外す。
+    """
     steps = []
     for component in COMPONENTS:
         if existing_account(component) is None:
@@ -239,7 +278,7 @@ def revoke_steps():
 
 
 def confirm_revoked():
-    """DEV 専用の pool からの許可と、3つの SA を使える想定外の許可が、どちらも残っていないことを確かめる。"""
+    """DEV 専用の pool からの許可、3つの SA を使える想定外の許可、オーナー用の pool の想定外の provider がないことを確かめる。"""
     remaining = unexpected_shared_grants(dev_pools())
     for component in COMPONENTS:
         if existing_account(component) is not None:
@@ -247,6 +286,10 @@ def confirm_revoked():
             remaining += unexpected_account_grants(component, policy)
             remaining += [c.dev_dispatch_account(component) + ": " + member for member in sorted(held_members(component, policy))]
     refuse(remaining, "dev-identity-revoke-remaining")
+    problems = owner_provider_problems()
+    if problems:
+        print("DEV 専用の入口の許可は外してあります。ただし、オーナー用の pool に想定外の provider があります。", file=sys.stderr)
+    refuse(problems, "dev-identity-owner-provider", "想定外の provider")
 
 
 def main(arguments):

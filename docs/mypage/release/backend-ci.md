@@ -90,7 +90,7 @@ DEV の API と画面は、オーナー用の入口のほかに、DEV 専用の�
 - Environment `mypage-dev-backend` と `mypage-dev-hosting` に Secret が 1 つもない。
 - `dev` のルールセットが、[aws-cdk/README の前提](../../../aws-cdk/README.md#有効にする手順オーナーdev-へのマージ後)（コードオーナーの承認が必須で、AI 用アカウントは bypass できない）を満たす。
 
-1. GCP: `test-youtube-study-space` のオーナー権限で、`dev` のリポジトリの直下から実行します（Cloud Shell でも可）。引数なしでは予定の表示だけを行います。配備用の SA にオーナー用の入口以外の利用者や pool 全体への許可がある、pool に余分な provider があるなど、想定と違う現状を見つけたら、書き込む前に止まって内容を表示します。途中で止まったときは同じコマンドをもう一度実行します。予定が SA `mypage-image-push` とその Registry の権限、`mypage-dev-*` の 3 つの pool と provider、actor `54093651` と `370935761` の利用の許可だけなら、`--apply` を付けて反映します。
+1. GCP: `test-youtube-study-space` のオーナー権限で、`dev` のリポジトリの直下から実行します（Cloud Shell でも可）。引数なしでは予定の表示だけを行います。配備用の SA にオーナー用の入口以外の利用者や pool 全体への許可がある、pool に余分な provider や条件の違う provider があるなど、想定と違う現状を見つけたら、書き込む前に止まって内容を表示します。途中で止まったときは同じコマンドをもう一度実行します。予定が SA `mypage-image-push` とその Registry の権限、`mypage-dev-*` の 3 つの pool と provider、actor `54093651` と `370935761` の利用の許可だけなら、`--apply` を付けて反映します。
 
    ```bash
    python3 infra/mypage-platform/scripts/dev_dispatch_identity.py
@@ -112,7 +112,7 @@ DEV の API と画面は、オーナー用の入口のほかに、DEV 専用の�
 
 **ふだんの取り消し**（新しい配備をできないようにするだけ）
 
-1. `python3 infra/mypage-platform/scripts/dev_dispatch_identity.py --revoke --apply` で、DEV 専用の pool からの許可をすべて外します。DEV 専用の入口は、オーナーも含めて GCP の認証で止まり、登録も配備もできなくなります（起動と、資格情報を使わないビルドまでは動きます）。オーナー用の入口は従来どおり使えます。想定外の許可が残っていれば、内容を表示して失敗します。再開は `--apply` だけで済みます。
+1. `python3 infra/mypage-platform/scripts/dev_dispatch_identity.py --revoke --apply` で、DEV 専用の pool からの許可をすべて外します。DEV 専用の入口は、オーナーも含めて GCP の認証で止まり、登録も配備もできなくなります（起動と、資格情報を使わないビルドまでは動きます）。オーナー用の入口は従来どおり使えます。想定外の許可や、オーナー用の pool に想定外の provider が残っていれば、内容を表示して失敗します（DEV 専用の入口の許可は先に外します）。再開は `--apply` だけで済みます。
 2. 起動もできないようにするときは、続けて有効にする手順の 3 を逆の順（除外リストから外す → 共有ポリシーの対象へ戻す → 新しい 2 つのポリシーを消す）に戻します。
 
 取り消しが行き渡るまで通常 2 分ほど、長いと 7 分以上かかります（[IAM の説明](https://docs.cloud.google.com/iam/docs/access-change-propagation)）。発行済みのトークンは、発行から最長 15 分有効です。入口を廃止するときは、ワークフローを `dev` から消して 3.6 節の検査を通し、Environment `mypage-dev-image` と、GCP の SA `mypage-image-push`・3 つの pool を消します。
