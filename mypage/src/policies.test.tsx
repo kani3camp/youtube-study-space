@@ -198,7 +198,7 @@ describe('public policy rendering', () => {
 			'このポリシーは、マイページを利用する方だけでなく、本サービスのYouTubeのライブ配信のチャットに投稿する方（本サービスのコマンドを使わない方を含みます）や、メンバーシップへの加入・スーパーチャットなどの支援を行う方にも適用されます。',
 		)
 	})
-	it('discloses moderation notifications to Discord, their retention and deletion', () => {
+	it('discloses moderation notifications to an external chat service, their retention and deletion', () => {
 		const html = markup(<PrivacyPolicy config={unset} />)
 		const notifications = html
 			.split(
@@ -206,7 +206,7 @@ describe('public policy rendering', () => {
 			)[1]
 			?.split('<h2>第9節')[0]
 		expect(notifications).toContain(
-			'Discord（米国のDiscord Inc.が提供するチャットサービス）',
+			'米国の事業者が提供する外部のチャットサービスを使って',
 		)
 		// 宛先ごとの通知の項目は docs/privacy/bot-discord-notification-inventory.md の棚卸しに合わせる。
 		const [toModerators, toOperator] = (
@@ -255,10 +255,12 @@ describe('public policy rendering', () => {
 			'支援の情報（金額、コメントなど）。運営者への通知に使います（<a href="#operator-notifications">第8節</a>）',
 		)
 		const services = html.split('<h2>第9節')[1]?.split('<h2>第10節')[0]
-		expect(services).toContain('<li>Discord</li>')
+		expect(services).toContain(
+			'<li>運営者・モデレーターへの通知に使うチャットサービス</li>',
+		)
 		const retention = html.split('<h2>第10節')[1]?.split('<h2>第11節')[0]
 		expect(retention).toContain(
-			'は、Discord上に保存されます。通知は自動では削除されないため、チャンネルの表示名、チャンネルID、発言の本文など、YouTubeから取得した情報を含む通知は、運営者が取得から30日以内に削除します。',
+			'は、外部のチャットサービス上に保存されます。チャンネルの表示名、チャンネルID、発言の本文など、YouTubeから取得した情報を含む通知は、運営者が取得から30日以内に削除します。',
 		)
 		const deletion = html
 			.split('第12節 保存データの削除')[1]
