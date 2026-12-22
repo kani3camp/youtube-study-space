@@ -133,17 +133,21 @@ def release_condition(component):
 
 
 # DEV 専用の入口（deploy-mypage-*-dev.yml）。オーナーのほかに AI 用マシンアカウントも起動できる。
-# 上の RELEASES（オーナー用の入口）の provider・条件・許可は変えず、同じ pool に別の provider を足して分ける。
+# 上の RELEASES（オーナー用の入口）の pool・provider・条件・許可は変えず、DEV 専用の入口だけの pool に分ける。
+# NOTE: google.subject は pool の中でだけ区別される。pool を共用すると、片方の provider が発行した本人情報が
+# もう片方の入口への許可にも一致し得るため、入口とコンポーネントごとに pool を分け、provider は1つだけにする。
 # 本番・Operator・メンテナンス切替・Terraform の入口はここに加えない。
 DEV_DISPATCHERS = {"54093651": "kani3camp", "370935761": "chee-su"}  # 不変の actor ID → login
 DEV_DISPATCH_PROVIDER = "github-actions-dev"
 DEV_DISPATCHES = {
-    "backend": RELEASES["backend"] | {"caller": workflow_ref("deploy-mypage-api-dev.yml")},
-    "hosting": RELEASES["hosting"] | {"caller": workflow_ref("deploy-mypage-frontend-dev.yml")},
+    "backend": RELEASES["backend"] | {"caller": workflow_ref("deploy-mypage-api-dev.yml"),
+                                      "pool": "mypage-dev-backend"},
+    "hosting": RELEASES["hosting"] | {"caller": workflow_ref("deploy-mypage-frontend-dev.yml"),
+                                      "pool": "mypage-dev-hosting"},
     # API image の登録だけを行う専用の本人情報。Terraform の Apply 用 SA は使わない。
     "image": {"caller": workflow_ref("deploy-mypage-api-dev.yml"),
               "reusable": workflow_ref("mypage-image-authenticated.yml"),
-              "account_id": "mypage-image-push", "pool": "mypage-image"},
+              "account_id": "mypage-image-push", "pool": "mypage-dev-image"},
 }
 
 

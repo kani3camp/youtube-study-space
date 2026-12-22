@@ -4,7 +4,7 @@ run-name: Deploy API development / ${{ inputs.mode }}
 # The DEV-only entry point for the MyPage API. It builds with its own image
 # identity (mypage-image-authenticated.yml) instead of the Terraform Apply one,
 # then deploys through the same reusable workflow as deploy-mypage-api.yml. GCP
-# trusts this workflow_ref in separate WIF providers whose actor_id is this entry
+# trusts this workflow_ref in separate WIF pools whose actor_id is this entry
 # point's allowlist, so the allowlist never reaches deploy-mypage-api.yml,
 # production, the maintenance Job or Terraform.
 on:

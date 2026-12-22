@@ -140,7 +140,7 @@ def readback(number):
     federation = policy.get('bindings', [])
     c.need(len(federation) == 1 and federation[0].get('role') == 'roles/iam.workloadIdentityUser' and
            not federation[0].get('condition') and
-           set(federation[0]['members']) in ({expected_member}, set(c.dev_dispatch_members('backend'))),
+           set(federation[0]['members']) in ({expected_member}, {expected_member, *c.dev_dispatch_members('backend')}),
            'backend-bootstrap-federation-readback')
     env_url = 'repos/' + c.REPOSITORY + '/environments/' + ENVIRONMENT
     environment = command('gh', ['api', env_url])

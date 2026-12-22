@@ -141,6 +141,9 @@ class TrustTest(unittest.TestCase):
                              ["340900071:mypage-dev-" + component + ":" + actor for actor in ("54093651", "370935761")])
             for name in ("mypage-foundation", "mypage-operator", "mypage-maintenance"):
                 self.assertNotIn(name, c.dev_dispatch_provider(component) + c.dev_dispatch_account(component))
+        # google.subject は pool の中でだけ区別される。DEV 専用の pool は、互いにもオーナー用とも共用しない。
+        pools = [entry["pool"] for entry in (*c.DEV_DISPATCHES.values(), *c.RELEASES.values())]
+        self.assertEqual(len(pools), len(set(pools)))
 
     def test_owner_only_trust_is_unchanged_in_both_environments(self):
         # オーナー用の条件・許可・AWS State の信頼の全文のハッシュ。オーナー用の trust を意図して変えるときだけ更新する。
@@ -284,6 +287,10 @@ class FakeGcloud:
     def owner_policy(name):
         return [{"role": identity.FEDERATION_ROLE, "members": [c.release_member(name)]}]
 
+    @staticmethod
+    def pool_member(pool, name="*", kind="principalSet"):
+        return kind + "://iam.googleapis.com/projects/" + c.PROJECT_NUMBER + "/locations/global/workloadIdentityPools/" + pool + "/" + name
+
     def add(self, bindings, role, member):
         for item in bindings:
             if item["role"] == role:
@@ -316,10 +323,14 @@ class FakeGcloud:
         elif action.startswith("iam service-accounts add-iam-policy-binding"):
             self.add(self.accounts[target], options["--role"], options["--member"])
         elif action.startswith("iam service-accounts remove-iam-policy-binding"):
-            next(item for item in self.accounts[target] if item["role"] == options["--role"])["members"].remove(options["--member"])
+            item = next(item for item in self.accounts[target] if item["role"] == options["--role"] and not item.get("condition"))
+            item["members"].remove(options["--member"])
+            if not item["members"]:
+                self.accounts[target].remove(item)
         elif action == "iam workload-identity-pools list":
             return [{"name": pools + name, "state": "ACTIVE"} for name in self.pools]
         elif action.startswith("iam workload-identity-pools create"):
+            c.need(target not in self.pools, "pool-exists")
             self.pools[target] = {}
         elif action == "iam workload-identity-pools providers list":
             pool = options["--workload-identity-pool"]
@@ -343,7 +354,8 @@ class IdentityScriptTest(unittest.TestCase):
         self.cloud = FakeGcloud()
 
     def run_script(self, *arguments):
-        with patch.object(identity, "gcloud", self.cloud), contextlib.redirect_stdout(io.StringIO()) as output:
+        with patch.object(identity, "gcloud", self.cloud), contextlib.redirect_stdout(io.StringIO()) as output, \
+                contextlib.redirect_stderr(io.StringIO()):
             identity.main(list(arguments))
         return output.getvalue()
 
@@ -354,6 +366,7 @@ class IdentityScriptTest(unittest.TestCase):
 
     def test_apply_adds_only_the_dev_dispatch_grants_and_is_idempotent(self):
         before = copy.deepcopy(self.cloud.pools)
+        owner = copy.deepcopy(self.cloud.accounts)
         self.run_script("--apply")
         writes = list(self.cloud.writes)
         self.assertEqual(self.cloud.repository, [{"role": "roles/artifactregistry.writer", "members": [
@@ -361,13 +374,13 @@ class IdentityScriptTest(unittest.TestCase):
         self.assertEqual(self.cloud.project, [])
         for name in ("backend", "hosting", "image"):
             self.assertEqual(self.cloud.accounts[c.dev_dispatch_account(name)],
-                             [{"role": "roles/iam.workloadIdentityUser", "members": c.dev_dispatch_members(name)}])
-        # 既存の provider と、対象外の pool は変わらない。
-        for pool, providers in before.items():
-            for name, value in providers.items():
-                self.assertEqual(self.cloud.pools[pool][name], value)
-        self.assertEqual(self.cloud.pools["mypage-operator"], {})
-        self.assertEqual(self.cloud.pools["mypage-foundation"], {})
+                             [{"role": "roles/iam.workloadIdentityUser", "members":
+                               ([c.release_member(name)] if name in c.RELEASES else []) + c.dev_dispatch_members(name)}])
+        # 既存の pool は変わらず、増えるのは DEV 専用の pool に1つずつの provider だけ。
+        self.assertEqual({name: self.cloud.pools[name] for name in before}, before)
+        self.assertEqual({name: list(self.cloud.pools[name]) for name in self.cloud.pools if name not in before},
+                         {"mypage-dev-" + name: ["github-actions-dev"] for name in ("backend", "hosting", "image")})
+        self.assertEqual(set(self.cloud.accounts) - set(owner), {c.dev_dispatch_account("image")})
         # 利用の許可は、条件つきの provider がそろったあとにだけ足す。
         kinds = ["grant" if "service-accounts add-iam-policy-binding" in action else "setup" for action, _ in writes]
         self.assertEqual(kinds, sorted(kinds, reverse=True))
@@ -388,15 +401,62 @@ class IdentityScriptTest(unittest.TestCase):
                 self.assertEqual((self.cloud.accounts, self.cloud.pools, self.cloud.repository),
                                  (complete.accounts, complete.pools, complete.repository))
 
-    def test_revoke_removes_only_the_machine_account_and_can_be_undone(self):
+    def test_revoke_closes_the_dev_entries_keeps_the_owner_entries_and_can_be_undone(self):
         self.run_script("--apply")
         enabled = copy.deepcopy(self.cloud.accounts)
-        self.run_script("--revoke", "--apply")
-        self.assertNotIn("370935761", json.dumps(self.cloud.accounts))
+        self.assertIn("残っていません", self.run_script("--revoke", "--apply"))
+        self.assertNotIn("workloadIdentityPools/mypage-dev-", json.dumps(self.cloud.accounts))
+        self.assertEqual(self.cloud.accounts[c.dev_dispatch_account("image")], [])
         for name in ("backend", "hosting"):
             self.assertEqual(self.cloud.accounts[c.release_account(name)], FakeGcloud.owner_policy(name))
         self.run_script("--apply")
         self.assertEqual(self.cloud.accounts, enabled)
+
+    def test_revoke_also_removes_pool_wide_grants_of_the_dev_pools(self):
+        for name in ("backend", "hosting", "image"):
+            for role in (identity.FEDERATION_ROLE, "roles/iam.serviceAccountTokenCreator"):
+                for scope in ("*", "attribute.actor/chee-su", "group/any"):
+                    self.cloud = FakeGcloud()
+                    self.run_script("--apply")
+                    self.cloud.add(self.cloud.accounts[c.dev_dispatch_account(name)], role,
+                                   FakeGcloud.pool_member("mypage-dev-" + name, scope))
+                    with self.subTest(component=name, role=role, scope=scope):
+                        self.run_script("--revoke", "--apply")
+                        self.assertNotIn("workloadIdentityPools/mypage-dev-", json.dumps(self.cloud.accounts))
+
+    def test_revoke_fails_when_any_other_path_to_the_accounts_remains(self):
+        backend_account = c.release_account("backend")
+        old_pool = FakeGcloud.pool_member("mypage-backend")
+        dev_pool = FakeGcloud.pool_member("mypage-dev-backend")
+        cases = {
+            "owner-pool-wide": lambda cloud: cloud.add(cloud.accounts[backend_account], identity.FEDERATION_ROLE, old_pool),
+            "conditional": lambda cloud: cloud.accounts[backend_account].append(
+                {"role": identity.FEDERATION_ROLE, "members": [dev_pool], "condition": {"expression": "true"}}),
+            "project": lambda cloud: cloud.add(cloud.project, "roles/viewer", dev_pool),
+            "registry": lambda cloud: cloud.add(cloud.repository, "roles/artifactregistry.reader", dev_pool),
+        }
+        for name, change in cases.items():
+            self.cloud = FakeGcloud()
+            self.run_script("--apply")
+            change(self.cloud)
+            with self.subTest(case=name):
+                with self.assertRaisesRegex(c.ContractError, "dev-identity-revoke-remaining"):
+                    self.run_script("--revoke", "--apply")
+                # 失敗として知らせる場合も、外せる許可は先に外してある。
+                self.assertFalse(set(c.dev_dispatch_members("backend")) & {
+                    member for item in self.cloud.accounts[backend_account] for member in item["members"]})
+                with self.assertRaisesRegex(c.ContractError, "dev-identity-revoke-remaining"):
+                    self.run_script("--revoke")
+
+    def test_an_extra_provider_beside_the_enabled_one_stops(self):
+        for name in ("backend", "hosting", "image"):
+            self.cloud = FakeGcloud()
+            self.run_script("--apply")
+            self.cloud.pools["mypage-dev-" + name]["another"] = {"attributeCondition": "true"}
+            for arguments in ([], ["--apply"]):
+                with self.subTest(component=name, arguments=arguments), \
+                        self.assertRaisesRegex(c.ContractError, "dev-identity-extra-provider"):
+                    self.run_script(*arguments)
 
     def test_unexpected_cloud_state_stops_before_any_write(self):
         member = "serviceAccount:" + c.dev_dispatch_account("image")
@@ -408,17 +468,39 @@ class IdentityScriptTest(unittest.TestCase):
             return mutate
 
         cases = {
-            "provider-drift": lambda cloud: cloud.pools["mypage-backend"].update(
-                {c.DEV_DISPATCH_PROVIDER: {"attributeCondition": "true"}}),
+            "provider-drift": lambda cloud: cloud.pools.update(
+                {"mypage-dev-backend": {c.DEV_DISPATCH_PROVIDER: {"attributeCondition": "true"}}}),
+            "missing-owner-provider": lambda cloud: cloud.pools["mypage-hosting"].clear(),
             "missing-backend": lambda cloud: cloud.accounts.pop(c.release_account("backend")),
-            "missing-hosting-pool": lambda cloud: cloud.pools.pop("mypage-hosting"),
+            "project-wide-impersonation": lambda cloud: cloud.add(
+                cloud.project, "roles/iam.serviceAccountTokenCreator", cloud.pool_member("another")),
+            "project-dev-pool": lambda cloud: cloud.add(cloud.project, "roles/viewer", cloud.pool_member("mypage-dev-image")),
             "image-other-registry-role": with_image(lambda cloud: cloud.add(
                 cloud.repository, "roles/artifactregistry.admin", member)),
             "image-project-role": with_image(lambda cloud: cloud.add(cloud.project, "roles/editor", member)),
             "image-key": with_image(lambda cloud: cloud.keys.append({"name": "key"})),
             "image-other-user": with_image(lambda cloud: cloud.add(
                 cloud.accounts[c.dev_dispatch_account("image")], identity.FEDERATION_ROLE, "allUsers")),
+            "image-service-account-user": with_image(lambda cloud: cloud.add(
+                cloud.accounts[c.dev_dispatch_account("image")], "roles/iam.serviceAccountUser", "user:someone")),
         }
+        for pool in ("mypage-backend", "mypage-dev-hosting"):
+            cases["extra-provider-" + pool] = lambda cloud, pool=pool: cloud.pools.setdefault(pool, {}).update(
+                {"another": {"attributeCondition": "true"}})
+        # 既存の配備用の SA に、広い許可・別の pool・別の利用者・別のロールの許可が残っている場合。
+        for component in ("backend", "hosting"):
+            for name, role, grant in (
+                    ("pool-wide", identity.FEDERATION_ROLE, FakeGcloud.pool_member("mypage-" + component)),
+                    ("dev-pool-wide", identity.FEDERATION_ROLE, FakeGcloud.pool_member("mypage-dev-" + component)),
+                    ("attribute", identity.FEDERATION_ROLE, FakeGcloud.pool_member("mypage-" + component, "attribute.actor/chee-su")),
+                    ("other-pool", identity.FEDERATION_ROLE, FakeGcloud.pool_member("another", "subject/x", "principal")),
+                    ("other-actor", identity.FEDERATION_ROLE, c.release_member(component).replace(":54093651", ":370935761")),
+                    ("token-creator", "roles/iam.serviceAccountTokenCreator", c.release_member(component)),
+                    ("everyone", "roles/iam.serviceAccountUser", "allAuthenticatedUsers")):
+                cases[component + "-" + name] = lambda cloud, component=component, role=role, grant=grant: cloud.add(
+                    cloud.accounts[c.release_account(component)], role, grant)
+            cases[component + "-conditional"] = lambda cloud, component=component: cloud.accounts[
+                c.release_account(component)][0].update(condition={"expression": "true"})
         for name, mutate in cases.items():
             self.cloud = FakeGcloud()
             mutate(self.cloud)
