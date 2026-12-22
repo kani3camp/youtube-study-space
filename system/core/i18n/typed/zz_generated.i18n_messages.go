@@ -421,6 +421,11 @@ func HintSeatNumber(seatLabel string, seatCommand string, clearCommand string) s
 	return engine.TranslateDefault("hint:seat-number", seatLabel, seatCommand, clearCommand)
 }
 
+// HintFirstChatWelcome: key "hint:first-chat-welcome"
+func HintFirstChatWelcome(inCommand string, outCommand string) string {
+	return engine.TranslateDefault("hint:first-chat-welcome", inCommand, outCommand)
+}
+
 // ParseInvalidSeatId: key "parse:invalid-seat-id"
 func ParseInvalidSeatId() string {
 	return engine.TranslateDefault("parse:invalid-seat-id")

@@ -99,7 +99,8 @@ func newChatRoom(t *testing.T) *chatRoom {
 // say は user の発言を1件処理し、その発言への返信を返す。
 func (r *chatRoom) say(user chatUser, message string) ([]string, error) {
 	before := len(r.chat.Messages())
-	err := r.app.ProcessMessage(context.Background(), NGWordConfig{}, message, user.id, user.name, "https://example.com/"+user.id, user.isModerator, false, user.member)
+	ctx := WithSourceLiveChatID(context.Background(), firstChatLiveChatID)
+	err := r.app.ProcessMessage(ctx, NGWordConfig{}, message, user.id, user.name, "https://example.com/"+user.id, user.isModerator, false, user.member)
 	return r.chat.Messages()[before:], err
 }
 
@@ -269,18 +270,39 @@ func TestProcessMessageSessionFromEnterToExit(t *testing.T) {
 	assert.True(t, user.LastExited.Equal(start.Add(70*time.Minute)))
 }
 
-// 初めての発言は、コマンドでなくても利用者として登録する。2回目以降の発言は登録日を変えない。
-func TestProcessMessageRegistersUserOnFirstMessageOnly(t *testing.T) {
+// 初めての通常発言で利用者を登録して歓迎し、2回目以降の発言では登録日を変えない。
+func TestProcessMessageWelcomesOnlyFirstOrdinaryMessage(t *testing.T) {
 	r := newChatRoom(t)
+	viewer := chatUser{id: firstChatTargetUserA, name: "テストユーザー"}
 	registeredAt := r.now
-	for range 2 {
-		replies, err := r.say(chatViewer, "こんにちは")
-		require.NoError(t, err)
-		assert.Empty(t, replies)
-		assert.True(t, r.user(chatViewer).RegistrationDate.Equal(registeredAt))
-		r.now = r.now.Add(24 * time.Hour)
-	}
+
+	assert.Equal(t, firstChatWelcomeReply, r.mustSay(viewer, "こんにちは"))
+	assert.Empty(t, r.seatOf(viewer))
+	assert.True(t, r.user(viewer).RegistrationDate.Equal(registeredAt))
+	assert.True(t, r.user(viewer).LastEntered.IsZero())
+
+	r.now = r.now.Add(24 * time.Hour)
+	replies, err := r.say(viewer, "こんにちは")
+	require.NoError(t, err)
+	assert.Empty(t, replies)
+	assert.True(t, r.user(viewer).RegistrationDate.Equal(registeredAt))
 	assert.Len(t, readAll[repository.UserDoc](r, repository.USERS, firestore.DocumentID), 1)
+}
+
+func TestProcessMessageFirstInRepliesOnlyWithEntryAndOutHint(t *testing.T) {
+	r := newChatRoom(t)
+	viewer := chatUser{id: firstChatTargetUserA, name: "テストユーザー"}
+
+	reply := r.mustSay(viewer, "!in")
+	assert.True(t, strings.HasPrefix(reply, "@テストユーザー さんが作業を始めました"), "%q", reply)
+	assert.True(t, strings.HasSuffix(reply, "終わるときは「!out」で退室できます🚪"), "%q", reply)
+	assert.NotContains(t, reply, "ようこそ")
+	assert.NotEmpty(t, r.seatOf(viewer))
+	assert.True(t, r.user(viewer).LastEntered.Equal(r.now))
+
+	replies, err := r.say(viewer, "こんにちは")
+	require.NoError(t, err)
+	assert.Empty(t, replies)
 }
 
 // 退室の方法の一言は、初めて入室したときの返信にだけ足し、退室した後の入室には足さない。一般席とメンバー席で同じ扱いにする。
@@ -295,8 +317,9 @@ func TestProcessMessageSuggestsOutOnlyOnFirstEntry(t *testing.T) {
 		{chatViewer, "!1"},
 		{chatMember, "/1"},
 	} {
-		_, err := r.say(tc.user, "こんにちは") // コマンドでない発言は、登録だけして返信しない
+		replies, err := r.say(tc.user, "こんにちは") // 歓迎を出さない組の利用者も登録する。
 		require.NoError(t, err)
+		assert.Empty(t, replies)
 		first := r.mustSay(tc.user, tc.command)
 		assert.True(t, strings.HasSuffix(first, hint), "初めての入室: %s", first)
 		r.now = r.now.Add(10 * time.Minute)

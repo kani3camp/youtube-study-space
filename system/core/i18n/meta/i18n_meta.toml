@@ -116,6 +116,7 @@ clear-work = ["username: string", "seat: string"]
 add-prefix = ["example: string"]
 in-seat-number = ["seatCommand: string", "inCommand: string"]
 seat-number = ["seatLabel: string", "seatCommand: string", "clearCommand: string"]
+first-chat-welcome = ["inCommand: string", "outCommand: string"]
 
 [parse]
 "isolated-!" = []

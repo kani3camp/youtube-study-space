@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -370,4 +371,29 @@ func hasLogLevel(entries []map[string]any, level string) bool {
 		}
 	}
 	return false
+}
+
+func TestPostMessageOnceChecksLengthAndRecordsEndedChat(t *testing.T) {
+	const chatID = "source-chat"
+	var posts atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		posts.Add(1)
+		var message youtube.LiveChatMessage
+		if assert.NoError(t, json.NewDecoder(r.Body).Decode(&message)) && assert.NotNil(t, message.Snippet) {
+			assert.Equal(t, chatID, message.Snippet.LiveChatId)
+			assert.Equal(t, strings.Repeat("席", MaxLiveChatMessageLength), message.Snippet.DisplayMessage)
+		}
+		writeGoogleAPIError(t, w, http.StatusForbidden, "liveChatEnded")
+	}))
+	t.Cleanup(server.Close)
+	bot := &YoutubeLiveChatBot{BotYoutubeService: newTestYouTubeService(t, server)}
+
+	assert.Error(t, bot.PostMessageOnce(t.Context(), chatID, ""))
+	assert.Error(t, bot.PostMessageOnce(t.Context(), chatID, strings.Repeat("席", MaxLiveChatMessageLength+1)))
+	assert.Zero(t, posts.Load())
+
+	ctx, recorder := WithPostSkipRecorder(t.Context())
+	assert.NoError(t, bot.PostMessageOnce(ctx, chatID, strings.Repeat("席", MaxLiveChatMessageLength)))
+	assert.True(t, recorder.Skipped())
+	assert.Equal(t, int32(1), posts.Load())
 }
