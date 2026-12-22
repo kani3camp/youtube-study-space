@@ -1,20 +1,20 @@
 # AGENTS.md
 
-This file is the repository-wide operating contract for coding agents. Tool-specific instruction files must defer to this file and contain only tool-specific additions. Keep product/user documentation in the relevant README or docs, and keep volatile runtime/tool versions in their canonical config files instead of duplicating them here.
+This file is the repository-wide operating contract for coding agents. Tool-specific instruction files must defer to this file and contain only tool-specific additions. Keep product/user documentation in the relevant README or docs.
 
 ## Communication and Safety
 
 - ユーザーへの説明、PRでのやり取り、プロジェクトのドキュメントは、別の指定がない限り日本語で記述する。
 - External mutations require user authorization. The standing authorization under **Merge boundary** covers only PR merges within the assigned scope. It grants no authority for other external operations. A direct request to create/edit/push a branch, commit, pull request, deploy, or other external state counts as authorization for the requested scope; do not ask again for the same operation. Obtain new authorization before expanding beyond that scope or performing a materially different destructive/production operation.
 - Do not expose, log, copy, or move credentials/secrets into client-readable locations.
-- Preserve important `NOTE` comments. Do not commit temporary or review-only comments; put review context in the PR description or review comments instead.
+- Preserve important `NOTE` comments.
 
 ## Start Every Task
 
 1. Read `README.md`, this file, and only the task-relevant package/docs files.
 2. Start normal development work from the latest `dev` on a **fresh branch for that PR**. Never reuse the head branch of a merged or closed PR for new work.
-3. If the work fits one PR, target `dev`.
-4. If the work intentionally spans multiple PRs, create a dedicated integration branch first and target each PR at that branch (or stack them on predecessors inside that dedicated branch). Name the integration branch and any stacked predecessor branches under `integration/`. Document the stack/order in every affected PR. Do not create a chain whose final integration depends on merging intermediate PRs directly into `dev`.
+3. If the work fits one PR, target `dev`, not `main`, unless the user explicitly requests another base. Set the base explicitly when creating the PR.
+4. If the work intentionally spans multiple PRs, create a dedicated integration branch first and target each PR at that branch (or stack them on predecessors inside that dedicated branch). Name the integration branch and any stacked predecessor branches under `integration/`. Document the stack, its order, and the base relationship in every affected PR. Do not use `dev` as the merge target for the intermediate PRs, and do not create a chain whose final integration depends on merging them directly into `dev`.
 5. Before substantial implementation, establish a task contract in working notes:
    - **Goal**: observable outcome.
    - **Invariants**: behavior/data/security/UX that must stay true.
@@ -46,11 +46,11 @@ Do not hard-code volatile versions or duplicate package metadata in agent guidan
 Major areas:
 
 - `system/`: Go backend, repository/application logic, batch/Lambda entrypoints. See [`system/AI_COLLABORATION_GUIDE.md`](system/AI_COLLABORATION_GUIDE.md) for package-specific details.
-- `youtube-monitor/`: Next.js livestream UI. **It currently also participates in max-seat control**, so layout changes are not always display-only. Read `youtube-monitor/README.md` and `docs/development/architecture.md` before changing room/seat layout behavior.
+- `youtube-monitor/`: Next.js livestream UI. **It currently also participates in max-seat control**, so layout changes are not always display-only.
 - `mypage/`: React/TypeScript/Vite frontend for MyPage (`mypage/README.md`, `docs/mypage/README.md`).
 - `firebase/`: Firestore rules and emulator configuration.
 - `aws-cdk/`: AWS infrastructure.
-- `infra/`: Terraform infrastructure for GCP (`infra/gcp/`), MyPage Cloud Run/API platform (`infra/mypage-platform/`), and MyPage OAuth TTL (`infra/mypage-oauth-ttl/`). Read [`infra/gcp/README.md`](infra/gcp/README.md) and [`infra/gcp/docs/terraform-authentication-boundary.md`](infra/gcp/docs/terraform-authentication-boundary.md) before changing GCP Terraform or authenticated workflow contracts.
+- `infra/`: Terraform infrastructure for GCP (`infra/gcp/`), MyPage Cloud Run/API platform (`infra/mypage-platform/`), and MyPage OAuth TTL (`infra/mypage-oauth-ttl/`).
 - `docs-site/`: Docusaurus documentation.
 - `tools/`: standalone operational/development tools.
 
@@ -65,7 +65,7 @@ Read these before changing the corresponding behavior:
 | Seat state/allocation semantics | [`formal-spec/README.md`](formal-spec/README.md), [`formal-spec/fsl/README.md`](formal-spec/fsl/README.md) | Distinguishes executable/linked specifications from specifications that are not yet connected to implementation tests. Never weaken a specification just to make CI pass. |
 | Firestore repository/application semantics | [`firebase/README.md`](firebase/README.md) | Distinguishes normal Go tests, Firestore Emulator integration tests, and client security-rule behavior. |
 | Data storage, forwarding, retention, or deletion | [`docs/privacy/`](docs/privacy/) | Privacy runbooks define retained vs retired data paths and migration constraints. |
-| Monitor layout or room definitions | [`youtube-monitor/README.md`](youtube-monitor/README.md), [`docs/development/architecture.md`](docs/development/architecture.md) | The monitor computes desired seat counts and may send control requests. |
+| Monitor room/seat layout behavior or room definitions | [`youtube-monitor/README.md`](youtube-monitor/README.md), [`docs/development/architecture.md`](docs/development/architecture.md) | The monitor computes desired seat counts and may send control requests. |
 | MyPage frontend, API, or release config | マイページの意思決定の照合（下記）、[`docs/mypage/README.md`](docs/mypage/README.md), [`docs/mypage/release/README.md`](docs/mypage/release/README.md) | Distinguishes product decisions, implemented behavior, credentialless release-config checks, and live-environment E2E/release gates. Local checks do not prove live readiness or release approval. |
 | AWS CDK / OIDC deploy path | [`aws-cdk/README.md`](aws-cdk/README.md), [`docs/development/ci-cd-workflows.md`](docs/development/ci-cd-workflows.md) | Defines OIDC trust conditions, production least-privilege execution role and `diff`/`deploy` separation, pre-execution change-set inspection, and `deploy-path` guard boundaries. |
 | GCP / MyPage Terraform & authenticated workflows | [`infra/gcp/README.md`](infra/gcp/README.md), [`infra/mypage-platform/README.md`](infra/mypage-platform/README.md), [`infra/gcp/docs/terraform-authentication-boundary.md`](infra/gcp/docs/terraform-authentication-boundary.md) | Separates credentialless local/CI validation from owner-authenticated normal/protected Plan/Apply boundaries, isolated per-environment States, Environment/OIDC trust, protected destructive changes, and non-secret input rules. |
@@ -83,7 +83,7 @@ Read these before changing the corresponding behavior:
 
 Generation may be probabilistic; acceptance must be deterministic whenever practical.
 
-When implementation or review reveals a repeatable failure mode, fix the instance and then choose the cheapest reliable prevention layer:
+When implementation or review reveals a repeatable failure mode, fix the instance and, as part of completing that fix, choose the cheapest reliable prevention layer:
 
 1. regression/integration/contract test for observable behavior;
 2. security rule, schema, or data constraint for access/data invariants;
@@ -107,13 +107,13 @@ golangci-lint run --timeout=5m --config=.golangci.yml
 I18N_BASELINE=ja go generate ./...
 ```
 
-After generation, verify there is no unintended generated diff. For Firestore repository/application behavior that depends on Emulator semantics, run the repository's emulator script when applicable **from the repository root**:
+When changing i18n source, locales, or generation, regenerate the typed artifacts. After generation, verify there is no unintended generated diff. For Firestore repository/application behavior that depends on Emulator semantics, run the repository's emulator script when applicable **from the repository root**:
 
 ```sh
 bash .github/scripts/run-firestore-integration-tests.sh
 ```
 
-For transactional behavior, verify both commit and rollback/atomicity where failure can leave partial state. Preserve error identity with wrapping that still supports `errors.Is` when callers depend on it.
+For transactional behavior, verify both commit and rollback/atomicity where failure can leave partial state.
 
 `go run ./cmd/youtube-bot` is **not** a normal verification command. It connects to configured external services and can post notifications/chat responses and mutate state. Use it only when the requested verification explicitly includes an authorized real-environment smoke test, after confirming the target project.
 
@@ -176,11 +176,9 @@ bash infra/mypage-platform/scripts/check-local.sh
 bash infra/mypage-oauth-ttl/scripts/check-local.sh
 ```
 
-`infra/mypage-platform/scripts/check-local.sh` runs the `infra/mypage-platform/{tests,scripts}` unit tests, `terraform fmt -check -diff -recursive infra/mypage-platform`, cross-root/environment `.terraform.lock.hcl` `cmp` checks, `init -backend=false -input=false -lockfile=readonly` / `validate` / `test` for `dev` and `prod`, and the native contract checks (`check-foundation-native.py`, `check-read-metrics-native.py`, and `check-secret-rotation-native.py`). For `infra/gcp/`, see [`infra/gcp/README.md`](infra/gcp/README.md) for the matching credentialless `fmt`/`init`/`validate` and Python contract test commands.
+For `infra/gcp/`, run the credentialless `fmt`/`init`/`validate` and Python contract test commands listed under「ローカル検証」in [`infra/gcp/README.md`](infra/gcp/README.md), and read `.github/ci-validation/validate.sh` for the static and native validation suites that CI runs.
 
 Do not run authenticated `terraform apply` or mutate remote State unless explicitly authorized; normal Plan/Apply runs through the protected GitHub Actions workflow (`terraform.yml`).
-
-For `infra/gcp/`, also read `.github/ci-validation/validate.sh` for the static and native validation suites (`terraform fmt -check -recursive infra/gcp`, `terraform validate`, and the Python/native contract tests).
 
 ### Documentation (`docs-site/` and repository docs)
 
@@ -205,15 +203,14 @@ A new file/path that should trigger existing validation must be classified by CI
 
 ## Implementation Rules That Matter Across the Repository
 
-- Include useful context when returning external/dependency errors; preserve unwrap/error identity when required.
+- Include useful context when returning external/dependency errors. When callers depend on error identity, preserve it (in Go, wrap so that `errors.Is` still works).
 - Use Firestore transactions where a business invariant spans multiple reads/writes or collections.
 - Keep server-only configuration and credentials behind server authorization boundaries. A public client contract should expose only the minimum explicit fields it needs.
-- When changing i18n source/locales/generation, regenerate typed artifacts and verify the generated diff.
 - Avoid unrelated refactors in a behavioral/security fix unless they are required to make the invariant enforceable.
 
 ## Pull Requests
 
-- Normal development PRs target `dev`, not `main`, unless the user explicitly requests another base.
+- Choose the base branch, and structure work split across multiple PRs, as described in **Start Every Task** steps 3 and 4.
 - **Merge boundary**:
   - **Standing authorization**: Within the scope of work assigned by the owner, agents may merge PRs under the three tiers below, subject to all common merge conditions. An explicit hold, refusal, or narrower instruction from the owner takes precedence, even after approval.
   - **Identity and owner approval**: Agents act on GitHub only through the AI machine account (a write collaborator with no ruleset bypass), never through the owner's account. **Owner approval** means an `APPROVED` GitHub review by the repository owner (`kani3camp`, matched by immutable user ID) whose `commit_id` equals the PR's current `head` SHA, with no later owner review that is not an approval. Reviews by the machine account or any other account never count as owner approval. Agents post reviews as `COMMENT` only (never `APPROVE` or `REQUEST_CHANGES`) and never dismiss reviews.
@@ -243,13 +240,10 @@ A new file/path that should trigger existing validation must be classified by CI
     5. **Immediate, direct, SHA-pinned merge into the base only**: Merge only when the PR can be merged **immediately and directly into its base** with explicit `head` SHA verification (e.g., `gh pr merge --match-head-commit <SHA>`). `--match-head-commit` pins only the `head`; confirm the `base` separately immediately before merging. If merging would defer execution (such as GitHub auto-merge `--auto` or merge queue enrollment), or if the merge target cannot be guaranteed to remain that base at merge time, fail closed and leave merging to a human.
     6. **GitHub agrees without bypass**: GitHub shows the PR as mergeable for the machine account (`mergeStateStatus`, and `reviewDecision` when a review is required). Never use admin or bypass merges.
   - Creation, review, and updating remain allowed within authorized scope. Deploy, Terraform, and other credentialed workflows are dispatched by the owner; agents prepare the workflow, ref, and inputs and do not dispatch them.
-- When creating a normal development PR, set `dev` explicitly as the base rather than relying on the repository default.
-- For work split across multiple PRs, use a dedicated integration branch as described in **Start Every Task**. Do not use `dev` as the merge target for the intermediate PRs. Agent merges of intermediate PRs follow **Merge boundary** above.
 - Keep commits and PRs coherent. Split independent concerns rather than creating a review mega-bundle.
 - PR descriptions should state the goal, key invariants/non-goals, migration/deploy ordering when relevant, and the checks actually run.
 - Never claim a check ran locally when it only ran in GitHub Actions.
-- For stacked/integration-branch PRs, show the stack and base relationship clearly. Before merging/rebasing, re-check that each PR contains only its intended delta.
-- If review uncovers a repeatable defect, include the prevention-layer decision (test/lint/CI/rules/architecture/instruction) as part of completing the fix.
+- Before merging/rebasing stacked/integration-branch PRs, re-check that each PR contains only its intended delta.
 
 ## Pull Request Reviews
 
