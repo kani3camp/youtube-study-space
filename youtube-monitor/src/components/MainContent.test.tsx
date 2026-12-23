@@ -6,6 +6,7 @@ import { Constants } from '../lib/constants'
 import { getAllRooms } from '../rooms/rooms-config'
 import type { Seat } from '../types/api'
 import Seats from './MainContent'
+import { RENDER_RETRY_MAX_DELAY_MS } from './RecoveringErrorBoundary'
 import type RoomPages from './RoomPages'
 
 const roomPagesMock = vi.hoisted(() =>
@@ -169,6 +170,28 @@ describe('MainContent paging', () => {
 		roomPagesMock.mock.lastCall?.[0].pages.flatMap((page, index) =>
 			page.display ? [index + 1] : [],
 		)
+
+	test('keeps paging through the other rooms while one seat cannot be rendered', () => {
+		vi.spyOn(console, 'error').mockImplementation(() => undefined)
+		const brokenSeat = {
+			...seatedUser(1),
+			entered_at: undefined,
+		} as unknown as Seat
+		const { rerender } = render(
+			<Seats data={pagesData([], [brokenSeat])} onReadError={vi.fn()} />,
+		)
+		// 表示できない1番目の部屋だけが抜け、ほかの部屋へは予定どおり切り替わる。
+		expect(screen.queryByText('!1')).not.toBeInTheDocument()
+		passOccupiedRoom()
+		expect(displayedPages()).toEqual([2])
+		passEmptyRoom()
+		expect(displayedPages()).toEqual([3])
+		expect(screen.getByText('/1')).toBeVisible()
+
+		rerender(<Seats data={pagesData()} onReadError={vi.fn()} />)
+		advanceMilliseconds(RENDER_RETRY_MAX_DELAY_MS)
+		expect(screen.getByText('!1')).toBeInTheDocument()
+	})
 
 	test('pages automatically through general and member rooms when the query page is not an integer', () => {
 		routerQuery.page = '1.5'
