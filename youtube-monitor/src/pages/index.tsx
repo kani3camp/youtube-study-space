@@ -6,9 +6,17 @@ import Seats from '../components/MainContent'
 import MonitorAccessStatus from '../components/MonitorAccessStatus'
 import MonitorAuthGate from '../components/MonitorAuthGate'
 import MonitorScreen from '../components/MonitorScreen'
+import RecoveringErrorBoundary from '../components/RecoveringErrorBoundary'
 import { useMonitorFirestoreData } from '../hooks/use-monitor-firestore-data'
 import { useTimeTheme } from '../hooks/use-time-theme'
 import { reportMonitorAccessIssue } from '../lib/monitor-access-issues'
+
+const unavailableStatus = (
+	<MonitorAccessStatus
+		title="配信画面を表示できません"
+		detail="ライブチャット、または緊急連絡フォームからご連絡ください。"
+	/>
+)
 
 export const Monitor: FC = () => {
 	const monitorData = useMonitorFirestoreData()
@@ -22,12 +30,7 @@ export const Monitor: FC = () => {
 	}, [readFailure])
 
 	if (readFailure) {
-		return (
-			<MonitorAccessStatus
-				title="配信画面を表示できません"
-				detail="ライブチャット、または緊急連絡フォームからご連絡ください。"
-			/>
-		)
+		return unavailableStatus
 	}
 
 	return (
@@ -35,15 +38,21 @@ export const Monitor: FC = () => {
 			presentation={presentation}
 			menuItems={monitorData.menuItems}
 			bgm={<BgmPlayer />}
-			rooms={<Seats data={monitorData} onReadError={monitorData.onReadError} />}
+			rooms={
+				<RecoveringErrorBoundary name="rooms">
+					<Seats data={monitorData} onReadError={monitorData.onReadError} />
+				</RecoveringErrorBoundary>
+			}
 		/>
 	)
 }
 
 const Home: FC = () => (
-	<MonitorAuthGate>
-		<Monitor />
-	</MonitorAuthGate>
+	<RecoveringErrorBoundary name="monitor" fallback={unavailableStatus}>
+		<MonitorAuthGate>
+			<Monitor />
+		</MonitorAuthGate>
+	</RecoveringErrorBoundary>
 )
 
 export const getStaticProps: GetStaticProps = async ({ locale }) => ({
