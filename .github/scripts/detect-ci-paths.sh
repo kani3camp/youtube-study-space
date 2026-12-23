@@ -107,6 +107,10 @@ classify_path() {
 				system/core/seatcapacity/*.json)
 					youtube_monitor=true
 					;;
+				# The YouTube monitor tests read the shared menu catalog golden cases.
+				system/core/menucatalog/*.json)
+					youtube_monitor=true
+					;;
 			esac
 			matched=true
 			;;

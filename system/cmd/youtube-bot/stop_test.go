@@ -432,3 +432,25 @@ func (h blockedHandler) Handle(context.Context, slog.Record) error {
 func (h blockedHandler) WithAttrs([]slog.Attr) slog.Handler { return h }
 
 func (h blockedHandler) WithGroup(string) slog.Handler { return h }
+
+// 注文メニューの一覧は、毎周のチャット取得の前に読み直す（読み直すかどうかの間隔の判断は呼び出し先が行う）。
+func TestChatLoopRefreshesMenuCatalogBeforeEachFetch(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		stopCtx, stop := context.WithCancel(t.Context())
+		defer stop()
+		var calls []string
+		app := &fakeChatApp{list: func() ([]*youtube.LiveChatMessage, error) {
+			calls = append(calls, "fetch")
+			if len(calls) == 4 {
+				stop()
+			}
+			return nil, nil
+		}}
+		loop := newTestLoop(app)
+		loop.refreshMenuCatalog = func(context.Context) { calls = append(calls, "refresh") }
+
+		loop.run(context.WithoutCancel(stopCtx), stopCtx)
+
+		assert.Equal(t, []string{"refresh", "fetch", "refresh", "fetch"}, calls)
+	})
+}

@@ -60,6 +60,8 @@ assert_exact_groups "system firestore_integration" system/cmd/mypage-server/main
 assert_exact_groups "system firestore_integration youtube_monitor" system/core/seatcapacity/room-capacities.json
 assert_exact_groups "system firestore_integration youtube_monitor" system/core/seatcapacity/testdata/desired-seats-golden.json
 assert_exact_groups "system firestore_integration" system/core/seatcapacity/seatcapacity.go
+assert_exact_groups "system firestore_integration youtube_monitor" system/core/menucatalog/testdata/menu-catalog-golden.json
+assert_exact_groups "system firestore_integration" system/core/menucatalog/catalog.go
 assert_exact_groups "system firestore_integration" system/cmd/mypage-metadata-cleanup/main.go
 assert_exact_groups "system firestore_integration" system/scripts/check-mypage-operator-image.sh
 assert_exact_groups "system firestore_integration aws_cdk" system/Dockerfile.mypage-maintenance-operator

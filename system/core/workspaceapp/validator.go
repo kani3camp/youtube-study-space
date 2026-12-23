@@ -70,10 +70,8 @@ func (app *WorkspaceApp) ValidateIn(command utils.CommandDetails) string {
 
 	// メニュー番号
 	if command.InOption.MinWorkOrderOption.IsOrderSet {
-		num := command.InOption.MinWorkOrderOption.OrderNum
-		expect := 0 < num && num <= len(app.SortedMenuItems)
-		if !expect {
-			return i18nmsg.ValidateInvalidMenuNumberRange(len(app.SortedMenuItems))
+		if msg := app.validateMenuNumber(command.InOption.MinWorkOrderOption.OrderNum); msg != "" {
+			return msg
 		}
 	}
 
@@ -233,10 +231,8 @@ func (app *WorkspaceApp) ValidateResume(_ utils.CommandDetails) string {
 
 func (app *WorkspaceApp) ValidateOrder(command utils.CommandDetails) string {
 	if !command.OrderOption.ClearFlag {
-		num := command.OrderOption.IntValue
-		expect := 0 < num && num <= len(app.SortedMenuItems)
-		if !expect {
-			return i18nmsg.ValidateInvalidMenuNumberRange(len(app.SortedMenuItems))
+		if msg := app.validateMenuNumber(command.OrderOption.IntValue); msg != "" {
+			return msg
 		}
 	}
 

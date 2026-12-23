@@ -46,6 +46,10 @@ type WorkspaceApp struct {
 
 	SortedMenuItems []repository.MenuDoc // メニューコードで昇順ソートして格納
 
+	// menuCatalog は、公開された注文メニューの一覧。nil のときは SortedMenuItems の位置で注文を解決する。
+	// ConfigureMenuCatalog だけが設定する。
+	menuCatalog menuCatalogSource
+
 	nowFunc func() time.Time // テストの時刻注入用
 
 	// missingPrefixHints は `!` の付け忘れへの案内と、席番号の案内（replySeatNumberHint）が共有する返信頻度の制限（メモリ上のみ）。

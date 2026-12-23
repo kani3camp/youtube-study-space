@@ -174,6 +174,7 @@ func (app *WorkspaceApp) enterOrMoveSeat(ctx context.Context, inOption *utils.In
 
 		var totalOrderCount int64
 		var targetMenuItem repository.MenuDoc
+		var menuUnavailable *usecase.MenuUnavailable
 		var orderLimitExceeded bool
 		if option.MinWorkOrderOption.IsOrderSet {
 			// メンバーでない場合は、本日の注文回数をチェック
@@ -184,9 +185,9 @@ func (app *WorkspaceApp) enterOrMoveSeat(ctx context.Context, inOption *utils.In
 			orderLimitExceeded = !app.ProcessedUserIsMember && totalOrderCount >= int64(app.Configs.Constants.MaxDailyOrderCount)
 
 			if !orderLimitExceeded {
-				targetMenuItem, err = app.GetMenuItemByNumber(option.MinWorkOrderOption.OrderNum)
+				targetMenuItem, menuUnavailable, err = app.resolveMenuOrder(option.MinWorkOrderOption.OrderNum)
 				if err != nil {
-					return fmt.Errorf("in GetMenuItemByNumber(): %w", err)
+					return fmt.Errorf("in resolveMenuOrder(): %w", err)
 				}
 			}
 		}
@@ -205,6 +206,9 @@ func (app *WorkspaceApp) enterOrMoveSeat(ctx context.Context, inOption *utils.In
 		if option.MinWorkOrderOption.IsOrderSet {
 			if orderLimitExceeded {
 				result.Add(usecase.OrderLimitExceeded{MaxDailyOrderCount: app.Configs.Constants.MaxDailyOrderCount})
+			} else if menuUnavailable != nil {
+				// 入室や席移動は成功させ、注文だけを案内する。席のメニューは変えず、注文履歴も作らない。
+				result.Add(*menuUnavailable)
 			} else {
 				if isInRoom {
 					currentSeat.SetMenuCode(targetMenuItem.Code)
@@ -1039,9 +1043,13 @@ func (app *WorkspaceApp) Order(ctx context.Context, orderOption *utils.OrderOpti
 			return nil
 		}
 
-		targetMenuItem, err := app.GetMenuItemByNumber(orderOption.IntValue)
+		targetMenuItem, menuUnavailable, err := app.resolveMenuOrder(orderOption.IntValue)
 		if err != nil {
-			return fmt.Errorf("in GetMenuItemByNumber: %w", err)
+			return fmt.Errorf("in resolveMenuOrder: %w", err)
+		}
+		if menuUnavailable != nil {
+			result.Add(*menuUnavailable)
+			return nil
 		}
 
 		// 注文履歴を作成

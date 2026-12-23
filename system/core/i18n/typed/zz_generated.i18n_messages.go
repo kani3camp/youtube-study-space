@@ -156,6 +156,21 @@ func CommandInTooManyOrders(maxOrderCount int) string {
 	return engine.TranslateDefault("command-in:too-many-orders", maxOrderCount)
 }
 
+// CommandInMenuEnded: key "command-in:menu-ended"
+func CommandInMenuEnded(number int, menuName string) string {
+	return engine.TranslateDefault("command-in:menu-ended", number, menuName)
+}
+
+// CommandInMenuNotFound: key "command-in:menu-not-found"
+func CommandInMenuNotFound(number int) string {
+	return engine.TranslateDefault("command-in:menu-not-found", number)
+}
+
+// CommandInMenuNotLoaded: key "command-in:menu-not-loaded"
+func CommandInMenuNotLoaded() string {
+	return engine.TranslateDefault("command-in:menu-not-loaded")
+}
+
 // CommandInTimeRead: key "command-in:time-read"
 func CommandInTimeRead(timeExpression string, changeCommand string) string {
 	return engine.TranslateDefault("command-in:time-read", timeExpression, changeCommand)
@@ -386,6 +401,21 @@ func CommandOrderOrdered(username string, menuName string, count int64) string {
 	return engine.TranslateDefault("command-order:ordered", username, menuName, count)
 }
 
+// CommandOrderMenuEnded: key "command-order:menu-ended"
+func CommandOrderMenuEnded(username string, number int, menuName string) string {
+	return engine.TranslateDefault("command-order:menu-ended", username, number, menuName)
+}
+
+// CommandOrderMenuNotFound: key "command-order:menu-not-found"
+func CommandOrderMenuNotFound(username string, number int) string {
+	return engine.TranslateDefault("command-order:menu-not-found", username, number)
+}
+
+// CommandOrderMenuNotLoaded: key "command-order:menu-not-loaded"
+func CommandOrderMenuNotLoaded(username string) string {
+	return engine.TranslateDefault("command-order:menu-not-loaded", username)
+}
+
 // CommandOrderCleared: key "command-order:cleared"
 func CommandOrderCleared(username string) string {
 	return engine.TranslateDefault("command-order:cleared", username)
@@ -509,4 +539,9 @@ func ValidateNonOneOrMoreExtendedTime() string {
 // ValidateInvalidMenuNumberRange: key "validate:invalid-menu-number-range"
 func ValidateInvalidMenuNumberRange(maxMenuNumber int) string {
 	return engine.TranslateDefault("validate:invalid-menu-number-range", maxMenuNumber)
+}
+
+// ValidateNonOneOrMoreMenuNumber: key "validate:non-one-or-more-menu-number"
+func ValidateNonOneOrMoreMenuNumber() string {
+	return engine.TranslateDefault("validate:non-one-or-more-menu-number")
 }
