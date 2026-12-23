@@ -41,8 +41,10 @@ describe('monitor Firestore access check', () => {
 
 	test.each([
 		['permission-denied', 'firestore-denied'],
-		['unavailable', 'firestore-error'],
-		['deadline-exceeded', 'firestore-error'],
+		['unavailable', 'unreachable'],
+		['deadline-exceeded', 'unreachable'],
+		['unauthenticated', 'firestore-error'],
+		['failed-precondition', 'firestore-error'],
 		[undefined, 'firestore-error'],
 	])('classifies %s without returning the raw error', async (code, issue) => {
 		mocks.getDocFromServer.mockRejectedValue({
