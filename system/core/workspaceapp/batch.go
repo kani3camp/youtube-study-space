@@ -149,7 +149,7 @@ func (app *WorkspaceApp) OrganizeDBResume(ctx context.Context, isMemberRoom bool
 			// 自動退室予定（Until）に達した席は復帰させず、次の自動退室に任せる。
 			// 復帰させると Until より後に作業が始まり、自動退室までの時間が作業時間に余分に加算される。
 			// 席の読み取りは競合で待たされうるため、判定に使う時刻は読み取りの後に取得する。
-			jstNow := app.currentTime()
+			jstNow := app.timeNotBefore(ctx, seat.CurrentSegmentStartedAt)
 			resume := seat.State == repository.BreakState && seat.CurrentStateUntil.Before(jstNow) && jstNow.Before(seat.Until)
 
 			// 以下書き込みのみ
@@ -159,8 +159,8 @@ func (app *WorkspaceApp) OrganizeDBResume(ctx context.Context, isMemberRoom bool
 				if err != nil {
 					return fmt.Errorf("in GenerateWorkSegment(): %w", err)
 				}
-				if err := app.Repository.CreateWorkSegmentDoc(ctx, tx, breakSegment); err != nil {
-					return fmt.Errorf("in CreateWorkSegmentDoc(): %w", err)
+				if err := app.createWorkSegment(ctx, tx, breakSegment); err != nil {
+					return fmt.Errorf("in createWorkSegment: %w", err)
 				}
 
 				if err := seat.ResumeWork(jstNow, seat.WorkName); err != nil {
