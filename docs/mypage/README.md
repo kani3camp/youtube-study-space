@@ -56,10 +56,17 @@
 
 - 認可には `youtube.readonly` だけを使い、`online` と `select_account` を指定します。Google アカウントの選択を YouTube チャンネルの選択とはみなしません。
 - 認可コードの交換は 1 回だけ行い、付与されたスコープを検証してから、同じ短命のアクセストークンで `mine=true` のチャンネルを取得します。チャンネルがない場合・複数ある場合・次のページがある場合は拒否し、唯一のチャンネルの公開メタデータだけを返します（旧カスタム URL から `@handle` を推測しません）。
-- インスタンス・ストア・レスポンスに YouTube トークンを保存せず、リフレッシュトークンも要求しません（`token source` による更新や再試行も行いません）。コールバックのオリジンをリクエストから作らず、外部へのリダイレクトも追わず、処理全体を 8 秒に制限します。
+- インスタンス・ストア・レスポンスに YouTube トークンを保存せず、リフレッシュトークンも要求しません（`token source` による更新や再試行も行いません）。コールバックのオリジンをリクエストから作らず、外部へのリダイレクトも追わず、本人確認の処理全体を 8 秒に制限します。
+- チャンネルを確かめたら、同じリクエストの中で、利用者が Google に与えた許可を返します（`https://oauth2.googleapis.com/revoke`）。通常のログインと、問い合わせの本人確認のどちらでも行い、トークンの交換後にチャンネルを確かめられなかったときも返します。
+  - 1 回 2 秒で時間切れとし、失敗したら 1 回だけやり直します。2 回とも失敗したら `mypage_oauth_grant_return_failed count=<件数>` を記録します（重なった失敗は 1 行にまとめます。識別子・理由・トークンは出しません）。1 回目が Google に届いていて応答だけ失われた場合も失敗に数えるため、件数は実際より多くなることがあります。
+  - 許可を返せなくても、ログインや本人確認は続けます。チャンネルの確認はその時点で終わっていて、トークンは保存せず 1 時間ほどで切れるため、ここで止めても残る許可は減りません。
+  - Google の取り消しは、同じ Google Cloud プロジェクトの全クライアントに与えた許可に及びます。Bot のクライアントと同じプロジェクトで取り消すと、Bot のアカウントでマイページにログインしたときに Bot の許可まで消えます。Bot のクライアントの場所はコードから分からないため、次の 2 つがそろうときだけ返します。
+    - Firestore の `mypage-maintenance/oauth-grant-return` の `dedicatedClientId`（文字列）が、使っている OAuth クライアント ID と完全に一致する。運営が「Bot などほかの用途のクライアントがないプロジェクトの、マイページ専用のクライアントだ」と確かめてから、手で書く記録です。
+    - クライアント ID の先頭のプロジェクト番号が `MYPAGE_PROJECT_NUMBER` と違う。
+  - 記録はログインのたびに 1 秒以内で読みます。記録がない・一致しないときは返さず、読めなかったときは返さずに失敗として数えます。文書を消すと、配備をせずに次のログインから止まります。返却が動くかどうかは、起動後の最初の本人確認と、変わったときに `mypage_oauth_grant_return enabled=<true|false>` で記録します。クライアントを分ける手順は [MyPage の基盤](../../infra/mypage-platform/README.md) の「OAuth クライアントを別のプロジェクトへ移す」にあります。
 - プロバイダーのレスポンス本文や URL エラーは公開を許可したエラーに変換し、シークレット・認可コード・トークンは公開エラーに出しません。
 
-一次資料: [Google OAuth server flow](https://developers.google.com/youtube/v3/guides/auth/server-side-web-apps) / [channels.list](https://developers.google.com/youtube/v3/docs/channels/list)
+一次資料: [Google OAuth server flow](https://developers.google.com/youtube/v3/guides/auth/server-side-web-apps) / [channels.list](https://developers.google.com/youtube/v3/docs/channels/list) / [トークンの取り消し](https://developers.google.com/identity/protocols/oauth2/web-server#tokenrevoke)
 
 ### DEV の OAuth 失敗診断
 
