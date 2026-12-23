@@ -139,8 +139,8 @@ func RealTimeTotalStudyDurationOfSeat(seat repository.SeatDoc, now time.Time) (t
 
 func RealTimeDailyTotalStudyDurationOfSeat(seat repository.SeatDoc, now time.Time) (time.Duration, error) {
 	var duration time.Duration
-	// 今のstateになってから日付が変っている可能性
-	if timeutil.DateEqualJST(seat.CurrentStateStartedAt, now) { // 日付変わってない
+	// 今のstateになってから日付が変っている可能性。退室時の計算（exitRoomAt）と同じ条件で判定する。
+	if !timeutil.IsBeforeJSTDayOf(seat.CurrentStateStartedAt, now) { // 日付変わってない
 		switch seat.State {
 		case repository.WorkState:
 			duration = time.Duration(seat.DailyCumulativeWorkSec)*time.Second + timeutil.NoNegativeDuration(now.Sub(seat.CurrentStateStartedAt))
