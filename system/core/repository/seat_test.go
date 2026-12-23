@@ -143,6 +143,46 @@ func TestSeatDoc_StartBreak(t *testing.T) {
 	})
 }
 
+// 日またぎは秒に切り捨てた値でなく時刻のまま判定する。
+// 0時の直前1秒以内に始まり、操作時刻の小数部が開始時刻より小さい場合も前日分を持ち越さない。
+func TestSeatDoc_DailyCumulativeWorkSecAtMidnightBoundary(t *testing.T) {
+	midnight := time.Date(2026, 2, 2, 0, 0, 0, 0, timeutil.JapanLocation())
+	tests := []struct {
+		name            string
+		startedAt       time.Time
+		now             time.Time
+		wantAfterBreak  int
+		wantAfterResume int
+	}{
+		{name: "0時の直前1秒以内に開始", startedAt: midnight.Add(-100 * time.Millisecond), now: midnight.Add(time.Hour + 200*time.Millisecond), wantAfterBreak: 3600, wantAfterResume: 0},
+		{name: "0時ちょうどに開始", startedAt: midnight, now: midnight.Add(time.Hour + 200*time.Millisecond), wantAfterBreak: 600 + 3600, wantAfterResume: 600},
+		{name: "時計の逆行で開始が翌日", startedAt: midnight.Add(100 * time.Millisecond), now: midnight.Add(-100 * time.Millisecond), wantAfterBreak: 600, wantAfterResume: 600},
+	}
+	for _, tt := range tests {
+		newSeat := func(state SeatState) SeatDoc {
+			return mustSeat(func(s *SeatDoc) {
+				s.State = state
+				s.CurrentStateStartedAt = tt.startedAt
+				s.CurrentSegmentStartedAt = tt.startedAt
+				s.Until = midnight.Add(10 * time.Hour)
+				s.CumulativeWorkSec = 600
+				s.DailyCumulativeWorkSec = 600
+			})
+		}
+		t.Run(tt.name+"_作業から休憩へ", func(t *testing.T) {
+			seat := newSeat(WorkState)
+			assert.NoError(t, seat.StartBreak(tt.now, 10))
+			assert.Equal(t, tt.wantAfterBreak, seat.DailyCumulativeWorkSec)
+		})
+		t.Run(tt.name+"_休憩から作業へ", func(t *testing.T) {
+			seat := newSeat(BreakState)
+			assert.NoError(t, seat.ResumeWork(tt.now, "作業"))
+			assert.Equal(t, tt.wantAfterResume, seat.DailyCumulativeWorkSec)
+			assert.Equal(t, 600, seat.CumulativeWorkSec)
+		})
+	}
+}
+
 func TestSeatDoc_ResumeWork(t *testing.T) {
 	t.Run("通常の作業再開_作業名変更", func(t *testing.T) {
 		seat := SeatDoc{
