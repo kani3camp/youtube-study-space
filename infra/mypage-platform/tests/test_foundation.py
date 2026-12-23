@@ -123,6 +123,7 @@ class FoundationTest(unittest.TestCase):
             r.METADATA_SCHEDULER_SA: f'https://iam.googleapis.com/v1/projects/{project}/serviceAccounts/mypage-metadata-scheduler@{project}.iam.gserviceaccount.com',
             r.METADATA_ROLE: f'https://iam.googleapis.com/v1/projects/{project}/roles/mypageMetadataCleanup',
             r.METADATA_INVOKER_ROLE: f'https://iam.googleapis.com/v1/projects/{project}/roles/mypageMetadataCleanupInvoker',
+            r.LINK_REMOVAL_ROLE: f'https://iam.googleapis.com/v1/projects/{project}/roles/mypageLinkRemoval',
             r.METADATA_JOB['run']: f'https://run.googleapis.com/v2/projects/{project}/locations/{region}/jobs/mypage-metadata-cleanup',
             r.METADATA_JOB['health']: f'https://run.googleapis.com/v2/projects/{project}/locations/{region}/jobs/mypage-metadata-health',
             r.METADATA_SCHEDULE['run']: f'https://cloudscheduler.googleapis.com/v1/projects/{project}/locations/{region}/jobs/mypage-metadata-cleanup',

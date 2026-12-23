@@ -51,6 +51,7 @@
 | --- | --- |
 | 実行 SA `mypage-metadata-cleanup` | 2 つの Job の実行 ID。maintenance Job の SA とは別にし、maintenance SA に `web-accounts` の書き込みを持たせません |
 | カスタムロール `mypageMetadataCleanup` | `datastore.databases.get`・`datastore.entities.{create,get,list,update}`・`logging.logEntries.create`（`delete` は含めません）。実行 SA にプロジェクト単位で付与します（Firestore IAM はコレクション単位に絞れないため、触る文書はコードとテストで固定します） |
+| カスタムロール `mypageLinkRemoval` | `datastore.entities.delete`・`firebaseauth.users.delete` だけです。この実行 SA と API の実行 SA（`mypage-api`）の 2 つに付与し、マイページの連携（`web-accounts` と後始末の印、同じ ID の Firebase の利用者）を消すためだけに使います |
 | Cloud Run Job `mypage-metadata-cleanup` | `/app/mypage-metadata-cleanup -mode=run`、timeout 720 秒、`max_retries=0` |
 | Cloud Run Job `mypage-metadata-health` | `/app/mypage-metadata-cleanup -mode=health`、timeout 60 秒、`max_retries=0` |
 | 起動用 SA `mypage-metadata-scheduler` とカスタムロール `mypageMetadataCleanupInvoker` | `run.jobs.run` だけを 2 つの Job それぞれに付与します（引数を上書きする `runWithOverrides` は付与しません） |
@@ -67,10 +68,18 @@
 1. 作成用の一時権限を MyPage Apply SA（`mypage-foundation-apply`）へ付与します。期限付き（例: 2 時間で失効する IAM 条件）のプロジェクト単位のカスタムロールとし、`iam.serviceAccounts.create`・`iam.roles.create`・`resourcemanager.projects.setIamPolicy`・`run.jobs.create`・`run.jobs.setIamPolicy`・`iam.serviceAccounts.setIamPolicy`・`iam.serviceAccounts.actAs`（Job を実行 SA で、Scheduler を起動用 SA で作るため）・`cloudscheduler.jobs.create`・`cloudscheduler.jobs.enable` を含めます。固定している google provider は、`paused = false` でも Scheduler を作成した直後に `resume` を呼ぶため、`cloudscheduler.jobs.enable` がないと初回の Apply が 403 で止まります。`enable` は作成時だけに使う権限なので、手順 2 の恒久的な権限には含めません。
 2. 恒久的な読み取り権限として、`cloudscheduler.jobs.get` だけを既存の読み取り用カスタムロール `mypageRuntimeRead` に追加し、ロールの権限一覧を読み戻して確認します（Terraform の refresh と、作成前の所有権検査が Scheduler を読むため）。このロールは Plan SA（`mypage-foundation-plan`）・Apply SA（`mypage-foundation-apply`）・PR Plan SA（`mypage-foundation-pr-plan`）にプロジェクト単位で付与されているため、バインディングは変えません（`run.jobs.*` を追加したときと同じ方法です。[Development Foundation](../../../infra/mypage-platform/docs/development-foundation.md)）。本番は、本番プロジェクトに同じ形で作った読み取りロール（`mypageRuntimeRead`。[本番の手順 2・5](../../../infra/mypage-platform/README.md)）に同じ権限を追加します。本番のロール名とバインディングはリポジトリに記録がないため、追加の前に実 IAM で確認します。Plan SA は読み取り専用のままとし、`cloudscheduler.jobs.enable` などの変更権限は付与しません。
 3. Cloud Scheduler のサービスエージェント（`service-<プロジェクト番号>@gcp-sa-cloudscheduler.iam.gserviceaccount.com`）が `roles/cloudscheduler.serviceAgent` を持つことを確認します（起動用 SA のトークン発行に必要です）。
-4. `Terraform` を `component=mypage`・`operation=plan` で実行し、Job Summary の作成件数が 14、既存資源が no-op であることを確認してから `operation=apply` を実行します。
+4. `Terraform` を `component=mypage`・`operation=plan` で実行し、Job Summary の作成件数が 14（[連携を消す権限](#連携を消す権限の追加オーナー作業)もまだなければ、同時に作るため 17）、既存資源が no-op であることを確認してから `operation=apply` を実行します。
 5. 直後に `Deploy Maintenance Operator`（`mode=build-and-deploy`、または maintenance Job が使っている digest を指定した `mode=deploy-existing`。どちらも `/app/mypage-metadata-cleanup` を含むソースから作ったイメージであること）を実行し、受領記録で 3 つの Job が `confirmed` か `unchanged` であることを確認します。
 6. 手順 1 の一時権限を解除し、Apply SA のバインディングとロールが残っていないことを読み戻します。
 7. 次の Scheduler の時刻の後に、2 つの Job の実行が成功し、`mypage-metadata-cleanup-health` のログに `alert=false` の `healthy` が記録されることを確認します（初回の `run` が成功するまで、`health` は `never_succeeded` を報告します）。
+
+#### 連携を消す権限の追加（オーナー作業）
+
+`mypageLinkRemoval` のロール 1 つと付与 2 つは、連携を消す処理を含む API と Operator イメージを配備する前に Apply します。順番が逆になると、連携を消す処理だけが権限不足で失敗します（API の連携の解除は Firebase の利用者が残り、Job は失敗として警告します。作業履歴やほかの人の連携には影響しません）。
+
+1. 作成用の一時権限として、`iam.roles.create` と `resourcemanager.projects.setIamPolicy` を MyPage Apply SA（`mypage-foundation-apply`）へ期限付きで付与します。
+2. `Terraform` を `component=mypage`・`operation=plan` で実行し、作成が 3 件（ロール 1・付与 2）、ほかの資源が no-op であることを確かめてから、`operation=apply` を実行します。
+3. 手順 1 の一時権限を外し、残っていないことを読み戻します。
 
 ---
 

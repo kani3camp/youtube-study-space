@@ -257,6 +257,7 @@ def reject_unowned_resources(env, plan):
         runtime_contract.METADATA_ROLE: iam + "/roles/mypageMetadataCleanup",
         runtime_contract.METADATA_INVOKER_ROLE: iam + "/roles/mypageMetadataCleanupInvoker",
     })
+    urls[runtime_contract.LINK_REMOVAL_ROLE] = iam + "/roles/mypageLinkRemoval"
     for mode, spec in runtime_contract.METADATA_JOBS.items():
         urls[runtime_contract.METADATA_JOB[mode]] = "https://run.googleapis.com/v2/" + runtime_contract.METADATA_JOB_FULL_NAMES[mode]
         urls[runtime_contract.METADATA_SCHEDULE[mode]] = (
