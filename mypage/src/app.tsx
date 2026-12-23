@@ -97,6 +97,8 @@ const supportPurposeLabel = {
 	revoke: 'すべてのログインの解除依頼',
 	disclosure: '保存データの開示依頼',
 }
+const supportGuidance =
+	'ご自身で依頼し、運営からの返信でこのリンクを受け取った場合だけ進んでください。心当たりがなければ、この画面を閉じてください。'
 const CookieSettings = createContext<() => void>(() => {})
 
 const supportRestart =
@@ -665,7 +667,7 @@ export function createApp(
 					</h1>
 					<p>
 						{supportMode
-							? 'ご依頼の本人確認のため、対象のYouTubeチャンネルをGoogleの認証手続きで確認します。確認が終わりましたら、ご依頼に対応します。'
+							? 'ご依頼の本人確認のため、対象のYouTubeチャンネルをGoogleの認証手続きで確認します。確認後に表示される参照番号を、本人確認のリンクが届いたメールに返信していただくと、ご依頼に対応します。'
 							: 'YouTubeチャンネルを確認して、自分の作業記録を表示します。Googleアカウントのメールアドレスではなく、確認したYouTubeチャンネルが作業部屋のアカウントになります。'}
 					</p>
 					{state.phase === 'restricted' && !supportMode && (
@@ -726,6 +728,7 @@ export function createApp(
 										からご連絡ください。
 									</p>
 								)}
+							{supportMode && <p className="notice">{supportGuidance}</p>}
 							{supportMode && (
 								<p role="status">
 									この操作は依頼の本人確認です。保存データの削除やログインの解除は、この画面では実行しません。
@@ -1048,8 +1051,12 @@ export function createApp(
 											{supportPurposeLabel[channel.supportPurpose]}
 										</p>
 										<p>
-											このチャンネルの依頼について、本人確認だけを完了します。依頼の実行状況はお問い合わせの返信でご案内します。
+											このチャンネルの依頼について、本人確認だけを完了します。次の画面に表示される参照番号を、本人確認のリンクが届いたメールに返信していただいたあと、対応を進めます。
 										</p>
+										{channel.supportPurpose === 'disclosure' && (
+											<p>開示内容は、依頼を受け付けた連絡先にお送りします。</p>
+										)}
+										<p className="notice">{supportGuidance}</p>
 									</>
 								) : (
 									<p>
