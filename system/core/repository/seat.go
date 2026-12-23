@@ -123,7 +123,7 @@ func (s *SeatDoc) StartBreak(now time.Time, breakDurationMin int) error {
 
 	// 日付跨ぎを考慮して当日の累積時間を計算
 	var dailyCumulativeWorkSec int
-	if workedSec > timeutil.SecondsOfDay(now) {
+	if timeutil.IsBeforeJSTDayOf(s.CurrentStateStartedAt, now) {
 		dailyCumulativeWorkSec = timeutil.SecondsOfDay(now)
 	} else {
 		dailyCumulativeWorkSec = s.DailyCumulativeWorkSec + workedSec
@@ -161,11 +161,9 @@ func (s *SeatDoc) ResumeWork(now time.Time, workName string) error {
 		return fmt.Errorf("requires break state: seatID=%d userID=%s state=%s", s.SeatID, s.UserID, s.State)
 	}
 
-	breakSec := int(timeutil.NoNegativeDuration(now.Sub(s.CurrentStateStartedAt)).Seconds())
-
 	// 日付跨ぎを考慮して当日の累積時間を調整
 	dailyCumulativeWorkSec := s.DailyCumulativeWorkSec
-	if breakSec > timeutil.SecondsOfDay(now) {
+	if timeutil.IsBeforeJSTDayOf(s.CurrentStateStartedAt, now) {
 		dailyCumulativeWorkSec = 0
 	}
 

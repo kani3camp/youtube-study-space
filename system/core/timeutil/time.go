@@ -35,6 +35,14 @@ func DateEqualJST(date1, date2 time.Time) bool {
 	return y1 == y2 && m1 == m2 && d1 == d2
 }
 
+// IsBeforeJSTDayOf reports whether t is earlier than the JST midnight that starts the day containing dayAnchor.
+// It compares the times themselves because comparing truncated seconds (elapsed seconds vs. SecondsOfDay)
+// misses a day crossing when t is within the last second before midnight.
+// A t exactly at midnight, or later than dayAnchor (e.g. the clock went backwards), is not before the day.
+func IsBeforeJSTDayOf(t, dayAnchor time.Time) bool {
+	return t.Before(dayAnchor) && !DateEqualJST(t, dayAnchor)
+}
+
 // OverlapSecondsInJSTDay returns the length in whole seconds of the intersection of the
 // half-open interval [start, end) with the JST calendar day that contains dayAnchor
 // (that day is [midnight, next midnight) in Asia/Tokyo).

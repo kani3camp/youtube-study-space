@@ -899,8 +899,7 @@ func (app *WorkspaceApp) exitRoomAt(
 	case repository.BreakState:
 		addedWorkedTimeSec = previousSeat.CumulativeWorkSec
 		// もし直前の休憩で日付を跨いでたら
-		justBreakTimeSec := int(timeutil.NoNegativeDuration(exitDate.Sub(previousSeat.CurrentStateStartedAt)).Seconds())
-		if justBreakTimeSec > timeutil.SecondsOfDay(exitDate) {
+		if timeutil.IsBeforeJSTDayOf(previousSeat.CurrentStateStartedAt, exitDate) {
 			addedDailyWorkedTimeSec = 0
 		} else {
 			addedDailyWorkedTimeSec = previousSeat.DailyCumulativeWorkSec
@@ -909,7 +908,7 @@ func (app *WorkspaceApp) exitRoomAt(
 		justWorkedTimeSec := int(timeutil.NoNegativeDuration(exitDate.Sub(previousSeat.CurrentStateStartedAt)).Seconds())
 		addedWorkedTimeSec = previousSeat.CumulativeWorkSec + justWorkedTimeSec
 		// もし日付変更を跨いで入室してたら、当日の累計時間は日付変更からの時間にする
-		if justWorkedTimeSec > timeutil.SecondsOfDay(exitDate) {
+		if timeutil.IsBeforeJSTDayOf(previousSeat.CurrentStateStartedAt, exitDate) {
 			addedDailyWorkedTimeSec = timeutil.SecondsOfDay(exitDate)
 		} else {
 			addedDailyWorkedTimeSec = previousSeat.DailyCumulativeWorkSec + justWorkedTimeSec
