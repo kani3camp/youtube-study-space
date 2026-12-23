@@ -1,10 +1,8 @@
 import { useRouter } from 'next/router'
 import { type FC, useEffect, useMemo, useRef, useState } from 'react'
 import type { MonitorFirestoreData } from '../hooks/use-monitor-firestore-data'
-import api from '../lib/api-config'
-import fetcher from '../lib/fetcher'
+import { createDesiredMaxSeatsSender } from '../lib/desired-max-seats-sender'
 import { getAllRooms } from '../rooms/rooms-config'
-import type { SetDesiredMaxSeatsResponse } from '../types/api'
 import CenterLoading from './CenterLoading'
 import {
 	buildLayoutPageProps,
@@ -28,26 +26,6 @@ type RoomStateResult = {
 	error: unknown
 }
 
-const requestMaxSeatsUpdate = async (
-	desiredGeneralMaxSeats: number,
-	desiredMemberMaxSeats: number,
-) => {
-	// fetcher は設定不足のとき Promise を返す前に例外を投げるため、try で囲む。
-	// 席数変更の失敗は Firestore の読み取りエラーとして扱わず、購読と表示を続ける。
-	try {
-		await fetcher<SetDesiredMaxSeatsResponse>(api.setDesiredMaxSeats, {
-			method: 'POST',
-			body: JSON.stringify({
-				desired_max_seats: desiredGeneralMaxSeats,
-				desired_member_max_seats: desiredMemberMaxSeats,
-			}),
-		})
-		console.log('request succeeded')
-	} catch (error) {
-		console.error('request failed', error)
-	}
-}
-
 const Seats: FC<SeatsProps> = ({ data, onReadError }) => {
 	const router = useRouter()
 	const {
@@ -59,6 +37,7 @@ const Seats: FC<SeatsProps> = ({ data, onReadError }) => {
 		workNameTrend,
 	} = data
 	const [currentPageIndex, setCurrentPageIndex] = useState(0)
+	const [maxSeatsSender] = useState(createDesiredMaxSeatsSender)
 
 	const menuImageMap = useMemo(() => {
 		const map = new Map<string, string>()
@@ -112,6 +91,7 @@ const Seats: FC<SeatsProps> = ({ data, onReadError }) => {
 			desiredGeneralMaxSeats === constants.max_seats &&
 			desiredMemberMaxSeats === constants.member_max_seats
 		) {
+			maxSeatsSender.request(undefined)
 			return
 		}
 
@@ -120,8 +100,13 @@ const Seats: FC<SeatsProps> = ({ data, onReadError }) => {
 		console.log(
 			`members-only: ${constants.member_max_seats} => ${desiredMemberMaxSeats}`,
 		)
-		void requestMaxSeatsUpdate(desiredGeneralMaxSeats, desiredMemberMaxSeats)
-	}, [areSeatsLoaded, constants, roomState])
+		maxSeatsSender.request({
+			general: desiredGeneralMaxSeats,
+			member: desiredMemberMaxSeats,
+		})
+	}, [areSeatsLoaded, constants, maxSeatsSender, roomState])
+
+	useEffect(() => () => maxSeatsSender.request(undefined), [maxSeatsSender])
 
 	const membershipEnabled = constants?.youtube_membership_enabled ?? false
 	const pageCount =

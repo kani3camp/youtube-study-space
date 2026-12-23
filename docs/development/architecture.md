@@ -50,7 +50,7 @@ When fixed mode is disabled, the monitor calculates desired capacity from curren
 
 The backend rejects a shrink that would violate the configured vacancy constraint. When shrinking is valid, users occupying seats above the new limit may be moved before `max_seats` is updated.
 
-モニターが希望席数を計算するのは、設定と両方の席の一覧がサーバーから届いた後だけです。届く前の空の一覧や、つながらない間のキャッシュの応答は、0人とは扱いません。
+モニターが希望席数を計算するのは、設定と両方の席の一覧がサーバーから届いた後だけです。届く前の空の一覧や、つながらない間のキャッシュの応答は、0人とは扱いません。送信は1件ずつ行い、失敗したときは間隔を空けて最新の値を送り直します。
 
 ### 希望席数の上限
 
@@ -98,7 +98,7 @@ Bot の環境変数 `SEAT_PARITY_ROOM_CONFIG` に、同じ環境のモニター�
 
 1. `unfit_rooms_seen` が `true`：保存された希望席数が、バックエンドの部屋定義からは作れない値でした。モニターと Bot で部屋定義の版が違うか、`SEAT_PARITY_ROOM_CONFIG` が環境と合っていません。
 2. 食い違った側の席で、`desired_*` と `current_*` が同じ値になり、`backend_*` がそれより小さい：Bot が席を減らす要求を却下した可能性があります。`AdjustMaxSeats` は却下すると希望席数を現在の席数に戻しますが、モニターは次に席の情報か設定が変わるまで再送しないため、食い違いが5分を超えて続くことがあります。食い違いが始まったころの Bot のログに「減らそうとしすぎ。desiredは却下します。」があれば、これが原因です。
-3. どちらでもない：モニターの停止や認証失効、席数 API への送信の失敗で、古い希望席数が残っている可能性があります。モニターと API が動いていたなら、警告に出た使用中の席数と設定を、両方の計算に入れて結果を比べます。
+3. どちらでもない：モニターの停止や認証失効、席数 API への送信の失敗が続いて、古い希望席数が残っている可能性があります。モニターと API が動いていたなら、警告に出た使用中の席数と設定を、両方の計算に入れて結果を比べます。
 
 #### 集計の見方
 

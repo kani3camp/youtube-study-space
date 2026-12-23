@@ -1,0 +1,107 @@
+import type { SetDesiredMaxSeatsResponse } from '../types/api'
+import api from './api-config'
+import fetcher from './fetcher'
+
+export type DesiredMaxSeats = {
+	general: number
+	member: number
+}
+
+/** 応答がないまま次の送信を止め続けないための上限。API Gateway の上限（29秒）より長くする。 */
+export const MAX_SEATS_REQUEST_TIMEOUT_MS = 30_000
+/** 送信に失敗してから送り直すまでの時間。失敗のたびに2倍に延ばす。 */
+export const MAX_SEATS_RETRY_BASE_DELAY_MS = 5_000
+export const MAX_SEATS_RETRY_MAX_DELAY_MS = 60_000
+
+type SendResult = 'succeeded' | 'failed' | 'rejected'
+
+const isSame = (a: DesiredMaxSeats, b: DesiredMaxSeats): boolean =>
+	a.general === b.general && a.member === b.member
+
+/** 内容を理由に断られた要求。同じ値を送り直しても通らない。 */
+const isRejection = (error: unknown): boolean =>
+	error instanceof Response &&
+	error.status >= 400 &&
+	error.status < 500 &&
+	error.status !== 408 &&
+	error.status !== 429
+
+const send = async ({
+	general,
+	member,
+}: DesiredMaxSeats): Promise<SendResult> => {
+	const controller = new AbortController()
+	const timeoutId = window.setTimeout(
+		() => controller.abort(),
+		MAX_SEATS_REQUEST_TIMEOUT_MS,
+	)
+	// fetcher は設定不足のとき Promise を返す前に例外を投げるため、try で囲む。
+	// 席数変更の失敗は Firestore の読み取りエラーとして扱わず、購読と表示を続ける。
+	try {
+		await fetcher<SetDesiredMaxSeatsResponse>(api.setDesiredMaxSeats, {
+			method: 'POST',
+			body: JSON.stringify({
+				desired_max_seats: general,
+				desired_member_max_seats: member,
+			}),
+			signal: controller.signal,
+		})
+		console.log('request succeeded')
+		return 'succeeded'
+	} catch (error) {
+		console.error('request failed', error)
+		return isRejection(error) ? 'rejected' : 'failed'
+	} finally {
+		window.clearTimeout(timeoutId)
+	}
+}
+
+/**
+ * 希望席数を1件ずつ送る。送信中に値が変わったら、終わってから最新の値だけを送る。
+ * 並べて送ると、古い値が後から書き込まれて残ることがある。
+ * 失敗したら間隔を空けて最新の値を送り直し、その間は席が変わっても送らない。
+ */
+export const createDesiredMaxSeatsSender = () => {
+	let wanted: DesiredMaxSeats | undefined
+	let isSending = false
+	let numFailures = 0
+	let retryTimeoutId: number | undefined
+
+	const sendWanted = async (): Promise<void> => {
+		if (!wanted) {
+			return
+		}
+		const sending = wanted
+		isSending = true
+		const result = await send(sending)
+		isSending = false
+		if (result === 'failed') {
+			retryTimeoutId = window.setTimeout(
+				() => {
+					retryTimeoutId = undefined
+					void sendWanted()
+				},
+				Math.min(
+					MAX_SEATS_RETRY_BASE_DELAY_MS * 2 ** numFailures,
+					MAX_SEATS_RETRY_MAX_DELAY_MS,
+				),
+			)
+			numFailures += 1
+			return
+		}
+		numFailures = 0
+		if (wanted && !isSame(wanted, sending)) {
+			void sendWanted()
+		}
+	}
+
+	return {
+		/** 希望席数を伝える。今の席数と同じで送る必要がなければ undefined を渡し、送り直しもやめる。 */
+		request: (desired: DesiredMaxSeats | undefined): void => {
+			wanted = desired
+			if (wanted && !isSending && retryTimeoutId === undefined) {
+				void sendWanted()
+			}
+		},
+	}
+}
