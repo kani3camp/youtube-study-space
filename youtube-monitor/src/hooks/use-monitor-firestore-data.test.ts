@@ -263,12 +263,12 @@ describe('useMonitorFirestoreData recovery', () => {
 			data: () => undefined,
 		})
 		expect(result.current.readFailure).toBeNull()
-		expect(result.current.isSeatControlSynced).toBe(false)
+		expect(result.current.seatControlSync).toBeNull()
 
 		emitAllSnapshots()
 		expect(result.current.readFailure).toBeNull()
 		expect(result.current.constants).toEqual(validConstants)
-		expect(result.current.isSeatControlSynced).toBe(true)
+		expect(result.current.seatControlSync).toEqual({ isCurrent: true })
 	})
 
 	test.each(['seats', 'member-seats', 'config/constants'] as const)(
@@ -280,18 +280,18 @@ describe('useMonitorFirestoreData recovery', () => {
 					emitSnapshot(path)
 				}
 			})
-			expect(result.current.isSeatControlSynced).toBe(false)
+			expect(result.current.seatControlSync).toBeNull()
 			for (const fromCache of [false, true, false]) {
 				act(() => {
 					emitSnapshot(lastPath, { fromCache, docChanges: () => [] })
 				})
-				expect(result.current.isSeatControlSynced).toBe(!fromCache)
+				expect(result.current.seatControlSync !== null).toBe(!fromCache)
 			}
 
 			act(() => {
 				latestSubscriptions().get('menu')?.fail({ code: 'unavailable' })
 			})
-			expect(result.current.isSeatControlSynced).toBe(false)
+			expect(result.current.seatControlSync).toBeNull()
 		},
 	)
 
@@ -388,7 +388,10 @@ describe('useMonitorFirestoreData recovery', () => {
 		// 回線が切れて戻っても、席の一覧と設定は同じ参照のまま。
 		emitMetadataOnly(true)
 		emitMetadataOnly(false)
-		expect(result.current).toEqual(before)
+		expect(result.current).toEqual({
+			...before,
+			seatControlSync: { isCurrent: true },
+		})
 		for (const key of ['generalSeats', 'memberSeats', 'constants'] as const) {
 			expect(result.current[key]).toBe(before[key])
 		}

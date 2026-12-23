@@ -2,6 +2,7 @@ import { act, render, screen } from '@testing-library/react'
 import { type QueryDocumentSnapshot, Timestamp } from 'firebase/firestore'
 import type { ReactNode } from 'react'
 import { MONITOR_FIRESTORE_RETRY_MAX_DELAY_MS } from '../hooks/use-monitor-firestore-data'
+import { MAX_SEATS_RETRY_BASE_DELAY_MS } from '../lib/desired-max-seats-sender'
 import { firestoreConstantsConverter } from '../lib/firestore'
 import { Monitor } from '../pages/index'
 import {
@@ -444,6 +445,37 @@ describe('max seats control from config/constants', () => {
 		})
 		expect(maxSeatsRequests()).toHaveLength(1)
 		expect(maxSeatsRequests()[0].desired_max_seats).toBeGreaterThan(basicSeats)
+	})
+
+	test('does not resend when the retry comes due after the SDK reports a disconnection but before React renders', async () => {
+		const variableSeats = constantsDocument({
+			'max-seats': 999,
+			'fixed-max-seats-enabled': false,
+		})
+		const emitSeatsMetadata = (fromCache: boolean) =>
+			firestoreMocks.subscriptions.get('seats')?.next({
+				metadata: { fromCache },
+				docs: [],
+				docChanges: () => [],
+			})
+		vi.mocked(fetch).mockRejectedValueOnce(new TypeError('Failed to fetch'))
+		render(<Monitor />)
+		await act(async () => {
+			emitEmptySeats()
+			emitConstantsDocument(variableSeats)
+		})
+		expect(maxSeatsRequests()).toHaveLength(1)
+
+		// act の中では描画が保留されるため、通知の直後に待ち時間が満了した状態になる。
+		act(() => {
+			emitSeatsMetadata(true)
+			vi.advanceTimersByTime(MAX_SEATS_RETRY_BASE_DELAY_MS)
+			expect(maxSeatsRequests()).toHaveLength(1)
+			// 描画の前に同期し直しても、改めて決めた値で要求を再開する。
+			emitSeatsMetadata(false)
+		})
+		await act(() => vi.advanceTimersByTimeAsync(0))
+		expect(maxSeatsRequests()).toEqual([basicRoomSeats(), basicRoomSeats()])
 	})
 
 	test('holds a failed request while disconnected and asks again only for the seats after reconnecting', async () => {

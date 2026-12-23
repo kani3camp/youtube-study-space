@@ -6,6 +6,7 @@ import {
 } from './desired-max-seats-sender'
 
 const seats = (general: number) => ({ general, member: 5 })
+const sync = { isCurrent: true }
 const ok = () => new Response('{}', { status: 200 })
 const sentGeneralSeats = () =>
 	vi
@@ -43,7 +44,7 @@ describe('desired max seats sender', () => {
 		)
 		const sender = createDesiredMaxSeatsSender()
 		for (const general of [100, 110, 120]) {
-			sender.request(seats(general))
+			sender.request(seats(general), sync)
 		}
 		await advance(0)
 		expect(sentGeneralSeats()).toEqual([100])
@@ -55,9 +56,9 @@ describe('desired max seats sender', () => {
 
 	test('sends again on the next change, so a value the Bot turned down is asked for again', async () => {
 		const sender = createDesiredMaxSeatsSender()
-		sender.request(seats(100))
+		sender.request(seats(100), sync)
 		await advance(0)
-		sender.request(seats(100))
+		sender.request(seats(100), sync)
 		await advance(0)
 		expect(sentGeneralSeats()).toEqual([100, 100])
 	})
@@ -69,7 +70,7 @@ describe('desired max seats sender', () => {
 		const sender = createDesiredMaxSeatsSender()
 		// 1秒ごとに席が変わり続ける10分間
 		for (let second = 0; second < 600; second++) {
-			sender.request(seats(100 + (second % 2)))
+			sender.request(seats(100 + (second % 2)), sync)
 			await advance(1_000)
 		}
 		const numFailures = vi.mocked(fetch).mock.calls.length
@@ -77,7 +78,7 @@ describe('desired max seats sender', () => {
 		expect(numFailures).toBeLessThan(20)
 
 		vi.mocked(fetch).mockImplementation(async () => ok())
-		sender.request(seats(200))
+		sender.request(seats(200), sync)
 		await advance(MAX_SEATS_RETRY_MAX_DELAY_MS)
 		expect(sentGeneralSeats().slice(numFailures)).toEqual([200])
 	})
@@ -92,8 +93,8 @@ describe('desired max seats sender', () => {
 				}),
 		)
 		const sender = createDesiredMaxSeatsSender()
-		sender.request(seats(100))
-		sender.request(seats(110))
+		sender.request(seats(100), sync)
+		sender.request(seats(110), sync)
 		await advance(MAX_SEATS_REQUEST_TIMEOUT_MS + MAX_SEATS_RETRY_BASE_DELAY_MS)
 		expect(sentGeneralSeats()).toEqual([100, 110])
 	})
@@ -103,7 +104,7 @@ describe('desired max seats sender', () => {
 			async () => new Response('{}', { status: 400 }),
 		)
 		const sender = createDesiredMaxSeatsSender()
-		sender.request(seats(100))
+		sender.request(seats(100), sync)
 		await advance(10 * MAX_SEATS_RETRY_MAX_DELAY_MS)
 		expect(sentGeneralSeats()).toEqual([100])
 	})
@@ -111,10 +112,10 @@ describe('desired max seats sender', () => {
 	test('keeps the retry delay when the request is withdrawn and a new value arrives', async () => {
 		vi.mocked(fetch).mockRejectedValueOnce(new TypeError('Failed to fetch'))
 		const sender = createDesiredMaxSeatsSender()
-		sender.request(seats(100))
+		sender.request(seats(100), sync)
 		await advance(0)
 		sender.request(undefined)
-		sender.request(seats(120))
+		sender.request(seats(120), sync)
 		await advance(MAX_SEATS_RETRY_BASE_DELAY_MS - 1)
 		expect(sentGeneralSeats()).toEqual([100])
 		await advance(1)
@@ -124,7 +125,7 @@ describe('desired max seats sender', () => {
 	test('stops retrying once the seats already match', async () => {
 		vi.mocked(fetch).mockRejectedValueOnce(new TypeError('Failed to fetch'))
 		const sender = createDesiredMaxSeatsSender()
-		sender.request(seats(100))
+		sender.request(seats(100), sync)
 		await advance(0)
 		sender.request(undefined)
 		await advance(10 * MAX_SEATS_RETRY_MAX_DELAY_MS)

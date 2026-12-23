@@ -7,6 +7,14 @@ export type DesiredMaxSeats = {
 	member: number
 }
 
+/**
+ * 希望席数を決めた値が、サーバーとそろっている間の印。購読が未同期を知らせると、
+ * React の描画を待たずに isCurrent が false になる。
+ */
+export type SeatControlSync = {
+	isCurrent: boolean
+}
+
 /** 応答がないまま次の送信を止め続けないための上限。API Gateway の上限（29秒）より長くする。 */
 export const MAX_SEATS_REQUEST_TIMEOUT_MS = 30_000
 /** 送信に失敗してから送り直すまでの時間。失敗のたびに2倍に延ばす。 */
@@ -59,17 +67,20 @@ const send = async ({
 /**
  * 希望席数を1件ずつ送る。送信中に値が変わったら、終わってから最新の値だけを送る。
  * 並べて送ると、古い値が後から書き込まれて残ることがある。順序を守るのはこの送信器の中だけで、
- * 画面を開き直した場合や、別の画面からの送信との順序は保証しない。
+ * 打ち切った要求が後から処理された場合、画面を開き直した場合、別の画面からの送信がある場合の
+ * 書き込みの順序は保証しない。
+ * 送る直前に sync を確かめ、値を決めた後に未同期になっていれば送らない。
  * 失敗したら間隔を空けて最新の値を送り直し、その間は席が変わっても送らない。
  */
 export const createDesiredMaxSeatsSender = () => {
 	let wanted: DesiredMaxSeats | undefined
+	let wantedSync: SeatControlSync | undefined
 	let isSending = false
 	let numFailures = 0
 	let retryTimeoutId: number | undefined
 
 	const sendWanted = async (): Promise<void> => {
-		if (!wanted) {
+		if (!wanted || !wantedSync?.isCurrent) {
 			return
 		}
 		const sending = wanted
@@ -101,8 +112,12 @@ export const createDesiredMaxSeatsSender = () => {
 		 * 希望席数を伝える。今の席数と同じで送る必要がなければ undefined を渡し、送り直しもやめる。
 		 * 失敗した後の待ち時間は残り、次に値を渡しても、待ち終わってから送る。
 		 */
-		request: (desired: DesiredMaxSeats | undefined): void => {
+		request: (
+			desired: DesiredMaxSeats | undefined,
+			sync?: SeatControlSync,
+		): void => {
 			wanted = desired
+			wantedSync = sync
 			if (wanted && !isSending && retryTimeoutId === undefined) {
 				void sendWanted()
 			}
