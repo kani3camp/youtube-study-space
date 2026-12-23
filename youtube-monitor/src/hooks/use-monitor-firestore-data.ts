@@ -21,6 +21,7 @@ import {
 } from '../lib/firestore'
 import {
 	classifyMonitorFirestoreError,
+	isTransientFirestoreError,
 	type MonitorFirestoreIssue,
 } from '../lib/monitor-firestore-access'
 import {
@@ -33,14 +34,6 @@ import type { Menu, Seat, WorkNameTrend } from '../types/api'
 export const MONITOR_FIRESTORE_RETRY_BASE_DELAY_MS = 1_000
 export const MONITOR_FIRESTORE_RETRY_MAX_DELAY_MS = 30_000
 const MONITOR_FIRESTORE_SUBSCRIPTION_COUNT = 5
-const RETRYABLE_FIRESTORE_CODES = new Set([
-	'aborted',
-	'deadline-exceeded',
-	'internal',
-	'resource-exhausted',
-	'unavailable',
-	'unknown',
-])
 
 // データが同じままサーバーと同期したことも受け取る。
 const SNAPSHOT_LISTEN_OPTIONS = { includeMetadataChanges: true }
@@ -67,14 +60,6 @@ export const getMonitorFirestoreRetryDelay = (retryAttempt: number): number =>
 		MONITOR_FIRESTORE_RETRY_BASE_DELAY_MS * 2 ** retryAttempt,
 		MONITOR_FIRESTORE_RETRY_MAX_DELAY_MS,
 	)
-
-/** 権限・設定・データの不整合は自動再購読せず、一時的な障害だけを再試行する。 */
-export const shouldRetryMonitorFirestoreRead = (error: unknown): boolean =>
-	typeof error === 'object' &&
-	error !== null &&
-	'code' in error &&
-	typeof error.code === 'string' &&
-	RETRYABLE_FIRESTORE_CODES.has(error.code)
 
 /**
  * 配信画面が必要とする 5 系統の Firestore 購読を一括管理する。
@@ -180,7 +165,8 @@ export function useMonitorFirestoreData(): MonitorFirestoreState {
 			stopSubscriptions()
 			recovering = true
 			setReadFailure(issue)
-			if (!shouldRetryMonitorFirestoreRead(error)) {
+			// 権限・設定・データの不整合は自動再購読せず、一時的な障害だけを再試行する。
+			if (!isTransientFirestoreError(error)) {
 				return
 			}
 
