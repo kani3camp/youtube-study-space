@@ -22,8 +22,8 @@ func TestMembershipWelcomeFitsOneLiveChatPostInEveryLocale(t *testing.T) {
 		lang i18n.Language
 		want string
 	}{
-		{i18n.LanguageJA, "メンバーになってくれてありがとうございます！\nチャットに「/in」と入力すると、メンバー限定ルームの空いている席に座れます。"},
-		{i18n.LanguageKO, "멤버십에 가입해 주셔서 감사합니다!\n채팅에 「/in」 명령어를 입력하면 빈 멤버 전용 좌석에 앉을 수 있습니다."},
+		{i18n.LanguageJA, "メンバーになってくれてありがとうございます！チャットに「/in」と入力すると、メンバー限定ルームの空いている席に座れます。"},
+		{i18n.LanguageKO, "멤버십에 가입해 주셔서 감사합니다! 채팅에 「/in」 명령어를 입력하면 빈 멤버 전용 좌석에 앉을 수 있습니다."},
 	} {
 		t.Run(string(tc.lang), func(t *testing.T) {
 			i18n.SetDefaultLanguage(tc.lang)
