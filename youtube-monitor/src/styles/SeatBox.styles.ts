@@ -109,6 +109,11 @@ export const memberSeatNumber = css`
 	font-size: ${seatPx(21)};
 `
 
+/** 色帯のない席の番号。札の地がカードと同じ色になるため、カードの文字色にする。 */
+export const plainSeatNumber = css`
+	color: var(--seat-ink);
+`
+
 const badges = css`
 	position: absolute;
 	display: flex;

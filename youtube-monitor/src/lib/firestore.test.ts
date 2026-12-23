@@ -9,6 +9,7 @@ import {
 	firestoreSeatConverter,
 	firestoreWorkNameTrendConverter,
 } from './firestore'
+import { InvalidSeatAppearanceError } from './seat-appearance-schema'
 import { InvalidWorkNameTrendError } from './work-name-trend'
 
 const timestamp = Timestamp.fromMillis(0)
@@ -152,6 +153,55 @@ describe('firestoreSeatConverter SeatAppearance V2 contract', () => {
 			),
 		).toThrow('Malformed SeatAppearance V2 for seat 1')
 	})
+
+	const readError = (data: Record<string, unknown>): unknown => {
+		try {
+			firestoreSeatConverter.fromFirestore(
+				snapshotWith(data),
+				{} as SnapshotOptions,
+			)
+		} catch (error) {
+			return error
+		}
+		return undefined
+	}
+
+	test.each([
+		['a missing appearance', undefined, 'unsupported_version'],
+		[
+			'an unknown version',
+			{ ...canonicalAppearance, 'schema-version': 3 },
+			'unsupported_version',
+		],
+		[
+			'malformed stars',
+			{ ...canonicalAppearance, 'num-stars': '3' },
+			'malformed_fields',
+		],
+	])(
+		'tells %s apart from other failures and keeps the rest of the seat',
+		(_, appearance, issue) => {
+			const error = readError(firestoreSeatWithAppearance(appearance))
+			expect(error).toBeInstanceOf(InvalidSeatAppearanceError)
+			expect(error).toMatchObject({ issue, seat: baseSeat(null) })
+		},
+	)
+
+	test.each([
+		['seat-id', '1'],
+		['entered-at', 'yesterday'],
+		['until', undefined],
+	])(
+		'does not treat a seat as readable without its appearance when %s is %j',
+		(field, value) => {
+			const error = readError({
+				...firestoreSeatWithAppearance(undefined),
+				[field]: value,
+			})
+			expect(error).toBeInstanceOf(Error)
+			expect(error).not.toBeInstanceOf(InvalidSeatAppearanceError)
+		},
+	)
 
 	test('writes only V2 canonical fields', () => {
 		const written = firestoreSeatConverter.toFirestore(
