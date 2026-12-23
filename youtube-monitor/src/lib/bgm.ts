@@ -2,8 +2,10 @@
  * ランダムにBGMを選ぶ。
  * @returns {Bgm} 選択したBGM
  */
-export async function getCurrentRandomBgm(): Promise<string> {
-	const res = await fetch('/api/bgm')
+export async function getCurrentRandomBgm(
+	signal?: AbortSignal,
+): Promise<string> {
+	const res = await fetch('/api/bgm', { signal })
 	const file = (await res.json()).file
 	console.log(file)
 

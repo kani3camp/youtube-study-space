@@ -7,21 +7,61 @@ import { getCurrentSection, SectionType } from '../lib/time-table'
 import BgmLabel from './BgmLabel'
 
 /**
- * BGM の読み込み・再生に連続して失敗した場合に、次の曲への切り替えを諦めるまでの回数。
- * 再生に成功すると 0 に戻る。
+ * BGM の読み込み・再生に連続して失敗した場合に、すぐに次の曲へ切り替えるのをやめるまでの回数。
+ * 以後は BGM_RETRY_DELAY_MS の間隔で試し続ける。再生に成功すると 0 に戻る。
  */
 export const MAX_CONSECUTIVE_BGM_ERRORS = 5
+export const BGM_RETRY_DELAY_MS = 30_000
+/** 曲の選択と、曲名の読み取りを待つ上限 */
+export const BGM_FETCH_TIMEOUT_MS = 30_000
+
+const DEFAULT_TITLE = 'BGM TITLE'
+const DEFAULT_ARTIST = 'BGM ARTIST'
+
+const readMetadata = async (
+	src: string,
+	signal: AbortSignal,
+): Promise<IAudioMetadata> => {
+	const response = await fetch(src, { signal })
+	if (!response.ok) {
+		throw new Error(
+			`Failed to fetch audio: ${response.status} ${response.statusText}`,
+		)
+	}
+	if (!response.body) {
+		// Fall back on Blob if web stream is not supported
+		return parseBlob(await response.blob())
+	}
+	const contentLength = response.headers.get('Content-Length')
+	return parseWebStream(response.body, {
+		mimeType: response.headers.get('Content-Type') ?? undefined,
+		size: contentLength ? Number.parseInt(contentLength, 10) : undefined,
+	})
+}
+
+const withTimeout = async <T,>(
+	run: (signal: AbortSignal) => Promise<T>,
+): Promise<T> => {
+	const controller = new AbortController()
+	const timeoutId = window.setTimeout(
+		() => controller.abort(),
+		BGM_FETCH_TIMEOUT_MS,
+	)
+	try {
+		return await run(controller.signal)
+	} finally {
+		window.clearTimeout(timeoutId)
+	}
+}
 
 const BgmPlayer: React.FC = () => {
 	const [lastSectionType, setLastSectionType] = useState('')
-	const [audioTitle, setAudioTitle] = useState('BGM TITLE')
-	const [audioArtist, setAudioArtist] = useState('BGM ARTIST')
+	const [audioTitle, setAudioTitle] = useState(DEFAULT_TITLE)
+	const [audioArtist, setAudioArtist] = useState(DEFAULT_ARTIST)
 
-	const hasStartedRef = useRef(false)
 	const bgmAudioRef = useRef<HTMLAudioElement>(null)
 	const chimeSingleRef = useRef<HTMLAudioElement>(null)
 	const chimeDoubleRef = useRef<HTMLAudioElement>(null)
-	const consecutiveBgmErrorsRef = useRef(0)
 
 	// マウント時に一度だけチャイム用 audio 要素の error ハンドラ登録と読み込みを実行する
 	useEffect(() => {
@@ -91,101 +131,101 @@ const BgmPlayer: React.FC = () => {
 		setLastSectionType(currentSection.sectionType)
 	}, [lastSectionType, playChimeSingle, playChimeDouble])
 
-	const audioNext = useCallback(async () => {
-		try {
-			const audio = bgmAudioRef.current
-			if (!audio) {
-				console.error('BGM audio element ref is not attached.')
-				return
-			}
-
-			// アンマウントで ref は外れる。待機中に外れた audio は操作しない。
-			const isDetached = () => bgmAudioRef.current !== audio
-
-			const bgm = await getCurrentRandomBgm()
-			if (isDetached()) {
-				return
-			}
-			audio.src = bgm
-
-			const response = await fetch(audio.src)
-			if (!response.ok) {
-				throw new Error(
-					`Failed to fetch audio: ${response.status} ${response.statusText}`,
-				)
-			}
-
-			let metadata: IAudioMetadata
-			if (!response.body) {
-				// Fall back on Blob if web stream is not supported
-				const blob = await response.blob()
-				metadata = await parseBlob(blob)
-			} else {
-				const contentLength = response.headers.get('Content-Length')
-				const size = contentLength
-					? Number.parseInt(contentLength, 10)
-					: undefined
-				metadata = await parseWebStream(response.body, {
-					mimeType: response.headers.get('Content-Type') ?? undefined,
-					size,
-				})
-			}
-
-			if (isDetached()) {
-				return
-			}
-			setAudioTitle(metadata.common.title ?? 'BGM TITLE')
-			setAudioArtist(metadata.common.artist ?? 'BGM ARTIST')
-
-			audio.volume = getBgmVolume()
-			await audio.play()
-		} catch (error) {
-			console.error('Failed to play audio or parse metadata:', error)
-		}
-	}, [])
-
-	// BGM の audio 要素のイベントリスナーはマウント中だけ有効にし、アンマウント時に解除する。
-	// error による次曲への切り替えは、連続失敗が上限に達したら打ち切る。
+	// BGM を流し続ける。曲が終わったら次へ進み、失敗しても止まったままにしない。
 	useEffect(() => {
 		const audio = bgmAudioRef.current
 		if (!audio) {
+			console.error('BGM audio element ref is not attached.')
 			return
 		}
-		const handleEnded = () => {
-			setAudioTitle('BGM TITLE')
-			setAudioArtist('BGM ARTIST')
-			void audioNext()
+		// 曲を選び始めるたびに増やす番号。前の曲の、遅れて届いた結果や失敗を見分ける。
+		let attempt = 0
+		/** audio に曲を設定した回の番号 */
+		let loadedAttempt = 0
+		let consecutiveErrors = 0
+		let retryTimeoutId: number | undefined
+
+		const playNext = async () => {
+			attempt += 1
+			const currentAttempt = attempt
+			const isStale = () => attempt !== currentAttempt
+			try {
+				const src = await withTimeout(getCurrentRandomBgm)
+				if (isStale()) {
+					return
+				}
+				// autoplay は曲名を読み取る前に始まることがあるため、先に音量を決める。
+				audio.volume = getBgmVolume()
+				audio.src = src
+				loadedAttempt = currentAttempt
+
+				// 曲名を読み取れなくても、曲は流す。
+				const metadata = await withTimeout((signal) =>
+					readMetadata(audio.src, signal),
+				).catch((error) => {
+					console.error('Failed to parse metadata:', error)
+					return undefined
+				})
+				if (isStale()) {
+					return
+				}
+				setAudioTitle(metadata?.common.title ?? DEFAULT_TITLE)
+				setAudioArtist(metadata?.common.artist ?? DEFAULT_ARTIST)
+				await audio.play()
+			} catch (error) {
+				if (!isStale()) {
+					console.error('Failed to play audio:', error)
+					recoverFromFailure()
+				}
+			}
 		}
-		const handleError = () => {
-			consecutiveBgmErrorsRef.current += 1
-			console.error(`Error loading audio file: ${audio.src}`)
-			if (consecutiveBgmErrorsRef.current >= MAX_CONSECUTIVE_BGM_ERRORS) {
-				console.error(
-					`BGM failed ${consecutiveBgmErrorsRef.current.toString()} times in a row; giving up.`,
-				)
+
+		const recoverFromFailure = () => {
+			// 同じ失敗が play() の拒否と error イベントの両方で届いても、1回だけ数える。
+			attempt += 1
+			consecutiveErrors += 1
+			if (consecutiveErrors < MAX_CONSECUTIVE_BGM_ERRORS) {
+				void playNext()
 				return
 			}
-			void audioNext()
+			console.error(
+				`BGM failed ${consecutiveErrors.toString()} times in a row; retrying later.`,
+			)
+			retryTimeoutId = window.setTimeout(
+				() => void playNext(),
+				BGM_RETRY_DELAY_MS,
+			)
+		}
+
+		const handleEnded = () => {
+			setAudioTitle(DEFAULT_TITLE)
+			setAudioArtist(DEFAULT_ARTIST)
+			void playNext()
+		}
+		const handleError = () => {
+			// すでに次の曲を選び始めていれば、前の曲の失敗は数えない。
+			if (loadedAttempt !== attempt) {
+				return
+			}
+			console.error(`Error loading audio file: ${audio.src}`)
+			recoverFromFailure()
 		}
 		const handlePlaying = () => {
-			consecutiveBgmErrorsRef.current = 0
+			consecutiveErrors = 0
 		}
 		audio.addEventListener('ended', handleEnded)
 		audio.addEventListener('error', handleError)
 		audio.addEventListener('playing', handlePlaying)
+		void playNext()
 		return () => {
+			// 待っている途中の処理が、外れた audio を操作しないようにする。
+			attempt += 1
+			window.clearTimeout(retryTimeoutId)
 			audio.removeEventListener('ended', handleEnded)
 			audio.removeEventListener('error', handleError)
 			audio.removeEventListener('playing', handlePlaying)
 		}
-	}, [audioNext])
-
-	useEffect(() => {
-		if (!hasStartedRef.current) {
-			hasStartedRef.current = true
-			void audioNext()
-		}
-	}, [audioNext])
+	}, [])
 
 	useEffect(() => {
 		const intervalId = setInterval(() => updateState(), 1000)

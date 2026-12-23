@@ -1,7 +1,11 @@
 import { act, render, screen } from '@testing-library/react'
 import { type IAudioMetadata, parseBlob } from 'music-metadata'
 import { Constants, getBgmVolume } from '../lib/constants'
-import BgmPlayer, { MAX_CONSECUTIVE_BGM_ERRORS } from './BgmPlayer'
+import BgmPlayer, {
+	BGM_FETCH_TIMEOUT_MS,
+	BGM_RETRY_DELAY_MS,
+	MAX_CONSECUTIVE_BGM_ERRORS,
+} from './BgmPlayer'
 
 vi.mock('next/font/google', () => ({
 	M_PLUS_Rounded_1c: () => ({ style: { fontFamily: 'mock-font' } }),
@@ -12,10 +16,18 @@ vi.mock('music-metadata', () => ({
 	parseWebStream: vi.fn(),
 }))
 
-const getRandomBgm = vi.fn<() => Promise<string>>()
+const getRandomBgm = vi.fn<(signal?: AbortSignal) => Promise<string>>()
 vi.mock('../lib/bgm', () => ({
-	getCurrentRandomBgm: () => getRandomBgm(),
+	getCurrentRandomBgm: (signal?: AbortSignal) => getRandomBgm(signal),
 }))
+
+/** チャイムを除いた、BGM の再生の回数 */
+const countBgmPlays = () =>
+	vi
+		.mocked(HTMLMediaElement.prototype.play)
+		.mock.contexts.filter((audio) =>
+			(audio as HTMLAudioElement).getAttribute('src')?.startsWith('/bgm/'),
+		).length
 
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0))
 
@@ -53,7 +65,7 @@ describe('BgmPlayer', () => {
 		expect(alert).not.toHaveBeenCalled()
 	})
 
-	test('stops advancing to the next BGM after consecutive load errors reach the cap', async () => {
+	test('stops switching to the next BGM right away after consecutive load errors reach the cap', async () => {
 		const { container } = render(<BgmPlayer />)
 		const bgmAudio = container.querySelector('audio') as HTMLAudioElement
 		await flush()
@@ -77,6 +89,7 @@ describe('BgmPlayer', () => {
 
 		for (let i = 0; i < MAX_CONSECUTIVE_BGM_ERRORS - 1; i++) {
 			bgmAudio.dispatchEvent(new Event('error'))
+			await flush()
 		}
 		bgmAudio.dispatchEvent(new Event('playing'))
 		bgmAudio.dispatchEvent(new Event('error'))
@@ -85,6 +98,80 @@ describe('BgmPlayer', () => {
 		expect(getRandomBgm.mock.calls.length - initialCalls).toBe(
 			MAX_CONSECUTIVE_BGM_ERRORS,
 		)
+	})
+
+	describe('when BGM cannot be played for a while', () => {
+		beforeEach(() => {
+			vi.useFakeTimers()
+		})
+		afterEach(() => {
+			vi.useRealTimers()
+		})
+		const failingPlay = () =>
+			Promise.reject(new DOMException('no source', 'NotSupportedError'))
+
+		test('keeps trying at intervals after a track cannot be chosen, and plays once it can', async () => {
+			getRandomBgm.mockRejectedValue(new TypeError('Failed to fetch'))
+			const { container } = render(<BgmPlayer />)
+			await vi.advanceTimersByTimeAsync(10 * 60_000)
+			const numAttempts = getRandomBgm.mock.calls.length
+			expect(numAttempts).toBeGreaterThan(20)
+			expect(numAttempts).toBeLessThan(30)
+
+			getRandomBgm.mockResolvedValue('/bgm/a.mp3')
+			await vi.advanceTimersByTimeAsync(BGM_RETRY_DELAY_MS)
+			expect(container.querySelector('audio')).toHaveAttribute(
+				'src',
+				'/bgm/a.mp3',
+			)
+			expect(countBgmPlays()).toBe(1)
+		})
+
+		test('moves on when choosing the next track never answers', async () => {
+			getRandomBgm.mockImplementationOnce(
+				(signal) =>
+					new Promise((_resolve, reject) => {
+						signal?.addEventListener('abort', () =>
+							reject(new DOMException('aborted', 'AbortError')),
+						)
+					}),
+			)
+			render(<BgmPlayer />)
+			await vi.advanceTimersByTimeAsync(BGM_FETCH_TIMEOUT_MS)
+			expect(countBgmPlays()).toBe(1)
+		})
+
+		test('counts a rejected play and its error event as one failure', async () => {
+			vi.mocked(HTMLMediaElement.prototype.play).mockImplementationOnce(
+				failingPlay,
+			)
+			const { container } = render(<BgmPlayer />)
+			await act(async () => {
+				await vi.advanceTimersByTimeAsync(0)
+				container.querySelector('audio')?.dispatchEvent(new Event('error'))
+			})
+			const numAttempts = getRandomBgm.mock.calls.length
+			await vi.advanceTimersByTimeAsync(BGM_RETRY_DELAY_MS * 2)
+			expect(getRandomBgm).toHaveBeenCalledTimes(numAttempts)
+		})
+
+		test('stops trying after unmount', async () => {
+			getRandomBgm.mockRejectedValue(new TypeError('Failed to fetch'))
+			const { unmount } = render(<BgmPlayer />)
+			await vi.advanceTimersByTimeAsync(0)
+			unmount()
+			getRandomBgm.mockClear()
+			await vi.advanceTimersByTimeAsync(BGM_RETRY_DELAY_MS * 10)
+			expect(getRandomBgm).not.toHaveBeenCalled()
+		})
+	})
+
+	test('plays a track at the BGM volume even when its title cannot be read', async () => {
+		const { container } = render(<BgmPlayer />)
+		await act(flush)
+		expect(HTMLMediaElement.prototype.play).toHaveBeenCalledOnce()
+		expect(container.querySelector('audio')?.volume).toBeCloseTo(getBgmVolume())
+		expect(screen.getByText('BGM TITLE')).toBeVisible()
 	})
 
 	test('removes the BGM audio listeners on unmount', async () => {
