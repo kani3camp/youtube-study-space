@@ -136,6 +136,11 @@ func CommandInFirstEntryOutHint(outCommand string) string {
 	return engine.TranslateDefault("command-in:first-entry-out-hint", outCommand)
 }
 
+// CommandInMemberRoomHint: key "command-in:member-room-hint"
+func CommandInMemberRoomHint(memberInCommand string) string {
+	return engine.TranslateDefault("command-in:member-room-hint", memberInCommand)
+}
+
 // CommandInMemberSeatForbidden: key "command-in:member-seat-forbidden"
 func CommandInMemberSeatForbidden(username string) string {
 	return engine.TranslateDefault("command-in:member-seat-forbidden", username)
