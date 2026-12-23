@@ -2,7 +2,7 @@
 // 変更はソースレビューと再ビルドで反映する（環境変数や公開マニフェストでは上書きしない）。
 
 // 利用者が同意する本文の版。サーバーは同意時の版を記録し、現在の版と異なる場合は再同意を求める。
-// 本文を改訂して再同意を求めるときに上げ、system/core/mypage/policy.go の定数も同じ値にする
+// 本文を改定して再同意を求めるときに上げ、system/core/mypage/policy.go の定数も同じ値にする
 // （public-policy-config.test.ts で照合する）。
 export const POLICY_VERSIONS = { privacy: 'v4', terms: 'v1' } as const
 

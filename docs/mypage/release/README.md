@@ -71,7 +71,7 @@ Hosting の画像接続先一覧（`img-src` 専用で `script` / `connect` / `f
 | 設定の用途 | 項目 | 受け渡し・検証 |
 | --- | --- | --- |
 | public browser | `VITE_FIREBASE_API_KEY/AUTH_DOMAIN/PROJECT_ID/APP_ID`, `VITE_APP_CHECK_SITE_KEY` | 公開 Web app 設定（secret / admin key / debug token 不可）。project 番号と app、登録 domain は別途照合 |
-| 同意版 | browser [`public-policy-config.ts`](../../../mypage/src/public-policy-config.ts) の `POLICY_VERSIONS`<br>server [`policy.go`](../../../system/core/mypage/policy.go) の `CurrentPrivacyPolicyVersion` / `CurrentTermsVersion` | 本文と同じくソースの定数で管理し、環境変数やマニフェストでは設定しない。両者の一致は `public-policy-config.test.ts` で検査。本文を改訂して再同意を求めるときは両方の版を上げ、[同意版を変える配備](#同意版を変える配備)の順で反映する。再同意を求めない改定では版を据え置き、最終改定日だけを変えて Frontend を配備する |
+| 同意版 | browser [`public-policy-config.ts`](../../../mypage/src/public-policy-config.ts) の `POLICY_VERSIONS`<br>server [`policy.go`](../../../system/core/mypage/policy.go) の `CurrentPrivacyPolicyVersion` / `CurrentTermsVersion` | 本文と同じくソースの定数で管理し、環境変数やマニフェストでは設定しない。両者の一致は `public-policy-config.test.ts` で検査。本文を改定して再同意を求めるときは両方の版を上げ、[同意版を変える配備](#同意版を変える配備)の順で反映する。再同意を求めない改定では版を据え置き、本文を更新して（プライバシーポリシーでは `POLICY_PRIVACY_REVISED_DATE` も更新する）Frontend だけを配備する |
 | origin | `MYPAGE_PUBLIC_ORIGIN`<br>analytics 用 `VITE_MYPAGE_PUBLIC_ORIGIN` | 環境ごとの固定 HTTPS origin（Host / Origin をクライアントヘッダーから推測しない） |
 | server identity | `MYPAGE_ENVIRONMENT/REGION/PROJECT_NUMBER/WEB_APP_ID/SIGNER_EMAIL`, `GOOGLE_CLOUD_PROJECT` | `development`=`asia-southeast2`、`production`=`asia-northeast2`。signer は選択プロジェクトのもの |
 | server secret | `MYPAGE_OAUTH_CLIENT_ID/CLIENT_SECRET`, 任意 `MYPAGE_YOUTUBE_API_KEY` | 承認済みの秘密情報供給境界から渡し、repo・チャット・公開成果物・Vite に入れない |
@@ -97,7 +97,7 @@ Hosting の画像接続先一覧（`img-src` 専用で `script` / `connect` / `f
 確定済みの事項:
 
 - 受付担当は運営者本人（らいど開発）が担う。返信は元の窓口から行い、内部目標は数営業日以内とする（公開約束は受付から7暦日以内）。通知先・保管場所・閲覧権限・保持期間・削除方法の実値は0A初回リリース前に実フォームで確定し、受信・返信の到達を実証する。
-- 公開本文は privacy v4 / terms v1 とする。v1 は2026-11-17に運営者が正式承認した。v2 は、OpenAI API への情報の送信を第8節「AIサービスへの送信」などに明記する改定で、文面と再同意を求めることを2026-12-16に運営者が確認した。v3 は、入室のコマンドに書かれた入室時間を読み取るため、そのコマンドの作業名を OpenAI API へ送ることを第3節と第8節に足す改定で、再同意を求める（利用規約は改定しない）。v4 は、作業名をもとに作業の種類ごとの件数を時間帯別に集計し、特定の利用者を識別できない形で運営内部の改善に使う目的と、入室・退室の時刻や作業時間などの利用記録を識別できない統計に加工して改善や運営の判断に使う目的を第3節に足す改定で、あわせて、ライブチャットに投稿する方（コマンドを使わない方を含む）と支援を行う方への適用（第1節）、OpenAI と、運営者・モデレーターへの通知に使う外部のチャットサービスの提供者が米国の事業者であることと外国にある第三者への提供について法令で定める情報を求めに応じて提供すること（第8節）、運営者・モデレーターへの通知の宛先ごとの内容と、YouTube から取得した情報を含む通知を取得から30日以内に削除すること（第8節・第10節・第12節）、外的環境の把握（第14節）を明記する。再同意を求める（利用規約は改定しない）。その後、v4 のまま、運営者が YouTube Studio で確認できるメンバーシップの会員の情報を人数の合計を出すために使い、集計後に削除することを第2節と第3節に足した。YouTube API から取得する情報とその使い方は変わらないため、再同意は求めない。施行日は初回本番公開日（両文書同日）、プライバシーポリシーの最終改定日は、改定した本文を本番に公開する日とする（`POLICY_PRIVACY_REVISED_DATE`）。
+- 公開本文は privacy v4 / terms v1 とする。v1 は2026-11-17に運営者が正式承認した。v2 は、OpenAI API への情報の送信を第8節「AIサービスへの送信」などに明記する改定で、文面と再同意を求めることを2026-12-16に運営者が確認した。v3 は、入室のコマンドに書かれた入室時間を読み取るため、そのコマンドの作業名を OpenAI API へ送ることを第3節と第8節に足す改定で、再同意を求める（利用規約は改定しない）。v4 は、作業名をもとに作業の種類ごとの件数を時間帯別に集計し、特定の利用者を識別できない形で運営内部の改善に使う目的と、入室・退室の時刻や作業時間などの利用記録を識別できない統計に加工して改善や運営の判断に使う目的を第3節に足す改定で、あわせて、ライブチャットに投稿する方（コマンドを使わない方を含む）と支援を行う方への適用（第1節）、OpenAI と、運営者・モデレーターへの通知に使う外部のチャットサービスの提供者が米国の事業者であることと外国にある第三者への提供について法令で定める情報を求めに応じて提供すること（第8節）、運営者・モデレーターへの通知の宛先ごとの内容と、YouTube から取得した情報を含む通知を取得から30日以内に削除すること（第8節・第10節・第12節）、外的環境の把握（第14節）を明記する。再同意を求める（利用規約は改定しない）。その後、v4 のまま、運営者が YouTube Studio で確認できるメンバーシップの会員の情報を、人数の合計を出すために書き出して使い、集計後に削除することを第2節と第3節に足した。YouTube API から取得する情報も本サービスの処理も変わらず、運営者が手元で合計だけを出して消す運用の追記であるため、再同意は求めない。施行日は初回本番公開日（両文書同日）、プライバシーポリシーの最終改定日は、改定した本文を本番に公開する日とする（`POLICY_PRIVACY_REVISED_DATE`）。
 
 ---
 

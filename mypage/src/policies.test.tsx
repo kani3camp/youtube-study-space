@@ -204,11 +204,11 @@ describe('public policy rendering', () => {
 			.split('<h3>2.2 本サービスの利用記録</h3>')[1]
 			?.split('<h3>')[0]
 		expect(records).toContain(
-			'<li>YouTube Studioで運営者が確認できる、メンバーシップの会員の情報（加入の時期など）。人数の合計を出すために使い、集計後に削除します</li>',
+			'<li>YouTube Studioで運営者が確認できる、メンバーシップの会員の情報（加入の時期など）。人数の合計を出すために書き出して使い、集計後に削除します</li>',
 		)
 		const purposes = html.split('<h2>第3節')[1]?.split('<h2>第4節')[0]
 		expect(purposes).toContain(
-			'<li>メンバーシップを続けている方の人数や割合を、特定の利用者を識別できない合計だけで調べ、運営の判断に使うため</li>',
+			'<li>メンバーシップを続けている方の人数や割合を、特定の利用者を識別できない形で集計し、運営の判断に使うため</li>',
 		)
 	})
 	it('discloses moderation notifications to an external chat service, their retention and deletion', () => {
