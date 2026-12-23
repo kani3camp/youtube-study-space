@@ -25,8 +25,8 @@ import {
 	type MonitorFirestoreIssue,
 } from '../lib/monitor-firestore-access'
 import {
+	createSeatsSnapshotHandler,
 	handleConstantsSnapshot,
-	handleSeatsSnapshot,
 	handleWorkNameTrendSnapshot,
 } from '../lib/snapshot-handlers'
 import type { Menu, Seat, WorkNameTrend } from '../types/api'
@@ -146,6 +146,10 @@ export function useMonitorFirestoreData(): MonitorFirestoreState {
 			}
 		}
 
+		// 購読を張り直しても、読めない外見を知らせ直さないよう、購読の外で作る。
+		const handleGeneralSeats = createSeatsSnapshotHandler('seats')
+		const handleMemberSeats = createSeatsSnapshotHandler('member-seats')
+
 		// 席数 API は同じ文書の desired-* を書き換える。制御に使う値が同じ間は
 		// 参照を保ち、API 自身の書き込みで席数の見直しが繰り返されるのを防ぐ。
 		let appliedConstants: SystemConstants | undefined
@@ -221,7 +225,7 @@ export function useMonitorFirestoreData(): MonitorFirestoreState {
 							'seats',
 							hasDocumentChanges,
 							(snapshot) =>
-								handleSeatsSnapshot(snapshot, setGeneralSeats, handleReadError),
+								handleGeneralSeats(snapshot, setGeneralSeats, handleReadError),
 						),
 						handleReadError,
 					),
@@ -238,7 +242,7 @@ export function useMonitorFirestoreData(): MonitorFirestoreState {
 							'member-seats',
 							hasDocumentChanges,
 							(snapshot) =>
-								handleSeatsSnapshot(snapshot, setMemberSeats, handleReadError),
+								handleMemberSeats(snapshot, setMemberSeats, handleReadError),
 						),
 						handleReadError,
 					),

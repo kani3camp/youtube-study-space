@@ -2,7 +2,7 @@ import { act, render, screen } from '@testing-library/react'
 import type { Timestamp } from 'firebase/firestore'
 import type { ComponentPropsWithoutRef } from 'react'
 import { resetMeasureContextForTest } from '../hooks/use-measured-text'
-import type { Seat } from '../types/api'
+import type { Seat, SeatAppearance } from '../types/api'
 import SeatBox, { type SeatProps } from './SeatBox'
 
 vi.mock('next-i18next/pages', async () =>
@@ -35,7 +35,7 @@ vi.mock('next/image', () => ({
 	},
 }))
 
-function createBaseSeat(): Seat {
+function createBaseSeat(): Seat & { appearance: SeatAppearance } {
 	const timestamp = {} as Timestamp
 	return {
 		seat_id: 123,
@@ -348,6 +348,50 @@ describe('SeatBox SeatAppearance V2 contract', () => {
 			'2',
 		)
 	})
+
+	test.each([
+		['general', 'work', false],
+		['general', 'break', false],
+		['member', 'work', true],
+		['member', 'break', true],
+	] as const)(
+		'keeps the %s seat in use during %s without the colors and stars of an unreadable appearance',
+		(_, state, memberOnly) => {
+			render(
+				<SeatBox
+					{...createBaseProps({
+						memberOnly,
+						menuImageMap: new Map([['coffee', '/images/coffee.svg']]),
+						processingSeat: {
+							...createBaseSeat(),
+							appearance: null,
+							work_name: 'work',
+							menu_code: 'coffee',
+							state,
+							user_profile_image_url: '/images/profile.svg',
+						},
+					})}
+				/>,
+			)
+
+			expect(screen.getByTestId('seat-work-name')).toHaveTextContent('work')
+			expect(screen.getByText('ユーザー名')).toBeInTheDocument()
+			expect(screen.getByRole('img', { name: 'menu item' })).toBeInTheDocument()
+			expect(screen.queryAllByLabelText('休憩中')).toHaveLength(
+				state === 'break' ? 1 : 0,
+			)
+			expect(screen.queryAllByText('あと10m')).toHaveLength(memberOnly ? 1 : 0)
+			expect(
+				screen.queryAllByRole('img', { name: 'profile image' }),
+			).toHaveLength(memberOnly ? 1 : 0)
+
+			const seatNumber = screen.getByText('123')
+			expect(seatNumber).toBeInTheDocument()
+			expect(seatNumber.parentElement?.style.backgroundColor).toBe('')
+			expect(screen.queryByTestId('seat-accent-bar')).not.toBeInTheDocument()
+			expect(screen.queryByText(/★/)).not.toBeInTheDocument()
+		},
+	)
 
 	test('shows no stars below 1000 hours', () => {
 		renderSeat({ appearance: { num_stars: 0 } })
