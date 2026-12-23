@@ -59,7 +59,7 @@ MYPAGE_ENVIRONMENT=development GOOGLE_CLOUD_PROJECT=test-youtube-study-space \
 
 ### 同じチャンネルの別の受付
 
-初回の `--execute` の前に、次を確かめます。Firestore は読むだけにします。
+初回の `--execute` の前に 1〜6 を、checkpoint を確保した後に 7・8 を確かめます。Firestore は読むだけにします。
 
 1. 受付 CLI の `create`・`recover` を新しく起動せず、実行中の処理の終了を確かめます。停止は writer の再開まで続けます。窓口での依頼の受領と期限の管理は止めません。
 2. 次の条件で検索します。
