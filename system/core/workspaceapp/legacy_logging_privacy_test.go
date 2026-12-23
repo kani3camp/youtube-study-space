@@ -12,6 +12,8 @@ import (
 
 	"cloud.google.com/go/firestore"
 	"go.uber.org/mock/gomock"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 
 	"app.modules/core/repository"
 	mock_repository "app.modules/core/repository/mocks"
@@ -70,6 +72,9 @@ func TestUpdateUserRPProcessLogsExcludeChannelAndWrappedError(t *testing.T) {
 			)
 			mockDB.EXPECT().ReadUser(gomock.Any(), gomock.Any(), channelID).Return(tc.readUser, tc.readError)
 			if tc.wantUpdate {
+				// 入室と退室の記録が同じ時刻なので、実際の席を調べる。
+				mockDB.EXPECT().ReadSeatWithUserID(gomock.Any(), gomock.Any(), channelID, gomock.Any()).
+					Return(repository.SeatDoc{}, status.Error(codes.NotFound, "")).Times(2)
 				mockDB.EXPECT().UpdateUserLastRPProcessed(gomock.Any(), channelID, now).Return(nil)
 			}
 

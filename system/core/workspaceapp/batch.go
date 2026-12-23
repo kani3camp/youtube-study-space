@@ -339,9 +339,13 @@ func (app *WorkspaceApp) UpdateUserRP(ctx context.Context, userID string, jstNow
 			return nil
 		}
 
+		isInRoom, err := app.isInRoomForLastActive(ctx, tx, userID, userDoc)
+		if err != nil {
+			return fmt.Errorf("in isInRoomForLastActive(): %w", err)
+		}
 		isContinuousActive, currentActivityStateStarted := utils.DailyUpdateRankPoint(
 			userDoc.IsContinuousActive, userDoc.CurrentActivityStateStarted,
-			userDoc.LastEntered, userDoc.LastExited, jstNow)
+			userDoc.LastEntered, userDoc.LastExited, isInRoom, jstNow)
 
 		// 変更項目がある場合のみ変更
 		if isContinuousActive != userDoc.IsContinuousActive || !currentActivityStateStarted.Equal(userDoc.CurrentActivityStateStarted) {

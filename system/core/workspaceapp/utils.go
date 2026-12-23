@@ -172,6 +172,19 @@ func (app *WorkspaceApp) UpdateTotalWorkTime(tx *firestore.Transaction, userID s
 	return nil
 }
 
+// isInRoomForLastActive は、utils.LastActiveAt に渡す isInRoom を返す。
+// 入退室の時刻で決まる利用者では、席を検索せずに false を返す。
+func (app *WorkspaceApp) isInRoomForLastActive(ctx context.Context, tx *firestore.Transaction, userID string, userDoc repository.UserDoc) (bool, error) {
+	if !utils.NeedsSeatToTellPresence(userDoc.LastEntered, userDoc.LastExited) {
+		return false, nil
+	}
+	isInMemberRoom, isInGeneralRoom, err := app.IsUserInRoom(ctx, tx, userID)
+	if err != nil {
+		return false, fmt.Errorf("in IsUserInRoom(): %w", err)
+	}
+	return isInMemberRoom || isInGeneralRoom, nil
+}
+
 // GetUserRealtimeTotalStudyDurations リアルタイムの累積作業時間・当日累積作業時間を返す。
 func (app *WorkspaceApp) GetUserRealtimeTotalStudyDurations(ctx context.Context, tx *firestore.Transaction, userID string) (time.Duration, time.Duration, error) {
 	// 入室中ならばリアルタイムの作業時間も加算する
