@@ -36,6 +36,7 @@ type HTTPHandler struct {
 	Maintenance MaintenanceReader
 	Auth        *AuthService
 	BFF         *BFF
+	Links       AccountLinkRemover
 	Verifier    RequestVerifier
 	// 環境ごとにHTTPSオリジンを1つ固定し、リクエストヘッダーから導出しない。
 	// 実際のHostingやプロキシのホスト転送は配備時に検証する。
@@ -54,7 +55,8 @@ var routeMethods = map[string]string{
 	"/api/auth/youtube/start":   "POST", "/api/auth/youtube/callback": "GET",
 	"/api/auth/youtube/channel": "GET", "/api/auth/youtube/confirm": "POST",
 	"/api/auth/session/complete": "POST", "/api/mypage": "GET",
-	monthPath: "GET",
+	monthPath:          "GET",
+	"/api/auth/unlink": "POST",
 }
 
 func (h *HTTPHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -202,6 +204,15 @@ func (h *HTTPHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				h.BFF.Invalidate(identity.UID)
 			}
 			writeAPIError(w, statusFor(errorCode(accessErr)), errorCode(accessErr), requestID)
+			return
+		}
+		if r.URL.Path == "/api/auth/unlink" {
+			// 使った記録も同意の確認もせず、消すトランザクションの中で本人の世代を確かめる。
+			if err := h.unlink(ctx, identity.LoginBinding, checkpoint); err != nil {
+				writeAPIError(w, statusFor(errorCode(err)), errorCode(err), requestID)
+				return
+			}
+			w.WriteHeader(http.StatusNoContent)
 			return
 		}
 		account, err := h.readSessionAccount(ctx, identity.LoginBinding)

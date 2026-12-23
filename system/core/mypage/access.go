@@ -20,7 +20,7 @@ func (e *accessGateError) Unwrap() error { return e.cause }
 // 認可の条件なので、変更にオーナーの承認が要るこのファイル（.github/CODEOWNERS）に置く。
 func requiresWebAccount(path string) bool {
 	switch path {
-	case "/api/mypage", monthPath, "/api/auth/session/complete":
+	case "/api/mypage", monthPath, "/api/auth/session/complete", "/api/auth/unlink":
 		return true
 	default:
 		return false

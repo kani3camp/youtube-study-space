@@ -59,7 +59,7 @@ func confirmSyntheticLink(t *testing.T, service *AuthService, store *FirestoreAu
 
 func generationRequest(h *HTTPHandler, path, token string) *httptest.ResponseRecorder {
 	method := http.MethodGet
-	if path == "/api/auth/session/complete" {
+	if path == "/api/auth/session/complete" || path == "/api/auth/unlink" {
 		method = http.MethodPost
 	}
 	req := httptest.NewRequest(method, h.PublicOrigin+path, nil)

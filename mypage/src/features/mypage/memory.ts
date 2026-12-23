@@ -190,6 +190,9 @@ const DAY_DATA_RETRY_MAX_MS = 60 * 60_000
 // 保存済みのログインを一時的に確認できないときの、画面用のエラーコード。
 export const SESSION_UNCONFIRMED = 'SESSION_UNCONFIRMED'
 
+// 本人の操作で連携を解除し終えたことを、ログイン画面で案内するためのコード。
+export const LINK_REMOVED = 'LINK_REMOVED'
+
 export class MyPageMemory {
 	private state: MemoryState = {
 		phase: 'bootstrapping',
@@ -330,6 +333,14 @@ export class MyPageMemory {
 		if (this.state.phase !== 'maintenance') return
 		this.clear(this.uid === null ? 'anonymous' : 'authenticated')
 		if (this.uid !== null) void this.refresh()
+	}
+
+	// 進行中の取得を取り消す。取り消した取得の結果は、届いても反映しない。
+	cancelRefresh() {
+		this.epoch++
+		this.pendingManual = false
+		this.stop()
+		if (this.state.busy) this.publish({ ...this.state, busy: false })
 	}
 
 	setVisible(visible: boolean) {

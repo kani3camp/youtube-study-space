@@ -231,6 +231,25 @@ paths:
         '204':
           description: 冪等なセッション完了
       description: POST本文は最大4096バイトの厳格なJSONとし、未定義のクエリパラメーターを認めない。本人識別には検証済みcustom-provider uidだけを使う。アカウントやキャッシュの読み取り前に最新のServiceAccessControlを確認する。有効な制限理由には固定403コード、読み取り・デコード失敗には503を返す。
+  /api/auth/unlink:
+    post:
+      operationId: unlinkAccount
+      security:
+      - FirebaseAuth: []
+        AppCheck: []
+      responses:
+        '400': *id001
+        '401': *id002
+        '403': *id003
+        '405': *id005
+        '409': *id006
+        '413': *id008
+        '429': *id009
+        '500': *id010
+        '503': *id011
+        '204':
+          description: 連携を消し、すべての端末のログインを止めた
+      description: 検証済みのIDトークンの本人だけを対象に、連携の情報を消す。作業履歴は消さない。本文とクエリパラメーターは受け付けない。連携の世代が違えばAUTH_REQUIRED、連携がなければWEB_ACCOUNT_REQUIRED、利用制限中または全データ削除の途中なら固定の403コードを返し、どの場合も何も消さない。同意の版は確かめない。
   /api/mypage:
     get:
       operationId: getMyPage

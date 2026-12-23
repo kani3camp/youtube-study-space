@@ -5,6 +5,7 @@ import {
 } from './features/mypage/client'
 import {
 	isTemporaryFailure,
+	LINK_REMOVED,
 	MyPageMemory,
 	RequestError,
 	restrictionFrom,
@@ -580,6 +581,54 @@ export class BrowserRuntime {
 		} finally {
 			budget.removeEventListener('abort', onAbort)
 		}
+	}
+
+	// 連携を解除し、この端末もログアウトする。解除できたか分からないときだけ例外を投げる。
+	async unlink() {
+		const uid = this.session?.currentUID() ?? null
+		if (!uid) return
+		// 先に始めた取得が解除後の拒否を受け取り、期限切れとして案内するのを防ぐ。
+		this.memory.cancelRefresh()
+		const memoryGeneration = this.memory.generation
+		const signal = new AbortController().signal
+		let failure: unknown = null
+		try {
+			try {
+				await this.call('/api/auth/unlink', 'POST', undefined, signal, uid)
+			} catch (error) {
+				if (
+					!(error instanceof RequestError) ||
+					error.code !== 'APP_CHECK_REQUIRED'
+				)
+					throw error
+				await this.call(
+					'/api/auth/unlink',
+					'POST',
+					undefined,
+					signal,
+					uid,
+					true,
+				)
+			}
+		} catch (error) {
+			failure = error
+		}
+		// 待っている間に本人が変わったりログアウトしたりしたら、今の画面を上書きしない。
+		if (
+			memoryGeneration !== this.memory.generation ||
+			this.session?.currentUID() !== uid
+		)
+			return
+		const code = failure instanceof RequestError ? failure.code : null
+		// 前の試みの応答だけが届かなかった場合も、連携はもうないので解除済みとして扱う。
+		if (failure === null || code === 'WEB_ACCOUNT_REQUIRED') {
+			await this.memory.logout(LINK_REMOVED)
+			return
+		}
+		const restriction = restrictionFrom(failure)
+		if (restriction) this.memory.restrict(restriction, uid)
+		else if (code === 'AUTH_REQUIRED') await this.memory.logout(code)
+		else throw failure
 	}
 
 	async start(signal: AbortSignal, supportChallenge?: string) {
