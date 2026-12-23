@@ -1,6 +1,8 @@
 import type { RoomLayout } from '../../types/room-layout'
+import { scene } from '../scenes/member-box-rooms-3'
 
 export const MemberBoxRooms3: RoomLayout = {
+	scene,
 	floor_image: '/images/rooms/member_box_rooms3.png',
 	font_size_ratio: 0.017,
 	room_shape: {
