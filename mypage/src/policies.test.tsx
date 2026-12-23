@@ -198,6 +198,19 @@ describe('public policy rendering', () => {
 			'このポリシーは、マイページを利用する方だけでなく、本サービスのYouTubeのライブ配信のチャットに投稿する方（本サービスのコマンドを使わない方を含みます）や、メンバーシップへの加入・スーパーチャットなどの支援を行う方にも適用されます。',
 		)
 	})
+	it('discloses that the member list in YouTube Studio is used only for totals and deleted afterwards', () => {
+		const html = markup(<PrivacyPolicy config={unset} />)
+		const records = html
+			.split('<h3>2.2 本サービスの利用記録</h3>')[1]
+			?.split('<h3>')[0]
+		expect(records).toContain(
+			'<li>YouTube Studioで運営者が確認できる、メンバーシップの会員の情報（加入の時期など）。人数の合計を出すために使い、集計後に削除します</li>',
+		)
+		const purposes = html.split('<h2>第3節')[1]?.split('<h2>第4節')[0]
+		expect(purposes).toContain(
+			'<li>メンバーシップを続けている方の人数や割合を、特定の利用者を識別できない合計だけで調べ、運営の判断に使うため</li>',
+		)
+	})
 	it('discloses moderation notifications to an external chat service, their retention and deletion', () => {
 		const html = markup(<PrivacyPolicy config={unset} />)
 		const notifications = html
@@ -442,7 +455,7 @@ describe('public policy rendering', () => {
 			'施行日：<time dateTime="2026-11-22">2026-11-22</time>',
 		)
 		expect(privacy).toContain(
-			'最終改定日：<time dateTime="2026-12-22">2026-12-22</time>',
+			'最終改定日：<time dateTime="2026-12-24">2026-12-24</time>',
 		)
 		expect(terms).toContain(
 			'施行日：<time dateTime="2026-11-22">2026-11-22</time>',
