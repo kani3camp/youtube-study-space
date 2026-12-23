@@ -1,13 +1,18 @@
 import { type FirebaseApp, getApp, getApps, initializeApp } from 'firebase/app'
-import type {
-	DocumentData,
-	FirestoreDataConverter,
-	QueryDocumentSnapshot,
-	SnapshotOptions,
+import {
+	type DocumentData,
+	type FirestoreDataConverter,
+	type QueryDocumentSnapshot,
+	type SnapshotOptions,
+	Timestamp,
 } from 'firebase/firestore'
 import type { Menu, Seat, SeatAppearance, WorkNameTrend } from '../types/api'
 import { getFirebaseConfig } from './firebase-config'
-import { seatAppearanceV2SchemaVersion } from './seat-appearance-schema'
+import {
+	InvalidSeatAppearanceError,
+	type SeatAppearanceIssue,
+	seatAppearanceV2SchemaVersion,
+} from './seat-appearance-schema'
 import { parseWorkNameTrendFromFirestore } from './work-name-trend'
 
 export { getFirebaseConfig } from './firebase-config'
@@ -82,17 +87,35 @@ export const firestoreConstantsConverter: FirestoreDataConverter<SystemConstants
 		},
 	}
 
+/** 席を表示する場所と、経過・残り時間を決める項目が読めるか。 */
+const isPlaceableSeat = (seat: Seat): boolean =>
+	Number.isSafeInteger(seat.seat_id) &&
+	seat.seat_id > 0 &&
+	seat.entered_at instanceof Timestamp &&
+	seat.until instanceof Timestamp
+
+/** 保存された値がマップなどでも、文字列への変換で例外を出さずに、エラーの文へ入れる。 */
+const describeNumber = (value: unknown): string =>
+	typeof value === 'number' ? value.toString() : typeof value
+
+/** 外見が V2 の形でなければ、ほかの版として解釈せずに例外を投げる。 */
 function readSeatAppearanceV2(
 	appearance: DocumentData | undefined,
-	seatId: unknown,
+	seatWithoutAppearance: Seat,
 ): SeatAppearance {
+	const seatId = describeNumber(seatWithoutAppearance.seat_id)
+	const createError = (message: string, issue: SeatAppearanceIssue): Error =>
+		isPlaceableSeat(seatWithoutAppearance)
+			? new InvalidSeatAppearanceError(message, issue, seatWithoutAppearance)
+			: new Error(message)
 	const schemaVersion = appearance?.['schema-version']
 	if (
 		appearance === undefined ||
 		schemaVersion !== seatAppearanceV2SchemaVersion
 	) {
-		throw new Error(
-			`Unsupported SeatAppearance schema-version ${String(schemaVersion)} for seat ${String(seatId)}; expected schema-version ${seatAppearanceV2SchemaVersion.toString()}`,
+		throw createError(
+			`Unsupported SeatAppearance schema-version ${describeNumber(schemaVersion)} for seat ${seatId}; expected schema-version ${seatAppearanceV2SchemaVersion.toString()}`,
+			'unsupported_version',
 		)
 	}
 
@@ -106,7 +129,10 @@ function readSeatAppearanceV2(
 		!Number.isInteger(numStars) ||
 		numStars < 0
 	) {
-		throw new Error(`Malformed SeatAppearance V2 for seat ${String(seatId)}`)
+		throw createError(
+			`Malformed SeatAppearance V2 for seat ${seatId}`,
+			'malformed_fields',
+		)
 	}
 
 	return {
@@ -130,7 +156,7 @@ export const firestoreSeatConverter: FirestoreDataConverter<Seat> = {
 			'work-name': seat.work_name,
 			'entered-at': seat.entered_at,
 			until: seat.until,
-			appearance: {
+			appearance: appearance && {
 				'schema-version': seatAppearanceV2SchemaVersion,
 				'top-bar-color': appearance.top_bar_color,
 				'num-stars': appearance.num_stars,
@@ -148,14 +174,14 @@ export const firestoreSeatConverter: FirestoreDataConverter<Seat> = {
 		options: SnapshotOptions,
 	): Seat {
 		const data = snapshot.data(options)
-		return {
+		const seatWithoutAppearance: Seat = {
 			seat_id: data['seat-id'],
 			user_id: data['user-id'],
 			user_display_name: readText(data['user-display-name']),
 			work_name: readText(data['work-name']),
 			entered_at: data['entered-at'],
 			until: data.until,
-			appearance: readSeatAppearanceV2(data.appearance, data['seat-id']),
+			appearance: null,
 			menu_code: data['menu-code'],
 			state: data.state,
 			current_state_started_at: data['current-state-started-at'],
@@ -163,6 +189,10 @@ export const firestoreSeatConverter: FirestoreDataConverter<Seat> = {
 			cumulative_work_sec: data['cumulative-work-sec'],
 			daily_cumulative_work_sec: data['daily-cumulative-work-sec'],
 			user_profile_image_url: data['user-profile-image-url'],
+		}
+		return {
+			...seatWithoutAppearance,
+			appearance: readSeatAppearanceV2(data.appearance, seatWithoutAppearance),
 		}
 	},
 }
