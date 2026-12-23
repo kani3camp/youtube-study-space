@@ -39,6 +39,16 @@ func TestConfigurationUsesSourcePolicyVersionsAndIgnoresRetiredEnvironment(t *te
 	require.Equal(t, mypage.Policy{Privacy: mypage.CurrentPrivacyPolicyVersion, Terms: mypage.CurrentTermsVersion}, config.server.Policy)
 }
 
+func TestMonthlyHistoryIsOffUnlessExplicitlyEnabled(t *testing.T) {
+	values := syntheticConfiguration()
+	for value, want := range map[string]bool{"": false, "false": false, "1": false, "TRUE": false, "true": true} {
+		values["MYPAGE_MONTHLY_HISTORY_ENABLED"] = value
+		config, err := configurationFrom(func(key string) string { return values[key] })
+		require.NoError(t, err)
+		require.Equal(t, want, config.server.MonthlyHistory, value)
+	}
+}
+
 func syntheticConfiguration() map[string]string {
 	return map[string]string{"MYPAGE_INFRASTRUCTURE_READY": "true", "MYPAGE_ENVIRONMENT": "development", "MYPAGE_REGION": "asia-southeast2", "GOOGLE_CLOUD_PROJECT": "demo-mypage", "MYPAGE_PROJECT_NUMBER": "123456789", "MYPAGE_WEB_APP_ID": "1:123456789:web:synthetic", "MYPAGE_PUBLIC_ORIGIN": "https://example.invalid", "MYPAGE_SIGNER_EMAIL": "mypage-signer@demo-mypage.iam.gserviceaccount.com", "MYPAGE_OAUTH_CLIENT_ID": "synthetic-client", "MYPAGE_OAUTH_CLIENT_SECRET": "synthetic-secret"}
 }

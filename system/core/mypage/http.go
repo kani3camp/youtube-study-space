@@ -42,6 +42,8 @@ type HTTPHandler struct {
 	HostingBackendHost string
 	// uid単位のレート制限だけを持つ。IP単位の制限は、Cloud RunのRemoteAddrが利用者を区別できないため置かない。
 	limiter processLimiter
+	// 月の記録。nilならそのパスを未知のパスとして扱う。
+	Months *MonthlyHistory
 }
 
 var routeMethods = map[string]string{
@@ -49,6 +51,7 @@ var routeMethods = map[string]string{
 	"/api/auth/youtube/start":   "POST", "/api/auth/youtube/callback": "GET",
 	"/api/auth/youtube/channel": "GET", "/api/auth/youtube/confirm": "POST",
 	"/api/auth/session/complete": "POST", "/api/mypage": "GET",
+	monthPath: "GET",
 }
 
 func (h *HTTPHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -66,7 +69,7 @@ func (h *HTTPHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Security-Policy", "default-src 'none'; base-uri 'none'; frame-ancestors 'none'")
 	w.Header().Set("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
 	method, known := routeMethods[r.URL.Path]
-	if !known {
+	if !known || (r.URL.Path == monthPath && h.Months == nil) {
 		writeAPIError(w, http.StatusNotFound, "INVALID_REQUEST", requestID)
 		return
 	}
@@ -77,7 +80,11 @@ func (h *HTTPHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	callback := r.URL.Path == "/api/auth/youtube/callback"
 	currentOnly := r.URL.Path == "/api/mypage" && r.URL.RawQuery == "view=current"
-	if !callback && !currentOnly && r.URL.RawQuery != "" {
+	requestedMonth, monthQuery := "", false
+	if r.URL.Path == monthPath {
+		requestedMonth, monthQuery = monthFromQuery(r.URL.RawQuery)
+	}
+	if !callback && !currentOnly && !monthQuery && r.URL.RawQuery != "" {
 		writeAPIError(w, 400, "INVALID_REQUEST", requestID)
 		return
 	}
@@ -116,7 +123,7 @@ func (h *HTTPHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		budget = 15 * time.Second
 	case "/api/auth/youtube/confirm":
 		budget = 8 * time.Second
-	case "/api/mypage":
+	case "/api/mypage", monthPath:
 		budget = 10 * time.Second
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), budget)
@@ -149,7 +156,7 @@ func (h *HTTPHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, 403, "APP_CHECK_REQUIRED", requestID)
 		return
 	}
-	authenticated := r.URL.Path == "/api/mypage" || r.URL.Path == "/api/auth/session/complete"
+	authenticated := r.URL.Path == "/api/mypage" || r.URL.Path == monthPath || r.URL.Path == "/api/auth/session/complete"
 	var authorized authorizedWebAccount
 	if !strings.HasPrefix(r.URL.Path, "/api/auth/youtube/") && h.Maintenance != nil {
 		if err := h.Maintenance.Check(ctx); err != nil {
@@ -174,6 +181,12 @@ func (h *HTTPHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		if r.URL.Path == "/api/mypage" {
 			if ok, retry := h.limiter.allow("mypage:"+identity.UID, 10, 10, now); !ok {
+				rateError(w, retry, requestID)
+				return
+			}
+		}
+		if r.URL.Path == monthPath {
+			if ok, retry := h.limiter.allow("month:"+identity.UID, 6, 10, now); !ok {
 				rateError(w, retry, requestID)
 				return
 			}
@@ -260,6 +273,8 @@ func (h *HTTPHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		writeJSON(w, 200, response)
+	case monthPath:
+		h.serveMonth(ctx, w, authorized, requestedMonth, requestID)
 	}
 }
 
@@ -459,7 +474,7 @@ func statusFor(code string) int {
 	switch code {
 	case "AUTH_REQUIRED":
 		return 401
-	case "APP_CHECK_REQUIRED", "PRIVACY_RECONSENT_REQUIRED", "SERVICE_ACCESS_RESTRICTED", "DATA_DELETION_IN_PROGRESS":
+	case "APP_CHECK_REQUIRED", "PRIVACY_RECONSENT_REQUIRED", "SERVICE_ACCESS_RESTRICTED", "DATA_DELETION_IN_PROGRESS", "PREMIUM_REQUIRED":
 		return 403
 	case "POLICY_VERSION_OUTDATED", "OAUTH_TRANSACTION_PENDING", "OAUTH_TRANSACTION_CONSUMED", "OAUTH_TRANSACTION_CHANGED", "WEB_ACCOUNT_REQUIRED", "INTAKE_KEY_CONFLICT":
 		return 409

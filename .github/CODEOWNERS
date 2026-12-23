@@ -80,6 +80,9 @@ Dockerfile*                                   @kani3camp
 *.rules                                       @kani3camp
 # 配備する Rules のファイルを指定する設定
 firebase.json                                 @kani3camp
+# MyPage の、有料の範囲を見てよいかの判定
+/system/core/mypage/month.go                  @kani3camp
+/system/core/mypage/month_test.go             @kani3camp
 
 # ---- プライバシー削除・保持の文書
 /docs/privacy/                                @kani3camp

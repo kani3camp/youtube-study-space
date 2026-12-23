@@ -266,3 +266,240 @@ func TestCurrentOnlySkipsHistoryAndFullReadReturnsNormalZero(t *testing.T) {
 	expectSeconds(t, response.Summary.Data.Week, 0)
 	expectRecentSeconds(t, response.Recent7Days, 0)
 }
+
+func TestReadMonthReturnsOnlyTheUsersSegmentsTouchingThatMonth(t *testing.T) {
+	r, uid := snapshotFixture(t)
+	ctx := context.Background()
+	other := uid + "-other"
+	var refs []*firestore.DocumentRef
+	t.Cleanup(func() {
+		for _, ref := range refs {
+			_, err := ref.Delete(context.Background())
+			require.NoError(t, err)
+		}
+	})
+	set := func(collection, id string, value any) {
+		ref := r.Client.Collection(collection).Doc(id)
+		refs = append(refs, ref)
+		_, err := ref.Set(ctx, value)
+		require.NoError(t, err)
+	}
+	set("users", uid, repository.UserDoc{})
+	for name, segment := range map[string]repository.WorkSegmentDoc{
+		"before":       monthSpan(repository.WorkState, "before", "2026-04-30 22:00:00", "2026-05-01 00:00:00"),
+		"into-month":   monthSpan(repository.WorkState, "into-month", "2026-04-30 23:30:00", "2026-05-01 00:30:00"),
+		"inside":       monthSpan(repository.BreakState, "inside", "2026-05-15 10:00:00", "2026-05-15 10:20:00"),
+		"out-of-month": monthSpan(repository.WorkState, "out-of-month", "2026-05-31 23:00:00", "2026-06-01 02:00:00"),
+		"after":        monthSpan(repository.WorkState, "after", "2026-06-01 02:00:00", "2026-06-01 03:00:00"),
+	} {
+		// 重なりの判定ではなく検索の範囲を確かめるため、beforeとinto-monthは意図して重ねている。
+		segment.UserID = uid
+		set("work-segments", uid+name, segment)
+		segment.UserID = other
+		set("work-segments", other+name, segment)
+	}
+	var stats SnapshotReadObservation
+	r.Observe = func(observation SnapshotReadObservation) { stats = observation }
+
+	start := jst("2026-05-01 00:00:00")
+	s, err := r.ReadMonth(ctx, uid, start, start.AddDate(0, 1, 0))
+	require.NoError(t, err)
+	var names []string
+	for _, segment := range s.Segments {
+		require.Equal(t, uid, segment.UserID)
+		names = append(names, segment.WorkName)
+	}
+	require.Equal(t, []string{"into-month", "inside", "out-of-month"}, names)
+	require.Equal(t, 1, stats.UserLookups)
+	require.Equal(t, 2, stats.SeatQueries)
+	require.Equal(t, 2, stats.SegmentQueries)
+	require.Equal(t, 4, stats.SegmentsReturned)
+
+	month := aggregateMonth(s, start, "2026-10")
+	require.Len(t, month.Days, 31)
+	expectSeconds(t, month.Total, 1800+3600)
+	require.Equal(t, 3, *month.ActiveDays)
+	require.Equal(t, []WorkNameTotal{{"out-of-month", 3600}, {"into-month", 1800}}, month.WorkNames)
+}
+
+// monthSegments は合成の区間を書き、終了時に消す。
+func monthSegments(t *testing.T, r *FirestoreSnapshotReader, uid string, segments ...repository.WorkSegmentDoc) {
+	t.Helper()
+	ctx := context.Background()
+	writer := r.Client.BulkWriter(ctx)
+	refs := make([]*firestore.DocumentRef, len(segments))
+	for i, segment := range segments {
+		segment.UserID = uid
+		refs[i] = r.Client.Collection("work-segments").NewDoc()
+		_, err := writer.Set(refs[i], segment)
+		require.NoError(t, err)
+	}
+	writer.End()
+	t.Cleanup(func() {
+		writer := r.Client.BulkWriter(context.Background())
+		for _, ref := range refs {
+			_, err := writer.Delete(ref)
+			require.NoError(t, err)
+		}
+		writer.End()
+	})
+}
+
+func monthReader(t *testing.T) (*FirestoreSnapshotReader, string, *SnapshotReadObservation) {
+	t.Helper()
+	r, uid := snapshotFixture(t)
+	user := r.Client.Collection("users").Doc(uid)
+	_, err := user.Set(context.Background(), repository.UserDoc{})
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		_, err := user.Delete(context.Background())
+		require.NoError(t, err)
+	})
+	stats := &SnapshotReadObservation{}
+	r.Observe = func(observation SnapshotReadObservation) { *stats = observation }
+	return r, uid, stats
+}
+
+// 検索条件に合わず捨てられる項目があると、返る件数に現れない走査が増える。
+// 後の月の区間も返る件数に含めたうえで一定であることを確かめ、走査の量も一定であることを示す。
+func TestReadPastMonthCostDoesNotGrowWithLaterMonths(t *testing.T) {
+	r, uid, stats := monthReader(t)
+	start := jst("2026-05-01 00:00:00")
+	later := func(from time.Time, count int) []repository.WorkSegmentDoc {
+		segments := make([]repository.WorkSegmentDoc, count)
+		for i := range segments {
+			at := from.Add(time.Duration(i) * time.Minute)
+			segments[i] = repository.WorkSegmentDoc{SegmentType: repository.WorkState, WorkName: "later", StartedAt: at, EndedAt: at.Add(time.Minute), DurationSec: 60}
+		}
+		return segments
+	}
+	read := func() MonthResponse {
+		s, err := r.ReadMonth(context.Background(), uid, start, start.AddDate(0, 1, 0))
+		require.NoError(t, err)
+		return aggregateMonth(s, start, "2026-10")
+	}
+	monthSegments(t, r, uid, monthSpan(repository.WorkState, "across", "2026-05-31 23:00:00", "2026-06-01 01:00:00"))
+	before := read()
+	require.Equal(t, 1, stats.SegmentsReturned)
+
+	monthSegments(t, r, uid, later(jst("2026-06-01 01:00:00"), 50)...)
+	few := read()
+	require.Equal(t, monthEndLookahead, stats.SegmentsReturned)
+	monthSegments(t, r, uid, later(jst("2026-07-01 00:00:00"), 1200)...)
+	many := read()
+	require.Equal(t, monthEndLookahead, stats.SegmentsReturned)
+	require.Equal(t, 2, stats.SegmentQueries)
+
+	expectSeconds(t, before.Total, 3600)
+	for _, month := range []MonthResponse{few, many} {
+		month.GeneratedAt = before.GeneratedAt
+		require.Equal(t, before, month)
+	}
+}
+
+func TestReadPastMonthKeepsBoundarySegmentsAndOverlapDetection(t *testing.T) {
+	start := jst("2026-05-01 00:00:00")
+	for _, tc := range []struct {
+		name     string
+		segments []repository.WorkSegmentDoc
+		total    int64
+		bad      []string
+	}{
+		{"both edges", []repository.WorkSegmentDoc{
+			monthSpan(repository.WorkState, "in", "2026-04-30 23:00:00", "2026-05-01 01:00:00"),
+			monthSpan(repository.WorkState, "out", "2026-05-31 22:00:00", "2026-06-01 02:00:00"),
+		}, 3600 + 7200, nil},
+		{"ends exactly at the end of the month", []repository.WorkSegmentDoc{
+			monthSpan(repository.WorkState, "last", "2026-05-31 23:00:00", "2026-06-01 00:00:00"),
+			monthSpan(repository.WorkState, "next", "2026-06-01 00:00:00", "2026-06-01 01:00:00"),
+		}, 3600, nil},
+		{"longer than the month", []repository.WorkSegmentDoc{
+			monthSpan(repository.WorkState, "long", "2026-04-01 00:00:00", "2026-07-15 00:00:00"),
+		}, 31 * 86400, nil},
+		{"two segments across the start", []repository.WorkSegmentDoc{
+			monthSpan(repository.WorkState, "a", "2026-04-30 22:00:00", "2026-05-01 01:00:00"),
+			monthSpan(repository.WorkState, "b", "2026-04-30 23:00:00", "2026-05-01 02:00:00"),
+		}, 0, []string{"2026-05-01"}},
+		{"two segments across the end", []repository.WorkSegmentDoc{
+			monthSpan(repository.WorkState, "a", "2026-05-31 22:00:00", "2026-06-01 01:00:00"),
+			monthSpan(repository.WorkState, "b", "2026-05-31 23:00:00", "2026-06-01 02:00:00"),
+		}, 0, []string{"2026-05-31"}},
+		{"across the end while the next month has nested records", []repository.WorkSegmentDoc{
+			monthSpan(repository.WorkState, "inside", "2026-05-31 22:30:00", "2026-05-31 23:30:00"),
+			monthSpan(repository.WorkState, "outer", "2026-05-31 22:00:00", "2026-06-01 05:00:00"),
+			monthSpan(repository.WorkState, "nested-1", "2026-06-01 01:00:00", "2026-06-01 02:00:00"),
+			monthSpan(repository.WorkState, "nested-2", "2026-06-01 02:00:00", "2026-06-01 03:00:00"),
+		}, 0, []string{"2026-05-31"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r, uid, _ := monthReader(t)
+			monthSegments(t, r, uid, tc.segments...)
+			s, err := r.ReadMonth(context.Background(), uid, start, start.AddDate(0, 1, 0))
+			require.NoError(t, err)
+			month := aggregateMonth(s, start, "2026-10")
+			var bad []string
+			for _, day := range month.Days {
+				if day.Availability != Available {
+					require.Equal(t, DataInconsistent, *day.ReasonCode)
+					bad = append(bad, day.Date)
+				}
+			}
+			require.Equal(t, tc.bad, bad)
+			if tc.bad == nil {
+				expectSeconds(t, month.Total, tc.total)
+			} else {
+				require.Nil(t, month.Total.WorkSec)
+			}
+		})
+	}
+}
+
+func TestReadPastMonthReportsTheLimitInsteadOfAShortTotal(t *testing.T) {
+	r, uid, stats := monthReader(t)
+	start := jst("2026-05-01 00:00:00")
+	segments := make([]repository.WorkSegmentDoc, HistoryReadLimit-1)
+	for i := range segments {
+		at := start.Add(time.Duration(i) * time.Minute)
+		segments[i] = repository.WorkSegmentDoc{SegmentType: repository.WorkState, StartedAt: at, EndedAt: at.Add(time.Minute), DurationSec: 60}
+	}
+	monthSegments(t, r, uid, segments...)
+	s, err := r.ReadMonth(context.Background(), uid, start, start.AddDate(0, 1, 0))
+	require.NoError(t, err)
+	expectSeconds(t, aggregateMonth(s, start, "2026-10").Total, 60*int64(len(segments)))
+
+	// 月末をまたぐ1件を足した合計が上限に達したら、欠けた合計を出さない。
+	monthSegments(t, r, uid, monthSpan(repository.WorkState, "across", "2026-05-31 23:00:00", "2026-06-01 01:00:00"))
+	s, err = r.ReadMonth(context.Background(), uid, start, start.AddDate(0, 1, 0))
+	require.NoError(t, err)
+	require.Equal(t, missingMetric(HistoryLimitExceeded), aggregateMonth(s, start, "2026-10").Total)
+	require.Equal(t, HistoryReadLimit, stats.SegmentsReturned)
+}
+
+// 月末をまたいで重なる2件が同時に終わる記録では、2件とも先頭の一定件数に入るまでだけ重複を検出できる。
+func TestReadPastMonthDetectsBoundaryOverlapOnlyWithinTheLookahead(t *testing.T) {
+	start := jst("2026-05-01 00:00:00")
+	for _, tc := range []struct {
+		earlier int
+		want    Metric
+	}{
+		{monthEndLookahead - 2, missingMetric(DataInconsistent)},
+		{monthEndLookahead - 1, valueMetric(3600)},
+	} {
+		t.Run(strconv.Itoa(tc.earlier), func(t *testing.T) {
+			r, uid, stats := monthReader(t)
+			segments := []repository.WorkSegmentDoc{
+				monthSpan(repository.WorkState, "a", "2026-05-31 23:00:00", "2026-06-01 00:11:00"),
+				monthSpan(repository.WorkState, "b", "2026-05-31 23:30:00", "2026-06-01 00:11:00"),
+			}
+			for i := range tc.earlier {
+				at := jst("2026-06-01 00:00:00").Add(time.Duration(i) * time.Minute)
+				segments = append(segments, repository.WorkSegmentDoc{SegmentType: repository.WorkState, StartedAt: at, EndedAt: at.Add(time.Minute), DurationSec: 60})
+			}
+			monthSegments(t, r, uid, segments...)
+			s, err := r.ReadMonth(context.Background(), uid, start, start.AddDate(0, 1, 0))
+			require.NoError(t, err)
+			require.Equal(t, monthEndLookahead, stats.SegmentsReturned)
+			require.Equal(t, tc.want, aggregateMonth(s, start, "2026-10").Total)
+		})
+	}
+}

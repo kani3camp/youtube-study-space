@@ -133,7 +133,16 @@ func lifetimeMetric(s WorkSnapshot) Metric {
 	return valueMetric(total)
 }
 
+// workSpan は検証を通った作業または休憩の区間。ongoingは今の座席の、まだ閉じていない区間を表す。
+type workSpan struct {
+	Interval
+	state   repository.SeatState
+	name    string
+	ongoing bool
+}
+
 type historyModel struct {
+	spans  []workSpan
 	work   []Interval
 	bad    []Interval
 	allBad bool
@@ -180,6 +189,7 @@ func history(s WorkSnapshot) historyModel {
 			continue
 		}
 		all = append(all, span)
+		m.spans = append(m.spans, workSpan{Interval: span, state: segment.SegmentType, name: segment.WorkName})
 		if segment.SegmentType == repository.WorkState {
 			m.work = append(m.work, span)
 		}
@@ -187,6 +197,7 @@ func history(s WorkSnapshot) historyModel {
 	if s.Seat != nil {
 		span := Interval{s.Seat.CurrentSegmentStartedAt, s.AsOf}
 		all = append(all, span)
+		m.spans = append(m.spans, workSpan{Interval: span, state: s.Seat.State, name: s.Seat.WorkName, ongoing: true})
 		if s.Seat.State == repository.WorkState {
 			m.work = append(m.work, span)
 		}

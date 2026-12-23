@@ -123,3 +123,18 @@ func TestMyPageServerValidatesConfigurationAndConstructsWithoutBootstrapIO(t *te
 	_, err = NewMyPageServer(config, deps)
 	require.Error(t, err)
 }
+
+func TestMyPageServerKeepsMonthlyHistoryOffAndPremiumClosedByDefault(t *testing.T) {
+	config := ServerConfig{Environment: "development", ProjectID: "demo-mypage", ProjectNumber: "123456789", WebAppID: "1:123456789:web:synthetic", PublicOrigin: "https://example.invalid", Policy: Policy{Privacy: "synthetic-p", Terms: "synthetic-t"}}
+	deps := ServerDependencies{Firestore: &firestore.Client{}, Firebase: &fakeFirebaseClient{}, OAuth: serverTestOAuth{}, AppCheck: rejectingAppCheck{}}
+	server, err := NewMyPageServer(config, deps)
+	require.NoError(t, err)
+	require.Nil(t, server.Months)
+
+	config.MonthlyHistory = true
+	server, err = NewMyPageServer(config, deps)
+	require.NoError(t, err)
+	allowed, err := server.Months.Premium.AllowsPastMonths(context.Background(), "UCsynthetic0000000000001")
+	require.NoError(t, err)
+	require.False(t, allowed)
+}
