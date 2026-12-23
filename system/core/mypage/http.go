@@ -270,7 +270,7 @@ func (h *HTTPHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		writeJSON(w, 200, response)
 	case monthPath:
-		h.serveMonth(ctx, w, authorized, requestedMonth, requestID)
+		h.serveMonth(ctx, w, authorized, identity.LoginBinding, requestedMonth, requestID)
 	}
 }
 
