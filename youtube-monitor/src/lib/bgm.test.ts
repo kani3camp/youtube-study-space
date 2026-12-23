@@ -22,6 +22,8 @@ describe('getCurrentRandomBgm', () => {
 		{ file: 'https://example.com/audio/a.mp3' },
 		{ file: '//example.com/audio/a.mp3' },
 		{ file: 'javascript:void(0)' },
+		{ file: '/audio/../api/bgm' },
+		{ file: '/audio/album/%2e%2e/../../images/a.mp3' },
 		{ file: 1 },
 	])(
 		'rejects a response without a track in the audio directory: %j',
