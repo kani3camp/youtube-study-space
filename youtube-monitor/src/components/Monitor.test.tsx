@@ -1,5 +1,5 @@
 import { act, render, screen } from '@testing-library/react'
-import type { QueryDocumentSnapshot } from 'firebase/firestore'
+import { type QueryDocumentSnapshot, Timestamp } from 'firebase/firestore'
 import type { ReactNode } from 'react'
 import { MONITOR_FIRESTORE_RETRY_MAX_DELAY_MS } from '../hooks/use-monitor-firestore-data'
 import { firestoreConstantsConverter } from '../lib/firestore'
@@ -96,6 +96,11 @@ const emitConstantsDocument = (
 				{},
 			),
 	})
+
+const emitEmptySeats = () => {
+	emitDocs('seats', [])
+	emitDocs('member-seats', [])
+}
 
 describe('Monitor Firestore failure boundary', () => {
 	beforeEach(() => {
@@ -234,15 +239,16 @@ describe('Monitor Firestore failure boundary', () => {
 		vi.stubEnv('NEXT_PUBLIC_ROOM_CONFIG', 'DEV')
 		vi.stubEnv('NEXT_PUBLIC_API_KEY', undefined)
 		render(<Monitor />)
-		await act(async () =>
+		await act(async () => {
+			emitEmptySeats()
 			emitConstantsDocument({
 				'max-seats': 1,
 				'member-max-seats': 1,
 				'min-vacancy-rate': 0.2,
 				'youtube-membership-enabled': true,
 				'fixed-max-seats-enabled': false,
-			}),
-		)
+			})
+		})
 		expect(consoleError).toHaveBeenCalledWith(
 			'request failed',
 			expect.any(Error),
@@ -274,6 +280,18 @@ describe('Monitor Firestore failure boundary', () => {
 		vi.unstubAllEnvs()
 	})
 })
+
+const sampleSeat = {
+	seat_id: 1,
+	user_id: 'user',
+	user_display_name: 'name',
+	work_name: '',
+	entered_at: Timestamp.fromMillis(1),
+	until: Timestamp.fromMillis(2),
+	appearance: { schema_version: 1, top_bar_color: '#000000', num_stars: 0 },
+	menu_code: '',
+	state: 'work',
+}
 
 describe('max seats control from config/constants', () => {
 	const basicRoomSeats = () => ({
@@ -369,6 +387,7 @@ describe('max seats control from config/constants', () => {
 		async (_seatType, _mode, overrides) => {
 			render(<Monitor />)
 			await act(async () => {
+				emitEmptySeats()
 				emitConstantsDocument(constantsDocument(overrides))
 			})
 			expect(maxSeatsRequests()).toEqual([basicRoomSeats()])
@@ -401,6 +420,31 @@ describe('max seats control from config/constants', () => {
 			expect(maxSeatsRequests()).toHaveLength(2)
 		},
 	)
+
+	test('does not take seats that have not arrived for an empty room', async () => {
+		// 席を増やしてある状態で画面を開き直す。基本の部屋の席数では、在席の人数に足りない。
+		const { desired_max_seats: basicSeats } = basicRoomSeats()
+		const seatedUsers = Array.from({ length: basicSeats }, (_, index) => ({
+			data: () => ({ ...sampleSeat, seat_id: index + 1 }),
+		}))
+		render(<Monitor />)
+		await act(async () => {
+			emitConstantsDocument(
+				constantsDocument({
+					'max-seats': 999,
+					'fixed-max-seats-enabled': false,
+				}),
+			)
+			emitDocs('member-seats', [])
+		})
+		expect(maxSeatsRequests()).toEqual([])
+
+		await act(async () => {
+			emitDocs('seats', seatedUsers)
+		})
+		expect(maxSeatsRequests()).toHaveLength(1)
+		expect(maxSeatsRequests()[0].desired_max_seats).toBeGreaterThan(basicSeats)
+	})
 
 	test('does not request seats from cached data while recovering', async () => {
 		render(<Monitor />)

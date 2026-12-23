@@ -50,8 +50,14 @@ const requestMaxSeatsUpdate = async (
 
 const Seats: FC<SeatsProps> = ({ data, onReadError }) => {
 	const router = useRouter()
-	const { menuItems, generalSeats, memberSeats, constants, workNameTrend } =
-		data
+	const {
+		menuItems,
+		areSeatsLoaded,
+		generalSeats,
+		memberSeats,
+		constants,
+		workNameTrend,
+	} = data
 	const [currentPageIndex, setCurrentPageIndex] = useState(0)
 
 	const menuImageMap = useMemo(() => {
@@ -97,7 +103,8 @@ const Seats: FC<SeatsProps> = ({ data, onReadError }) => {
 	}, [onReadError, roomStateError])
 
 	useEffect(() => {
-		if (!constants || !roomState) {
+		// 席の一覧が届く前に計算すると、0人とみなした少ない席数を求めてしまう。
+		if (!constants || !roomState || !areSeatsLoaded) {
 			return
 		}
 		const { desiredGeneralMaxSeats, desiredMemberMaxSeats } = roomState
@@ -114,7 +121,7 @@ const Seats: FC<SeatsProps> = ({ data, onReadError }) => {
 			`members-only: ${constants.member_max_seats} => ${desiredMemberMaxSeats}`,
 		)
 		void requestMaxSeatsUpdate(desiredGeneralMaxSeats, desiredMemberMaxSeats)
-	}, [constants, roomState])
+	}, [areSeatsLoaded, constants, roomState])
 
 	const membershipEnabled = constants?.youtube_membership_enabled ?? false
 	const pageCount =

@@ -255,6 +255,51 @@ describe('useMonitorFirestoreData recovery', () => {
 		},
 	)
 
+	test('waits for the server when the first answers come from an empty cache', () => {
+		const { result } = renderHook(() => useMonitorFirestoreData())
+		emitAllSnapshots({
+			fromCache: true,
+			exists: () => false,
+			data: () => undefined,
+		})
+		expect(result.current.readFailure).toBeNull()
+		expect(result.current.areSeatsLoaded).toBe(false)
+
+		emitAllSnapshots()
+		expect(result.current.readFailure).toBeNull()
+		expect(result.current.constants).toEqual(validConstants)
+		expect(result.current.areSeatsLoaded).toBe(true)
+	})
+
+	test.each(['seats', 'member-seats'] as const)(
+		'reports the seats as loaded only after %s arrives',
+		(lastPath) => {
+			const { result } = renderHook(() => useMonitorFirestoreData())
+			act(() => {
+				for (const path of readPaths.filter((path) => path !== lastPath)) {
+					emitSnapshot(path)
+				}
+			})
+			expect(result.current.areSeatsLoaded).toBe(false)
+			act(() => {
+				emitSnapshot(lastPath)
+			})
+			expect(result.current.areSeatsLoaded).toBe(true)
+		},
+	)
+
+	test('keeps showing data while the connection is lost', () => {
+		const { result } = renderHook(() => useMonitorFirestoreData())
+		const docs = [{ data: () => ({ seat_id: 1 }) }]
+		emitAllSnapshots()
+		act(() => {
+			emitSnapshot('seats', { docs })
+		})
+		emitAllSnapshots({ fromCache: true, docChanges: () => [] })
+		expect(result.current.readFailure).toBeNull()
+		expect(result.current.generalSeats).toEqual([{ seat_id: 1 }])
+	})
+
 	test('adopts server data that matches the skipped cache answer', () => {
 		const { result } = renderHook(() => useMonitorFirestoreData())
 		failAndResubscribe()

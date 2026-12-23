@@ -45,11 +45,16 @@ const RETRYABLE_FIRESTORE_CODES = new Set([
 // データが同じままサーバーと同期したことも受け取る。
 const SNAPSHOT_LISTEN_OPTIONS = { includeMetadataChanges: true }
 
+// 届く前も参照を保ち、席数の見直しと再描画を起こさない。
+const NO_SEATS: Seat[] = []
+
 const hasDocumentChanges = (snapshot: {
 	docChanges: () => readonly unknown[]
 }): boolean => snapshot.docChanges().length > 0
 
 export type MonitorFirestoreData = {
+	/** 一般席とメンバー席の一覧が、どちらもサーバーから届いたか。届く前の0人と、本当の0人を分ける。 */
+	areSeatsLoaded: boolean
 	menuItems: Menu[]
 	generalSeats: Seat[]
 	memberSeats: Seat[]
@@ -79,13 +84,14 @@ export const shouldRetryMonitorFirestoreRead = (error: unknown): boolean =>
 /**
  * 配信画面が必要とする 5 系統の Firestore 購読を一括管理する。
  * 一時障害では全購読を止めて指数バックオフで張り直し、全購読でサーバーからの
- * 正常な応答を確認してからエラー表示を解除する。キャッシュだけで復帰すると、
- * 古い設定や在席状況で席数を制御してしまう。
+ * 正常な応答を確認してからエラー表示を解除する。
+ * 購読ごとに、サーバーが一度答えるまではキャッシュの応答を使わない。つながらない間は
+ * 空の一覧や「文書がない」という応答が届き、席数の制御や設定の有無の判断を誤らせる。
  */
 export function useMonitorFirestoreData(): MonitorFirestoreState {
 	const [menuItems, setMenuItems] = useState<Menu[]>([])
-	const [generalSeats, setGeneralSeats] = useState<Seat[]>([])
-	const [memberSeats, setMemberSeats] = useState<Seat[]>([])
+	const [generalSeats, setGeneralSeats] = useState<Seat[]>()
+	const [memberSeats, setMemberSeats] = useState<Seat[]>()
 	const [constants, setConstants] = useState<SystemConstants>()
 	const [workNameTrend, setWorkNameTrend] = useState<WorkNameTrend>(() => ({
 		ranking: [],
@@ -147,7 +153,7 @@ export function useMonitorFirestoreData(): MonitorFirestoreState {
 					return
 				}
 				const { fromCache } = snapshot.metadata
-				if (recovering && fromCache && !serverConfirmedPaths.has(path)) {
+				if (fromCache && !serverConfirmedPaths.has(path)) {
 					return
 				}
 				if (!applied || hasDataChanges(snapshot)) {
@@ -319,8 +325,9 @@ export function useMonitorFirestoreData(): MonitorFirestoreState {
 
 	return {
 		menuItems,
-		generalSeats,
-		memberSeats,
+		areSeatsLoaded: generalSeats !== undefined && memberSeats !== undefined,
+		generalSeats: generalSeats ?? NO_SEATS,
+		memberSeats: memberSeats ?? NO_SEATS,
 		constants,
 		workNameTrend,
 		readFailure,
