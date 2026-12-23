@@ -181,6 +181,16 @@ func TestRealTimeDailyTotalStudyDurationOfSeat(t *testing.T) {
 			expectError:      false,
 		},
 		{
+			name: "別の機械が0時ちょうどに始めた作業を、時計が0.1秒遅れた機械が23:59に読む",
+			seat: repository.SeatDoc{
+				State:                 repository.WorkState,
+				CurrentStateStartedAt: time.Date(2021, 1, 2, 0, 0, 0, 0, timeutil.JapanLocation()),
+			},
+			now:              time.Date(2021, 1, 1, 23, 59, 59, 900_000_000, timeutil.JapanLocation()),
+			expectedDuration: 0,
+			expectError:      false,
+		},
+		{
 			name: "Break state (no additional time)",
 			seat: repository.SeatDoc{
 				State:                  repository.BreakState,
