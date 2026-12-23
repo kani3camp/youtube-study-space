@@ -12,10 +12,17 @@ describe('getCurrentRandomBgm', () => {
 		vi.unstubAllGlobals()
 	})
 
-	test('returns the path of a track in the audio directory unchanged', async () => {
-		respondWith({ file: '/audio/album/曲 1.mp3' })
-		await expect(getCurrentRandomBgm()).resolves.toBe('/audio/album/曲 1.mp3')
-	})
+	test.each([
+		['/audio/a.mp3', '/audio/a.mp3'],
+		['/audio/album/曲 1.mp3', `/audio/album/${encodeURIComponent('曲 1.mp3')}`],
+		['/audio/album/No#1?.mp3', '/audio/album/No%231%3F.mp3'],
+	])(
+		'returns the URL path of %s in the audio directory',
+		async (file, path) => {
+			respondWith({ file })
+			await expect(getCurrentRandomBgm()).resolves.toBe(path)
+		},
+	)
 
 	test.each([
 		{ error: 'No mp3 files found' },
@@ -23,7 +30,7 @@ describe('getCurrentRandomBgm', () => {
 		{ file: '//example.com/audio/a.mp3' },
 		{ file: 'javascript:void(0)' },
 		{ file: '/audio/../api/bgm' },
-		{ file: '/audio/album/%2e%2e/../../images/a.mp3' },
+		{ file: '/audio/album/../../images/a.mp3' },
 		{ file: 1 },
 	])(
 		'rejects a response without a track in the audio directory: %j',
