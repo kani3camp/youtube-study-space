@@ -174,6 +174,11 @@ describe('firestoreSeatConverter SeatAppearance V2 contract', () => {
 			'unsupported_version',
 		],
 		[
+			'a version that cannot be converted to a string',
+			{ ...canonicalAppearance, 'schema-version': { toString: 'v3' } },
+			'unsupported_version',
+		],
+		[
 			'malformed stars',
 			{ ...canonicalAppearance, 'num-stars': '3' },
 			'malformed_fields',
@@ -189,6 +194,9 @@ describe('firestoreSeatConverter SeatAppearance V2 contract', () => {
 
 	test.each([
 		['seat-id', '1'],
+		['seat-id', { toString: '1' }],
+		['seat-id', 0],
+		['seat-id', -1],
 		['entered-at', 'yesterday'],
 		['until', undefined],
 	])(

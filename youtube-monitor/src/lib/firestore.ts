@@ -89,16 +89,21 @@ export const firestoreConstantsConverter: FirestoreDataConverter<SystemConstants
 
 /** 席を表示する場所と、経過・残り時間を決める項目が読めるか。 */
 const isPlaceableSeat = (seat: Seat): boolean =>
-	Number.isInteger(seat.seat_id) &&
+	Number.isSafeInteger(seat.seat_id) &&
+	seat.seat_id > 0 &&
 	seat.entered_at instanceof Timestamp &&
 	seat.until instanceof Timestamp
+
+/** 保存された値がマップなどでも、文字列への変換で例外を出さずに、エラーの文へ入れる。 */
+const describeNumber = (value: unknown): string =>
+	typeof value === 'number' ? value.toString() : typeof value
 
 /** 外見が V2 の形でなければ、ほかの版として解釈せずに例外を投げる。 */
 function readSeatAppearanceV2(
 	appearance: DocumentData | undefined,
 	seatWithoutAppearance: Seat,
 ): SeatAppearance {
-	const seatId = seatWithoutAppearance.seat_id
+	const seatId = describeNumber(seatWithoutAppearance.seat_id)
 	const createError = (message: string, issue: SeatAppearanceIssue): Error =>
 		isPlaceableSeat(seatWithoutAppearance)
 			? new InvalidSeatAppearanceError(message, issue, seatWithoutAppearance)
@@ -109,7 +114,7 @@ function readSeatAppearanceV2(
 		schemaVersion !== seatAppearanceV2SchemaVersion
 	) {
 		throw createError(
-			`Unsupported SeatAppearance schema-version ${String(schemaVersion)} for seat ${String(seatId)}; expected schema-version ${seatAppearanceV2SchemaVersion.toString()}`,
+			`Unsupported SeatAppearance schema-version ${describeNumber(schemaVersion)} for seat ${seatId}; expected schema-version ${seatAppearanceV2SchemaVersion.toString()}`,
 			'unsupported_version',
 		)
 	}
@@ -125,7 +130,7 @@ function readSeatAppearanceV2(
 		numStars < 0
 	) {
 		throw createError(
-			`Malformed SeatAppearance V2 for seat ${String(seatId)}`,
+			`Malformed SeatAppearance V2 for seat ${seatId}`,
 			'malformed_fields',
 		)
 	}
