@@ -114,6 +114,7 @@ func (c *BigqueryController) ReadCollectionsFromGcs(ctx context.Context,
 	gcsFolderName string, bucketName string,
 	collections []string,
 ) error {
+	jstNow := timeutil.JstNow() // 途中で0時をまたいでも、すべてのコレクションで同じ日を対象にする
 	for _, collectionName := range collections {
 		if !shouldArchiveCollectionToBigQuery(collectionName) {
 			slog.Info("skipping raw YouTube live chat BigQuery archive", "collection", collectionName)
@@ -148,12 +149,6 @@ func (c *BigqueryController) ReadCollectionsFromGcs(ctx context.Context,
 			return fmt.Errorf("failed transfer data from gcs to bigquery temporary table. collection: %s", collectionName)
 		}
 
-		// 取得する始まりと終わりの日時を求める
-		jstNow := timeutil.JstNow()
-		yesterday := jstNow.AddDate(0, 0, -1)
-		yesterdayStart := time.Date(yesterday.Year(), yesterday.Month(), yesterday.Day(), 0, 0, 0, 0, yesterday.Location())
-		yesterdayEnd := time.Date(jstNow.Year(), jstNow.Month(), jstNow.Day(), 0, 0, 0, 0, jstNow.Location())
-
 		// bigqueryにおいて一時テーブルから日時を指定してメインテーブルにデータを読込
 		var query *bigquery.Query
 
@@ -184,14 +179,10 @@ func (c *BigqueryController) ReadCollectionsFromGcs(ctx context.Context,
 		switch collectionName {
 		case repository.UserActivities:
 			query = c.Client.Query("SELECT " + projection + " FROM `" + c.Client.Project() + "." + DatasetName + "." +
-				TemporaryTableName + "` WHERE FORMAT_TIMESTAMP('%F %T', taken_at, '+09:00') " +
-				"BETWEEN '" + yesterdayStart.Format("2006-01-02 15:04:05") + "' AND '" +
-				yesterdayEnd.Format("2006-01-02 15:04:05") + "'")
+				TemporaryTableName + "` WHERE " + yesterdayCondition("taken_at", jstNow))
 		case repository.OrderHistory:
 			query = c.Client.Query("SELECT " + projection + " FROM `" + c.Client.Project() + "." + DatasetName + "." +
-				TemporaryTableName + "` WHERE FORMAT_TIMESTAMP('%F %T', ordered_at, '+09:00') " +
-				"BETWEEN '" + yesterdayStart.Format("2006-01-02 15:04:05") + "' AND '" +
-				yesterdayEnd.Format("2006-01-02 15:04:05") + "'")
+				TemporaryTableName + "` WHERE " + yesterdayCondition("ordered_at", jstNow))
 		}
 		query.Location = c.WorkingRegion
 		query.WriteDisposition = bigquery.WriteAppend // 追加
@@ -221,6 +212,16 @@ func (c *BigqueryController) ReadCollectionsFromGcs(ctx context.Context,
 	}
 	slog.Info("finished all collection's processes.", "collections", collections)
 	return nil
+}
+
+// yesterdayCondition は、column の時刻が now の前日（JST）の0時以上、当日の0時未満の行だけを選ぶ条件を返す。
+// 終わりの0時を含めると、0時0分0秒台の行が当日と翌日の2回転送される。
+func yesterdayCondition(column string, now time.Time) string {
+	jst := now.In(timeutil.JapanLocation())
+	today := time.Date(jst.Year(), jst.Month(), jst.Day(), 0, 0, 0, 0, jst.Location())
+	const layout = "2006-01-02 15:04:05-07:00"
+	return fmt.Sprintf("%s >= TIMESTAMP('%s') AND %s < TIMESTAMP('%s')",
+		column, today.AddDate(0, 0, -1).Format(layout), column, today.Format(layout))
 }
 
 func iteratorSize(it *bigquery.RowIterator) (int, error) {
