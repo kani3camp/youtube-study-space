@@ -25,12 +25,17 @@ type fakeChatApp struct {
 	getToken func() error
 	list     func() ([]*youtube.LiveChatMessage, error)
 	process  func(message string)
+	results  chan workspaceapp.EntryTimeResult // nil なら、AI を待つ入室の機能は無効
+	enter    func()
 
 	tokenReads, lists   int
+	activeMarks         int
 	savedPositions      []repository.LiveChatPosition
 	processed           []string
 	delayed             []string // 遅れて処理する印（workspaceapp.WithDelayedMessage）が付いた ctx で処理した発言
 	canceledInProcess   bool
+	entered             int   // AI の答えを受けて処理した入室の数
+	finishedAfter       []int // 待っている入室を済ませた時点の、処理済みの発言の数
 	liveChat            []string
 	owner, ownerWithErr []string
 }
@@ -48,6 +53,8 @@ func (a *fakeChatApp) SaveLiveChatPosition(_ context.Context, position repositor
 	a.savedPositions = append(a.savedPositions, position)
 	return nil
 }
+
+func (a *fakeChatApp) MarkBotActive(context.Context) { a.activeMarks++ }
 
 func (a *fakeChatApp) ListLiveChatMessages(_ context.Context, position repository.LiveChatPosition) (youtubebot.LiveChatPage, error) {
 	a.lists++
@@ -72,9 +79,26 @@ func (a *fakeChatApp) ProcessMessage(ctx context.Context, _ workspaceapp.NGWordC
 	return nil
 }
 
+func (a *fakeChatApp) EntryTimeResults() <-chan workspaceapp.EntryTimeResult { return a.results }
+
+func (a *fakeChatApp) EnterWithTimeResult(ctx context.Context, _ workspaceapp.EntryTimeResult) {
+	a.canceledInProcess = a.canceledInProcess || ctx.Err() != nil
+	a.entered++
+	if a.enter != nil {
+		a.enter()
+	}
+}
+
+func (a *fakeChatApp) FinishWaitingEntries(ctx context.Context) {
+	a.canceledInProcess = a.canceledInProcess || ctx.Err() != nil
+	a.finishedAfter = append(a.finishedAfter, len(a.processed))
+}
+
 func (a *fakeChatApp) MessageToLiveChat(_ context.Context, message string) {
 	a.liveChat = append(a.liveChat, message)
 }
+
+func (a *fakeChatApp) WelcomeNewMember(context.Context, string, time.Time) {}
 
 func (a *fakeChatApp) MessageToOwner(_ context.Context, message string) {
 	a.owner = append(a.owner, message)
@@ -87,6 +111,7 @@ func (a *fakeChatApp) MessageToOwnerWithError(_ context.Context, message string,
 func newTestLoop(app chatApp) *chatLoop {
 	return &chatLoop{
 		app:                app,
+		ngWordConfig:       func() workspaceapp.NGWordConfig { return workspaceapp.NGWordConfig{} },
 		checkMaxSeats:      func(context.Context) {},
 		maxSeatsInterval:   time.Minute,
 		minPollingInterval: 10 * time.Second,
@@ -132,6 +157,7 @@ func TestChatLoopFinishesFetchedPageWhenStoppedWhileProcessing(t *testing.T) {
 		newTestLoop(app).run(context.WithoutCancel(stopCtx), stopCtx)
 
 		assert.Equal(t, []string{"1", "2", "3"}, app.processed)
+		assert.Equal(t, []int{3}, app.finishedAfter, "ページの処理のあとに、AI を待つ入室を済ませる")
 		assert.False(t, app.canceledInProcess, "処理中の発言の ctx をキャンセルしない")
 		assert.Equal(t, []repository.LiveChatPosition{{LiveChatID: "chat", PageToken: "next"}}, app.savedPositions)
 		assert.Equal(t, 1, app.lists)
@@ -172,8 +198,55 @@ func TestChatLoopStopsImmediatelyWhileWaiting(t *testing.T) {
 
 				assert.Equal(t, tt.stopAfter, time.Since(start))
 				assert.Equal(t, reads, tt.app.tokenReads, "合図のあとに取得を始めない")
+				assert.Len(t, tt.app.finishedAfter, 1, "AI を待つ入室を済ませてから終わる")
+				assert.False(t, tt.app.canceledInProcess)
 				assert.Empty(t, tt.app.liveChat)
 				assert.Empty(t, tt.app.owner)
+			})
+		})
+	}
+}
+
+// 待ちの途中で AI の答えが届いたら、その場で入室を済ませる。次の取得や再試行の時刻は変わらない。
+func TestChatLoopHandlesEntryTimeResultsWithoutMovingTheDeadline(t *testing.T) {
+	errFetch := errors.New("synthetic failure")
+	tests := map[string]struct {
+		app  *fakeChatApp
+		wait time.Duration
+	}{
+		"ポーリングの待ち":         {&fakeChatApp{}, 10 * time.Second},
+		"取得位置の読み取りの再試行の待ち": {&fakeChatApp{getToken: func() error { return errFetch }}, time.Duration(CalculateRetryIntervalSec(RetryIntervalCalculationBase, 1)) * time.Second},
+		"チャット取得の再試行の待ち": {&fakeChatApp{list: func() ([]*youtube.LiveChatMessage, error) {
+			return nil, errFetch
+		}}, time.Duration(CalculateRetryIntervalSec(RetryIntervalCalculationBase, 1)) * time.Second},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				stopCtx, stop := context.WithCancel(t.Context())
+				defer stop()
+				tt.app.results = make(chan workspaceapp.EntryTimeResult, 2)
+				tt.app.enter = func() { time.Sleep(tt.wait / 4) } // 入室の処理にも時間がかかる
+				time.AfterFunc(tt.wait/4, func() {
+					tt.app.results <- workspaceapp.EntryTimeResult{}
+					tt.app.results <- workspaceapp.EntryTimeResult{}
+				})
+				start := time.Now()
+				var readAt []time.Duration
+				getToken := tt.app.getToken
+				tt.app.getToken = func() error {
+					readAt = append(readAt, time.Since(start))
+					if getToken != nil {
+						return getToken()
+					}
+					return nil
+				}
+				time.AfterFunc(tt.wait+time.Millisecond, stop)
+
+				newTestLoop(tt.app).run(context.WithoutCancel(stopCtx), stopCtx)
+
+				assert.Equal(t, []time.Duration{0, tt.wait}, readAt, "答えが届いても、次の取得は早くも遅くもならない")
+				assert.Equal(t, 2, tt.app.entered, "待ちの途中で入室を済ませる")
 			})
 		})
 	}

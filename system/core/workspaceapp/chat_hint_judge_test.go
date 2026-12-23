@@ -275,7 +275,7 @@ func TestProcessMessage_ChatHintJudgeCountMode_NGWordBlockedMessagesAreNeverSent
 }
 
 // NG ワードの確認が正常に終わらなかった発言と、通知だけの NG ワードに一致した発言は、外部へ送らない。
-// 発言の処理そのものは、これまでどおり続く。
+// 発言の処理そのものは、ブロック対象の NG ワードに一致した発言を除いて、続ける。
 func TestProcessMessage_ChatHintJudgeCountMode_NGWordFlaggedMessagesAreNeverSent(t *testing.T) {
 	banFailure := errors.New("ban failed")
 	tests := []struct {

@@ -38,6 +38,12 @@ func IsFanFundingEvent(chat *youtube.LiveChatMessage) bool {
 		chat.Snippet.Type == MembershipGiftingEvent
 }
 
+func IsNewMembership(chat *youtube.LiveChatMessage) bool {
+	return chat != nil && chat.Snippet != nil &&
+		chat.Snippet.Type == NewSponsorEvent && chat.Snippet.NewSponsorDetails != nil &&
+		!chat.Snippet.NewSponsorDetails.IsUpgrade
+}
+
 // ExtractPublishedAt は、発言が投稿された時刻を返す。時刻がない、または解析できないときは false を返す。
 func ExtractPublishedAt(chat *youtube.LiveChatMessage) (time.Time, bool) {
 	if chat == nil || chat.Snippet == nil || chat.Snippet.PublishedAt == "" {

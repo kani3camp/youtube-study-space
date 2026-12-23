@@ -6,6 +6,9 @@
 "sir" = "@{0} さん、"
 "vip-seat-id" = "VIP{0}"    # 0: SeatID
 
+[membership]
+"welcome" = "メンバーになってくれてありがとうございます！\nチャットに「{0}」と入力すると、メンバー限定ルームの空いている席に座れます。"
+
 [command]
 "option-warn" = "@{0} さん、オプションが正しく指定されているか確認してください🙏" # 0: Username
 "error" = "@{0} さん、エラーが発生しました。もう一度試してみてください🔄" # 0: Username
@@ -15,6 +18,7 @@
 "delayed-target" = "@{0} さん、処理が遅れて席の人が替わっている可能性があるため、「{1}」は実行しませんでした。対象の席を確認してから、もう一度送ってください🙏" # 0: Username, 1: Command
 "exit"= "@{0} さんが退室しました🚪 （+ {1}分、{2}番席）" # 0: Username, 1: WorkedTime, 2: Seat
 "unused" = "@{0} さん、その番号の席は誰も使用していません🪑" # 0: UserName
+"seat-changed" = "@{0} さん、{1}番席の利用者が入れ替わったため、{2}は実行しませんでした。席を確かめてから、もう一度入力してください🪑" # 0: UserName, 1: Seat, 2: Command
 "sent" = "@{0} さん、情報を送信しました📨" # 0: UserName
 # ランク機能（RP・ランク表示）が終了したことの案内。!rank・!my rank・絵文字コマンドの返信に使う。
 # 返信を止めるときは、この文言と、Go の RetiredRank・utils.Rank を参照する箇所（command_rank_retired.go に一覧）を一緒に外す。
@@ -33,10 +37,13 @@
 # start-no-work（作業名なし）: 0: Username, 1: Until Exit, 2: Seat
 "start" = "@{0} さんが作業を始めました🔥（作業内容：\"{1}\"、最大{2}分、{3}番席）"
 "start-no-work" = "@{0} さんが作業を始めました🔥（最大{1}分、{2}番席）"
+# 初めて入室した人の返信の末尾にだけ足す: 0: OutCommand
+"first-entry-out-hint" = "終わるときは「{0}」で退室できます🚪"
 "member-seat-forbidden" = "@{0} さん、メンバー限定席に座るには、メンバー登録が必要です🍀"
 "membership-disabled" = "@{0} さん、現在メンバーシップ機能は利用できません"
 "ordered" = "{0}の注文を受け付けました🍽（本日{1}回目）" # 0: menuName, 1: orderNum
 "too-many-orders" = "本日の注文回数が上限（{0}回）に達しています😔" # 0: maxOrderCount
+"time-read" = "「{0}」を作業時間として読み取りました⏱️ 違うときは「{1}」と入力してください" # 0: 作業名に書かれていた時間, 1: 元の時間に戻すコマンド
 
 [command-out]
 "already-exit" = "@{0} さん、すでに退室しています🚶"
@@ -122,6 +129,9 @@
 [hint]
 "add-prefix" = "「{0}」のように、「!」から始めて入力してください✍️" # 0: Example
 "in-seat-number" = "席を選ぶなら「{0}」、席をおまかせにするなら「{1}」と入力してください🪑" # 0: SeatCommand, 1: InCommand
+"seat-number" = "{0}番席に座るときは「{1}」と入力してください🪑（作業名は「{2}」で消せます）" # 0: SeatLabel（`117`、メンバー席は `VIP3`）, 1: SeatCommand（`!117`、メンバー席は `/3`）, 2: ClearCommand
+# 初めて発言した人のコマンドではない発言に、1回だけ返す（first_chat_welcome.go）。
+"first-chat-welcome" = "ようこそ👋 席に座るなら「{0}」や「{0} 数学」と送ると、空いている席に名前が出ます。終わったら「{1}」です" # 0: InCommand, 1: OutCommand
 
 [parse]
 "isolated-!" = "びっくりマークは隣の文字とくっつけてください✍️"

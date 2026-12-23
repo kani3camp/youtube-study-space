@@ -13,6 +13,7 @@ import (
 type LiveChatBot interface {
 	ListMessages(ctx context.Context, position repository.LiveChatPosition) (LiveChatPage, error)
 	PostMessage(ctx context.Context, message string) error
+	PostMessageOnce(ctx context.Context, liveChatID, message string) error
 	BanUser(ctx context.Context, userID string) error
 }
 

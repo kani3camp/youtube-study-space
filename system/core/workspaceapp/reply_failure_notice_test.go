@@ -33,6 +33,10 @@ type scriptedLiveChatBot struct {
 	skipped bool
 }
 
+func (b *scriptedLiveChatBot) PostMessageOnce(ctx context.Context, _ string, message string) error {
+	return b.PostMessage(ctx, message)
+}
+
 func (b *scriptedLiveChatBot) ListMessages(context.Context, repository.LiveChatPosition) (youtubebot.LiveChatPage, error) {
 	return youtubebot.LiveChatPage{}, nil
 }
