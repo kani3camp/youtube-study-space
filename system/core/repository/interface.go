@@ -93,7 +93,7 @@ type Repository interface {
 
 	// General Operations
 	GetAllNonDailyZeroUserDocs(ctx context.Context) *firestore.DocumentIterator
-	ResetDailyTotalStudyTime(ctx context.Context, userRef *firestore.DocumentRef) error
+	ResetDailyTotalStudyTime(ctx context.Context, userRef *firestore.DocumentRef, now time.Time) (bool, error)
 	UpdateLastResetDailyTotalStudyTime(ctx context.Context, timestamp time.Time) error
 	UpdateLastTransferCollectionHistoryBigquery(ctx context.Context, timestamp time.Time) error
 	UpdateDesiredMaxSeats(ctx context.Context, tx *firestore.Transaction, desiredMaxSeats int) error
