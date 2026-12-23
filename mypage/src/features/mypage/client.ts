@@ -39,6 +39,7 @@ const publicErrors = new Set([
 	'DATA_DELETION_IN_PROGRESS',
 	'RATE_LIMITED',
 	'MAINTENANCE_ACTIVE',
+	'PREMIUM_REQUIRED',
 	'TEMPORARY_UNAVAILABLE',
 	'INTERNAL_ERROR',
 ])
@@ -49,7 +50,7 @@ export function objectValue(value: unknown): Record<string, unknown> | null {
 		: null
 }
 const object = objectValue
-function date(value: unknown) {
+export function isInstant(value: unknown) {
 	return (
 		typeof value === 'string' &&
 		/^\d{4}-\d{2}-\d{2}T/.test(value) &&
@@ -59,7 +60,10 @@ function date(value: unknown) {
 function nullableString(value: unknown) {
 	return value === null || typeof value === 'string'
 }
-function metric(value: unknown) {
+export function hasOnlyReason(value: unknown) {
+	return typeof value === 'string' && reasons.has(value)
+}
+export function isMetric(value: unknown) {
 	const v = object(value)
 	return (
 		v !== null &&
@@ -112,13 +116,13 @@ export function parseMyPage(value: unknown): MyPage {
 				(typeof d.seatNumber === 'number' &&
 					Number.isSafeInteger(d.seatNumber) &&
 					d.seatNumber > 0)) &&
-			(d.stateStartedAt === null || date(d.stateStartedAt)) &&
-			(d.expectedEndAt === null || date(d.expectedEndAt))
+			(d.stateStartedAt === null || isInstant(d.stateStartedAt)) &&
+			(d.expectedEndAt === null || isInstant(d.expectedEndAt))
 		)
 	}
 	const summary = (data: unknown) => {
 		const d = object(data)
-		return !!d && metric(d.today) && metric(d.week) && metric(d.lifetime)
+		return !!d && isMetric(d.today) && isMetric(d.week) && isMetric(d.lifetime)
 	}
 	const account = (data: unknown) => {
 		const d = object(data)
@@ -133,7 +137,7 @@ export function parseMyPage(value: unknown): MyPage {
 	const recent = object(v?.recent7Days)
 	if (
 		!v ||
-		!date(v.generatedAt) ||
+		!isInstant(v.generatedAt) ||
 		v.timezone !== 'Asia/Tokyo' ||
 		typeof v.partial !== 'boolean' ||
 		!section(v.current, current) ||
@@ -158,7 +162,7 @@ export function parseMyPage(value: unknown): MyPage {
 			!d ||
 			typeof d.date !== 'string' ||
 			!/^\d{4}-\d{2}-\d{2}$/.test(d.date) ||
-			!metric(d)
+			!isMetric(d)
 		)
 			throw new RequestError(503, 'TEMPORARY_UNAVAILABLE')
 		const at = Date.parse(`${d.date}T00:00:00+09:00`)
@@ -209,34 +213,53 @@ export async function checkedJSON(response: Response): Promise<unknown> {
 	}
 }
 
+// ログイン中の本人の記録を読む共通の経路。失敗はすべてRequestErrorにそろえる。
+export async function authorizedGet(
+	tokens: TokenSource,
+	request: typeof fetch,
+	path: string,
+	uid: string,
+	signal: AbortSignal,
+	forceToken: boolean,
+	forceAppCheck: boolean,
+): Promise<unknown> {
+	try {
+		const [idToken, appCheck] = await Promise.all([
+			tokens.idToken(uid, forceToken),
+			tokens.appCheck(forceAppCheck),
+		])
+		if (signal.aborted || tokens.currentUID() !== uid)
+			throw new RequestError(401, 'AUTH_REQUIRED')
+		const response = await request(path, {
+			headers: {
+				Authorization: `Bearer ${idToken}`,
+				'X-Firebase-AppCheck': appCheck,
+			},
+			signal: AbortSignal.any([signal, AbortSignal.timeout(10000)]),
+			credentials: 'same-origin',
+			cache: 'no-store',
+		})
+		return await checkedJSON(response)
+	} catch (error) {
+		if (error instanceof RequestError) throw error
+		throw new RequestError(503, 'TEMPORARY_UNAVAILABLE')
+	}
+}
+
 export function createLoader(
 	tokens: TokenSource,
 	request: typeof fetch = fetch,
 ): Loader {
-	return async (uid, signal, forceToken, forceAppCheck, currentOnly) => {
-		try {
-			const [idToken, appCheck] = await Promise.all([
-				tokens.idToken(uid, forceToken),
-				tokens.appCheck(forceAppCheck),
-			])
-			if (signal.aborted || tokens.currentUID() !== uid)
-				throw new RequestError(401, 'AUTH_REQUIRED')
-			const response = await request(
+	return async (uid, signal, forceToken, forceAppCheck, currentOnly) =>
+		parseMyPage(
+			await authorizedGet(
+				tokens,
+				request,
 				currentOnly ? '/api/mypage?view=current' : '/api/mypage',
-				{
-					headers: {
-						Authorization: `Bearer ${idToken}`,
-						'X-Firebase-AppCheck': appCheck,
-					},
-					signal: AbortSignal.any([signal, AbortSignal.timeout(10000)]),
-					credentials: 'same-origin',
-					cache: 'no-store',
-				},
-			)
-			return parseMyPage(await checkedJSON(response))
-		} catch (error) {
-			if (error instanceof RequestError) throw error
-			throw new RequestError(503, 'TEMPORARY_UNAVAILABLE')
-		}
-	}
+				uid,
+				signal,
+				forceToken,
+				forceAppCheck,
+			),
+		)
 }
