@@ -654,16 +654,23 @@ func (app *WorkspaceApp) GetRecentUserSittingTimeForSeat(ctx context.Context, us
 	if err != nil {
 		return 0, fmt.Errorf("in "+utils.NameOf(app.Repository.GetExitRoomUserActivityDocIDsAfterDateForUserAndSeat)+": %w", err)
 	}
-	activityOnlyEnterExitList := append(enterRoomActivities, exitRoomActivities...)
 
-	// activityListは長さ0の可能性もあることに注意
-
-	// 入室と退室が交互に並んでいるか確認
-	utils.SortUserActivityByTakenAtAscending(activityOnlyEnterExitList)
-	orderOK := utils.CheckEnterExitActivityOrder(activityOnlyEnterExitList)
-	if !orderOK {
-		slog.ErrorContext(ctx, "seat activities are not alternating enter/exit", "activity_count", len(activityOnlyEnterExitList))
-		return 0, errors.New("入室activityと退室activityが交互に並んでいない")
+	// 入室と退室を、実際に起きた順に交互に並べる。長さ0の可能性もあることに注意
+	activityOnlyEnterExitList, err := utils.OrderEnterExitActivities(enterRoomActivities, exitRoomActivities, func() (bool, error) {
+		seat, err := app.Repository.ReadSeat(ctx, nil, seatID, isMemberSeat)
+		if status.Code(err) == codes.NotFound {
+			return false, nil
+		}
+		if err != nil {
+			return false, fmt.Errorf("in ReadSeat(): %w", err)
+		}
+		return seat.UserID == userID, nil
+	})
+	if errors.Is(err, utils.ErrEnterExitNotAlternating) {
+		slog.ErrorContext(ctx, "seat activities are not alternating enter/exit", "activity_count", len(enterRoomActivities)+len(exitRoomActivities))
+	}
+	if err != nil {
+		return 0, fmt.Errorf("in OrderEnterExitActivities(): %w", err)
 	}
 
 	slog.InfoContext(ctx, "seat activity documents read", "activity_count", len(activityOnlyEnterExitList))
@@ -883,7 +890,7 @@ func (app *WorkspaceApp) exitRoom(
 	previousUserDoc *repository.UserDoc,
 	previousWorkSegments []repository.WorkSegmentDoc,
 ) (int, error) {
-	return app.exitRoomAt(ctx, tx, isMemberSeat, previousSeat, previousUserDoc, previousWorkSegments, app.currentTime())
+	return app.exitRoomAt(ctx, tx, isMemberSeat, previousSeat, previousUserDoc, previousWorkSegments, app.timeNotBefore(ctx, previousSeat.CurrentSegmentStartedAt))
 }
 
 // exitRoomAtは座席移動で、旧区間終了と新座席入室に同じ半開区間の遷移境界を使う。
@@ -944,8 +951,8 @@ func (app *WorkspaceApp) exitRoomAt(
 		return 0, fmt.Errorf("in CreateUserActivityDoc: %w", err)
 	}
 	// work segmentログ記録
-	if err := app.Repository.CreateWorkSegmentDoc(ctx, tx, workSegment); err != nil {
-		return 0, fmt.Errorf("in CreateWorkSegmentDoc: %w", err)
+	if err := app.createWorkSegment(ctx, tx, workSegment); err != nil {
+		return 0, fmt.Errorf("in createWorkSegment: %w", err)
 	}
 	// 退室時刻を記録
 	if err := app.Repository.UpdateUserLastExitedDate(tx, previousSeat.UserID, exitDate); err != nil {
@@ -1057,7 +1064,7 @@ func (app *WorkspaceApp) moveSeat(
 	previousWorkSegments []repository.WorkSegmentDoc,
 	boundary ...time.Time,
 ) (int, int, error) {
-	jstNow := app.currentTime()
+	jstNow := app.timeNotBefore(ctx, previousSeat.CurrentSegmentStartedAt)
 	if len(boundary) == 1 {
 		jstNow = boundary[0]
 	}

@@ -317,6 +317,42 @@ func (app *WorkspaceApp) currentTime() time.Time {
 	return timeutil.JstNow()
 }
 
+// maxClockSkew は、Bot と毎分の整理（Lambda）の時計のずれとして合わせる上限。
+// ふだんのずれは数秒までなので、これを超える差は、どちらかの時計か記録の異常とみなす。
+const maxClockSkew = time.Minute
+
+// timeNotBefore は、記録済みの時刻 recordedAt に続く出来事（区間の終わりや、退室の後の入室）の時刻を返す。
+// ふだんは現在時刻を返す。Bot と毎分の整理は別の機械で動くため、相手が先に書いた時刻が、自分の時計では未来になることがある。
+// 現在時刻のまま記録すると区間が逆転したり重なったりして、MyPage がその週の集計を出せなくなるので、recordedAt に合わせる。
+//
+// 差が maxClockSkew を超えるときは合わせない。未来の時刻を、次の記録へ引き継がないためである。
+// recordedAt は、同じトランザクションで読んだ座席か利用者の値を渡す。
+func (app *WorkspaceApp) timeNotBefore(ctx context.Context, recordedAt time.Time) time.Time {
+	now := app.currentTime()
+	skew := recordedAt.Sub(now)
+	if skew <= 0 {
+		return now
+	}
+	if skew > maxClockSkew {
+		slog.WarnContext(ctx, "recorded time is too far in the future", "skew_seconds", int(skew.Seconds()))
+		return now
+	}
+	return recordedAt.In(timeutil.JapanLocation())
+}
+
+// createWorkSegment は、作業・休憩の区間を記録する。
+// 長さのない区間（同じ時刻の操作や、時計のずれで終わりが始まり以前になったもの）は、作業時間が0なので記録しない。
+// MyPage は、終わりが始まりより後でない区間を受け付けない。長さは、Firestore に保存されるマイクロ秒の単位で比べる。
+func (app *WorkspaceApp) createWorkSegment(ctx context.Context, tx *firestore.Transaction, segment repository.WorkSegmentDoc) error {
+	if !segment.EndedAt.Truncate(time.Microsecond).After(segment.StartedAt.Truncate(time.Microsecond)) {
+		return nil
+	}
+	if err := app.Repository.CreateWorkSegmentDoc(ctx, tx, segment); err != nil {
+		return fmt.Errorf("in CreateWorkSegmentDoc: %w", err)
+	}
+	return nil
+}
+
 // RunTransaction は f を Firestore トランザクション内で実行する。
 //
 // f は競合時のリトライで複数回実行されうる。そのため f の中では、
