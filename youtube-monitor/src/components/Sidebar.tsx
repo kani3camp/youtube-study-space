@@ -4,6 +4,7 @@ import type { Menu } from '../types/api'
 import Clock from './Clock'
 import ColorBar from './ColorBar'
 import MenuDisplay from './MenuDisplay'
+import RecoveringErrorBoundary from './RecoveringErrorBoundary'
 import Timer from './Timer'
 import Usage from './Usage'
 
@@ -19,7 +20,9 @@ const Sidebar: FC<SidebarProps> = ({ menuItems, bgm }) => (
 			<Clock />
 			<Timer />
 			<Usage />
-			<MenuDisplay menuItems={menuItems} />
+			<RecoveringErrorBoundary name="menu">
+				<MenuDisplay menuItems={menuItems} />
+			</RecoveringErrorBoundary>
 			<ColorBar />
 		</div>
 		<div css={styles.bgm}>{bgm}</div>
