@@ -10,6 +10,7 @@ import {
 	Timestamp,
 } from 'firebase/firestore'
 import { useCallback, useEffect, useRef, useState } from 'react'
+import type { SeatControlSync } from '../lib/desired-max-seats-sender'
 import {
 	firestoreConstantsConverter,
 	firestoreMenuConverter,
@@ -42,7 +43,16 @@ const hasDocumentChanges = (snapshot: {
 	docChanges: () => readonly unknown[]
 }): boolean => snapshot.docChanges().length > 0
 
+/** 希望席数の計算に使う購読 */
+const SEAT_CONTROL_PATHS = ['seats', 'member-seats', 'config/constants']
+
 export type MonitorFirestoreData = {
+	/**
+	 * 設定・一般席・メンバー席が、サーバーとそろっている間の印。届く前と、回線が切れて
+	 * から3つとも追いつくまでの間は null。その間の値で希望席数を送らない。
+	 * そろうたびに新しい印に替え、古い印は React の描画を待たずに無効にする。
+	 */
+	seatControlSync: SeatControlSync | null
 	menuItems: Menu[]
 	generalSeats: Seat[]
 	memberSeats: Seat[]
@@ -64,11 +74,14 @@ export const getMonitorFirestoreRetryDelay = (retryAttempt: number): number =>
 /**
  * 配信画面が必要とする 5 系統の Firestore 購読を一括管理する。
  * 一時障害では全購読を止めて指数バックオフで張り直し、全購読でサーバーからの
- * 正常な応答を確認してからエラー表示を解除する。キャッシュだけで復帰すると、
- * 古い設定や在席状況で席数を制御してしまう。
+ * 正常な応答を確認してからエラー表示を解除する。
+ * 購読ごとに、サーバーが一度答えるまではキャッシュの応答を使わない。つながらない間は
+ * 空の一覧や「文書がない」という応答が届き、席数の制御や設定の有無の判断を誤らせる。
  */
 export function useMonitorFirestoreData(): MonitorFirestoreState {
 	const [menuItems, setMenuItems] = useState<Menu[]>([])
+	const [seatControlSync, setSeatControlSync] =
+		useState<SeatControlSync | null>(null)
 	const [generalSeats, setGeneralSeats] = useState<Seat[]>([])
 	const [memberSeats, setMemberSeats] = useState<Seat[]>([])
 	const [constants, setConstants] = useState<SystemConstants>()
@@ -93,9 +106,28 @@ export function useMonitorFirestoreData(): MonitorFirestoreState {
 		// 読み取り障害の発生から、全購読のサーバー応答を確認するまでの間 true。
 		let recovering = false
 		const serverConfirmedPaths = new Set<string>()
+		// 最後のスナップショットがサーバーとそろっていた購読
+		const syncedPaths = new Set<string>()
+		let currentSync: SeatControlSync | null = null
+
+		// 同じ値の通知でも React は描画し直すことがあるため、変わったときだけ知らせる。
+		const notifySynced = () => {
+			const isSynced = SEAT_CONTROL_PATHS.every((path) => syncedPaths.has(path))
+			if (isSynced === (currentSync !== null)) {
+				return
+			}
+			// 描画より先に送り直しの時刻が来ても古い値を送らないよう、ここで無効にする。
+			if (currentSync) {
+				currentSync.isCurrent = false
+			}
+			currentSync = isSynced ? { isCurrent: true } : null
+			setSeatControlSync(currentSync)
+		}
 
 		const stopSubscriptions = () => {
 			active = false
+			syncedPaths.clear()
+			notifySynced()
 			const subscriptionsToStop = unsubscribers
 			unsubscribers = []
 			for (const unsubscribe of subscriptionsToStop) {
@@ -117,7 +149,7 @@ export function useMonitorFirestoreData(): MonitorFirestoreState {
 
 		/**
 		 * サーバー応答の確認と、データの反映を分けて扱う。
-		 * メタデータだけの更新では反映を省き、再描画や席数の見直しを起こさない。
+		 * メタデータだけの更新では反映を省き、席の一覧と設定の参照を保つ。
 		 */
 		const createSnapshotListener = <
 			Snapshot extends { metadata: { fromCache: boolean } },
@@ -132,7 +164,7 @@ export function useMonitorFirestoreData(): MonitorFirestoreState {
 					return
 				}
 				const { fromCache } = snapshot.metadata
-				if (recovering && fromCache && !serverConfirmedPaths.has(path)) {
+				if (fromCache && !serverConfirmedPaths.has(path)) {
 					return
 				}
 				if (!applied || hasDataChanges(snapshot)) {
@@ -140,9 +172,16 @@ export function useMonitorFirestoreData(): MonitorFirestoreState {
 					apply(snapshot)
 				}
 				// apply が読み取りエラーを通知した場合は、購読がすでに止まっている。
-				if (active && !fromCache) {
+				if (!active) {
+					return
+				}
+				if (fromCache) {
+					syncedPaths.delete(path)
+				} else {
+					syncedPaths.add(path)
 					markServerConfirmed(path)
 				}
+				notifySynced()
 			}
 		}
 
@@ -309,6 +348,7 @@ export function useMonitorFirestoreData(): MonitorFirestoreState {
 
 	return {
 		menuItems,
+		seatControlSync,
 		generalSeats,
 		memberSeats,
 		constants,
