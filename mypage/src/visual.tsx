@@ -12,11 +12,129 @@ import fixture from '../../docs/mypage/fixtures/available.json'
 import partialFixture from '../../docs/mypage/fixtures/partial.json'
 import type { MyPage } from './features/mypage/contract'
 import { type MemoryState, mergeResponse } from './features/mypage/memory'
+import { shiftMonth } from './features/mypage/month/contract'
+import { syntheticMonth } from './features/mypage/month/fixture'
+import type { MonthState } from './features/mypage/month/memory'
+import { MonthCardsView } from './features/mypage/month/view'
 import { MyPageView } from './features/mypage/view'
 import { youtubeChannelURLsForProject } from './youtube-channel'
 import './style.css'
 
-function VisualApp({ initial }: { initial: MemoryState }) {
+const october = syntheticMonth(
+	'2026-10',
+	{
+		1: [
+			['20:10', '21:00', '簿記の問題集'],
+			['21:00', '21:10', null],
+			['21:10', '22:20', '簿記の問題集'],
+		],
+		2: [['06:40', '07:10', '英単語']],
+		3: [
+			['10:00', '12:10', '確定申告の準備'],
+			['12:10', '13:00', null],
+			['13:00', '15:00', '確定申告の準備'],
+			['23:20', '24:00', '読書'],
+		],
+		4: [['00:00', '00:45', '読書']],
+		5: [['19:00', '19:20', null]],
+		6: [
+			['06:40', '07:10', '英単語'],
+			['09:30', '10:40', 'ブログの下書き'],
+			['10:40', '10:55', null],
+			['10:55', 'now', '簿記の問題集'],
+		],
+	},
+	{ asOf: '2026-10-06T03:00:00Z' },
+)
+const septemberNames = [
+	'簿記の問題集',
+	'英単語',
+	'読書',
+	'ブログの下書き',
+	'部屋の片付け',
+	'確定申告の準備',
+	'洗濯物をたたむ',
+	'',
+]
+const september = syntheticMonth(
+	'2026-09',
+	Object.fromEntries(
+		Array.from({ length: 30 }, (_, index) => index + 1)
+			.filter((day) => day % 7 !== 6 && day % 5 !== 3)
+			.map((day) => [
+				day,
+				[
+					['06:40', '07:10', septemberNames[(day * 3) % 8]],
+					['20:00', `2${day % 4}:40`, septemberNames[day % 5]],
+				],
+			]),
+	),
+	{ currentMonth: '2026-10', asOf: '2026-10-06T03:00:00Z' },
+)
+
+// 月の記録の表示確認。?months= を付けたときだけ出す。今月より前の月は premium のときだけ見せる。
+function VisualMonths({ mode }: { mode: string }) {
+	const [month, setMonth] = useState<string | null>(
+		['past', 'gated', 'past-failure'].includes(mode) ? '2026-09' : null,
+	)
+	const premium = mode === 'past'
+	const current = structuredClone(october)
+	if (mode === 'long')
+		for (const segment of current.days[5].segments)
+			if (segment.workName)
+				segment.workName =
+					'途中で省略せずに読めることを確かめる長い作業名'.repeat(5)
+	if (mode === 'long')
+		current.workNames[0].name = 'LongWorkNameWithoutAnySpaces'.repeat(6)
+	if (mode === 'partial') {
+		const missing = {
+			availability: 'unavailable',
+			reasonCode: 'DATA_INCONSISTENT',
+			workSec: null,
+		} as const
+		Object.assign(current, {
+			availability: 'partial',
+			reasonCode: 'DATA_INCONSISTENT',
+			activeDays: null,
+			workNames: [],
+			total: missing,
+		})
+		current.days[2] = { ...current.days[2], ...missing, segments: [] }
+	}
+	const data = month === null ? current : month === '2026-09' ? september : null
+	const waiting = mode === 'loading' || mode === 'failure'
+	const pastFailure = mode === 'past-failure' && month !== null
+	const state: MonthState = {
+		month: waiting ? null : (month ?? '2026-10'),
+		isCurrent: month === null,
+		data: waiting || (month !== null && !premium) ? null : data,
+		busy: mode === 'loading',
+		error:
+			mode === 'failure' || mode === 'stale' || pastFailure
+				? 'TEMPORARY_UNAVAILABLE'
+				: null,
+		gated: month !== null && !premium && !pastFailure,
+		previous: month === null && !waiting ? '2026-09' : null,
+		next: month === null || pastFailure ? null : shiftMonth(month, 1),
+		missing: false,
+	}
+	return (
+		<MonthCardsView
+			state={state}
+			blocked={null}
+			open={(target) => setMonth(target === '2026-10' ? null : target)}
+			retry={() => {}}
+		/>
+	)
+}
+
+function VisualApp({
+	initial,
+	months,
+}: {
+	initial: MemoryState
+	months: string | null
+}) {
 	const [state, setState] = useState(initial)
 	return (
 		<MyPageView
@@ -28,6 +146,7 @@ function VisualApp({ initial }: { initial: MemoryState }) {
 				youtubeChannelURLsForProject(import.meta.env.VITE_FIREBASE_PROJECT_ID)
 					?.live ?? null
 			}
+			months={months && <VisualMonths mode={months} />}
 		/>
 	)
 }
@@ -110,7 +229,10 @@ if (import.meta.env.DEV) {
 					history: createMemoryHistory(),
 				})}
 			>
-				<VisualApp initial={state} />
+				<VisualApp
+					initial={state}
+					months={new URLSearchParams(location.search).get('months')}
+				/>
 			</RouterContextProvider>,
 		)
 }

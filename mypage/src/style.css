@@ -39,6 +39,9 @@
 	--color-bar: oklch(80% 0.05 305);
 	--color-bar-today: oklch(50% 0.12 305);
 	--color-bar-selected-col: oklch(95.5% 0.018 305);
+	--color-shade-1: oklch(90% 0.04 305);
+	--color-shade-2: oklch(78% 0.075 305);
+	--color-shade-3: oklch(50% 0.12 305);
 	--color-notice-bg: oklch(95.5% 0.022 305);
 	--color-notice-line: oklch(86% 0.045 305);
 	--shadow-card:
@@ -677,6 +680,276 @@ h2 {
 .selected-date {
 	color: var(--color-muted);
 }
+.month-card.is-wide {
+	grid-column: 1 / -1;
+}
+.month-nav {
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	gap: 8px;
+	margin-top: 4px;
+}
+.month-name {
+	min-width: 7.5em;
+	font-size: 17px;
+	font-weight: 800;
+	text-align: center;
+}
+.month-button {
+	display: grid;
+	place-items: center;
+	width: 44px;
+	height: 44px;
+	border-radius: 50%;
+	color: var(--color-accent-ink);
+}
+.month-button[aria-disabled="true"] {
+	opacity: 0.35;
+}
+.month-button svg {
+	width: 20px;
+	height: 20px;
+}
+.month-total {
+	display: flex;
+	flex-wrap: wrap;
+	justify-content: center;
+	gap: 0 20px;
+	margin-bottom: 12px;
+}
+.month-total-item {
+	display: flex;
+	align-items: baseline;
+	gap: 6px;
+}
+.month-total-label {
+	font-size: 14px;
+	font-weight: 500;
+	color: var(--color-muted);
+}
+.month-total-value {
+	font-size: 20px;
+	font-weight: 800;
+	font-variant-numeric: tabular-nums;
+}
+.month-split {
+	display: grid;
+	grid-template-columns: repeat(2, minmax(0, 1fr));
+	gap: 28px;
+	margin-top: 12px;
+}
+.month-calendar {
+	width: 100%;
+	table-layout: fixed;
+	border-collapse: separate;
+	border-spacing: 4px;
+}
+.month-calendar th {
+	padding-bottom: 2px;
+	font-size: 12px;
+	font-weight: 500;
+	color: var(--color-muted);
+}
+.month-calendar td {
+	height: 44px;
+	padding: 0;
+	font-size: 14px;
+	font-weight: 500;
+	text-align: center;
+}
+.month-future {
+	color: var(--color-muted);
+	opacity: 0.55;
+}
+.month-day {
+	width: 100%;
+	height: 44px;
+	border: 1px solid transparent;
+	border-radius: 12px;
+	font-weight: 500;
+	color: var(--color-muted);
+}
+.shade-1,
+.shade-2,
+.shade-3 {
+	font-weight: 700;
+	color: var(--color-ink);
+}
+.shade-1 {
+	background: var(--color-shade-1);
+}
+.shade-2 {
+	background: var(--color-shade-2);
+}
+.shade-3 {
+	background: var(--color-shade-3);
+	color: var(--color-surface);
+}
+.shade-unknown {
+	border: 1px dashed var(--color-muted);
+}
+.month-day.is-today {
+	text-decoration: underline;
+	text-decoration-thickness: 2px;
+	text-underline-offset: 4px;
+}
+.month-day[aria-pressed="true"] {
+	position: relative;
+	z-index: 1;
+	box-shadow:
+		0 0 0 1px var(--color-surface),
+		0 0 0 3px var(--color-ink);
+}
+/* 選択の印の外側に、フォーカスの印を重ならないように出す。 */
+.month-day:focus-visible {
+	outline-offset: 4px;
+	border-radius: 12px;
+}
+.month-legend {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 4px 14px;
+	margin-top: 12px;
+	font-size: 12px;
+	font-weight: 500;
+	color: var(--color-muted);
+}
+.legend-mark {
+	display: inline-block;
+	width: 13px;
+	height: 13px;
+	margin-right: 5px;
+	border-radius: 4px;
+	vertical-align: -2px;
+}
+.month-detail-heading {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: baseline;
+	justify-content: space-between;
+	gap: 0 10px;
+	margin: 0 0 4px;
+	font-size: 14px;
+	font-weight: 500;
+	color: var(--color-muted);
+}
+.month-detail-heading strong {
+	font-size: 17px;
+	font-weight: 800;
+	color: var(--color-ink);
+}
+.segment {
+	display: grid;
+	grid-template-columns: 92px minmax(0, 1fr) auto;
+	gap: 8px;
+	align-items: baseline;
+	padding-block: 9px;
+	border-bottom: 1px solid var(--color-line);
+	font-size: 14px;
+	font-weight: 700;
+}
+.segment:last-child {
+	border-bottom: 0;
+}
+.segment.is-rest {
+	font-weight: 500;
+	color: var(--color-muted);
+}
+.segment-time {
+	font-size: 13px;
+	font-weight: 500;
+	color: var(--color-muted);
+	font-variant-numeric: tabular-nums;
+	white-space: nowrap;
+}
+.segment-name {
+	overflow-wrap: anywhere;
+}
+.segment-note {
+	display: block;
+	font-size: 12px;
+	font-weight: 500;
+	color: var(--color-muted);
+}
+.segment-duration,
+.names-duration {
+	font-size: 13px;
+	font-weight: 500;
+	font-variant-numeric: tabular-nums;
+	white-space: nowrap;
+}
+.month-gate {
+	margin-top: 10px;
+	padding: 20px 18px;
+	border-radius: 18px;
+	background: var(--color-accent-tint);
+	font-size: 14px;
+	font-weight: 500;
+}
+.month-gate-title {
+	margin-bottom: 6px;
+	font-size: 16px;
+	font-weight: 800;
+}
+.month-gate .button {
+	margin-top: 14px;
+}
+.month-failure {
+	margin-top: 10px;
+	text-align: center;
+}
+.month-failure-actions {
+	display: flex;
+	flex-wrap: wrap;
+	justify-content: center;
+	gap: 10px;
+	margin-top: 14px;
+}
+.month-retry {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: baseline;
+	column-gap: 10px;
+}
+.names-month {
+	display: block;
+	font-size: 13px;
+	font-weight: 500;
+	color: var(--color-muted);
+}
+.names-empty {
+	margin-top: 12px;
+}
+.names-list li {
+	padding-top: 14px;
+	font-size: 14px;
+	font-weight: 700;
+}
+.names-row {
+	display: flex;
+	align-items: baseline;
+	justify-content: space-between;
+	gap: 10px;
+}
+.names-name {
+	min-width: 0;
+	overflow-wrap: anywhere;
+}
+.names-bar {
+	display: block;
+	min-width: 3px;
+	height: 10px;
+	margin-top: 5px;
+	border-radius: 0 4px 4px 0;
+	background: var(--color-shade-3);
+}
+.names-bar.is-rest {
+	background: var(--color-bar);
+}
+.names-toggle {
+	margin: 8px 0 0;
+}
 .initial-failure {
 	grid-template-columns: minmax(0, 1fr);
 	grid-template-areas: "current";
@@ -719,6 +992,17 @@ h2 {
 }
 .skeleton-summary span:nth-child(3) {
 	height: 22px;
+}
+.skeleton-month {
+	display: grid;
+	gap: 12px;
+	margin-top: 10px;
+}
+.skeleton-month span:nth-child(1) {
+	height: 30px;
+}
+.skeleton-month span:nth-child(2) {
+	height: 300px;
 }
 .skeleton-recent {
 	display: grid;
@@ -854,6 +1138,17 @@ h2 {
 	align-items: center;
 	font-size: 13px;
 	margin-top: 8px;
+}
+/* 2列のままだと、カレンダーのマスと作業名の欄が狭くなりすぎる幅。 */
+@media (max-width: 1023px) {
+	.month-split {
+		grid-template-columns: minmax(0, 1fr);
+		gap: 16px;
+	}
+	.month-detail {
+		border-top: 1px dashed var(--color-line);
+		padding-top: 14px;
+	}
 }
 @media (max-width: 879px) {
 	.mypage-grid {

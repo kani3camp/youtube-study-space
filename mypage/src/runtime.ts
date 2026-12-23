@@ -9,6 +9,10 @@ import {
 	RequestError,
 	restrictionFrom,
 } from './features/mypage/memory'
+import type {
+	CreateMonthFeature,
+	MonthFeature,
+} from './features/mypage/month/feature'
 import { isOpaqueReference } from './lib/opaque-reference'
 import { MaintenanceMonitor } from './maintenance'
 
@@ -38,6 +42,8 @@ const SESSION_RETRY_MIN_INTERVAL_MS = 2_000
 
 export class BrowserRuntime {
 	readonly memory: MyPageMemory
+	// 月の記録。機能が無効ならnullで、通信も表示もしない。
+	readonly months: MonthFeature | null
 	readonly maintenance: MaintenanceMonitor
 	readonly session: BrowserSession | null
 	readonly policy: { privacy: string; terms: string }
@@ -98,6 +104,7 @@ export class BrowserRuntime {
 		policy: { privacy: string; terms: string },
 		request: typeof fetch = fetch,
 		unavailable: string | null = null,
+		createMonths: CreateMonthFeature | null = null,
 	) {
 		this.session = session
 		this.observedUID = session?.currentUID() ?? null
@@ -124,6 +131,10 @@ export class BrowserRuntime {
 			Date.now,
 			() => this.maintenance.markActive(),
 		)
+		this.months =
+			createMonths && session
+				? createMonths(session, this.request, this.memory)
+				: null
 	}
 
 	private observeIdentity(uid: string | null) {
@@ -436,6 +447,7 @@ export class BrowserRuntime {
 			return () => this.memory.dispose()
 		}
 		const session = this.session
+		const detachMonths = this.months?.memory.attach()
 		// メンテナンスと認証初期化は独立した非同期処理である。
 		// 認証監視が初期値を返すまでページを初期化中に保ち、
 		// 保存済みセッションの遅い復元をログアウトと誤認しない。
@@ -513,6 +525,7 @@ export class BrowserRuntime {
 			window.removeEventListener('online', network)
 			window.removeEventListener('offline', network)
 			this.memory.dispose()
+			detachMonths?.()
 		}
 	}
 

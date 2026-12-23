@@ -1,5 +1,11 @@
 import { Link } from '@tanstack/react-router'
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import {
+	type ReactNode,
+	useEffect,
+	useRef,
+	useState,
+	useSyncExternalStore,
+} from 'react'
 import { AccountAvatar } from '../../components/avatar'
 import { ExternalLink, guideURL } from '../../components/links'
 import { Icon, SiteHeader } from '../../components/site-header'
@@ -32,7 +38,7 @@ const weekday = new Intl.DateTimeFormat('ja-JP', {
 function weekdayLabel(date: string) {
 	return weekday.format(new Date(`${date}T00:00:00+09:00`))
 }
-function dateLabel(date: string, today?: string | null) {
+export function dateLabel(date: string, today?: string | null) {
 	return `${Number(date.slice(5, 7))}月${Number(date.slice(8))}日（${weekdayLabel(date)}${date === today ? '・今日' : ''}）`
 }
 function shortDate(date: string) {
@@ -58,7 +64,10 @@ function subscribeOnline(notify: () => void) {
 }
 // 更新が押せない理由。429の待機の残りは、描画のたびと、タイマーの発火時に取り直す。
 // 発火時にまだ残っていれば（端末の時計が動いたとき）、残りに合わせて設定し直す。
-function useRefreshBlock(retryWait: () => number) {
+export function useRefreshBlock(
+	retryWait: () => number,
+	offlineNote = OFFLINE_NOTE,
+) {
 	const online = useSyncExternalStore(
 		subscribeOnline,
 		() => navigator.onLine,
@@ -73,11 +82,11 @@ function useRefreshBlock(retryWait: () => number) {
 		const timer = setTimeout(() => tick((count) => count + 1), rest + 50)
 		return () => clearTimeout(timer)
 	}, [waiting, round])
-	if (!online) return OFFLINE_NOTE
+	if (!online) return offlineNote
 	return waiting ? RATE_LIMITED_NOTE : null
 }
 
-function timestamp(value: string | null) {
+export function timestamp(value: string | null) {
 	return value && Number.isFinite(Date.parse(value))
 		? dateTime.format(new Date(value))
 		: '時刻不明'
@@ -638,6 +647,7 @@ export function MyPageView({
 	cookieSettings,
 	liveURL,
 	retryWait = () => 0,
+	months,
 }: {
 	state: MemoryState
 	refresh: () => void
@@ -646,6 +656,8 @@ export function MyPageView({
 	liveURL: string | null
 	// 更新を受け付けない429の待機の残り（ミリ秒）。待機がなければ0以下。
 	retryWait?: () => number
+	// 月の記録。機能が無効なら渡さない。
+	months?: ReactNode
 }) {
 	const [panelOpen, setPanelOpen] = useState(false)
 	const blocked = useRefreshBlock(retryWait)
@@ -738,6 +750,7 @@ export function MyPageView({
 										asOf={statsAsOf}
 										retained={retained}
 									/>
+									{data && months}
 								</>
 							)}
 						</div>
