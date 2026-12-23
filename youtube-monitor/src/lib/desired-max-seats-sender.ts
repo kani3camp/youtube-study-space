@@ -84,6 +84,7 @@ export const createDesiredMaxSeatsSender = () => {
 			return
 		}
 		const sending = wanted
+		const sendingSync = wantedSync
 		isSending = true
 		const result = await send(sending)
 		isSending = false
@@ -102,7 +103,12 @@ export const createDesiredMaxSeatsSender = () => {
 			return
 		}
 		numFailures = 0
-		if (wanted && !isSame(wanted, sending)) {
+		if (!wanted) {
+			return
+		}
+		// 断られた後に同期し直していれば、設定が変わって通ることがあるため、同じ値でも1回送る。
+		const isAskedAnew = result === 'rejected' && wantedSync !== sendingSync
+		if (isAskedAnew || !isSame(wanted, sending)) {
 			void sendWanted()
 		}
 	}

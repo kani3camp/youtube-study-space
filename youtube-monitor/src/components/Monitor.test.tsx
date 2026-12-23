@@ -478,6 +478,40 @@ describe('max seats control from config/constants', () => {
 		expect(maxSeatsRequests()).toEqual([basicRoomSeats(), basicRoomSeats()])
 	})
 
+	test.each([
+		['asks once more', 400, 2],
+		['does not repeat the request', 200, 1],
+	])(
+		'%s when the answer %i to the request before a reconnection arrives after it',
+		async (_, status, numRequests) => {
+			let answer: (response: Response) => void = () => undefined
+			vi.mocked(fetch).mockReturnValueOnce(
+				new Promise((resolve) => {
+					answer = resolve
+				}),
+			)
+			const document = constantsDocument({ 'member-max-seats': 1 })
+			render(<Monitor />)
+			await act(async () => {
+				emitEmptySeats()
+				emitConstantsDocument(document)
+			})
+			await act(async () => {
+				emitConstantsDocument(document, true)
+			})
+			await act(async () => {
+				emitConstantsDocument(document)
+			})
+			expect(maxSeatsRequests()).toHaveLength(1)
+
+			await act(async () => {
+				answer(new Response('{}', { status }))
+				await vi.advanceTimersByTimeAsync(10 * 60_000)
+			})
+			expect(maxSeatsRequests()).toHaveLength(numRequests)
+		},
+	)
+
 	test('holds a failed request while disconnected and asks again only for the seats after reconnecting', async () => {
 		const failedRequest = () => Promise.reject(new TypeError('Failed to fetch'))
 		const variableSeats = constantsDocument({
