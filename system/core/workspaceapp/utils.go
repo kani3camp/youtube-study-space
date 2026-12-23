@@ -153,10 +153,10 @@ func (app *WorkspaceApp) CurrentSeat(ctx context.Context, tx *firestore.Transact
 	return seat, nil
 }
 
-func (app *WorkspaceApp) UpdateTotalWorkTime(tx *firestore.Transaction, userID string, previousUserDoc *repository.UserDoc, newWorkedTimeSec int, newDailyWorkedTimeSec int) error {
-	// 更新前の値
+func (app *WorkspaceApp) UpdateTotalWorkTime(tx *firestore.Transaction, userID string, previousUserDoc *repository.UserDoc, newWorkedTimeSec int, newDailyWorkedTimeSec int, exitDate time.Time) error {
+	// 更新前の値。日次処理が前の日の分を0に戻す前の退室でも、前の日の分を当日の値に持ち越さない。
 	previousTotalSec := previousUserDoc.TotalStudySec
-	previousDailyTotalSec := previousUserDoc.DailyTotalStudySec
+	previousDailyTotalSec := previousUserDoc.DailyTotalStudySecAt(exitDate)
 	// 更新後の値
 	newTotalSec := previousTotalSec + newWorkedTimeSec
 	newDailyTotalSec := previousDailyTotalSec + newDailyWorkedTimeSec
@@ -181,14 +181,13 @@ func (app *WorkspaceApp) GetUserRealtimeTotalStudyDurations(ctx context.Context,
 	if err != nil {
 		return 0, 0, fmt.Errorf("failed IsUserInRoom: %w", err)
 	}
+	jstNow := app.currentTime() // 席の検索の後の時刻で計算する
 	if isInMemberRoom || isInGeneralRoom {
 		// 作業時間を計算
 		currentSeat, err := app.CurrentSeat(ctx, tx, userID, isInMemberRoom)
 		if err != nil {
 			return 0, 0, fmt.Errorf("failed s.CurrentSeat(): %w", err)
 		}
-		jstNow := app.currentTime()
-
 		realtimeDuration, err = utils.RealTimeTotalStudyDurationOfSeat(currentSeat, jstNow)
 		if err != nil {
 			return 0, 0, fmt.Errorf("in RealTimeTotalStudyDurationOfSeat: %w", err)
@@ -208,7 +207,7 @@ func (app *WorkspaceApp) GetUserRealtimeTotalStudyDurations(ctx context.Context,
 	totalDuration := realtimeDuration + time.Duration(userData.TotalStudySec)*time.Second
 
 	// 当日の累計
-	dailyTotalDuration := realtimeDailyDuration + time.Duration(userData.DailyTotalStudySec)*time.Second
+	dailyTotalDuration := realtimeDailyDuration + time.Duration(userData.DailyTotalStudySecAt(jstNow))*time.Second
 
 	return totalDuration, dailyTotalDuration, nil
 }
@@ -999,7 +998,7 @@ func (app *WorkspaceApp) exitRoomAt(
 	}
 
 	// 累計作業時間を更新
-	if err := app.UpdateTotalWorkTime(tx, previousSeat.UserID, previousUserDoc, addedWorkedTimeSec, addedDailyWorkedTimeSec); err != nil {
+	if err := app.UpdateTotalWorkTime(tx, previousSeat.UserID, previousUserDoc, addedWorkedTimeSec, addedDailyWorkedTimeSec, exitDate); err != nil {
 		return 0, fmt.Errorf("in UpdateTotalWorkTime: %w", err)
 	}
 
