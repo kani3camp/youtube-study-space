@@ -37,7 +37,11 @@ func (app *WorkspaceApp) ShowUserInfo(ctx context.Context, infoOption *utils.Inf
 		now := app.currentTime()
 		streakDays := 0
 		if userDoc.IsContinuousActive {
-			lastActiveAt := utils.LastActiveAt(userDoc.LastEntered, userDoc.LastExited, now)
+			isInRoom, err := app.isInRoomForLastActive(ctx, tx, app.ProcessedUserID, userDoc)
+			if err != nil {
+				return fmt.Errorf("in isInRoomForLastActive(): %w", err)
+			}
+			lastActiveAt := utils.LastActiveAt(userDoc.LastEntered, userDoc.LastExited, isInRoom, now)
 			streakDays = utils.ContinuousActiveDayNumber(userDoc.CurrentActivityStateStarted, lastActiveAt, now)
 		}
 		if streakDays > 0 {
