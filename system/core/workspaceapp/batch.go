@@ -310,10 +310,13 @@ func (app *WorkspaceApp) ResetDailyTotalStudyTime(ctx context.Context) (int, err
 			if err != nil {
 				return 0, fmt.Errorf("in userIter.Next(): %w", err)
 			}
-			if err := app.Repository.ResetDailyTotalStudyTime(ctx, doc.Ref); err != nil {
+			reset, err := app.Repository.ResetDailyTotalStudyTime(ctx, doc.Ref, now)
+			if err != nil {
 				return 0, fmt.Errorf("in ResetDailyTotalStudyTime(): %w", err)
 			}
-			count += 1
+			if reset {
+				count += 1
+			}
 		}
 		if err := app.Repository.UpdateLastResetDailyTotalStudyTime(ctx, now); err != nil {
 			return 0, fmt.Errorf("in UpdateLastResetDailyTotalStudyTime(): %w", err)

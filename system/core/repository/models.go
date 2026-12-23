@@ -3,6 +3,8 @@ package repository
 import (
 	"errors"
 	"time"
+
+	"app.modules/core/timeutil"
 )
 
 // ConstantsConfigDoc defines constants for the configuration of the system.
@@ -241,6 +243,19 @@ type UserDoc struct {
 
 	// お気に入りの色のカラーコード
 	FavoriteColor string `json:"favorite_color" firestore:"favorite-color"`
+}
+
+// DailyTotalStudySecAt は、now を含む日（JST）に退室済みの作業時間（秒）を返す。
+// DailyTotalStudySec は退室時に LastExited と一緒に更新されるため、最後の退室が前の日なら、その値は前の日の分である。
+// 日次処理が0に戻すまでは前の日の分が残るので、当日の値として使うときは必ずこのメソッドで読む。
+//
+// 退室済みの当日の作業時間は、その日の0時から最後の退室までの時間を超えない。超える値には前の日の分が混ざっているので、
+// この上限までで読む。前の日の分を引かずに書く版の Bot や Lambda が一緒に動いた日でも、誤差は上限の中に収まる。
+func (u UserDoc) DailyTotalStudySecAt(now time.Time) int {
+	if timeutil.IsBeforeJSTDayOf(u.LastExited, now) {
+		return 0
+	}
+	return min(u.DailyTotalStudySec, timeutil.SecondsOfDay(u.LastExited.In(timeutil.JapanLocation())))
 }
 
 type UserActivityType string
