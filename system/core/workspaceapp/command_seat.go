@@ -44,6 +44,7 @@ func (app *WorkspaceApp) In(ctx context.Context, inOption *utils.InOption) error
 func (app *WorkspaceApp) enterOrMoveSeat(ctx context.Context, inOption *utils.InOption, systemMove *systemSeatMove, timeReading *entrytime.Reading) error {
 	var replyMessage string
 	var timeReadingNotice string // 時間を読み取って入室したことと、直し方
+	var memberRoomHint string    // メンバー限定ルームの案内
 	result := usecase.Result{}
 	systemMoveSkipped := false
 	isTargetMemberSeat := inOption.IsMemberSeat
@@ -392,8 +393,16 @@ func (app *WorkspaceApp) enterOrMoveSeat(ctx context.Context, inOption *utils.In
 			}
 			replyMessage += notice
 		}
+		// 退室方法と時間の直し方は今の入室に要る案内なので優先し、メンバー限定ルームの案内は次の入室に回す。
+		if outHint == "" && timeReadingNotice == "" {
+			memberRoomHint = app.takeMemberRoomHint(result, replyMessage)
+			replyMessage += memberRoomHint
+		}
 	}
-	app.MessageToLiveChat(ctx, replyMessage)
+	posted := app.sendLiveChatReply(ctx, replyMessage, app.LiveChatBot.PostMessage)
+	if posted && memberRoomHint != "" {
+		app.memberRoomHints.recordPosted(ctx)
+	}
 	return txErr
 }
 

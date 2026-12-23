@@ -222,7 +222,7 @@ func newTimeReadingTestApp(t *testing.T, ctrl *gomock.Controller, user repositor
 	t.Helper()
 	require.NoError(t, i18n.LoadLocaleFolderFS())
 	fixedNow := time.Date(2026, time.January, 1, 10, 0, 0, 0, timeutil.JapanLocation())
-	constants := repository.ConstantsConfigDoc{MaxSeats: 10, MinWorkTimeMin: 5, MaxWorkTimeMin: 360, DefaultWorkTimeMin: 120, RecentRangeMin: 180, RecentThresholdMin: 60}
+	constants := repository.ConstantsConfigDoc{MaxSeats: 10, MemberMaxSeats: 10, MinWorkTimeMin: 5, MaxWorkTimeMin: 360, DefaultWorkTimeMin: 120, RecentRangeMin: 180, RecentThresholdMin: 60}
 
 	mockDB := mock_repository.NewMockRepository(ctrl)
 	mockDB.EXPECT().FirestoreClient().Return(retryingDBClient(ctrl, 2, nil)).AnyTimes()

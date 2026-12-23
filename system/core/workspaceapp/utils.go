@@ -298,18 +298,19 @@ func (app *WorkspaceApp) MessageToLiveChat(ctx context.Context, message string) 
 	app.sendLiveChatReply(ctx, message, app.LiveChatBot.PostMessage)
 }
 
-func (app *WorkspaceApp) sendLiveChatReply(ctx context.Context, message string, post func(context.Context, string) error) {
+// sendLiveChatReply は返信を投稿し、投稿できたかを返す。失敗は通知かログに残し、呼び出し元の処理は止めない。
+func (app *WorkspaceApp) sendLiveChatReply(ctx context.Context, message string, post func(context.Context, string) error) (posted bool) {
 	ctx, skipRecorder := youtubebot.WithPostSkipRecorder(ctx)
 	err := post(ctx, message)
 	if err == nil {
 		// 配信が終わっていて投稿しなかったときも PostMessage は nil を返す。投稿できていないため、復旧とは数えない。
 		if skipRecorder.Skipped() {
-			return
+			return false
 		}
 		if notice := app.replyFailures.succeeded(); notice != "" {
 			app.MessageToOwner(ctx, notice)
 		}
-		return
+		return true
 	}
 	kind := replyKindFromContext(ctx)
 	replyLength := utf8.RuneCountInString(message)
@@ -320,11 +321,12 @@ func (app *WorkspaceApp) sendLiveChatReply(ctx context.Context, message string, 
 	slog.Log(ctx, level, "live chat reply failed",
 		append(logging.ErrorClassAttrs("reply_failed", err), "reply_kind", kind, "reply_length", replyLength)...)
 	if app.logReplyFailures {
-		return
+		return false
 	}
 	if notice := app.replyFailures.failed(kind, replyLength, logging.ErrorSummary(err)); notice != "" {
 		app.MessageToOwner(ctx, notice)
 	}
+	return false
 }
 
 // LogReplyFailures は、返信の失敗の知らせを ERROR ログだけにする。1回の実行ごとに WorkspaceApp を作り直す Lambda が、処理の前に呼ぶ。

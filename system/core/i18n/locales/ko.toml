@@ -39,6 +39,8 @@
 "start-no-work" = "@{0} 님이 작업을 시작했습니다🔥（최대 {1}분, {2}번 좌석）"
 # 처음 입장한 사람의 답장 끝에만 덧붙인다: 0: OutCommand
 "first-entry-out-hint" = "작업을 마칠 때는 「{0}」 명령어로 퇴장할 수 있습니다🚪"
+# 멤버가 일반 좌석에 입장했을 때의 답장 끝에 간격을 두고 덧붙인다（member_room_hint.go）: 0: MemberInCommand
+"member-room-hint" = "멤버십 회원은 빈자리가 있으면 「{0}」 명령어로 멤버 전용 좌석에도 앉을 수 있습니다🍀"
 "member-seat-forbidden" = "@{0} 님, 멤버 전용 좌석에 앉으려면 멤버 등록이 필요합니다🍀"
 "membership-disabled" = "@{0} 님, 멤버십 기능은 사용할 수 없습니다."
 "ordered" = "{0}의 주문을 접수했습니다🍽（오늘 {1}회째）" # 0: menuName, 1: orderNum

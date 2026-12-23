@@ -52,6 +52,8 @@ type WorkspaceApp struct {
 	missingPrefixHints replylimit.Limiter
 	// firstChatWelcomes は、初めての発言への案内の返信頻度を制限する（メモリ上のみ）。付け忘れの案内とは枠を分ける。
 	firstChatWelcomes replylimit.Limiter
+	// memberRoomHints は、一般席に入室したメンバーへの、メンバー限定ルームの案内の頻度を制限し、回数を数える（メモリ上のみ）。
+	memberRoomHints memberRoomHints
 
 	// commandRates は、同じ人が短い間に大量に送ったコマンドを数える（メモリ上のみ）。
 	commandRates commandRateLimiter
