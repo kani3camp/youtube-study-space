@@ -305,7 +305,6 @@ func requireDeletionBlockedBeforeErasure(t *testing.T, adapter *CurrentDeletionE
 func TestDeletionPreflightPreservesUnverifiedReceiptForSameChannel(t *testing.T) {
 	ctx := context.Background()
 	s, start, proof := deletionFixture(t)
-	refs := createOtherDeletionReceipt(t, s, start)
 	channel := start.Selector.Target.ChannelID
 	user := s.Client.Collection(repository.USERS).Doc(channel)
 	seat := s.Client.Collection(repository.SEATS).Doc(start.Selector.RequestRef)
@@ -325,5 +324,59 @@ func TestDeletionPreflightPreservesUnverifiedReceiptForSameChannel(t *testing.T)
 		require.NoError(t, err)
 	})
 	adapter, identity := currentAdapterForStart(t, s, start)
+	// 初回確保の後に作られた別受付も保全する。
+	refs := createOtherDeletionReceipt(t, s, start)
 	requireDeletionBlockedBeforeErasure(t, adapter, start, identity, append(refs, seat, user, login, login.Parent.Doc(proof))...)
+}
+
+func TestDeletionStartRequiresSoleReceiptForChannel(t *testing.T) {
+	for _, purpose := range []SupportPurpose{SupportDisclosure, SupportRevoke, SupportDelete} {
+		t.Run(string(purpose), func(t *testing.T) {
+			ctx := context.Background()
+			s, start, _ := deletionFixture(t)
+			channel := start.Selector.Target.ChannelID
+			receipts := &FirestoreSupportStore{Client: s.Client, Environment: start.Selector.Target.Environment}
+			id := digest(start.Selector.RequestRef + "other")
+			ref, challenge, err := receipts.Create(ctx, id, channel, purpose, start.Now.Add(-time.Hour), start.Now)
+			require.NoError(t, err)
+			receipt := []*firestore.DocumentRef{
+				s.Client.Collection("support-requests").Doc(ref),
+				s.Client.Collection("support-challenges").Doc(digest(challenge)),
+				s.Client.Collection("support-request-ids").Doc(digest(receipts.Environment + ":" + id)),
+			}
+			// 本人確認を確定していない試行は、対象チャンネルと別受付への参照を持つ。
+			binding, err := receipts.Resolve(ctx, challenge, start.Now)
+			require.NoError(t, err)
+			attempt := s.Client.Collection("oauth-transactions").Doc(digest(ref + "attempt"))
+			require.NoError(t, (&FirestoreAuthStore{Client: s.Client}).CreateSupport(ctx, attempt.ID, "", OAuthTransaction{
+				Purpose: "support", Support: &binding, Status: "channel_verified", Channel: Channel{ID: channel},
+				CreatedAt: start.Now, VerifiedAt: start.Now, ExpiresAt: start.Now.Add(10 * time.Minute), ConfirmationRef: digest(ref + "confirm"),
+			}, receipts.Environment, start.Now))
+			remove := func(refs ...*firestore.DocumentRef) {
+				t.Helper()
+				for _, r := range refs {
+					_, err := r.Delete(ctx)
+					require.NoError(t, err)
+				}
+			}
+			t.Cleanup(func() { remove(append(receipt, attempt)...) })
+			unchanged := requireUnchangedDeletionDocs(t, s.Client, append([]*firestore.DocumentRef{attempt, s.Client.Collection("support-requests").Doc(start.Selector.RequestRef)}, receipt...)...)
+			_, err = s.Acquire(ctx, start)
+			require.ErrorIs(t, err, supportdelete.ErrConflict)
+			unchanged()
+			docs, err := s.Client.GetAll(ctx, []*firestore.DocumentRef{
+				s.Client.Collection(serviceaccess.Collection).Doc(channel),
+				s.Client.Collection(supportDeleteExecutions).Doc(start.Selector.ExecutionRef),
+				s.Client.Collection(supportDeleteClaims).Doc(start.Selector.ProofRef),
+			})
+			require.NoError(t, err)
+			for _, doc := range docs {
+				require.False(t, doc.Exists(), doc.Ref.Parent.ID)
+			}
+			// 受付の文書がなくても、帰属を確かめられない試行は消去の前に保全する。
+			remove(receipt...)
+			adapter, identity := currentAdapterForStart(t, s, start)
+			requireDeletionBlockedBeforeErasure(t, adapter, start, identity, attempt)
+		})
+	}
 }

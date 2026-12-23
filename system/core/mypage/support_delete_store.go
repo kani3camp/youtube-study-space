@@ -165,6 +165,9 @@ func (s *FirestoreDeletionStore) Acquire(ctx context.Context, start supportdelet
 		if err := s.checkDeletionIndex(tx, selector, receipt); err != nil {
 			return err
 		}
+		if err := s.checkSoleDeletionReceipt(tx, selector); err != nil {
+			return err
+		}
 		claimRef := s.Client.Collection(supportDeleteClaims).Doc(selector.ProofRef)
 		_, err = tx.Get(claimRef)
 		if status.Code(err) != codes.NotFound {
@@ -195,6 +198,19 @@ func (s *FirestoreDeletionStore) Acquire(ctx context.Context, start supportdelet
 		return nil
 	})
 	return result, deletionStoreError(err)
+}
+
+// 初回確保は、対象チャンネルの受付が今回の1件だけの場合に限る。
+// 競合時は claim・checkpoint・利用状態のどれも書かない。
+func (s *FirestoreDeletionStore) checkSoleDeletionReceipt(tx *firestore.Transaction, selector supportdelete.Selector) error {
+	receipts, err := tx.Documents(s.Client.Collection("support-requests").Where("targetChannel", "==", selector.Target.ChannelID).Select().Limit(2)).GetAll()
+	if err != nil {
+		return supportdelete.ErrUnavailable
+	}
+	if len(receipts) != 1 || receipts[0].Ref.ID != selector.RequestRef {
+		return supportdelete.ErrConflict
+	}
+	return nil
 }
 
 func deletionStoreError(err error) error {

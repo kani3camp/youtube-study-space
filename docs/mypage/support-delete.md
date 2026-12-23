@@ -27,6 +27,7 @@
 ## 初回実行前の準備
 
 1. [人的 Privacy 運用](support-operator.md) で受付を記録し、同じ目的・チャンネルの fresh YouTube OAuth を確認します（通常の Firebase セッションでは代用しません）。確認時に保存された受付内の確認記録を初回 checkpoint の確保に使います。旧形式の受付は消費済み OAuth が残っている間だけ照合できます。消去済みの旧受付は初回開始を停止します。既存のチャレンジ再発行や受付復旧は本人確認前の受付が対象です。
+   - 初回 checkpoint の確保には、対象チャンネルの受付が今回の 1 件だけであることが必要です。満たさない場合は競合として断り、checkpoint・proof claim・`privacyDeletion` を書きません。初回確保の前に、関連する OAuth 試行の帰属も確認します。
 2. 対象環境・認証プロジェクト・チャンネル・`request` / `proof` / `execution` 参照を非公開に照合します（DEV は `test-youtube-study-space`、Production は `youtube-study-space`。認証情報ファイル・エミュレーター・矛盾するプロジェクト指定は CLI が拒否します）。
 3. [削除対象一覧](support-delete-inventory.md) をもとに、稼働中リビジョン/インスタンス、配信 PC の Bot、AWS Batch / SFN、手動 runner、export / restore、ベンダー側のコピーを調査します（旧合成 checkpoint が実環境に存在しないことも配備前に確認します）。
 4. パーミッション `0600` の通常ファイルにマニフェストを保存します（`schemaVersion: 1`、`operation: delete`、`target`、`requestRef`、`executionRef`、`proofRef`、同値の `confirmation` を設定。UID や参照を CLI 引数・公開ログ・PR に貼らないでください）。
