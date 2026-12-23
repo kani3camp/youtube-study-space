@@ -679,14 +679,19 @@ func (app *WorkspaceApp) GetRecentUserSittingTimeForSeat(ctx context.Context, us
 	totalEntryDuration := time.Duration(0)
 	lastEnteredTimestamp := checkDurationFrom
 	for i, activity := range activityOnlyEnterExitList {
+		// 時計の進んだ側が記録した入退室は、自分の現在より後になり得る。まだ過ぎていない時間は数えない。
+		takenAt := activity.TakenAt
+		if takenAt.After(jstNow) {
+			takenAt = jstNow
+		}
 		if activity.ActivityType == repository.EnterRoomActivity {
-			lastEnteredTimestamp = activity.TakenAt
+			lastEnteredTimestamp = takenAt
 			if i+1 == len(activityOnlyEnterExitList) { // 最後のactivityであった場合、現在時刻までの時間を加算
-				totalEntryDuration += timeutil.NoNegativeDuration(jstNow.Sub(activity.TakenAt))
+				totalEntryDuration += timeutil.NoNegativeDuration(jstNow.Sub(takenAt))
 			}
 			continue
 		} else if activity.ActivityType == repository.ExitRoomActivity {
-			totalEntryDuration += timeutil.NoNegativeDuration(activity.TakenAt.Sub(lastEnteredTimestamp))
+			totalEntryDuration += timeutil.NoNegativeDuration(takenAt.Sub(lastEnteredTimestamp))
 		}
 	}
 	return totalEntryDuration, nil

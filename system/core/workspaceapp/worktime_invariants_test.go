@@ -17,6 +17,7 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
+	"app.modules/core/entrytime"
 	"app.modules/core/i18n"
 	"app.modules/core/mypage"
 	"app.modules/core/repository"
@@ -41,6 +42,7 @@ type worktimeData struct {
 	users      map[string]repository.UserDoc
 	segments   []repository.WorkSegmentDoc
 	activities []repository.UserActivityDoc
+	orders     []repository.OrderHistoryDoc
 }
 
 func (d worktimeData) clone() worktimeData {
@@ -49,6 +51,7 @@ func (d worktimeData) clone() worktimeData {
 		users:      maps.Clone(d.users),
 		segments:   slices.Clone(d.segments),
 		activities: slices.Clone(d.activities),
+		orders:     slices.Clone(d.orders),
 	}
 }
 
@@ -195,6 +198,22 @@ func (s *worktimeStore) UpdateUserIsContinuousActiveAndCurrentActivityStateStart
 func (s *worktimeStore) CreateUserActivityDoc(_ context.Context, _ *firestore.Transaction, activity repository.UserActivityDoc) error {
 	activity.TakenAt = stored(activity.TakenAt)
 	s.data.activities = append(s.data.activities, activity)
+	return nil
+}
+
+func (s *worktimeStore) CountUserOrdersOfTheDay(_ context.Context, userID string, date time.Time) (int64, error) {
+	var count int64
+	for _, order := range s.data.orders {
+		if order.UserID == userID && timeutil.DateEqualJST(order.OrderedAt, date) {
+			count++
+		}
+	}
+	return count, nil
+}
+
+func (s *worktimeStore) CreateOrderHistoryDoc(_ context.Context, _ *firestore.Transaction, order repository.OrderHistoryDoc) error {
+	order.OrderedAt = stored(order.OrderedAt)
+	s.data.orders = append(s.data.orders, order)
 	return nil
 }
 
@@ -631,6 +650,7 @@ func (s *worktimeSimulation) doWithClockBehind(behind time.Duration, name string
 	actual := s.now
 	s.now = actual.Add(-behind)
 	s.do(name, command)
+	s.checkRecentSittingTime()
 	s.now = actual
 }
 
@@ -744,4 +764,117 @@ func TestRecordedTimeFarInTheFutureIsNotCarriedOver(t *testing.T) {
 	s.do("!in", reenter(s.app))
 	seat, _ := s.seat()
 	require.True(t, seat.EnteredAt.Equal(noon), "入室 %v", seat.EnteredAt)
+}
+
+// 0時をまたいで時計がずれていても、注文の上限の判定と保存する日は、どの注文の方法でも Bot の時計の日にそろう。
+// 席と区間の時刻は、記録済みの時刻に合わせたままにする。
+func TestOrderDayFollowsBotClockAcrossMidnight(t *testing.T) {
+	require.NoError(t, i18n.LoadLocaleFolderFS())
+	recordedAt := time.Date(2026, 12, 29, 0, 0, 10, 0, timeutil.JapanLocation())
+	const behind = 20 * time.Second
+	botNow := recordedAt.Add(-behind)
+
+	resumed := func(t *testing.T) *worktimeSimulation {
+		t.Helper()
+		return newResumedByOrganizer(t, recordedAt)
+	}
+	exited := func(t *testing.T) *worktimeSimulation {
+		t.Helper()
+		s := newWorktimeSimulation(t, recordedAt.Add(-time.Duration(120)*time.Minute-10*time.Second))
+		s.do("!in", reenter(s.app))
+		s.advance(recordedAt)
+		s.do("毎分の整理", func(ctx context.Context) error { return s.app.OrganizeDB(ctx, false) })
+		seat, _ := s.seat()
+		require.Nil(t, seat)
+		return s
+	}
+	order := func(app *WorkspaceApp, ctx context.Context) error {
+		return app.Order(ctx, &utils.OrderOption{IntValue: 1})
+	}
+	withOrder := func(seatID int) *utils.InOption {
+		return &utils.InOption{IsSeatIDSet: seatID != 0, SeatID: seatID, MinWorkOrderOption: &utils.MinWorkOrderOption{IsOrderSet: true, OrderNum: 1}}
+	}
+	paths := []struct {
+		name    string
+		prepare func(t *testing.T) *worktimeSimulation
+		command func(app *WorkspaceApp, ctx context.Context) error
+	}{
+		{"!order", resumed, order},
+		{"同じ席で !in order", resumed, func(app *WorkspaceApp, ctx context.Context) error { return app.In(ctx, withOrder(0)) }},
+		{"席を移動する !in order", resumed, func(app *WorkspaceApp, ctx context.Context) error { return app.In(ctx, withOrder(2)) }},
+		{"退室の直後の !in order", exited, func(app *WorkspaceApp, ctx context.Context) error { return app.In(ctx, withOrder(3)) }},
+		{"作業名から時間を読んだ入室の order", exited, func(app *WorkspaceApp, ctx context.Context) error {
+			return app.enterOrMoveSeat(ctx, withOrder(3), nil, &entrytime.Reading{Minutes: 35, WorkName: "漢検", Expression: "35分"})
+		}},
+	}
+	for _, path := range paths {
+		for _, alreadyOrdered := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/当日の上限に達している=%v", path.name, alreadyOrdered), func(t *testing.T) {
+				s := path.prepare(t)
+				s.app.Configs.Constants.MaxDailyOrderCount = 1
+				s.app.SortedMenuItems = []repository.MenuDoc{{Code: "coffee", Name: "コーヒー"}}
+				asGeneralUser := func(command func(app *WorkspaceApp, ctx context.Context) error) func(ctx context.Context) error {
+					return func(ctx context.Context) error {
+						s.app.SetProcessedUser(worktimeUserID, "利用者", "", false, false, false)
+						return command(s.app, ctx)
+					}
+				}
+				want := []time.Time{botNow}
+				if alreadyOrdered {
+					want = []time.Time{botNow.Add(-time.Hour)}
+					s.store.data.orders = []repository.OrderHistoryDoc{{UserID: worktimeUserID, OrderedAt: want[0]}}
+				}
+				requireOrders := func() {
+					t.Helper()
+					var got []time.Time
+					for _, order := range s.store.data.orders {
+						got = append(got, order.OrderedAt)
+					}
+					require.Equal(t, want, got)
+				}
+
+				s.doWithClockBehind(behind, path.name, asGeneralUser(path.command))
+				requireOrders()
+				seat, _ := s.seat()
+				require.True(t, seat.CurrentSegmentStartedAt.Equal(recordedAt), "区間の始まり %v", seat.CurrentSegmentStartedAt)
+
+				// 翌日の1回は、前の日の注文に使われずに残っている。
+				s.advance(recordedAt.Add(time.Minute))
+				s.do("翌日の !order", asGeneralUser(order))
+				want = append(want, s.now)
+				requireOrders()
+				s.do("翌日の2回目の !order", asGeneralUser(order))
+				requireOrders()
+				s.check()
+			})
+		}
+	}
+}
+
+// 時計の進んだ側が記録した入退室があっても、最近の着席時間は、検索する期間の始まりから現在までの長さを超えない。
+func TestRecentSittingTimeCountsOnlyUntilNow(t *testing.T) {
+	require.NoError(t, i18n.LoadLocaleFolderFS())
+	noon := time.Date(2026, 12, 28, 12, 0, 0, 0, timeutil.JapanLocation())
+	stay := func(minutes int) *utils.InOption {
+		return &utils.InOption{IsSeatIDSet: true, SeatID: 1, MinWorkOrderOption: &utils.MinWorkOrderOption{IsDurationMinSet: true, DurationMin: minutes}}
+	}
+	s := newWorktimeSimulation(t, noon.Add(-181*time.Minute))
+	s.do("!in", func(ctx context.Context) error { return s.app.In(ctx, stay(181)) })
+	s.advance(noon.Add(time.Minute))
+	s.do("毎分の整理", func(ctx context.Context) error { return s.app.OrganizeDB(ctx, false) })
+	seat, _ := s.seat()
+	require.Nil(t, seat)
+
+	recentAt := func(now time.Time) time.Duration {
+		actual := s.now
+		s.now = now
+		defer func() { s.now = actual }()
+		got, err := s.app.GetRecentUserSittingTimeForSeat(context.Background(), worktimeUserID, 1, false)
+		require.NoError(t, err)
+		return got
+	}
+	require.Equal(t, 180*time.Minute, recentAt(noon), "退室が現在より後")
+	s.doWithClockBehind(time.Minute, "同じ席へ再入室", func(ctx context.Context) error { return s.app.In(ctx, stay(60)) })
+	require.Equal(t, 180*time.Minute, recentAt(noon), "退室と再入室が現在より後")
+	require.Equal(t, 180*time.Minute, recentAt(noon.Add(time.Minute)))
 }

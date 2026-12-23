@@ -63,7 +63,9 @@ func TestRecentSittingTimeWithSimultaneousActivities(t *testing.T) {
 		exitedAt := noon.Add(11 * time.Minute)
 		require.NoError(t, autoExit(repo, func() time.Time { return exitedAt }))
 		*now = exitedAt.Add(-time.Second)
+		assert.Equal(t, 11*time.Minute-time.Second, recent(t, app), "現在より後の退室は、現在までを数える")
 		in(60)
+		assert.Equal(t, 11*time.Minute-time.Second, recent(t, app), "現在より後の再入室は、まだ数えない")
 		user, err := repo.ReadUser(ctx, nil, userID)
 		require.NoError(t, err)
 		require.True(t, user.LastEntered.Equal(user.LastExited))
@@ -89,6 +91,23 @@ func TestRecentSittingTimeWithSimultaneousActivities(t *testing.T) {
 		limited, err := app.CheckIfUserSittingTooMuchForSeat(ctx, userID, seatID, false)
 		require.NoError(t, err)
 		assert.True(t, limited)
+	})
+
+	t.Run("現在より後に記録された退室で、着席制限が早く掛からない", func(t *testing.T) {
+		app, repo, now, in := setup(t)
+		in(raceConstants.RecentThresholdMin)
+		exitedAt := noon.Add(time.Duration(raceConstants.RecentThresholdMin+1) * time.Minute)
+		require.NoError(t, autoExit(repo, func() time.Time { return exitedAt }))
+
+		for _, tt := range []struct {
+			at   time.Time
+			want bool
+		}{{exitedAt.Add(-time.Minute), false}, {exitedAt, true}} {
+			*now = tt.at
+			limited, err := app.CheckIfUserSittingTooMuchForSeat(ctx, userID, seatID, false)
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, limited, "時刻 %v", tt.at)
+		}
 	})
 
 	t.Run("入室と同じ時刻に退室した席", func(t *testing.T) {

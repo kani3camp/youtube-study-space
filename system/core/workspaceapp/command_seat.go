@@ -179,9 +179,11 @@ func (app *WorkspaceApp) enterOrMoveSeat(ctx context.Context, inOption *utils.In
 		var totalOrderCount int64
 		var targetMenuItem repository.MenuDoc
 		var orderLimitExceeded bool
+		// 注文の日は、!order と同じく自分の時計で決める。席や区間に合わせた jstNow は翌日になり得て、翌日の注文回数を先に使わせてしまう。
+		orderedAt := app.currentTime()
 		if option.MinWorkOrderOption.IsOrderSet {
 			// メンバーでない場合は、本日の注文回数をチェック
-			totalOrderCount, err = app.Repository.CountUserOrdersOfTheDay(ctx, app.ProcessedUserID, jstNow)
+			totalOrderCount, err = app.Repository.CountUserOrdersOfTheDay(ctx, app.ProcessedUserID, orderedAt)
 			if err != nil {
 				return fmt.Errorf("in CountUserOrdersOfTheDay(): %w", err)
 			}
@@ -227,7 +229,7 @@ func (app *WorkspaceApp) enterOrMoveSeat(ctx context.Context, inOption *utils.In
 					MenuCode:     targetMenuItem.Code,
 					SeatID:       orderSeatID,
 					IsMemberSeat: orderIsMemberSeat,
-					OrderedAt:    jstNow,
+					OrderedAt:    orderedAt,
 				}
 				if err := app.Repository.CreateOrderHistoryDoc(ctx, tx, orderHistoryDoc); err != nil {
 					return fmt.Errorf("in CreateOrderHistoryDoc: %w", err)
