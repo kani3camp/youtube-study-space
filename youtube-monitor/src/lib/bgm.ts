@@ -1,16 +1,19 @@
+const BGM_DIRECTORY = '/audio/'
+
 /**
- * ランダムにBGMを選ぶ。
- * @returns {Bgm} 選択したBGM
+ * ランダムに BGM を選び、同じサイトの /audio/ 以下のパスを返す。
+ * それ以外の値は再生にも取得にも使わない。
  */
 export async function getCurrentRandomBgm(
 	signal?: AbortSignal,
 ): Promise<string> {
 	const res = await fetch('/api/bgm', { signal })
-	const file = (await res.json()).file
+	const file: unknown = (await res.json()).file
 	console.log(file)
 
-	if (file) {
-		return file
+	if (typeof file !== 'string' || !file.startsWith(BGM_DIRECTORY)) {
+		throw Error('no bgm file.')
 	}
-	throw Error('no bgm file.')
+	// 先頭を固定の文字列で組み立て、応答の値で別のサイトの URL にならないようにする。
+	return `/audio/${file.slice(BGM_DIRECTORY.length)}`
 }
