@@ -294,14 +294,21 @@ func (app *WorkspaceApp) OrganizeDBForceMove(stopCtx context.Context, seatsSnaps
 
 func (app *WorkspaceApp) ResetDailyTotalStudyTime(ctx context.Context) (int, error) {
 	slog.Info(utils.NameOf(app.ResetDailyTotalStudyTime))
-	// 時間がかかる処理なのでトランザクションはなし
+	// 全員を1つのトランザクションにはまとめず、1人ずつ確定する。途中で失敗したら完了の日時を記録しないので、
+	// 同じ日に再実行すれば残りの利用者も処理される。
 	previousDate := app.Configs.Constants.LastResetDailyTotalStudySec.In(timeutil.JapanLocation())
 	now := app.currentTime()
 	isDifferentDay := now.Year() != previousDate.Year() || now.Month() != previousDate.Month() || now.Day() != previousDate.Day() // TODO: isDifferentDay := !timeutil.DateEqualJST(now, previousDate)
 	if isDifferentDay && now.After(previousDate) {
 		userIter := app.Repository.GetAllNonDailyZeroUserDocs(ctx)
 		defer userIter.Stop()
-		count := 0
+		startedAt := time.Now()
+		candidates, count := 0, 0
+		// 途中で失敗したときも、どこまで進んだかを残す。
+		defer func() {
+			slog.InfoContext(ctx, "daily total reset progress",
+				"candidate_count", candidates, "reset_count", count, "elapsed_ms", time.Since(startedAt).Milliseconds())
+		}()
 		for {
 			doc, err := userIter.Next()
 			if errors.Is(err, iterator.Done) {
@@ -310,6 +317,7 @@ func (app *WorkspaceApp) ResetDailyTotalStudyTime(ctx context.Context) (int, err
 			if err != nil {
 				return 0, fmt.Errorf("in userIter.Next(): %w", err)
 			}
+			candidates++
 			reset, err := app.Repository.ResetDailyTotalStudyTime(ctx, doc.Ref, now)
 			if err != nil {
 				return 0, fmt.Errorf("in ResetDailyTotalStudyTime(): %w", err)
