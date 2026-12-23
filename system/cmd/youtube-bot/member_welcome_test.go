@@ -73,7 +73,7 @@ func TestPollWelcomesNewMembersOnce(t *testing.T) {
 			if assert.NoError(t, json.NewDecoder(r.Body).Decode(&message)) && assert.NotNil(t, message.Snippet) {
 				assert.Equal(t, chatID, message.Snippet.LiveChatId)
 				if assert.NotNil(t, message.Snippet.TextMessageDetails) {
-					assert.Equal(t, "メンバーになってくれてありがとうございます！\nチャットに「/in」と入力すると、メンバー限定ルームの空いている席に座れます。", message.Snippet.TextMessageDetails.MessageText)
+					assert.Equal(t, "メンバーになってくれてありがとうございます！チャットに「/in」と入力すると、メンバー限定ルームの空いている席に座れます。", message.Snippet.TextMessageDetails.MessageText)
 				}
 			}
 			posts.Add(1)
