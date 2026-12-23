@@ -156,7 +156,7 @@ func (h *HTTPHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, 403, "APP_CHECK_REQUIRED", requestID)
 		return
 	}
-	authenticated := r.URL.Path == "/api/mypage" || r.URL.Path == monthPath || r.URL.Path == "/api/auth/session/complete"
+	authenticated := requiresWebAccount(r.URL.Path)
 	var authorized authorizedWebAccount
 	if !strings.HasPrefix(r.URL.Path, "/api/auth/youtube/") && h.Maintenance != nil {
 		if err := h.Maintenance.Check(ctx); err != nil {

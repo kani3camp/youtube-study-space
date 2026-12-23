@@ -237,3 +237,20 @@ func TestAccessGenerationChangeDoesNotReuseWarmCache(t *testing.T) {
 	require.Equal(t, 2, *reads, "new access generation must fetch a fresh snapshot")
 	require.Equal(t, []string{"synthetic", "synthetic"}, access.readUIDs())
 }
+
+// 新しいパスを足したとき、本人の認証なしで使えるパスが意図せず増えないようにする。
+func TestOnlyListedRoutesSkipWebAccount(t *testing.T) {
+	var open []string
+	for path := range routeMethods {
+		if !requiresWebAccount(path) {
+			open = append(open, path)
+		}
+	}
+	require.ElementsMatch(t, []string{
+		"/api/public/mypage-status",
+		"/api/auth/youtube/start",
+		"/api/auth/youtube/callback",
+		"/api/auth/youtube/channel",
+		"/api/auth/youtube/confirm",
+	}, open)
+}
