@@ -152,6 +152,15 @@ See [`../../firebase/README.md`](../../firebase/README.md).
 
 Firestore Emulator は、トランザクション内クエリでコレクション全体をロックし、別の利用者の操作どうしも競合させます。ロック待ちは約2秒で `Aborted` になり、SDK が再試行します。競合テストは `runSeatRace`（`system/core/workspaceapp/seat_race_integration_test.go`）を使い、時間の経過ではなくトランザクションの試行の開始・終了で順序を固定してください。
 
+## 本日の作業時間
+
+利用者の `daily-total-study-sec` は、`last-exited` の日に退室済みの作業時間です。着席中の分は座席から計算し、退室で加算します。`last-exited` と同じトランザクションで更新し、日をまたぐと、日次処理が0に戻すまで前の日の分が残ります。
+
+- 当日の値として読むときは、必ず `UserDoc.DailyTotalStudySecAt` を使います。最後の退室が前の日なら0、当日ならその日の0時から退室までの長さを上限にします。フィールドの値を直接足すと、前の日の分が混ざります。
+- 日次処理は、当日の分を消さないよう、同じメソッドの値に直します。0時の後に退室した利用者は、すでに当日の分だけになっています。
+- 日次処理は1人ずつ確定します。途中で失敗しても、同じ日に再実行すれば残りの利用者だけが直り、確定済みの値は変わりません。最後まで終わった日の再実行では何もしません。
+- 処理した人数と所要時間は、ログ `daily total reset progress` の `candidate_count`・`reset_count`・`elapsed_ms` に残します。
+
 ## Formal specifications
 
 Seat behavior has formal-spec documentation under [`../../formal-spec/`](../../formal-spec/). The FSL documentation distinguishes contracts that are linked to Go verification from specifications that are currently descriptive/unlinked. Do not weaken a specification to make CI pass, and do not assume an unlinked specification is already enforced by the implementation.

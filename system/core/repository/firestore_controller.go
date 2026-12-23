@@ -539,8 +539,8 @@ func (c *FirestoreControllerImplements) GetAllNonDailyZeroUserDocs(ctx context.C
 	return c.usersCollection().Where(DailyTotalStudySecDocProperty, "!=", 0).Documents(ctx)
 }
 
-// ResetDailyTotalStudyTime は、当日の累計作業時間が now より前の日（JST）の分なら0に戻し、戻したかを返す。
-// 0時から日次処理までの間に退室した利用者の値は、すでに当日の分だけになっているため消さない。
+// ResetDailyTotalStudyTime は、保存された当日の作業時間を、now を含む日（JST）の分だけに直し、直したかを返す。
+// 最後の退室が前の日なら0になる。0時から日次処理までの間に退室した利用者の、当日の分は消さない。
 // 日次処理と同時の退室を消さないよう、判定と更新を1つのトランザクションで行う。
 func (c *FirestoreControllerImplements) ResetDailyTotalStudyTime(ctx context.Context, userRef *firestore.DocumentRef, now time.Time) (bool, error) {
 	reset := false
@@ -553,12 +553,13 @@ func (c *FirestoreControllerImplements) ResetDailyTotalStudyTime(ctx context.Con
 		if err != nil {
 			return fmt.Errorf("read user: %w", err)
 		}
-		if user.DailyTotalStudySec == user.DailyTotalStudySecAt(now) {
+		dailyTotalSec := user.DailyTotalStudySecAt(now)
+		if user.DailyTotalStudySec == dailyTotalSec {
 			return nil
 		}
 		reset = true
 		return c.update(ctx, tx, userRef, []firestore.Update{
-			{Path: DailyTotalStudySecDocProperty, Value: 0},
+			{Path: DailyTotalStudySecDocProperty, Value: dailyTotalSec},
 		})
 	})
 	if err != nil {
