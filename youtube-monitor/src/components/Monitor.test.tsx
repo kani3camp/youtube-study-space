@@ -446,6 +446,55 @@ describe('max seats control from config/constants', () => {
 		expect(maxSeatsRequests()[0].desired_max_seats).toBeGreaterThan(basicSeats)
 	})
 
+	test('holds a failed request while disconnected and asks again only for the seats after reconnecting', async () => {
+		const failedRequest = () => Promise.reject(new TypeError('Failed to fetch'))
+		const variableSeats = constantsDocument({
+			'max-seats': 999,
+			'fixed-max-seats-enabled': false,
+		})
+		const emitMetadataOnly = (path: string, fromCache: boolean) =>
+			firestoreMocks.subscriptions.get(path)?.next({
+				metadata: { fromCache },
+				docs: [],
+				docChanges: () => [],
+			})
+		vi.mocked(fetch).mockImplementation(failedRequest)
+		render(<Monitor />)
+		await act(async () => {
+			emitEmptySeats()
+			emitConstantsDocument(variableSeats)
+		})
+		expect(maxSeatsRequests()).toEqual([basicRoomSeats()])
+
+		// 切断を検知した後は、API がつながっても送り直さない。
+		await act(async () => {
+			emitMetadataOnly('seats', true)
+			emitMetadataOnly('member-seats', true)
+			emitConstantsDocument(variableSeats, true)
+		})
+		vi.mocked(fetch).mockImplementation(async () => new Response('{}'))
+		await act(() => vi.advanceTimersByTimeAsync(10 * 60_000))
+		expect(maxSeatsRequests()).toHaveLength(1)
+
+		// 切断中に席が埋まっていた。設定と両方の席がそろってから、増えた人数で求める。
+		const { desired_max_seats: basicSeats } = basicRoomSeats()
+		await act(async () => {
+			emitConstantsDocument(variableSeats)
+			emitMetadataOnly('member-seats', false)
+		})
+		expect(maxSeatsRequests()).toHaveLength(1)
+		await act(async () => {
+			emitDocs(
+				'seats',
+				Array.from({ length: basicSeats }, (_, index) => ({
+					data: () => ({ ...sampleSeat, seat_id: index + 1 }),
+				})),
+			)
+		})
+		expect(maxSeatsRequests()).toHaveLength(2)
+		expect(maxSeatsRequests()[1].desired_max_seats).toBeGreaterThan(basicSeats)
+	})
+
 	test('does not request seats from cached data while recovering', async () => {
 		render(<Monitor />)
 		act(() => {

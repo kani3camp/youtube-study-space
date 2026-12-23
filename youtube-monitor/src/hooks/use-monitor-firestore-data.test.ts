@@ -263,16 +263,16 @@ describe('useMonitorFirestoreData recovery', () => {
 			data: () => undefined,
 		})
 		expect(result.current.readFailure).toBeNull()
-		expect(result.current.areSeatsLoaded).toBe(false)
+		expect(result.current.isSeatControlSynced).toBe(false)
 
 		emitAllSnapshots()
 		expect(result.current.readFailure).toBeNull()
 		expect(result.current.constants).toEqual(validConstants)
-		expect(result.current.areSeatsLoaded).toBe(true)
+		expect(result.current.isSeatControlSynced).toBe(true)
 	})
 
-	test.each(['seats', 'member-seats'] as const)(
-		'reports the seats as loaded only after %s arrives',
+	test.each(['seats', 'member-seats', 'config/constants'] as const)(
+		'is ready for seat control only while %s is in sync with the server',
 		(lastPath) => {
 			const { result } = renderHook(() => useMonitorFirestoreData())
 			act(() => {
@@ -280,11 +280,18 @@ describe('useMonitorFirestoreData recovery', () => {
 					emitSnapshot(path)
 				}
 			})
-			expect(result.current.areSeatsLoaded).toBe(false)
+			expect(result.current.isSeatControlSynced).toBe(false)
+			for (const fromCache of [false, true, false]) {
+				act(() => {
+					emitSnapshot(lastPath, { fromCache, docChanges: () => [] })
+				})
+				expect(result.current.isSeatControlSynced).toBe(!fromCache)
+			}
+
 			act(() => {
-				emitSnapshot(lastPath)
+				latestSubscriptions().get('menu')?.fail({ code: 'unavailable' })
 			})
-			expect(result.current.areSeatsLoaded).toBe(true)
+			expect(result.current.isSeatControlSynced).toBe(false)
 		},
 	)
 
@@ -353,7 +360,7 @@ describe('useMonitorFirestoreData recovery', () => {
 		expect(result.current.workNameTrend.ranking).toEqual([])
 	})
 
-	test('does not render again for metadata-only updates', () => {
+	test('does not render again for metadata-only updates while in sync', () => {
 		let renderCount = 0
 		const { result } = renderHook(() => {
 			renderCount += 1
@@ -368,16 +375,23 @@ describe('useMonitorFirestoreData recovery', () => {
 		const before = result.current
 		const renderCountBefore = renderCount
 
-		for (const fromCache of [true, false]) {
+		const emitMetadataOnly = (fromCache: boolean) =>
 			act(() => {
 				for (const path of readPaths) {
 					emitSnapshot(path, { docs, fromCache, docChanges: () => [] })
 				}
 			})
-		}
-
+		emitMetadataOnly(false)
 		expect(renderCount).toBe(renderCountBefore)
 		expect(result.current).toBe(before)
+
+		// 回線が切れて戻っても、席の一覧と設定は同じ参照のまま。
+		emitMetadataOnly(true)
+		emitMetadataOnly(false)
+		expect(result.current).toEqual(before)
+		for (const key of ['generalSeats', 'memberSeats', 'constants'] as const) {
+			expect(result.current[key]).toBe(before[key])
+		}
 	})
 
 	test('cancels a pending retry on unmount', () => {

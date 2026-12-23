@@ -58,7 +58,8 @@ const send = async ({
 
 /**
  * 希望席数を1件ずつ送る。送信中に値が変わったら、終わってから最新の値だけを送る。
- * 並べて送ると、古い値が後から書き込まれて残ることがある。
+ * 並べて送ると、古い値が後から書き込まれて残ることがある。順序を守るのはこの送信器の中だけで、
+ * 画面を開き直した場合や、別の画面からの送信との順序は保証しない。
  * 失敗したら間隔を空けて最新の値を送り直し、その間は席が変わっても送らない。
  */
 export const createDesiredMaxSeatsSender = () => {
@@ -96,7 +97,10 @@ export const createDesiredMaxSeatsSender = () => {
 	}
 
 	return {
-		/** 希望席数を伝える。今の席数と同じで送る必要がなければ undefined を渡し、送り直しもやめる。 */
+		/**
+		 * 希望席数を伝える。今の席数と同じで送る必要がなければ undefined を渡し、送り直しもやめる。
+		 * 失敗した後の待ち時間は残り、次に値を渡しても、待ち終わってから送る。
+		 */
 		request: (desired: DesiredMaxSeats | undefined): void => {
 			wanted = desired
 			if (wanted && !isSending && retryTimeoutId === undefined) {

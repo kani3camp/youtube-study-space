@@ -30,7 +30,7 @@ const Seats: FC<SeatsProps> = ({ data, onReadError }) => {
 	const router = useRouter()
 	const {
 		menuItems,
-		areSeatsLoaded,
+		isSeatControlSynced,
 		generalSeats,
 		memberSeats,
 		constants,
@@ -82,8 +82,10 @@ const Seats: FC<SeatsProps> = ({ data, onReadError }) => {
 	}, [onReadError, roomStateError])
 
 	useEffect(() => {
-		// 席の一覧が届く前に計算すると、0人とみなした少ない席数を求めてしまう。
-		if (!constants || !roomState || !areSeatsLoaded) {
+		// 届く前の空の一覧や、回線が切れている間の古い値では送らない。送り直しもやめ、
+		// サーバーとそろったときの値で改めて決める。
+		if (!constants || !roomState || !isSeatControlSynced) {
+			maxSeatsSender.request(undefined)
 			return
 		}
 		const { desiredGeneralMaxSeats, desiredMemberMaxSeats } = roomState
@@ -104,7 +106,7 @@ const Seats: FC<SeatsProps> = ({ data, onReadError }) => {
 			general: desiredGeneralMaxSeats,
 			member: desiredMemberMaxSeats,
 		})
-	}, [areSeatsLoaded, constants, maxSeatsSender, roomState])
+	}, [isSeatControlSynced, constants, maxSeatsSender, roomState])
 
 	useEffect(() => () => maxSeatsSender.request(undefined), [maxSeatsSender])
 

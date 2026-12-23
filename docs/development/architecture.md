@@ -50,7 +50,9 @@ When fixed mode is disabled, the monitor calculates desired capacity from curren
 
 The backend rejects a shrink that would violate the configured vacancy constraint. When shrinking is valid, users occupying seats above the new limit may be moved before `max_seats` is updated.
 
-モニターが希望席数を計算するのは、設定と両方の席の一覧がサーバーから届いた後だけです。届く前の空の一覧や、つながらない間のキャッシュの応答は、0人とは扱いません。送信は1件ずつ行い、失敗したときは間隔を空けて最新の値を送り直します。
+モニターが希望席数を送信するのは、設定と両方の席の一覧がサーバーとそろっている間だけです。届く前の空の一覧や、Firestore の SDK が未同期と知らせた後の古い値では送りません。3つともそろったら、その時点の値で改めて判断します。SDK が切断に気づくまでの間は、古い値を送ることがあります。
+
+同じ画面の中では送信を1件ずつ行い、通信に失敗したときは5〜60秒の間隔を空けて最新の値を送り直します。この待ち時間は、途中で同期し直しても短くしません。応答を30秒で打ち切った要求がサーバーで後から処理された場合や、画面を開き直した場合、複数の画面を開いている場合の書き込みの順序は保証しません。
 
 ### 希望席数の上限
 

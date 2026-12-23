@@ -108,6 +108,19 @@ describe('desired max seats sender', () => {
 		expect(sentGeneralSeats()).toEqual([100])
 	})
 
+	test('keeps the retry delay when the request is withdrawn and a new value arrives', async () => {
+		vi.mocked(fetch).mockRejectedValueOnce(new TypeError('Failed to fetch'))
+		const sender = createDesiredMaxSeatsSender()
+		sender.request(seats(100))
+		await advance(0)
+		sender.request(undefined)
+		sender.request(seats(120))
+		await advance(MAX_SEATS_RETRY_BASE_DELAY_MS - 1)
+		expect(sentGeneralSeats()).toEqual([100])
+		await advance(1)
+		expect(sentGeneralSeats()).toEqual([100, 120])
+	})
+
 	test('stops retrying once the seats already match', async () => {
 		vi.mocked(fetch).mockRejectedValueOnce(new TypeError('Failed to fetch'))
 		const sender = createDesiredMaxSeatsSender()
