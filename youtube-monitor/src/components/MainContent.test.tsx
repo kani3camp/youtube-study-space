@@ -40,6 +40,7 @@ const monitorData = (
 	workNameTrend: MonitorFirestoreData['workNameTrend'],
 ): MonitorFirestoreData => ({
 	menuItems: [],
+	seatControlSync: { isCurrent: true },
 	generalSeats: [],
 	memberSeats: [],
 	constants: {
