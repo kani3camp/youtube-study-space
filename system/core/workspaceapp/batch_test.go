@@ -90,6 +90,7 @@ func TestSystem_OrganizeDBResumePreservesV2SeatAppearance(t *testing.T) {
 	}
 
 	assert.NoError(t, app.OrganizeDBResume(context.Background(), false))
+	app.PostOrganizeReplies(context.Background())
 }
 
 // 席の処理の途中で時間切れになったら、残りの席を試さずに時間切れを返す。席ごとの失敗は記録しない。

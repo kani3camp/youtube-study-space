@@ -795,6 +795,8 @@ func TestOutRaceWithAutoExitExitsOnce(t *testing.T) {
 				return batchApp.OrganizeDBAutoExit(ctx, false)
 			})
 
+			batchApp.PostOrganizeReplies(ctx)
+
 			assert.Empty(t, seatsOfUser(t, f.repo, seat.UserID))
 			require.Len(t, userApp.chat.Messages(), 1)
 			assert.Contains(t, userApp.chat.Messages()[0], tt.wantOutReply)
