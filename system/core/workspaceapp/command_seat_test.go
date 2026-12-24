@@ -1182,18 +1182,21 @@ func TestSystem_In_SameRoomOtherUserSeatIDRejected(t *testing.T) {
 		isMemberSeat bool
 		userIsMember bool
 		seatID       int
+		wantCommand  string // 席を指定せずに同じ種類の席へ入室するコマンド
 	}{
 		{
 			name:         "通常席：他人が座っている席番号(!1)を指定して拒否",
 			isMemberSeat: false,
 			userIsMember: false,
 			seatID:       1,
+			wantCommand:  "!in",
 		},
 		{
 			name:         "メンバー席：他人が座っている席番号(/1)を指定して拒否",
 			isMemberSeat: true,
 			userIsMember: true,
 			seatID:       1,
+			wantCommand:  "/in",
 		},
 	}
 
@@ -1216,7 +1219,7 @@ func TestSystem_In_SameRoomOtherUserSeatIDRejected(t *testing.T) {
 
 			mockLiveChatBot := mock_youtubebot.NewMockLiveChatBot(ctrl)
 			mockLiveChatBot.EXPECT().PostMessage(gomock.Any(),
-				"@テストユーザー さん、その番号の席は今は使えません。他の空いている席を選ぶか、「!in」で席を指定せずに入室してください🪑").
+				"@テストユーザー さん、その番号の席は今は使えません。他の空いている席を選ぶか、「"+tt.wantCommand+"」で席を指定せずに入室してください🪑").
 				Return(nil).Times(1)
 
 			app := WorkspaceApp{
