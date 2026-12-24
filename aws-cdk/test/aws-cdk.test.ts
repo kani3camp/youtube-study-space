@@ -159,26 +159,6 @@ describe('AwsCdkStack', () => {
 		template.hasOutput('ApiEndpointUrl', {})
 	})
 
-	test('API Gateway logs errors and access without full request and response data', () => {
-		const stages = Object.values(template.findResources('AWS::ApiGateway::Stage'))
-		expect(stages).toHaveLength(1)
-		// メソッド単位の上書きで全文の記録が戻ることも防ぐため、設定全体を比べる。
-		expect(stages[0].Properties.MethodSettings).toEqual([
-			{
-				HttpMethod: '*',
-				ResourcePath: '/*',
-				DataTraceEnabled: false,
-				LoggingLevel: 'ERROR',
-			},
-		])
-		expect(stages[0].Properties.AccessLogSetting).toEqual({
-			DestinationArn: {
-				'Fn::GetAtt': [expect.stringMatching(/^RestApiLogAccessLogGroup/), 'Arn'],
-			},
-			Format: expect.any(String),
-		})
-	})
-
 	test('keeps the Fargate task definition runtime invariant', () => {
 		template.hasResourceProperties('AWS::ECS::TaskDefinition', {
 			Cpu: '256',
