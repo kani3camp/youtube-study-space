@@ -209,6 +209,11 @@ func (h *HTTPHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			writeAPIError(w, statusFor(errorCode(err)), errorCode(err), requestID)
 			return
 		}
+		account, err = h.recordUse(ctx, identity.LoginBinding, checkpoint, account, now)
+		if err != nil {
+			writeAPIError(w, statusFor(errorCode(err)), errorCode(err), requestID)
+			return
+		}
 		account.AccessCheckpoint = checkpoint
 		authorized = authorizedWebAccount{uid: identity.UID, account: account}
 	}

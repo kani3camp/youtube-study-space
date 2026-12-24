@@ -277,6 +277,10 @@ func (s *FirestoreAuthStore) Consume(ctx context.Context, id, confirmation, chec
 		if !value.VerifiedAccountCreatedAt.Equal(accountCreatedAt) {
 			return apiError("OAUTH_TRANSACTION_CHANGED")
 		}
+		clearRemoval, err := admitLogin(tx, s.Client, value.Channel.ID, value.VerifiedAt, now)
+		if err != nil {
+			return err
+		}
 		if account.LinkGeneration == "" {
 			generation, err := opaque()
 			if err != nil {
@@ -293,12 +297,17 @@ func (s *FirestoreAuthStore) Consume(ctx context.Context, id, confirmation, chec
 		account.Handle = value.Channel.Handle
 		account.AvatarURL = value.Channel.AvatarURL
 		account.MetadataFetchedAt = value.VerifiedAt
+		account.LastUsedAt = now
+		account.ChannelVerifiedAt = value.VerifiedAt
 		account.UpdatedAt = now
 		value.Status = "consumed"
 		value.ConsumedAt = now
 		value.VerifiedAccountCreatedAt = nil
 		if err := tx.Set(accountRef, account); err != nil {
 			return fmt.Errorf("write WebAccount: %w", err)
+		}
+		if err := clearRemoval(); err != nil {
+			return err
 		}
 		if err := tx.Set(ref, value); err != nil {
 			return fmt.Errorf("consume OAuth transaction: %w", err)
