@@ -53,6 +53,13 @@ assert_exact_groups youtube_monitor youtube-monitor/src/app.ts
 assert_exact_groups mypage mypage/src/main.tsx
 assert_exact_groups mypage mypage/package.json
 assert_exact_groups mypage docs/mypage/openapi.yaml
+assert_exact_groups "mypage system" docs/mypage/fixtures/available.json
+assert_exact_groups "mypage system" docs/mypage/fixtures/month/current.json
+assert_exact_groups "mypage firestore_integration" docs/mypage/query-index.json
+for path in backend-ci.md metadata-monitoring.md public-config.example.json; do
+	assert_exact_groups "mypage gcp_terraform" "docs/mypage/release/$path"
+done
+assert_exact_groups mypage docs/mypage/release/README.md
 assert_exact_groups "video_maker_simulator youtube_monitor mypage docs_site" biome.json
 assert_exact_groups youtube_monitor youtube-monitor/biome.json
 assert_exact_groups "system firestore_integration" system/core/mypage/store.go
@@ -60,9 +67,10 @@ assert_exact_groups "system firestore_integration" system/cmd/mypage-server/main
 assert_exact_groups "system firestore_integration youtube_monitor" system/core/seatcapacity/room-capacities.json
 assert_exact_groups "system firestore_integration youtube_monitor" system/core/seatcapacity/testdata/desired-seats-golden.json
 assert_exact_groups "system firestore_integration" system/core/seatcapacity/seatcapacity.go
-assert_exact_groups "system firestore_integration" system/cmd/mypage-metadata-cleanup/main.go
+assert_exact_groups "system firestore_integration gcp_terraform" system/cmd/mypage-metadata-cleanup/main.go
+assert_exact_groups "system firestore_integration gcp_terraform" system/core/mypage/metadata_cleanup.go
 assert_exact_groups "system firestore_integration" system/scripts/check-mypage-operator-image.sh
-assert_exact_groups "system firestore_integration aws_cdk" system/Dockerfile.mypage-maintenance-operator
+assert_exact_groups "system firestore_integration aws_cdk gcp_terraform" system/Dockerfile.mypage-maintenance-operator
 assert_exact_groups "system firestore_integration mypage" system/core/mypage/policy.go
 assert_exact_groups "system firestore_integration" system/core/workspaceapp/app.go
 assert_exact_groups "system firestore_integration" system/core/repository/firestore_controller.go
@@ -189,6 +197,24 @@ while IFS= read -r script; do
 		exit 1
 	fi
 done <<< "$terraform_ci_scripts"
+
+# Repository files outside infra/ that the MyPage platform contract tests name must route to them,
+# so a change to that file alone still runs the test that reads it.
+repo_root="$(cd -- "$script_dir/../.." && pwd)"
+platform_contract_inputs="$(grep -ohE "['\"](docs|firebase|mypage|system)/[A-Za-z0-9_./-]+\.[a-z]+['\"]" \
+	"$repo_root"/infra/mypage-platform/tests/test_*.py "$repo_root"/infra/mypage-platform/scripts/test_*.py | tr -d "'\"" | sort -u)"
+if ! grep -Fxq 'system/cmd/mypage-metadata-cleanup/main.go' <<< "$platform_contract_inputs"; then
+	echo "Expected to read the repository files named by the MyPage platform contract tests" >&2
+	exit 1
+fi
+while IFS= read -r input; do
+	[[ -f "$repo_root/$input" ]] || continue
+	routed="$("$detector" --paths "$input")"
+	if ! grep -Fxq 'gcp_terraform=true' <<< "$routed"; then
+		echo "Expected gcp_terraform=true for a file read by the MyPage platform contract tests: $input" >&2
+		exit 1
+	fi
+done <<< "$platform_contract_inputs"
 
 # A manual CI run always selects every domain; the retired Terraform dispatch
 # marker can no longer narrow it.
