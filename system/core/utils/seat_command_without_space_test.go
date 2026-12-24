@@ -163,6 +163,22 @@ func TestParseCommand_FullWidthSeatNumberIsReadLikeHalfWidth(t *testing.T) {
 	})
 }
 
+// メンバーの発言は2回整形されるため、メンバーでない人だけ結果が変わらないことも確かめる。
+func TestParseCommand_WhitespaceAfterPrefixIsIgnoredBeforeSeatNumber(t *testing.T) {
+	require.NoError(t, i18n.LoadLocaleFolderFS())
+
+	want, _ := ParseCommand("!54 数学 m=60", false)
+	for _, space := range []string{" ", "  ", "　", "\t", "\n", "\r\n", "\v", "\u0085", "\u00a0", "\u2003"} {
+		for _, rest := range []string{"54数学 m=60", "５４数学 m=60", "５４ 数学 m=60"} {
+			for _, isMember := range []bool{false, true} {
+				got, message := ParseCommand("!"+space+rest, isMember)
+				assert.Empty(t, message)
+				assert.Equal(t, want, got, "%q member=%v", space+rest, isMember)
+			}
+		}
+	}
+}
+
 func TestCutSeatCommandWithoutSpace_CommandNamesAreNotWorkNames(t *testing.T) {
 	for _, command := range []string{
 		InCommand, OutCommand, InfoCommand, MyCommand, ChangeCommand, SeatCommand, ReportCommand, MoreCommand, OkawariCommand,

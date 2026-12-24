@@ -2,12 +2,15 @@ package utils
 
 import "regexp"
 
+// commandPrefixPattern は、発言の先頭の `!` / `/` と、その後の空白。空白の範囲は strings.Fields と同じ。
+const commandPrefixPattern = `^[!/][\s\v\x{85}\p{Z}]*`
+
 var (
 	// seatCommandWithoutSpaceRegex は、`!54数学` のように席番号（1〜3桁）の直後から始まる作業名やオプションの先頭。
 	// 日本語の文字の後には文字か数字が続き、英字は3文字以上続くものだけを読む。
 	// `!54番`・`!100点`・`!3D`・`!5w` のように、1文字か2文字だけの語は作業名とみなさない。
 	seatCommandWithoutSpaceRegex = regexp.MustCompile(
-		`^([!/] *[0-9]{1,3})(?:[\p{Han}\p{Hiragana}\p{Katakana}][\p{L}\p{N}]|[a-zA-Z]{3})`)
+		`(` + commandPrefixPattern + `[0-9]{1,3})(?:[\p{Han}\p{Hiragana}\p{Katakana}][\p{L}\p{N}]|[a-zA-Z]{3})`)
 
 	// notWorkNameRegex は、番号に直接つながっていると、時間・順番・金額・別の操作などと読める語。作業名には読まない。
 	// 作業名の先頭にもよく来る字（人・回・年・日）は、`3人で`・`3回目`・`5日半` のような続き方のときだけ外す。

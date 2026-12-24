@@ -16,7 +16,7 @@ var (
 	emojiMinRegex     = regexp.MustCompile(MinString + `[0-9]*` + EmojiSide)
 
 	// leadingNumberRegex は、発言の先頭の `!` / `/` と、それに続く数字。
-	leadingNumberRegex = regexp.MustCompile(`^[!/] *[0-9０-９]+`)
+	leadingNumberRegex = regexp.MustCompile(commandPrefixPattern + `[0-9０-９]+`)
 )
 
 // ParseCommand コマンドを解析
