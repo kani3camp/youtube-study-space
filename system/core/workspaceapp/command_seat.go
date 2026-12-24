@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"time"
 	"unicode/utf8"
 
@@ -360,7 +361,8 @@ func (app *WorkspaceApp) enterOrMoveSeat(ctx context.Context, inOption *utils.In
 				utils.LastActiveAt(userDoc.LastEntered, userDoc.LastExited, isInRoom, jstNow),
 				time.Time{},
 				time.Time{},
-				jstNow)
+				jstNow,
+				utils.GenerateSessionID())
 			if err != nil {
 				return fmt.Errorf("in enterRoom(): %w", err)
 			}
@@ -831,6 +833,31 @@ func (app *WorkspaceApp) More(ctx context.Context, moreOption *utils.MoreOption)
 	return txErr
 }
 
+// maxSegmentsForBreakInterval は、休憩できるかの判断で読む区間の上限。最低休憩間隔の間に終わった区間だけを読むため、
+// 作業名の変更や席の移動を何度もしても、普段は届かない。
+const maxSegmentsForBreakInterval = 100
+
+// continuousWorkStartedAt は、作業中の席の利用者が、席の移動をはさんで続けて作業を始めた時刻を返す。
+// segments は、その利用者の、今の作業の始まりまでに終わった作業と休憩の区間を、終わった順に並べたもの。
+//
+// 席の移動は退室と入室を同じ時刻で記録し、CurrentStateStartedAt を移動の時刻に置き直す。そのため、今の作業の
+// 始まりと同じ時刻に終わった作業の区間があれば、そこから続いているとみなしてさかのぼる。
+// 時計のずれの補正で、退室後の入り直しも前の区間の終わりと同じ時刻になることがある。移動かどうかは、
+// 移動のときだけつながる SessionID（sessionIDAfterMove）で見分ける。休憩の区間か空白があれば、そこで止まる。
+func continuousWorkStartedAt(seat repository.SeatDoc, segments []repository.WorkSegmentDoc) time.Time {
+	startedAt, sessionID := seat.CurrentStateStartedAt, seat.SessionID
+	for _, segment := range slices.Backward(segments) {
+		if !segment.EndedAt.Equal(startedAt) || segment.SegmentType != repository.WorkState {
+			break
+		}
+		if segment.SessionID != sessionID && utils.MovedSessionID(segment.SessionID) != sessionID {
+			break
+		}
+		startedAt, sessionID = segment.StartedAt, segment.SessionID
+	}
+	return startedAt
+}
+
 func (app *WorkspaceApp) Break(ctx context.Context, breakOption *utils.BreakOption) error {
 	replyMessage := ""
 	var result usecase.Result
@@ -862,8 +889,20 @@ func (app *WorkspaceApp) Break(ctx context.Context, breakOption *utils.BreakOpti
 
 		jstNow := app.timeNotBefore(ctx, currentSeat.CurrentSegmentStartedAt)
 
-		// 前回の入室または再開から、最低休憩間隔経っているか？
+		// 前回の入室または再開から、最低休憩間隔経っているか？席の移動は入室と数えず、移動の前から続けて作業した時間で判断する。
 		currentWorkedMin := int(timeutil.NoNegativeDuration(jstNow.Sub(currentSeat.CurrentStateStartedAt)).Minutes())
+		if currentWorkedMin < app.Configs.Constants.MinBreakIntervalMin && currentSeat.CurrentStateStartedAt.Equal(currentSeat.EnteredAt) {
+			// 最低休憩間隔より前に終わった区間は、判断にも返信の分数にも影響しないので読まない。
+			minBreakInterval := time.Duration(app.Configs.Constants.MinBreakIntervalMin) * time.Minute
+			segments, err := app.Repository.ReadWorkSegmentsEndedBetween(ctx, tx, currentSeat.UserID,
+				jstNow.Add(-minBreakInterval), currentSeat.CurrentStateStartedAt, maxSegmentsForBreakInterval)
+			if err != nil {
+				return fmt.Errorf("in ReadWorkSegmentsEndedBetween(): %w", err)
+			}
+			if len(segments) < maxSegmentsForBreakInterval { // 上限で打ち切ったときは、続けて作業していたとみなさない
+				currentWorkedMin = int(timeutil.NoNegativeDuration(jstNow.Sub(continuousWorkStartedAt(currentSeat, segments))).Minutes())
+			}
+		}
 		if currentWorkedMin < app.Configs.Constants.MinBreakIntervalMin {
 			result.Add(usecase.BreakWarn{
 				MinBreakIntervalMin: app.Configs.Constants.MinBreakIntervalMin,

@@ -726,6 +726,22 @@ func (c *FirestoreControllerImplements) ReadWorkStateSegmentsBySessionID(ctx con
 	return getDocDataFromIterator[WorkSegmentDoc](iter)
 }
 
+// ReadWorkSegmentsEndedBetween は、userID の作業と休憩の区間のうち、after より後、notAfter までに終わったものを、
+// 終わった順に最大 limit 件返す。複合インデックス（user-id、ended-at、started-at）が要る。
+func (c *FirestoreControllerImplements) ReadWorkSegmentsEndedBetween(ctx context.Context, tx *firestore.Transaction, userID string, after, notAfter time.Time, limit int) ([]WorkSegmentDoc, error) {
+	query := c.workSegmentsCollection().
+		Where(UserIDDocProperty, "==", userID).
+		Where("ended-at", ">", after).
+		Where("ended-at", "<=", notAfter).
+		OrderBy("ended-at", firestore.Asc).
+		OrderBy("started-at", firestore.Asc).
+		Limit(limit)
+	if tx != nil {
+		return getDocDataFromIterator[WorkSegmentDoc](tx.Documents(query))
+	}
+	return getDocDataFromIterator[WorkSegmentDoc](query.Documents(ctx))
+}
+
 func (c *FirestoreControllerImplements) UpdateUserIsContinuousActiveAndCurrentActivityStateStarted(
 	ctx context.Context, tx *firestore.Transaction, userID string, isContinuousActive bool, currentActivityStateStarted time.Time,
 ) error {

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"math/rand"
+	"slices"
 	"time"
 	"unicode/utf8"
 
@@ -818,6 +819,7 @@ func (app *WorkspaceApp) enterRoom(
 	breakStartedAt time.Time, // set when moving seat
 	breakUntil time.Time, // set when moving seat
 	enterDate time.Time,
+	sessionID string,
 ) (int, error) {
 	exitDate := enterDate.Add(time.Duration(workMin) * time.Minute)
 
@@ -839,7 +841,7 @@ func (app *WorkspaceApp) enterRoom(
 	newSeat := repository.SeatDoc{
 		SeatID:                  seatID,
 		UserID:                  userID,
-		SessionID:               utils.GenerateSessionID(),
+		SessionID:               sessionID,
 		UserDisplayName:         userDisplayName,
 		UserProfileImageURL:     userProfileImageURL,
 		WorkName:                workName,
@@ -1058,6 +1060,21 @@ func (app *WorkspaceApp) moveSeatBySystem(ctx context.Context, isMemberSeat bool
 	}, &move, nil)
 }
 
+// sessionIDAfterMove は、移動先の席の SessionID を返す。作業を続けたまま移るときは、移動元の SessionID から決まる値にして、
+// 退室後の入り直しと見分けられるようにする（continuousWorkStartedAt）。
+//
+// 今の作業の始まりと同じ時刻に終わった作業の区間が同じ席にあれば、間にあった休憩は長さがなく、区間として残っていない。
+// 休憩をまたいで作業が続いていたことにならないよう、このときと休憩中の移動は、つながりのない SessionID にする。
+func sessionIDAfterMove(previousSeat repository.SeatDoc, previousWorkSegments []repository.WorkSegmentDoc) string {
+	resumedInstantly := slices.ContainsFunc(previousWorkSegments, func(segment repository.WorkSegmentDoc) bool {
+		return segment.EndedAt.Equal(previousSeat.CurrentStateStartedAt)
+	})
+	if previousSeat.State != repository.WorkState || resumedInstantly {
+		return utils.GenerateSessionID()
+	}
+	return utils.MovedSessionID(previousSeat.SessionID)
+}
+
 func (app *WorkspaceApp) moveSeat(
 	ctx context.Context,
 	tx *firestore.Transaction,
@@ -1124,7 +1141,8 @@ func (app *WorkspaceApp) moveSeat(
 		jstNow, // 席を移る人は、いま入室中（活動中）である
 		previousSeat.CurrentStateStartedAt,
 		previousSeat.CurrentStateUntil,
-		jstNow)
+		jstNow,
+		sessionIDAfterMove(previousSeat, previousWorkSegments))
 	if err != nil {
 		return 0, 0, fmt.Errorf("failed to enterRoom for %s: %w", previousSeat.UserID, err)
 	}

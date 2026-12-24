@@ -594,6 +594,46 @@ func TestFirestoreRepository_WorkSegmentQuery(t *testing.T) {
 	}, got)
 }
 
+// 作業と休憩の両方を終わった順に、上限の件数まで返す。ほかの利用者の区間と、指定した範囲の外で終わった区間は返さない。
+func TestFirestoreRepository_ReadWorkSegmentsEndedBetween(t *testing.T) {
+	integrationtest.ResetFirestore(t)
+	controller := newTestRepository(t)
+	ctx := context.Background()
+	base := time.Date(2026, 8, 2, 10, 0, 0, 0, time.UTC)
+	for _, s := range []struct {
+		userID, workName string
+		segmentType      repository.SeatState
+		startMin, endMin int
+	}{
+		{"target-user", "later", repository.WorkState, 40, 41},
+		{"target-user", "last", repository.WorkState, 30, 40},
+		{"target-user", "break", repository.BreakState, 20, 30},
+		{"target-user", "boundary", repository.WorkState, 10, 20},
+		{"other-user", "other", repository.WorkState, 20, 30},
+	} {
+		require.NoError(t, controller.CreateWorkSegmentDoc(ctx, nil, repository.WorkSegmentDoc{
+			UserID: s.userID, SeatID: 1, SessionID: "session-" + s.userID, WorkName: s.workName, SegmentType: s.segmentType,
+			StartedAt: base.Add(time.Duration(s.startMin) * time.Minute), EndedAt: base.Add(time.Duration(s.endMin) * time.Minute),
+		}))
+	}
+
+	read := func(limit int) []string {
+		var workNames []string
+		runTransaction(t, controller, func(ctx context.Context, tx *firestore.Transaction) error {
+			got, err := controller.ReadWorkSegmentsEndedBetween(ctx, tx, "target-user", base.Add(20*time.Minute), base.Add(40*time.Minute), limit)
+			workNames = nil
+			for _, segment := range got {
+				workNames = append(workNames, segment.WorkName)
+			}
+			return err
+		})
+		return workNames
+	}
+
+	assert.Equal(t, []string{"break", "last"}, read(10))
+	assert.Equal(t, []string{"break"}, read(1))
+}
+
 func TestFirestoreRepository_TransactionAtomicitySuccess(t *testing.T) {
 	integrationtest.ResetFirestore(t)
 	controller := newTestRepository(t)
