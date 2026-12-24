@@ -216,11 +216,14 @@ type deletionJobServer struct {
 	tables     []string
 	outcomes   []string // Per created job: "ok", "running", or a failure reason.
 	ids        []string // Created jobs in order.
+	sent       []string // IDs of every jobs.insert request, including refused ones.
+	lookups    []string // IDs of every jobs.get request.
 	jobs       map[string]map[string]any
+	loseAck    bool   // Answers 503 to the next jobs.insert that creates a job.
 	sendStatus int    // Non-zero makes jobs.insert fail without creating a job.
 	getStatus  int    // Non-zero makes jobs.get fail.
 	remaining  string // Reread row count.
-	dieAt      string // Request that cancels the caller: "send", "lookup", or "wait".
+	dieAt      string // Request that cancels the caller: "send", "relookup", or "wait".
 	cancel     func()
 }
 
@@ -269,6 +272,7 @@ func (s *deletionJobServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		var job map[string]any
 		assert.NoError(s.t, json.NewDecoder(r.Body).Decode(&job))
 		id = job["jobReference"].(map[string]any)["jobId"].(string) //nolint:errcheck // A malformed request must fail the test.
+		s.sent = append(s.sent, id)
 		if s.jobs[id] != nil {
 			fail(http.StatusConflict, "duplicate")
 			return
@@ -281,9 +285,17 @@ func (s *deletionJobServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.jobs[id] = job
 		s.ids = append(s.ids, id)
 		die("send")
+		if s.loseAck {
+			s.loseAck = false
+			fail(http.StatusServiceUnavailable, "synthetic")
+			return
+		}
 		reply(http.StatusOK, job)
 	case strings.Contains(r.URL.Path, "/jobs/"):
-		die("lookup")
+		s.lookups = append(s.lookups, id)
+		if len(s.lookups) > 1 {
+			die("relookup")
+		}
 		if s.getStatus != 0 {
 			fail(s.getStatus, "synthetic")
 			return
@@ -313,11 +325,13 @@ func (s *deletionJobServer) change(edit func()) {
 	edit()
 }
 
-func (s *deletionJobServer) created() []string {
+func (s *deletionJobServer) read(list *[]string) []string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return slices.Clone(s.ids)
+	return slices.Clone(*list)
 }
+
+func (s *deletionJobServer) created() []string { return s.read(&s.ids) }
 
 // The returned function uses a new client each time, as a restarted CLI does.
 func startDeletionJobs(t *testing.T, outcomes ...string) (*deletionJobServer, func() error) {
@@ -380,12 +394,13 @@ func TestChannelDeletionNeverResendsRunningOrUnreadableJob(t *testing.T) {
 		outcome   string
 		getStatus int
 		dieAt     string
+		lookups   int
 		wantErr   string
 	}{
-		"running":           {outcome: "running", dieAt: "wait", wantErr: "archive deletion incomplete"},
-		"lookup forbidden":  {outcome: "resourcesExceeded", getStatus: http.StatusForbidden, wantErr: "archive deletion unavailable"},
-		"lookup not found":  {outcome: "resourcesExceeded", getStatus: http.StatusNotFound, wantErr: "archive deletion unavailable"},
-		"lookup overloaded": {outcome: "resourcesExceeded", getStatus: http.StatusServiceUnavailable, dieAt: "lookup", wantErr: "archive deletion unavailable"},
+		"running":           {outcome: "running", dieAt: "wait", lookups: 1, wantErr: "archive deletion incomplete"},
+		"lookup forbidden":  {outcome: "resourcesExceeded", getStatus: http.StatusForbidden, lookups: 1, wantErr: "archive deletion unavailable"},
+		"lookup not found":  {outcome: "resourcesExceeded", getStatus: http.StatusNotFound, lookups: 1, wantErr: "archive deletion unavailable"},
+		"lookup overloaded": {outcome: "resourcesExceeded", getStatus: http.StatusServiceUnavailable, dieAt: "relookup", lookups: 2, wantErr: "archive deletion unavailable"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -393,6 +408,7 @@ func TestChannelDeletionNeverResendsRunningOrUnreadableJob(t *testing.T) {
 			s.change(func() { s.getStatus, s.dieAt = tc.getStatus, tc.dieAt })
 			require.Error(t, run())
 			require.EqualError(t, run(), tc.wantErr)
+			require.Equal(t, slices.Repeat([]string{retryTestBaseID}, tc.lookups), s.read(&s.lookups), "the SDK retries only an overloaded lookup")
 			require.Equal(t, []string{retryTestBaseID}, s.created())
 
 			s.change(func() {
@@ -430,6 +446,24 @@ func TestChannelDeletionResumesInterruptedAttempt(t *testing.T) {
 	})
 	require.NoError(t, run())
 	require.Len(t, s.created(), 2)
+}
+
+// The SDK resends the same ID when the response to a created job is lost.
+func TestChannelDeletionReconcilesLostInsertResponse(t *testing.T) {
+	t.Parallel()
+	for outcome, want := range map[string][]string{
+		"ok":                {retryTestBaseID, retryTestBaseID},
+		"resourcesExceeded": {retryTestBaseID, retryTestBaseID, retryTestBaseID + "_attempt_2"},
+	} {
+		t.Run(outcome, func(t *testing.T) {
+			t.Parallel()
+			s, run := startDeletionJobs(t, outcome, "ok")
+			s.change(func() { s.loseAck = true })
+			require.NoError(t, run())
+			require.Equal(t, want, s.read(&s.sent))
+			require.Equal(t, want[1:], s.created())
+		})
+	}
 }
 
 func TestChannelDeletionStopsAtAttemptLimit(t *testing.T) {

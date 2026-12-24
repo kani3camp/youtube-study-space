@@ -87,7 +87,9 @@ func (c *BigqueryController) ApplyChannelDeletion(ctx context.Context, channel, 
 // order from the first recovers the state after a crash without storing the number. Only a job
 // read back as done and failed lets the walk advance: DONE is final and a failed DELETE changes
 // no rows, while a running or unreadable job may still take effect. A failure seen while waiting
-// ends the call, so a persistent cause does not use up all attempts at once.
+// ends the call and leaves the resend to the next one, so a persistent cause does not use up all
+// attempts at once. Only a lost insert response can advance the walk within a call: the SDK then
+// resends the same ID, gets 409, and the job may already read back as failed.
 func (c *BigqueryController) runChannelDeletion(ctx context.Context, sql, channel, location, baseJobID string) error {
 	for attempt := 1; attempt <= maxChannelDeletionAttempts; attempt++ {
 		q := c.Client.Query(sql)
