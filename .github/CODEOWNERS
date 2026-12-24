@@ -75,6 +75,8 @@ Dockerfile*                                   @kani3camp
 /mypage/src/public-policy-config.ts           @kani3camp
 
 # ---- 認可・セキュリティルール
+# 利用者がGoogleに与えた許可を返してよいかの判断
+/system/core/mypage/grant_return*             @kani3camp
 /firebase/firestore.rules                     @kani3camp
 /firebase/firestore.rules.test.mjs            @kani3camp
 *.rules                                       @kani3camp
@@ -102,4 +104,7 @@ firebase.json                                 @kani3camp
 /system/core/mypage/support*                  @kani3camp
 /system/core/mypage/current_deletion*         @kani3camp
 /system/core/mypage/metadata_cleanup*         @kani3camp
+/system/core/mypage/link_*                    @kani3camp
+# ログインの確定（連携の作成・世代・後始末の印との排他）と、有効なログインの判定
+/system/core/mypage/auth*                     @kani3camp
 /system/core/mybigquery/current_user_deletion*  @kani3camp
