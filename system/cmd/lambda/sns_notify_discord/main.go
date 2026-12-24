@@ -35,8 +35,8 @@ type snsNotifyApp interface {
 
 var (
 	firestoreClientOptionSNS = awsruntime.FirestoreClientOption
-	newSNSWorkspaceApp       = func(ctx context.Context, isTest bool, clientOption option.ClientOption) (snsNotifyApp, error) {
-		return workspaceapp.NewWorkspaceApp(ctx, isTest, clientOption)
+	newSNSWorkspaceApp       = func(ctx context.Context, clientOption option.ClientOption) (snsNotifyApp, error) {
+		return workspaceapp.NewWorkspaceAppWithoutMenu(ctx, clientOption)
 	}
 )
 
@@ -51,7 +51,7 @@ func handler(ctx context.Context, evt events.SNSEvent) error {
 		return &logging.ClassifiedError{Message: "load Firestore client option failed", Cause: err}
 	}
 
-	app, err := newSNSWorkspaceApp(gracefulCtx, false, clientOption)
+	app, err := newSNSWorkspaceApp(gracefulCtx, clientOption)
 	if err != nil {
 		if errors.Is(err, context.DeadlineExceeded) {
 			// NOTE: このLambdaは通知Lambda自体なので、タイムアウトの通知は送らずログに出力するのみ（自分自身への通知は循環になる）
