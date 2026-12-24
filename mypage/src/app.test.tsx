@@ -1267,6 +1267,7 @@ describe('app interactive flows', () => {
 		{ entry: '/mypage/', text: 'おかえりなさい。', uid: 'synthetic' },
 		{ entry: '/MyPage', text: 'おかえりなさい。', uid: 'synthetic' },
 		{ entry: '/Mypage/Account/', text: 'アカウント管理', uid: 'synthetic' },
+		{ entry: '/MyPage//Account', text: 'アカウント管理', uid: 'synthetic' },
 	])(
 		'opens the same page once for every path the router matches: $entry',
 		async ({ entry, text, uid }) => {
@@ -1291,7 +1292,14 @@ describe('app interactive flows', () => {
 		},
 	)
 
-	it.each(['/login/', '/Login', '/mypage/', '/MyPage', '/Mypage/Account/'])(
+	it.each([
+		'/login/',
+		'/Login',
+		'/mypage/',
+		'/MyPage',
+		'/Mypage/Account/',
+		'/MyPage//Account',
+	])(
 		'keeps the maintenance gate for every path the router matches: %s',
 		async (entry) => {
 			const { session, setUID } = sessionFixture()
@@ -1311,6 +1319,27 @@ describe('app interactive flows', () => {
 			expect(request.mock.calls.map(([path]) => path)).toEqual([
 				'/api/public/mypage-status',
 			])
+		},
+	)
+
+	it.each(['/MyPage/nope', '/MyPage/日本語', '/Login/nope'])(
+		'shows the not-found page for a path the router does not match, even during maintenance: %s',
+		async (entry) => {
+			const { session, setUID } = sessionFixture()
+			setUID('synthetic')
+			const request = vi.fn<typeof fetch>(async (path) => {
+				if (path === '/api/public/mypage-status') return status(true)
+				throw new Error(`unexpected request: ${String(path)}`)
+			})
+			const router = await renderApp({
+				entry,
+				runtime: makeRuntime(session, request),
+				services: consentFixture().services,
+			})
+			await flush(20)
+			expect(router.state.location.pathname).not.toBe('/maintenance')
+			expect(document.body.textContent).toContain('ページが見つかりません')
+			expect(request).not.toHaveBeenCalled()
 		},
 	)
 
