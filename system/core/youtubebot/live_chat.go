@@ -52,9 +52,19 @@ func (r *PostSkipRecorder) Skipped() bool { return r.skipped.Load() }
 // defaultReadTimeout は、チャットの取得と配信の一覧取得 1 回あたりの期限。
 // どちらも通常は数秒以内に返るため、応答が止まったときに取得のループが黙って止まり続けない長さにする。
 // 期限切れは通信エラーと同じく呼び出し元へ返り、同じ取得位置からの再試行と失敗の通知に乗る。
-//
-// NOTE: 返信の送信（PostMessage）には付けていない。期限切れでも送信済みのことがあり、再試行で二重に投稿し得るため。
 const defaultReadTimeout = 30 * time.Second
+
+// writeTimeout は、返信の投稿と利用者のブロックの、通信 1 回あたりの期限。
+// Bot は発言を 1 件ずつ処理するため、期限がないと、応答の来ない 1 件が全員の発言の処理を止め続ける
+// （接続が生きていれば、HTTP/2 の生存確認でも切れない）。
+// 取得の期限より短い 10 秒にするのは、1 ページの返信が 5 件続けて期限まで待っても、Bot の停止の期限
+// （cmd/youtube-bot の drainTimeout、60 秒）に収まるようにするため。
+//
+// NOTE: 期限切れでも、YouTube には届いていることがある。返信は二重に投稿し得るので、期限切れの後は再送しない
+// （stopsRetryingWrite を参照）。その返信が届かないことより、Bot が止まり続けないことを優先する。
+// 認証トークンの更新は呼び出しの ctx では止まらないので、更新の応答が止まったときだけは、更新の期限
+// （defaultReadTimeout）まで待つ。
+const writeTimeout = 10 * time.Second
 
 // initReadTimeout は、初期化で認証情報を読むときの期限。
 // 止まった読み取りが、Bot の停止の期限まで停止を遅らせたり、次の試行へ進めなくしたりしないようにする。
@@ -338,8 +348,7 @@ func (b *YoutubeLiveChatBot) postMessage(ctx context.Context, message string) er
 	if result != postFailed {
 		return nil
 	}
-	// ctx がキャンセル・期限切れなら再試行しても失敗するだけなので、そのまま返す。
-	if ctx.Err() != nil {
+	if stopsRetryingWrite(ctx, err) {
 		return fmt.Errorf("post live chat message: %w", err)
 	}
 
@@ -353,7 +362,7 @@ func (b *YoutubeLiveChatBot) postMessage(ctx context.Context, message string) er
 	if result == postGaveUp {
 		return nil
 	}
-	if ctx.Err() != nil {
+	if stopsRetryingWrite(ctx, err) {
 		return fmt.Errorf("post live chat message: %w", err)
 	}
 
@@ -378,6 +387,13 @@ func (b *YoutubeLiveChatBot) postMessage(ctx context.Context, message string) er
 	return err
 }
 
+// stopsRetryingWrite は、投稿やブロックの失敗のあと、再試行も live chat id の更新もせずに終えるかを返す。
+// 呼び出し元の ctx が終わっていれば、再試行しても失敗するだけである。通信の期限切れ（writeTimeout）なら、
+// YouTube が受け付けたか分からないので、同じ返信を二重に投稿しないよう再試行しない。
+func stopsRetryingWrite(ctx context.Context, err error) bool {
+	return ctx.Err() != nil || errors.Is(err, context.DeadlineExceeded)
+}
+
 func handleLiveChatEndedPostFailure(ctx context.Context, err error) bool {
 	if !isLiveChatEndedError(err) {
 		return false
@@ -388,7 +404,7 @@ func handleLiveChatEndedPostFailure(ctx context.Context, err error) bool {
 	return true
 }
 
-// tryPostMessage 指定されたLiveChatIDでメッセージを送信する
+// tryPostMessage 指定されたLiveChatIDでメッセージを1回だけ、期限つきで送信する
 func (b *YoutubeLiveChatBot) tryPostMessage(ctx context.Context, message string, liveChatID string) error {
 	part := []string{"snippet"}
 	liveChatMessage := youtube.LiveChatMessage{
@@ -403,6 +419,8 @@ func (b *YoutubeLiveChatBot) tryPostMessage(ctx context.Context, message string,
 	}
 	liveChatMessageService := youtube.NewLiveChatMessagesService(b.BotYoutubeService)
 	insertCall := liveChatMessageService.Insert(part, &liveChatMessage)
+	ctx, cancel := context.WithTimeout(ctx, writeTimeout)
+	defer cancel()
 	_, err := insertCall.Context(ctx).Do()
 	if err != nil {
 		return fmt.Errorf("insert live chat message: %w", err)
@@ -516,6 +534,8 @@ func (b *YoutubeLiveChatBot) updateLiveChatID(ctx context.Context, newLiveChatID
 }
 
 // BanUser 指定したユーザー（Youtubeチャンネル）をブロックする。
+// 期限切れのエラーは、ブロックできたか分からないことを表す。待ち時間を1回分に抑えるため再試行せず、
+// 呼び出し元が利用者のチャンネル ID をオーナーへ知らせて、手動で確かめられるようにする。
 func (b *YoutubeLiveChatBot) BanUser(ctx context.Context, userID string) error {
 	// 1回目の試行
 	err := b.tryBanUser(ctx, userID, b.currentLiveChatID())
@@ -524,8 +544,7 @@ func (b *YoutubeLiveChatBot) BanUser(ctx context.Context, userID string) error {
 	}
 
 	slog.Error("first ban request failed", logging.ErrorClassAttrs("ban_failed", err)...)
-	// ctx がキャンセル・期限切れなら live chat id の更新・再試行はせず、そのまま返す。
-	if ctx.Err() != nil {
+	if stopsRetryingWrite(ctx, err) {
 		return fmt.Errorf("ban user: %w", err)
 	}
 
@@ -543,7 +562,7 @@ func (b *YoutubeLiveChatBot) BanUser(ctx context.Context, userID string) error {
 	return nil
 }
 
-// tryBanUser 指定されたLiveChatIDでユーザーをブロックする
+// tryBanUser 指定されたLiveChatIDでユーザーを1回だけ、期限つきでブロックする
 func (b *YoutubeLiveChatBot) tryBanUser(ctx context.Context, userID string, liveChatID string) error {
 	part := []string{"snippet"}
 	liveChatBan := youtube.LiveChatBan{
@@ -558,6 +577,8 @@ func (b *YoutubeLiveChatBot) tryBanUser(ctx context.Context, userID string, live
 	liveChatBanService := youtube.NewLiveChatBansService(b.BotYoutubeService)
 	insertCall := liveChatBanService.Insert(part, &liveChatBan)
 
+	ctx, cancel := context.WithTimeout(ctx, writeTimeout)
+	defer cancel()
 	_, err := insertCall.Context(ctx).Do()
 	if err != nil {
 		return fmt.Errorf("insert live chat ban: %w", err)
