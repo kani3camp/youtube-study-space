@@ -28,6 +28,10 @@ func (app *WorkspaceApp) AdjustMaxSeats(ctx context.Context) error {
 }
 
 // adjustSeats は、現在の席数を constants の希望席数に合わせる。
+//
+// ctx が前提（withSeatControlPremise）を持つとき、つまり Bot が計算した希望席数で調整するときだけ、次が変わる。
+//   - 席数の更新・席の移動・退室のどれも、確定するトランザクションの中で前提を確かめ、変わっていれば止める。
+//   - 席を減らすのを却下しても、希望席数を書き戻さない。書き戻すと、並行してモニターが書いた値を消してしまう。
 func (app *WorkspaceApp) adjustSeats(ctx context.Context, constants repository.ConstantsConfigDoc) error {
 	ctx = withReplyKind(ctx, "座席数の調整")
 
@@ -42,6 +46,25 @@ func (app *WorkspaceApp) adjustSeats(ctx context.Context, constants repository.C
 	}
 
 	return nil
+}
+
+// writeSeatCount は、現在の席数を更新する。Bot が計算した希望席数で調整するときは、前提を確かめるトランザクションの中で更新する。
+func (app *WorkspaceApp) writeSeatCount(ctx context.Context, write func(context.Context, *firestore.Transaction, int) error, seats int) error {
+	if !usesBotSeatControl(ctx) {
+		return write(ctx, nil, seats)
+	}
+	return app.RunTransaction(ctx, func(ctx context.Context, tx *firestore.Transaction) error {
+		return write(ctx, tx, seats)
+	})
+}
+
+// exitBeyondLimit は、座席数の削減でなくなる席に座っている app.ProcessedUser を退室させる。
+// Bot が計算した希望席数で調整するときは、残る席へ移っていた人を退室させない。
+func (app *WorkspaceApp) exitBeyondLimit(ctx context.Context, maxSeats int, isMemberSeat bool) error {
+	if !usesBotSeatControl(ctx) {
+		return app.Out(ctx)
+	}
+	return app.exitCurrentSeat(ctx, seatBeyondLimitMove(maxSeats, isMemberSeat).isTarget)
 }
 
 // seatBeyondLimitMove は、座席数の削減でなくなる席（番号が maxSeats を超える席）に座っている利用者だけを対象とする席移動を返す。
@@ -108,7 +131,7 @@ func (app *WorkspaceApp) adjustGeneralSeats(ctx context.Context, constants repos
 		}
 	} else if constants.DesiredMaxSeats > constants.MaxSeats { // 一般席を増やす
 		app.MessageToLiveChat(ctx, "席を増やします↗")
-		if err := app.Repository.UpdateMaxSeats(ctx, nil, constants.DesiredMaxSeats); err != nil {
+		if err := app.writeSeatCount(ctx, app.Repository.UpdateMaxSeats, constants.DesiredMaxSeats); err != nil {
 			return fmt.Errorf("in UpdateMaxSeats(): %w", err)
 		}
 	} else if constants.DesiredMaxSeats < constants.MaxSeats { // 一般席を減らす
@@ -123,14 +146,14 @@ func (app *WorkspaceApp) adjustGeneralSeats(ctx context.Context, constants repos
 				if seat.SeatID > constants.DesiredMaxSeats {
 					app.SetProcessedUser(seat.UserID, seat.UserDisplayName, seat.UserProfileImageURL, false, false, false)
 					// 退出させる
-					if err := app.Out(ctx); err != nil {
+					if err := app.exitBeyondLimit(ctx, constants.DesiredMaxSeats, false); err != nil {
 						return fmt.Errorf("in Out(): %w", err)
 					}
 				}
 			}
 
 			// max_seatsを更新
-			if err := app.Repository.UpdateMaxSeats(ctx, nil, constants.DesiredMaxSeats); err != nil {
+			if err := app.writeSeatCount(ctx, app.Repository.UpdateMaxSeats, constants.DesiredMaxSeats); err != nil {
 				return fmt.Errorf("in UpdateMaxSeats(): %w", err)
 			}
 		} else {
@@ -144,6 +167,9 @@ func (app *WorkspaceApp) adjustGeneralSeats(ctx context.Context, constants repos
 					"desired", constants.DesiredMaxSeats,
 					"current max seats", constants.MaxSeats,
 					"current seats length", len(seats))
+				if usesBotSeatControl(ctx) {
+					return nil
+				}
 				if err := app.Repository.UpdateDesiredMaxSeats(ctx, nil, constants.MaxSeats); err != nil {
 					return fmt.Errorf("in UpdateDesiredMaxSeats(): %w", err)
 				}
@@ -160,7 +186,7 @@ func (app *WorkspaceApp) adjustGeneralSeats(ctx context.Context, constants repos
 					}
 				}
 				// max_seatsを更新
-				if err := app.Repository.UpdateMaxSeats(ctx, nil, constants.DesiredMaxSeats); err != nil {
+				if err := app.writeSeatCount(ctx, app.Repository.UpdateMaxSeats, constants.DesiredMaxSeats); err != nil {
 					return fmt.Errorf("in UpdateMaxSeats(): %w", err)
 				}
 			}
@@ -179,7 +205,7 @@ func (app *WorkspaceApp) adjustMemberSeats(ctx context.Context, constants reposi
 		}
 	} else if constants.DesiredMemberMaxSeats > constants.MemberMaxSeats { // メンバー席を増やす
 		app.MessageToLiveChat(ctx, "メンバー限定の席を増やします↗")
-		if err := app.Repository.UpdateMemberMaxSeats(ctx, nil, constants.DesiredMemberMaxSeats); err != nil {
+		if err := app.writeSeatCount(ctx, app.Repository.UpdateMemberMaxSeats, constants.DesiredMemberMaxSeats); err != nil {
 			return fmt.Errorf("in UpdateMemberMaxSeats(): %w", err)
 		}
 	} else if constants.DesiredMemberMaxSeats < constants.MemberMaxSeats { // メンバー席を減らす
@@ -195,13 +221,13 @@ func (app *WorkspaceApp) adjustMemberSeats(ctx context.Context, constants reposi
 					// メンバー席に座っているユーザーはメンバーとして扱う
 					app.SetProcessedUser(seat.UserID, seat.UserDisplayName, seat.UserProfileImageURL, false, false, true)
 					// 退出させる
-					if err := app.Out(ctx); err != nil {
+					if err := app.exitBeyondLimit(ctx, constants.DesiredMemberMaxSeats, true); err != nil {
 						return fmt.Errorf("in Out(): %w", err)
 					}
 				}
 			}
 			// member_max_seatsを更新
-			if err := app.Repository.UpdateMemberMaxSeats(ctx, nil, constants.DesiredMemberMaxSeats); err != nil {
+			if err := app.writeSeatCount(ctx, app.Repository.UpdateMemberMaxSeats, constants.DesiredMemberMaxSeats); err != nil {
 				return fmt.Errorf("in UpdateMemberMaxSeats(): %w", err)
 			}
 		} else {
@@ -215,6 +241,9 @@ func (app *WorkspaceApp) adjustMemberSeats(ctx context.Context, constants reposi
 					"desired", constants.DesiredMemberMaxSeats,
 					"current member max seats", constants.MemberMaxSeats,
 					"current seats length", len(seats))
+				if usesBotSeatControl(ctx) {
+					return nil
+				}
 				if err := app.Repository.UpdateDesiredMemberMaxSeats(ctx, nil, constants.MemberMaxSeats); err != nil {
 					return fmt.Errorf("in UpdateDesiredMemberMaxSeats(): %w", err)
 				}
@@ -231,7 +260,7 @@ func (app *WorkspaceApp) adjustMemberSeats(ctx context.Context, constants reposi
 					}
 				}
 				// member_max_seatsを更新
-				if err := app.Repository.UpdateMemberMaxSeats(ctx, nil, constants.DesiredMemberMaxSeats); err != nil {
+				if err := app.writeSeatCount(ctx, app.Repository.UpdateMemberMaxSeats, constants.DesiredMemberMaxSeats); err != nil {
 					return fmt.Errorf("in UpdateMemberMaxSeats(): %w", err)
 				}
 			}

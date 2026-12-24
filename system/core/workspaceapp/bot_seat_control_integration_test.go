@@ -5,6 +5,7 @@ package workspaceapp
 import (
 	"context"
 	"testing"
+	"time"
 
 	"cloud.google.com/go/firestore"
 	"github.com/stretchr/testify/assert"
@@ -85,6 +86,108 @@ func TestBotSeatControlExitsOnlyUsersBeyondBasicSeatsWhenFixed(t *testing.T) {
 	assert.Equal(t, generalSeat, r.seatOf(chatGeneral))
 	assert.Equal(t, memberSeat, r.seatOf(chatMember))
 	assert.Empty(t, owner.messagesWithError)
+}
+
+// 移動や退室を進めている間に設定が変わったら、そこで止め、残りの人も席数も動かさない。エラーの返信もしない。
+func TestBotSeatControlStopsWhenSettingsChangeWhileMovingUsers(t *testing.T) {
+	fixed := func(enabled bool) firestore.Update {
+		return firestore.Update{Path: "fixed-max-seats-enabled", Value: enabled}
+	}
+	membership := func(enabled bool) firestore.Update {
+		return firestore.Update{Path: "youtube-membership-enabled", Value: enabled}
+	}
+	for _, tc := range []struct {
+		name   string
+		before []firestore.Update
+		change firestore.Update
+		// transaction は、変更を割り込ませるトランザクションの順番。1番目は席数を変える前の確認、2番目からが移動・退室・席数の更新。
+		transaction int
+		leaves      int                // 変更の前に退室が済んでいる人数
+		wantMax     seatcapacity.Seats // 変更の前に済んだ更新だけが残る
+	}{
+		{"可変から固定、移動の前", nil, fixed(true), 2, 0, seatcapacity.Seats{General: 4, Member: 4}},
+		{"固定から可変、1人目の退室の前", []firestore.Update{fixed(true)}, fixed(false), 2, 0, seatcapacity.Seats{General: 4, Member: 4}},
+		{"固定から可変、2人目の退室の前", []firestore.Update{fixed(true)}, fixed(false), 3, 1, seatcapacity.Seats{General: 4, Member: 4}},
+		{"固定から可変、席数の更新の前", []firestore.Update{fixed(true)}, fixed(false), 4, 2, seatcapacity.Seats{General: 4, Member: 4}},
+		{"メンバー機能の復帰、メンバーの退室の前", []firestore.Update{fixed(true), membership(false)}, membership(true), 5, 2, seatcapacity.Seats{General: 2, Member: 4}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r, control, owner := newBotSeatControlRoom(t, tc.before...)
+			if len(tc.before) > 0 {
+				createSeat(t, r.repo.FirestoreControllerImplements, longSittingSeat(r.now, 4), false)
+				require.NoError(t, r.repo.CreateUser(context.Background(), nil, longSittingSeat(r.now, 4).UserID, repository.UserDoc{IsContinuousActive: true}))
+			}
+			config := r.repo.FirestoreClient().Collection(repository.CONFIG).Doc(repository.SystemConstantsConfigDocName)
+			countSeats := func() int {
+				general, err := r.repo.ReadGeneralSeats(context.Background())
+				require.NoError(t, err)
+				return len(general)
+			}
+			seated, memberSeat, moderatorSeat := countSeats(), r.seatOf(chatMember), r.seatOf(chatModerator)
+			transactions := 0
+			r.repo.beforeAttempt = func(attempt int) {
+				if attempt != 1 {
+					return
+				}
+				transactions++
+				if transactions == tc.transaction {
+					_, err := config.Update(context.Background(), []firestore.Update{tc.change})
+					assert.NoError(t, err)
+				}
+			}
+
+			control.Check(context.Background())
+
+			require.Equal(t, tc.transaction, transactions, "変更に気づいた時点で止まる")
+			constants, err := r.repo.ReadSystemConstantsConfig(context.Background(), nil)
+			require.NoError(t, err)
+			assert.Equal(t, tc.wantMax, seatcapacity.Seats{General: constants.MaxSeats, Member: constants.MemberMaxSeats})
+			assert.Equal(t, seated-tc.leaves, countSeats())
+			assert.Equal(t, memberSeat, r.seatOf(chatMember))
+			if tc.leaves == 0 {
+				assert.Equal(t, moderatorSeat, r.seatOf(chatModerator))
+			}
+			for _, message := range r.chat.Messages() {
+				assert.NotContains(t, message, "エラー")
+			}
+			assert.Empty(t, owner.messages)
+			assert.Empty(t, owner.messagesWithError)
+		})
+	}
+}
+
+// 固定席で席を減らす途中に、対象の人が残る席へ移っていたか退室していたら、その人には何もせず返信もしない。
+func TestBotSeatControlDoesNotExitUserWhoLeftRemovedSeat(t *testing.T) {
+	for _, message := range []string{"!2", "!out"} {
+		t.Run(message, func(t *testing.T) {
+			r, control, _ := newBotSeatControlRoom(t, firestore.Update{Path: "fixed-max-seats-enabled", Value: true})
+			transactions, acted := 0, false
+			var seat string
+			var messages int
+			r.repo.beforeAttempt = func(attempt int) {
+				if attempt != 1 || acted {
+					return
+				}
+				if transactions++; transactions != 2 {
+					return
+				}
+				acted = true
+				user := newRaceApp(r.repo.FirestoreControllerImplements, r.app.Configs.Constants, func() time.Time { return r.now })
+				assert.NoError(t, user.ProcessMessage(context.Background(), NGWordConfig{}, message, chatModerator.id, chatModerator.name, "https://example.com/"+chatModerator.id, true, false, false))
+				seat = r.seatOf(chatModerator)
+				messages = len(r.chat.Messages())
+			}
+
+			control.Check(context.Background())
+
+			require.True(t, acted)
+			assert.Equal(t, seat, r.seatOf(chatModerator))
+			for _, posted := range r.chat.Messages()[messages:] {
+				assert.NotContains(t, posted, chatModerator.name)
+			}
+			r.requireSeatCounts(seatcapacity.Seats{General: 2, Member: 2}, seatcapacity.Seats{General: 2, Member: 2})
+		})
+	}
 }
 
 // Bot が計算している間にモニターが書き込んでも、席数は Bot の計算に従う。

@@ -3,7 +3,10 @@ package workspaceapp
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"cloud.google.com/go/firestore"
 	"github.com/stretchr/testify/assert"
@@ -27,9 +30,14 @@ type seatControlStore struct {
 	updateErr       error // 席数の更新の失敗
 	readHasDeadline bool
 	afterSnapshot   func() // スナップショットを読んだ直後に割り込む、モニターなどの書き込み
-	seatedGeneral   int    // 調整のときに実際に座っている人数。0 ならスナップショットの人数と同じ
+	beforeSeatsRead func() // 席の一覧を読む直前に割り込む、モニターなどの書き込み
+	seatedGeneral   int    // 調整のときに実際に座っている人数。スナップショットの人数より多いときだけ使う
+	seatedMember    int
 	desiredWrites   int
-	maxSeatsHistory []seatcapacity.Seats
+	transactions    int
+	// beforeTransaction は、n 番目（1から）のトランザクションの直前に割り込む書き込み。
+	beforeTransaction func(n int)
+	maxSeatsHistory   []seatcapacity.Seats
 }
 
 func (s *seatControlStore) FirestoreClient() repository.DBClient { return s.client }
@@ -47,17 +55,15 @@ func (s *seatControlStore) ReadSystemConstantsConfig(context.Context, *firestore
 	return repository.ConstantsConfigDoc{
 		MaxSeats: s.snapshot.MaxSeats, MemberMaxSeats: s.snapshot.MemberMaxSeats,
 		DesiredMaxSeats: s.snapshot.DesiredMaxSeats, DesiredMemberMaxSeats: s.snapshot.DesiredMemberMaxSeats,
+		MinVacancyRate:           float32(s.snapshot.MinVacancyRate),
+		FixedMaxSeatsEnabled:     s.snapshot.FixedMaxSeatsEnabled,
+		YoutubeMembershipEnabled: s.snapshot.YoutubeMembershipEnabled,
 	}, nil
 }
 
 func (s *seatControlStore) UpdateDesiredSeats(_ context.Context, _ *firestore.Transaction, general, member int) error {
 	s.desiredWrites++
 	s.snapshot.DesiredMaxSeats, s.snapshot.DesiredMemberMaxSeats = general, member
-	return nil
-}
-
-func (s *seatControlStore) UpdateDesiredMaxSeats(_ context.Context, _ *firestore.Transaction, seats int) error {
-	s.snapshot.DesiredMaxSeats = seats
 	return nil
 }
 
@@ -77,11 +83,17 @@ func (s *seatControlStore) UpdateMemberMaxSeats(_ context.Context, _ *firestore.
 }
 
 func (s *seatControlStore) ReadGeneralSeats(context.Context) ([]repository.SeatDoc, error) {
+	if s.beforeSeatsRead != nil {
+		s.beforeSeatsRead()
+	}
 	return seatsFromFirst(max(s.snapshot.NumGeneralSeats, s.seatedGeneral)), nil
 }
 
 func (s *seatControlStore) ReadMemberSeats(context.Context) ([]repository.SeatDoc, error) {
-	return seatsFromFirst(s.snapshot.NumMemberSeats), nil
+	if s.beforeSeatsRead != nil {
+		s.beforeSeatsRead()
+	}
+	return seatsFromFirst(max(s.snapshot.NumMemberSeats, s.seatedMember)), nil
 }
 
 func (s *seatControlStore) current() seatcapacity.Seats {
@@ -112,17 +124,21 @@ func newSeatControlTest(t *testing.T) (*BotSeatControl, *seatControlStore, *spyM
 	t.Helper()
 	ctrl := gomock.NewController(t)
 	client := mock_repository.NewMockDBClient(ctrl)
+	store := &seatControlStore{client: client, snapshot: repository.SeatControlSnapshot{
+		MaxSeats: 10, MemberMaxSeats: 4, DesiredMaxSeats: 10, DesiredMemberMaxSeats: 4,
+		MinVacancyRate: 0.2, YoutubeMembershipEnabled: true,
+	}}
 	client.EXPECT().RunTransaction(gomock.Any(), gomock.Any()).DoAndReturn(
 		func(ctx context.Context, f func(context.Context, *firestore.Transaction) error, _ ...firestore.TransactionOption) error {
+			store.transactions++
+			if store.beforeTransaction != nil {
+				store.beforeTransaction(store.transactions)
+			}
 			return f(ctx, &firestore.Transaction{})
 		},
 	).AnyTimes()
 	liveChatBot := mock_youtubebot.NewMockLiveChatBot(ctrl)
 	liveChatBot.EXPECT().PostMessage(gomock.Any(), gomock.Any()).Return(nil).AnyTimes()
-	store := &seatControlStore{client: client, snapshot: repository.SeatControlSnapshot{
-		MaxSeats: 10, MemberMaxSeats: 4, DesiredMaxSeats: 10, DesiredMemberMaxSeats: 4,
-		MinVacancyRate: 0.2, YoutubeMembershipEnabled: true,
-	}}
 	owner := &spyMessageBot{}
 	app := &WorkspaceApp{Repository: store, LiveChatBot: liveChatBot, alertOwnerBot: owner}
 	return &BotSeatControl{app: app, rooms: parityTestRooms}, store, owner
@@ -191,7 +207,7 @@ func TestBotSeatControl_DoesNotWriteWhileNothingChanges(t *testing.T) {
 	for range 5 {
 		control.Check(context.Background())
 	}
-	assert.Zero(t, store.desiredWrites)
+	assert.Zero(t, store.transactions)
 	assert.Empty(t, store.maxSeatsHistory)
 }
 
@@ -213,17 +229,157 @@ func TestBotSeatControl_IgnoresMonitorRequests(t *testing.T) {
 	assert.Empty(t, owner.messages)
 }
 
-// 計算の後に人が増えて空席率を満たせなくなったら、席を減らさず、希望席数を現在の席数に戻す。
+// 計算の後に人が増えて空席率を満たせなくなったら、席を減らさない。
+// 却下の直前にモニターが書いた、部屋の定義の違いを示す値も消さず、次の確認で気づく。
 func TestBotSeatControl_RejectsShrinkBelowVacancyRate(t *testing.T) {
-	control, store, owner := newSeatControlTest(t)
-	store.snapshot.MaxSeats, store.snapshot.DesiredMaxSeats = 15, 15
-	store.snapshot.NumGeneralSeats, store.seatedGeneral = 8, 9
+	for _, tc := range []struct {
+		name           string
+		current        seatcapacity.Seats
+		general        int
+		member         int
+		seatedGeneral  int
+		seatedMember   int
+		mismatchWrites seatcapacity.Seats
+	}{
+		{"一般席", seatcapacity.Seats{General: 15, Member: 4}, 8, 3, 9, 3, seatcapacity.Seats{General: 12, Member: 4}},
+		{"メンバー席", seatcapacity.Seats{General: 10, Member: 6}, 8, 3, 8, 4, seatcapacity.Seats{General: 10, Member: 5}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			control, store, owner := newSeatControlTest(t)
+			store.snapshot.MaxSeats, store.snapshot.MemberMaxSeats = tc.current.General, tc.current.Member
+			store.snapshot.NumGeneralSeats, store.snapshot.NumMemberSeats = tc.general, tc.member
+			store.seatedGeneral, store.seatedMember = tc.seatedGeneral, tc.seatedMember
 
-	control.Check(context.Background())
+			control.Check(context.Background())
+			assert.Equal(t, tc.current, store.current())
+			assert.Empty(t, owner.messages)
 
-	assert.Equal(t, seatcapacity.Seats{General: 15, Member: 4}, store.current())
-	assert.Equal(t, seatcapacity.Seats{General: 15, Member: 4}, store.desired())
-	assert.Empty(t, owner.messages)
+			store.beforeSeatsRead = func() { store.monitorSends(tc.mismatchWrites.General, tc.mismatchWrites.Member) }
+			control.Check(context.Background())
+			assert.Equal(t, tc.current, store.current())
+			assert.Equal(t, tc.mismatchWrites, store.desired(), "モニターが書いた値を残す")
+
+			store.beforeSeatsRead = nil
+			control.Check(context.Background())
+			assert.Equal(t, tc.current, store.current())
+			require.Len(t, owner.messages, 1)
+			assert.Contains(t, owner.messages[0], "部屋の定義")
+		})
+	}
+}
+
+// 希望席数が計算と同じでも、席数を変える前に保存された値を確かめ直す。部屋の定義の違いを示す値が割り込んだら、その値を残して席数を変えない。
+func TestBotSeatControl_RechecksStoredSeatsBeforeAdjusting(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		current  seatcapacity.Seats
+		mismatch seatcapacity.Seats
+	}{
+		{"一般席を減らす", seatcapacity.Seats{General: 15, Member: 4}, seatcapacity.Seats{General: 12, Member: 4}},
+		{"一般席を増やす", seatcapacity.Seats{General: 5, Member: 4}, seatcapacity.Seats{General: 12, Member: 4}},
+		{"メンバー席を減らす", seatcapacity.Seats{General: 10, Member: 6}, seatcapacity.Seats{General: 10, Member: 5}},
+		{"メンバー席を増やす", seatcapacity.Seats{General: 10, Member: 2}, seatcapacity.Seats{General: 10, Member: 5}},
+	} {
+		// 1番目は席数を変える前の確認、2番目は席数の更新。
+		for _, transaction := range []int{1, 2} {
+			t.Run(fmt.Sprintf("%s・%d番目のトランザクションの前", tc.name, transaction), func(t *testing.T) {
+				control, store, owner := newSeatControlTest(t)
+				store.snapshot.MaxSeats, store.snapshot.MemberMaxSeats = tc.current.General, tc.current.Member
+				store.beforeTransaction = func(n int) {
+					if n == transaction {
+						store.monitorSends(tc.mismatch.General, tc.mismatch.Member)
+					}
+				}
+
+				control.Check(context.Background())
+
+				assert.Equal(t, transaction, store.transactions)
+				assert.Equal(t, tc.current, store.current())
+				assert.Equal(t, tc.mismatch, store.desired())
+				require.Len(t, owner.messages, 1)
+				assert.Contains(t, owner.messages[0], "部屋の定義")
+			})
+		}
+	}
+}
+
+// 計算の後に設定か席数が変わったら、古い計算を捨てて何も変えない。次の確認では、新しい設定で計算した席数にする。
+func TestBotSeatControl_DiscardsCalculationWhenSettingsChange(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		before func(snapshot *repository.SeatControlSnapshot)
+		change func(snapshot *repository.SeatControlSnapshot)
+		want   seatcapacity.Seats // 次の確認の後の席数
+	}{
+		{
+			"固定から可変", // 固定なら10席へ減らすが、可変の9人には15席が要る
+			func(s *repository.SeatControlSnapshot) { s.FixedMaxSeatsEnabled, s.MaxSeats = true, 15 },
+			func(s *repository.SeatControlSnapshot) { s.FixedMaxSeatsEnabled = false },
+			seatcapacity.Seats{General: 15, Member: 4},
+		},
+		{
+			"可変から固定",
+			func(*repository.SeatControlSnapshot) {},
+			func(s *repository.SeatControlSnapshot) { s.FixedMaxSeatsEnabled = true },
+			seatcapacity.Seats{General: 10, Member: 4},
+		},
+		{
+			"メンバー機能の復帰", // 無効なら0席へ減らす
+			func(s *repository.SeatControlSnapshot) { s.YoutubeMembershipEnabled = false },
+			func(s *repository.SeatControlSnapshot) { s.YoutubeMembershipEnabled = true },
+			seatcapacity.Seats{General: 15, Member: 4},
+		},
+		{
+			"メンバー機能の停止",
+			func(*repository.SeatControlSnapshot) {},
+			func(s *repository.SeatControlSnapshot) { s.YoutubeMembershipEnabled = false },
+			seatcapacity.Seats{General: 15, Member: 0},
+		},
+		{
+			"空席率",
+			func(*repository.SeatControlSnapshot) {},
+			func(s *repository.SeatControlSnapshot) { s.MinVacancyRate = 0.5 },
+			seatcapacity.Seats{General: 20, Member: 4},
+		},
+		{
+			"一般席の席数",
+			func(*repository.SeatControlSnapshot) {},
+			func(s *repository.SeatControlSnapshot) { s.MaxSeats = 20 },
+			seatcapacity.Seats{General: 15, Member: 4},
+		},
+		{
+			"メンバー席の席数",
+			func(*repository.SeatControlSnapshot) {},
+			func(s *repository.SeatControlSnapshot) { s.MemberMaxSeats = 6 },
+			seatcapacity.Seats{General: 15, Member: 4},
+		},
+	} {
+		// 0は利用人数を数えている間、1は席数を変える前の確認の直前、2は席数の更新か退室の直前。
+		for _, moment := range []int{0, 1, 2} {
+			t.Run(fmt.Sprintf("%s・%d", tc.name, moment), func(t *testing.T) {
+				control, store, owner := newSeatControlTest(t)
+				store.snapshot.NumGeneralSeats = 9
+				tc.before(&store.snapshot)
+				if moment == 0 {
+					store.afterSnapshot = func() { tc.change(&store.snapshot) }
+				}
+				store.beforeTransaction = func(n int) {
+					if n == moment {
+						tc.change(&store.snapshot)
+					}
+				}
+
+				control.Check(context.Background())
+				assert.Empty(t, store.maxSeatsHistory, "古い計算で席数を変えない")
+
+				store.afterSnapshot, store.beforeTransaction = nil, nil
+				control.Check(context.Background())
+				assert.Equal(t, tc.want, store.current())
+				assert.Empty(t, owner.messages, "次の確認で直るので知らせない")
+				assert.Empty(t, owner.messagesWithError)
+			})
+		}
+	}
 }
 
 // 計算した希望席数が上限を超えた側は変えず、もう一方の席の調整は続ける。
@@ -357,18 +513,41 @@ func TestBotSeatControl_LimitsWaitForFirestore(t *testing.T) {
 	assert.True(t, store.readHasDeadline)
 }
 
-// 席数の更新に失敗したら知らせ、次の回でやり直す。
+// 席数の更新に失敗したら知らせ、次の回でやり直す。元に戻ったと知らせるのは、席数を変えられた後だけにする。
 func TestBotSeatControl_RetriesFailedAdjustment(t *testing.T) {
 	control, store, owner := newSeatControlTest(t)
-	store.snapshot.NumGeneralSeats, store.updateErr = 9, errors.New("synthetic")
-
+	store.snapshot.NumGeneralSeats, store.readErr = 9, errors.New("synthetic")
 	control.Check(context.Background())
+	require.Len(t, owner.messagesWithError, 1)
+
+	store.readErr, store.updateErr = nil, errors.New("synthetic")
+	for range 3 {
+		control.Check(context.Background())
+	}
 	assert.Equal(t, 10, store.snapshot.MaxSeats)
-	assert.Equal(t, []string{"席数の調整に失敗しました"}, owner.messagesWithError)
+	require.Len(t, owner.messagesWithError, 2, "続く失敗は繰り返し知らせない")
+	assert.Contains(t, owner.messagesWithError[1], "席数の調整に失敗しました")
+	assert.Empty(t, owner.messages)
 
 	store.updateErr = nil
 	control.Check(context.Background())
 	assert.Equal(t, 15, store.snapshot.MaxSeats)
+	assert.Equal(t, []string{"席数の自動調整が元に戻りました。"}, owner.messages)
+}
+
+// 最初の通知を見落としても気づけるよう、同じ理由が続く間は1時間ごとに知らせ直す。
+func TestBotSeatControl_RemindsOwnerHourly(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		control, store, owner := newSeatControlTest(t)
+		store.monitorSends(12, 4)
+		for range 150 { // 1分ごとに2時間半
+			control.Check(context.Background())
+			time.Sleep(time.Minute)
+		}
+		require.Len(t, owner.messages, 3)
+		assert.NotContains(t, owner.messages[0], "続いています")
+		assert.Contains(t, owner.messages[1], "続いています")
+	})
 }
 
 // 実際の部屋の定義で、接続先と違う環境の部屋構成を指定しても、席数を変えない。
