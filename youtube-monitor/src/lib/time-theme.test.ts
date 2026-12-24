@@ -108,9 +108,11 @@ describe('twilight の文字トーン', () => {
 		['2026-08-01T09:47:30Z', 'light'], // JST 18:47:30 (135分の中点)
 		['2026-08-01T10:54:59Z', 'light'], // JST 19:54:59
 	])('%s のトーンを %s と判定する', (iso, expected) => {
-		expect(
-			resolveThemePresentation(new Date(iso), undefined, undefined, false),
-		).toEqual({ timeTheme: 'twilight', textTone: expected })
+		const date = new Date(iso)
+		expect(getTextTone(date)).toBe(expected)
+		expect(resolveThemePresentation(date, undefined, undefined, false)).toEqual(
+			{ timeTheme: 'twilight', textTone: expected },
+		)
 	})
 
 	test('進捗はEvening全体で単調増加し、中点が0.5になる', () => {
