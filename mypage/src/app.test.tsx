@@ -281,6 +281,66 @@ describe('app interactive flows', () => {
 		expect(port.send).not.toHaveBeenCalled()
 	})
 
+	it('keeps the login button busy until the Google page opens so that a second start cannot invalidate the first', async () => {
+		const { session } = sessionFixture()
+		const request = vi.fn<typeof fetch>(async (path) => {
+			if (path === '/api/public/mypage-status') return status(false)
+			if (path === '/api/auth/youtube/start')
+				return Response.json({
+					authorizationUrl: 'https://accounts.google.com/o/oauth2/v2/auth',
+				})
+			throw new Error(`unexpected request: ${String(path)}`)
+		})
+		const starts = () =>
+			request.mock.calls.filter(([path]) => path === '/api/auth/youtube/start')
+				.length
+		await renderApp({
+			entry: '/login',
+			runtime: makeRuntime(session, request),
+			services: consentFixture().services,
+		})
+		await flush()
+		await act(async () => {
+			for (const consent of document.querySelectorAll<HTMLInputElement>(
+				'main input[type="checkbox"]',
+			))
+				consent.click()
+		})
+		vi.useFakeTimers()
+		try {
+			const press = async () => {
+				await act(async () => {
+					document
+						.querySelector<HTMLButtonElement>('main button.primary')
+						?.click()
+				})
+				await flush()
+			}
+			// jsdomは別のページへ移動しないため、移動の応答を待っている間と同じ状態が続く。
+			await press()
+			expect(button('手続きを開始しています…')?.disabled).toBe(true)
+			await press()
+			expect(starts()).toBe(1)
+			// 「戻る」で復元された画面では、すぐにやり直せる。
+			await act(async () => {
+				window.dispatchEvent(new Event('pagehide'))
+				window.dispatchEvent(new Event('pageshow'))
+			})
+			await flush()
+			expect(button('YouTubeでログイン')?.disabled).toBe(false)
+			await press()
+			expect(starts()).toBe(2)
+			expect(button('手続きを開始しています…')?.disabled).toBe(true)
+			// 移動が取り消されてこの画面に残った人も、再読み込みせずにやり直せる。
+			await act(async () => {
+				await vi.advanceTimersByTimeAsync(10_000)
+			})
+			expect(button('YouTubeでログイン')?.disabled).toBe(false)
+		} finally {
+			vi.useRealTimers()
+		}
+	})
+
 	it('confirms the channel, signs in once and follows an internal link without a full reload', async () => {
 		const { session } = sessionFixture()
 		const { port, services } = consentFixture()

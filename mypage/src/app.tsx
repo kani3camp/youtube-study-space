@@ -101,6 +101,9 @@ const supportGuidance =
 	'ご自身で依頼し、運営からの返信でこのリンクを受け取った場合だけ進んでください。心当たりがなければ、この画面を閉じてください。'
 const CookieSettings = createContext<() => void>(() => {})
 
+// Googleの画面への移動を待つ時間（ミリ秒）。
+const leaveTimeout = 10_000
+
 const supportRestart =
 	'届いた本人確認リンクをもう一度開いてください。開けない場合は、お問い合わせからご連絡ください。'
 
@@ -642,8 +645,12 @@ export function createApp(
 			try {
 				if (!supportMode) privacyServices.analytics.event('login_started')
 				const url = await runtime.start(current.signal, search.supportChallenge)
-				if (controller.current === current && !current.signal.aborted)
+				if (controller.current === current && !current.signal.aborted) {
 					location.assign(url)
+					// Googleの画面が開くまでは、続けて押せないようにする。次の手続きを始めると、先の手続きが無効になる。
+					// 画面を離れればpagehideが戻す。移動が取り消されて残った場合に備え、時間でも戻す。
+					await new Promise((resolve) => setTimeout(resolve, leaveTimeout))
+				}
 			} catch (e) {
 				if (controller.current === current)
 					// 開始前の一時的な失敗は、この画面のボタンからそのままやり直せる。
