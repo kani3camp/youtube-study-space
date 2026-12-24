@@ -38,6 +38,10 @@ type hookedRepository struct {
 	afterSeatFound func()
 	// afterSeatRead は、ReadSeat が終わるたびに呼ばれる。
 	afterSeatRead func()
+	// afterSeatsRead は、ReadGeneralSeats・ReadMemberSeats が終わるたびに呼ばれる。
+	afterSeatsRead func()
+	// afterSeatsAboveRead は、HasSeatAbove が終わるたびに呼ばれる。
+	afterSeatsAboveRead func()
 }
 
 type hookedDBClient struct {
@@ -87,6 +91,39 @@ func (r *hookedRepository) ReadSeat(ctx context.Context, tx *firestore.Transacti
 	return seat, nil
 }
 
+func (r *hookedRepository) ReadGeneralSeats(ctx context.Context) ([]repository.SeatDoc, error) {
+	seats, err := r.FirestoreControllerImplements.ReadGeneralSeats(ctx)
+	if r.afterSeatsRead != nil {
+		r.afterSeatsRead()
+	}
+	if err != nil {
+		return seats, fmt.Errorf("read general seats: %w", err)
+	}
+	return seats, nil
+}
+
+func (r *hookedRepository) ReadMemberSeats(ctx context.Context) ([]repository.SeatDoc, error) {
+	seats, err := r.FirestoreControllerImplements.ReadMemberSeats(ctx)
+	if r.afterSeatsRead != nil {
+		r.afterSeatsRead()
+	}
+	if err != nil {
+		return seats, fmt.Errorf("read member seats: %w", err)
+	}
+	return seats, nil
+}
+
+func (r *hookedRepository) HasSeatAbove(ctx context.Context, tx *firestore.Transaction, seatID int, isMemberSeat bool) (bool, error) {
+	found, err := r.FirestoreControllerImplements.HasSeatAbove(ctx, tx, seatID, isMemberSeat)
+	if r.afterSeatsAboveRead != nil {
+		r.afterSeatsAboveRead()
+	}
+	if err != nil {
+		return found, fmt.Errorf("has seat above: %w", err)
+	}
+	return found, nil
+}
+
 type raceOrder int
 
 const (
@@ -96,7 +133,7 @@ const (
 	operationFirst
 )
 
-// runSeatRace は、operation が現在席を検索した直後に interrupt を独立したトランザクションとして割り込ませ、
+// runSeatRace は、operation が現在席か、席数の削減でなくなる範囲の席を検索した直後に interrupt を独立したトランザクションとして割り込ませ、
 // order の順に確定させる。待ち合わせはすべてトランザクションの試行の開始・終了で行い、時間の経過には依存しない。
 //
 //   - operation の検索が競合検知の対象でなければ、interrupt はそのまま確定し、operation は古い検索結果のまま進む。
@@ -128,10 +165,8 @@ func runSeatRace(t *testing.T, repo *repository.FirestoreControllerImplements, o
 		},
 	}
 	operationRepo := &hookedRepository{FirestoreControllerImplements: repo}
-	operationRepo.afterSeatFound = func() {
-		// IsUserInRoom と CurrentSeat が1回ずつ席を見つけるため、2回目で検索が完了する。
-		foundCount++
-		if foundCount != 2 {
+	startInterrupt := func() {
+		if started {
 			return
 		}
 		started = true
@@ -145,6 +180,14 @@ func runSeatRace(t *testing.T, repo *repository.FirestoreControllerImplements, o
 			lockHeld = true
 		}
 	}
+	operationRepo.afterSeatFound = func() {
+		// IsUserInRoom と CurrentSeat が1回ずつ席を見つけるため、2回目で検索が完了する。
+		foundCount++
+		if foundCount == 2 {
+			startInterrupt()
+		}
+	}
+	operationRepo.afterSeatsAboveRead = startInterrupt
 	operationRepo.afterAttempt = func(err error) error {
 		if err == nil && order == interruptFirst && lockHeld && !yielded {
 			yielded = true

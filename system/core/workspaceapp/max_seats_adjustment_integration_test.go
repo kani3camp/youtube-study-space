@@ -14,6 +14,8 @@ import (
 
 	"app.modules/core/repository"
 	"app.modules/core/seatcapacity"
+	"app.modules/core/studyspaceerror"
+	"app.modules/core/timeutil"
 	"app.modules/internal/integrationtest"
 )
 
@@ -232,4 +234,98 @@ func TestAdjustMaxSeatsAnnouncesShrinkOnceWhenOnlySomeUsersCanMove(t *testing.T)
 	assert.Contains(t, r.seatOf(chatGeneral), "1番 ")
 	assert.Contains(t, r.seatOf(chatViewer), "4番 ")
 	r.requireSeatCounts(seatcapacity.Seats{General: 4, Member: 4}, seatcapacity.Seats{General: 2, Member: 4})
+}
+
+// 可変席の削減と、なくなる席への強制移動が重なっても、どちらが先に確定しても、減らした後の定員の外に人を残さない。
+// 1番に長時間座った人が2番には座れず、4席のままなら3番へ移る状態で、4席から2席へ減らす。
+func TestShrinkRacesWithForceMoveIntoRemovedSeat(t *testing.T) {
+	const (
+		moveBeforeCheck  = "席の一覧を読んだ直後に強制移動が確定"
+		moveBeforeCommit = "なくなる席を確かめた後に強制移動が先に確定"
+		shrinkFirst      = "なくなる席を確かめた後に削減が先に確定"
+	)
+	for _, isMemberSeat := range []bool{false, true} {
+		for _, path := range []string{"モニターの希望席数", "Bot の計算"} {
+			for _, order := range []string{moveBeforeCheck, moveBeforeCommit, shrinkFirst} {
+				t.Run(fmt.Sprintf("メンバー席=%t・%s・%s", isMemberSeat, path, order), func(t *testing.T) {
+					ctx := context.Background()
+					now := time.Date(2026, 10, 24, 12, 0, 0, 0, timeutil.JapanLocation())
+					// もう一方の種別の席は、同時に4席から6席へ増える。
+					shrinking := seatcapacity.SeatTypeCapacity{BasicSeats: 2, TemporaryRoomSeats: []int{2}}
+					growing := seatcapacity.SeatTypeCapacity{BasicSeats: 6, TemporaryRoomSeats: []int{2}}
+					rooms := seatcapacity.RoomConfig{General: shrinking, Member: growing}
+					desired, postponed := seatcapacity.Seats{General: 2, Member: 6}, seatcapacity.Seats{General: 4, Member: 6}
+					if isMemberSeat {
+						rooms = seatcapacity.RoomConfig{General: growing, Member: shrinking}
+						desired, postponed = seatcapacity.Seats{General: 6, Member: 2}, seatcapacity.Seats{General: 6, Member: 4}
+					}
+					constants := raceConstants
+					constants.DesiredMaxSeats, constants.DesiredMemberMaxSeats = desired.General, desired.Member
+					repo, snapshot := systemMoveCase{constants: constants, isMemberSeat: isMemberSeat}.prepare(t, longSittingSeat(now, 1))
+					require.NoError(t, repo.CreateSeatLimitInBLACKList(ctx, 2, snapshot.UserID, now, now.Add(30*time.Minute), isMemberSeat))
+
+					var posted []string
+					shrink := func(repo repository.Repository) error {
+						app := newRaceApp(repo, constants, func() time.Time { return now })
+						defer func() {
+							posted = app.chat.Messages()
+							assert.Empty(t, app.alerts.Alerts())
+						}()
+						if path == "Bot の計算" {
+							(&BotSeatControl{app: app.WorkspaceApp, rooms: rooms}).Check(ctx)
+							return nil
+						}
+						return app.AdjustMaxSeats(ctx)
+					}
+					forceMove := func(repo repository.Repository) error {
+						err := newRaceApp(repo, constants, func() time.Time { return now }).OrganizeDBForceMove(ctx, []repository.SeatDoc{snapshot}, isMemberSeat)
+						if order == shrinkFirst {
+							assert.ErrorIs(t, err, studyspaceerror.ErrNoSeatAvailable, "減らした後の席数で判定し直す")
+							return nil
+						}
+						return err
+					}
+					requireState := func(wantSeatID int, wantMax seatcapacity.Seats) {
+						t.Helper()
+						seats := seatsOfUser(t, repo, snapshot.UserID)
+						require.Len(t, seats, 1)
+						assert.Equal(t, wantSeatID, seats[0].SeatID)
+						constants, err := repo.ReadSystemConstantsConfig(ctx, nil)
+						require.NoError(t, err)
+						assert.Equal(t, wantMax, seatcapacity.Seats{General: constants.MaxSeats, Member: constants.MemberMaxSeats})
+						assert.Equal(t, desired, seatcapacity.Seats{General: constants.DesiredMaxSeats, Member: constants.DesiredMemberMaxSeats}, "希望席数は残す")
+					}
+
+					switch order {
+					case moveBeforeCheck:
+						hooked := &hookedRepository{FirestoreControllerImplements: repo}
+						hooked.afterSeatsRead = func() {
+							hooked.afterSeatsRead = nil
+							require.NoError(t, forceMove(repo))
+						}
+						require.NoError(t, shrink(hooked))
+						require.Nil(t, hooked.afterSeatsRead, "席の一覧の直後に割り込めていない")
+					case moveBeforeCommit:
+						runSeatRace(t, repo, interruptFirst, shrink, forceMove)
+					case shrinkFirst:
+						runSeatRace(t, repo, operationFirst, shrink, forceMove)
+						requireState(1, desired)
+						return
+					}
+
+					requireState(3, postponed)
+					require.Len(t, posted, 1, "増やす側の案内だけを出す")
+					assert.Contains(t, posted[0], "席を増やします↗")
+
+					now = now.Add(31 * time.Minute) // 2番の着席制限が切れる
+					require.NoError(t, shrink(repo))
+
+					requireState(2, desired)
+					require.Len(t, posted, 2)
+					assert.Contains(t, posted[0], "席を減らします↘")
+					assert.Contains(t, posted[1], "席を移動しました")
+				})
+			}
+		}
+	}
 }
