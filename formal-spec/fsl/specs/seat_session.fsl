@@ -75,11 +75,13 @@ spec SeatSession {
     }
   }
 
-  @requirement("REQ-SEAT-005", "Break 延長は休憩開始からの上限を守り、必要なら自動退室時刻も延長する")
+  @requirement("REQ-SEAT-005", "Break 延長は休憩開始からの上限を超えて延ばさず、休憩の終わりを早めず、必要なら自動退室時刻も延長する")
   action extend_break_duration(add: Duration, max_break_duration: MaxDuration) {
     requires mode == Break
     if current_state_until + add - current_state_started_at > max_break_duration {
-      current_state_until = current_state_started_at + max_break_duration
+      if current_state_started_at + max_break_duration > current_state_until {
+        current_state_until = current_state_started_at + max_break_duration
+      }
       if current_state_started_at + max_break_duration > until {
         until = current_state_started_at + max_break_duration
       }
@@ -89,9 +91,10 @@ spec SeatSession {
         until = current_state_until + add
       }
     }
+    ensures current_state_until >= old(current_state_until)
   }
 
-  @requirement("REQ-SEAT-005", "Break 延長は休憩開始からの上限を守り、必要なら自動退室時刻も延長する")
+  @requirement("REQ-SEAT-005", "Break 延長は休憩開始からの上限を超えて延ばさず、休憩の終わりを早めず、必要なら自動退室時刻も延長する")
   @kind("safety")
   invariant BreakEndsBeforeExit {
     current_state_until <= until
