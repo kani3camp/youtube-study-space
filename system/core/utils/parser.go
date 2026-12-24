@@ -222,6 +222,12 @@ func FormatStringToParse(fullString string) string {
 		fullString = strings.Replace(fullString, MemberCommandPrefixFullWidth, MemberCommandPrefix, 1)
 	}
 
+	// `!54数学` のように席番号の後の空白がなければ補う。
+	// NOTE: 空白を入れて書いたときと同じ結果になるよう、空白を手がかりにするオプションの整形より先に行う。
+	if seatCommand, args, ok := CutSeatCommandWithoutSpace(fullString); ok {
+		fullString = seatCommand + HalfWidthSpace + args
+	}
+
 	// work=やmin=のようなオプションで=を空白に変換。
 	fullString = strings.ReplaceAll(fullString, " work=", " work ")
 	fullString = strings.ReplaceAll(fullString, " min=", " min ")

@@ -1,0 +1,107 @@
+package utils
+
+import (
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"app.modules/core/i18n"
+)
+
+func TestParseCommand_SeatNumberWithoutSpaceIsReadLikeWithSpace(t *testing.T) {
+	require.NoError(t, i18n.LoadLocaleFolderFS())
+
+	tests := []struct {
+		input     string
+		withSpace string
+		isMember  bool
+		seatID    int
+		workName  string
+	}{
+		{input: "!54数学", withSpace: "!54 数学", seatID: 54, workName: "数学"},
+		{input: "！54数学", withSpace: "！54 数学", seatID: 54, workName: "数学"},
+		{input: "! 54数学", withSpace: "! 54 数学", seatID: 54, workName: "数学"},
+		{input: "/3数学", withSpace: "/3 数学", isMember: true, seatID: 3, workName: "数学"},
+		{input: "／3数学", withSpace: "／3 数学", seatID: 3, workName: "数学"},
+		{input: "!0数学", withSpace: "!0 数学", seatID: 0, workName: "数学"},
+		{input: "!117数学", withSpace: "!117 数学", seatID: 117, workName: "数学"},
+		{input: "!54数学 過去問", withSpace: "!54 数学 過去問", seatID: 54, workName: "数学 過去問"},
+		{input: "!54数学 m=60", withSpace: "!54 数学 m=60", seatID: 54, workName: "数学"},
+		{input: "!54数学　min=60　order=3", withSpace: "!54 数学 min=60 order=3", seatID: 54, workName: "数学"},
+		{input: "!54数学 m", withSpace: "!54 数学 m", seatID: 54, workName: "数学 m"},
+		{input: "!54数学m", withSpace: "!54 数学m", seatID: 54, workName: "数学m"},
+		{input: "!54work=数学 m=60", withSpace: "!54 work=数学 m=60", seatID: 54, workName: "数学"},
+		{input: "!54数学" + TestEmoji360Min0, withSpace: "!54 数学" + TestEmoji360Min0, isMember: true, seatID: 54, workName: "数学"},
+		{input: "!54データ分析", withSpace: "!54 データ分析", seatID: 54, workName: "データ分析"},
+		{input: "!54もくもく", withSpace: "!54 もくもく", seatID: 54, workName: "もくもく"},
+		{input: "!54日本語", withSpace: "!54 日本語", seatID: 54, workName: "日本語"},
+		{input: "!54人工知能", withSpace: "!54 人工知能", seatID: 54, workName: "人工知能"},
+		{input: "!54個人開発", withSpace: "!54 個人開発", seatID: 54, workName: "個人開発"},
+		{input: "!54問題集", withSpace: "!54 問題集", seatID: 54, workName: "問題集"},
+		{input: "!54中3数学", withSpace: "!54 中3数学", seatID: 54, workName: "中3数学"},
+		{input: "!54Math", withSpace: "!54 Math", seatID: 54, workName: "Math"},
+		{input: "!54AWS SAA", withSpace: "!54 AWS SAA", seatID: 54, workName: "AWS SAA"},
+		{input: "!54minecraft", withSpace: "!54 minecraft", seatID: 54, workName: "minecraft"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.input, func(t *testing.T) {
+			got, message := ParseCommand(tt.input, tt.isMember)
+			require.Empty(t, message)
+			require.Equal(t, In, got.CommandType)
+			assert.True(t, got.InOption.IsSeatIDSet)
+			assert.Equal(t, tt.seatID, got.InOption.SeatID)
+			assert.Equal(t, tt.workName, got.InOption.MinWorkOrderOption.WorkName)
+
+			want, wantMessage := ParseCommand(tt.withSpace, tt.isMember)
+			assert.Empty(t, wantMessage)
+			assert.Equal(t, want, got)
+		})
+	}
+
+	t.Run("オプションの誤りの案内も同じ", func(t *testing.T) {
+		_, message := ParseCommand("!54数学 m=abc", false)
+		_, want := ParseCommand("!54 数学 m=abc", false)
+		assert.NotEmpty(t, message)
+		assert.Equal(t, want, message)
+	})
+}
+
+func TestParseCommand_NumbersThatAreNotSeatEntriesStayInvalid(t *testing.T) {
+	inputs := []string{
+		// 時間・日付
+		"!30分", "!30分 数学", "!30分休憩", "!1時間", "!1時間半", "!10時から", "!30秒", "!3週間", "!12月25日",
+		"!3か月", "!3ヶ月", "!30分鐘", "!1小时", "!2個小時", "!1個半小時", "!1じかん", "!30ぷん",
+		"!54min", "!30mins", "!54min=60", "!1hour30min", "!2Hours", "!1h30m", "!30m", "!30MIN", "!30ｍｉｎ", "!3days", "!10:30",
+		// 数量・順番
+		"!100点", "!100点とった", "!2人", "!3人で勉強", "!1位", "!3回目", "!3回", "!3日目", "!1日1問", "!3年生", "!2級",
+		"!10ページ", "!3つ", "!50%", "!3.5", "!1-2", "!1/2", "!2024年", "!2024年度の目標", "!1000数学",
+		// 席番号だけを言っているもの
+		"!54番", "!54番席", "!54番 数学", "!54席", "!54号室",
+		// 記号・1〜2文字の英字・ほかの文字
+		"!54!", "!54！", "!54😀", "!54、数学", "!54_数学", "!3D", "!3Dモデリング", "!5w 数学", "!4K動画", "!1st", "!54수학",
+		// コマンドの打ち間違い
+		"!0ut", "!0rder 5", "!0kawari", "!1n", "!1nfo",
+		// 負の数・空白の後の別の文字
+		"!-5数学",
+	}
+	for _, input := range inputs {
+		t.Run(input, func(t *testing.T) {
+			got, message := ParseCommand(input, false)
+			assert.Empty(t, message)
+			assert.Equal(t, &CommandDetails{CommandType: InvalidCommand}, got)
+		})
+	}
+}
+
+func TestCutSeatCommandWithoutSpace(t *testing.T) {
+	seatCommand, args, ok := CutSeatCommandWithoutSpace("/12数学 min=60")
+	require.True(t, ok)
+	assert.Equal(t, "/12", seatCommand)
+	assert.Equal(t, "数学 min=60", args)
+
+	for _, message := range []string{"", "!", "54数学", "!54", "!54 数学", "!in数学", "!in 54数学"} {
+		_, _, ok := CutSeatCommandWithoutSpace(message)
+		assert.False(t, ok, message)
+	}
+}
