@@ -45,8 +45,11 @@ const only = <T>(values: T[]): T => {
 }
 const lambdaId = (functionName: string) =>
 	only(ofType('AWS::Lambda::Function').filter(([, fn]) => fn.Properties.FunctionName === functionName))[0]
-const functionNameOf = (reference: any): string =>
-	resources[reference['Fn::GetAtt']?.[0] ?? reference.Ref].Properties.FunctionName
+const functionNameOf = (reference: any): string => {
+	const [id, attribute] = reference['Fn::GetAtt'] ?? [reference.Ref, 'Arn']
+	expect({ type: resources[id]?.Type, attribute }).toEqual({ type: 'AWS::Lambda::Function', attribute: 'Arn' })
+	return resources[id].Properties.FunctionName
+}
 
 const APP_LAMBDAS = [
 	'check_live_stream_status',
@@ -61,27 +64,55 @@ const APP_LAMBDAS = [
 describe('IAM roles', () => {
 	const statementsOf = (document: any): any[] => asList(document.Statement)
 
-	// ロールに付いた許可を「操作 対象」の一覧にする。
-	const grantsOf = (roleId: string): string[] => {
-		const role = resources[roleId].Properties
-		const documents = [
-			...asList(role.Policies).map((policy: any) => policy.PolicyDocument),
-			...[...ofType('AWS::IAM::Policy'), ...ofType('AWS::IAM::ManagedPolicy'), ...ofType('AWS::IAM::RolePolicy')]
-				.filter(([, { Properties: p }]) => [...asList(p.Roles), p.RoleName].some((ref) => ref?.Ref === roleId))
-				.map(([, policy]) => policy.Properties.PolicyDocument),
+	// 付与先がこのスタックのロールへの Ref でなければ、どのロールの許可か決められないので落とす。
+	const roleIdOf = (reference: any): string => {
+		if (resources[reference?.Ref]?.Type !== 'AWS::IAM::Role') {
+			throw new Error(`Unsupported policy attachment: ${JSON.stringify(reference)}`)
+		}
+		return reference.Ref
+	}
+
+	type Grant = { roleId: string } & ({ managedPolicy: string } | { action: string; resource: string })
+
+	// スタックにあるすべてのロールへの付与の一覧。ロールごとの検査と横断の検査の両方で使う。
+	const allGrants = (): Grant[] => {
+		const attached = [
+			...ofType('AWS::IAM::Role').flatMap(([roleId, role]) =>
+				asList<any>(role.Properties.Policies).map((policy) => ({ roleId, document: policy.PolicyDocument })),
+			),
+			...['AWS::IAM::Policy', 'AWS::IAM::ManagedPolicy', 'AWS::IAM::RolePolicy']
+				.flatMap(ofType)
+				.flatMap(([, { Properties: p }]) => {
+					expect([p.Users, p.Groups]).toEqual([undefined, undefined])
+					return [...asList(p.Roles), ...asList(p.RoleName)].map((reference) => ({
+						roleId: roleIdOf(reference),
+						document: p.PolicyDocument,
+					}))
+				}),
 		]
 		return [
-			...asList(role.ManagedPolicyArns).map((arn) => `managed ${render(arn)}`),
-			...documents.flatMap(statementsOf).flatMap((statement) => {
-				// NotAction / NotResource / Condition などは一覧に表せないので、使う前にここで見直す。
-				expect(Object.keys(statement).sort()).toEqual(['Action', 'Effect', 'Resource'])
-				expect(statement.Effect).toBe('Allow')
-				return asList(statement.Action).flatMap((action) =>
-					asList(statement.Resource).map((resource) => `${action} ${render(resource)}`),
-				)
-			}),
-		].sort()
+			...ofType('AWS::IAM::Role').flatMap(([roleId, role]) =>
+				asList(role.Properties.ManagedPolicyArns).map((arn) => ({ roleId, managedPolicy: render(arn) })),
+			),
+			...attached.flatMap(({ roleId, document }) =>
+				statementsOf(document).flatMap((statement) => {
+					// NotAction / NotResource / Condition などは一覧に表せないので、使う前にここで見直す。
+					expect(Object.keys(statement).sort()).toEqual(['Action', 'Effect', 'Resource'])
+					expect(statement.Effect).toBe('Allow')
+					return asList<string>(statement.Action).flatMap((action) =>
+						asList(statement.Resource).map((resource) => ({ roleId, action, resource: render(resource) })),
+					)
+				}),
+			),
+		]
 	}
+
+	// ロールに付いた許可を「操作 対象」の一覧にする。
+	const grantsOf = (roleId: string): string[] =>
+		allGrants()
+			.filter((grant) => grant.roleId === roleId)
+			.map((grant) => ('managedPolicy' in grant ? `managed ${grant.managedPolicy}` : `${grant.action} ${grant.resource}`))
+			.sort()
 
 	const trustOf = (roleId: string) => {
 		const statement = only(statementsOf(resources[roleId].Properties.AssumeRolePolicyDocument))
@@ -94,7 +125,8 @@ describe('IAM roles', () => {
 	const taskDefinition = () => only(ofType('AWS::ECS::TaskDefinition'))[1].Properties
 	const roleByLabel = (name: string) => only(ofType('AWS::IAM::Role').filter(([id]) => label(id) === name))[0]
 
-	const BASIC_LOGGING = 'managed arn:<Partition>:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole'
+	const BASIC_LOGGING_POLICY = 'arn:<Partition>:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole'
+	const BASIC_LOGGING = `managed ${BASIC_LOGGING_POLICY}`
 	const LAMBDA_GRANTS: Record<string, string[]> = {
 		start_daily_batch: ['states:StartExecution <dailybatchsfn>'],
 		update_work_name_trend: [
@@ -202,22 +234,16 @@ describe('IAM roles', () => {
 			new RegExp(`^${pattern.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*').replace(/\?/g, '.')}$`, 'i').test(
 				'secretsmanager:GetSecretValue',
 			)
-		const documents = [
-			...ofType('AWS::IAM::Role').flatMap(([id, role]) =>
-				asList(role.Properties.Policies).map((policy: any) => ({ roles: [id], document: policy.PolicyDocument })),
-			),
-			...ofType('AWS::IAM::Policy').map(([, policy]) => ({
-				roles: policy.Properties.Roles.map((role: any) => role.Ref),
-				document: policy.Properties.PolicyDocument,
-			})),
+		// 管理ポリシーの中身はテンプレートにないので、秘密の値を読めないと分かっているものだけを認める。
+		const withoutSecretAccess = [
+			BASIC_LOGGING_POLICY,
+			'arn:<Partition>:iam::aws:policy/service-role/AmazonAPIGatewayPushToCloudWatchLogs',
 		]
-		const readers = documents
-			.filter(({ document }) =>
-				statementsOf(document).some(
-					(statement) => statement.Effect === 'Allow' && (statement.NotAction || asList(statement.Action).some(readsSecret)),
-				),
+		const readers = allGrants()
+			.filter((grant) =>
+				'managedPolicy' in grant ? !withoutSecretAccess.includes(grant.managedPolicy) : readsSecret(grant.action),
 			)
-			.flatMap(({ roles }) => roles)
+			.map(({ roleId }) => roleId)
 		expect(readers).toEqual([roleOfLambda('update_work_name_trend')])
 		expect(ofType('AWS::SecretsManager::ResourcePolicy')).toEqual([])
 	})
@@ -287,13 +313,19 @@ describe('max seats API', () => {
 	})
 
 	test('the one API key works on the deployed stage through the usage plan', () => {
-		const [apiId] = only(ofType('AWS::ApiGateway::RestApi'))
+		const [apiId, api] = only(ofType('AWS::ApiGateway::RestApi'))
 		const [stageId, stage] = only(ofType('AWS::ApiGateway::Stage'))
 		const [keyId, key] = only(ofType('AWS::ApiGateway::ApiKey'))
 		const [planId, plan] = only(ofType('AWS::ApiGateway::UsagePlan'))
 		const [, planKey] = only(ofType('AWS::ApiGateway::UsagePlanKey'))
 		expect(key.Properties.Enabled).toBe(true)
+		// 未指定なら HEADER（呼び出し側が x-api-key ヘッダーで渡す）。
+		expect(api.Properties.ApiKeySourceType ?? 'HEADER').toBe('HEADER')
 		expect(stage.Properties.RestApiId).toEqual({ Ref: apiId })
+		expect(resources[stage.Properties.DeploymentId.Ref]).toMatchObject({
+			Type: 'AWS::ApiGateway::Deployment',
+			Properties: { RestApiId: { Ref: apiId } },
+		})
 		expect(plan.Properties.ApiStages).toMatchObject([{ ApiId: { Ref: apiId }, Stage: { Ref: stageId } }])
 		expect(planKey.Properties).toEqual({ KeyId: { Ref: keyId }, KeyType: 'API_KEY', UsagePlanId: { Ref: planId } })
 	})
@@ -343,26 +375,45 @@ describe('batch network access', () => {
 	})
 })
 
-describe('failure notifications', () => {
-	test('every failure alarm notifies AlarmsTopic', () => {
-		const alarms = ofType('AWS::CloudWatch::Alarm')
-		const watched = alarms.map(([, { Properties: p }]) => {
-			expect(p.AlarmActions.map(render)).toEqual(['<AlarmsTopic>'])
-			expect(p.ActionsEnabled ?? true).toBe(true)
-			expect(p).toMatchObject({ Threshold: 0, ComparisonOperator: 'GreaterThanThreshold', Statistic: 'Sum' })
-			const { Value } = only<any>(p.Dimensions)
-			return `${p.Namespace} ${p.MetricName} ${functionNameOf(Value) ?? label(Value.Ref)}`
-		})
-		// アラームの追加は妨げず、必要なアラームが欠けたときだけ落とす。
-		expect(watched).toEqual(
-			expect.arrayContaining([
-				...APP_LAMBDAS.map((name) => `AWS/Lambda Errors ${name}`),
-				'AWS/States ExecutionsFailed dailybatchsfn',
-			]),
+describe('failure notification wiring', () => {
+	// ほかのアラームの追加は妨げず、必要な失敗の指標だけを選んで厳しく確かめる。
+	test('every Lambda error and failed daily batch raises an alarm wired to AlarmsTopic', () => {
+		const [alarmsTopicId] = only(ofType('AWS::SNS::Topic').filter(([id]) => label(id) === 'AlarmsTopic'))
+		const [dailyBatchId] = only(
+			ofType('AWS::StepFunctions::StateMachine').filter(([id]) => label(id) === 'dailybatchsfn'),
 		)
+		const required = [
+			...APP_LAMBDAS.map((name) => ({
+				Namespace: 'AWS/Lambda',
+				MetricName: 'Errors',
+				Dimensions: [{ Name: 'FunctionName', Value: { Ref: lambdaId(name) } }],
+			})),
+			{
+				Namespace: 'AWS/States',
+				MetricName: 'ExecutionsFailed',
+				Dimensions: [{ Name: 'StateMachineArn', Value: { Ref: dailyBatchId } }],
+			},
+		]
+		const alarms = ofType('AWS::CloudWatch::Alarm').map(([, { Properties: p }]) => ({
+			...p,
+			ActionsEnabled: p.ActionsEnabled ?? true,
+		}))
+		for (const metric of required) {
+			expect(alarms).toContainEqual(
+				expect.objectContaining({
+					...metric,
+					Statistic: 'Sum',
+					Threshold: 0,
+					ComparisonOperator: 'GreaterThanThreshold',
+					ActionsEnabled: true,
+					AlarmActions: [{ Ref: alarmsTopicId }],
+				}),
+			)
+		}
 	})
 
-	test('a failed batch job of any state machine is published to AlarmsTopic', () => {
+	// 確かめるのは配線（Catch の行き先と宛先）だけ。通知の入力が組み立てられるかは見ない。
+	test('the Catch of every batch job leads to an SNS publish state that targets AlarmsTopic', () => {
 		for (const { name, states } of stateMachineDefinitions()) {
 			const byName = Object.fromEntries(states)
 			const jobs = states.filter(([, state]) => state.Resource?.includes(':ecs:runTask'))
@@ -370,12 +421,16 @@ describe('failure notifications', () => {
 			for (const [, job] of jobs) {
 				const handler = only<any>(job.Catch)
 				expect(handler.ErrorEquals).toEqual(['States.ALL'])
-				expect(byName[handler.Next].Parameters.TopicArn).toBe('<AlarmsTopic>')
+				expect(byName[handler.Next]).toMatchObject({
+					Type: 'Task',
+					Resource: 'arn:<Partition>:states:::sns:publish',
+					Parameters: { TopicArn: '<AlarmsTopic>' },
+				})
 			}
 		}
 	})
 
-	test('ERROR logs of every other application Lambda reach error_log_notify_discord', () => {
+	test('ERROR logs of every other application Lambda are subscribed by error_log_notify_discord', () => {
 		const subscriptions = ofType('AWS::Logs::SubscriptionFilter').map(([, { Properties: p }]) => {
 			expect(functionNameOf(p.DestinationArn)).toBe('error_log_notify_discord')
 			expect(p.FilterPattern).toBe('{ $.level = "ERROR" }')
@@ -401,7 +456,13 @@ describe('scheduled work', () => {
 
 	test('the daily schedule starts start_daily_batch, which starts the daily state machine', () => {
 		const [, schedule] = only(ofType('AWS::Scheduler::Schedule'))
-		expect(schedule.Properties).toMatchObject({ ScheduleExpression: 'cron(0 15 * * ? *)', State: 'ENABLED' })
+		expect(schedule.Properties).toMatchObject({
+			ScheduleExpression: 'cron(0 15 * * ? *)',
+			State: 'ENABLED',
+			FlexibleTimeWindow: { Mode: 'OFF' },
+		})
+		// 未指定なら UTC。15:00 UTC が 00:00 JST にあたる。
+		expect(schedule.Properties.ScheduleExpressionTimezone ?? 'UTC').toBe('UTC')
 		expect(functionNameOf(schedule.Properties.Target.Arn)).toBe('start_daily_batch')
 		const { id } = only(stateMachineDefinitions().filter(({ name }) => name === 'dailybatchsfn'))
 		expect(resources[lambdaId('start_daily_batch')].Properties.Environment.Variables.STATE_MACHINE_ARN).toEqual({
