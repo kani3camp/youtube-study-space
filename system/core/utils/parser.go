@@ -689,8 +689,11 @@ func ParseWorkNameOption(argText string) WorkNameOption {
 		}
 	}
 
-	workName := strings.TrimPrefix(argText, WorkNameOptionKey)
-	workName = strings.TrimSpace(workName)
+	// `workshop` のような作業名を途中で切らないよう、最初の語が work そのもののときだけオプション名として外す。
+	workName := argText
+	if fields[0] == WorkNameOptionKey {
+		workName = strings.TrimSpace(strings.TrimPrefix(argText, WorkNameOptionKey))
+	}
 
 	return WorkNameOption{
 		IsWorkNameSet: true,
