@@ -42,6 +42,14 @@ func TestParseCommand_SeatNumberWithoutSpaceIsReadLikeWithSpace(t *testing.T) {
 		{input: "!54中3数学", withSpace: "!54 中3数学", seatID: 54, workName: "中3数学"},
 		{input: "!54Math", withSpace: "!54 Math", seatID: 54, workName: "Math"},
 		{input: "!54AWS SAA", withSpace: "!54 AWS SAA", seatID: 54, workName: "AWS SAA"},
+		{input: "!54分析", withSpace: "!54 分析", seatID: 54, workName: "分析"},
+		{input: "!54分析の課題 m=60", withSpace: "!54 分析の課題 m=60", seatID: 54, workName: "分析の課題"},
+		// 除外する語と同じ字で始まる、ふつうの作業名
+		{input: "!54延長コード作り", withSpace: "!54 延長コード作り", seatID: 54, workName: "延長コード作り"},
+		{input: "!54restaurant", withSpace: "!54 restaurant", seatID: 54, workName: "restaurant"},
+		{input: "!54outline", withSpace: "!54 outline", seatID: 54, workName: "outline"},
+		{input: "!54application", withSpace: "!54 application", seatID: 54, workName: "application"},
+		{input: "!54数学\n英語", withSpace: "!54 数学\n英語", seatID: 54, workName: "数学 英語"},
 		{input: "!54minecraft", withSpace: "!54 minecraft", seatID: 54, workName: "minecraft"},
 	}
 	for _, tt := range tests {
@@ -73,6 +81,12 @@ func TestParseCommand_NumbersThatAreNotSeatEntriesStayInvalid(t *testing.T) {
 		"!30分", "!30分 数学", "!30分休憩", "!1時間", "!1時間半", "!10時から", "!30秒", "!3週間", "!12月25日",
 		"!3か月", "!3ヶ月", "!30分鐘", "!1小时", "!2個小時", "!1個半小時", "!1じかん", "!30ぷん",
 		"!54min", "!30mins", "!54min=60", "!1hour30min", "!2Hours", "!1h30m", "!30m", "!30MIN", "!30ｍｉｎ", "!3days", "!10:30",
+		"!5日半", "!5年半", "!5hr", "!5hrs", "!5HRS 数学",
+		// 金額・大きい数
+		"!500円", "!500円ください", "!5百円", "!5千円", "!5万5000円", "!5万人", "!5億円",
+		// 別の操作
+		"!5休憩", "!5休憩します", "!5休憩 10", "!5休憩終了", "!5退室", "!5延長", "!5終了です",
+		"!5break", "!5break 10", "!5Rest", "!5out", "!5more 30", "!5order 2", "!5order=2", "!5seat", "!5check 3",
 		// 数量・順番
 		"!100点", "!100点とった", "!2人", "!3人で勉強", "!1位", "!3回目", "!3回", "!3日目", "!1日1問", "!3年生", "!2級",
 		"!10ページ", "!3つ", "!50%", "!3.5", "!1-2", "!1/2", "!2024年", "!2024年度の目標", "!1000数学",
@@ -147,4 +161,15 @@ func TestParseCommand_FullWidthSeatNumberIsReadLikeHalfWidth(t *testing.T) {
 		assert.Nil(t, got)
 		assert.NotEmpty(t, message)
 	})
+}
+
+func TestCutSeatCommandWithoutSpace_CommandNamesAreNotWorkNames(t *testing.T) {
+	for _, command := range []string{
+		InCommand, OutCommand, InfoCommand, MyCommand, ChangeCommand, SeatCommand, ReportCommand, MoreCommand, OkawariCommand,
+		RankCommand, BreakCommand, RestCommand, ChillCommand, ResumeCommand, OrderCommand, ClearCommand, ClearShortCommand,
+		KickCommand, CheckCommand, BlockCommand, MyPageCommand, MyPageAliasMyPageCommand, MyPageAliasPageCommand,
+	} {
+		_, _, ok := CutSeatCommandWithoutSpace("!5" + command[len(CommandPrefix):])
+		assert.False(t, ok, command)
+	}
 }
