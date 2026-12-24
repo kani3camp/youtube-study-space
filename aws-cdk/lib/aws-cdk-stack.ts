@@ -505,6 +505,8 @@ export class AwsCdkStack extends cdk.Stack {
 				resultPath: sfn.JsonPath.DISCARD,
 			},
 		)
+		// 失敗を通知した後も、実行自体は失敗として終わらせる（定時の日次バッチと同じ）。
+		manualResetNotify.next(new sfn.Fail(this, 'manual-reset-daily-total-job-failed'))
 		const manualResetDefinition = manualResetDailyTotalTask.addCatch(
 			manualResetNotify,
 			{ resultPath: sfn.JsonPath.DISCARD },
@@ -545,6 +547,7 @@ export class AwsCdkStack extends cdk.Stack {
 				resultPath: sfn.JsonPath.DISCARD,
 			},
 		)
+		manualUpdateNotify.next(new sfn.Fail(this, 'manual-update-rp-job-failed'))
 		const manualUpdateDefinition = manualUpdateRpTask.addCatch(
 			manualUpdateNotify,
 			{ resultPath: sfn.JsonPath.DISCARD },
@@ -587,6 +590,7 @@ export class AwsCdkStack extends cdk.Stack {
 				resultPath: sfn.JsonPath.DISCARD,
 			},
 		)
+		manualTransferNotify.next(new sfn.Fail(this, 'manual-transfer-bq-job-failed'))
 		const manualTransferDefinition = manualTransferBqTask.addCatch(
 			manualTransferNotify,
 			{ resultPath: sfn.JsonPath.DISCARD },

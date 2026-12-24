@@ -28,6 +28,24 @@ describe('AwsCdkStack', () => {
 		}
 	>
 
+	const stateMachineDefinitions = Object.values(
+		template.findResources('AWS::StepFunctions::StateMachine'),
+	).map(({ Properties }) => {
+		const [separator, parts] = Properties.DefinitionString['Fn::Join'] as [
+			string,
+			Array<string | { Ref?: string }>,
+		]
+		return JSON.parse(
+			parts
+				.map((part) => {
+					if (typeof part === 'string') return part
+					if (part.Ref === 'AWS::Partition') return 'aws'
+					return part.Ref ?? 'resource-arn'
+				})
+				.join(separator),
+		)
+	})
+
 	test('keeps the daily batch schedule invariant', () => {
 		template.hasResourceProperties('AWS::Scheduler::Schedule', {
 			Name: 'daily-batch-00-00-jst',
@@ -58,20 +76,8 @@ describe('AwsCdkStack', () => {
 			{ Properties: { Protocol: 'lambda', Endpoint: { 'Fn::GetAtt': [notifier, 'Arn'] } } },
 		])
 
-		const stateMachines = Object.values(template.findResources('AWS::StepFunctions::StateMachine'))
-			.map(({ Properties }) => {
-				const [separator, parts] = Properties.DefinitionString['Fn::Join'] as [
-					string,
-					Array<string | { Ref?: string }>,
-				]
-				return JSON.parse(parts.map((part) => {
-					if (typeof part === 'string') return part
-					if (part.Ref === 'AWS::Partition') return 'aws'
-					return part.Ref ?? 'resource-arn'
-				}).join(separator))
-			})
 		const jobs = ['reset-daily-total', 'update-rp', 'transfer-bq']
-		const daily = stateMachines.find(({ StartAt }) => StartAt === 'wait-00:00:15')
+		const daily = stateMachineDefinitions.find(({ StartAt }) => StartAt === 'wait-00:00:15')
 		expect(daily.States[daily.StartAt].Next).toBe(jobs[0])
 		const successState = 'notify-on-success-sns'
 		for (const [index, job] of jobs.entries()) {
@@ -108,7 +114,7 @@ describe('AwsCdkStack', () => {
 			},
 		})
 		expect(daily.States[daily.States['notify-on-failure-sns'].Next]).toMatchObject({ Type: 'Fail' })
-		for (const { States } of stateMachines.filter((machine) => machine !== daily)) {
+		for (const { States } of stateMachineDefinitions.filter((machine) => machine !== daily)) {
 			expect(JSON.stringify(States)).not.toContain(completionTopic)
 			expect(JSON.stringify(States)).not.toContain('BATCH_PROGRESS_LOG_ONLY')
 		}
@@ -146,6 +152,38 @@ describe('AwsCdkStack', () => {
 				MaximumRetryAttempts: 0,
 			})
 		}
+	})
+
+	test.each([
+		['manual-reset-daily-total', 'manual-reset-notify-on-failure'],
+		['manual-update-rp', 'manual-update-notify-on-failure'],
+		['manual-transfer-bq', 'manual-transfer-notify-on-failure'],
+	])('ends the %s execution as failed after notifying the job failure', (job, notify) => {
+		const alarmsTopic = template.getResourceId('AWS::SNS::Topic', {
+			Properties: { DisplayName: 'youtube-study-space-alarms' },
+		})
+		const { States } = stateMachineDefinitions.find(({ StartAt }) => StartAt === job)
+		expect(States[job]).toMatchObject({
+			Type: 'Task',
+			End: true,
+			Catch: [{ ErrorEquals: ['States.ALL'], Next: notify }],
+		})
+		expect(States[notify]).toMatchObject({
+			Type: 'Task',
+			Resource: 'arn:aws:states:::sns:publish',
+			Parameters: {
+				TopicArn: alarmsTopic,
+				Subject: `${job} failed`,
+				Message: {
+					workflow: job,
+					'stateName.$': '$$.State.Name',
+					'executionArn.$': '$$.Execution.Id',
+					'error.$': '$.Error',
+					'cause.$': '$.Cause',
+				},
+			},
+		})
+		expect(States[States[notify].Next]).toEqual({ Type: 'Fail' })
 	})
 
 	test('keeps API Gateway protected by an API key', () => {
