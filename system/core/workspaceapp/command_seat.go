@@ -110,7 +110,7 @@ func (app *WorkspaceApp) enterOrMoveSeat(ctx context.Context, inOption *utils.In
 							return fmt.Errorf("in app.IfSeatVacant(): %w", err)
 						}
 						if !isVacant {
-							replyMessage = i18nmsg.CommandInNoSeat(app.ProcessedUserDisplayName, utils.InCommand)
+							replyMessage = i18nmsg.CommandInNoSeat(app.ProcessedUserDisplayName, presenter.InCommandFor(isTargetMemberSeat))
 							return nil
 						}
 					}
@@ -121,7 +121,7 @@ func (app *WorkspaceApp) enterOrMoveSeat(ctx context.Context, inOption *utils.In
 							return fmt.Errorf("in app.CheckIfUserSittingTooMuchForSeat(): %w", err)
 						}
 						if isTooMuch {
-							replyMessage = i18nmsg.CommandInNoAvailability(app.ProcessedUserDisplayName, utils.InCommand)
+							replyMessage = i18nmsg.CommandInNoAvailability(app.ProcessedUserDisplayName, presenter.InCommandFor(isTargetMemberSeat))
 							return nil
 						}
 					}
@@ -960,7 +960,7 @@ func (app *WorkspaceApp) Resume(ctx context.Context, resumeOption *utils.WorkNam
 		jstNow := app.timeNotBefore(ctx, currentSeat.CurrentSegmentStartedAt)
 		until := currentSeat.Until
 		if !jstNow.Before(until) {
-			result.Add(usecase.ResumeExitDue{})
+			result.Add(usecase.ResumeExitDue{IsMemberSeat: isInMemberRoom})
 			return nil
 		}
 
