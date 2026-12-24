@@ -331,6 +331,16 @@ PC の再起動・回線切れ・プロセスの終了・固まりで Bot が止
 - オーケストレーション: AWS Step Functions（直列実行）
 - スケジュール: EventBridge Scheduler が **毎日 00:00 JST**（CDK では UTC 15:00）に `start_daily_batch` Lambda を実行し、Step Functions が起動。**SFN 定義では先頭に 15 秒の Wait（日付境界ずれ対策）**のあと ECS タスクが実行される
 - 実行順序（ECS 上のジョブ）: `reset-daily-total` → `update-rp` → `transfer-bq`
+- `transfer-bq` が読むエクスポート: 前日（JST）の終わり、つまり当日の JST 0時以降に始まった Firestore のエクスポートのうち、最初のもの
+  - 開始時刻は、既定のフォルダ名（`2017-05-25T23:54:39_76544` の形）を UTC として読む。この形は公式の文書の例に基づく想定で、仕様として保証されたものではない
+  - 探すのは、名前が前日の日付で始まるフォルダだけ。当日の JST 9時以降に始めたエクスポートは対象にならない
+  - 候補が2つ以上あるときは、全体のメタデータと、転送する2種類のメタデータのファイルがそろった最初のものを優先する。そろったものがないか、確かめられなければ、最初の候補を使い、警告をログに残す（転送する種類のメタデータかデータがなければ、BigQuery の読み込みで失敗する）
+  - 前日の途中に始まったものしかなければ、転送せずに失敗にする（Firestore の古い履歴も消さない）。ほかに独自の名前のフォルダがあっても、いつ始まったか分からないので使わない
+  - 使えるエクスポートがなくて失敗した日（エラーに `no export that started at or after` が出た日）は、BigQuery へ書き込む前に止まっているので、次の手順でやり直せる
+    1. 当日の JST 9時より前に、`users`・`user-activities`・`order-history` をコレクション グループとして指定し、出力先にはバケットだけを指定して、エクスポートを始める。全件のエクスポートは BigQuery に読み込めず、生のライブチャットも含みうるので使わない
+    2. エクスポートが終わってから、当日中に `transfer-bq` を手動で実行する
+  - それ以外の失敗では、BigQuery の書き込み結果を確かめるまで `transfer-bq` をやり直さない。片方の種類だけ書き込んだ後に失敗していると、同じ行が重複する。使えるエクスポートがすでにある日は、取り直しても先に始まったほうが選ばれることがある
+  - 開始時刻を読める名前が1つもないときだけ、名前順で最初のものを使い、警告をログに残す。前日の途中に始まったものを見分けられず、行が欠けたまま成功し得るので、この警告が出たら名前と中身を確かめる
 - Google Cloud認証: AWS Task RoleからWorkload Identity Federation (WIF)で既存Service Accountをimpersonate
 - ネットワーク: Public Subnet, Public IP割当, HTTPS/DNS/ECS Task credential endpointへの最小egress
 - ログ: CloudWatch Logs（ECS/Step Functions/Lambda）

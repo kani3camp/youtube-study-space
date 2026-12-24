@@ -484,7 +484,8 @@ func (app *WorkspaceApp) transferYesterdayCollectionHistoryToBigquery(ctx contex
 	}
 	defer bqClient.CloseClient()
 
-	gcsTargetFolderName, err := gcsClient.GetGcsYesterdayExportFolderName(ctx, app.Configs.Constants.GcsFirestoreExportBucketName)
+	collections := []string{repository.UserActivities, repository.OrderHistory}
+	gcsTargetFolderName, err := gcsClient.GetGcsYesterdayExportFolderName(ctx, app.Configs.Constants.GcsFirestoreExportBucketName, collections)
 	if err != nil {
 		return fmt.Errorf("in GetGcsYesterdayExportFolderName(): %w", err)
 	}
@@ -494,7 +495,7 @@ func (app *WorkspaceApp) transferYesterdayCollectionHistoryToBigquery(ctx contex
 		ctx,
 		gcsTargetFolderName,
 		app.Configs.Constants.GcsFirestoreExportBucketName,
-		[]string{repository.UserActivities, repository.OrderHistory},
+		collections,
 	); err != nil {
 		return fmt.Errorf("in ReadCollectionsFromGcs(): %w", err)
 	}
