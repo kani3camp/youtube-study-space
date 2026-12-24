@@ -19,7 +19,7 @@ var (
 		`^(?:分(?:[^析]|$)|[時时秒週月点位番席号級限百千万億円]` +
 			`|[個个]?半?小[時时]|[かカヵヶケ個个]月|じかん|[ふぷ]ん|ページ` +
 			`|[人回年日](?:[^\p{Han}\p{Katakana}]|[目間前後生半])` +
-			`|(?:休憩|退室|延長|終了)+(?:[^\p{Han}\p{Katakana}]|$)` +
+			`|(?:休憩|退室|延長|終了)+(?:[^\p{Han}\p{Katakana}]|中|$)` +
 			`|(?i:(?:min|minute|hour|hr|sec|second|day|week|month|year)s?` +
 			// コマンド名。`!work` は入室なので含めない。`o` と `i` は、数字に打ち間違えた形（`!0rder`・`!1nfo`）も外す。
 			`|out|i?nfo|change|seat|report|more|o?kawari|rank|break|rest|chill|resume|o?rder|clear|clr` +
