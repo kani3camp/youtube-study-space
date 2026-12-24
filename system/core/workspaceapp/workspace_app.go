@@ -364,10 +364,15 @@ func (app *WorkspaceApp) createWorkSegment(ctx context.Context, tx *firestore.Tr
 //
 // runAfterCommit で登録した処理は、コミットに成功した最後の試行で登録された分だけ、コミット後に実行される。
 // ロールバックされた試行やエラーで終わったトランザクションの登録分は実行されない。
+//
+// ctx が席数の調整の前提（withSeatControlPremise）を持つときだけ、f の前に同じトランザクションで前提を確かめる。
 func (app *WorkspaceApp) RunTransaction(ctx context.Context, f func(ctx context.Context, tx *firestore.Transaction) error) error {
 	var hooks *afterCommitHooks
 	err := app.Repository.FirestoreClient().RunTransaction(ctx, func(txCtx context.Context, tx *firestore.Transaction) error {
 		hooks = &afterCommitHooks{}
+		if err := app.verifySeatControlPremise(txCtx, tx); err != nil {
+			return err
+		}
 		return f(context.WithValue(txCtx, afterCommitHooksKey{}, hooks), tx)
 	})
 	if err != nil {
