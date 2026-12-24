@@ -105,32 +105,39 @@ func (j *MetadataCleanupJob) Run(ctx context.Context) (MetadataCleanupObservatio
 				}
 				cursor = &next
 				observation.Scanned++
-				// 形式の違う文書は失敗と数えるだけにし、残りの対象の削除を続ける。
+				// 期限は取得日時だけで決まるため、削除できた場合も、できずに残る場合も同じ基準で違反と数える。
+				// 取得日時がゼロ値の文書は経過日数が分からないので、失敗とだけ数える。
+				countViolation := func() {
+					if !candidate.FetchedAt.IsZero() && j.Now().Sub(candidate.FetchedAt) >= MetadataRetentionLimit {
+						observation.RetentionViolations++
+					}
+				}
+				fail := func(err error) {
+					observation.Failed++
+					failures = errors.Join(failures, err)
+					countViolation()
+				}
+				// 形式の違う文書は変更せずに失敗と数え、残りの対象の削除を続ける。
 				// カーソルは進めるので後のページを塞がず、最終走査にも残るため、この実行は成功扱いにならない。
 				if candidate.malformed() {
-					observation.Failed++
-					failures = errors.Join(failures, ErrMetadataCleanupIncomplete)
+					fail(ErrMetadataCleanupIncomplete)
 					continue
 				}
 				observation.Stage = "clear"
 				outcome, err := j.Store.Clear(work, candidate, cutoff, j.Now().UTC())
 				if err != nil {
-					observation.Failed++
-					failures = errors.Join(failures, err)
+					fail(err)
 				} else {
 					switch outcome {
 					case "cleared":
 						observation.Cleared++
-						if j.Now().Sub(candidate.FetchedAt) >= MetadataRetentionLimit {
-							observation.RetentionViolations++
-						}
+						countViolation()
 					case "changed":
 						observation.Changed++
 					case "missing":
 						observation.Missing++
 					default:
-						observation.Failed++
-						failures = errors.Join(failures, ErrMetadataCleanupIncomplete)
+						fail(ErrMetadataCleanupIncomplete)
 					}
 				}
 				if work.Err() != nil {

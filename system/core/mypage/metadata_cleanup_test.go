@@ -370,6 +370,7 @@ func TestCleanupCountsMalformedAccountAsFailureAndClearsTheRest(t *testing.T) {
 	require.Equal(t, 4, o.Scanned)
 	require.Equal(t, 2, o.Cleared)
 	require.Equal(t, 2, o.Failed)
+	require.Zero(t, o.RetentionViolations, "取得日時が分からない文書は違反に数えない")
 	require.Equal(t, []string{valid.UID, last.UID}, attempted)
 
 	// 次の回も、残った文書に止められずに新しい対象まで進み、失敗を知らせ続ける。

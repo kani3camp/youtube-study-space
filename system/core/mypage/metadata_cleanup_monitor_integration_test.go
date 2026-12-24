@@ -217,3 +217,32 @@ func TestCleanupMonitorEmulatorTimestampReplayAndRetentionAcknowledgement(t *tes
 	require.NoError(t, err)
 	require.Equal(t, "healthy", signal.Reason)
 }
+
+func TestCleanupMonitorEmulatorReportsExpiredAccountsThatRemain(t *testing.T) {
+	fetchedAt := time.Date(2026, 9, 14, 0, 0, 0, 0, time.UTC)
+	for name, uid := range map[string]string{"形式の違う文書": "0-synthetic-legacy-uid", "削除に失敗した文書": "UCcleanup000000000000001"} {
+		t.Run(name, func(t *testing.T) {
+			client, monitor := cleanupMonitorEmulator(t)
+			ctx := context.Background()
+			ref := client.Collection("web-accounts").Doc(uid)
+			_, err := ref.Set(ctx, WebAccount{DisplayName: "Synthetic private display", MetadataFetchedAt: fetchedAt})
+			require.NoError(t, err)
+			before, err := ref.Get(ctx)
+			require.NoError(t, err)
+			firestoreStore := &FirestoreMetadataCleanupStore{Client: client, ProjectID: "demo-youtube-study-space-ci"}
+			store := cleanupStoreFake{scan: firestoreStore.Scan, clear: func(context.Context, MetadataCleanupCandidate, time.Time, time.Time) (string, error) {
+				return "", ErrMetadataCleanupIncomplete
+			}}
+			requireCleanupRetentionLifecycle(t, store, monitor, fetchedAt)
+			after, err := ref.Get(ctx)
+			require.NoError(t, err)
+			require.Equal(t, before.Data(), after.Data())
+
+			state, err := monitor.Load(ctx)
+			require.NoError(t, err)
+			excessive := *state.Latest
+			excessive.RetentionViolations = excessive.Cleared + excessive.Failed + 1
+			require.ErrorIs(t, monitor.Record(ctx, excessive), ErrMetadataCleanupIncomplete)
+		})
+	}
+}
