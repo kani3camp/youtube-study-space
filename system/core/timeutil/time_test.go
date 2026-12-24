@@ -169,28 +169,28 @@ func TestDateEqualJST(t *testing.T) {
 	}
 }
 
-func TestOverlapSecondsInJSTDay(t *testing.T) {
+func TestOverlapInJSTDay(t *testing.T) {
 	jst := JapanLocation()
 	tests := []struct {
 		name     string
 		start    time.Time
 		end      time.Time
 		anchor   time.Time
-		expected int
+		expected time.Duration
 	}{
 		{
 			name:     "full segment inside same JST day",
 			start:    time.Date(2021, 10, 1, 10, 0, 0, 0, jst),
 			end:      time.Date(2021, 10, 1, 11, 0, 0, 0, jst),
 			anchor:   time.Date(2021, 10, 1, 10, 30, 0, 0, jst),
-			expected: 3600,
+			expected: time.Hour,
 		},
 		{
 			name:     "cross midnight overlap on anchor day only",
 			start:    time.Date(2021, 10, 1, 23, 0, 0, 0, jst),
 			end:      time.Date(2021, 10, 2, 2, 0, 0, 0, jst),
 			anchor:   time.Date(2021, 10, 2, 1, 0, 0, 0, jst),
-			expected: int((2 * time.Hour).Seconds()),
+			expected: 2 * time.Hour,
 		},
 		{
 			name:     "no overlap segment entirely before anchor day",
@@ -211,7 +211,7 @@ func TestOverlapSecondsInJSTDay(t *testing.T) {
 			start:    time.Date(2021, 10, 1, 23, 0, 0, 0, jst),
 			end:      time.Date(2021, 10, 2, 2, 0, 0, 0, jst),
 			anchor:   time.Date(2021, 10, 1, 12, 0, 0, 0, jst),
-			expected: int((1 * time.Hour).Seconds()),
+			expected: time.Hour,
 		},
 		{
 			name:     "segment ending exactly at anchor day start has no overlap",
@@ -232,13 +232,20 @@ func TestOverlapSecondsInJSTDay(t *testing.T) {
 			start:    time.Date(2021, 10, 1, 14, 0, 0, 0, time.UTC), // JST 23:00
 			end:      time.Date(2021, 10, 1, 17, 0, 0, 0, time.UTC), // JST 02:00 next day
 			anchor:   time.Date(2021, 10, 2, 1, 0, 0, 0, jst),
-			expected: int((2 * time.Hour).Seconds()),
+			expected: 2 * time.Hour,
+		},
+		{
+			name:     "sub-second overlap is kept",
+			start:    time.Date(2021, 10, 1, 23, 59, 59, 0, jst),
+			end:      time.Date(2021, 10, 2, 0, 0, 0, 1000, jst),
+			anchor:   time.Date(2021, 10, 2, 12, 0, 0, 0, jst),
+			expected: time.Microsecond,
 		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := OverlapSecondsInJSTDay(tt.start, tt.end, tt.anchor)
+			got := OverlapInJSTDay(tt.start, tt.end, tt.anchor)
 			assert.Equal(t, tt.expected, got)
 		})
 	}
