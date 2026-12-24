@@ -737,7 +737,7 @@ Lambda 用アセット（`Dockerfile.lambda`）は `/cmd/batch` と `/Dockerfile
 ## 日次バッチと通知の運用メモ
 
 - 日次バッチ: EventBridge Scheduler が **00:00 JST** に `start_daily_batch` を実行 → Step Functions 起動。**SFN は先頭で 15 秒 Wait** したうえで ECS Fargate を直列実行（`reset-daily-total` → `update-rp` → `transfer-bq`）。
-- 手動の日次処理: `manual-reset-daily-total`・`manual-update-rp`・`manual-transfer-bq` の 3 つのステートマシンが、対応するジョブを 1 つずつ実行する。ジョブが失敗すると、失敗通知を送ったうえで、定時の日次バッチと同じく実行も失敗（`FAILED`）で終わる。
+- 手動の日次処理: `manual-reset-daily-total`・`manual-update-rp`・`manual-transfer-bq` の 3 つのステートマシンが、対応するジョブを 1 つずつ実行する。ジョブが失敗すると、定時の日次バッチと同じく、失敗の内容（`failure`）を付けた通知を 1 件送り、実行も失敗（`FAILED`）で終わる。
 - 定時実行では各ジョブの進捗・件数を CloudWatch Logs に記録し、全ジョブが成功したときに `BatchCompletionTopic` 経由で Discord へ完了を1件送信。
 - 失敗通知は SNS Topic 経由で `sns_notify_discord` Lambda が Discord へ送信。
 - Lambdaの Errors>0 と Step Functions ExecutionsFailed>0 のアラームをSNSに連携。

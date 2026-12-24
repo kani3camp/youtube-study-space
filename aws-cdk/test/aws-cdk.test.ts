@@ -16,6 +16,31 @@ const createTemplate = (props?: AwsCdkStackProps) => {
 	return Template.fromStack(stack)
 }
 
+// Step Functions の Catch の ResultPath と Parameters のうち、このスタックが使う形だけを再現する。
+const applyResultPath = (input: object, output: object, resultPath: string | null = '$'): object => {
+	if (resultPath === null) return input
+	if (resultPath === '$') return output
+	const [, key] = /^\$\.(\w+)$/.exec(resultPath) ?? []
+	if (key === undefined) throw new Error(`Unsupported ResultPath: ${resultPath}`)
+	return { ...input, [key]: output }
+}
+
+const resolvePayload = (payload: Record<string, string>, input: object, context: object) =>
+	Object.fromEntries(
+		Object.entries(payload).map(([key, value]) => {
+			if (!key.endsWith('.$')) return [key, value]
+			const [root, ...keys] = value.split('.')
+			let resolved: unknown = root === '$$' ? context : input
+			for (const name of keys) {
+				if (resolved === null || typeof resolved !== 'object' || !(name in resolved)) {
+					throw new Error(`Unresolved path: ${value}`)
+				}
+				resolved = (resolved as Record<string, unknown>)[name]
+			}
+			return [key.slice(0, -2), resolved]
+		}),
+	)
+
 describe('AwsCdkStack', () => {
 	const template = createTemplate()
 	const allResources = template.toJSON().Resources as Record<
@@ -154,36 +179,45 @@ describe('AwsCdkStack', () => {
 		}
 	})
 
-	test.each([
+	describe.each([
 		['manual-reset-daily-total', 'manual-reset-notify-on-failure'],
 		['manual-update-rp', 'manual-update-notify-on-failure'],
 		['manual-transfer-bq', 'manual-transfer-notify-on-failure'],
-	])('ends the %s execution as failed after notifying the job failure', (job, notify) => {
-		const alarmsTopic = template.getResourceId('AWS::SNS::Topic', {
-			Properties: { DisplayName: 'youtube-study-space-alarms' },
-		})
+	])('%s state machine', (job, notify) => {
 		const { States } = stateMachineDefinitions.find(({ StartAt }) => StartAt === job)
-		expect(States[job]).toMatchObject({
-			Type: 'Task',
-			End: true,
-			Catch: [{ ErrorEquals: ['States.ALL'], Next: notify }],
+
+		test('publishes the job failure to AlarmsTopic and then fails the execution', () => {
+			const alarmsTopic = template.getResourceId('AWS::SNS::Topic', {
+				Properties: { DisplayName: 'youtube-study-space-alarms' },
+			})
+			expect(States[job]).toMatchObject({
+				Type: 'Task',
+				End: true,
+				Catch: [{ ErrorEquals: ['States.ALL'], ResultPath: '$.jobFailure', Next: notify }],
+			})
+			expect(States[notify]).toMatchObject({
+				Type: 'Task',
+				Resource: 'arn:aws:states:::sns:publish',
+				Parameters: { TopicArn: alarmsTopic, Subject: `${job} failed` },
+			})
+			expect(States[States[notify].Next]).toEqual({ Type: 'Fail' })
 		})
-		expect(States[notify]).toMatchObject({
-			Type: 'Task',
-			Resource: 'arn:aws:states:::sns:publish',
-			Parameters: {
-				TopicArn: alarmsTopic,
-				Subject: `${job} failed`,
-				Message: {
-					workflow: job,
-					'stateName.$': '$$.State.Name',
-					'executionArn.$': '$$.Execution.Id',
-					'error.$': '$.Error',
-					'cause.$': '$.Cause',
-				},
-			},
+
+		// パスが 1 つでも解決できないと、Step Functions は通知を送る前に実行を止める。
+		// Cause は必ず付くとは限らないため、ない場合も確かめる。
+		test.each([
+			['with a cause', { Error: 'States.TaskFailed', Cause: '{"StoppedReason":"Essential container in task exited"}' }],
+			['without a cause', { Error: 'States.TaskFailed' }],
+		])('resolves the notification for an empty input and an error %s', (_name, errorOutput) => {
+			const context = { State: { Name: notify }, Execution: { Id: 'execution-arn' } }
+			const input = applyResultPath({}, errorOutput, States[job].Catch[0].ResultPath)
+			expect(resolvePayload(States[notify].Parameters.Message, input, context)).toEqual({
+				workflow: job,
+				stateName: notify,
+				executionArn: 'execution-arn',
+				failure: errorOutput,
+			})
 		})
-		expect(States[States[notify].Next]).toEqual({ Type: 'Fail' })
 	})
 
 	test('keeps API Gateway protected by an API key', () => {
