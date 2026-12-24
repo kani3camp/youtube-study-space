@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -325,5 +326,63 @@ func TestCleanupRunReturnsMonitoringFailureWithinBudgetOnBlockedSink(t *testing.
 		require.Equal(t, "monitoring", outcome.observation.Stage)
 	case <-time.After(3 * time.Second):
 		t.Fatal("Run remained blocked past its telemetry budget")
+	}
+}
+
+func TestCleanupCountsMalformedAccountAsFailureAndClearsTheRest(t *testing.T) {
+	now := time.Now().UTC()
+	valid := cleanupCandidate(now, "UCsynthetic0000000000001")
+	last := cleanupCandidate(now, "UCsynthetic0000000000002")
+	unknownID := cleanupCandidate(now, "0-synthetic-legacy-uid")
+	noFetchedAt := cleanupCandidate(now, "UCsynthetic0000000000003")
+	noFetchedAt.FetchedAt = time.Time{}
+	remaining := []MetadataCleanupCandidate{noFetchedAt, unknownID, valid, last}
+	var attempted []string
+	store := cleanupStoreFake{scan: func(_ context.Context, _ time.Time, cursor *MetadataCleanupCursor, limit int) (MetadataCleanupPage, error) {
+		var page MetadataCleanupPage
+		for _, candidate := range remaining {
+			if cursor != nil && !cursorAfter(MetadataCleanupCursor{UID: candidate.UID, FetchedAt: candidate.FetchedAt}, *cursor) {
+				continue
+			}
+			if len(page.Candidates) == limit {
+				page.More = true
+				break
+			}
+			page.Candidates = append(page.Candidates, candidate)
+		}
+		return page, nil
+	}, clear: func(_ context.Context, c MetadataCleanupCandidate, _, _ time.Time) (string, error) {
+		attempted = append(attempted, c.UID)
+		remaining = slices.DeleteFunc(slices.Clone(remaining), func(r MetadataCleanupCandidate) bool { return r.UID == c.UID })
+		return "cleared", nil
+	}}
+	monitor := &cleanupMonitorFake{}
+	var signals []MetadataCleanupHealthObservation
+	runner := MetadataCleanupRunner{Store: store, Monitor: monitor, Signals: cleanupHealthRecorderFunc(func(_ context.Context, h MetadataCleanupHealthObservation) error {
+		signals = append(signals, h)
+		return nil
+	}), Now: func() time.Time { return now }, BatchSize: 1, MaxPages: 10}
+
+	o, err := runner.Run(context.Background())
+	require.ErrorIs(t, err, ErrMetadataCleanupIncomplete)
+	require.False(t, o.Succeeded)
+	require.Equal(t, "backlog", o.Stage)
+	require.Equal(t, 4, o.Scanned)
+	require.Equal(t, 2, o.Cleared)
+	require.Equal(t, 2, o.Failed)
+	require.Equal(t, []string{valid.UID, last.UID}, attempted)
+
+	// 次の回も、残った文書に止められずに新しい対象まで進み、失敗を知らせ続ける。
+	later := cleanupCandidate(now, "UCsynthetic0000000000004")
+	remaining = append(remaining, later)
+	o, err = runner.Run(context.Background())
+	require.ErrorIs(t, err, ErrMetadataCleanupIncomplete)
+	require.Equal(t, 1, o.Cleared)
+	require.Equal(t, 2, o.Failed)
+	require.Equal(t, []string{valid.UID, last.UID, later.UID}, attempted)
+	require.Len(t, signals, 2)
+	for _, signal := range signals {
+		require.True(t, signal.Alert)
+		require.Equal(t, "run_failed", signal.Reason)
 	}
 }

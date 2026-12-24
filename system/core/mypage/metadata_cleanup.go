@@ -24,6 +24,12 @@ type MetadataCleanupCandidate struct {
 	UID                 string
 	FetchedAt, Revision time.Time
 }
+
+// ID か取得日時の形式が想定と違う文書は、だれの何の情報かを確かめられないため、自動では変更しない。
+func (c MetadataCleanupCandidate) malformed() bool {
+	return !youtubeChannelID.MatchString(c.UID) || c.FetchedAt.IsZero()
+}
+
 type MetadataCleanupCursor struct {
 	UID       string
 	FetchedAt time.Time
@@ -94,11 +100,18 @@ func (j *MetadataCleanupJob) Run(ctx context.Context) (MetadataCleanupObservatio
 			}
 			for _, candidate := range page.Candidates {
 				next := MetadataCleanupCursor{UID: candidate.UID, FetchedAt: candidate.FetchedAt}
-				if !youtubeChannelID.MatchString(candidate.UID) || candidate.FetchedAt.IsZero() || candidate.Revision.IsZero() || candidate.FetchedAt.After(cutoff) || (cursor != nil && !cursorAfter(next, *cursor)) {
+				if candidate.Revision.IsZero() || candidate.FetchedAt.After(cutoff) || (cursor != nil && !cursorAfter(next, *cursor)) {
 					return ErrMetadataCleanupIncomplete
 				}
 				cursor = &next
 				observation.Scanned++
+				// 形式の違う文書は失敗と数えるだけにし、残りの対象の削除を続ける。
+				// カーソルは進めるので後のページを塞がず、最終走査にも残るため、この実行は成功扱いにならない。
+				if candidate.malformed() {
+					observation.Failed++
+					failures = errors.Join(failures, ErrMetadataCleanupIncomplete)
+					continue
+				}
 				observation.Stage = "clear"
 				outcome, err := j.Store.Clear(work, candidate, cutoff, j.Now().UTC())
 				if err != nil {
