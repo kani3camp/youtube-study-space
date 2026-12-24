@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -28,7 +29,7 @@ type seatControlStore struct {
 	snapshot        repository.SeatControlSnapshot
 	readErr         error
 	updateErr       error // 席数の更新の失敗
-	readHasDeadline bool
+	deadlines       []time.Time
 	afterSnapshot   func() // スナップショットを読んだ直後に割り込む、モニターなどの書き込み
 	beforeSeatsRead func() // 席の一覧を読む直前に割り込む、モニターなどの書き込み
 	seatedGeneral   int    // 調整のときに実際に座っている人数。スナップショットの人数より多いときだけ使う
@@ -43,7 +44,7 @@ type seatControlStore struct {
 func (s *seatControlStore) FirestoreClient() repository.DBClient { return s.client }
 
 func (s *seatControlStore) ReadSeatControlSnapshot(ctx context.Context) (repository.SeatControlSnapshot, error) {
-	_, s.readHasDeadline = ctx.Deadline()
+	s.recordDeadline(ctx)
 	snapshot := s.snapshot
 	if s.afterSnapshot != nil {
 		s.afterSnapshot()
@@ -51,14 +52,18 @@ func (s *seatControlStore) ReadSeatControlSnapshot(ctx context.Context) (reposit
 	return snapshot, s.readErr
 }
 
-func (s *seatControlStore) ReadSystemConstantsConfig(context.Context, *firestore.Transaction) (repository.ConstantsConfigDoc, error) {
-	return repository.ConstantsConfigDoc{
-		MaxSeats: s.snapshot.MaxSeats, MemberMaxSeats: s.snapshot.MemberMaxSeats,
-		DesiredMaxSeats: s.snapshot.DesiredMaxSeats, DesiredMemberMaxSeats: s.snapshot.DesiredMemberMaxSeats,
-		MinVacancyRate:           float32(s.snapshot.MinVacancyRate),
-		FixedMaxSeatsEnabled:     s.snapshot.FixedMaxSeatsEnabled,
-		YoutubeMembershipEnabled: s.snapshot.YoutubeMembershipEnabled,
-	}, nil
+func (s *seatControlStore) ReadSeatControlSettings(ctx context.Context, tx *firestore.Transaction) (repository.SeatControlSettings, error) {
+	if tx == nil {
+		return repository.SeatControlSettings{}, errors.New("must be read in a transaction")
+	}
+	s.recordDeadline(ctx)
+	return s.snapshot.SeatControlSettings, nil
+}
+
+// recordDeadline は、ctx の期限を呼ばれた順に残す。期限がなければゼロ値になる。
+func (s *seatControlStore) recordDeadline(ctx context.Context) {
+	deadline, _ := ctx.Deadline()
+	s.deadlines = append(s.deadlines, deadline)
 }
 
 func (s *seatControlStore) UpdateDesiredSeats(_ context.Context, _ *firestore.Transaction, general, member int) error {
@@ -124,10 +129,10 @@ func newSeatControlTest(t *testing.T) (*BotSeatControl, *seatControlStore, *spyM
 	t.Helper()
 	ctrl := gomock.NewController(t)
 	client := mock_repository.NewMockDBClient(ctrl)
-	store := &seatControlStore{client: client, snapshot: repository.SeatControlSnapshot{
+	store := &seatControlStore{client: client, snapshot: repository.SeatControlSnapshot{SeatControlSettings: repository.SeatControlSettings{
 		MaxSeats: 10, MemberMaxSeats: 4, DesiredMaxSeats: 10, DesiredMemberMaxSeats: 4,
 		MinVacancyRate: 0.2, YoutubeMembershipEnabled: true,
-	}}
+	}}}
 	client.EXPECT().RunTransaction(gomock.Any(), gomock.Any()).DoAndReturn(
 		func(ctx context.Context, f func(context.Context, *firestore.Transaction) error, _ ...firestore.TransactionOption) error {
 			store.transactions++
@@ -342,6 +347,12 @@ func TestBotSeatControl_DiscardsCalculationWhenSettingsChange(t *testing.T) {
 			seatcapacity.Seats{General: 20, Member: 4},
 		},
 		{
+			"単精度では同じになる空席率", // 8人に必要な席数が、10から11に変わる
+			func(s *repository.SeatControlSnapshot) { s.NumGeneralSeats, s.MaxSeats = 8, 15 },
+			func(s *repository.SeatControlSnapshot) { s.MinVacancyRate = 0.200000001 },
+			seatcapacity.Seats{General: 15, Member: 4},
+		},
+		{
 			"一般席の席数",
 			func(*repository.SeatControlSnapshot) {},
 			func(s *repository.SeatControlSnapshot) { s.MaxSeats = 20 },
@@ -427,7 +438,19 @@ func TestBotSeatControl_HoldsSeatsWhenItCannotDecide(t *testing.T) {
 				store.readErr = repository.ErrInvalidSeatControlConstants
 			},
 			func(_ *BotSeatControl, store *seatControlStore) { store.readErr = nil },
-			"型が合いません",
+			"正しい値ではありません",
+		},
+		{
+			"数でない空席率",
+			func(_ *BotSeatControl, store *seatControlStore) { store.snapshot.MinVacancyRate = math.NaN() },
+			func(_ *BotSeatControl, store *seatControlStore) { store.snapshot.MinVacancyRate = 0.2 },
+			"正しい値ではありません",
+		},
+		{
+			"無限大の空席率",
+			func(_ *BotSeatControl, store *seatControlStore) { store.snapshot.MinVacancyRate = math.Inf(1) },
+			func(_ *BotSeatControl, store *seatControlStore) { store.snapshot.MinVacancyRate = 0.2 },
+			"正しい値ではありません",
 		},
 		{
 			"一般席の部屋の定義の違い",
@@ -506,11 +529,20 @@ func TestBotSeatControl_DoesNotShrinkBelowOldMonitorRooms(t *testing.T) {
 	}
 }
 
-// Firestore が応答しないとき、チャットの処理を止め続けない。
-func TestBotSeatControl_LimitsWaitForFirestore(t *testing.T) {
-	control, store, _ := newSeatControlTest(t)
-	control.Check(context.Background())
-	assert.True(t, store.readHasDeadline)
+// Firestore が応答しないとき、希望席数を決めるまでの全体を1つの期限で打ち切る。人を動かす調整は、途中で打ち切らない。
+func TestBotSeatControl_SharesDeadlineUntilDecision(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		control, store, _ := newSeatControlTest(t)
+		store.snapshot.NumGeneralSeats = 9
+		store.afterSnapshot = func() { time.Sleep(5 * time.Second) }
+		want := time.Now().Add(botSeatControlDecisionTimeout)
+
+		control.Check(context.Background())
+
+		require.Equal(t, 15, store.snapshot.MaxSeats)
+		// 順に、計算のための読み取り、席数を変える前の確認、席数の更新
+		assert.Equal(t, []time.Time{want, want, {}}, store.deadlines)
+	})
 }
 
 // 席数の更新に失敗したら知らせ、次の回でやり直す。元に戻ったと知らせるのは、席数を変えられた後だけにする。
@@ -548,6 +580,48 @@ func TestBotSeatControl_RemindsOwnerHourly(t *testing.T) {
 		assert.NotContains(t, owner.messages[0], "続いています")
 		assert.Contains(t, owner.messages[1], "続いています")
 	})
+}
+
+// 元に戻った知らせを送れなかったら、1時間後に送り直す。送れたら、それ以上は送らない。
+func TestBotSeatControl_ResendsUndeliveredRecovery(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		control, store, owner := newSeatControlTest(t)
+		store.monitorSends(12, 4)
+		control.Check(context.Background())
+		require.Len(t, owner.messages, 1)
+
+		delivery := &failingOwnerBot{spyMessageBot: owner, failing: true}
+		control.app.alertOwnerBot = delivery
+		store.monitorSends(10, 4)
+		for range 59 {
+			control.Check(context.Background())
+			time.Sleep(time.Minute)
+		}
+		assert.Equal(t, 1, delivery.attempts, "送れない間も、確認のたびには送らない")
+
+		delivery.failing = false
+		for range 120 {
+			control.Check(context.Background())
+			time.Sleep(time.Minute)
+		}
+		assert.Equal(t, 2, delivery.attempts)
+		assert.Equal(t, "席数の自動調整が元に戻りました。", owner.messages[len(owner.messages)-1])
+	})
+}
+
+// failingOwnerBot は、failing の間、オーナーへの送信に失敗する。
+type failingOwnerBot struct {
+	*spyMessageBot
+	failing  bool
+	attempts int
+}
+
+func (b *failingOwnerBot) SendMessage(ctx context.Context, message string) error {
+	b.attempts++
+	if b.failing {
+		return errors.New("synthetic")
+	}
+	return b.spyMessageBot.SendMessage(ctx, message)
 }
 
 // 実際の部屋の定義で、接続先と違う環境の部屋構成を指定しても、席数を変えない。

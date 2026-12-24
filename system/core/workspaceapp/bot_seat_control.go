@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"strings"
 	"time"
 
@@ -51,6 +52,8 @@ type BotSeatControl struct {
 	// reported は、最後にオーナーへ知らせた、調整できない理由の error_class。空なら、調整できている。
 	reported   string
 	reportedAt time.Time
+	// recoveryUndelivered は、元に戻った知らせを送れなかったことを表す。reportedAt は、最後に送ろうとした時刻になる。
+	recoveryUndelivered bool
 }
 
 // NewBotSeatControl は、roomConfigName（SeatControlRoomConfigEnv の値）の部屋構成で席数を調整する BotSeatControl を返す。
@@ -70,7 +73,7 @@ func NewBotSeatControl(app *WorkspaceApp, roomConfigName string) *BotSeatControl
 type seatControlPremise struct {
 	rooms                   seatcapacity.RoomConfig
 	fixed, membership       bool
-	minVacancyRate          float32
+	minVacancyRate          float64 // 単精度に丸めると、必要な席数が変わる変更を見逃すことがある
 	general, member         seatChange
 	storedDesiredAtSnapshot seatcapacity.Seats
 }
@@ -81,9 +84,14 @@ type seatChange struct{ from, to int }
 // matches は、seats が調整の途中で取り得る値かを返す。調整では一般席とメンバー席を順に変えるため、どちらの値も正常である。
 func (c seatChange) matches(seats int) bool { return seats == c.from || seats == c.to }
 
+// changesSeats は、現在の席数を変える必要があるかを返す。
+func (p seatControlPremise) changesSeats() bool {
+	return p.general.from != p.general.to || p.member.from != p.member.to
+}
+
 // needsWrite は、現在の席数か、保存された希望席数を変える必要があるかを返す。
 func (p seatControlPremise) needsWrite() bool {
-	return p.general.from != p.general.to || p.member.from != p.member.to || p.storedDesiredAtSnapshot != p.desired()
+	return p.changesSeats() || p.storedDesiredAtSnapshot != p.desired()
 }
 
 func (p seatControlPremise) desired() seatcapacity.Seats {
@@ -97,14 +105,14 @@ func (p seatControlPremise) constants() repository.ConstantsConfigDoc {
 		MemberMaxSeats:        p.member.from,
 		DesiredMaxSeats:       p.general.to,
 		DesiredMemberMaxSeats: p.member.to,
-		MinVacancyRate:        p.minVacancyRate,
+		MinVacancyRate:        float32(p.minVacancyRate),
 		FixedMaxSeatsEnabled:  p.fixed,
 	}
 }
 
 // verify は、latest で前提が変わっていないかを確かめる。
 // 希望席数は、モニターが送り続けるため計算と違っていてもよいが、Bot の部屋構成から作れない値なら、モニターが違う部屋の定義で動いている。
-func (p seatControlPremise) verify(latest repository.ConstantsConfigDoc) error {
+func (p seatControlPremise) verify(latest repository.SeatControlSettings) error {
 	if latest.FixedMaxSeatsEnabled != p.fixed ||
 		latest.YoutubeMembershipEnabled != p.membership ||
 		latest.MinVacancyRate != p.minVacancyRate ||
@@ -131,21 +139,28 @@ func usesBotSeatControl(ctx context.Context) bool {
 	return ok
 }
 
-// verifySeatControlPremise は、ctx が前提を持つときだけ、tx の中で設定を読んで前提を確かめる。
-// 同じトランザクションで読むので、確かめてから確定するまでの間に設定が変わったら、Firestore が確定を拒む。
+// verifySeatControlPremise は、ctx が前提を持つときだけ、tx の中で前提を確かめる。
 func (app *WorkspaceApp) verifySeatControlPremise(ctx context.Context, tx *firestore.Transaction) error {
 	premise, ok := ctx.Value(seatControlPremiseKey{}).(seatControlPremise)
 	if !ok {
 		return nil
 	}
-	latest, err := app.Repository.ReadSystemConstantsConfig(ctx, tx)
+	_, err := app.readVerifiedSeatSettings(ctx, tx, premise)
+	return err
+}
+
+// readVerifiedSeatSettings は、tx の中で席数の設定を読み、前提が成り立つときだけ返す。
+// 計算のときと同じ検査で読むので、項目が欠けたときも、0 や false とみなさずにエラーにする。
+// 同じトランザクションで読むので、確かめてから確定するまでの間に設定が変わったら、Firestore が確定を拒む。
+func (app *WorkspaceApp) readVerifiedSeatSettings(ctx context.Context, tx *firestore.Transaction, premise seatControlPremise) (repository.SeatControlSettings, error) {
+	latest, err := app.Repository.ReadSeatControlSettings(ctx, tx)
 	if err != nil {
-		return fmt.Errorf("%w: in ReadSystemConstantsConfig(): %w", errSeatControlPremise, err)
+		return latest, fmt.Errorf("%w: in ReadSeatControlSettings(): %w", errSeatControlPremise, err)
 	}
 	if err := premise.verify(latest); err != nil {
-		return fmt.Errorf("%w: %w", errSeatControlPremise, err)
+		return latest, fmt.Errorf("%w: %w", errSeatControlPremise, err)
 	}
-	return nil
+	return latest, nil
 }
 
 // seatControlProblem は、席数を Bot の計算どおりに調整できない理由。ゼロ値なら、問題はない。
@@ -159,22 +174,52 @@ type seatControlProblem struct {
 //
 // 計算の後に設定が変わっていたら、計算を捨てて何も変えない。新しい設定での計算は、次の Check が行う。
 func (c *BotSeatControl) Check(ctx context.Context) {
-	premise, problem := c.calculate(ctx)
-	if premise != nil && premise.needsWrite() {
-		if err := c.apply(ctx, *premise); errors.Is(err, errSeatSettingsChanged) {
-			slog.InfoContext(ctx, "discarded seat calculation because the settings changed")
-			return
-		} else if errors.Is(err, errRoomDefinitionMismatch) {
-			problem = seatControlProblem{
-				class: "seat_control_room_definition_mismatch",
-				message: fmt.Sprintf("席数の自動調整を止めています。保存された希望席数が、Bot の部屋の定義からは作れない値です。配信画面と Bot で部屋の定義の版が違うか、環境変数 %s が接続先の環境と合っていません。"+
-					"そろえた後も、配信画面が次に希望席数を送るまで、この状態が続くことがあります。", SeatControlRoomConfigEnv),
-			}
-		} else if err != nil {
-			problem = seatControlProblem{class: "seat_control_adjust_failed", message: "席数の調整に失敗しました。次の確認でやり直します。", err: err}
+	premise, problem := c.decide(ctx)
+	if premise != nil && premise.changesSeats() {
+		desired := premise.desired()
+		slog.InfoContext(ctx, "adjusting seats to the bot's own calculation",
+			"current_general", premise.general.from, "desired_general", desired.General,
+			"current_member", premise.member.from, "desired_member", desired.Member)
+		if err := c.app.adjustSeats(withSeatControlPremise(ctx, *premise), premise.constants()); err != nil {
+			problem = seatControlProblemOf(err, "seat_control_adjust_failed", "席数の調整に失敗しました。次の確認でやり直します。")
 		}
 	}
+	if errors.Is(problem.err, errSeatSettingsChanged) {
+		slog.InfoContext(ctx, "discarded seat calculation because the settings changed")
+		return
+	}
 	c.report(ctx, problem)
+}
+
+// decide は、希望席数を計算して保存し、調整の前提を返す。席数を変えてはいけないときは nil と、その理由を返す。
+// 希望席数が計算と同じでも、席数を変える前に必ず前提を確かめる。
+func (c *BotSeatControl) decide(ctx context.Context) (*seatControlPremise, seatControlProblem) {
+	ctx, cancel := context.WithTimeout(ctx, botSeatControlDecisionTimeout)
+	defer cancel()
+	premise, problem := c.calculate(ctx)
+	if premise == nil || !premise.needsWrite() {
+		return premise, problem
+	}
+	if err := c.replaceStoredDesiredSeats(ctx, *premise); err != nil {
+		return nil, seatControlProblemOf(err, "seat_control_adjust_failed", "席数の調整に失敗しました。次の確認でやり直します。")
+	}
+	return premise, problem
+}
+
+// seatControlProblemOf は、err を調整できない理由にする。設定の不備と部屋の定義の違いのほかは、class と message を使う。
+func seatControlProblemOf(err error, class, message string) seatControlProblem {
+	switch {
+	case errors.Is(err, repository.ErrInvalidSeatControlConstants):
+		return seatControlProblem{class: "seat_control_constants_invalid", message: "席数の自動調整を止めています。config/constants の席数の設定が、欠けているか正しい値ではありません。", err: err}
+	case errors.Is(err, errRoomDefinitionMismatch):
+		return seatControlProblem{
+			class: "seat_control_room_definition_mismatch",
+			message: fmt.Sprintf("席数の自動調整を止めています。保存された希望席数が、Bot の部屋の定義からは作れない値です。配信画面と Bot で部屋の定義の版が違うか、環境変数 %s が接続先の環境と合っていません。"+
+				"そろえた後も、配信画面が次に希望席数を送るまで、この状態が続くことがあります。", SeatControlRoomConfigEnv),
+		}
+	default:
+		return seatControlProblem{class: class, message: message, err: err}
+	}
 }
 
 // calculate は、希望席数を計算し、調整の前提を返す。計算できないときは nil と、その理由を返す。
@@ -186,14 +231,12 @@ func (c *BotSeatControl) calculate(ctx context.Context) (*seatControlPremise, se
 		}
 	}
 
-	ctx, cancel := context.WithTimeout(ctx, botSeatControlDecisionTimeout)
-	defer cancel()
 	snapshot, err := c.app.Repository.ReadSeatControlSnapshot(ctx)
-	if errors.Is(err, repository.ErrInvalidSeatControlConstants) {
-		return nil, seatControlProblem{class: "seat_control_constants_invalid", message: "席数の自動調整を止めています。config/constants の席数の設定が、欠けているか型が合いません。", err: err}
+	if err == nil && (math.IsNaN(snapshot.MinVacancyRate) || math.IsInf(snapshot.MinVacancyRate, 0)) {
+		err = fmt.Errorf("min vacancy rate is not finite: %w", repository.ErrInvalidSeatControlConstants)
 	}
 	if err != nil {
-		return nil, seatControlProblem{class: "seat_control_read_failed", message: "席数の自動調整を止めています。席数の設定と席の利用状況を読み取れませんでした。", err: err}
+		return nil, seatControlProblemOf(err, "seat_control_read_failed", "席数の自動調整を止めています。席数の設定と席の利用状況を読み取れませんでした。")
 	}
 
 	desired := c.rooms.DesiredSeats(seatcapacity.Demand{
@@ -208,7 +251,7 @@ func (c *BotSeatControl) calculate(ctx context.Context) (*seatControlPremise, se
 		rooms:                   c.rooms,
 		fixed:                   snapshot.FixedMaxSeatsEnabled,
 		membership:              snapshot.YoutubeMembershipEnabled,
-		minVacancyRate:          float32(snapshot.MinVacancyRate),
+		minVacancyRate:          snapshot.MinVacancyRate,
 		general:                 seatChange{from: snapshot.MaxSeats, to: desired.General},
 		member:                  seatChange{from: snapshot.MemberMaxSeats, to: desired.Member},
 		storedDesiredAtSnapshot: storedDesiredSeats(snapshot),
@@ -234,32 +277,15 @@ func limitDesiredSeats(desired, current seatcapacity.Seats) (seatcapacity.Seats,
 	}
 }
 
-// apply は、保存された希望席数を計算結果で置き換え、現在の席数を合わせる。
-// 希望席数が計算と同じでも、席数を変える前に必ず前提を確かめる。
-func (c *BotSeatControl) apply(ctx context.Context, premise seatControlPremise) error {
-	ctx = withSeatControlPremise(ctx, premise)
-	desired := premise.desired()
-	if err := c.replaceStoredDesiredSeats(ctx, desired); err != nil {
-		return err
-	}
-	if premise.general.from == desired.General && premise.member.from == desired.Member {
-		return nil
-	}
-	slog.InfoContext(ctx, "adjusting seats to the bot's own calculation",
-		"current_general", premise.general.from, "desired_general", desired.General,
-		"current_member", premise.member.from, "desired_member", desired.Member)
-	return c.app.adjustSeats(ctx, premise.constants())
-}
-
-func (c *BotSeatControl) replaceStoredDesiredSeats(ctx context.Context, desired seatcapacity.Seats) error {
-	ctx, cancel := context.WithTimeout(ctx, botSeatControlDecisionTimeout)
-	defer cancel()
+// replaceStoredDesiredSeats は、前提を確かめたトランザクションの中で、保存された希望席数を計算結果に置き換える。
+func (c *BotSeatControl) replaceStoredDesiredSeats(ctx context.Context, premise seatControlPremise) error {
 	return c.app.RunTransaction(ctx, func(ctx context.Context, tx *firestore.Transaction) error {
-		stored, err := c.app.Repository.ReadSystemConstantsConfig(ctx, tx)
+		latest, err := c.app.readVerifiedSeatSettings(ctx, tx, premise)
 		if err != nil {
-			return fmt.Errorf("in ReadSystemConstantsConfig(): %w", err)
+			return err
 		}
-		if stored.DesiredMaxSeats == desired.General && stored.DesiredMemberMaxSeats == desired.Member {
+		desired := premise.desired()
+		if latest.DesiredMaxSeats == desired.General && latest.DesiredMemberMaxSeats == desired.Member {
 			return nil
 		}
 		if err := c.app.Repository.UpdateDesiredSeats(ctx, tx, desired.General, desired.Member); err != nil {
@@ -273,12 +299,10 @@ func (c *BotSeatControl) replaceStoredDesiredSeats(ctx context.Context, desired 
 // 調整できる状態に戻ったときだけ知らせる。
 func (c *BotSeatControl) report(ctx context.Context, problem seatControlProblem) {
 	if problem.class == "" {
-		if c.reported != "" {
-			c.reported = ""
-			c.app.MessageToOwner(ctx, "席数の自動調整が元に戻りました。")
-		}
+		c.reportRecovery(ctx)
 		return
 	}
+	c.recoveryUndelivered = false
 	slog.WarnContext(ctx, "seats are not adjusted as calculated", logging.ErrorClassAttrs(problem.class, problem.err)...)
 	message := problem.message
 	if problem.class == c.reported {
@@ -293,4 +317,17 @@ func (c *BotSeatControl) report(ctx context.Context, problem seatControlProblem)
 		return
 	}
 	c.app.MessageToOwner(ctx, message)
+}
+
+// reportRecovery は、調整できる状態に戻ったことを1回だけ知らせる。送れなかったら、botSeatControlReminderInterval 後に送り直す。
+func (c *BotSeatControl) reportRecovery(ctx context.Context) {
+	if c.reported == "" || (c.recoveryUndelivered && time.Since(c.reportedAt) < botSeatControlReminderInterval) {
+		return
+	}
+	if err := c.app.MessageToOwnerOrError(ctx, "席数の自動調整が元に戻りました。"); err != nil {
+		slog.ErrorContext(ctx, "failed to send message to owner", logging.ErrorClassAttrs("delivery_failed", err)...)
+		c.recoveryUndelivered, c.reportedAt = true, time.Now()
+		return
+	}
+	c.reported, c.recoveryUndelivered = "", false
 }

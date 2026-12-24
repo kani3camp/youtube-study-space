@@ -4,6 +4,7 @@ package workspaceapp
 
 import (
 	"context"
+	"fmt"
 	"testing"
 	"time"
 
@@ -153,6 +154,79 @@ func TestBotSeatControlStopsWhenSettingsChangeWhileMovingUsers(t *testing.T) {
 			assert.Empty(t, owner.messages)
 			assert.Empty(t, owner.messagesWithError)
 		})
+	}
+}
+
+// 調整のどの段階で設定の項目が欠けるか型が変わっても、0 や false とみなさず、そこで止めて知らせる。直すと続きから調整する。
+func TestBotSeatControlStopsWhenSettingIsMissing(t *testing.T) {
+	ctx := context.Background()
+	for _, stage := range []struct {
+		name        string
+		fixed       bool
+		transaction int // 項目が欠けるのは、何番目のトランザクションの直前か
+	}{
+		{"希望席数の保存", false, 1},
+		{"移動", false, 2},
+		{"移動の後の一般席の更新", false, 3},
+		{"メンバー席の更新", false, 4},
+		{"退室", true, 2},
+		{"退室の後の一般席の更新", true, 3},
+	} {
+		for _, broken := range []firestore.Update{
+			{Path: "max-seats", Value: firestore.Delete},
+			{Path: "member-max-seats", Value: firestore.Delete},
+			{Path: "desired-max-seats", Value: firestore.Delete},
+			{Path: "desired-member-max-seats", Value: firestore.Delete},
+			{Path: "min-vacancy-rate", Value: firestore.Delete},
+			{Path: "youtube-membership-enabled", Value: firestore.Delete},
+			{Path: "fixed-max-seats-enabled", Value: firestore.Delete},
+			{Path: "desired-member-max-seats", Value: "2"},
+		} {
+			t.Run(fmt.Sprintf("%s・%s=%v", stage.name, broken.Path, broken.Value), func(t *testing.T) {
+				r, control, owner := newBotSeatControlRoom(t, firestore.Update{Path: "fixed-max-seats-enabled", Value: stage.fixed})
+				config := r.repo.FirestoreClient().Collection(repository.CONFIG).Doc(repository.SystemConstantsConfigDocName)
+				readConfig := func() map[string]any {
+					doc, err := config.Get(ctx)
+					require.NoError(t, err)
+					return doc.Data()
+				}
+				var original any
+				var configAtBreak map[string]any
+				var seatsAtBreak [2]string
+				transactions := 0
+				r.repo.beforeAttempt = func(attempt int) {
+					if attempt != 1 {
+						return
+					}
+					if transactions++; transactions != stage.transaction {
+						return
+					}
+					original = readConfig()[broken.Path]
+					_, err := config.Update(ctx, []firestore.Update{broken})
+					require.NoError(t, err)
+					configAtBreak = readConfig()
+					seatsAtBreak = [2]string{r.seatOf(chatModerator), r.seatOf(chatMember)}
+				}
+
+				control.Check(ctx)
+
+				require.Equal(t, stage.transaction, transactions, "気づいた時点で止まる")
+				assert.Equal(t, configAtBreak, readConfig(), "欠けた項目を含めて、何も書かない")
+				assert.Equal(t, seatsAtBreak, [2]string{r.seatOf(chatModerator), r.seatOf(chatMember)})
+				require.Len(t, owner.messagesWithError, 1)
+				assert.Contains(t, owner.messagesWithError[0], "正しい値ではありません")
+				require.ErrorIs(t, owner.errors[0], repository.ErrInvalidSeatControlConstants)
+				for _, message := range r.chat.Messages() {
+					assert.NotContains(t, message, "エラー")
+				}
+
+				_, err := config.Update(ctx, []firestore.Update{{Path: broken.Path, Value: original}})
+				require.NoError(t, err)
+				control.Check(ctx)
+				r.requireSeatCounts(seatcapacity.Seats{General: 2, Member: 2}, seatcapacity.Seats{General: 2, Member: 2})
+				assert.Equal(t, []string{"席数の自動調整が元に戻りました。"}, owner.messages)
+			})
+		}
 	}
 }
 

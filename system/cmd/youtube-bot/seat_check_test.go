@@ -32,9 +32,9 @@ func TestNewSeatCheck_DefaultUsesMonitorRequest(t *testing.T) {
 func TestNewSeatCheck_EnabledByRoomConfigEnv(t *testing.T) {
 	ctrl := gomock.NewController(t)
 	mockDB := mock_repository.NewMockRepository(ctrl)
-	mockDB.EXPECT().ReadSeatControlSnapshot(gomock.Any()).Return(repository.SeatControlSnapshot{
+	mockDB.EXPECT().ReadSeatControlSnapshot(gomock.Any()).Return(repository.SeatControlSnapshot{SeatControlSettings: repository.SeatControlSettings{
 		MaxSeats: 27, DesiredMaxSeats: 27, FixedMaxSeatsEnabled: true,
-	}, nil)
+	}}, nil)
 
 	check := newSeatCheck(&workspaceapp.WorkspaceApp{Repository: mockDB}, func(name string) string {
 		if name == workspaceapp.SeatControlRoomConfigEnv {
