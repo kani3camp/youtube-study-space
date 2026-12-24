@@ -4,7 +4,9 @@ package mypage
 
 import (
 	"context"
+	"maps"
 	"net/http"
+	"slices"
 	"testing"
 	"time"
 
@@ -143,6 +145,40 @@ func TestCurrentDeletionCannotAdoptRecreatedAuthUIDOrUnknownManualScope(t *testi
 	a.Gates.Generation++
 	_, err = a.Apply(ctx, supportdelete.NewOperation(e, start.Now))
 	require.ErrorIs(t, err, ErrDeletionGate)
+}
+
+// 所有者の承認と手動確認は、条件が1つでも欠けていれば、その手順を完了させない。
+func TestCurrentDeletionRequiresEveryApprovalCondition(t *testing.T) {
+	a, start, _ := currentAdapterFixture(t)
+	ctx := context.Background()
+	const scope = "legacy-mappings"
+	e, err := a.Store.Acquire(ctx, start)
+	require.NoError(t, err)
+	cursor := slices.Index(supportdelete.Steps(), supportdelete.Step{Action: "delete", Scope: scope})
+	op := supportdelete.NewOperation(advanceDeletion(t, a.Store, e, cursor, start.Now), start.Now)
+	valid, record := a.Gates, a.Gates.Manual[scope]
+	for _, tt := range []struct {
+		name      string
+		expiresAt time.Time
+		record    DeletionGateRecord
+		wantErr   error
+	}{
+		{"すべて満たす", valid.ExpiresAt, record, nil},
+		{"承認の期限が切れた", start.Now, record, ErrDeletionGate},
+		{"承認の期限が1時間より先", start.Now.Add(time.Hour + time.Microsecond), record, ErrDeletionGate},
+		{"手動確認が未完了", valid.ExpiresAt, DeletionGateRecord{"pending", record.EvidenceRef, record.ObservedAt}, ErrDeletionGate},
+		{"手動確認が削除の基準時刻より前", valid.ExpiresAt, DeletionGateRecord{record.Status, record.EvidenceRef, e.Cutoff.Add(-time.Microsecond)}, ErrDeletionGate},
+		{"手動確認が現在より後", valid.ExpiresAt, DeletionGateRecord{record.Status, record.EvidenceRef, start.Now.Add(time.Microsecond)}, ErrDeletionGate},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			a.Gates = valid
+			a.Gates.ExpiresAt = tt.expiresAt
+			a.Gates.Manual = maps.Clone(valid.Manual)
+			a.Gates.Manual[scope] = tt.record
+			_, err := a.Apply(ctx, op)
+			require.ErrorIs(t, err, tt.wantErr)
+		})
+	}
 }
 
 func TestCurrentDeletionRejectsEarlyWriterResumeAndTimestampRewrite(t *testing.T) {

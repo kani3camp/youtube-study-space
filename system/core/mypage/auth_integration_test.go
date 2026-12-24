@@ -165,13 +165,24 @@ func TestAuthAtomicCallbackAndConfirm(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if account.PrivacyPolicyVersion != s.Policy.Privacy || account.TermsVersion != s.Policy.Terms {
+	if account.PrivacyPolicyVersion != s.Policy.Privacy || account.TermsVersion != s.Policy.Terms || !account.PrivacyConsentedAt.Equal(now) {
 		t.Fatal("consent was not transferred")
 	}
 	if _, err := user.Get(ctx); err == nil {
 		t.Fatal("web login created a Study Space user")
 	} else if status.Code(err) != codes.NotFound {
 		t.Fatalf("read Study Space user after web login: %v", err)
+	}
+}
+
+func TestAuthRejectsCallbackWithDifferentState(t *testing.T) {
+	s, _, provider, _, now := authTestService(t)
+	id, _ := seedTransaction(t, s, "pending", now)
+	if err := s.Callback(context.Background(), id, "another-state", "synthetic-code", false); errorCode(err) != "OAUTH_FAILED" {
+		t.Fatalf("callback with a different state: %v", err)
+	}
+	if provider.calls.Load() != 0 {
+		t.Fatal("code was exchanged for a callback with a different state")
 	}
 }
 
