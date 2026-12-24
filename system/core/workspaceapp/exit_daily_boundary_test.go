@@ -66,3 +66,64 @@ func TestExitRoomAtDailyWorkAtMidnightBoundary(t *testing.T) {
 		})
 	}
 }
+
+// 検算は、区間ごとの切り捨てで説明できるずれ（10秒か、作業の区間の数の大きい方）を超えたときだけ知らせる。
+// 当日の検算では、前の日に終わった区間を数えない。
+func TestExitRoomAtNotifiesOnlyWorkTimeDiffBeyondTruncation(t *testing.T) {
+	const total, daily = "onlyWorkSegmentSec", "onlyDailyWorkSec"
+	startedAt := time.Date(2026, 2, 2, 12, 0, 0, 0, timeutil.JapanLocation())
+	for _, tt := range []struct {
+		name              string
+		segments          int // 今日の作業の区間の数（退室で終わる区間を含む）
+		yesterdaySegments int
+		diffSec           int // 席の累計と、区間の合計の差
+		want              []string
+	}{
+		{name: "区間が少なければ10秒まで許す", segments: 1, diffSec: 10},
+		{name: "区間が少なければ11秒で知らせる", segments: 1, diffSec: 11, want: []string{total, daily}},
+		{name: "席の累計が少ない側のずれも11秒で知らせる", segments: 1, diffSec: -11, want: []string{total, daily}},
+		{name: "区間が10なら10秒まで許す", segments: 10, diffSec: 10},
+		{name: "区間が10なら11秒で知らせる", segments: 10, diffSec: 11, want: []string{total, daily}},
+		{name: "区間が多ければ区間の数の秒数まで許す", segments: 40, diffSec: 40},
+		{name: "区間が多くても区間の数を超えれば知らせる", segments: 40, diffSec: 41, want: []string{total, daily}},
+		{name: "当日の検算では前の日の区間を数えない", segments: 1, yesterdaySegments: 40, diffSec: 11, want: []string{daily}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			mockDB := mock_repository.NewMockRepository(gomock.NewController(t))
+			mockDB.EXPECT().DeleteSeat(gomock.Any(), gomock.Any(), 1, false).Return(nil)
+			mockDB.EXPECT().CreateUserActivityDoc(gomock.Any(), gomock.Any(), gomock.Any()).Return(nil)
+			mockDB.EXPECT().CreateWorkSegmentDoc(gomock.Any(), gomock.Any(), gomock.Any()).Return(nil)
+			mockDB.EXPECT().UpdateUserLastExitedDate(gomock.Any(), gomock.Any(), gomock.Any()).Return(nil)
+			mockDB.EXPECT().UpdateUserTotalTime(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Return(nil)
+			owner := &spyMessageBot{}
+			app := WorkspaceApp{Repository: mockDB, alertOwnerBot: owner}
+
+			const segmentLen = time.Minute
+			workSegment := func(start time.Time) repository.WorkSegmentDoc {
+				return repository.WorkSegmentDoc{SegmentType: repository.WorkState, StartedAt: start, EndedAt: start.Add(segmentLen), DurationSec: 60}
+			}
+			var previous []repository.WorkSegmentDoc
+			for i := range tt.yesterdaySegments {
+				previous = append(previous, workSegment(startedAt.AddDate(0, 0, -1).Add(time.Duration(i)*segmentLen)))
+			}
+			for i := range tt.segments - 1 {
+				previous = append(previous, workSegment(startedAt.Add(time.Duration(i)*segmentLen)))
+			}
+			seat := repository.SeatDoc{
+				SeatID: 1, UserID: "synthetic-user", State: repository.WorkState,
+				CurrentStateStartedAt:   startedAt,
+				CurrentSegmentStartedAt: startedAt.Add(time.Duration(tt.segments-1) * segmentLen),
+				CumulativeWorkSec:       tt.yesterdaySegments*60 + tt.diffSec,
+				DailyCumulativeWorkSec:  tt.diffSec,
+			}
+
+			_, err := app.exitRoomAt(context.Background(), &firestore.Transaction{}, false, seat, &repository.UserDoc{}, previous, startedAt.Add(time.Duration(tt.segments)*segmentLen))
+
+			require.NoError(t, err)
+			require.Len(t, owner.messages, len(tt.want), "%v", owner.messages)
+			for i, want := range tt.want {
+				assert.Contains(t, owner.messages[i], want)
+			}
+		})
+	}
+}

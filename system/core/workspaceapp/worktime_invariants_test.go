@@ -627,6 +627,32 @@ func TestWorkTimeInvariantsOverRandomOperations(t *testing.T) {
 	}
 }
 
+// 作業名の変更を何度もして、作業の区間が多くなっても、正しい記録に検算の知らせを出さない。
+func TestManyWorkSegmentsDoNotNotifyWorkTimeDiff(t *testing.T) {
+	require.NoError(t, i18n.LoadLocaleFolderFS())
+	for name, start := range map[string]time.Time{
+		"日中":     time.Date(2026, 12, 28, 12, 0, 0, 0, timeutil.JapanLocation()),
+		"0時をまたぐ": time.Date(2026, 12, 28, 23, 40, 0, 0, timeutil.JapanLocation()),
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := newWorktimeSimulation(t, start)
+			s.do("!in", func(ctx context.Context) error {
+				return s.app.In(ctx, &utils.InOption{MinWorkOrderOption: &utils.MinWorkOrderOption{}})
+			})
+			for i := range 40 {
+				s.advance(s.now.Add(time.Minute + 999*time.Millisecond)) // 区間ごとに0.999秒を切り捨てる
+				s.do("!change", func(ctx context.Context) error {
+					return s.app.Change(ctx, &utils.MinWorkOrderOption{IsWorkNameSet: true, WorkName: fmt.Sprintf("作業%d", i)})
+				})
+			}
+			s.advance(s.now.Add(time.Minute + 999*time.Millisecond))
+			s.do("!out", s.app.Out)
+			require.Len(t, s.store.data.segments, 41)
+			require.Empty(t, s.alerts.messages)
+		})
+	}
+}
+
 // newResumedByOrganizer は、休憩していた利用者を、毎分の整理が resumedAt に再開させたところまで進める。
 func newResumedByOrganizer(t *testing.T, resumedAt time.Time) *worktimeSimulation {
 	t.Helper()
