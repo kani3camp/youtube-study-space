@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"log/slog"
+	"math"
 	"testing"
 	"time"
 
@@ -74,7 +75,7 @@ func TestMinAvailableSeatIDForUser_UsesRoomSpecificMaxSeats(t *testing.T) {
 				nowFunc:    func() time.Time { return fixedNow },
 			}
 
-			seatID, err := app.MinAvailableSeatIDForUser(context.Background(), nil, userID, tt.isMemberSeat)
+			seatID, err := app.MinAvailableSeatIDForUser(context.Background(), nil, userID, math.MaxInt, tt.isMemberSeat)
 			if tt.wantErr != nil {
 				require.ErrorIs(t, err, tt.wantErr)
 				return

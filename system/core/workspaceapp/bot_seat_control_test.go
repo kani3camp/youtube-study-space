@@ -87,6 +87,16 @@ func (s *seatControlStore) UpdateMemberMaxSeats(_ context.Context, _ *firestore.
 	return nil
 }
 
+func (s *seatControlStore) HasSeatAbove(_ context.Context, tx *firestore.Transaction, seatID int, isMemberSeat bool) (bool, error) {
+	if tx == nil {
+		return false, errors.New("must be read in a transaction")
+	}
+	if isMemberSeat {
+		return max(s.snapshot.NumMemberSeats, s.seatedMember) > seatID, nil
+	}
+	return max(s.snapshot.NumGeneralSeats, s.seatedGeneral) > seatID, nil
+}
+
 func (s *seatControlStore) ReadGeneralSeats(context.Context) ([]repository.SeatDoc, error) {
 	if s.beforeSeatsRead != nil {
 		s.beforeSeatsRead()

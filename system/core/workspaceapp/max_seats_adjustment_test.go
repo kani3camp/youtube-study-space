@@ -90,9 +90,10 @@ func TestAdjustMaxSeats_KeepsValidDesiredSeatsWrittenAfterRead(t *testing.T) {
 	assert.Empty(t, owner.messages)
 }
 
-// モニターの希望席数で調整する経路は、設定を最初に1回だけ読み、トランザクションを使わずに席数を更新する。却下したら希望席数を現在の席数に戻す。
+// モニターの希望席数で調整する経路は、設定を最初に1回だけ読む。トランザクションは、可変席を減らすときの席数の更新だけに使う。
+// 却下したら希望席数を現在の席数に戻す。
 // 期待していない読み書きやトランザクションは、gomock が失敗にする。
-func TestAdjustMaxSeats_MonitorPathReadsOnceWithoutTransaction(t *testing.T) {
+func TestAdjustMaxSeats_MonitorPathReadsOnceAndUsesTransactionOnlyToShrink(t *testing.T) {
 	base := repository.ConstantsConfigDoc{MaxSeats: 15, DesiredMaxSeats: 15, MemberMaxSeats: 6, DesiredMemberMaxSeats: 6, MinVacancyRate: 0.2}
 	for _, tc := range []struct {
 		name            string
@@ -107,8 +108,11 @@ func TestAdjustMaxSeats_MonitorPathReadsOnceWithoutTransaction(t *testing.T) {
 		{"減らす", 10, 4, false, func(db *mock_repository.MockRepositoryMockRecorder) {
 			db.ReadGeneralSeats(gomock.Any()).Return(seatsFromFirst(8), nil)
 			db.ReadMemberSeats(gomock.Any()).Return(seatsFromFirst(3), nil)
-			db.UpdateMaxSeats(gomock.Any(), nil, 10).Return(nil)
-			db.UpdateMemberMaxSeats(gomock.Any(), nil, 4).Return(nil)
+			inTx := gomock.Not(gomock.Nil())
+			db.HasSeatAbove(gomock.Any(), inTx, 10, false).Return(false, nil)
+			db.UpdateMaxSeats(gomock.Any(), inTx, 10).Return(nil)
+			db.HasSeatAbove(gomock.Any(), inTx, 4, true).Return(false, nil)
+			db.UpdateMemberMaxSeats(gomock.Any(), inTx, 4).Return(nil)
 		}},
 		{"固定で減らす", 10, 4, true, func(db *mock_repository.MockRepositoryMockRecorder) {
 			db.ReadGeneralSeats(gomock.Any()).Return(seatsFromFirst(10), nil)
@@ -131,6 +135,9 @@ func TestAdjustMaxSeats_MonitorPathReadsOnceWithoutTransaction(t *testing.T) {
 			constants := base
 			constants.DesiredMaxSeats, constants.DesiredMemberMaxSeats, constants.FixedMaxSeatsEnabled = tc.general, tc.member, tc.fixed
 			mockDB.EXPECT().ReadSystemConstantsConfig(gomock.Any(), nil).Return(constants, nil).Times(1)
+			if tc.name == "減らす" {
+				expectTransactions(ctrl, mockDB)
+			}
 			tc.expect(mockDB.EXPECT())
 
 			app := WorkspaceApp{Repository: mockDB, LiveChatBot: liveChatBot}

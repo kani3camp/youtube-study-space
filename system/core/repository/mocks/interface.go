@@ -411,6 +411,21 @@ func (mr *MockRepositoryMockRecorder) GetUsersActiveAfterDate(ctx, date any) *go
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetUsersActiveAfterDate", reflect.TypeOf((*MockRepository)(nil).GetUsersActiveAfterDate), ctx, date)
 }
 
+// HasSeatAbove mocks base method.
+func (m *MockRepository) HasSeatAbove(ctx context.Context, tx *firestore.Transaction, seatID int, isMemberSeat bool) (bool, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "HasSeatAbove", ctx, tx, seatID, isMemberSeat)
+	ret0, _ := ret[0].(bool)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// HasSeatAbove indicates an expected call of HasSeatAbove.
+func (mr *MockRepositoryMockRecorder) HasSeatAbove(ctx, tx, seatID, isMemberSeat any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "HasSeatAbove", reflect.TypeOf((*MockRepository)(nil).HasSeatAbove), ctx, tx, seatID, isMemberSeat)
+}
+
 // MarkBotActive mocks base method.
 func (m *MockRepository) MarkBotActive(ctx context.Context) error {
 	m.ctrl.T.Helper()
