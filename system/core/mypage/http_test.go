@@ -42,7 +42,8 @@ func (v *boundaryVerifier) VerifyIDToken(context.Context, string) (VerifiedIdent
 func boundaryFixture() (*HTTPHandler, *boundaryStore, *boundaryVerifier, *int) {
 	now := workFixture().AsOf
 	s := &boundaryStore{account: healthyAccount(now)}
-	v := &boundaryVerifier{identity: VerifiedIdentity{UID: "synthetic", Provider: "custom"}}
+	s.account.LinkGeneration = testLinkGeneration
+	v := &boundaryVerifier{identity: VerifiedIdentity{LoginBinding: LoginBinding{UID: "synthetic", LinkGeneration: testLinkGeneration}, Provider: "custom"}}
 	reads := new(int)
 	h := &HTTPHandler{Auth: &AuthService{Access: allowedAccess(), Store: s, Policy: Policy{Privacy: "p1", Terms: "t1"}, Now: func() time.Time { return now }}, Verifier: v, BFF: &BFF{Environment: "demo", Now: func() time.Time { return now }, Reader: readerFunc(func(context.Context, string) (WorkSnapshot, error) { *reads++; return workFixture(), nil })}}
 	h.PublicOrigin = "https://mypage.example.test"
@@ -88,6 +89,8 @@ func TestHTTPAuthorizationBeforeDataAndCache(t *testing.T) {
 		{"provider", "AUTH_REQUIRED", func(_ *boundaryStore, v *boundaryVerifier) { v.identity.Provider = "google.com" }},
 		{"uid", "AUTH_REQUIRED", func(_ *boundaryStore, v *boundaryVerifier) { v.identity.UID = "" }},
 		{"missing-account", "WEB_ACCOUNT_REQUIRED", func(s *boundaryStore, _ *boundaryVerifier) { s.err = apiError("WEB_ACCOUNT_REQUIRED") }},
+		{"legacy account", "AUTH_REQUIRED", func(s *boundaryStore, _ *boundaryVerifier) { s.account.LinkGeneration = "" }},
+		{"stale generation", "AUTH_REQUIRED", func(s *boundaryStore, _ *boundaryVerifier) { s.account.LinkGeneration = strings.Repeat("b", 64) }},
 		{"consent", "PRIVACY_RECONSENT_REQUIRED", func(s *boundaryStore, _ *boundaryVerifier) { s.account.TermsVersion = "old" }},
 		{"dependency", "TEMPORARY_UNAVAILABLE", func(s *boundaryStore, _ *boundaryVerifier) { s.err = errors.New("private firestore detail") }},
 	} {
@@ -112,7 +115,7 @@ func TestHTTPAuthorizationBeforeDataAndCache(t *testing.T) {
 			t.Fatalf("status=%d body=%s", w.Code, w.Body.String())
 		}
 	}
-	if *reads != 1 || s.reads != 2 {
+	if *reads != 1 || s.reads != 4 {
 		t.Fatal("cached response bypassed fresh account gate")
 	}
 	h.Auth.Access = restrictedAccess(nowForAccessTest(), false)
@@ -123,6 +126,25 @@ func TestHTTPAuthorizationBeforeDataAndCache(t *testing.T) {
 	boundaryRequest(h, "GET", "/api/mypage", "")
 	if *reads != 2 {
 		t.Fatal("blocked identity left cached data behind")
+	}
+}
+
+func TestHTTPRejectsOldSessionWhenLinkChangesDuringSnapshot(t *testing.T) {
+	h, store, _, _ := boundaryFixture()
+	nextGeneration := strings.Repeat("b", 64)
+	h.BFF.Reader = readerFunc(func(context.Context, string) (WorkSnapshot, error) {
+		store.account.LinkGeneration = nextGeneration
+		return workFixture(), nil
+	})
+	for _, path := range []string{"/api/mypage", "/api/mypage?view=current", "/api/auth/session/complete"} {
+		method := http.MethodGet
+		if path == "/api/auth/session/complete" {
+			method = http.MethodPost
+		}
+		w := boundaryRequest(h, method, path, "")
+		if w.Code != http.StatusUnauthorized || responseCode(t, w) != "AUTH_REQUIRED" || strings.Contains(w.Body.String(), store.account.DisplayName) {
+			t.Fatalf("%s returned status=%d body=%s", path, w.Code, w.Body.String())
+		}
 	}
 }
 
@@ -167,7 +189,7 @@ func TestHTTPRateLimitBeforeSnapshot(t *testing.T) {
 		}
 	}
 	w := boundaryRequest(h, "GET", "/api/mypage", "")
-	if w.Code != 429 || w.Header().Get("Retry-After") == "" || s.reads != 10 || *reads != 1 {
+	if w.Code != 429 || w.Header().Get("Retry-After") == "" || s.reads != 20 || *reads != 1 {
 		t.Fatal("rate limit/gate/cache mismatch")
 	}
 }
@@ -253,7 +275,7 @@ func TestHTTPUIDRateLimitDoesNotSpillOverToAnotherUser(t *testing.T) {
 	if w.Code != 429 || responseCode(t, w) != "RATE_LIMITED" || w.Header().Get("Retry-After") == "" {
 		t.Fatalf("uid limit not applied: %d", w.Code)
 	}
-	v.identity = VerifiedIdentity{UID: "other-synthetic", Provider: "custom"}
+	v.identity.UID = "other-synthetic"
 	if w := boundaryRequest(h, "GET", "/api/mypage", ""); w.Code != 200 {
 		t.Fatalf("limit spilled over to another uid: %d", w.Code)
 	}

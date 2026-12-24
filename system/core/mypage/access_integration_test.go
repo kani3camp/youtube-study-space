@@ -4,6 +4,7 @@ package mypage
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -15,18 +16,24 @@ import (
 	"app.modules/core/serviceaccess"
 )
 
-type mintFunc func(context.Context, string) (string, error)
+type mintFunc func(context.Context, LoginBinding) (string, error)
 
-func (f mintFunc) Mint(ctx context.Context, uid string) (string, error) { return f(ctx, uid) }
+func (f mintFunc) Mint(ctx context.Context, binding LoginBinding) (string, error) {
+	return f(ctx, binding)
+}
 
 type consumeHookStore struct {
 	AuthStore
 	before func()
 }
 
-func (s *consumeHookStore) Consume(ctx context.Context, id, confirmation, checkpoint string, policy Policy, now time.Time) (Channel, error) {
+func (s *consumeHookStore) Consume(ctx context.Context, id, confirmation, checkpoint string, policy Policy, now time.Time) (LoginBinding, error) {
 	s.before()
-	return s.AuthStore.Consume(ctx, id, confirmation, checkpoint, policy, now)
+	binding, err := s.AuthStore.Consume(ctx, id, confirmation, checkpoint, policy, now)
+	if err != nil {
+		return LoginBinding{}, fmt.Errorf("consume after test hook: %w", err)
+	}
+	return binding, nil
 }
 
 func activateRestriction(t *testing.T, store *FirestoreAuthStore, uid string, deletion bool, now time.Time) serviceaccess.Snapshot {
@@ -66,7 +73,7 @@ func TestConfirmFinalTransactionRejectsLateBlockWithoutAccountOrConsume(t *testi
 func TestConfirmDropsTokenWhenRestrictionStartsDuringExternalMint(t *testing.T) {
 	s, store, _, _, now := authTestService(t)
 	id, confirmation := seedTransaction(t, s, "channel_verified", now)
-	s.Minter = mintFunc(func(context.Context, string) (string, error) {
+	s.Minter = mintFunc(func(context.Context, LoginBinding) (string, error) {
 		activateRestriction(t, store, "UCsynthetic0000000000001", false, now)
 		return "synthetic-undelivered-token", nil
 	})
@@ -84,14 +91,17 @@ func TestSessionCompletionFinalGuardAndGenerationFence(t *testing.T) {
 	id, confirmation := seedTransaction(t, s, "channel_verified", now)
 	_, err := s.Confirm(ctx, id, confirmation)
 	require.NoError(t, err)
+	account, err := store.ReadAccount(ctx, uid)
+	require.NoError(t, err)
+	binding := LoginBinding{UID: uid, LinkGeneration: account.LinkGeneration}
 	blocked := activateRestriction(t, store, uid, false, now)
-	err = store.CompleteSession(ctx, uid, "absent", s.Policy, now)
+	err = store.CompleteSession(ctx, binding, "absent", s.Policy, now)
 	require.Equal(t, "SERVICE_ACCESS_RESTRICTED", errorCode(err))
 	control := &serviceaccess.FirestoreStore{Client: store.Client}
 	unblocked, err := control.Change(ctx, uid, serviceaccess.Change{Reason: serviceaccess.Moderation}, now.Add(time.Second))
 	require.NoError(t, err)
 	require.NotEqual(t, blocked.Checkpoint(), unblocked.Checkpoint())
-	err = store.CompleteSession(ctx, uid, "absent", s.Policy, now)
+	err = store.CompleteSession(ctx, binding, "absent", s.Policy, now)
 	require.Equal(t, "TEMPORARY_UNAVAILABLE", errorCode(err))
-	require.NoError(t, store.CompleteSession(ctx, uid, unblocked.Checkpoint(), s.Policy, now))
+	require.NoError(t, store.CompleteSession(ctx, binding, unblocked.Checkpoint(), s.Policy, now))
 }

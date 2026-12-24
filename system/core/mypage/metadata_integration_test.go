@@ -156,6 +156,7 @@ func TestTwoBFFProcessesDropPurgedMetadataBeforeCacheTTL(t *testing.T) {
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	policy := Policy{Privacy: "p1", Terms: "t1"}
 	account := healthyAccount(now.Add(-25 * time.Hour))
+	account.LinkGeneration = testLinkGeneration
 	account.CreatedAt = now.Add(-time.Hour)
 	_, err = ref.Set(ctx, account)
 	require.NoError(t, err)
@@ -197,6 +198,7 @@ func TestTwoBFFProcessesDropPurgedMetadataBeforeCacheTTL(t *testing.T) {
 	cleared, err := refresh.Refresh(ctx, uid, current)
 	require.NoError(t, err)
 	require.Empty(t, cleared.DisplayName)
+	require.Equal(t, account.LinkGeneration, cleared.LinkGeneration)
 	require.True(t, cleared.MetadataFetchedAt.IsZero())
 	require.Equal(t, policy.Privacy, cleared.PrivacyPolicyVersion)
 	doc, err := ref.Get(ctx)

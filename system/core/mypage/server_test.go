@@ -46,20 +46,22 @@ func TestKeylessFirebaseSDKUsesOnlyExplicitIAMSignerWithoutLocalKeyOrMetadata(t 
 	sdk, err := NewKeylessFirebaseClient(context.Background(), "demo-mypage", "mypage-signer@demo-mypage.iam.gserviceaccount.com", creds, client)
 	require.NoError(t, err)
 	boundary := &FirebaseBoundary{Client: sdk, ProjectID: "demo-mypage", Now: time.Now}
-	raw, err := boundary.Mint(context.Background(), "UCsynthetic0000000000001")
+	raw, err := boundary.Mint(context.Background(), LoginBinding{UID: "UCsynthetic0000000000001", LinkGeneration: testLinkGeneration})
 	require.NoError(t, err)
 	require.Equal(t, 1, calls)
 	signed, err := jwt.ParseSigned(raw, []jose.SignatureAlgorithm{jose.RS256})
 	require.NoError(t, err)
 	var claims struct {
-		Issuer   string `json:"iss"`
-		Subject  string `json:"sub"`
-		UID      string `json:"uid"`
-		Audience string `json:"aud"`
+		Issuer   string            `json:"iss"`
+		Subject  string            `json:"sub"`
+		UID      string            `json:"uid"`
+		Audience string            `json:"aud"`
+		Claims   map[string]string `json:"claims"`
 	}
 	require.NoError(t, signed.Claims(&key.PublicKey, &claims))
 	require.Equal(t, "mypage-signer@demo-mypage.iam.gserviceaccount.com", claims.Issuer)
 	require.Equal(t, claims.Issuer, claims.Subject)
+	require.Equal(t, map[string]string{myPageLinkGenerationClaim: testLinkGeneration}, claims.Claims)
 	require.Equal(t, "UCsynthetic0000000000001", claims.UID)
 	require.Equal(t, "https://identitytoolkit.googleapis.com/google.identity.identitytoolkit.v1.IdentityToolkit", claims.Audience)
 }

@@ -41,7 +41,7 @@ type fakeMinter struct {
 	err   error
 }
 
-func (f *fakeMinter) Mint(context.Context, string) (string, error) {
+func (f *fakeMinter) Mint(context.Context, LoginBinding) (string, error) {
 	f.calls.Add(1)
 	return "synthetic-custom-token", f.err
 }
@@ -85,9 +85,18 @@ func seedTransaction(t *testing.T, s *AuthService, status string, now time.Time)
 	if err != nil {
 		t.Fatal(err)
 	}
-	value := OAuthTransaction{StateHash: digest("synthetic-state"), Status: status, PrivacyPolicyVersion: s.Policy.Privacy, TermsVersion: s.Policy.Terms, PrivacyConsentedAt: now, CreatedAt: now, ExpiresAt: now.Add(10 * time.Minute), ConfirmationRef: confirmation, Channel: Channel{ID: "UCsynthetic0000000000001", DisplayName: "Sample Channel"}, VerifiedAt: now}
-	if err := s.Store.Create(context.Background(), id, "", value, now); err != nil {
+	value := OAuthTransaction{StateHash: digest("synthetic-state"), Status: "pending", PrivacyPolicyVersion: s.Policy.Privacy, TermsVersion: s.Policy.Terms, PrivacyConsentedAt: now, CreatedAt: now, ExpiresAt: now.Add(10 * time.Minute)}
+	ctx := context.Background()
+	if err := s.Store.Create(ctx, id, "", value, now); err != nil {
 		t.Fatal(err)
+	}
+	if status == "channel_verified" {
+		if err := s.Store.Claim(ctx, id, value.StateHash, now); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.Store.Verify(ctx, id, Channel{ID: "UCsynthetic0000000000001", DisplayName: "Sample Channel"}, confirmation, now); err != nil {
+			t.Fatal(err)
+		}
 	}
 	return id, confirmation
 }
@@ -198,11 +207,11 @@ func TestAuthMintFailureCannotRetry(t *testing.T) {
 
 func TestAuthConsumeRollsBackWhenAccountDecodeFails(t *testing.T) {
 	s, store, _, minter, now := authTestService(t)
-	id, confirmation := seedTransaction(t, s, "channel_verified", now)
 	ref := store.Client.Collection("web-accounts").Doc("UCsynthetic0000000000001")
 	if _, err := ref.Set(context.Background(), map[string]any{"firstWebLoginAt": "invalid-timestamp"}); err != nil {
 		t.Fatal(err)
 	}
+	id, confirmation := seedTransaction(t, s, "channel_verified", now)
 	if _, err := s.Confirm(context.Background(), id, confirmation); err == nil {
 		t.Fatal("corrupt WebAccount accepted")
 	}
@@ -229,20 +238,25 @@ func TestAuthSessionCompletionPreservesFirstLogin(t *testing.T) {
 	if _, err := store.Client.Collection("web-accounts").Doc(uid).Update(context.Background(), []firestore.Update{{Path: "firstWebLoginAt", Value: firestore.Delete}}); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.CompleteSession(context.Background(), uid, "absent", s.Policy, now); err != nil {
-		t.Fatal(err)
-	}
-	if err := store.CompleteSession(context.Background(), uid, "absent", s.Policy, now.Add(time.Minute)); err != nil {
-		t.Fatal(err)
-	}
 	account, err := store.ReadAccount(context.Background(), uid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	binding := LoginBinding{UID: uid, LinkGeneration: account.LinkGeneration}
+	if err := store.CompleteSession(context.Background(), binding, "absent", s.Policy, now); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.CompleteSession(context.Background(), binding, "absent", s.Policy, now.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	account, err = store.ReadAccount(context.Background(), uid)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if account.FirstWebLoginAt == nil || !account.FirstWebLoginAt.Equal(now) {
 		t.Fatal("first login overwritten")
 	}
-	if err := store.CompleteSession(context.Background(), uid, "absent", Policy{Privacy: "changed", Terms: s.Policy.Terms}, now); errorCode(err) != "PRIVACY_RECONSENT_REQUIRED" {
+	if err := store.CompleteSession(context.Background(), binding, "absent", Policy{Privacy: "changed", Terms: s.Policy.Terms}, now); errorCode(err) != "PRIVACY_RECONSENT_REQUIRED" {
 		t.Fatal("outdated consent bypassed")
 	}
 }

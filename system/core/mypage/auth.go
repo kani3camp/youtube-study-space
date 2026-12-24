@@ -55,11 +55,14 @@ type OAuthTransaction struct {
 	Channel              Channel         `firestore:"channel"`
 	VerifiedAt           time.Time       `firestore:"verifiedAt"`
 	ConsumedAt           time.Time       `firestore:"consumedAt"`
+	// nilは連携文書を照合していない確認、ゼロ時刻は照合時に文書がなかった確認を表す。
+	VerifiedAccountCreatedAt *time.Time `firestore:"verifiedAccountCreatedAt,omitempty"`
 }
 
 type WebAccount struct {
 	Revision         time.Time `firestore:"-"`
 	AccessCheckpoint string    `firestore:"-"`
+	LinkGeneration   string    `firestore:"linkGeneration,omitempty"`
 	// AccessBlockedはデコード互換のためだけに残す。認可の判断にはServiceAccessControlを使う。
 	AccessBlocked        bool       `firestore:"accessBlocked"`
 	PrivacyPolicyVersion string     `firestore:"privacyPolicyVersion"`
@@ -74,6 +77,10 @@ type WebAccount struct {
 	UpdatedAt            time.Time  `firestore:"updatedAt"`
 }
 
+type LoginBinding struct {
+	UID, LinkGeneration string
+}
+
 // AuthStoreの各操作はアトミックとし、トランザクションのコールバック内で外部プロバイダーを呼ばない。
 // どちらのストアにもOAuthやFirebaseのトークンは保存しない。
 type AuthStore interface {
@@ -82,9 +89,9 @@ type AuthStore interface {
 	Verify(context.Context, string, Channel, string, time.Time) error
 	Fail(context.Context, string) error
 	ReadVerified(context.Context, string, time.Time) (OAuthTransaction, error)
-	Consume(context.Context, string, string, string, Policy, time.Time) (Channel, error)
+	Consume(context.Context, string, string, string, Policy, time.Time) (LoginBinding, error)
 	ReadAccount(context.Context, string) (WebAccount, error)
-	CompleteSession(context.Context, string, string, Policy, time.Time) error
+	CompleteSession(context.Context, LoginBinding, string, Policy, time.Time) error
 }
 
 // プロバイダー実装は確認済みチャンネルを返す前に交換した OAuth トークンを破棄する。
@@ -95,7 +102,7 @@ type YouTubeOAuth interface {
 }
 
 type CustomTokenMinter interface {
-	Mint(context.Context, string) (string, error)
+	Mint(context.Context, LoginBinding) (string, error)
 }
 
 type AuthService struct {
@@ -318,13 +325,13 @@ func (s *AuthService) confirmLogin(ctx context.Context, id, confirmation string,
 	if err != nil {
 		return "", err
 	}
-	channel, err := s.Store.Consume(ctx, id, confirmation, checkpoint, s.Policy, s.Now().UTC())
+	binding, err := s.Store.Consume(ctx, id, confirmation, checkpoint, s.Policy, s.Now().UTC())
 	if err != nil {
 		return "", fmt.Errorf("consume confirmed channel: %w", err)
 	}
 	// 発行前にConsumeをコミットする。タイムアウトや発行失敗時に、このトランザクションを再試行できない。
 	// プロバイダーがトークンを発行済みの可能性があっても同じ扱いにする。
-	if _, err := readAccess(ctx, s.Access, channel.ID, checkpoint); err != nil {
+	if _, err := readAccess(ctx, s.Access, binding.UID, checkpoint); err != nil {
 		return "", err
 	}
 	if s.Maintenance != nil {
@@ -332,11 +339,11 @@ func (s *AuthService) confirmLogin(ctx context.Context, id, confirmation string,
 			return "", fmt.Errorf("check maintenance before token mint: %w", err)
 		}
 	}
-	token, err := s.Minter.Mint(ctx, channel.ID)
+	token, err := s.Minter.Mint(ctx, binding)
 	if err != nil {
 		return "", apiError("TEMPORARY_UNAVAILABLE")
 	}
-	if _, err := readAccess(ctx, s.Access, channel.ID, checkpoint); err != nil {
+	if _, err := readAccess(ctx, s.Access, binding.UID, checkpoint); err != nil {
 		return "", err
 	}
 	return token, nil
@@ -351,6 +358,13 @@ func checkTransaction(tx OAuthTransaction, now time.Time, expected string) error
 	}
 	if tx.Status != expected {
 		return apiError("OAUTH_TRANSACTION_PENDING")
+	}
+	return nil
+}
+
+func checkLinkGeneration(account WebAccount, generation string) error {
+	if !validOpaque(generation) || account.LinkGeneration != generation {
+		return apiError("AUTH_REQUIRED")
 	}
 	return nil
 }

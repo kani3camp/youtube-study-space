@@ -16,14 +16,17 @@ import (
 )
 
 type (
-	VerifiedIdentity struct{ UID, Provider string }
-	RequestVerifier  interface {
+	VerifiedIdentity struct {
+		LoginBinding
+		Provider string
+	}
+	RequestVerifier interface {
 		VerifyAppCheck(context.Context, string) error
 		VerifyIDToken(context.Context, string) (VerifiedIdentity, error)
 	}
 )
 
-// authorizedWebAccountは、HTTP入口で認証・SAC・WebAccount・同意を確認したリクエストにだけ渡す。
+// authorizedWebAccountは、HTTP入口で認証・SAC・WebAccountとの世代一致・同意を確認したリクエストにだけ渡す。
 type authorizedWebAccount struct {
 	uid     string
 	account WebAccount
@@ -158,6 +161,7 @@ func (h *HTTPHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	authenticated := requiresWebAccount(r.URL.Path)
 	var authorized authorizedWebAccount
+	var identity VerifiedIdentity
 	if !strings.HasPrefix(r.URL.Path, "/api/auth/youtube/") && h.Maintenance != nil {
 		if err := h.Maintenance.Check(ctx); err != nil {
 			writeAPIError(w, statusFor(errorCode(err)), errorCode(err), requestID)
@@ -170,8 +174,9 @@ func (h *HTTPHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			writeAPIError(w, 401, "AUTH_REQUIRED", requestID)
 			return
 		}
-		identity, err := h.Verifier.VerifyIDToken(ctx, strings.TrimPrefix(bearer, "Bearer "))
-		if err != nil || identity.UID == "" || strings.Contains(identity.UID, "/") || identity.Provider != "custom" {
+		var err error
+		identity, err = h.Verifier.VerifyIDToken(ctx, strings.TrimPrefix(bearer, "Bearer "))
+		if err != nil || identity.UID == "" || strings.Contains(identity.UID, "/") || identity.Provider != "custom" || !validOpaque(identity.LinkGeneration) {
 			writeAPIError(w, 401, "AUTH_REQUIRED", requestID)
 			return
 		}
@@ -199,26 +204,12 @@ func (h *HTTPHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			writeAPIError(w, statusFor(errorCode(accessErr)), errorCode(accessErr), requestID)
 			return
 		}
-		account, err := h.Auth.Store.ReadAccount(ctx, identity.UID)
+		account, err := h.readSessionAccount(ctx, identity.LoginBinding)
 		if err != nil {
-			if h.BFF != nil {
-				h.BFF.Invalidate(identity.UID)
-			}
-			code := errorCode(err)
-			if code == "INTERNAL_ERROR" {
-				code = "TEMPORARY_UNAVAILABLE"
-			}
-			writeAPIError(w, statusFor(code), code, requestID)
-			return
-		}
-		account.AccessCheckpoint = checkpoint
-		if err := checkPolicy(account, h.Auth.Policy); err != nil {
-			if h.BFF != nil {
-				h.BFF.Invalidate(identity.UID)
-			}
 			writeAPIError(w, statusFor(errorCode(err)), errorCode(err), requestID)
 			return
 		}
+		account.AccessCheckpoint = checkpoint
 		authorized = authorizedWebAccount{uid: identity.UID, account: account}
 	}
 	switch r.URL.Path {
@@ -250,7 +241,7 @@ func (h *HTTPHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		setTransactionCookie(w, "", -1)
 		writeJSON(w, 200, response)
 	case "/api/auth/session/complete":
-		if err := h.Auth.Store.CompleteSession(ctx, authorized.uid, authorized.account.AccessCheckpoint, h.Auth.Policy, now); err != nil {
+		if err := h.Auth.Store.CompleteSession(ctx, identity.LoginBinding, authorized.account.AccessCheckpoint, h.Auth.Policy, now); err != nil {
 			code := errorCode(err)
 			if code == "INTERNAL_ERROR" {
 				code = "TEMPORARY_UNAVAILABLE"
@@ -272,10 +263,38 @@ func (h *HTTPHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			writeAPIError(w, statusFor(errorCode(err)), errorCode(err), requestID)
 			return
 		}
+		// 集計中に再連携された場合は、旧世代に個人データを返さない。
+		if _, err := h.readSessionAccount(ctx, identity.LoginBinding); err != nil {
+			writeAPIError(w, statusFor(errorCode(err)), errorCode(err), requestID)
+			return
+		}
 		writeJSON(w, 200, response)
 	case monthPath:
 		h.serveMonth(ctx, w, authorized, requestedMonth, requestID)
 	}
+}
+
+func (h *HTTPHandler) readSessionAccount(ctx context.Context, binding LoginBinding) (WebAccount, error) {
+	account, err := h.Auth.Store.ReadAccount(ctx, binding.UID)
+	if err != nil {
+		if h.BFF != nil {
+			h.BFF.Invalidate(binding.UID)
+		}
+		if errorCode(err) == "INTERNAL_ERROR" {
+			err = apiError("TEMPORARY_UNAVAILABLE")
+		}
+		return WebAccount{}, err
+	}
+	if err := checkLinkGeneration(account, binding.LinkGeneration); err != nil {
+		return WebAccount{}, err
+	}
+	if err := checkPolicy(account, h.Auth.Policy); err != nil {
+		if h.BFF != nil {
+			h.BFF.Invalidate(binding.UID)
+		}
+		return WebAccount{}, err
+	}
+	return account, nil
 }
 
 func (h *HTTPHandler) checkRequestOrigin(r *http.Request) error {

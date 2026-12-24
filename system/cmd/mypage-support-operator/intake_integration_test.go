@@ -33,7 +33,7 @@ func (p *deskOAuth) Resolve(context.Context, string) ([]mypage.Channel, error) {
 
 type forbiddenDeskMinter struct{ t *testing.T }
 
-func (m forbiddenDeskMinter) Mint(context.Context, string) (string, error) {
+func (m forbiddenDeskMinter) Mint(context.Context, mypage.LoginBinding) (string, error) {
 	m.t.Fatal("support proof must never mint a login token")
 	return "", errIntake
 }

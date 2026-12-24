@@ -88,7 +88,7 @@ func (s *FirestoreAuthStore) Create(ctx context.Context, id, previous string, va
 	return nil
 }
 
-func (s *FirestoreAuthStore) change(ctx context.Context, id string, guardLogin bool, fn func(OAuthTransaction) (OAuthTransaction, error)) error {
+func (s *FirestoreAuthStore) change(ctx context.Context, id string, guardLogin bool, fn func(*firestore.Transaction, OAuthTransaction) (OAuthTransaction, error)) error {
 	ref, err := s.transactionRef(id)
 	if err != nil {
 		return err
@@ -103,7 +103,7 @@ func (s *FirestoreAuthStore) change(ctx context.Context, id string, guardLogin b
 				return err
 			}
 		}
-		next, err := fn(old)
+		next, err := fn(tx, old)
 		if err != nil {
 			return err
 		}
@@ -145,7 +145,7 @@ func purposeReadError(err error) error {
 }
 
 func (s *FirestoreAuthStore) Claim(ctx context.Context, id, stateHash string, now time.Time) error {
-	return s.change(ctx, id, true, func(tx OAuthTransaction) (OAuthTransaction, error) {
+	return s.change(ctx, id, true, func(_ *firestore.Transaction, tx OAuthTransaction) (OAuthTransaction, error) {
 		if err := checkTransaction(tx, now, "pending"); err != nil {
 			return tx, err
 		}
@@ -161,7 +161,9 @@ func (s *FirestoreAuthStore) Verify(ctx context.Context, id string, channel Chan
 	if !validOpaque(confirmation) || strings.Contains(channel.ID, "/") || channel.ID == "" || channel.DisplayName == "" {
 		return apiError("CHANNEL_UNAVAILABLE")
 	}
-	return s.change(ctx, id, true, func(tx OAuthTransaction) (OAuthTransaction, error) {
+	// OAuthでチャンネルを確かめた時点の文書を固定し、後続のトランザクションの再試行でも参照先を取り直さない。
+	var observedAccount *time.Time
+	return s.change(ctx, id, true, func(storeTx *firestore.Transaction, tx OAuthTransaction) (OAuthTransaction, error) {
 		if err := checkTransaction(tx, now, "processing"); err != nil {
 			return tx, err
 		}
@@ -169,16 +171,32 @@ func (s *FirestoreAuthStore) Verify(ctx context.Context, id string, channel Chan
 		tx.Channel = channel
 		tx.ConfirmationRef = confirmation
 		tx.VerifiedAt = now
+		if transactionPurpose(tx) == "login" {
+			var accountCreatedAt time.Time
+			ref := s.Client.Collection("web-accounts").Doc(channel.ID)
+			doc, err := storeTx.Get(ref)
+			if err == nil {
+				accountCreatedAt = doc.CreateTime
+			} else if status.Code(err) != codes.NotFound {
+				return tx, fmt.Errorf("observe verified WebAccount: %w", err)
+			}
+			if observedAccount != nil && !observedAccount.Equal(accountCreatedAt) {
+				return tx, apiError("OAUTH_TRANSACTION_CHANGED")
+			}
+			observedAccount = &accountCreatedAt
+			tx.VerifiedAccountCreatedAt = observedAccount
+		}
 		return tx, nil
 	})
 }
 
 func (s *FirestoreAuthStore) Fail(ctx context.Context, id string) error {
-	return s.change(ctx, id, false, func(tx OAuthTransaction) (OAuthTransaction, error) {
+	return s.change(ctx, id, false, func(_ *firestore.Transaction, tx OAuthTransaction) (OAuthTransaction, error) {
 		if tx.Status == "consumed" {
 			return tx, apiError("OAUTH_TRANSACTION_CONSUMED")
 		}
 		tx.Status = "failed"
+		tx.VerifiedAccountCreatedAt = nil
 		return tx, nil
 	})
 }
@@ -206,12 +224,12 @@ func (s *FirestoreAuthStore) ReadVerified(ctx context.Context, id string, now ti
 	return result, nil
 }
 
-func (s *FirestoreAuthStore) Consume(ctx context.Context, id, confirmation, checkpoint string, policy Policy, now time.Time) (Channel, error) {
+func (s *FirestoreAuthStore) Consume(ctx context.Context, id, confirmation, checkpoint string, policy Policy, now time.Time) (LoginBinding, error) {
 	ref, err := s.transactionRef(id)
 	if err != nil {
-		return Channel{}, err
+		return LoginBinding{}, err
 	}
-	var channel Channel
+	var binding LoginBinding
 	err = s.Client.RunTransaction(ctx, func(ctx context.Context, tx *firestore.Transaction) error {
 		if s.MaintenanceEnabled {
 			if err := transactionMaintenance(tx, s.Client); err != nil {
@@ -228,7 +246,7 @@ func (s *FirestoreAuthStore) Consume(ctx context.Context, id, confirmation, chec
 		if transactionPurpose(value) != "login" || value.Support != nil {
 			return apiError("SUPPORT_CHALLENGE_INVALID")
 		}
-		if subtle.ConstantTimeCompare([]byte(value.ConfirmationRef), []byte(confirmation)) != 1 {
+		if value.VerifiedAccountCreatedAt == nil || subtle.ConstantTimeCompare([]byte(value.ConfirmationRef), []byte(confirmation)) != 1 {
 			return apiError("OAUTH_TRANSACTION_CHANGED")
 		}
 		if value.PrivacyPolicyVersion != policy.Privacy || value.TermsVersion != policy.Terms {
@@ -246,12 +264,27 @@ func (s *FirestoreAuthStore) Consume(ctx context.Context, id, confirmation, chec
 		accountRef := s.Client.Collection("web-accounts").Doc(value.Channel.ID)
 		doc, err := tx.Get(accountRef)
 		account := WebAccount{CreatedAt: now}
+		var accountCreatedAt time.Time
 		if err == nil {
+			accountCreatedAt = doc.CreateTime
 			if err := doc.DataTo(&account); err != nil {
 				return fmt.Errorf("decode WebAccount: %w", err)
 			}
 		} else if status.Code(err) != codes.NotFound {
 			return fmt.Errorf("read WebAccount: %w", err)
+		}
+		// Firestoreの作成時刻は同一文書の更新では変わらず、削除して作り直すと変わる。
+		if !value.VerifiedAccountCreatedAt.Equal(accountCreatedAt) {
+			return apiError("OAUTH_TRANSACTION_CHANGED")
+		}
+		if account.LinkGeneration == "" {
+			generation, err := opaque()
+			if err != nil {
+				return fmt.Errorf("generate MyPage link generation: %w", err)
+			}
+			account.LinkGeneration = generation
+		} else if !validOpaque(account.LinkGeneration) {
+			return apiError("OAUTH_TRANSACTION_CHANGED")
 		}
 		account.PrivacyPolicyVersion = value.PrivacyPolicyVersion
 		account.TermsVersion = value.TermsVersion
@@ -263,19 +296,20 @@ func (s *FirestoreAuthStore) Consume(ctx context.Context, id, confirmation, chec
 		account.UpdatedAt = now
 		value.Status = "consumed"
 		value.ConsumedAt = now
+		value.VerifiedAccountCreatedAt = nil
 		if err := tx.Set(accountRef, account); err != nil {
 			return fmt.Errorf("write WebAccount: %w", err)
 		}
 		if err := tx.Set(ref, value); err != nil {
 			return fmt.Errorf("consume OAuth transaction: %w", err)
 		}
-		channel = value.Channel
+		binding = LoginBinding{UID: value.Channel.ID, LinkGeneration: account.LinkGeneration}
 		return nil
 	})
 	if err != nil {
-		return Channel{}, fmt.Errorf("consume transaction: %w", err)
+		return LoginBinding{}, fmt.Errorf("consume transaction: %w", err)
 	}
-	return channel, nil
+	return binding, nil
 }
 
 func (s *FirestoreAuthStore) ReadAccount(ctx context.Context, uid string) (WebAccount, error) {
@@ -297,8 +331,9 @@ func (s *FirestoreAuthStore) ReadAccount(ctx context.Context, uid string) (WebAc
 	return value, nil
 }
 
-func (s *FirestoreAuthStore) CompleteSession(ctx context.Context, uid, checkpoint string, policy Policy, now time.Time) error {
-	if uid == "" || strings.Contains(uid, "/") {
+func (s *FirestoreAuthStore) CompleteSession(ctx context.Context, binding LoginBinding, checkpoint string, policy Policy, now time.Time) error {
+	uid := binding.UID
+	if uid == "" || strings.Contains(uid, "/") || !validOpaque(binding.LinkGeneration) {
 		return apiError("AUTH_REQUIRED")
 	}
 	if checkpoint == "" {
@@ -324,6 +359,9 @@ func (s *FirestoreAuthStore) CompleteSession(ctx context.Context, uid, checkpoin
 		var account WebAccount
 		if err := doc.DataTo(&account); err != nil {
 			return fmt.Errorf("decode WebAccount: %w", err)
+		}
+		if err := checkLinkGeneration(account, binding.LinkGeneration); err != nil {
+			return err
 		}
 		if err := checkPolicy(account, policy); err != nil {
 			return err

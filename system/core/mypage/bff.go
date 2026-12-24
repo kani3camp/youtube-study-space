@@ -97,7 +97,7 @@ func (b *BFF) get(ctx context.Context, authorized authorizedWebAccount) (Respons
 		return value, nil
 	}
 	// HTTP の制限時間は認可処理の時点からすでに経過しており、ブラウザ側にもタイムアウトがある。
-	// 共有処理の結果返却と JSON シリアライズ用の余裕を残し、
+	// 共有処理の結果返却、連携世代の再確認、JSON シリアライズ用の余裕を残し、
 	// 呼び出し元のキャンセルを切り離しても、すでに消費した制限時間はリセットしない。
 	workDeadline := time.Now().Add(8 * time.Second)
 	waitCtx := ctx
@@ -345,5 +345,5 @@ func metadataAccountVersion(account WebAccount) string {
 	if account.DisplayName != "" && !account.MetadataFetchedAt.IsZero() {
 		present = "present"
 	}
-	return account.AccessCheckpoint + ":" + account.Revision.UTC().Format(time.RFC3339Nano) + ":" + present
+	return account.LinkGeneration + ":" + account.AccessCheckpoint + ":" + account.Revision.UTC().Format(time.RFC3339Nano) + ":" + present
 }

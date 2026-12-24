@@ -72,7 +72,7 @@ func (r *mutableAccess) readUIDs() []string {
 	return append([]string(nil), r.uids...)
 }
 
-func TestAccessHTTPReadsOncePerRequestForMissHitAndCurrent(t *testing.T) {
+func TestAccessHTTPReadsSACOncePerRequestForMissHitAndCurrent(t *testing.T) {
 	h, store, verifier, reads := boundaryFixture()
 	access := &mutableAccess{}
 	h.Auth.Access = access
@@ -82,7 +82,7 @@ func TestAccessHTTPReadsOncePerRequestForMissHitAndCurrent(t *testing.T) {
 	verifier.identity.UID = "another-user"
 	require.Equal(t, 200, boundaryRequest(h, "GET", "/api/mypage", "").Code)
 	require.Equal(t, []string{"synthetic", "synthetic", "synthetic", "synthetic", "another-user"}, access.readUIDs())
-	require.Equal(t, 5, store.reads)
+	require.Equal(t, 10, store.reads, "account verified before data access and again before delivery")
 	require.Equal(t, 3, *reads, "both views and each uid need their own snapshot cache")
 }
 
@@ -159,7 +159,7 @@ func TestAccessRestrictionImmediatelyAfterHTTPGate(t *testing.T) {
 	rejected := boundaryRequest(h, "GET", "/api/mypage", "")
 	require.Equal(t, 403, rejected.Code)
 	require.Equal(t, "DATA_DELETION_IN_PROGRESS", responseCode(t, rejected))
-	require.Equal(t, 1, store.reads)
+	require.Equal(t, 2, store.reads)
 	require.Equal(t, 1, *reads)
 	require.Equal(t, []string{"synthetic", "synthetic"}, access.readUIDs())
 }
@@ -218,7 +218,7 @@ func TestAccessRestrictionDuringSharedSnapshot(t *testing.T) {
 	rejected = boundaryRequest(h, "GET", "/api/mypage", "")
 	require.Equal(t, 403, rejected.Code)
 	require.Equal(t, []string{"synthetic", "synthetic", "synthetic", "synthetic"}, access.readUIDs())
-	require.Equal(t, 2, store.reads)
+	require.Equal(t, 3, store.reads)
 	require.EqualValues(t, 1, snapshots.Load())
 }
 
