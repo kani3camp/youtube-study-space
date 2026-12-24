@@ -470,6 +470,43 @@ describe('app interactive flows', () => {
 	const failure = (code: string, httpStatus: number) =>
 		Response.json({ error: { code } }, { status: httpStatus })
 	const mainText = () => document.querySelector('main')?.textContent ?? ''
+	const supportGuidance =
+		'ご自身で依頼し、運営からの返信でこのリンクを受け取った場合だけ進んでください。心当たりがなければ、この画面を閉じてください。'
+
+	it.each([
+		['delete', '保存データの削除依頼'],
+		['revoke', 'すべてのログインの解除依頼'],
+		['disclosure', '保存データの開示依頼'],
+	])(
+		'shows the request, guidance and reply destination before confirming %s',
+		async (supportPurpose, label) => {
+			const { session } = sessionFixture()
+			const { services } = consentFixture()
+			const request = vi.fn<typeof fetch>(async (path) => {
+				if (path === '/api/public/mypage-status') return status(false)
+				if (path === '/api/auth/youtube/channel')
+					return Response.json({ ...supportChannel, supportPurpose })
+				throw new Error(`unexpected request: ${String(path)}`)
+			})
+			await renderApp({
+				entry: '/login/channel-confirm',
+				runtime: makeRuntime(session, request),
+				services,
+			})
+			await flush()
+			expect(button('この依頼の本人確認を完了する')).toBeTruthy()
+			expect(mainText()).toContain(label)
+			expect(mainText()).toContain(supportGuidance)
+			expect(mainText()).toContain(
+				'次の画面に表示される参照番号を、本人確認のリンクが届いたメールに返信していただいたあと、対応を進めます。',
+			)
+			expect(
+				mainText().includes(
+					'開示内容は、依頼を受け付けた連絡先にお送りします。',
+				),
+			).toBe(supportPurpose === 'disclosure')
+		},
+	)
 
 	it('starts the support verification without the saved login even after a failed logout', async () => {
 		const { session, setUID } = sessionFixture()
@@ -528,6 +565,10 @@ describe('app interactive flows', () => {
 		)
 		expect(alternative?.querySelector('a')?.getAttribute('href')).toBe(
 			'/contact',
+		)
+		expect(mainText()).toContain(supportGuidance)
+		expect(mainText()).toContain(
+			'確認後に表示される参照番号を、本人確認のリンクが届いたメールに返信していただくと、ご依頼に対応します。',
 		)
 		// 押す前には、何も送らない。
 		expect(
