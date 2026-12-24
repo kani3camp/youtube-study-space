@@ -403,6 +403,109 @@ describe('app interactive flows', () => {
 		},
 	)
 
+	it.each([
+		{ label: 'signed-in', uid: 'synthetic', shown: '/mypage' },
+		{ label: 'signed-out', uid: null, shown: '/login' },
+	])(
+		'returns to the page a $label visitor came from with a single back',
+		async ({ uid, shown }) => {
+			const { session, setUID } = sessionFixture()
+			setUID(uid)
+			const request = vi.fn<typeof fetch>(async (path) => {
+				if (path === '/api/public/mypage-status') return status(false)
+				if (path === '/api/auth/session/complete')
+					return new Response(null, { status: 204 })
+				if (path === '/api/mypage') return Response.json(fixture)
+				throw new Error(`unexpected request: ${String(path)}`)
+			})
+			const router = await renderApp({
+				entry: '/contact',
+				runtime: makeRuntime(session, request),
+				services: consentFixture().services,
+			})
+			// ログイン済みなら /login から /mypage へ、未ログインなら逆へ、アプリが自動で移す。
+			for (const to of ['/login', '/mypage', '/mypage/account']) {
+				await act(async () => {
+					await router.navigate({ to })
+				})
+				await flush(20)
+				expect(router.state.location.pathname).toBe(
+					uid && to === '/mypage/account' ? to : shown,
+				)
+				await act(async () => {
+					router.history.back()
+				})
+				await flush(20)
+				expect(router.state.location.pathname).toBe('/contact')
+			}
+		},
+	)
+
+	it('leaves neither the finished confirmation nor its expired notice behind the back button', async () => {
+		const { session } = sessionFixture()
+		let consumed = false
+		const request = vi.fn<typeof fetch>(async (path) => {
+			if (path === '/api/public/mypage-status') return status(false)
+			if (path === '/api/auth/youtube/channel')
+				return consumed
+					? Response.json(
+							{ error: { code: 'OAUTH_TRANSACTION_REQUIRED' } },
+							{ status: 400 },
+						)
+					: Response.json({
+							purpose: 'login',
+							displayName: 'Synthetic channel',
+							handle: '@synthetic',
+							avatarUrl: null,
+							confirmationRef: 'a'.repeat(64),
+						})
+			if (path === '/api/auth/youtube/confirm') {
+				consumed = true
+				return Response.json({
+					purpose: 'login',
+					customToken: 'synthetic-custom',
+				})
+			}
+			if (path === '/api/auth/session/complete')
+				return new Response(null, { status: 204 })
+			if (path === '/api/mypage') return Response.json(fixture)
+			throw new Error(`unexpected request: ${String(path)}`)
+		})
+		const router = await renderApp({
+			entry: '/contact',
+			runtime: makeRuntime(session, request),
+			services: consentFixture().services,
+		})
+		const openConfirmation = async () => {
+			await act(async () => {
+				await router.navigate({ to: '/login/channel-confirm' })
+			})
+			await flush(20)
+		}
+		const back = async () => {
+			await act(async () => {
+				router.history.back()
+			})
+			await flush(20)
+		}
+		await openConfirmation()
+		await act(async () => {
+			button('このチャンネルでログイン')?.click()
+		})
+		await flush(20)
+		expect(router.state.location.pathname).toBe('/mypage')
+		await back()
+		expect(router.state.location.pathname).toBe('/contact')
+		// 使い終わった確認の画面を開き直した人には、理由を示したまま前の画面へ戻れるようにする。
+		await openConfirmation()
+		expect(router.state.location.pathname).toBe('/login')
+		expect(document.body.textContent).toContain(
+			'手続きの有効期限が切れたか、別の画面でやり直されています。',
+		)
+		await back()
+		expect(router.state.location.pathname).toBe('/contact')
+	})
+
 	it('completes support verification as a memory-only reference and forgets it on route change', async () => {
 		const { session } = sessionFixture()
 		const { port, services } = consentFixture()
