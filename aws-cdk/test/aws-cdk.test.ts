@@ -114,6 +114,30 @@ describe('AwsCdkStack', () => {
 		}
 	})
 
+	test.each(['ExecutionsFailed', 'ExecutionsTimedOut'])(
+		'notifies AlarmsTopic when the scheduled daily batch reports %s',
+		(metricName) => {
+			const alarmsTopic = template.getResourceId('AWS::SNS::Topic', {
+				Properties: { DisplayName: 'youtube-study-space-alarms' },
+			})
+			const { Value: dailyBatchArn } = Object.values(
+				template.findOutputs('DailyBatchStateMachineArn'),
+			)[0]
+			template.hasResourceProperties('AWS::CloudWatch::Alarm', {
+				Namespace: 'AWS/States',
+				MetricName: metricName,
+				Dimensions: [{ Name: 'StateMachineArn', Value: dailyBatchArn }],
+				Statistic: 'Sum',
+				Period: 300,
+				EvaluationPeriods: 1,
+				Threshold: 0,
+				ComparisonOperator: 'GreaterThanThreshold',
+				TreatMissingData: 'notBreaching',
+				AlarmActions: [{ Ref: alarmsTopic }],
+			})
+		},
+	)
+
 	test('disables retry for all 1 minute rule targets', () => {
 		const resources = template.toJSON().Resources as Record<
 			string,

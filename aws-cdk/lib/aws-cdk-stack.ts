@@ -483,6 +483,27 @@ export class AwsCdkStack extends cdk.Stack {
 		})
 		sfnFailedAlarm.addAlarmAction(new cw_actions.SnsAction(alarmsTopic))
 
+		// NOTE: ステートマシン全体の timeout に達した実行は TIMED_OUT で終わる。各ジョブの Catch では
+		// 受けられず、ExecutionsFailed ではなく ExecutionsTimedOut に数えられるため、別のアラームで知らせる。
+		const timedOutMetric = dailyBatchStateMachine.metricTimedOut({
+			statistic: 'sum',
+			period: cdk.Duration.minutes(5),
+		})
+		const sfnTimedOutAlarm = new cloudwatch.Alarm(
+			this,
+			'DailyBatchTimedOutAlarm',
+			{
+				metric: timedOutMetric,
+				threshold: 0,
+				evaluationPeriods: 1,
+				comparisonOperator:
+					cloudwatch.ComparisonOperator.GREATER_THAN_THRESHOLD,
+				treatMissingData: cloudwatch.TreatMissingData.NOT_BREACHING,
+				alarmDescription: 'Daily batch Step Functions timed out executions > 0',
+			},
+		)
+		sfnTimedOutAlarm.addAlarmAction(new cw_actions.SnsAction(alarmsTopic))
+
 		new cdk.CfnOutput(this, 'DailyBatchStateMachineArn', {
 			value: dailyBatchStateMachine.stateMachineArn,
 			exportName: 'DailyBatchStateMachineArn',
