@@ -628,7 +628,7 @@ export function createApp(
 				</main>
 			)
 		if (state.phase === 'authenticated' && !search.logout && !supportMode)
-			return <Navigate to="/mypage" />
+			return <Navigate to="/mypage" replace />
 		// 依頼の本人確認では、両文書へのリンクを添えたボタンを押すことが同意になる。
 		// 押した時点で、通常のログインと同じく同意の項目と現在の版を送る。
 		const consented = supportMode || (privacy && terms)
@@ -932,6 +932,7 @@ export function createApp(
 							void router.navigate({
 								to: '/login',
 								search: { error: 'oauth_state_invalid', logout: true },
+								replace: true,
 							})
 						} else {
 							if (e instanceof RequestError && e.code.startsWith('SUPPORT_'))
@@ -999,7 +1000,8 @@ export function createApp(
 						await router.navigate({ to: '/contact' })
 					} else {
 						privacyServices.analytics.event('login')
-						await router.navigate({ to: '/mypage' })
+						// 使い終わった確認の画面を履歴に残すと、「戻る」で期限切れの案内が出る。
+						await router.navigate({ to: '/mypage', replace: true })
 					}
 				}
 			} catch (e) {
@@ -1138,7 +1140,7 @@ export function createApp(
 			return <Navigate to="/maintenance" replace />
 		if (maintenance.phase !== 'normal') return <MaintenanceGatePending />
 		if (state.phase === 'anonymous')
-			return <Navigate to="/login" search={{ logout: true }} />
+			return <Navigate to="/login" search={{ logout: true }} replace />
 		if (state.phase === 'restricted')
 			return (
 				<main className="main-content public-page">
@@ -1168,7 +1170,7 @@ export function createApp(
 		if (maintenance.phase === 'active')
 			return <Navigate to="/maintenance" replace />
 		if (maintenance.phase !== 'normal') return <MaintenanceGatePending />
-		if (state.phase === 'anonymous') return <Navigate to="/login" />
+		if (state.phase === 'anonymous') return <Navigate to="/login" replace />
 		if (state.phase === 'restricted')
 			return (
 				<main className="main-content public-page">
