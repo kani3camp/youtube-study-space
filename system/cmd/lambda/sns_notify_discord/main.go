@@ -54,9 +54,10 @@ func handler(ctx context.Context, evt events.SNSEvent) error {
 	app, err := newSNSWorkspaceApp(gracefulCtx, false, clientOption)
 	if err != nil {
 		if errors.Is(err, context.DeadlineExceeded) {
-			// NOTE: このLambdaは通知Lambda自体なので、タイムアウト時はログに出力するのみ（自分自身への通知は循環になる）
+			// NOTE: このLambdaは通知Lambda自体なので、タイムアウトの通知は送らずログに出力するのみ（自分自身への通知は循環になる）
+			// 元の知らせはまだ送っていないため、エラーを返して再試行に任せる。
 			slog.Error("timeout warning in sns_notify_discord during initialization", logging.ErrorClassAttrs("deadline_exceeded", err)...)
-			return nil
+			return &logging.ClassifiedError{Message: "initialize workspace app: deadline_exceeded", Cause: err}
 		}
 		slog.Error("failed to init WorkspaceApp", logging.ErrorClassAttrs("workspace_init_failed", err)...)
 		return &logging.ClassifiedError{Message: "initialize workspace app failed", Cause: err}
