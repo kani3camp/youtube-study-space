@@ -4,11 +4,12 @@ import type { ReactNode } from 'react'
 import { MONITOR_FIRESTORE_RETRY_MAX_DELAY_MS } from '../hooks/use-monitor-firestore-data'
 import { MAX_SEATS_RETRY_BASE_DELAY_MS } from '../lib/desired-max-seats-sender'
 import { firestoreConstantsConverter } from '../lib/firestore'
-import { Monitor } from '../pages/index'
+import Home, { Monitor } from '../pages/index'
 import {
 	numSeatsInGeneralAllBasicRooms,
 	numSeatsInMemberAllBasicRooms,
 } from '../rooms/rooms-config'
+import { RENDER_RETRY_BASE_DELAY_MS } from './RecoveringErrorBoundary'
 
 const firestoreMocks = vi.hoisted(() => ({
 	subscriptions: new Map<
@@ -54,7 +55,15 @@ vi.mock('next/font/google', () => ({
 
 vi.mock('./BackgroundImage', () => ({ default: () => null }))
 vi.mock('./BgmPlayer', () => ({ default: () => null }))
-vi.mock('./Clock', () => ({ default: () => null }))
+const clock = vi.hoisted(() => ({ isBroken: false }))
+vi.mock('./Clock', () => ({
+	default: () => {
+		if (clock.isBroken) {
+			throw new Error('broken clock')
+		}
+		return null
+	},
+}))
 vi.mock('./ColorBar', () => ({ default: () => null }))
 vi.mock('./MenuDisplay', () => ({ default: () => null }))
 vi.mock('./MonitorAuthGate', () => ({
@@ -209,6 +218,40 @@ describe('Monitor Firestore failure boundary', () => {
 		expect(firestoreMocks.subscriptions.size).toBe(readPaths.length)
 		for (const { unsubscribe } of firestoreMocks.subscriptions.values()) {
 			expect(unsubscribe).toHaveBeenCalledOnce()
+		}
+	})
+
+	test('stops the listeners when the whole monitor cannot be rendered, and subscribes again once it can', () => {
+		vi.useFakeTimers()
+		vi.spyOn(console, 'error').mockImplementation(() => undefined)
+		try {
+			const view = render(<Home />)
+			const firstSubscriptions = [...firestoreMocks.subscriptions.values()]
+			clock.isBroken = true
+			view.rerender(<Home />)
+			expect(screen.getByText('配信画面を表示できません')).toBeInTheDocument()
+			for (const { unsubscribe } of firstSubscriptions) {
+				expect(unsubscribe).toHaveBeenCalledOnce()
+			}
+
+			clock.isBroken = false
+			firestoreMocks.subscriptions.clear()
+			act(() => {
+				vi.advanceTimersByTime(RENDER_RETRY_BASE_DELAY_MS)
+			})
+			expect(
+				screen.queryByText('配信画面を表示できません'),
+			).not.toBeInTheDocument()
+			expect([...firestoreMocks.subscriptions.keys()].sort()).toEqual(
+				[...readPaths].sort(),
+			)
+			for (const { unsubscribe } of firestoreMocks.subscriptions.values()) {
+				expect(unsubscribe).not.toHaveBeenCalled()
+			}
+		} finally {
+			clock.isBroken = false
+			vi.useRealTimers()
+			vi.restoreAllMocks()
 		}
 	})
 
