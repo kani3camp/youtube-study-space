@@ -58,6 +58,7 @@
 - 認可コードの交換は 1 回だけ行い、付与されたスコープを検証してから、同じ短命のアクセストークンで `mine=true` のチャンネルを取得します。チャンネルがない場合・複数ある場合・次のページがある場合は拒否し、唯一のチャンネルの公開メタデータだけを返します（旧カスタム URL から `@handle` を推測しません）。
 - インスタンス・ストア・レスポンスに YouTube トークンを保存せず、リフレッシュトークンも要求しません（`token source` による更新や再試行も行いません）。コールバックのオリジンをリクエストから作らず、外部へのリダイレクトも追わず、処理全体を 8 秒に制限します。
 - プロバイダーのレスポンス本文や URL エラーは公開を許可したエラーに変換し、シークレット・認可コード・トークンは公開エラーに出しません。
+- チャンネル取得の応答が 429・5xx のときと、403 の理由がすべて割り当て切れか回数の制限のときは `TEMPORARY_UNAVAILABLE` とし、通常のログインではアカウントの選び直しを案内しません。401 とそのほかの 403 は `CHANNEL_UNAVAILABLE` のままです。どの失敗でも手続きはそこで終わり、再試行はしません。
 
 一次資料: [Google OAuth server flow](https://developers.google.com/youtube/v3/guides/auth/server-side-web-apps) / [channels.list](https://developers.google.com/youtube/v3/docs/channels/list)
 
