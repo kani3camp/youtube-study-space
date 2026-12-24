@@ -132,3 +132,104 @@ func TestAdjustMaxSeatsMonitorPathExitsUserWhoLeftRemovedSeat(t *testing.T) {
 		})
 	}
 }
+
+// 残る席の空席がどれも着席制限にかかる人がいる間は、その人をなくなる席へ移さず、席も減らさない。
+// 確認のたびに案内やエラーを出さず、もう一方の種別の席の調整は続ける。制限が切れたら、案内してから移し、席を減らす。
+func TestAdjustMaxSeatsPostponesShrinkWhileUserCannotUseRemainingSeats(t *testing.T) {
+	for _, room := range []struct {
+		name, shrinkNotice string
+		isMemberSeat       bool
+	}{
+		{"一般席", "人数が減ったため席を減らします↘ 必要な場合は席を移動してもらうことがあります。", false},
+		{"メンバー席", "人数が減ったためメンバー限定席を減らします↘ 必要な場合は席を移動してもらうことがあります。", true},
+	} {
+		for _, restriction := range []struct {
+			name    string
+			seatIDs []int
+		}{
+			{"なくなる席には座れる", []int{2}},
+			{"どの席にも座れない", []int{2, 4}},
+		} {
+			for _, path := range []string{"モニターの希望席数", "Bot の計算"} {
+				t.Run(room.name+"・"+restriction.name+"・"+path, func(t *testing.T) {
+					ctx := context.Background()
+					r := newChatRoom(t)
+					owner := &spyMessageBot{}
+					r.app.alertOwnerBot = owner
+					prefix := "!"
+					capacity := seatcapacity.SeatTypeCapacity{BasicSeats: 2, TemporaryRoomSeats: []int{2}}
+					rooms := seatcapacity.RoomConfig{General: capacity, Member: capacity}
+					// もう一方の種別の席は、同時に4席から6席へ増える。
+					grown := seatcapacity.SeatTypeCapacity{BasicSeats: 6, TemporaryRoomSeats: []int{2}}
+					desired, before := seatcapacity.Seats{General: 2, Member: 6}, seatcapacity.Seats{General: 4, Member: 6}
+					rooms.Member = grown
+					if room.isMemberSeat {
+						prefix = "/"
+						desired, before = seatcapacity.Seats{General: 6, Member: 2}, seatcapacity.Seats{General: 6, Member: 4}
+						rooms.General, rooms.Member = grown, capacity
+					}
+					seated := chatUser{id: "UCsyntheticShrinkSeated01", name: "1番の人", member: room.isMemberSeat}
+					restricted := chatUser{id: "UCsyntheticShrinkMoving01", name: "制限中の人", member: room.isMemberSeat}
+					r.mustSay(seated, prefix+"1 数学")
+					r.mustSay(restricted, prefix+"3 読書")
+					for _, seatID := range restriction.seatIDs {
+						require.NoError(t, r.repo.CreateSeatLimitInBLACKList(ctx, seatID, restricted.id, r.now, r.now.Add(30*time.Minute), room.isMemberSeat))
+					}
+					require.NoError(t, r.repo.UpdateDesiredSeats(ctx, nil, desired.General, desired.Member))
+					check := func() { require.NoError(t, r.app.AdjustMaxSeats(ctx)) }
+					if path == "Bot の計算" {
+						control := &BotSeatControl{app: r.app, rooms: rooms}
+						check = func() { control.Check(ctx) }
+					}
+
+					posted := len(r.chat.Messages())
+					saved := r.savedOf(restricted)
+					check()
+					grownNotice := r.chat.Messages()[posted:]
+					require.Len(t, grownNotice, 1, "増やす側の案内だけを出す")
+					assert.Contains(t, grownNotice[0], "席を増やします↗")
+					check()
+
+					assert.Len(t, r.chat.Messages(), posted+1, "見送る間は何も投稿しない")
+					assert.Equal(t, saved, r.savedOf(restricted), "移動も退室もさせない")
+					r.requireSeatCounts(before, desired)
+
+					r.now = r.now.Add(31 * time.Minute)
+					posted = len(r.chat.Messages())
+					check()
+
+					messages := r.chat.Messages()[posted:]
+					require.Len(t, messages, 2)
+					assert.Equal(t, room.shrinkNotice, messages[0])
+					assert.Contains(t, messages[1], "@制限中の人 さんが席を移動しました")
+					assert.Contains(t, r.seatOf(restricted), "2番 work「読書」")
+					r.requireSeatCounts(desired, desired)
+					assert.Empty(t, owner.messages)
+					assert.Empty(t, owner.messagesWithError)
+				})
+			}
+		}
+	}
+}
+
+// 移せる人を移した後に、残る席へ移せない人がいて見送ったときは、席を減らさず、次の確認で案内を繰り返さない。
+func TestAdjustMaxSeatsAnnouncesShrinkOnceWhenOnlySomeUsersCanMove(t *testing.T) {
+	ctx := context.Background()
+	r := newChatRoom(t)
+	r.mustSay(chatGeneral, "!3 一般の作業")
+	r.mustSay(chatViewer, "!4 花の作業")
+	require.NoError(t, r.repo.CreateSeatLimitInBLACKList(ctx, 2, chatViewer.id, r.now, r.now.Add(30*time.Minute), false))
+	require.NoError(t, r.repo.UpdateDesiredSeats(ctx, nil, 2, 4))
+	posted := len(r.chat.Messages())
+
+	require.NoError(t, r.app.AdjustMaxSeats(ctx))
+	require.NoError(t, r.app.AdjustMaxSeats(ctx))
+
+	messages := r.chat.Messages()[posted:]
+	require.Len(t, messages, 2)
+	assert.Equal(t, "人数が減ったため席を減らします↘ 必要な場合は席を移動してもらうことがあります。", messages[0])
+	assert.Contains(t, messages[1], "@一般席の人 さんが席を移動しました")
+	assert.Contains(t, r.seatOf(chatGeneral), "1番 ")
+	assert.Contains(t, r.seatOf(chatViewer), "4番 ")
+	r.requireSeatCounts(seatcapacity.Seats{General: 4, Member: 4}, seatcapacity.Seats{General: 2, Member: 4})
+}

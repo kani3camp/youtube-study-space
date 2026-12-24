@@ -20,6 +20,7 @@ import (
 	"app.modules/core/i18n"
 	i18nmsg "app.modules/core/i18n/typed"
 	"app.modules/core/repository"
+	"app.modules/core/studyspaceerror"
 	"app.modules/core/timeutil"
 	"app.modules/core/utils"
 	"app.modules/core/workspaceapp/presenter"
@@ -762,6 +763,19 @@ func TestForceMoveFailureDoesNotAnnounceMove(t *testing.T) {
 	require.Len(t, messages, 2)
 	assert.Equal(t, announcement, messages[0])
 	assert.Contains(t, messages[1], "1→2番席")
+}
+
+// 席数の削減と違ってやり直しを見込まない強制移動では、移動先の空席がなければ、本人と呼び出し元の両方へ失敗を返す。
+func TestForceMoveWithoutVacantSeatReportsFailure(t *testing.T) {
+	now := time.Date(2026, 10, 24, 12, 0, 0, 0, timeutil.JapanLocation())
+	ctx := context.Background()
+	repo, snapshot := longSittingRaceFixture(t, now)
+	require.NoError(t, repo.UpdateMaxSeats(ctx, nil, 1))
+	app := newRaceApp(repo, raceConstants, func() time.Time { return now })
+
+	require.ErrorIs(t, app.OrganizeDBForceMove(ctx, []repository.SeatDoc{snapshot}, false), studyspaceerror.ErrNoSeatAvailable)
+
+	assert.Equal(t, []string{i18nmsg.CommandError(snapshot.UserDisplayName)}, app.chat.Messages())
 }
 
 // 退室コマンドと自動退室が重なっても退室は1回だけ行われ、作業時間は二重に加算されない。

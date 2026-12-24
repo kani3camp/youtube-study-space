@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"slices"
 	"time"
 	"unicode/utf8"
@@ -119,7 +120,11 @@ func (app *WorkspaceApp) enterOrMoveSeat(ctx context.Context, inOption *utils.In
 			if option.IsSeatIDSet {
 				// 0番席だったら最小番号の空席に決定
 				if option.SeatID == 0 {
-					seatID, err := app.MinAvailableSeatIDForUser(ctx, tx, app.ProcessedUserID, isTargetMemberSeat)
+					maxSeatID := math.MaxInt
+					if systemMove != nil {
+						maxSeatID = systemMove.maxSeatID
+					}
+					seatID, err := app.MinAvailableSeatIDForUser(ctx, tx, app.ProcessedUserID, maxSeatID, isTargetMemberSeat)
 					if err != nil {
 						return fmt.Errorf("in app.MinAvailableSeatIDForUser(): %w", err)
 					}
@@ -406,10 +411,11 @@ func (app *WorkspaceApp) enterOrMoveSeat(ctx context.Context, inOption *utils.In
 		slog.InfoContext(ctx, "system seat move skipped", "reason", "seat_no_longer_targeted")
 		return nil
 	}
-	if txErr == nil && systemMove != nil && systemMove.announcement != "" {
-		app.MessageToLiveChat(ctx, systemMove.announcement)
+	if txErr == nil && systemMove != nil {
+		systemMove.announce()
 	}
-	if errors.Is(txErr, errSeatControlPremise) {
+	if errors.Is(txErr, errSeatControlPremise) ||
+		(systemMove != nil && systemMove.retriedIfNoSeat && errors.Is(txErr, studyspaceerror.ErrNoSeatAvailable)) {
 		return txErr
 	}
 	if txErr != nil {

@@ -2,14 +2,17 @@ package workspaceapp
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strconv"
+	"sync"
 
 	"cloud.google.com/go/firestore"
 
 	"app.modules/core/repository"
 	"app.modules/core/seatcapacity"
+	"app.modules/core/studyspaceerror"
 	"app.modules/core/utils"
 )
 
@@ -67,13 +70,44 @@ func (app *WorkspaceApp) exitBeyondLimit(ctx context.Context, maxSeats int, isMe
 	return app.exitCurrentSeat(ctx, seatBeyondLimitMove(maxSeats, isMemberSeat).isTarget)
 }
 
-// seatBeyondLimitMove は、座席数の削減でなくなる席（番号が maxSeats を超える席）に座っている利用者だけを対象とする席移動を返す。
+// seatBeyondLimitMove は、座席数の削減でなくなる席（番号が maxSeats を超える席）に座っている利用者だけを、残る席へ移す席移動を返す。
 func seatBeyondLimitMove(maxSeats int, isMemberSeat bool) systemSeatMove {
 	return systemSeatMove{
 		isTarget: func(currentSeat repository.SeatDoc, isInMemberSeat bool) bool {
 			return isInMemberSeat == isMemberSeat && currentSeat.SeatID > maxSeats
 		},
+		maxSeatID:       maxSeats,
+		retriedIfNoSeat: true,
 	}
+}
+
+// moveUsersBeyondLimit は、座席数の削減でなくなる席にいる人を残る席へ移し、席を減らしてよいかを返す。
+//
+// 残る席の空席がどれも着席制限にかかる人がいたら、残りの人を移さずに false を返す。なくなる席へ移したまま減らすと、
+// その人の席が配信画面に出なくなるためである。希望席数は変えないので、次の確認でやり直す。
+// 見送りが続く間に同じ案内を繰り返さないよう、announcement は、最初の人の移動が確定したときか、減らしてよいと分かったときに投稿する。
+func (app *WorkspaceApp) moveUsersBeyondLimit(ctx context.Context, seats []repository.SeatDoc, maxSeats int, isMemberSeat bool, announcement string) (bool, error) {
+	announce := sync.OnceFunc(func() { app.MessageToLiveChat(ctx, announcement) })
+	move := seatBeyondLimitMove(maxSeats, isMemberSeat)
+	move.announce = announce
+	for _, seat := range seats {
+		if seat.SeatID <= maxSeats {
+			continue
+		}
+		// メンバー席に座っているユーザーはメンバーとして扱う
+		app.SetProcessedUser(seat.UserID, seat.UserDisplayName, seat.UserProfileImageURL, false, false, isMemberSeat)
+		err := app.moveSeatBySystem(ctx, isMemberSeat, move)
+		if errors.Is(err, studyspaceerror.ErrNoSeatAvailable) {
+			slog.InfoContext(ctx, "postponed shrinking seats because a user has no seat to move to",
+				"is_member_seat", isMemberSeat, "seat_id", seat.SeatID, "desired", maxSeats)
+			return false, nil
+		}
+		if err != nil {
+			return false, fmt.Errorf("in moveSeatBySystem(): %w", err)
+		}
+	}
+	announce()
+	return true, nil
 }
 
 // revertDesiredSeatsOverLimit は、希望席数が上限を超えていれば反映せず、希望を現在の席数に戻してオーナーへ知らせる。
@@ -175,15 +209,12 @@ func (app *WorkspaceApp) adjustGeneralSeats(ctx context.Context, constants repos
 				}
 			} else {
 				// 消えてしまう席にいるユーザーを移動させる
-				app.MessageToLiveChat(ctx, "人数が減ったため席を減らします↘ 必要な場合は席を移動してもらうことがあります。")
-				for _, seat := range seats {
-					if seat.SeatID > constants.DesiredMaxSeats {
-						app.SetProcessedUser(seat.UserID, seat.UserDisplayName, seat.UserProfileImageURL, false, false, false)
-						// 移動させる
-						if err := app.moveSeatBySystem(ctx, false, seatBeyondLimitMove(constants.DesiredMaxSeats, false)); err != nil {
-							return fmt.Errorf("in moveSeatBySystem(): %w", err)
-						}
-					}
+				canShrink, err := app.moveUsersBeyondLimit(ctx, seats, constants.DesiredMaxSeats, false, "人数が減ったため席を減らします↘ 必要な場合は席を移動してもらうことがあります。")
+				if err != nil {
+					return fmt.Errorf("in moveUsersBeyondLimit(): %w", err)
+				}
+				if !canShrink {
+					return nil
 				}
 				// max_seatsを更新
 				if err := app.writeSeatCount(ctx, app.Repository.UpdateMaxSeats, constants.DesiredMaxSeats); err != nil {
@@ -249,15 +280,12 @@ func (app *WorkspaceApp) adjustMemberSeats(ctx context.Context, constants reposi
 				}
 			} else {
 				// 消えてしまう席にいるユーザーを移動させる
-				app.MessageToLiveChat(ctx, "人数が減ったためメンバー限定席を減らします↘ 必要な場合は席を移動してもらうことがあります。")
-				for _, seat := range seats {
-					if seat.SeatID > constants.DesiredMemberMaxSeats {
-						app.SetProcessedUser(seat.UserID, seat.UserDisplayName, seat.UserProfileImageURL, false, false, true)
-						// 移動させる
-						if err := app.moveSeatBySystem(ctx, true, seatBeyondLimitMove(constants.DesiredMemberMaxSeats, true)); err != nil {
-							return fmt.Errorf("in moveSeatBySystem(): %w", err)
-						}
-					}
+				canShrink, err := app.moveUsersBeyondLimit(ctx, seats, constants.DesiredMemberMaxSeats, true, "人数が減ったためメンバー限定席を減らします↘ 必要な場合は席を移動してもらうことがあります。")
+				if err != nil {
+					return fmt.Errorf("in moveUsersBeyondLimit(): %w", err)
+				}
+				if !canShrink {
+					return nil
 				}
 				// member_max_seatsを更新
 				if err := app.writeSeatCount(ctx, app.Repository.UpdateMemberMaxSeats, constants.DesiredMemberMaxSeats); err != nil {
