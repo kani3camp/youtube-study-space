@@ -878,3 +878,112 @@ func TestRecentSittingTimeCountsOnlyUntilNow(t *testing.T) {
 	require.Equal(t, 180*time.Minute, recentAt(noon), "退室と再入室が現在より後")
 	require.Equal(t, 180*time.Minute, recentAt(noon.Add(time.Minute)))
 }
+
+type recordingChatBot struct {
+	youtubebot.LiveChatBot
+	last string
+}
+
+func (b *recordingChatBot) PostMessage(_ context.Context, message string) error {
+	b.last = message
+	return nil
+}
+
+// 休憩中の !in の時間指定で、休憩の終わりを延長の上限より後にしている人が !more を送っても、休憩の終わりは早まらず、返信も実際の残り時間と合う。
+func TestMoreKeepsBreakEndBeyondExtensionLimit(t *testing.T) {
+	require.NoError(t, i18n.LoadLocaleFolderFS())
+	in := func(minutes int) func(s *worktimeSimulation) {
+		return func(s *worktimeSimulation) {
+			s.do("!in", func(ctx context.Context) error {
+				return s.app.In(ctx, &utils.InOption{MinWorkOrderOption: &utils.MinWorkOrderOption{IsDurationMinSet: true, DurationMin: minutes}})
+			})
+		}
+	}
+	for name, option := range map[string]*utils.MoreOption{
+		"時間の指定あり": {IsDurationMinSet: true, DurationMin: 10},
+		"時間の指定なし": {},
+	} {
+		t.Run(name, func(t *testing.T) {
+			start := time.Date(2026, 12, 28, 12, 0, 0, 0, timeutil.JapanLocation())
+			s := newWorktimeSimulation(t, start)
+			chat := &recordingChatBot{}
+			s.app.LiveChatBot = chat
+			in(180)(s)
+			s.advance(start.Add(10 * time.Minute))
+			s.do("!break 30", func(ctx context.Context) error {
+				return s.app.Break(ctx, &utils.BreakOption{IsDurationMinSet: true, DurationMin: 30})
+			})
+			in(150)(s) // 休憩の開始から150分。延長の上限は120分
+			before, _ := s.seat()
+			require.True(t, before.CurrentStateUntil.Equal(start.Add(160*time.Minute)), "休憩の終わり %v", before.CurrentStateUntil)
+
+			s.do("!more", func(ctx context.Context) error { return s.app.More(ctx, option) })
+
+			after, _ := s.seat()
+			require.True(t, after.CurrentStateUntil.Equal(before.CurrentStateUntil), "休憩の終わり %v", after.CurrentStateUntil)
+			require.True(t, after.Until.Equal(before.Until), "自動退室 %v", after.Until)
+			require.Equal(t, "@利用者 さん、延長できる最大の時間に設定します☕休憩時間を0分延長しました。作業再開まで残り150分です☕現在10分入室中、自動退室まで残り170分です⏳", chat.last)
+		})
+	}
+}
+
+// 休憩中の席の移動で終わりに秒の端数ができても、!more は休憩の終わりと自動退室を、休憩の開始から上限の時刻より後にしない。
+func TestMoreStopsAtBreakLimitAfterMoveWithSeconds(t *testing.T) {
+	require.NoError(t, i18n.LoadLocaleFolderFS())
+	start := time.Date(2026, 12, 28, 12, 0, 0, 0, timeutil.JapanLocation())
+	s := newWorktimeSimulation(t, start)
+	enter := func(seatID, minutes int) {
+		s.do("!in", func(ctx context.Context) error {
+			return s.app.In(ctx, &utils.InOption{IsSeatIDSet: true, SeatID: seatID, MinWorkOrderOption: &utils.MinWorkOrderOption{IsDurationMinSet: true, DurationMin: minutes}})
+		})
+	}
+	enter(1, 60)
+	s.advance(start.Add(10 * time.Minute))
+	limit := s.now.Add(120 * time.Minute)
+	s.do("!break 120", func(ctx context.Context) error {
+		return s.app.Break(ctx, &utils.BreakOption{IsDurationMinSet: true, DurationMin: 120})
+	})
+	s.advance(s.now.Add(30 * time.Second))
+	enter(2, 119)
+	moved, _ := s.seat()
+	require.Equal(t, 2, moved.SeatID)
+	require.True(t, moved.CurrentStateUntil.Equal(limit.Add(-30*time.Second)), "休憩の終わり %v", moved.CurrentStateUntil)
+	require.True(t, moved.Until.Equal(limit.Add(-30*time.Second)), "自動退室 %v", moved.Until)
+
+	s.do("!more 1", func(ctx context.Context) error {
+		return s.app.More(ctx, &utils.MoreOption{IsDurationMinSet: true, DurationMin: 1})
+	})
+
+	extended, _ := s.seat()
+	require.True(t, extended.CurrentStateUntil.Equal(limit), "休憩の終わり %v", extended.CurrentStateUntil)
+	require.True(t, extended.Until.Equal(limit), "自動退室 %v", extended.Until)
+}
+
+// 分単位の休憩の !more は、指定した分数か、上限までの分数を延長して返信する。
+func TestMoreRepliesExtendedBreakMinutes(t *testing.T) {
+	require.NoError(t, i18n.LoadLocaleFolderFS())
+	for name, tt := range map[string]struct {
+		option *utils.MoreOption
+		want   string
+	}{
+		"上限より前":  {&utils.MoreOption{IsDurationMinSet: true, DurationMin: 10}, "@利用者 さん、休憩時間を10分延長しました。作業再開まで残り40分です☕現在10分入室中、自動退室まで残り170分です⏳"},
+		"上限ちょうど": {&utils.MoreOption{IsDurationMinSet: true, DurationMin: 90}, "@利用者 さん、休憩時間を90分延長しました。作業再開まで残り120分です☕現在10分入室中、自動退室まで残り170分です⏳"},
+		"上限を超える": {&utils.MoreOption{IsDurationMinSet: true, DurationMin: 91}, "@利用者 さん、延長できる最大の時間に設定します☕休憩時間を90分延長しました。作業再開まで残り120分です☕現在10分入室中、自動退室まで残り170分です⏳"},
+		"指定なし":   {&utils.MoreOption{}, "@利用者 さん、延長できる最大の時間に設定します☕休憩時間を90分延長しました。作業再開まで残り120分です☕現在10分入室中、自動退室まで残り170分です⏳"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := newWorktimeSimulation(t, time.Date(2026, 12, 28, 12, 0, 0, 0, timeutil.JapanLocation()))
+			chat := &recordingChatBot{}
+			s.app.LiveChatBot = chat
+			s.do("!in", func(ctx context.Context) error {
+				return s.app.In(ctx, &utils.InOption{MinWorkOrderOption: &utils.MinWorkOrderOption{IsDurationMinSet: true, DurationMin: 180}})
+			})
+			s.advance(s.now.Add(10 * time.Minute))
+			s.do("!break 30", func(ctx context.Context) error {
+				return s.app.Break(ctx, &utils.BreakOption{IsDurationMinSet: true, DurationMin: 30})
+			})
+			s.do("!more", func(ctx context.Context) error { return s.app.More(ctx, tt.option) })
+			require.Equal(t, tt.want, chat.last)
+		})
+	}
+}
