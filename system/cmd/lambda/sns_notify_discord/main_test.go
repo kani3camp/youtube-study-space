@@ -97,6 +97,8 @@ func TestHandlerInitializationErrorsDoNotExposeDependencyPayload(t *testing.T) {
 	}{
 		{name: "firestore option", optionErr: errors.New(privateValue), wantClass: "firestore_option_failed"},
 		{name: "workspace init", initErr: errors.New(privateValue), wantClass: "workspace_init_failed"},
+		// 準備の時間切れを成功で終えると、Lambda が再試行せず、元の知らせが届かないまま消える。
+		{name: "workspace init deadline", initErr: fmt.Errorf("%s: %w", privateValue, context.DeadlineExceeded), wantClass: "deadline_exceeded"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var logs bytes.Buffer
