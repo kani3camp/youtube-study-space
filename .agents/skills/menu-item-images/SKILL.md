@@ -15,6 +15,8 @@ description: YouTube Study Space の「!order」メニューに載せるアイ�
 - 新しい画像生成モデルや SVG 化の手段が出たと分かった。
 - スクリプトが動かない、または描写の工夫では直らない品質の問題が繰り返し出る。
 
+どれにも当てはまらなければ、いまの方法でそのまま作ってよい。
+
 見直しでは、固定のベンチマーク 5 品（[`references/benchmark.tsv`](references/benchmark.tsv)）をいまの方法と候補の方法で作り、`scripts/compare_methods.py` で既存品と並べて比べる。切り替えるかどうかは管理人の確認を取ってから決める。
 
 ## 前提

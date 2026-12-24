@@ -39,7 +39,7 @@ func startFakeDiscord(t *testing.T, fake *fakeDiscord) *DiscordBot {
 	discordgo.EndpointChannels = server.URL + "/channels/"
 	t.Cleanup(func() { discordgo.EndpointChannels = previous })
 
-	bot, err := NewDiscordBot("synthetic-token", "synthetic-channel")
+	bot, err := NewDiscordBot("synthetic-token", "synthetic-channel", "")
 	require.NoError(t, err)
 	return bot
 }

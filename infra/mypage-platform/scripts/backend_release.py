@@ -27,13 +27,13 @@ REGISTRY = ('https://artifactregistry.googleapis.com/v1/projects/' + c.PROJECT +
 
 
 CALLER = c.IMAGE_COMPONENTS['api']['caller']
-if CALLER not in hosting.CALLERS or CALLER != c.RELEASES['backend']['caller']:
+if CALLER != c.RELEASES['backend']['caller']:
     raise ValueError('backend-caller')
 
 
 def context(env):
     hosting.context(env | {'MYPAGE_HOSTING_EXPECTED_SHA': env.get('MYPAGE_BACKEND_EXPECTED_SHA', '')},
-                    caller=CALLER)
+                    component='backend')
     c.need(not any(env.get(key) for key in ('AWS_ACCESS_KEY_ID', 'AWS_SECRET_ACCESS_KEY',
                                           'AWS_SESSION_TOKEN')), 'backend-no-state-credentials')
     digest = env.get('MYPAGE_BACKEND_IMAGE_DIGEST', '')
@@ -69,8 +69,7 @@ def publish_target(env):
     output = env.get('GITHUB_OUTPUT')
     if output:
         with open(output, 'a', encoding='utf-8') as stream:
-            stream.write('service_account=' + c.release_account('backend') + '\n')
-            stream.write('project=' + c.PROJECT + '\n')
+            stream.writelines(key + '=' + value + '\n' for key, value in c.auth_outputs(env, 'backend').items())
 
 
 def receipt(env):

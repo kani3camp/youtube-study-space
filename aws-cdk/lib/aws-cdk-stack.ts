@@ -807,8 +807,10 @@ export class AwsCdkStack extends cdk.Stack {
 			{
 				deployOptions: {
 					stageName: 'default',
-					dataTraceEnabled: true,
-					loggingLevel: aws_apigateway.MethodLoggingLevel.INFO,
+					// NOTE: 要求・応答の全文を実行ログに残さない。INFO は成功した要求も含む全イベントを
+					// 記録するので、エラーだけを残す ERROR にする。成功した要求はアクセスログで追う。
+					dataTraceEnabled: false,
+					loggingLevel: aws_apigateway.MethodLoggingLevel.ERROR,
 					accessLogDestination: new aws_apigateway.LogGroupLogDestination(
 						restApiLogAccessLogGroup,
 					),

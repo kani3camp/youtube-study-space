@@ -16,7 +16,8 @@ export type Seat = {
 	work_name: string
 	entered_at: Timestamp
 	until: Timestamp
-	appearance: SeatAppearance
+	/** null は、保存された外見を読めなかったことを表す。 */
+	appearance: SeatAppearance | null
 	menu_code: string
 	state: SeatState
 	current_state_started_at: Timestamp

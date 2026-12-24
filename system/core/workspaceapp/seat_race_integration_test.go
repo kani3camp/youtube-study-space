@@ -474,14 +474,13 @@ func TestInRaceWithForceMoveKeepsSingleSeat(t *testing.T) {
 	ctx := context.Background()
 
 	for _, tt := range []struct {
-		name            string
-		order           raceOrder
-		wantFromSeatID  int
-		wantForceMoved  bool
-		wantSegmentRows int
+		name           string
+		order          raceOrder
+		wantFromSeatID int
+		wantForceMoved bool
 	}{
-		{"強制移動が先に確定: 移動後の席から本人の指定席へ移動する", interruptFirst, 2, true, 2},
-		{"本人の移動が先に確定: 強制移動は行わない", operationFirst, 1, false, 1},
+		{"強制移動が先に確定: 移動後の席から本人の指定席へ移動する", interruptFirst, 2, true},
+		{"本人の移動が先に確定: 強制移動は行わない", operationFirst, 1, false},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			repo, snapshot := longSittingRaceFixture(t, now)
@@ -511,7 +510,8 @@ func TestInRaceWithForceMoveKeepsSingleSeat(t *testing.T) {
 			user, err := repo.ReadUser(ctx, nil, snapshot.UserID)
 			require.NoError(t, err)
 			assert.Equal(t, int(now.Sub(snapshot.EnteredAt).Seconds()), user.TotalStudySec, "作業時間は1回だけ加算される")
-			assert.Equal(t, tt.wantSegmentRows, countDocsOfUser(t, repo, repository.WorkSegments, snapshot.UserID))
+			// 強制移動と本人の移動は同じ時刻なので、2番席の区間は長さがなく、記録しない。
+			assert.Equal(t, 1, countDocsOfUser(t, repo, repository.WorkSegments, snapshot.UserID))
 		})
 	}
 }

@@ -136,7 +136,11 @@ def readback(number):
     policy = command('gcloud', ['iam', 'service-accounts', 'get-iam-policy', ACCOUNT, *common])
     expected_member = ('principal://iam.googleapis.com/projects/' + number + '/locations/global/workloadIdentityPools/' +
                        POOL + '/subject/340900071:' + ENVIRONMENT + ':54093651')
-    c.need(policy.get('bindings') == [{'role': 'roles/iam.workloadIdentityUser', 'members': [expected_member]}],
+    # DEV 専用の入口を有効にすると、dev_dispatch_identity.py が許可リストの member を足す。
+    federation = policy.get('bindings', [])
+    c.need(len(federation) == 1 and federation[0].get('role') == 'roles/iam.workloadIdentityUser' and
+           not federation[0].get('condition') and
+           set(federation[0]['members']) in ({expected_member}, {expected_member, *c.dev_dispatch_members('backend')}),
            'backend-bootstrap-federation-readback')
     env_url = 'repos/' + c.REPOSITORY + '/environments/' + ENVIRONMENT
     environment = command('gh', ['api', env_url])

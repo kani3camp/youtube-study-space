@@ -4,6 +4,7 @@ import {
 	type SystemConstants,
 } from './firestore'
 import { MonitorConfigMissingError } from './monitor-access-issues'
+import { InvalidSeatAppearanceError } from './seat-appearance-schema'
 import {
 	InvalidWorkNameTrendError,
 	isValidWorkNameTrend,
@@ -93,22 +94,50 @@ type SeatsSnapshotLike = {
 }
 
 /**
- * `seats` / `member-seats` コレクションのスナップショットを座席配列に変換して通知する。
+ * `seats` / `member-seats` コレクションのスナップショットを、座席配列に変換して通知する関数を作る。
  * onSnapshot の next コールバック内の例外はエラーコールバックに転送されないため、
- * 非対応スキーマ等で data() が例外を投げた場合は onReadError に通知する。
+ * data() が例外を投げた場合は onReadError に通知する。
+ * 外見だけが読めない席は、人数と席番号が変わらないよう、外見なしで残す。席番号と理由は、
+ * その席の外見が読めない間に1回だけ console に出す。
  */
-export const handleSeatsSnapshot = (
-	snapshot: SeatsSnapshotLike,
-	onSeats: (seats: Seat[]) => void,
-	onReadError: (error: unknown) => void,
-): void => {
-	let seats: Seat[]
-	try {
-		seats = snapshot.docs.map((doc) => doc.data())
-	} catch (error) {
-		console.error('failed to read seats snapshot', error)
-		onReadError(error)
-		return
+export const createSeatsSnapshotHandler = (
+	collectionName: 'seats' | 'member-seats',
+) => {
+	let reportedSeatIds = new Set<number>()
+
+	return (
+		snapshot: SeatsSnapshotLike,
+		onSeats: (seats: Seat[]) => void,
+		onReadError: (error: unknown) => void,
+	): void => {
+		const unreadableSeatIds = new Set<number>()
+		const readSeat = (doc: { data: () => Seat }): Seat => {
+			try {
+				return doc.data()
+			} catch (error) {
+				if (!(error instanceof InvalidSeatAppearanceError)) {
+					throw error
+				}
+				const { seat, issue } = error
+				unreadableSeatIds.add(seat.seat_id)
+				if (!reportedSeatIds.has(seat.seat_id)) {
+					console.error(
+						`Showing ${collectionName}/${seat.seat_id.toString()} without its appearance (${issue})`,
+					)
+				}
+				return seat
+			}
+		}
+
+		let seats: Seat[]
+		try {
+			seats = snapshot.docs.map(readSeat)
+		} catch (error) {
+			console.error('failed to read seats snapshot', error)
+			onReadError(error)
+			return
+		}
+		reportedSeatIds = unreadableSeatIds
+		onSeats(seats)
 	}
-	onSeats(seats)
 }

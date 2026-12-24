@@ -143,7 +143,7 @@ func TestConfigureDevTreatAllChatAsMembersUsesConnectedFirestoreProject(t *testi
 			require.NoError(t, err)
 			t.Cleanup(func() { assert.NoError(t, store.FirestoreClient().Close()) })
 
-			connected, err := connectedFirestoreProjectID(store.FirestoreClient())
+			connected, err := repository.ConnectedProjectID(store.FirestoreClient())
 			require.NoError(t, err)
 			require.Equal(t, tt.wantConnectedProjectID, connected, "SDK が実際に選んだ接続先")
 
@@ -151,11 +151,6 @@ func TestConfigureDevTreatAllChatAsMembersUsesConnectedFirestoreProject(t *testi
 			assert.Equal(t, tt.want, got)
 		})
 	}
-}
-
-func TestConnectedFirestoreProjectIDRejectsMissingClient(t *testing.T) {
-	_, err := connectedFirestoreProjectID(nil)
-	assert.Error(t, err)
 }
 
 // writeDummyServiceAccountFile は、外部へ通信しないダミーのサービスアカウント認証情報ファイルを作る。

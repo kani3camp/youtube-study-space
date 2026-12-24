@@ -45,7 +45,7 @@ func TestDiscordBotNeverTriggersMentions(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			bot, err := NewDiscordBot("synthetic-token", "synthetic-channel")
+			bot, err := NewDiscordBot("synthetic-token", "synthetic-channel", "")
 			require.NoError(t, err)
 			var sent map[string]any
 			bot.client.Transport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
@@ -71,7 +71,7 @@ func TestDiscordBotNeverTriggersMentions(t *testing.T) {
 
 // 送信リクエストには呼び出し元の context が渡り、キャンセル済みなら送信せずにそのエラーを返す。
 func TestDiscordBotSendMessageHonorsContext(t *testing.T) {
-	bot, err := NewDiscordBot("synthetic-token", "synthetic-channel")
+	bot, err := NewDiscordBot("synthetic-token", "synthetic-channel", "")
 	require.NoError(t, err)
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
@@ -102,7 +102,7 @@ func TestDiscordBotSendMessage_RateLimit(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
-				bot, err := NewDiscordBot("synthetic-token", "synthetic-channel")
+				bot, err := NewDiscordBot("synthetic-token", "synthetic-channel", "")
 				require.NoError(t, err)
 				requests := 0
 				bot.client.Transport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
@@ -149,7 +149,7 @@ func TestDiscordBotSendMessage_RateLimit(t *testing.T) {
 // Discord の一時的な不調（502）は、次に送れるまでの時間を知らせてきても、待たずにやり直す。
 func TestDiscordBotSendMessage_BadGatewayRetriesWithoutWaiting(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		bot, err := NewDiscordBot("synthetic-token", "synthetic-channel")
+		bot, err := NewDiscordBot("synthetic-token", "synthetic-channel", "")
 		require.NoError(t, err)
 		requests := 0
 		bot.client.Transport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
@@ -174,7 +174,7 @@ func TestDiscordBotSendMessage_BadGatewayRetriesWithoutWaiting(t *testing.T) {
 
 func TestDiscordBotSendMessage_StopsWaitingWhenCanceled(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		bot, err := NewDiscordBot("synthetic-token", "synthetic-channel")
+		bot, err := NewDiscordBot("synthetic-token", "synthetic-channel", "")
 		require.NoError(t, err)
 		bot.client.Transport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
 			return &http.Response{

@@ -45,6 +45,15 @@ type failingChatBot struct {
 	recordingLiveChatBot
 	banErr error
 	banned []string
+	// postErr を設定すると、投稿が失敗する。
+	postErr error
+}
+
+func (b *failingChatBot) PostMessage(ctx context.Context, message string) error {
+	if b.postErr != nil {
+		return b.postErr
+	}
+	return b.recordingLiveChatBot.PostMessage(ctx, message)
 }
 
 func (b *failingChatBot) BanUser(_ context.Context, userID string) error {
@@ -329,6 +338,92 @@ func TestProcessMessageSuggestsOutOnlyOnFirstEntry(t *testing.T) {
 		assert.Contains(t, again, "作業を始めました")
 		assert.NotContains(t, again, hint, "2回目の入室")
 	}
+}
+
+// メンバー限定ルームの案内は、メンバーが一般席へ新しく入室したときだけ、30日に1回まで足す。
+// 初めての入室では退室の方法を優先し、席の移動とメンバー席への入室では出さない。
+func TestProcessMessageSuggestsMemberRoomToMemberInGeneralSeat(t *testing.T) {
+	r := newChatRoom(t)
+	moderator := chatModerator
+	moderator.member = true
+	leave := func(user chatUser) {
+		r.now = r.now.Add(10 * time.Minute)
+		r.mustSay(user, "!out")
+		r.now = r.now.Add(10 * time.Minute)
+	}
+
+	for _, user := range []chatUser{chatMember, chatViewer, moderator} {
+		first := r.mustSay(user, "!in")
+		assert.Contains(t, first, "作業を始めました")
+		assert.NotContains(t, first, memberRoomHintJA, "初めての入室")
+		leave(user)
+	}
+	for _, user := range []chatUser{chatViewer, moderator} {
+		reply := r.mustSay(user, "!in")
+		assert.Contains(t, reply, "作業を始めました")
+		assert.NotContains(t, reply, memberRoomHintJA, "メンバーでない人とモデレーター")
+		leave(user) // おまかせの席が、この後で番号を指定する席をふさがないようにする。
+	}
+
+	reply := r.mustSay(chatMember, "/1")
+	assert.Contains(t, reply, "作業を始めました")
+	assert.NotContains(t, reply, memberRoomHintJA, "メンバー席への入室")
+	r.now = r.now.Add(10 * time.Minute)
+	reply = r.mustSay(chatMember, "!3")
+	assert.Contains(t, reply, "席を移動しました")
+	assert.NotContains(t, reply, memberRoomHintJA, "メンバー席から一般席への移動")
+	leave(chatMember)
+
+	const entered = "@メンバー席の人 さんが作業を始めました🔥（最大120分、3番席）"
+	assert.Equal(t, entered+memberRoomHintJA, r.mustSay(chatMember, "!3"), "一般席への新しい入室")
+	leave(chatMember)
+	assert.Equal(t, entered, r.mustSay(chatMember, "!3"), "30日以内の2回目")
+}
+
+// 投稿に失敗した回も30日の枠を使い、すぐ後の入室では出さない。入室は成功したままにする。
+func TestProcessMessageMemberRoomHintIsNotRetriedAfterPostFailure(t *testing.T) {
+	r := newChatRoom(t)
+	r.enterAndLeave(chatMember, "!1")
+
+	r.chat.postErr = errors.New("synthetic post failure")
+	replies, err := r.say(chatMember, "!1")
+	require.NoError(t, err)
+	assert.Empty(t, replies)
+	assert.NotEmpty(t, r.seatOf(chatMember), "投稿に失敗しても入室している")
+
+	r.chat.postErr = nil
+	r.now = r.now.Add(10 * time.Minute)
+	r.mustSay(chatMember, "!out")
+	r.now = r.now.Add(10 * time.Minute)
+	assert.Equal(t, "@メンバー席の人 さんが作業を始めました🔥（最大120分、1番席）", r.mustSay(chatMember, "!1"))
+}
+
+// 席番号の案内が出た入室では譲り、その後の別の入室でメンバー限定ルームの案内を出す。
+func TestProcessMessageMemberRoomHintFollowsSeatNumberHintOnLaterEntry(t *testing.T) {
+	r := newChatRoom(t)
+	r.mustSay(chatGeneral, "!4") // おまかせの席が4番になると席番号の案内が出ないため、ほかの人で埋める。
+	r.enterAndLeave(chatMember, "!1")
+
+	replies, err := r.say(chatMember, "!in 4")
+	require.NoError(t, err)
+	require.Len(t, replies, 2)
+	assert.Contains(t, replies[0], "作業を始めました")
+	assert.NotContains(t, replies[0], memberRoomHintJA)
+	assert.Contains(t, replies[1], "「!4」", "席番号の案内")
+
+	r.now = r.now.Add(10 * time.Minute)
+	r.mustSay(chatMember, "!out")
+	r.now = r.now.Add(10 * time.Minute)
+	assert.Equal(t, "@メンバー席の人 さんが作業を始めました🔥（最大120分、1番席）"+memberRoomHintJA, r.mustSay(chatMember, "!1"))
+}
+
+// enterAndLeave は user を入室させ、10分後に退室させて、さらに10分進める。
+func (r *chatRoom) enterAndLeave(user chatUser, command string) {
+	r.t.Helper()
+	require.Contains(r.t, r.mustSay(user, command), "作業を始めました")
+	r.now = r.now.Add(10 * time.Minute)
+	r.mustSay(user, "!out")
+	r.now = r.now.Add(10 * time.Minute)
 }
 
 // enterTargets は、発言者とは別の2人を、一般席1番とメンバー席1番に座らせ、10分進める。

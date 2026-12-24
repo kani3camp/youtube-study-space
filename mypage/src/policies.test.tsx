@@ -198,7 +198,7 @@ describe('public policy rendering', () => {
 			'このポリシーは、マイページを利用する方だけでなく、本サービスのYouTubeのライブ配信のチャットに投稿する方（本サービスのコマンドを使わない方を含みます）や、メンバーシップへの加入・スーパーチャットなどの支援を行う方にも適用されます。',
 		)
 	})
-	it('discloses moderation notifications to Discord, their retention and deletion', () => {
+	it('discloses moderation notifications to an external chat service, their retention and deletion', () => {
 		const html = markup(<PrivacyPolicy config={unset} />)
 		const notifications = html
 			.split(
@@ -206,7 +206,7 @@ describe('public policy rendering', () => {
 			)[1]
 			?.split('<h2>第9節')[0]
 		expect(notifications).toContain(
-			'Discord（米国のDiscord Inc.が提供するチャットサービス）',
+			'米国の事業者が提供する外部のチャットサービスを使って',
 		)
 		// 宛先ごとの通知の項目は docs/privacy/bot-discord-notification-inventory.md の棚卸しに合わせる。
 		const [toModerators, toOperator] = (
@@ -255,16 +255,18 @@ describe('public policy rendering', () => {
 			'支援の情報（金額、コメントなど）。運営者への通知に使います（<a href="#operator-notifications">第8節</a>）',
 		)
 		const services = html.split('<h2>第9節')[1]?.split('<h2>第10節')[0]
-		expect(services).toContain('<li>Discord</li>')
+		expect(services).toContain(
+			'<li>運営者・モデレーターへの通知に使うチャットサービス</li>',
+		)
 		const retention = html.split('<h2>第10節')[1]?.split('<h2>第11節')[0]
 		expect(retention).toContain(
-			'は、Discord上に保存されます。通知は自動では削除されないため、チャンネルの表示名、チャンネルID、発言の本文など、YouTubeから取得した情報を含む通知は、運営者が取得から30日以内に削除します。',
+			'は、外部のチャットサービス上に保存されます。チャンネルの表示名、チャンネルID、発言の本文など、YouTubeから取得した情報を含む通知は、運営者が取得から30日以内に削除します。',
 		)
 		const deletion = html
 			.split('第12節 保存データの削除')[1]
 			?.split('<h2>第13節')[0]
 		expect(deletion).toContain(
-			'バックアップ、運営者・モデレーターへの通知などの複製も削除対象として確認します。',
+			'バックアップなどの複製や、運営者・モデレーターへの通知も削除対象として確認します。',
 		)
 	})
 	it('names the United States for foreign providers and offers the legally required information on request', () => {
@@ -276,6 +278,16 @@ describe('public policy rendering', () => {
 			'OpenAIは米国の事業者です。送信した情報は米国で取り扱われる場合があります。この送信は、個人情報の保護に関する法律に定める外国にある第三者への提供（取り扱いを委託する場合を含みます）に当たる場合があります。',
 		)
 		expect(sending).toContain('法令で定める情報は、ご請求に応じて提供します。')
+		const notifications = html
+			.split('<h3 id="operator-notifications">')[1]
+			?.split('<h2>第9節')[0]
+		expect(notifications).toContain(
+			'通知は米国で取り扱われる場合があります。この送信は、個人情報の保護に関する法律に定める外国にある第三者への提供（取り扱いを委託する場合を含みます）に当たる場合があります。提供する事業者の名前、その事業者が講じている個人情報の保護のための措置、米国の個人情報の保護に関する制度など、法令で定める情報は、ご請求に応じて提供します。ご請求は',
+		)
+		const purposes = html.split('<h2>第3節')[1]?.split('<h2>第4節')[0]
+		expect(purposes).toContain(
+			'<li>メンバーシップへの加入やスーパーチャットなどの支援を確認するため</li>',
+		)
 		const safeguards = html.split('<h2>第14節')[1]?.split('<h2')[0]
 		expect(safeguards).toContain(
 			'国外で情報を取り扱う場合の安全管理（外的環境の把握）：',
@@ -430,7 +442,7 @@ describe('public policy rendering', () => {
 			'施行日：<time dateTime="2026-11-22">2026-11-22</time>',
 		)
 		expect(privacy).toContain(
-			'最終改定日：<time dateTime="2026-12-20">2026-12-20</time>',
+			'最終改定日：<time dateTime="2026-12-22">2026-12-22</time>',
 		)
 		expect(terms).toContain(
 			'施行日：<time dateTime="2026-11-22">2026-11-22</time>',
@@ -441,7 +453,7 @@ describe('public policy rendering', () => {
 		const html = markup(<PrivacyPolicy config={unset} />)
 		const terms = markup(<TermsOfUse config={unset} />)
 		expect(html).toContain(
-			'ライブチャットのメッセージは指示の解析や、使い方の案内が必要かどうかの判定などに利用します。',
+			'ライブチャットのメッセージは、指示の解析、使い方の案内が必要かどうかの判定、ライブチャットの秩序の維持などに利用します。',
 		)
 		const purposes = html.split('<h2>第3節')[1]?.split('<h2>第4節')[0]
 		expect(purposes).toContain(

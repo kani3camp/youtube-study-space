@@ -52,6 +52,8 @@ type WorkspaceApp struct {
 	missingPrefixHints replylimit.Limiter
 	// firstChatWelcomes は、初めての発言への案内の返信頻度を制限する（メモリ上のみ）。付け忘れの案内とは枠を分ける。
 	firstChatWelcomes replylimit.Limiter
+	// memberRoomHints は、一般席に入室したメンバーへの、メンバー限定ルームの案内の頻度を制限し、回数を数える（メモリ上のみ）。
+	memberRoomHints memberRoomHints
 
 	// commandRates は、同じ人が短い間に大量に送ったコマンドを数える（メモリ上のみ）。
 	commandRates commandRateLimiter
@@ -159,6 +161,30 @@ func initRead[T any](ctx context.Context, read func(ctx context.Context) (T, err
 	return read(ctx)
 }
 
+type discordBots struct {
+	alertOwner      moderatorbot.MessageBot
+	alertModerators moderatorbot.MessageBot
+	logModerators   moderatorbot.MessageBot
+}
+
+// newDiscordBots は、3つの宛先へ送る Bot を作る。どの宛先でも、DEV からの通知には先頭に開発用の印が付く。
+func newDiscordBots(ctx context.Context, client repository.DBClient, credentials repository.CredentialsConfigDoc) (discordBots, error) {
+	label := moderatorbot.EnvironmentLabel(ctx, client)
+	alertOwner, err := moderatorbot.NewDiscordBot(credentials.DiscordOwnerBotToken, credentials.DiscordOwnerBotTextChannelID, label)
+	if err != nil {
+		return discordBots{}, fmt.Errorf("create owner Discord bot: %w", err)
+	}
+	alertModerators, err := moderatorbot.NewDiscordBot(credentials.DiscordSharedBotToken, credentials.DiscordSharedBotTextChannelID, label)
+	if err != nil {
+		return discordBots{}, fmt.Errorf("create moderators Discord bot: %w", err)
+	}
+	logModerators, err := moderatorbot.NewDiscordBot(credentials.DiscordSharedBotToken, credentials.DiscordSharedBotLogChannelID, label)
+	if err != nil {
+		return discordBots{}, fmt.Errorf("create moderators log Discord bot: %w", err)
+	}
+	return discordBots{alertOwner: alertOwner, alertModerators: alertModerators, logModerators: logModerators}, nil
+}
+
 func buildWorkspaceApp(ctx context.Context, check constantsCheck, projectID string, clientOption option.ClientOption) (_ *WorkspaceApp, err error) {
 	if err := i18n.LoadLocaleFolderFS(); err != nil {
 		return nil, fmt.Errorf("in LoadLocaleFolderFS(): %w", err)
@@ -194,20 +220,9 @@ func buildWorkspaceApp(ctx context.Context, check constantsCheck, projectID stri
 		return nil, fmt.Errorf("in NewYoutubeLiveChatBot(): %w", err)
 	}
 
-	discordOwnerBot, err := moderatorbot.NewDiscordBot(credentialsDoc.DiscordOwnerBotToken, credentialsDoc.DiscordOwnerBotTextChannelID)
+	discordBots, err := newDiscordBots(ctx, firestoreController.FirestoreClient(), credentialsDoc)
 	if err != nil {
-		return nil, fmt.Errorf("in NewDiscordBot(): %w", err)
-	}
-
-	discordSharedBot, err := moderatorbot.NewDiscordBot(credentialsDoc.DiscordSharedBotToken, credentialsDoc.DiscordSharedBotTextChannelID)
-	if err != nil {
-		return nil, fmt.Errorf("in NewDiscordBot(): %w", err)
-	}
-
-	// discord bot for logging
-	discordSharedLogBot, err := moderatorbot.NewDiscordBot(credentialsDoc.DiscordSharedBotToken, credentialsDoc.DiscordSharedBotLogChannelID)
-	if err != nil {
-		return nil, fmt.Errorf("in NewDiscordBot(): %w", err)
+		return nil, err
 	}
 
 	// core constant values
@@ -268,9 +283,9 @@ func buildWorkspaceApp(ctx context.Context, check constantsCheck, projectID stri
 		Configs:            &configs,
 		Repository:         firestoreController,
 		LiveChatBot:        liveChatBot,
-		alertOwnerBot:      discordOwnerBot,
-		alertModeratorsBot: discordSharedBot,
-		logModeratorsBot:   discordSharedLogBot,
+		alertOwnerBot:      discordBots.alertOwner,
+		alertModeratorsBot: discordBots.alertModerators,
+		logModeratorsBot:   discordBots.logModerators,
 		SortedMenuItems:    sortedMenuItems,
 		nowFunc:            nil,
 
@@ -302,6 +317,42 @@ func (app *WorkspaceApp) currentTime() time.Time {
 		return app.nowFunc()
 	}
 	return timeutil.JstNow()
+}
+
+// maxClockSkew は、Bot と毎分の整理（Lambda）の時計のずれとして合わせる上限。
+// ふだんのずれは数秒までなので、これを超える差は、どちらかの時計か記録の異常とみなす。
+const maxClockSkew = time.Minute
+
+// timeNotBefore は、記録済みの時刻 recordedAt に続く出来事（区間の終わりや、退室の後の入室）の時刻を返す。
+// ふだんは現在時刻を返す。Bot と毎分の整理は別の機械で動くため、相手が先に書いた時刻が、自分の時計では未来になることがある。
+// 現在時刻のまま記録すると区間が逆転したり重なったりして、MyPage がその週の集計を出せなくなるので、recordedAt に合わせる。
+//
+// 差が maxClockSkew を超えるときは合わせない。未来の時刻を、次の記録へ引き継がないためである。
+// recordedAt は、同じトランザクションで読んだ座席か利用者の値を渡す。
+func (app *WorkspaceApp) timeNotBefore(ctx context.Context, recordedAt time.Time) time.Time {
+	now := app.currentTime()
+	skew := recordedAt.Sub(now)
+	if skew <= 0 {
+		return now
+	}
+	if skew > maxClockSkew {
+		slog.WarnContext(ctx, "recorded time is too far in the future", "skew_seconds", int(skew.Seconds()))
+		return now
+	}
+	return recordedAt.In(timeutil.JapanLocation())
+}
+
+// createWorkSegment は、作業・休憩の区間を記録する。
+// 長さのない区間（同じ時刻の操作や、時計のずれで終わりが始まり以前になったもの）は、作業時間が0なので記録しない。
+// MyPage は、終わりが始まりより後でない区間を受け付けない。長さは、Firestore に保存されるマイクロ秒の単位で比べる。
+func (app *WorkspaceApp) createWorkSegment(ctx context.Context, tx *firestore.Transaction, segment repository.WorkSegmentDoc) error {
+	if !segment.EndedAt.Truncate(time.Microsecond).After(segment.StartedAt.Truncate(time.Microsecond)) {
+		return nil
+	}
+	if err := app.Repository.CreateWorkSegmentDoc(ctx, tx, segment); err != nil {
+		return fmt.Errorf("in CreateWorkSegmentDoc: %w", err)
+	}
+	return nil
 }
 
 // RunTransaction は f を Firestore トランザクション内で実行する。

@@ -2,6 +2,7 @@ import { type FC, useMemo } from 'react'
 import { mainContent } from '../styles/MainContent.styles'
 import type { Seat, WorkNameTrend } from '../types/api'
 import BottomBar from './BottomBar'
+import RecoveringErrorBoundary from './RecoveringErrorBoundary'
 import SeatsPage, { type LayoutPageProps } from './SeatsPage'
 
 type RoomPagesProps = {
@@ -13,7 +14,10 @@ type RoomPagesProps = {
 	menuImageMap: Map<string, string>
 }
 
-/** 部屋と下部バーの表示。購読と席数の制御は MainContent が行う。 */
+/**
+ * 部屋と下部バーの表示。購読と席数の制御は MainContent が行う。
+ * 1つの席の異常でほかの部屋まで消えないよう、部屋ごとに例外を受け止める。
+ */
 const RoomPages: FC<RoomPagesProps> = ({
 	pages,
 	currentPageIndex,
@@ -23,18 +27,22 @@ const RoomPages: FC<RoomPagesProps> = ({
 }) => {
 	const layoutPages = useMemo(
 		() =>
-			pages.map((page, index) => (
-				<SeatsPage
-					key={`${page.memberOnly ? 'member' : 'general'}-${page.firstSeatId}`}
-					firstSeatId={page.firstSeatId}
-					roomLayout={page.roomLayout}
-					usedSeats={page.usedSeats}
-					display={page.display}
-					preload={index === (currentPageIndex + 1) % pages.length}
-					memberOnly={page.memberOnly}
-					menuImageMap={menuImageMap}
-				/>
-			)),
+			pages.map((page, index) => {
+				const key = `${page.memberOnly ? 'member' : 'general'}-${page.firstSeatId}`
+				return (
+					<RecoveringErrorBoundary key={key} name={`room ${key}`}>
+						<SeatsPage
+							firstSeatId={page.firstSeatId}
+							roomLayout={page.roomLayout}
+							usedSeats={page.usedSeats}
+							display={page.display}
+							preload={index === (currentPageIndex + 1) % pages.length}
+							memberOnly={page.memberOnly}
+							menuImageMap={menuImageMap}
+						/>
+					</RecoveringErrorBoundary>
+				)
+			}),
 		[pages, currentPageIndex, menuImageMap],
 	)
 
@@ -46,12 +54,14 @@ const RoomPages: FC<RoomPagesProps> = ({
 	return (
 		<div css={mainContent}>
 			{layoutPages}
-			<BottomBar
-				numPeople={seats.length}
-				memberOnlyPages={memberOnlyPages}
-				currentPageIndex={currentPageIndex}
-				workNameTrend={workNameTrend}
-			/>
+			<RecoveringErrorBoundary name="bottom bar">
+				<BottomBar
+					numPeople={seats.length}
+					memberOnlyPages={memberOnlyPages}
+					currentPageIndex={currentPageIndex}
+					workNameTrend={workNameTrend}
+				/>
+			</RecoveringErrorBoundary>
 		</div>
 	)
 }
