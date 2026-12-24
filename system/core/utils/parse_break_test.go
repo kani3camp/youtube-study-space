@@ -322,6 +322,17 @@ func TestParseBreak(t *testing.T) {
 			},
 		},
 		{
+			Name:  "再開（workの後に空白がなければ、全体を作業名にする）",
+			Input: "!resume work英語",
+			Output: &CommandDetails{
+				CommandType: Resume,
+				ResumeOption: WorkNameOption{
+					IsWorkNameSet: true,
+					WorkName:      "work英語",
+				},
+			},
+		},
+		{
 			Name:  "再開（短縮形のwオプション）",
 			Input: "!resume w 英語",
 			Output: &CommandDetails{
