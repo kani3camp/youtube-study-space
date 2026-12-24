@@ -314,8 +314,17 @@ export function createApp(
 					: null
 			setCookieOpen(true)
 		}
+		// ルーターは大文字小文字や末尾の / の違いを区別せずにページを選ぶため、
+		// 画面ごとの判定は、ルーターが選んだルートのパスで行う。
+		// どのルートにも当たらない URL は、そろえずにそのまま扱う。
 		const pathname = useRouterState({
-			select: (state) => state.location.pathname,
+			select: ({ location }): string => {
+				const [, params, route] = router.getMatchedRoutes(location.pathname)
+				// 途中までしか当たらないときは、残りが ** に入る。
+				return route && params['**'] === undefined
+					? route.fullPath
+					: location.pathname
+			},
 		})
 		useLayoutEffect(() => {
 			let stopRouteFocus = () => {}
