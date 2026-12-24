@@ -16,6 +16,11 @@ import (
 
 var ErrDeletionGate = errors.New("owner deletion runbook gate required")
 
+// 発行済みのログイン用トークン（Custom Token）は1時間有効で、APIを止めても、使われるとFirebaseの利用者が作り直される。
+// 削除の保護を始めた後は新しいトークンを渡さないため、保護の開始からこの時間を待てば、残っているトークンは使えない。
+// 5分は時計のずれと、保護の開始と重なった発行の余裕。
+const loginTokenLifetime = time.Hour + 5*time.Minute
+
 const currentAuthTargets = "support-delete-current-auth-targets"
 
 // OwnerDeletionGatesはprivate CLIを実行する所有者が実環境で照合した記録。
@@ -112,6 +117,9 @@ func (a *CurrentDeletionEffects) Apply(ctx context.Context, op supportdelete.Ope
 	case "seat-state", "firestore-primary", "firestore-web", "firestore-oauth", "firestore-support-relations":
 		return (&FirestoreDeletionEffects{Store: a.Store, RestoreGuard: currentGateEffects{a}, Clock: a.Clock}).Apply(ctx, op)
 	case "firebase-auth":
+		if a.Clock().Before(op.Execution.Cutoff.Add(loginTokenLifetime)) {
+			return supportdelete.Evidence{}, ErrDeletionGate
+		}
 		if err = a.authOperation(ctx, op); err != nil {
 			return supportdelete.Evidence{}, err
 		}
