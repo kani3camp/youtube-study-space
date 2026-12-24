@@ -11,7 +11,6 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"cloud.google.com/go/firestore"
 	"golang.org/x/oauth2"
 	"google.golang.org/api/googleapi"
 	"google.golang.org/api/option"
@@ -66,10 +65,6 @@ const defaultReadTimeout = 30 * time.Second
 // （defaultReadTimeout）まで待つ。
 const writeTimeout = 10 * time.Second
 
-// initReadTimeout は、初期化で認証情報を読むときの期限。
-// 止まった読み取りが、Bot の停止の期限まで停止を遅らせたり、次の試行へ進めなくしたりしないようにする。
-const initReadTimeout = 10 * time.Second
-
 const googleTokenURL = "https://accounts.google.com/o/oauth2/token"
 
 // newOAuthConfig は、トークン更新の設定を返す。
@@ -102,52 +97,36 @@ func (b *YoutubeLiveChatBot) withReadTimeout(ctx context.Context) (context.Conte
 	return context.WithTimeout(ctx, timeout)
 }
 
-func NewYoutubeLiveChatBot(liveChatID string, controller repository.Repository, ctx context.Context) (LiveChatBot, error) {
-	var channelYoutubeService *youtube.Service
-	var botYoutubeService *youtube.Service
+// NewYoutubeLiveChatBot は、読み取り済みの credentials で YouTube につなぐ Bot を作る。通信はしない。
+//
+// NOTE: ctx はこの関数が返った後もトークンの更新に使われ続けるため、期限つきのものを渡さない。
+func NewYoutubeLiveChatBot(credentials repository.CredentialsConfigDoc, controller repository.Repository, ctx context.Context) (LiveChatBot, error) {
+	// channel
+	channelConfig := newOAuthConfig(credentials.YoutubeChannelClientID, credentials.YoutubeChannelClientSecret, googleTokenURL)
+	channelToken := &oauth2.Token{
+		TokenType:    "Bearer",
+		RefreshToken: credentials.YoutubeChannelRefreshToken,
+	}
+	channelTokenSource := channelConfig.TokenSource(tokenSourceContext(ctx, defaultReadTimeout), channelToken)
+	channelYoutubeService, err := youtube.NewService(ctx, option.WithTokenSource(channelTokenSource))
+	if err != nil {
+		return nil, fmt.Errorf("create channel YouTube service: %w", err)
+	}
 
-	// NOTE: ctx はこの関数が返った後もトークンの更新に使われ続けるため、期限は読み取りだけに付ける。
-	readCtx, cancel := context.WithTimeout(ctx, initReadTimeout)
-	defer cancel()
-	txErr := controller.FirestoreClient().RunTransaction(readCtx, func(txCtx context.Context, tx *firestore.Transaction) error {
-		credentials, err := controller.ReadCredentialsConfig(txCtx, tx)
-		if err != nil {
-			return fmt.Errorf("read YouTube credentials: %w", err)
-		}
-
-		// channel
-		channelConfig := newOAuthConfig(credentials.YoutubeChannelClientID, credentials.YoutubeChannelClientSecret, googleTokenURL)
-		channelToken := &oauth2.Token{
-			TokenType:    "Bearer",
-			RefreshToken: credentials.YoutubeChannelRefreshToken,
-		}
-		channelTokenSource := channelConfig.TokenSource(tokenSourceContext(ctx, defaultReadTimeout), channelToken)
-		channelClientOption := option.WithTokenSource(channelTokenSource)
-		channelYoutubeService, err = youtube.NewService(ctx, channelClientOption)
-		if err != nil {
-			return fmt.Errorf("create channel YouTube service: %w", err)
-		}
-
-		// bot
-		botConfig := newOAuthConfig(credentials.YoutubeBotClientID, credentials.YoutubeBotClientSecret, googleTokenURL)
-		botToken := &oauth2.Token{
-			TokenType:    "Bearer",
-			RefreshToken: credentials.YoutubeBotRefreshToken,
-		}
-		botTokenSource := botConfig.TokenSource(tokenSourceContext(ctx, defaultReadTimeout), botToken)
-		botClientOption := option.WithTokenSource(botTokenSource)
-		botYoutubeService, err = youtube.NewService(ctx, botClientOption)
-		if err != nil {
-			return fmt.Errorf("create bot YouTube service: %w", err)
-		}
-		return nil
-	})
-	if txErr != nil {
-		return nil, fmt.Errorf("initialize YouTube services: %w", txErr)
+	// bot
+	botConfig := newOAuthConfig(credentials.YoutubeBotClientID, credentials.YoutubeBotClientSecret, googleTokenURL)
+	botToken := &oauth2.Token{
+		TokenType:    "Bearer",
+		RefreshToken: credentials.YoutubeBotRefreshToken,
+	}
+	botTokenSource := botConfig.TokenSource(tokenSourceContext(ctx, defaultReadTimeout), botToken)
+	botYoutubeService, err := youtube.NewService(ctx, option.WithTokenSource(botTokenSource))
+	if err != nil {
+		return nil, fmt.Errorf("create bot YouTube service: %w", err)
 	}
 
 	return &YoutubeLiveChatBot{
-		LiveChatID:            liveChatID,
+		LiveChatID:            credentials.YoutubeLiveChatID,
 		ChannelYoutubeService: channelYoutubeService,
 		BotYoutubeService:     botYoutubeService,
 		FirestoreController:   controller,

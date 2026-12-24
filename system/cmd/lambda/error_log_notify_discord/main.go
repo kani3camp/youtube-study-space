@@ -39,8 +39,8 @@ var (
 	// Unit test で初期化失敗や通知失敗を差し替え検証できるようにしている。
 	parseCloudWatchLogs           = func(raw events.CloudwatchLogsRawData) (events.CloudwatchLogsData, error) { return raw.Parse() }
 	firestoreClientOptionErrorLog = awsruntime.FirestoreClientOption
-	newErrorLogWorkspaceApp       = func(ctx context.Context, isTest bool, clientOption option.ClientOption) (errorLogNotifyApp, error) {
-		return workspaceapp.NewWorkspaceApp(ctx, isTest, clientOption)
+	newErrorLogWorkspaceApp       = func(ctx context.Context, clientOption option.ClientOption) (errorLogNotifyApp, error) {
+		return workspaceapp.NewWorkspaceAppWithoutMenu(ctx, clientOption)
 	}
 )
 
@@ -78,7 +78,7 @@ func handler(ctx context.Context, ev events.CloudwatchLogsEvent) error {
 		return notifierSourceError{operation: "get Firestore client option", class: "firestore_option_failed", cause: err}
 	}
 
-	app, err := newErrorLogWorkspaceApp(gracefulCtx, false, clientOption)
+	app, err := newErrorLogWorkspaceApp(gracefulCtx, clientOption)
 	if err != nil {
 		slog.ErrorContext(ctx, "failed to init WorkspaceApp for error_log_notify_discord", "error_class", "workspace_init_failed")
 		return notifierSourceError{operation: "init WorkspaceApp", class: "workspace_init_failed", cause: err}

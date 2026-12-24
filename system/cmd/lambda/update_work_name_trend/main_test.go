@@ -156,7 +156,7 @@ func stubUpdateTrendDeps(
 	firestoreClientOptionTrend = func() (option.ClientOption, error) {
 		return option.WithoutAuthentication(), firestoreErr
 	}
-	newTrendWorkspaceApp = func(ctx context.Context, isTest bool, clientOption option.ClientOption) (updateWorkNameTrendApp, error) {
+	newTrendWorkspaceApp = func(ctx context.Context, clientOption option.ClientOption) (updateWorkNameTrendApp, error) {
 		if newAppErr != nil {
 			return nil, newAppErr
 		}
