@@ -798,6 +798,25 @@ func TestSeatDoc_ExtendBreakDuration(t *testing.T) {
 		assert.Equal(t, time1800, seat.Until)
 	})
 
+	t.Run("秒の端数があっても最大値を1秒も超えない", func(t *testing.T) {
+		seat := SeatDoc{
+			State:                 BreakState,
+			CurrentStateStartedAt: mustParseTime(testTimeLayout, "2026-02-01 12:00:00"),
+			CurrentStateUntil:     mustParseTime(testTimeLayout, "2026-02-01 12:59:30"),
+			Until:                 mustParseTime(testTimeLayout, "2026-02-01 12:59:30"),
+		}
+
+		now := mustParseTime(testTimeLayout, "2026-02-01 12:00:30")
+		actualAdded, remainingBreak, remainingExit, err := seat.ExtendBreakDuration(now, 1, 60) // 最大値は13:00:00まで
+
+		assert.NoError(t, err)
+		assert.Equal(t, 0, actualAdded) // 30秒
+		assert.Equal(t, 59, remainingBreak)
+		assert.Equal(t, 59, remainingExit)
+		assert.Equal(t, time1300, seat.CurrentStateUntil)
+		assert.Equal(t, time1300, seat.Until)
+	})
+
 	t.Run("延長なし_0分", func(t *testing.T) {
 		originalBreakUntil := time1300
 		originalUntil := time1800
