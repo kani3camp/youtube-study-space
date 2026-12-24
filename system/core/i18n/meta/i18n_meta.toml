@@ -93,6 +93,7 @@ max-break = []
 reply-work = ["addedMin: int"]
 reply-break = ["addedMin: int", "remainingBreakMin: int"]
 reply = ["realtimeEnteredMin: int", "remainingUntilExitMin: int"]
+exit-due-hint = ["moreCommand: string"]
 
 [command-break]
 work-only = ["username: string"]

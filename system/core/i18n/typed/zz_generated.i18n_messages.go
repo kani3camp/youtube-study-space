@@ -356,6 +356,11 @@ func CommandMoreReply(realtimeEnteredMin int, remainingUntilExitMin int) string 
 	return engine.TranslateDefault("command-more:reply", realtimeEnteredMin, remainingUntilExitMin)
 }
 
+// CommandMoreExitDueHint: key "command-more:exit-due-hint"
+func CommandMoreExitDueHint(moreCommand string) string {
+	return engine.TranslateDefault("command-more:exit-due-hint", moreCommand)
+}
+
 // CommandBreakWorkOnly: key "command-break:work-only"
 func CommandBreakWorkOnly(username string) string {
 	return engine.TranslateDefault("command-break:work-only", username)

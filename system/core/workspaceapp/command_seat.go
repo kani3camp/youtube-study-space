@@ -34,6 +34,25 @@ func copyInOption(src *utils.InOption) utils.InOption {
 	return dst
 }
 
+// exitDueHint は、退室の時刻に達したまま自動退室を待っている作業中の席に、続ける方法を案内する。当てはまらない席では空文字を返す。
+// 休憩中の席では、休憩が上限の長さに達していると !more で延長できず退室になるため、案内しない。
+func exitDueHint(state repository.SeatState, until, now time.Time) string {
+	if state != repository.WorkState || now.Before(until) {
+		return ""
+	}
+	return i18nmsg.CommandMoreExitDueHint(utils.MoreCommand)
+}
+
+// appendNotice は、reply の末尾に案内を足した、次に投稿する文を返す。
+// 文字数による自動分割でコマンドが切れないよう、1投稿に収まらないときは reply を先に投稿し、案内は宛名付きの次の投稿に回す。
+func (app *WorkspaceApp) appendNotice(ctx context.Context, reply, notice string) string {
+	if notice != "" && utf8.RuneCountInString(reply+notice) > youtubebot.MaxLiveChatMessageLength {
+		app.MessageToLiveChat(ctx, reply)
+		reply = i18nmsg.CommonSir(app.ProcessedUserDisplayName)
+	}
+	return reply + notice
+}
+
 func (app *WorkspaceApp) In(ctx context.Context, inOption *utils.InOption) error {
 	return app.enterOrMoveSeat(ctx, inOption, nil, nil)
 }
@@ -46,6 +65,7 @@ func (app *WorkspaceApp) enterOrMoveSeat(ctx context.Context, inOption *utils.In
 	var replyMessage string
 	var timeReadingNotice string // 時間を読み取って入室したことと、直し方
 	var memberRoomHint string    // メンバー限定ルームの案内
+	var exitDueNotice string     // 退室の時刻に達した席での、続ける方法の案内
 	result := usecase.Result{}
 	systemMoveSkipped := false
 	isTargetMemberSeat := inOption.IsMemberSeat
@@ -63,6 +83,7 @@ func (app *WorkspaceApp) enterOrMoveSeat(ctx context.Context, inOption *utils.In
 		// リトライされても前の試行の結果を持ち越さず、呼び出し元のオプションも書き換えない
 		replyMessage = ""
 		timeReadingNotice = ""
+		exitDueNotice = ""
 		result = usecase.Result{}
 		systemMoveSkipped = false
 		option := copyInOption(inOption)
@@ -272,6 +293,9 @@ func (app *WorkspaceApp) enterOrMoveSeat(ctx context.Context, inOption *utils.In
 				WorkedTimeSec:    workedTimeSec,
 				UntilExitMin:     untilExitMin,
 			})
+			if systemMove == nil { // 本人の !in ではない移動の返信には足さない
+				exitDueNotice = exitDueHint(currentSeat.State, jstNow.Add(time.Duration(untilExitMin)*time.Minute), jstNow)
+			}
 		} else if isInRoom { // 入室中で、同一ルーム種別かつ席指定なし、または現在と同一の席を指定した場合は、指定があったオプションのみ更新処理（席移動なし）
 			seatIDStr := presenter.SeatIDStr(currentSeat.SeatID, isInMemberRoom)
 			replyMessage += i18nmsg.CommandInAlreadySeat(app.ProcessedUserDisplayName, seatIDStr)
@@ -343,6 +367,7 @@ func (app *WorkspaceApp) enterOrMoveSeat(ctx context.Context, inOption *utils.In
 			if err := app.Repository.UpdateSeat(ctx, tx, currentSeat, isInMemberRoom); err != nil {
 				return fmt.Errorf("in UpdateSeat(): %w", err)
 			}
+			exitDueNotice = exitDueHint(currentSeat.State, currentSeat.Until, jstNow)
 		} else { // 入室のみ
 			untilExitMin, err := app.enterRoom(
 				ctx,
@@ -393,16 +418,8 @@ func (app *WorkspaceApp) enterOrMoveSeat(ctx context.Context, inOption *utils.In
 	} else {
 		message, outHint := presenter.BuildInMessage(result, app.ProcessedUserDisplayName)
 		replyMessage += message
-		// 文字数による自動分割でコマンドが切れないよう、収まらない案内は宛名付きの次の投稿に回す。
-		for _, notice := range []string{outHint, timeReadingNotice} {
-			if notice == "" {
-				continue
-			}
-			if utf8.RuneCountInString(replyMessage+notice) > youtubebot.MaxLiveChatMessageLength {
-				app.MessageToLiveChat(ctx, replyMessage)
-				replyMessage = i18nmsg.CommonSir(app.ProcessedUserDisplayName)
-			}
-			replyMessage += notice
+		for _, notice := range []string{outHint, timeReadingNotice, exitDueNotice} {
+			replyMessage = app.appendNotice(ctx, replyMessage, notice)
 		}
 		// 退室方法と時間の直し方は今の入室に要る案内なので優先し、メンバー限定ルームの案内は次の入室に回す。
 		if outHint == "" && timeReadingNotice == "" {
@@ -577,9 +594,11 @@ func maxSettableBreakDurationMin(seat repository.SeatDoc, now time.Time, minInpu
 func (app *WorkspaceApp) Change(ctx context.Context, changeOption *utils.MinWorkOrderOption) error {
 	replyMessage := ""
 	var result usecase.Result
+	var exitDueNotice string // 退室の時刻に達した席での、続ける方法の案内
 	txErr := app.RunTransaction(ctx, func(ctx context.Context, tx *firestore.Transaction) error {
 		// リトライされても前の試行の結果を持ち越さない
 		result = usecase.Result{}
+		exitDueNotice = ""
 
 		// そのユーザーは入室中か？
 		isInMemberRoom, isInGeneralRoom, err := app.IsUserInRoom(ctx, tx, app.ProcessedUserID)
@@ -702,6 +721,7 @@ func (app *WorkspaceApp) Change(ctx context.Context, changeOption *utils.MinWork
 		if err := app.Repository.UpdateSeat(ctx, tx, currentSeat, isInMemberRoom); err != nil {
 			return fmt.Errorf("in UpdateSeat: %w", err)
 		}
+		exitDueNotice = exitDueHint(currentSeat.State, currentSeat.Until, jstNow)
 
 		return nil
 	})
@@ -710,7 +730,7 @@ func (app *WorkspaceApp) Change(ctx context.Context, changeOption *utils.MinWork
 		replyMessage = i18nmsg.CommandError(app.ProcessedUserDisplayName)
 	}
 	if txErr == nil {
-		replyMessage = presenter.BuildChangeMessage(result, app.ProcessedUserDisplayName)
+		replyMessage = app.appendNotice(ctx, presenter.BuildChangeMessage(result, app.ProcessedUserDisplayName), exitDueNotice)
 	}
 	app.MessageToLiveChat(ctx, replyMessage)
 	return txErr
