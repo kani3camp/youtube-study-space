@@ -1051,6 +1051,8 @@ type systemSeatMove struct {
 	maxSeatID int
 	// retriedIfNoSeat は、移動先の席がないときに呼び出し元が後でやり直すことを表す。やり直すたびに本人へエラーを返信しない。
 	retriedIfNoSeat bool
+	// skipErrorReply は、移動に失敗しても本人へエラーを返信しないことを表す。失敗は呼び出し元へ返す。
+	skipErrorReply bool
 }
 
 // moveSeatBySystem は、app.ProcessedUser を同じ種別のルームの最小番号の空席へ移動させる。

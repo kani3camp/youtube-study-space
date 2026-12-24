@@ -420,6 +420,9 @@ func (app *WorkspaceApp) enterOrMoveSeat(ctx context.Context, inOption *utils.In
 	}
 	if txErr != nil {
 		slog.Error("txErr in In()", "txErr", txErr)
+		if systemMove != nil && systemMove.skipErrorReply {
+			return txErr
+		}
 		replyMessage = i18nmsg.CommandError(app.ProcessedUserDisplayName)
 	} else {
 		message, outHint := presenter.BuildInMessage(result, app.ProcessedUserDisplayName)
