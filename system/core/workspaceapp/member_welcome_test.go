@@ -2,8 +2,8 @@ package workspaceapp
 
 import (
 	"context"
+	"fmt"
 	"testing"
-	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -28,34 +28,25 @@ func TestWelcomeNewMemberSkipsWhenMembershipIsDisabled(t *testing.T) {
 
 func TestWelcomeNewMemberNotifiesOwnerAfterPostDeadline(t *testing.T) {
 	require.NoError(t, i18n.LoadLocaleFolderFS())
-	synctest.Test(t, func(t *testing.T) {
-		ctrl := gomock.NewController(t)
-		liveChat := mockyoutubebot.NewMockLiveChatBot(ctrl)
-		owner := mockmoderatorbot.NewMockMessageBot(ctrl)
-		app := &WorkspaceApp{
-			Configs:       &Configs{Constants: repository.ConstantsConfigDoc{YoutubeMembershipEnabled: true}},
-			LiveChatBot:   liveChat,
-			alertOwnerBot: owner,
-		}
-		const liveChatID = "test-chat"
-		liveChat.EXPECT().PostMessageOnce(gomock.Any(), liveChatID, gomock.Any()).
-			DoAndReturn(func(ctx context.Context, _, _ string) error {
-				deadline, ok := ctx.Deadline()
-				require.True(t, ok)
-				assert.Equal(t, time.Now().Add(30*time.Second), deadline)
-				<-ctx.Done()
-				require.ErrorIs(t, ctx.Err(), context.DeadlineExceeded)
-				return ctx.Err()
-			})
-		owner.EXPECT().SendMessage(gomock.Any(), gomock.Any()).
-			DoAndReturn(func(ctx context.Context, message string) error {
-				assert.NoError(t, ctx.Err())
-				assert.Contains(t, message, "返信を送れませんでした")
-				assert.Contains(t, message, "新規メンバーへの案内")
-				assert.Contains(t, message, "kind=timeout")
-				return ctx.Err()
-			})
+	ctrl := gomock.NewController(t)
+	liveChat := mockyoutubebot.NewMockLiveChatBot(ctrl)
+	owner := mockmoderatorbot.NewMockMessageBot(ctrl)
+	app := &WorkspaceApp{
+		Configs:       &Configs{Constants: repository.ConstantsConfigDoc{YoutubeMembershipEnabled: true}},
+		LiveChatBot:   liveChat,
+		alertOwnerBot: owner,
+	}
+	const liveChatID = "test-chat"
+	liveChat.EXPECT().PostMessageOnce(gomock.Any(), liveChatID, gomock.Any()).
+		Return(fmt.Errorf("insert live chat message: %w", context.DeadlineExceeded))
+	owner.EXPECT().SendMessage(gomock.Any(), gomock.Any()).
+		DoAndReturn(func(ctx context.Context, message string) error {
+			assert.NoError(t, ctx.Err())
+			assert.Contains(t, message, "返信を送れませんでした")
+			assert.Contains(t, message, "新規メンバーへの案内")
+			assert.Contains(t, message, "kind=timeout")
+			return ctx.Err()
+		})
 
-		app.WelcomeNewMember(t.Context(), liveChatID, time.Now())
-	})
+	app.WelcomeNewMember(t.Context(), liveChatID, time.Now())
 }

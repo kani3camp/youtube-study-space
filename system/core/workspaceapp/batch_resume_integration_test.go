@@ -121,6 +121,7 @@ func TestOrganizeDBResumeLeavesExpiredSeatToAutoExit(t *testing.T) {
 				hooked.beforeAttempt = func(int) { now = until.Add(tt.startAt) }
 				hooked.afterSeatRead = func() { now = until.Add(tt.readAt) }
 				require.NoError(t, app.OrganizeDBResume(ctx, isMemberRoom))
+				app.PostOrganizeReplies(ctx)
 				require.True(t, now.Equal(until.Add(tt.readAt)), "復帰のトランザクションで席を読んでいない")
 				assert.Empty(t, app.alerts.Alerts())
 

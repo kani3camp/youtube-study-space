@@ -28,8 +28,9 @@ import (
 // - 自動退室予定時刻(until)を過ぎているルーム内のユーザーを退室させる。
 // - CurrentStateUntilを過ぎている休憩中のユーザーを作業再開させる。
 //
-// 期限切れの一時着席制限の掃除は遅れても影響がないため含めない。両方のルームの OrganizeDB を終えてから
-// OrganizeDBDeleteExpiredSeatLimits を呼ぶこと。
+// 退室・再開の案内は、席を確定した順にためるだけで投稿しない。両方のルームの OrganizeDB を終えてから
+// PostOrganizeReplies を呼ぶこと。
+// 期限切れの一時着席制限の掃除は遅れても影響がないため含めない。その後に OrganizeDBDeleteExpiredSeatLimits を呼ぶこと。
 func (app *WorkspaceApp) OrganizeDB(ctx context.Context, isMemberRoom bool) error {
 	slog.Info(utils.NameOf(app.OrganizeDB), "isMemberRoom", isMemberRoom)
 
@@ -112,7 +113,7 @@ func (app *WorkspaceApp) OrganizeDBAutoExit(ctx context.Context, isMemberRoom bo
 			continue // txErr != nil でもreturnではなく次に進む
 		}
 		if liveChatMessage != "" {
-			app.MessageToLiveChat(ctx, liveChatMessage)
+			app.organizeReplies = append(app.organizeReplies, organizeReply{kind: replyKindFromContext(ctx), message: liveChatMessage})
 		}
 	}
 	return nil
@@ -199,10 +200,49 @@ func (app *WorkspaceApp) OrganizeDBResume(ctx context.Context, isMemberRoom bool
 			continue // txErr != nil でもreturnではなく次に進む
 		}
 		if liveChatMessage != "" {
-			app.MessageToLiveChat(ctx, liveChatMessage)
+			app.organizeReplies = append(app.organizeReplies, organizeReply{kind: replyKindFromContext(ctx), message: liveChatMessage})
 		}
 	}
 	return nil
+}
+
+// organizeReply は、毎分の整理で席を確定した後に投稿する案内。
+type organizeReply struct {
+	kind    string // 失敗の通知に書く返信の種類（withReplyKind を参照）
+	message string
+}
+
+// organizeReplyTimeout は、毎分の整理の案内1件（再試行を含む）の期限。
+// Bot の投稿1回の期限（youtubebot の writeTimeout）より短いのは、Lambda の1回の実行（約45秒）の中で、
+// 席の処理と、この後の掃除の時間を残すため。
+const organizeReplyTimeout = 5 * time.Second
+
+// PostOrganizeReplies は、OrganizeDB がためた案内を、席を確定した順に1回だけ投稿する。
+// 席の確定の合間に投稿すると、YouTube の応答が止まったときに残りの席が片づかず、作業時間も余分に付く。
+// 投稿の失敗や打ち切りで失うのが案内だけになるよう、両方のルームの席を確定した後に呼ぶ。
+//
+// 期限切れになったら、残りの案内も同じように待つ見込みが高いため、投稿せずに件数だけを ERROR ログに残す
+// （認証の更新が止まっているときは1件で最大30秒かかり、2件目を待つと Lambda の時間を超える）。
+// 席は確定済みで次の回の対象にならないので、投稿しなかった案内は後からも投稿しない。
+func (app *WorkspaceApp) PostOrganizeReplies(ctx context.Context) {
+	replies := app.organizeReplies
+	app.organizeReplies = nil
+	timedOut := ctx.Err() != nil
+	for i, reply := range replies {
+		if timedOut {
+			slog.ErrorContext(ctx, "organize replies skipped after timeout", "error_class", "organize_replies_skipped", "skipped_count", len(replies)-i)
+			return
+		}
+		timedOut = app.postOrganizeReply(ctx, reply)
+	}
+}
+
+// postOrganizeReply は案内を1件投稿し、投稿できないまま期限が切れたかを返す。
+func (app *WorkspaceApp) postOrganizeReply(ctx context.Context, reply organizeReply) (timedOut bool) {
+	ctx, cancel := context.WithTimeout(withReplyKind(ctx, reply.kind), organizeReplyTimeout)
+	defer cancel()
+	posted := app.sendLiveChatReply(ctx, reply.message, app.LiveChatBot.PostMessage)
+	return !posted && ctx.Err() != nil
 }
 
 // logSeatOrganizeFailure は、毎分の整理での席ごとの失敗を ERROR ログに残す。error_log_notify_discord がオーナーへ送る。

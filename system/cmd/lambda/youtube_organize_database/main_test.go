@@ -100,6 +100,10 @@ func (m *mockOrganizeDatabaseApp) OrganizeDB(ctx context.Context, isMemberRoom b
 	return m.organizeDBFunc(ctx, isMemberRoom)
 }
 
+func (m *mockOrganizeDatabaseApp) PostOrganizeReplies(context.Context) {
+	m.steps = append(m.steps, "replies")
+}
+
 func (m *mockOrganizeDatabaseApp) OrganizeDBDeleteExpiredSeatLimits(ctx context.Context, isMemberRoom bool) error {
 	m.recordStep("cleanup", isMemberRoom)
 	if m.cleanUpFunc == nil {
@@ -128,9 +132,9 @@ func (m *mockOrganizeDatabaseApp) CloseFirestoreClient() {
 	m.closed = true
 }
 
-// 両方のルームの自動退室・作業再開を終えてから掃除し、片方のルームの失敗でもう片方を止めない。
+// 両方のルームの自動退室・作業再開を終えてから、案内の投稿、掃除の順に行い、片方のルームの失敗でもう片方を止めない。
 // オーナーへの直接の通知は最後に送る。どの失敗でも、ERROR ログはルームごとに1件までで、Lambda の再実行を招くエラーは返さない。
-func TestOrganizeDatabaseRunsSeatsOfBothRoomsBeforeCleanUp(t *testing.T) {
+func TestOrganizeDatabaseRunsSeatsOfBothRoomsBeforeRepliesAndCleanUp(t *testing.T) {
 	failure := errors.New("synthetic failure")
 	// waitForTimeout は、時間切れまで待って Firestore と同じ gRPC のエラーを返す。
 	waitForTimeout := func(ctx context.Context) error {
@@ -163,26 +167,26 @@ func TestOrganizeDatabaseRunsSeatsOfBothRoomsBeforeCleanUp(t *testing.T) {
 		wantSteps     []string
 		wantErrorLogs int
 	}{
-		{"成功", succeed, succeed, []string{"seats:member", "seats:general", "cleanup:member", "cleanup:general"}, 0},
-		{"メンバー席の失敗", failIn(true), succeed, []string{"seats:member", "seats:general", "cleanup:general", "notify"}, 1},
-		{"一般席の失敗", failIn(false), succeed, []string{"seats:member", "seats:general", "cleanup:member", "notify"}, 1},
-		{"両方の失敗", func(context.Context, bool) error { return failure }, succeed, []string{"seats:member", "seats:general", "notify", "notify"}, 2},
-		{"メンバー側の掃除の失敗", succeed, failIn(true), []string{"seats:member", "seats:general", "cleanup:member", "cleanup:general", "notify"}, 1},
-		{"メンバー席の時間切れ", timeOutIn(true), succeed, []string{"seats:member"}, 1},
+		{"成功", succeed, succeed, []string{"seats:member", "seats:general", "replies", "cleanup:member", "cleanup:general"}, 0},
+		{"メンバー席の失敗", failIn(true), succeed, []string{"seats:member", "seats:general", "replies", "cleanup:general", "notify"}, 1},
+		{"一般席の失敗", failIn(false), succeed, []string{"seats:member", "seats:general", "replies", "cleanup:member", "notify"}, 1},
+		{"両方の失敗", func(context.Context, bool) error { return failure }, succeed, []string{"seats:member", "seats:general", "replies", "notify", "notify"}, 2},
+		{"メンバー側の掃除の失敗", succeed, failIn(true), []string{"seats:member", "seats:general", "replies", "cleanup:member", "cleanup:general", "notify"}, 1},
+		{"メンバー席の時間切れ", timeOutIn(true), succeed, []string{"seats:member", "replies"}, 1},
 		{"メンバー席の通信だけの時間切れ", func(_ context.Context, isMemberRoom bool) error {
 			if isMemberRoom {
 				return context.DeadlineExceeded
 			}
 			return nil
-		}, succeed, []string{"seats:member", "seats:general", "cleanup:general"}, 1},
-		{"一般席の時間切れ", timeOutIn(false), succeed, []string{"seats:member", "seats:general"}, 1},
+		}, succeed, []string{"seats:member", "seats:general", "replies", "cleanup:general"}, 1},
+		{"一般席の時間切れ", timeOutIn(false), succeed, []string{"seats:member", "seats:general", "replies"}, 1},
 		{"メンバー席の失敗の後の、一般席の時間切れ", func(ctx context.Context, isMemberRoom bool) error {
 			if isMemberRoom {
 				return failure
 			}
 			return waitForTimeout(ctx)
-		}, succeed, []string{"seats:member", "seats:general", "notify"}, 2},
-		{"メンバー側の掃除の時間切れ", succeed, timeOutIn(true), []string{"seats:member", "seats:general", "cleanup:member"}, 1},
+		}, succeed, []string{"seats:member", "seats:general", "replies", "notify"}, 2},
+		{"メンバー側の掃除の時間切れ", succeed, timeOutIn(true), []string{"seats:member", "seats:general", "replies", "cleanup:member"}, 1},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			var logs bytes.Buffer
@@ -232,7 +236,7 @@ func TestOrganizeDatabaseSlowOwnerMessageDoesNotDelayRooms(t *testing.T) {
 	_, err := OrganizeDatabase(context.Background())
 
 	require.NoError(t, err)
-	assert.Equal(t, []string{"seats:member", "seats:general", "cleanup:general", "notify", "notify"}, app.steps)
+	assert.Equal(t, []string{"seats:member", "seats:general", "replies", "cleanup:general", "notify", "notify"}, app.steps)
 }
 
 func TestOrganizeDatabaseLogsInitializationFailureAndReturnsOK(t *testing.T) {

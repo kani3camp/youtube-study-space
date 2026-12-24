@@ -23,6 +23,7 @@ func init() {
 type organizeDatabaseApp interface {
 	LogReplyFailures()
 	OrganizeDB(ctx context.Context, isMemberRoom bool) error
+	PostOrganizeReplies(ctx context.Context)
 	OrganizeDBDeleteExpiredSeatLimits(ctx context.Context, isMemberRoom bool) error
 	MessageToOwnerWithError(ctx context.Context, message string, err error)
 	CloseFirestoreClient()
@@ -49,7 +50,7 @@ func okResponse() OrganizeDatabaseResponse {
 	return OrganizeDatabaseResponse{Result: awsruntime.OK, Message: ""}
 }
 
-// OrganizeDatabase は、両方のルームの自動退室・作業再開を終えてから、期限切れの着席制限を掃除する。
+// OrganizeDatabase は、両方のルームの自動退室・作業再開を終えてから、その案内をチャットに投稿し、期限切れの着席制限を掃除する。
 //
 // 失敗や時間切れは ERROR ログで知らせ（error_log_notify_discord が Discord に送る）、戻り値ではエラーを返さない。
 // EventBridge からの非同期呼び出しでエラーを返すと、Lambda が既定で2回まで再実行し、次の分の実行と重なって通知も増えるため。
@@ -97,29 +98,24 @@ type roomFailure struct {
 	err     error
 }
 
-// organizeRooms は両方のルームの席の処理、掃除の順に行い、オーナーに直接知らせる失敗をルームごとに1件まで返す。
+// organizeRooms は両方のルームの席の処理、案内の投稿、掃除の順に行い、オーナーに直接知らせる失敗をルームごとに1件まで返す。
+// YouTube の応答が止まっても席が片づくよう、案内は両方のルームの席を確定した後に投稿する。
 // 実行全体の時間切れになったら、残りの処理は行わない。
 func organizeRooms(gracefulCtx context.Context, app organizeDatabaseApp) []roomFailure {
 	rooms := []struct {
 		isMember bool
 		label    string
 	}{{true, "member room"}, {false, "general room"}}
-	operations := []struct {
-		name string
-		run  func(ctx context.Context, isMemberRoom bool) error
-	}{
-		{"OrganizeDB", app.OrganizeDB},
-		{"OrganizeDBDeleteExpiredSeatLimits", app.OrganizeDBDeleteExpiredSeatLimits},
-	}
 
 	var failures []roomFailure
 	failed := make(map[bool]bool, len(rooms))
-	for _, operation := range operations {
+	// runInRooms は両方のルームで run を行い、実行全体の時間切れになったら、残りを行わずに false を返す。
+	runInRooms := func(operationName string, run func(ctx context.Context, isMemberRoom bool) error) bool {
 		for _, room := range rooms {
 			if failed[room.isMember] {
 				continue // 同じ原因の失敗を、1回の実行で二重に知らせない。掃除は次の回に行う。
 			}
-			err := operation.run(gracefulCtx, room.isMember)
+			err := run(gracefulCtx, room.isMember)
 			if err == nil {
 				continue
 			}
@@ -128,15 +124,23 @@ func organizeRooms(gracefulCtx context.Context, app organizeDatabaseApp) []roomF
 			// Firestore の時間切れは gRPC のエラーで返ることがあり、errors.Is だけでは見分けられない。
 			timedOut := gracefulCtx.Err() != nil
 			if timedOut || errors.Is(err, context.DeadlineExceeded) {
-				slog.ErrorContext(gracefulCtx, "timeout warning in youtube_organize_database during "+operation.name, "room", room.label, "error_class", "deadline_exceeded")
+				slog.ErrorContext(gracefulCtx, "timeout warning in youtube_organize_database during "+operationName, "room", room.label, "error_class", "deadline_exceeded")
 			} else {
-				slog.ErrorContext(gracefulCtx, "failed to "+operation.name, append([]any{"room", room.label}, logging.ErrorClassAttrs("organize_failed", err)...)...)
-				failures = append(failures, roomFailure{fmt.Sprintf("failed to %s (%s)", operation.name, room.label), err})
+				slog.ErrorContext(gracefulCtx, "failed to "+operationName, append([]any{"room", room.label}, logging.ErrorClassAttrs("organize_failed", err)...)...)
+				failures = append(failures, roomFailure{fmt.Sprintf("failed to %s (%s)", operationName, room.label), err})
 			}
 			if timedOut {
-				return failures
+				return false
 			}
 		}
+		return true
+	}
+
+	finished := runInRooms("OrganizeDB", app.OrganizeDB)
+	// 席の処理が時間切れでも呼ぶ。確定した席の案内を投稿できなかったことを、ログに残すため。
+	app.PostOrganizeReplies(gracefulCtx)
+	if finished {
+		runInRooms("OrganizeDBDeleteExpiredSeatLimits", app.OrganizeDBDeleteExpiredSeatLimits)
 	}
 	return failures
 }
