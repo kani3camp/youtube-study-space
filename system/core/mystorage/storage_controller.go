@@ -1,6 +1,7 @@
 package mystorage
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -82,7 +83,7 @@ func (controller *StorageController) GetGcsYesterdayExportFolderName(ctx context
 	if err != nil {
 		return "", err
 	}
-	return controller.preferFinishedExport(ctx, bucketName, candidates, collections)
+	return controller.preferFinishedExport(ctx, bucketName, candidates, collections), nil
 }
 
 // preferFinishedExport は、候補が2つ以上あるとき、転送に要るメタデータがそろった最初のものを選ぶ。
@@ -90,22 +91,24 @@ func (controller *StorageController) GetGcsYesterdayExportFolderName(ctx context
 //
 // NOTE: エクスポートの完了は、本来は操作の状態で分かる。メタデータのファイルが最後に書かれることは
 // 公式の文書で保証されていないので、ここでは候補の優先順位にだけ使う。そろったものがなければ最初の候補を返し、
-// ファイルが足りないときは BigQuery の読み込みを失敗させる。
-func (controller *StorageController) preferFinishedExport(ctx context.Context, bucketName string, candidates, collections []string) (string, error) {
+// 転送する種類のファイルが足りないときは BigQuery の読み込みを失敗させる。優先順位を決めるための確認に失敗したときも、
+// それだけで転送を止めず、最初の候補を返す。
+func (controller *StorageController) preferFinishedExport(ctx context.Context, bucketName string, candidates, collections []string) string {
 	if len(candidates) == 1 {
-		return candidates[0], nil
+		return candidates[0]
 	}
 	for _, folder := range candidates {
 		finished, err := controller.hasExportMetadata(ctx, bucketName, folder, collections)
 		if err != nil {
-			return "", err
+			slog.WarnContext(ctx, "failed to look up export metadata; using the first candidate", "err", err, "candidates", len(candidates))
+			return candidates[0]
 		}
 		if finished {
-			return folder, nil
+			return folder
 		}
 	}
 	slog.WarnContext(ctx, "no export folder has all metadata files; using the first candidate", "candidates", len(candidates))
-	return candidates[0], nil
+	return candidates[0]
 }
 
 // hasExportMetadata は、エクスポート全体と、collections それぞれのメタデータのファイルがあるかを返す。
@@ -147,7 +150,8 @@ func exportFolderDate(now time.Time) string {
 //
 // NOTE: 開始時刻を読める名前が1つもないときに限り、名前順で最初のものだけを候補にする。名前の形の想定が外れただけで、
 // 毎日の転送が止まらないようにするため。このときは対象日の途中に始まったものを見分けられず、行が欠けたまま
-// 転送が成功し得る。読める名前があれば想定は合っているので、読めない名前は使わない。
+// 転送が成功し得る。読める名前があれば想定は合っているので、読めない名前は使わない。いつ始まったか分からないものを
+// 使って行を欠けさせるより、失敗にして気づけるほうを選ぶ。
 func exportFolderCandidates(folders []string, now time.Time) ([]string, error) {
 	dayEnd := startOfJSTDay(now)
 	var candidates, unreadable []string
@@ -172,7 +176,8 @@ func exportFolderCandidates(folders []string, now time.Time) ([]string, error) {
 	}
 	if len(unreadable) > 0 && len(unreadable) == len(folders) {
 		slog.Warn("export folder start time is unreadable; using the first folder by name", "candidates", len(unreadable))
-		return []string{slices.Min(unreadable)}, nil
+		// 「2026-12-24」と「2026-12-24-manual」のような名前でも、GCS がファイルを並べる順と同じになるよう、末尾の / を付けて比べる。
+		return []string{slices.MinFunc(unreadable, func(a, b string) int { return cmp.Compare(a+"/", b+"/") })}, nil
 	}
 	return nil, fmt.Errorf("no export that started at or after %s (found %d folders beginning with %s, %d with an unreadable start time)",
 		dayEnd.UTC().Format(time.RFC3339), len(folders), exportFolderDate(now), len(unreadable))

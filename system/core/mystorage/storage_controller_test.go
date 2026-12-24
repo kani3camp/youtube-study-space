@@ -104,8 +104,8 @@ func TestGetGcsYesterdayExportFolderName(t *testing.T) {
 		},
 		{
 			name:    "開始時刻を読めない名前しかなければ、名前順で最初のものを選ぶ",
-			objects: []string{object(yesterday), object(yesterday + "-second")},
-			want:    yesterday,
+			objects: []string{object(yesterday + "-second"), object(yesterday)},
+			want:    yesterday + "-second",
 		},
 		{
 			name:    "開始時刻を読めない名前より、対象日の後に始まったと分かるものを選ぶ",
@@ -160,6 +160,28 @@ func TestGetGcsYesterdayExportFolderName(t *testing.T) {
 			assert.Equal(t, tc.want, got)
 		})
 	}
+}
+
+func TestGetGcsYesterdayExportFolderNameSurvivesMetadataLookupFailure(t *testing.T) {
+	yesterday := exportFolderDate(timeutil.JstNow())
+	first := yesterday + "T15:00:01_11111"
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("delimiter") == "" {
+			http.Error(w, "synthetic failure", http.StatusForbidden)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		assert.NoError(t, json.NewEncoder(w).Encode(map[string]any{"prefixes": []string{first + "/", yesterday + "T15:01:02_22222/"}}))
+	}))
+	t.Cleanup(server.Close)
+	client, err := storage.NewClient(t.Context(), option.WithEndpoint(server.URL+"/storage/v1/"), option.WithoutAuthentication())
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, client.Close()) })
+
+	got, err := (&StorageController{Client: client}).GetGcsYesterdayExportFolderName(t.Context(), "synthetic-bucket", []string{"user-activities"})
+
+	require.NoError(t, err)
+	assert.Equal(t, first, got)
 }
 
 func TestExportFolderCandidatesUseJSTDayBoundary(t *testing.T) {
