@@ -387,6 +387,17 @@ func (b *YoutubeLiveChatBot) postMessage(ctx context.Context, message string) er
 	return err
 }
 
+// withContextError は、通信が ctx の期限切れやキャンセルで終わったのに err に表れていないとき、その理由を err に加える。
+// YouTube のクライアントは、エラー応答のヘッダーの後に本文が止まると、期限切れを捨てて HTTP のエラーだけを返す。
+// そのままでは、最後まで届いたエラー応答と見分けられず、送り直してしまう。ctx は、その通信 1 回分のものを渡す。
+func withContextError(ctx context.Context, err error) error {
+	ctxErr := ctx.Err()
+	if ctxErr == nil || errors.Is(err, ctxErr) {
+		return err
+	}
+	return fmt.Errorf("%w: %w", ctxErr, err)
+}
+
 // stopsRetryingWrite は、投稿やブロックの失敗のあと、再試行も live chat id の更新もせずに終えるかを返す。
 // 呼び出し元の ctx が終わっていれば、再試行しても失敗するだけである。通信の期限切れ（writeTimeout）なら、
 // YouTube が受け付けたか分からないので、同じ返信を二重に投稿しないよう再試行しない。
@@ -423,7 +434,7 @@ func (b *YoutubeLiveChatBot) tryPostMessage(ctx context.Context, message string,
 	defer cancel()
 	_, err := insertCall.Context(ctx).Do()
 	if err != nil {
-		return fmt.Errorf("insert live chat message: %w", err)
+		return fmt.Errorf("insert live chat message: %w", withContextError(ctx, err))
 	}
 	return nil
 }
@@ -581,7 +592,7 @@ func (b *YoutubeLiveChatBot) tryBanUser(ctx context.Context, userID string, live
 	defer cancel()
 	_, err := insertCall.Context(ctx).Do()
 	if err != nil {
-		return fmt.Errorf("insert live chat ban: %w", err)
+		return fmt.Errorf("insert live chat ban: %w", withContextError(ctx, err))
 	}
 	return nil
 }
