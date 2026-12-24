@@ -236,6 +236,7 @@ func (s *SeatDoc) ExtendWorkDuration(now time.Time, requestedAddMin int, maxWork
 
 // ExtendBreakDuration は休憩時間を延長する。
 // 最大休憩時間を超えないように調整し、必要に応じてUntilも延長する。
+// 休憩の終わりがすでに最大休憩時間より後なら（休憩中の !in の時間指定で起こる）、早めずにそのまま保つ。
 //
 // 引数:
 //   - now: 現在時刻（JSTを想定）
@@ -256,11 +257,14 @@ func (s *SeatDoc) ExtendBreakDuration(now time.Time, requestedAddMin int, maxBre
 	}
 
 	newBreakUntil := s.CurrentStateUntil.Add(time.Duration(requestedAddMin) * time.Minute)
-	newBreakDuration := timeutil.NoNegativeDuration(newBreakUntil.Sub(s.CurrentStateStartedAt))
+	breakLimit := s.CurrentStateStartedAt.Add(time.Duration(maxBreakDurationMin) * time.Minute)
 
-	// 最大休憩時間を超えないように調整
-	if int(newBreakDuration.Minutes()) > maxBreakDurationMin {
-		newBreakUntil = s.CurrentStateStartedAt.Add(time.Duration(maxBreakDurationMin) * time.Minute)
+	// 最大休憩時間を超えないように調整。席の移動で終わりに秒の端数ができるため、分に切り捨てず時刻で比べる
+	if newBreakUntil.After(breakLimit) {
+		newBreakUntil = breakLimit
+		if newBreakUntil.Before(s.CurrentStateUntil) {
+			newBreakUntil = s.CurrentStateUntil
+		}
 	}
 
 	actualAddedMin = int(timeutil.NoNegativeDuration(newBreakUntil.Sub(s.CurrentStateUntil)).Minutes())
