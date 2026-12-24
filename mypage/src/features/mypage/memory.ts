@@ -253,6 +253,10 @@ export class MyPageMemory {
 	get generation() {
 		return this.epoch
 	}
+	// 記録を取得してよい本人。ログイン済みの画面以外ではnull。
+	get identity() {
+		return this.state.phase === 'authenticated' ? this.uid : null
+	}
 	subscribe = (listener: () => void) => {
 		this.listeners.add(listener)
 		return () => this.listeners.delete(listener)
@@ -423,6 +427,29 @@ export class MyPageMemory {
 		}
 	}
 
+	// 本人の記録を見せられなくなった失敗なら、画面の状態を切り替えてtrueを返す。
+	rejectAccess(error: unknown): boolean {
+		if (error instanceof RequestError && error.code === 'MAINTENANCE_ACTIVE') {
+			this.enterMaintenance()
+			return true
+		}
+		const restriction = restrictionFrom(error)
+		if (restriction) {
+			this.restrict(restriction)
+			return true
+		}
+		if (
+			error instanceof RequestError &&
+			(error.status === 401 ||
+				error.code === 'PRIVACY_RECONSENT_REQUIRED' ||
+				error.code === 'WEB_ACCOUNT_REQUIRED')
+		) {
+			void this.logout(error.code)
+			return true
+		}
+		return false
+	}
+
 	private schedule(delay: number) {
 		if (
 			!this.canFetch() ||
@@ -583,27 +610,7 @@ export class MyPageMemory {
 			})
 		} catch (error) {
 			if (epoch !== this.epoch) return
-			if (
-				error instanceof RequestError &&
-				error.code === 'MAINTENANCE_ACTIVE'
-			) {
-				this.enterMaintenance()
-				return
-			}
-			const restriction = restrictionFrom(error)
-			if (restriction) {
-				this.restrict(restriction, uid)
-				return
-			}
-			if (
-				error instanceof RequestError &&
-				(error.status === 401 ||
-					error.code === 'PRIVACY_RECONSENT_REQUIRED' ||
-					error.code === 'WEB_ACCOUNT_REQUIRED')
-			) {
-				await this.logout(error.code)
-				return
-			}
+			if (this.rejectAccess(error)) return
 			if (this.state.data) {
 				const data = this.state.data
 				const stale = <T>(value: Retained<T>) => ({

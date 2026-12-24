@@ -1147,6 +1147,11 @@ export function createApp(
 				cookieSettings={openCookieSettings}
 				liveURL={liveURL}
 				retryWait={() => runtime.memory.manualRetryWait}
+				months={
+					runtime.months && (
+						<runtime.months.Cards memory={runtime.months.memory} />
+					)
+				}
 			/>
 		)
 	}

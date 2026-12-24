@@ -16,6 +16,17 @@ type accessGateError struct{ cause error }
 func (e *accessGateError) Error() string { return e.cause.Error() }
 func (e *accessGateError) Unwrap() error { return e.cause }
 
+// requiresWebAccount は、本人の認証とWebアカウントの確認を必須にするパスを決める。
+// 認可の条件なので、変更にオーナーの承認が要るこのファイル（.github/CODEOWNERS）に置く。
+func requiresWebAccount(path string) bool {
+	switch path {
+	case "/api/mypage", monthPath, "/api/auth/session/complete":
+		return true
+	default:
+		return false
+	}
+}
+
 func accessVerdict(value serviceaccess.Snapshot, err error, expected string) (string, error) {
 	if err == nil {
 		err = value.Allowed()

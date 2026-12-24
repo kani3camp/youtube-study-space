@@ -270,6 +270,49 @@ paths:
               schema:
                 $ref: '#/components/schemas/MyPage'
       description: POST本文は最大4096バイトの厳格なJSONとし、未定義のクエリパラメーターを認めない。本人識別には検証済みcustom-provider uidだけを使う。アカウントやキャッシュの読み取り前に最新のServiceAccessControlを確認する。有効な制限理由には固定403コード、読み取り・デコード失敗には503を返す。
+  /api/mypage/month:
+    get:
+      operationId: getMyPageMonth
+      parameters:
+      - in: query
+        name: month
+        required: false
+        description: JSTの年月。省略時はサーバー時刻の今月。2026-03より前と未来の月は400。今月より前の月はサーバーの判定が許可した本人にだけ返す。
+        schema:
+          type: string
+          pattern: '^\d{4}-(0[1-9]|1[0-2])$'
+      security:
+      - FirebaseAuth: []
+        AppCheck: []
+      responses:
+        '400': *id001
+        '401': *id002
+        '403': *id003
+        '404':
+          description: この機能が無効なサーバーの応答。未知のパスと同じ本文を返す。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '405': *id005
+        '409': *id006
+        '429': *id009
+        '500': *id010
+        '503': *id011
+        '200':
+          description: 成功
+          headers:
+            Cache-Control:
+              schema:
+                const: private, no-store
+            X-Request-Id:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MyPageMonth'
+      description: サーバーの設定で有効にしたときだけ存在する。本人識別と認可は GET /api/mypage と同じで、本人や件数を指定する引数はない。今月より前の月を許可しない場合は、記録を読む前に403 PREMIUM_REQUIREDを返す。
 components:
   securitySchemes:
     FirebaseAuth:
@@ -341,6 +384,95 @@ components:
               type: 'null'
             reasonCode:
               type: string
+    MyPageMonth:
+      type: object
+      additionalProperties: false
+      required: [generatedAt, timezone, month, currentMonth, firstMonth, availability, reasonCode, total, activeDays, workNames, days]
+      properties:
+        generatedAt:
+          type: string
+          format: date-time
+        timezone:
+          const: Asia/Tokyo
+        month: &month
+          type: string
+          pattern: '^\d{4}-(0[1-9]|1[0-2])$'
+        currentMonth: *month
+        firstMonth: *month
+        availability:
+          type: string
+          enum: [available, partial, unavailable]
+        reasonCode:
+          $ref: '#/components/schemas/ReasonCode'
+        total:
+          description: 休憩を除く月の合計。1日でも取得できない日があれば取得不能にする。
+          $ref: '#/components/schemas/Metric'
+        activeDays:
+          description: 作業か休憩の区間がある日の数。totalが取得不能ならnull。
+          type: [integer, 'null']
+          minimum: 0
+        workNames:
+          description: 作業名の完全一致でまとめた合計。長い順。書き方の違いはまとめない。totalが取得不能なら空。
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [name, workSec]
+            properties:
+              name:
+                description: 作業名を付けていない作業は空文字。
+                type: string
+              workSec:
+                type: integer
+                minimum: 0
+        days:
+          description: 月初から集計時点の日まで。まだ来ていない日は含めない。
+          type: array
+          minItems: 1
+          maxItems: 31
+          items:
+            type: object
+            additionalProperties: false
+            required: [date, availability, reasonCode, workSec, segments]
+            properties:
+              date:
+                type: string
+                format: date
+              availability: *id012
+              workSec: *id013
+              reasonCode: *id014
+              segments:
+                type: array
+                items:
+                  $ref: '#/components/schemas/MonthSegment'
+            allOf: *id015
+    MonthSegment:
+      description: 作業または休憩の1区間を、JSTの1日で切り取ったもの。
+      type: object
+      additionalProperties: false
+      required: [type, startedAt, endedAt, workName, durationSec, continuesFromPreviousDay, continuesToNextDay, ongoing]
+      properties:
+        type:
+          type: string
+          enum: [work, break]
+        startedAt:
+          type: string
+          format: date-time
+        endedAt:
+          type: string
+          format: date-time
+        workName:
+          description: 休憩ではnull。作業名を付けていない作業では空文字。
+          type: [string, 'null']
+        durationSec:
+          type: integer
+          minimum: 1
+        continuesFromPreviousDay:
+          type: boolean
+        continuesToNextDay:
+          type: boolean
+        ongoing:
+          type: boolean
     Current:
       type: object
       additionalProperties: false
@@ -782,6 +914,7 @@ components:
               - WEB_ACCOUNT_REQUIRED
               - RATE_LIMITED
               - MAINTENANCE_ACTIVE
+              - PREMIUM_REQUIRED
               - TEMPORARY_UNAVAILABLE
               - INTERNAL_ERROR
             message:

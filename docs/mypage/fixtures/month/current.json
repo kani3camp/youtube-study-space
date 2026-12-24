@@ -1,0 +1,128 @@
+{
+  "generatedAt": "2026-10-06T03:00:00Z",
+  "timezone": "Asia/Tokyo",
+  "month": "2026-10",
+  "currentMonth": "2026-10",
+  "firstMonth": "2026-03",
+  "availability": "available",
+  "reasonCode": null,
+  "total": {
+    "availability": "available",
+    "reasonCode": null,
+    "workSec": 11700
+  },
+  "activeDays": 5,
+  "workNames": [
+    {
+      "name": "数学",
+      "workSec": 4500
+    },
+    {
+      "name": "",
+      "workSec": 3600
+    },
+    {
+      "name": "読書",
+      "workSec": 3600
+    }
+  ],
+  "days": [
+    {
+      "date": "2026-10-01",
+      "availability": "available",
+      "reasonCode": null,
+      "workSec": 3600,
+      "segments": [
+        {
+          "type": "work",
+          "startedAt": "2026-10-01T00:00:00Z",
+          "endedAt": "2026-10-01T01:00:00Z",
+          "workName": "読書",
+          "durationSec": 3600,
+          "continuesFromPreviousDay": false,
+          "continuesToNextDay": false,
+          "ongoing": false
+        }
+      ]
+    },
+    {
+      "date": "2026-10-02",
+      "availability": "available",
+      "reasonCode": null,
+      "workSec": 0,
+      "segments": []
+    },
+    {
+      "date": "2026-10-03",
+      "availability": "available",
+      "reasonCode": null,
+      "workSec": 1800,
+      "segments": [
+        {
+          "type": "work",
+          "startedAt": "2026-10-03T14:30:00Z",
+          "endedAt": "2026-10-03T15:00:00Z",
+          "workName": "数学",
+          "durationSec": 1800,
+          "continuesFromPreviousDay": false,
+          "continuesToNextDay": true,
+          "ongoing": false
+        }
+      ]
+    },
+    {
+      "date": "2026-10-04",
+      "availability": "available",
+      "reasonCode": null,
+      "workSec": 2700,
+      "segments": [
+        {
+          "type": "work",
+          "startedAt": "2026-10-03T15:00:00Z",
+          "endedAt": "2026-10-03T15:45:00Z",
+          "workName": "数学",
+          "durationSec": 2700,
+          "continuesFromPreviousDay": true,
+          "continuesToNextDay": false,
+          "ongoing": false
+        }
+      ]
+    },
+    {
+      "date": "2026-10-05",
+      "availability": "available",
+      "reasonCode": null,
+      "workSec": 0,
+      "segments": [
+        {
+          "type": "break",
+          "startedAt": "2026-10-05T03:00:00Z",
+          "endedAt": "2026-10-05T03:10:00Z",
+          "workName": null,
+          "durationSec": 600,
+          "continuesFromPreviousDay": false,
+          "continuesToNextDay": false,
+          "ongoing": false
+        }
+      ]
+    },
+    {
+      "date": "2026-10-06",
+      "availability": "available",
+      "reasonCode": null,
+      "workSec": 3600,
+      "segments": [
+        {
+          "type": "work",
+          "startedAt": "2026-10-06T02:00:00Z",
+          "endedAt": "2026-10-06T03:00:00Z",
+          "workName": "",
+          "durationSec": 3600,
+          "continuesFromPreviousDay": false,
+          "continuesToNextDay": false,
+          "ongoing": true
+        }
+      ]
+    }
+  ]
+}

@@ -53,6 +53,55 @@ func (r *FirestoreSnapshotReader) Read(ctx context.Context, uid string) (WorkSna
 	if uid == "" || strings.Contains(uid, "/") {
 		return WorkSnapshot{}, apiError("AUTH_REQUIRED")
 	}
+	return r.read(ctx, uid, func(tx *firestore.Transaction, s *WorkSnapshot, user *firestore.DocumentSnapshot, attempt *SnapshotReadObservation) error {
+		if currentOnlyRead(ctx) {
+			s.HistoryUnavailable = true
+			return nil
+		}
+		window := StatisticsWindows(s.AsOf)
+		if r.MonthlyEpoch != "" {
+			return r.readWorkMonths(tx, s, user, window, attempt)
+		}
+		r.readSegments(tx, s, window.QueryStart(), s.AsOf, attempt)
+		return nil
+	})
+}
+
+// monthEndLookahead は、終わった月の末尾をまたぐ区間を探すために、月末より後に終わった区間を終わった順に読む件数。
+// 利用者の座席は1つで、区間を閉じるのと次の区間を始めるのは同じトランザクションなので、区間は重ならず、
+// またぐ区間があれば必ず先頭の1件になる。2件目以降は、この前提が崩れた記録を重複として検出するために読む。
+// 索引順（ended-at、started-atの順）でこの件数より後にある、月末をまたぐ区間は検出できない。
+// 時刻の項目がなく索引に載らない記録も検索に出ないため、索引に載る形式であることを前提とする。
+const monthEndLookahead = 10
+
+// ReadMonth は [start, end) に重なる区間だけを返す。
+// 終わった月では、その後に増えた記録の量で読み取りの費用が変わらないよう、月内に終わった区間と、
+// 月末の直後に終わった一定件数に分けて読む。started-atで絞ると、条件に合わない後の月の項目も走査するため使わない。
+func (r *FirestoreSnapshotReader) ReadMonth(ctx context.Context, uid string, start, end time.Time) (WorkSnapshot, error) {
+	if uid == "" || strings.Contains(uid, "/") {
+		return WorkSnapshot{}, apiError("AUTH_REQUIRED")
+	}
+	return r.read(ctx, uid, func(tx *firestore.Transaction, s *WorkSnapshot, _ *firestore.DocumentSnapshot, attempt *SnapshotReadObservation) error {
+		if end.After(s.AsOf) {
+			r.readSegments(tx, s, start, s.AsOf, attempt)
+			return nil
+		}
+		r.collectSegments(tx, s, r.segmentsEndedAfter(uid, start).Where("ended-at", "<=", end).Limit(HistoryReadLimit), attempt, nil)
+		if s.HistoryUnavailable || len(s.Segments) >= HistoryReadLimit {
+			return nil
+		}
+		r.collectSegments(tx, s, r.segmentsEndedAfter(uid, end).Limit(monthEndLookahead), attempt, func(doc *firestore.DocumentSnapshot) bool {
+			startedAt, ok := doc.Data()["started-at"].(time.Time)
+			// 開始が時刻でない記録は、この月に重ならないと言い切れないため除かず、読めない記録として扱う。
+			return ok && !startedAt.Before(end)
+		})
+		return nil
+	})
+}
+
+// read は利用者と座席を読み、同じスナップショットのまま記録の読み取りへ渡す。
+// 利用者がいなければ、座席と記録は読まない。
+func (r *FirestoreSnapshotReader) read(ctx context.Context, uid string, readHistory func(*firestore.Transaction, *WorkSnapshot, *firestore.DocumentSnapshot, *SnapshotReadObservation) error) (WorkSnapshot, error) {
 	var result WorkSnapshot
 	var observation SnapshotReadObservation
 	started := time.Now()
@@ -102,69 +151,8 @@ func (r *FirestoreSnapshotReader) Read(ctx context.Context, uid string) (WorkSna
 				s.MemberSeat = name == "member-seats"
 			}
 		}
-		if currentOnlyRead(ctx) {
-			s.HistoryUnavailable = true
-			result = s
-			return nil
-		}
-		window := StatisticsWindows(s.AsOf)
-		if epoch := r.MonthlyEpoch; epoch != "" {
-			if err := docs[0].DataTo(s.User); err != nil {
-				return fmt.Errorf("decode snapshot user for monthly history: %w", err)
-			}
-			s.MonthlyEpoch = epoch
-			s.Months = map[string]repository.WorkMonthDoc{}
-			first := window.QueryStart().In(timeutil.JapanLocation())
-			month := time.Date(first.Year(), first.Month(), 1, 0, 0, 0, 0, first.Location())
-			var keys []string
-			var refs []*firestore.DocumentRef
-			for !month.After(s.AsOf) {
-				key := month.Format("2006-01")
-				keys = append(keys, key)
-				refs = append(refs, r.Client.Collection(repository.WorkMonths).Doc(repository.WorkMonthID(uid, key)))
-				month = month.AddDate(0, 1, 0)
-			}
-			attempt.MonthLookups = len(refs)
-			docs, err := tx.GetAll(refs)
-			if err != nil || len(docs) != len(refs) {
-				attempt.MonthReadErrors = len(refs)
-				s.HistoryUnavailable = true
-			} else {
-				for i, doc := range docs {
-					if doc.Exists() {
-						attempt.MonthsReturned++
-						value, err := repository.DecodeWorkMonth(doc, uid, keys[i])
-						if err != nil {
-							s.HistoryInconsistent = true
-						} else {
-							s.Months[keys[i]] = value
-						}
-					}
-				}
-			}
-			result = s
-			return nil
-		}
-		query := r.Client.Collection("work-segments").Where("user-id", "==", uid).
-			Where("ended-at", ">", window.QueryStart()).Where("started-at", "<", s.AsOf).
-			OrderBy("ended-at", firestore.Asc).OrderBy("started-at", firestore.Asc).Limit(HistoryReadLimit)
-		attempt.SegmentQueries++
-		segments, err := tx.Documents(query).GetAll()
-		if err != nil {
-			attempt.SegmentQueryError = true
-			s.HistoryUnavailable = true
-		} else {
-			attempt.SegmentsReturned = len(segments)
-			for _, doc := range segments {
-				segment, err := repository.DecodeWorkSegment(doc, uid)
-				if err != nil {
-					// 読めない区間は、検索期間のどの日にも影響し得る。
-					// その区間を捨てて、正確に見える合計を報告しない。
-					s.HistoryUnavailable = true
-					break
-				}
-				s.Segments = append(s.Segments, segment)
-			}
+		if err := readHistory(tx, &s, docs[0], &attempt); err != nil {
+			return err
 		}
 		result = s
 		return nil
@@ -177,4 +165,76 @@ func (r *FirestoreSnapshotReader) Read(ctx context.Context, uid string) (WorkSna
 		r.Observe(observation)
 	}
 	return result, nil
+}
+
+func (r *FirestoreSnapshotReader) readWorkMonths(tx *firestore.Transaction, s *WorkSnapshot, user *firestore.DocumentSnapshot, window Windows, attempt *SnapshotReadObservation) error {
+	if err := user.DataTo(s.User); err != nil {
+		return fmt.Errorf("decode snapshot user for monthly history: %w", err)
+	}
+	s.MonthlyEpoch = r.MonthlyEpoch
+	s.Months = map[string]repository.WorkMonthDoc{}
+	first := window.QueryStart().In(timeutil.JapanLocation())
+	month := time.Date(first.Year(), first.Month(), 1, 0, 0, 0, 0, first.Location())
+	var keys []string
+	var refs []*firestore.DocumentRef
+	for !month.After(s.AsOf) {
+		key := month.Format("2006-01")
+		keys = append(keys, key)
+		refs = append(refs, r.Client.Collection(repository.WorkMonths).Doc(repository.WorkMonthID(s.UID, key)))
+		month = month.AddDate(0, 1, 0)
+	}
+	attempt.MonthLookups = len(refs)
+	docs, err := tx.GetAll(refs)
+	if err != nil || len(docs) != len(refs) {
+		attempt.MonthReadErrors = len(refs)
+		s.HistoryUnavailable = true
+		return nil
+	}
+	for i, doc := range docs {
+		if !doc.Exists() {
+			continue
+		}
+		attempt.MonthsReturned++
+		value, err := repository.DecodeWorkMonth(doc, s.UID, keys[i])
+		if err != nil {
+			s.HistoryInconsistent = true
+		} else {
+			s.Months[keys[i]] = value
+		}
+	}
+	return nil
+}
+
+func (r *FirestoreSnapshotReader) segmentsEndedAfter(uid string, endedAfter time.Time) firestore.Query {
+	return r.Client.Collection("work-segments").Where("user-id", "==", uid).Where("ended-at", ">", endedAfter).
+		OrderBy("ended-at", firestore.Asc).OrderBy("started-at", firestore.Asc)
+}
+
+func (r *FirestoreSnapshotReader) readSegments(tx *firestore.Transaction, s *WorkSnapshot, endedAfter, startedBefore time.Time, attempt *SnapshotReadObservation) {
+	r.collectSegments(tx, s, r.segmentsEndedAfter(s.UID, endedAfter).Where("started-at", "<", startedBefore).Limit(HistoryReadLimit), attempt, nil)
+}
+
+// collectSegments は、outsideが真を返した記録を除いて追加する。
+func (r *FirestoreSnapshotReader) collectSegments(tx *firestore.Transaction, s *WorkSnapshot, query firestore.Query, attempt *SnapshotReadObservation, outside func(*firestore.DocumentSnapshot) bool) {
+	attempt.SegmentQueries++
+	segments, err := tx.Documents(query).GetAll()
+	if err != nil {
+		attempt.SegmentQueryError = true
+		s.HistoryUnavailable = true
+		return
+	}
+	attempt.SegmentsReturned += len(segments)
+	for _, doc := range segments {
+		if outside != nil && outside(doc) {
+			continue
+		}
+		segment, err := repository.DecodeWorkSegment(doc, s.UID)
+		if err != nil {
+			// 読めない区間は、検索期間のどの日にも影響し得る。
+			// その区間を捨てて、正確に見える合計を報告しない。
+			s.HistoryUnavailable = true
+			return
+		}
+		s.Segments = append(s.Segments, segment)
+	}
 }
