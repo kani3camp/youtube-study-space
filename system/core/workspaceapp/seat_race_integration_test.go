@@ -4,6 +4,7 @@ package workspaceapp
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -808,17 +809,170 @@ func TestForceMoveFailureDoesNotAnnounceMove(t *testing.T) {
 	assert.Contains(t, messages[1], "1→2番席")
 }
 
-// 席数の削減と違ってやり直しを見込まない強制移動では、移動先の空席がなければ、本人と呼び出し元の両方へ失敗を返す。
-func TestForceMoveWithoutVacantSeatReportsFailure(t *testing.T) {
+// addLongSittingSeat は、長時間入室制限にかかる利用者を seatID 番の一般席に座らせ、その席を返す。
+func addLongSittingSeat(t *testing.T, repo *repository.FirestoreControllerImplements, now time.Time, seatID int) repository.SeatDoc {
+	t.Helper()
+	ctx := context.Background()
+	seat := longSittingSeat(now, seatID)
+	seat.UserID = fmt.Sprintf("UCsyntheticForceMove%05d", seatID)
+	seat.SessionID = fmt.Sprintf("synthetic-force-move-session-%d", seatID)
+	seat.UserDisplayName = fmt.Sprintf("長時間ユーザー%d", seatID)
+	require.NoError(t, repo.CreateUser(ctx, nil, seat.UserID, repository.UserDoc{}))
+	createSeat(t, repo, seat, false)
+	require.NoError(t, repo.CreateSeatLimitInBLACKList(ctx, seatID, seat.UserID, now, now.Add(time.Hour), false))
+	return seat
+}
+
+// checkLongTimeSittingOnce は、居座りチェックのループを、オーナーへの通知が出る1回分だけ動かす。
+func checkLongTimeSittingOnce(t *testing.T, app raceApp) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		app.GoroutineCheckLongTimeSitting(ctx)
+	}()
+	assert.Eventually(t, func() bool { return len(app.alerts.Alerts()) > 0 }, 30*time.Second, 10*time.Millisecond)
+	cancel()
+	<-done
+}
+
+// failingUsersRepository は、failures にある利用者の座席の作成を失敗させる。
+type failingUsersRepository struct {
+	*repository.FirestoreControllerImplements
+	failures map[string]error
+	onFail   func()
+}
+
+func (r *failingUsersRepository) CreateSeat(tx *firestore.Transaction, seat repository.SeatDoc, isMemberSeat bool) error {
+	if err := r.failures[seat.UserID]; err != nil {
+		if r.onFail != nil {
+			r.onFail()
+		}
+		return err
+	}
+	if err := r.FirestoreControllerImplements.CreateSeat(tx, seat, isMemberSeat); err != nil {
+		return fmt.Errorf("create seat: %w", err)
+	}
+	return nil
+}
+
+// 1人の強制移動に失敗しても、後ろの席の人を移す。失敗は1人に1通ずつオーナーへ知らせ、
+// チャットへのエラーの返信は、何人失敗しても1回の確認で1件までにする。
+func TestForceMoveContinuesAfterFailure(t *testing.T) {
+	integrationtest.RequireFirestoreEmulator(t)
+	now := time.Date(2026, 10, 24, 12, 0, 0, 0, timeutil.JapanLocation())
+	repo, first := longSittingRaceFixture(t, now)
+	second := addLongSittingSeat(t, repo, now, 2)
+	third := addLongSittingSeat(t, repo, now, 3)
+	failingRepo := &failingUsersRepository{FirestoreControllerImplements: repo, failures: map[string]error{
+		first.UserID:  errors.New("synthetic failure of first user"),
+		second.UserID: errors.New("synthetic failure of second user"),
+	}}
+	app := newRaceApp(failingRepo, raceConstants, func() time.Time { return now })
+
+	checkLongTimeSittingOnce(t, app)
+
+	for userID, wantSeatID := range map[string]int{first.UserID: 1, second.UserID: 2, third.UserID: 4} {
+		seats := seatsOfUser(t, repo, userID)
+		require.Len(t, seats, 1)
+		assert.Equal(t, wantSeatID, seats[0].SeatID, userID)
+	}
+	messages := app.chat.Messages()
+	require.Len(t, messages, 3)
+	assert.Equal(t, i18nmsg.CommandError(first.UserDisplayName), messages[0])
+	assert.Equal(t, i18nmsg.OthersForceMove(third.UserDisplayName, presenter.SeatIDStr(3, false)), messages[1])
+	assert.Contains(t, messages[2], "3→4番席")
+	alerts := app.alerts.Alerts()
+	require.Len(t, alerts, 2)
+	for i, userID := range []string{first.UserID, second.UserID} {
+		assert.Contains(t, alerts[i], userID)
+		assert.Contains(t, alerts[i], failingRepo.failures[userID].Error())
+	}
+}
+
+// 止められた後は、失敗が何件あっても通知を1通に収め、最初の失敗の内容と残りの件数を残す。
+func TestLongTimeSittingFailuresAreReportedOnceAfterStop(t *testing.T) {
+	ctx, stop := context.WithCancel(context.Background())
+	stop()
+	app := newRaceApp(nil, raceConstants, time.Now)
+
+	app.reportLongTimeSittingFailures(ctx, errors.Join(errors.New("1人目の失敗"), errors.New("2人目の失敗"), errors.New("3人目の失敗")))
+
+	alerts := app.alerts.Alerts()
+	require.Len(t, alerts, 1)
+	assert.Contains(t, alerts[0], "1人目の失敗")
+	assert.Contains(t, alerts[0], "ほかの2件")
+}
+
+// 移動先の空席がない人が何人いても、後ろの席の人を移す。空席がないことは、チャットには投稿せず、オーナーへ1通にまとめて知らせる。
+func TestForceMoveWithoutVacantSeatContinuesAndReportsOnce(t *testing.T) {
+	integrationtest.RequireFirestoreEmulator(t)
 	now := time.Date(2026, 10, 24, 12, 0, 0, 0, timeutil.JapanLocation())
 	ctx := context.Background()
-	repo, snapshot := longSittingRaceFixture(t, now)
-	require.NoError(t, repo.UpdateMaxSeats(ctx, nil, 1))
+	repo, first := longSittingRaceFixture(t, now)
+	second := addLongSittingSeat(t, repo, now, 2)
+	third := addLongSittingSeat(t, repo, now, 3)
+	for _, userID := range []string{first.UserID, second.UserID} {
+		require.NoError(t, repo.CreateSeatLimitInBLACKList(ctx, 4, userID, now, now.Add(time.Hour), false))
+	}
 	app := newRaceApp(repo, raceConstants, func() time.Time { return now })
 
-	require.ErrorIs(t, app.OrganizeDBForceMove(ctx, []repository.SeatDoc{snapshot}, false), studyspaceerror.ErrNoSeatAvailable)
+	checkLongTimeSittingOnce(t, app)
 
-	assert.Equal(t, []string{i18nmsg.CommandError(snapshot.UserDisplayName)}, app.chat.Messages())
+	for userID, wantSeatID := range map[string]int{first.UserID: 1, second.UserID: 2, third.UserID: 4} {
+		seats := seatsOfUser(t, repo, userID)
+		require.Len(t, seats, 1)
+		assert.Equal(t, wantSeatID, seats[0].SeatID, userID)
+	}
+	messages := app.chat.Messages()
+	require.Len(t, messages, 2, "移動した人への案内と結果だけ")
+	assert.Contains(t, messages[1], "3→4番席")
+	alerts := app.alerts.Alerts()
+	require.Len(t, alerts, 1)
+	assert.Contains(t, alerts[0], first.UserID)
+	assert.Contains(t, alerts[0], studyspaceerror.ErrNoSeatAvailable.Error())
+	assert.Contains(t, alerts[0], "ほかに1人")
+}
+
+// 移動の失敗は、原因を見分けられる形でまとめて返す。途中で止められたら、次の席へ進まずに、それまでの失敗を返す。
+func TestForceMoveReturnsAllFailures(t *testing.T) {
+	integrationtest.RequireFirestoreEmulator(t)
+	now := time.Date(2026, 10, 24, 12, 0, 0, 0, timeutil.JapanLocation())
+	errFirst, errSecond := errors.New("synthetic failure of first user"), errors.New("synthetic failure of second user")
+	for _, tt := range []struct {
+		name        string
+		stopOnFail  bool
+		wantErrs    []error
+		notWantErrs []error
+	}{
+		{"最後まで進む", false, []error{errFirst, errSecond, studyspaceerror.ErrNoSeatAvailable}, nil},
+		{"1人目の途中で止められる", true, []error{errFirst}, []error{errSecond, studyspaceerror.ErrNoSeatAvailable, context.Canceled}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			stopCtx, stop := context.WithCancel(context.Background())
+			defer stop()
+			repo, first := longSittingRaceFixture(t, now)
+			second := addLongSittingSeat(t, repo, now, 2)
+			third := addLongSittingSeat(t, repo, now, 3)
+			require.NoError(t, repo.CreateSeatLimitInBLACKList(context.Background(), 4, third.UserID, now, now.Add(time.Hour), false))
+			failingRepo := &failingUsersRepository{FirestoreControllerImplements: repo, failures: map[string]error{first.UserID: errFirst, second.UserID: errSecond}}
+			if tt.stopOnFail {
+				failingRepo.onFail = stop
+			}
+			app := newRaceApp(failingRepo, raceConstants, func() time.Time { return now })
+
+			err := app.CheckLongTimeSitting(stopCtx, false)
+
+			for _, want := range tt.wantErrs {
+				require.ErrorIs(t, err, want)
+			}
+			for _, notWant := range tt.notWantErrs {
+				require.NotErrorIs(t, err, notWant)
+			}
+		})
+	}
 }
 
 // 退室コマンドと自動退室が重なっても退室は1回だけ行われ、作業時間は二重に加算されない。

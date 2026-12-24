@@ -458,7 +458,7 @@ func (app *WorkspaceApp) GoroutineCheckLongTimeSitting(ctx context.Context) {
 
 		{
 			if err := app.CheckLongTimeSitting(ctx, true); err != nil {
-				app.MessageToOwnerWithError(context.WithoutCancel(ctx), "in CheckLongTimeSitting", err)
+				app.reportLongTimeSittingFailures(ctx, err)
 			}
 		}
 		if ctx.Err() != nil {
@@ -467,7 +467,7 @@ func (app *WorkspaceApp) GoroutineCheckLongTimeSitting(ctx context.Context) {
 		}
 		{
 			if err := app.CheckLongTimeSitting(ctx, false); err != nil {
-				app.MessageToOwnerWithError(context.WithoutCancel(ctx), "in CheckLongTimeSitting", err)
+				app.reportLongTimeSittingFailures(ctx, err)
 			}
 		}
 
@@ -480,6 +480,27 @@ func (app *WorkspaceApp) GoroutineCheckLongTimeSitting(ctx context.Context) {
 			slog.InfoContext(ctx, "stopped checking long time sitting", "reason", ctx.Err())
 			return
 		case <-timer.C:
+		}
+	}
+}
+
+// reportLongTimeSittingFailures は、居座りチェックの失敗をオーナーへ知らせる。
+// まとめて返された失敗は1件ずつ送る。1通にすると、Discord の文字数の上限を超えてすべて届かなくなることがある。
+// 止められた後は、送信の待ちが重なって Bot の停止の期限を超えないよう、残りを最初の1件と件数だけの1通にする。
+func (app *WorkspaceApp) reportLongTimeSittingFailures(ctx context.Context, err error) {
+	failures := []error{err}
+	if joined, ok := err.(interface{ Unwrap() []error }); ok { //nolint:errorlint // errors.Join の外側だけをほどく。
+		failures = joined.Unwrap()
+	}
+	for i, failure := range failures {
+		rest := len(failures) - i - 1
+		stopped := ctx.Err() != nil
+		if stopped && rest > 0 {
+			failure = fmt.Errorf("%w（停止するため、ほかの%d件の失敗は個別に知らせません）", failure, rest)
+		}
+		app.MessageToOwnerWithError(context.WithoutCancel(ctx), "in CheckLongTimeSitting", failure)
+		if stopped {
+			return
 		}
 	}
 }
