@@ -61,3 +61,27 @@ func TestCheckIfUserSittingTooMuchForSeat_UsesActiveSeatLimits(t *testing.T) {
 		})
 	}
 }
+
+// 長時間利用と判定したら、設定した制限時間の間、制限する。
+func TestCheckIfUserSittingTooMuchForSeat_LimitsForPenaltyMinutes(t *testing.T) {
+	const userID = "seat-limit-user"
+	const seatID = 7
+	now := time.Date(2026, time.October, 8, 10, 0, 0, 0, timeutil.JapanLocation())
+	mockDB := mock_repository.NewMockRepository(gomock.NewController(t))
+	mockDB.EXPECT().ReadSeatLimitsWHITEListWithSeatIDAndUserID(gomock.Any(), seatID, userID, false).Return(nil, nil)
+	mockDB.EXPECT().ReadSeatLimitsBLACKListWithSeatIDAndUserID(gomock.Any(), seatID, userID, false).Return(nil, nil)
+	mockDB.EXPECT().GetEnterRoomUserActivityDocIDsAfterDateForUserAndSeat(gomock.Any(), gomock.Any(), userID, seatID, false).
+		Return([]repository.UserActivityDoc{{ActivityType: repository.EnterRoomActivity, TakenAt: now.Add(-20 * time.Minute)}}, nil)
+	mockDB.EXPECT().GetExitRoomUserActivityDocIDsAfterDateForUserAndSeat(gomock.Any(), gomock.Any(), userID, seatID, false).Return(nil, nil)
+	mockDB.EXPECT().CreateSeatLimitInBLACKList(gomock.Any(), seatID, userID, now, now.Add(45*time.Minute), false).Return(nil)
+	app := WorkspaceApp{
+		Repository: mockDB,
+		Configs:    &Configs{Constants: repository.ConstantsConfigDoc{RecentRangeMin: 30, RecentThresholdMin: 15, LongTimeSittingPenaltyMinutes: 45}},
+		nowFunc:    func() time.Time { return now },
+	}
+
+	limited, err := app.CheckIfUserSittingTooMuchForSeat(context.Background(), userID, seatID, false)
+
+	require.NoError(t, err)
+	assert.True(t, limited)
+}
