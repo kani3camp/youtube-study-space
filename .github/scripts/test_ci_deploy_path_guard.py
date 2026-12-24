@@ -55,6 +55,7 @@ class DeployPathScopeTest(unittest.TestCase):
             'aws-cdk/test/github-oidc-deploy.test.ts': 'aws-cdk-app',
             'aws-cdk/README.md': 'aws-cdk-app',
             '.github/workflows/deploy-aws-cdk.yml': 'aws-cdk-workflows',
+            '.github/workflows/deploy-aws-cdk-dev.yml': 'aws-cdk-workflows',
             '.github/workflows/aws-cdk-authenticated.yml': 'aws-cdk-workflows',
             '.github/workflows/ci-infra.yml': 'aws-cdk-workflows',
             '.github/scripts/aws_cdk_deploy.py': 'aws-cdk-workflows',
@@ -65,6 +66,9 @@ class DeployPathScopeTest(unittest.TestCase):
             'system/.dockerignore': 'aws-cdk-build-inputs',
             '.github/workflows/terraform.yml': 'other-credentialed-workflows',
             '.github/workflows/deploy-mypage-api.yml': 'other-credentialed-workflows',
+            '.github/workflows/deploy-mypage-api-dev.yml': 'other-credentialed-workflows',
+            '.github/workflows/deploy-mypage-frontend-dev.yml': 'other-credentialed-workflows',
+            '.github/workflows/mypage-image-authenticated.yml': 'other-credentialed-workflows',
             '.github/workflows/mypage-hosting-authenticated.yml': 'other-credentialed-workflows',
             '.github/workflows/mypage-maintenance.yml': 'other-credentialed-workflows',
             '.github/workflows/deploy-docs.yml': 'other-credentialed-workflows',
@@ -114,6 +118,7 @@ class DeployPathScopeTest(unittest.TestCase):
                                '.github/workflows/terraform.yaml': 'other-credentialed-workflows',
                                '.github/workflows/mypage-maintenance.yaml': 'other-credentialed-workflows',
                                '.github/workflows/deploy-aws-cdk.yaml': 'aws-cdk-workflows',
+                               '.github/workflows/deploy-aws-cdk-dev.yaml': 'aws-cdk-workflows',
                                '.github/workflows/aws-cdk-authenticated.yaml': 'aws-cdk-workflows',
                                '.github/workflows/ci-infra.yaml': 'aws-cdk-workflows',
                                '.github/workflows/ci.yaml': 'guard'}.items():
@@ -122,7 +127,7 @@ class DeployPathScopeTest(unittest.TestCase):
 
     def test_local_workflows_actions_and_scripts_used_by_the_cdk_deploy_are_flagged(self):
         """#1739 で追加される前は対象ファイルが無いため、存在する分だけ検査する。"""
-        pending = ['.github/workflows/deploy-aws-cdk.yml']
+        pending = ['.github/workflows/deploy-aws-cdk.yml', '.github/workflows/deploy-aws-cdk-dev.yml']
         visited = set()
         while pending:
             path = pending.pop()

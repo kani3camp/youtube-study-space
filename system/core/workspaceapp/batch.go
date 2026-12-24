@@ -149,7 +149,7 @@ func (app *WorkspaceApp) OrganizeDBResume(ctx context.Context, isMemberRoom bool
 			// 自動退室予定（Until）に達した席は復帰させず、次の自動退室に任せる。
 			// 復帰させると Until より後に作業が始まり、自動退室までの時間が作業時間に余分に加算される。
 			// 席の読み取りは競合で待たされうるため、判定に使う時刻は読み取りの後に取得する。
-			jstNow := app.currentTime()
+			jstNow := app.timeNotBefore(ctx, seat.CurrentSegmentStartedAt)
 			resume := seat.State == repository.BreakState && seat.CurrentStateUntil.Before(jstNow) && jstNow.Before(seat.Until)
 
 			// 以下書き込みのみ
@@ -159,8 +159,8 @@ func (app *WorkspaceApp) OrganizeDBResume(ctx context.Context, isMemberRoom bool
 				if err != nil {
 					return fmt.Errorf("in GenerateWorkSegment(): %w", err)
 				}
-				if err := app.Repository.CreateWorkSegmentDoc(ctx, tx, breakSegment); err != nil {
-					return fmt.Errorf("in CreateWorkSegmentDoc(): %w", err)
+				if err := app.createWorkSegment(ctx, tx, breakSegment); err != nil {
+					return fmt.Errorf("in createWorkSegment: %w", err)
 				}
 
 				if err := seat.ResumeWork(jstNow, seat.WorkName); err != nil {
@@ -294,14 +294,21 @@ func (app *WorkspaceApp) OrganizeDBForceMove(stopCtx context.Context, seatsSnaps
 
 func (app *WorkspaceApp) ResetDailyTotalStudyTime(ctx context.Context) (int, error) {
 	slog.Info(utils.NameOf(app.ResetDailyTotalStudyTime))
-	// 時間がかかる処理なのでトランザクションはなし
+	// 全員を1つのトランザクションにはまとめず、1人ずつ確定する。途中で失敗したら完了の日時を記録しないので、
+	// 同じ日に再実行すれば残りの利用者も処理される。
 	previousDate := app.Configs.Constants.LastResetDailyTotalStudySec.In(timeutil.JapanLocation())
 	now := app.currentTime()
 	isDifferentDay := now.Year() != previousDate.Year() || now.Month() != previousDate.Month() || now.Day() != previousDate.Day() // TODO: isDifferentDay := !timeutil.DateEqualJST(now, previousDate)
 	if isDifferentDay && now.After(previousDate) {
 		userIter := app.Repository.GetAllNonDailyZeroUserDocs(ctx)
 		defer userIter.Stop()
-		count := 0
+		startedAt := time.Now()
+		candidates, count := 0, 0
+		// 途中で失敗したときも、どこまで進んだかを残す。
+		defer func() {
+			slog.InfoContext(ctx, "daily total reset progress",
+				"candidate_count", candidates, "reset_count", count, "elapsed_ms", time.Since(startedAt).Milliseconds())
+		}()
 		for {
 			doc, err := userIter.Next()
 			if errors.Is(err, iterator.Done) {
@@ -310,10 +317,14 @@ func (app *WorkspaceApp) ResetDailyTotalStudyTime(ctx context.Context) (int, err
 			if err != nil {
 				return 0, fmt.Errorf("in userIter.Next(): %w", err)
 			}
-			if err := app.Repository.ResetDailyTotalStudyTime(ctx, doc.Ref); err != nil {
+			candidates++
+			reset, err := app.Repository.ResetDailyTotalStudyTime(ctx, doc.Ref, now)
+			if err != nil {
 				return 0, fmt.Errorf("in ResetDailyTotalStudyTime(): %w", err)
 			}
-			count += 1
+			if reset {
+				count += 1
+			}
 		}
 		if err := app.Repository.UpdateLastResetDailyTotalStudyTime(ctx, now); err != nil {
 			return 0, fmt.Errorf("in UpdateLastResetDailyTotalStudyTime(): %w", err)
@@ -339,9 +350,13 @@ func (app *WorkspaceApp) UpdateUserRP(ctx context.Context, userID string, jstNow
 			return nil
 		}
 
+		isInRoom, err := app.isInRoomForLastActive(ctx, tx, userID, userDoc)
+		if err != nil {
+			return fmt.Errorf("in isInRoomForLastActive(): %w", err)
+		}
 		isContinuousActive, currentActivityStateStarted := utils.DailyUpdateRankPoint(
 			userDoc.IsContinuousActive, userDoc.CurrentActivityStateStarted,
-			userDoc.LastEntered, userDoc.LastExited, jstNow)
+			userDoc.LastEntered, userDoc.LastExited, isInRoom, jstNow)
 
 		// 変更項目がある場合のみ変更
 		if isContinuousActive != userDoc.IsContinuousActive || !currentActivityStateStarted.Equal(userDoc.CurrentActivityStateStarted) {

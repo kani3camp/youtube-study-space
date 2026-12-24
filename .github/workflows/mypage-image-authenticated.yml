@@ -1,0 +1,98 @@
+name: MyPage DEV Image Release
+
+# Called only by the DEV-only entry deploy-mypage-api-dev.yml. The deployer SA can
+# only write to the DEV `mypage` Artifact Registry repository. The build runs
+# without credentials; the credentialed job pushes the sealed image and checks out
+# only the reviewed release scripts.
+on:
+  workflow_call:
+    inputs:
+      expected_sha:
+        required: true
+        type: string
+    outputs:
+      image_digest:
+        description: Exact mypage-api@sha256 digest read back from the registry
+        value: ${{ jobs.push.outputs.image_digest }}
+
+permissions: {}
+
+env:
+  MYPAGE_TARGET: development
+  MYPAGE_IMAGE_EXPECTED_SHA: ${{ inputs.expected_sha }}
+
+jobs:
+  build:
+    name: MyPage DEV Image Build
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    outputs:
+      archive_sha256: ${{ steps.image.outputs.archive_sha256 }}
+    steps:
+      - name: Checkout selected source without persisted credentials
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Reject unreviewed context
+        run: python3 infra/mypage-platform/scripts/dev_image_release.py context
+      - name: Build, offline-check and seal the image without cloud credentials
+        id: image
+        run: python3 infra/mypage-platform/scripts/dev_image_release.py build
+      - name: Upload the sealed image for the push job
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: mypage-dev-image
+          path: ${{ runner.temp }}/mypage-image/image.tar
+          if-no-files-found: error
+          retention-days: 1
+
+  push:
+    name: MyPage DEV Image Push
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: mypage-dev-image
+    permissions:
+      contents: read
+      id-token: write
+    outputs:
+      image_digest: ${{ steps.push.outputs.image_digest }}
+    steps:
+      # Only the reviewed (CODEOWNERS) scripts: nothing else from the repository
+      # is on disk in the job that can obtain a credential.
+      - name: Checkout only the reviewed release scripts
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /infra/mypage-platform/scripts/
+      - name: Reject unreviewed context before authentication
+        id: target
+        run: python3 infra/mypage-platform/scripts/dev_image_release.py context
+      - name: Download this run's sealed image
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: mypage-dev-image
+          path: ${{ runner.temp }}/mypage-image
+      - name: Authenticate dedicated DEV image publisher
+        id: auth
+        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3
+        with:
+          workload_identity_provider: ${{ steps.target.outputs.workload_identity_provider }}
+          service_account: ${{ steps.target.outputs.service_account }}
+          project_id: ${{ steps.target.outputs.project }}
+          create_credentials_file: false
+          export_environment_variables: false
+          token_format: access_token
+          access_token_lifetime: 900s
+      - name: Push the sealed image and verify its immutable digest
+        id: push
+        env:
+          MYPAGE_IMAGE_ACCESS_TOKEN: ${{ steps.auth.outputs.access_token }}
+          MYPAGE_IMAGE_ARCHIVE_SHA256: ${{ needs.build.outputs.archive_sha256 }}
+        run: python3 infra/mypage-platform/scripts/dev_image_release.py push

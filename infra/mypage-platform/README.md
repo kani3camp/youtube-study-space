@@ -52,7 +52,7 @@ Terraform が作れない前提（番号固定の Secret 値、環境別 Registr
 3. Signer 権限は専用 SA 自身の `roles/iam.serviceAccountTokenCreator`、Secret Accessor は各 secret、Firestore は `roles/datastore.user` をプロジェクト単位で付与します。現状 Firestore IAM はコレクション単位に絞れないため他データにも権限が及びます（D01 削除運用と合わせて実審査し、より限定的なカスタムロールの採否を評価します。運用 SA の他権限もオーナー確認まで勝手に付けません）。
 4. `INGRESS_TRAFFIC_ALL` は Hosting 転送用です。公開 Invoker はオーナーの付与を取り込むだけで、公開時もアプリ側の Auth / App Check / SAC / Origin 検証を維持し、直 URL・Host/callback・Cookie `__session` の実経路試験は別条件とします。また `MYPAGE_INFRASTRUCTURE_READY=true` は起動時の要求フラグであり、公開準備の完了証明ではありません。
 
-※本ルートは Google APIs の所有権、Firebase Auth / App Check / Hosting site、DEV の配備者（Backend / Operator / Hosting）の SA・WIF、Cloud Run Service 上の配備者バインディング（両環境）、OAuth コンソールクライアント、Artifact Registry の既存資源、Firestore DB/インデックス、メタデータ削除以外の Cloud Scheduler、監視アラート・通知先・S04 リクエストログ除外（`infra/gcp` の管轄）、Privacy の実削除の実行は作成せず、既存 `google_project_service` と二重管理しません。
+※本ルートは Google APIs の所有権、Firebase Auth / App Check / Hosting site、DEV の配備者（Backend / Operator / Hosting と、DEV 専用の入口のイメージ登録用）の SA・WIF、Cloud Run Service 上の配備者バインディング（両環境）、OAuth コンソールクライアント、Artifact Registry の既存資源、Firestore DB/インデックス、メタデータ削除以外の Cloud Scheduler、監視アラート・通知先・S04 リクエストログ除外（`infra/gcp` の管轄）、Privacy の実削除の実行は作成せず、既存 `google_project_service` と二重管理しません。
 
 ---
 

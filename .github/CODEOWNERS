@@ -41,6 +41,15 @@ SKILL.md                                      @kani3camp
 /.github/codeql/                              @kani3camp
 /.github/dependabot.yml                       @kani3camp
 /.node-version                                @kani3camp
+# 直下に置くと、配下のパッケージの pnpm・npm・Node.js が親の設定として読み、配備のジョブでも動き得るもの
+/.npmrc                                       @kani3camp
+/.pnpmfile.*                                  @kani3camp
+/node_modules                                 @kani3camp
+/package.json                                 @kani3camp
+/package-lock.json                            @kani3camp
+/pnpm-lock.yaml                               @kani3camp
+/pnpm-workspace.yaml                          @kani3camp
+/tsconfig*.json                               @kani3camp
 /aws-cdk/                                     @kani3camp
 /infra/                                       @kani3camp
 Dockerfile*                                   @kani3camp

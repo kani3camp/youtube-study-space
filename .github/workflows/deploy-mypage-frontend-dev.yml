@@ -1,0 +1,59 @@
+name: Deploy MyPage Frontend (development)
+run-name: Deploy Frontend development
+
+# The DEV-only entry point for the MyPage Hosting site. It publishes only the
+# development site from dev, through the same reusable workflow as
+# deploy-mypage-frontend.yml. GCP trusts this workflow_ref in a separate WIF
+# provider whose actor_id is this entry point's allowlist, so the allowlist never
+# reaches deploy-mypage-frontend.yml or production.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  select:
+    name: Validate Deploy Selection
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    permissions:
+      contents: read
+    steps:
+      - name: Require dev and an allowed first dispatch
+        # The release script repeats these rules before any credential; this copy
+        # stops before the validation jobs.
+        run: |
+          set -euo pipefail
+          [[ "${GITHUB_REF}" == refs/heads/dev ]] || {
+            echo "::error::This workflow deploys only development from dev."
+            exit 1
+          }
+          case "${GITHUB_ACTOR_ID}:${GITHUB_TRIGGERING_ACTOR}:${GITHUB_RUN_ATTEMPT}" in
+            54093651:kani3camp:1|370935761:chee-su:1) ;;
+            *)
+              echo "::error::Only the first attempt dispatched by an allowed account may run."
+              exit 1
+              ;;
+          esac
+
+  validate:
+    name: Credentialless MyPage Validation
+    needs: select
+    # Re-run the deployed domain's checks for this exact commit before any credential.
+    uses: ./.github/workflows/ci-frontend.yml
+    with:
+      youtube_monitor: false
+      docs_site: false
+      mypage: true
+
+  hosting:
+    name: Deploy Hosting
+    needs: [select, validate]
+    permissions:
+      contents: read
+      id-token: write
+    uses: ./.github/workflows/mypage-hosting-authenticated.yml
+    with:
+      environment: development
+      expected_sha: ${{ github.sha }}

@@ -94,6 +94,38 @@ func TestSystem_ShowUserInfo(t *testing.T) {
 			expectedReplyMessage: "@テストユーザー さん ［⏱️本日の作業時間：0分］ ［📊累計作業時間：0分］［🏃連続2日目］",
 		},
 		{
+			name:       "23時50分に席を移動して0時をまたいで座っている人は、今日まで数える",
+			now:        time.Date(2026, time.January, 1, 0, 30, 0, 0, jst),
+			infoOption: utils.InfoOption{},
+			userDoc: repository.UserDoc{
+				IsContinuousActive:          true,
+				CurrentActivityStateStarted: time.Date(2025, time.December, 31, 22, 0, 0, 0, jst),
+				LastEntered:                 time.Date(2025, time.December, 31, 23, 50, 0, 0, jst),
+				LastExited:                  time.Date(2025, time.December, 31, 23, 50, 0, 0, jst),
+			},
+			currentSeatDoc: &repository.SeatDoc{
+				SeatID:                  2,
+				UserID:                  "test_user_id",
+				State:                   repository.WorkState,
+				EnteredAt:               time.Date(2025, time.December, 31, 23, 50, 0, 0, jst),
+				CurrentStateStartedAt:   time.Date(2025, time.December, 31, 23, 50, 0, 0, jst),
+				CurrentSegmentStartedAt: time.Date(2025, time.December, 31, 23, 50, 0, 0, jst),
+			},
+			expectedReplyMessage: "@テストユーザー さん ［⏱️本日の作業時間：30分］ ［📊累計作業時間：40分］［🏃連続2日目］",
+		},
+		{
+			name:       "23時50分に入室と同時に退室した人は、昨日まで数える",
+			now:        time.Date(2026, time.January, 1, 0, 30, 0, 0, jst),
+			infoOption: utils.InfoOption{},
+			userDoc: repository.UserDoc{
+				IsContinuousActive:          true,
+				CurrentActivityStateStarted: time.Date(2025, time.December, 31, 22, 0, 0, 0, jst),
+				LastEntered:                 time.Date(2025, time.December, 31, 23, 50, 0, 0, jst),
+				LastExited:                  time.Date(2025, time.December, 31, 23, 50, 0, 0, jst),
+			},
+			expectedReplyMessage: "@テストユーザー さん ［⏱️本日の作業時間：0分］ ［📊累計作業時間：0分］［🏃連続1日目］",
+		},
+		{
 			name:       "昨日まで来ていて今日はまだの人は、昨日までの日数を出す",
 			infoOption: utils.InfoOption{},
 			userDoc: repository.UserDoc{

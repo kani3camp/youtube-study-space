@@ -263,7 +263,8 @@ const SeatBox: FC<SeatProps> = (props) => {
 
 	const { appearance, work_name: workName } = seat
 	const isBreak = seat.state === SeatState.Break
-	const showStars = appearance.num_stars > 0
+	const numStars = appearance?.num_stars ?? 0
+	const showStars = numStars > 0
 	const hasWorkName = validateString(workName)
 	// 注文した絵は休憩中でも表示する。読み込めなかった絵は外し、名前の幅を戻す。
 	const menuImageSrc =
@@ -281,7 +282,9 @@ const SeatBox: FC<SeatProps> = (props) => {
 				? memberSeatMetrics.avatarSize + memberSeatMetrics.avatarGap
 				: 0)
 		: cardWidthPx - 2 * generalSeatMetrics.bodyInlinePadding
-	const accentColor = { backgroundColor: appearance.top_bar_color }
+	const accentColor = appearance && {
+		backgroundColor: appearance.top_bar_color,
+	}
 
 	const texts = (
 		<>
@@ -313,17 +316,22 @@ const SeatBox: FC<SeatProps> = (props) => {
 			data-seat-state={seat.state}
 		>
 			<div
-				css={memberOnly ? styles.memberSeatNumber : styles.generalSeatNumber}
-				style={accentColor}
+				css={[
+					memberOnly ? styles.memberSeatNumber : styles.generalSeatNumber,
+					!accentColor && styles.plainSeatNumber,
+				]}
+				style={accentColor ?? undefined}
 			>
 				<span css={styles.seatNumberText}>{globalSeatId}</span>
 			</div>
-			<div
-				data-testid="seat-accent-bar"
-				data-schema-version={appearance.schema_version}
-				css={memberOnly ? styles.memberAccentBar : styles.generalAccentBar}
-				style={accentColor}
-			/>
+			{accentColor && (
+				<div
+					data-testid="seat-accent-bar"
+					data-schema-version={appearance.schema_version}
+					css={memberOnly ? styles.memberAccentBar : styles.generalAccentBar}
+					style={accentColor}
+				/>
+			)}
 
 			<div css={memberOnly ? styles.memberBadges : styles.generalBadges}>
 				{isBreak && (
@@ -332,9 +340,7 @@ const SeatBox: FC<SeatProps> = (props) => {
 						{showBreakLabel && t('seat.break')}
 					</div>
 				)}
-				{showStars && (
-					<div css={styles.starsBadge}>{`★×${appearance.num_stars}`}</div>
-				)}
+				{showStars && <div css={styles.starsBadge}>{`★×${numStars}`}</div>}
 			</div>
 
 			{memberOnly ? (

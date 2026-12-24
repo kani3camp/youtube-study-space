@@ -2,9 +2,10 @@ import { Timestamp } from 'firebase/firestore'
 import type { Seat, WorkNameTrend } from '../types/api'
 import type { SystemConstants } from './firestore'
 import { classifyMonitorFirestoreError } from './monitor-firestore-access'
+import { InvalidSeatAppearanceError } from './seat-appearance-schema'
 import {
+	createSeatsSnapshotHandler,
 	handleConstantsSnapshot,
-	handleSeatsSnapshot,
 	handleWorkNameTrendSnapshot,
 } from './snapshot-handlers'
 import { InvalidWorkNameTrendError } from './work-name-trend'
@@ -207,12 +208,16 @@ describe('handleWorkNameTrendSnapshot', () => {
 	)
 })
 
-describe('handleSeatsSnapshot', () => {
+describe('createSeatsSnapshotHandler', () => {
 	test('notifies the converted seats', () => {
 		const seat = { seat_id: 1 } as Seat
 		const onSeats = vi.fn()
 		const onReadError = vi.fn()
-		handleSeatsSnapshot({ docs: [{ data: () => seat }] }, onSeats, onReadError)
+		createSeatsSnapshotHandler('seats')(
+			{ docs: [{ data: () => seat }] },
+			onSeats,
+			onReadError,
+		)
 		expect(onSeats).toHaveBeenCalledWith([seat])
 		expect(onReadError).not.toHaveBeenCalled()
 	})
@@ -223,7 +228,7 @@ describe('handleSeatsSnapshot', () => {
 		const onSeats = vi.fn()
 		const onReadError = vi.fn()
 		expect(() =>
-			handleSeatsSnapshot(
+			createSeatsSnapshotHandler('seats')(
 				{
 					docs: [
 						{
@@ -239,5 +244,61 @@ describe('handleSeatsSnapshot', () => {
 		).not.toThrow()
 		expect(onSeats).not.toHaveBeenCalled()
 		expect(onReadError).toHaveBeenCalledWith(failure)
+	})
+
+	const readable = (seatId: number) => ({
+		data: () => ({ seat_id: seatId }) as Seat,
+	})
+	const withoutAppearance = (seatId: number) => ({
+		data: (): Seat => {
+			throw new InvalidSeatAppearanceError(
+				'Unsupported SeatAppearance',
+				'unsupported_version',
+				{ seat_id: seatId, appearance: null } as Seat,
+			)
+		},
+	})
+
+	test('keeps a seat whose appearance alone is unreadable, in its place', () => {
+		vi.spyOn(console, 'error').mockImplementation(() => undefined)
+		const onSeats = vi.fn()
+		const onReadError = vi.fn()
+		createSeatsSnapshotHandler('member-seats')(
+			{ docs: [readable(1), withoutAppearance(2), readable(3)] },
+			onSeats,
+			onReadError,
+		)
+		expect(onSeats).toHaveBeenCalledExactlyOnceWith([
+			{ seat_id: 1 },
+			{ seat_id: 2, appearance: null },
+			{ seat_id: 3 },
+		])
+		expect(onReadError).not.toHaveBeenCalled()
+	})
+
+	test('reports an unreadable appearance once until the seat becomes readable or vacant', () => {
+		const consoleError = vi
+			.spyOn(console, 'error')
+			.mockImplementation(() => undefined)
+		const handle = createSeatsSnapshotHandler('seats')
+		const reportsAfter = (docs: { data: () => Seat }[]) => {
+			consoleError.mockClear()
+			handle({ docs }, vi.fn(), vi.fn())
+			return consoleError.mock.calls
+		}
+		const report = (seatId: number) => [
+			`Showing seats/${seatId} without its appearance (unsupported_version)`,
+		]
+
+		expect(reportsAfter([withoutAppearance(2)])).toEqual([report(2)])
+		expect(reportsAfter([withoutAppearance(2), readable(1)])).toEqual([])
+		expect(reportsAfter([withoutAppearance(2), withoutAppearance(3)])).toEqual([
+			report(3),
+		])
+		expect(reportsAfter([readable(2)])).toEqual([])
+		expect(reportsAfter([withoutAppearance(2), withoutAppearance(3)])).toEqual([
+			report(2),
+			report(3),
+		])
 	})
 })

@@ -255,6 +255,58 @@ describe('useMonitorFirestoreData recovery', () => {
 		},
 	)
 
+	test('waits for the server when the first answers come from an empty cache', () => {
+		const { result } = renderHook(() => useMonitorFirestoreData())
+		emitAllSnapshots({
+			fromCache: true,
+			exists: () => false,
+			data: () => undefined,
+		})
+		expect(result.current.readFailure).toBeNull()
+		expect(result.current.seatControlSync).toBeNull()
+
+		emitAllSnapshots()
+		expect(result.current.readFailure).toBeNull()
+		expect(result.current.constants).toEqual(validConstants)
+		expect(result.current.seatControlSync).toEqual({ isCurrent: true })
+	})
+
+	test.each(['seats', 'member-seats', 'config/constants'] as const)(
+		'is ready for seat control only while %s is in sync with the server',
+		(lastPath) => {
+			const { result } = renderHook(() => useMonitorFirestoreData())
+			act(() => {
+				for (const path of readPaths.filter((path) => path !== lastPath)) {
+					emitSnapshot(path)
+				}
+			})
+			expect(result.current.seatControlSync).toBeNull()
+			for (const fromCache of [false, true, false]) {
+				act(() => {
+					emitSnapshot(lastPath, { fromCache, docChanges: () => [] })
+				})
+				expect(result.current.seatControlSync !== null).toBe(!fromCache)
+			}
+
+			act(() => {
+				latestSubscriptions().get('menu')?.fail({ code: 'unavailable' })
+			})
+			expect(result.current.seatControlSync).toBeNull()
+		},
+	)
+
+	test('keeps showing data while the connection is lost', () => {
+		const { result } = renderHook(() => useMonitorFirestoreData())
+		const docs = [{ data: () => ({ seat_id: 1 }) }]
+		emitAllSnapshots()
+		act(() => {
+			emitSnapshot('seats', { docs })
+		})
+		emitAllSnapshots({ fromCache: true, docChanges: () => [] })
+		expect(result.current.readFailure).toBeNull()
+		expect(result.current.generalSeats).toEqual([{ seat_id: 1 }])
+	})
+
 	test('adopts server data that matches the skipped cache answer', () => {
 		const { result } = renderHook(() => useMonitorFirestoreData())
 		failAndResubscribe()
@@ -308,7 +360,7 @@ describe('useMonitorFirestoreData recovery', () => {
 		expect(result.current.workNameTrend.ranking).toEqual([])
 	})
 
-	test('does not render again for metadata-only updates', () => {
+	test('does not render again for metadata-only updates while in sync', () => {
 		let renderCount = 0
 		const { result } = renderHook(() => {
 			renderCount += 1
@@ -323,16 +375,26 @@ describe('useMonitorFirestoreData recovery', () => {
 		const before = result.current
 		const renderCountBefore = renderCount
 
-		for (const fromCache of [true, false]) {
+		const emitMetadataOnly = (fromCache: boolean) =>
 			act(() => {
 				for (const path of readPaths) {
 					emitSnapshot(path, { docs, fromCache, docChanges: () => [] })
 				}
 			})
-		}
-
+		emitMetadataOnly(false)
 		expect(renderCount).toBe(renderCountBefore)
 		expect(result.current).toBe(before)
+
+		// 回線が切れて戻っても、席の一覧と設定は同じ参照のまま。
+		emitMetadataOnly(true)
+		emitMetadataOnly(false)
+		expect(result.current).toEqual({
+			...before,
+			seatControlSync: { isCurrent: true },
+		})
+		for (const key of ['generalSeats', 'memberSeats', 'constants'] as const) {
+			expect(result.current[key]).toBe(before[key])
+		}
 	})
 
 	test('cancels a pending retry on unmount', () => {

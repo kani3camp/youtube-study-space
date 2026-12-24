@@ -6,6 +6,9 @@ off = []
 sir = ["username: string"]
 vip-seat-id = ["seatID: int"]
 
+[membership]
+welcome = ["inCommand: string"]
+
 [command]
 option-warn = ["username: string"]
 error = ["username: string"]
@@ -28,6 +31,7 @@ seat-move-no-work = ["username: string", "fromSeat: string", "toSeat: string", "
 start = ["username: string", "workName: string", "untilExitMin: int", "seat: string"]
 start-no-work = ["username: string", "untilExitMin: int", "seat: string"]
 first-entry-out-hint = ["outCommand: string"]
+member-room-hint = ["memberInCommand: string"]
 member-seat-forbidden = ["username: string"]
 membership-disabled = ["username: string"]
 ordered = ["menuName: string", "orderNum: int64"]

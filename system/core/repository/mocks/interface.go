@@ -710,17 +710,18 @@ func (mr *MockRepositoryMockRecorder) ReplaceLiveStreamWatchState(ctx, expected,
 }
 
 // ResetDailyTotalStudyTime mocks base method.
-func (m *MockRepository) ResetDailyTotalStudyTime(ctx context.Context, userRef *firestore.DocumentRef) error {
+func (m *MockRepository) ResetDailyTotalStudyTime(ctx context.Context, userRef *firestore.DocumentRef, now time.Time) (bool, error) {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "ResetDailyTotalStudyTime", ctx, userRef)
-	ret0, _ := ret[0].(error)
-	return ret0
+	ret := m.ctrl.Call(m, "ResetDailyTotalStudyTime", ctx, userRef, now)
+	ret0, _ := ret[0].(bool)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
 }
 
 // ResetDailyTotalStudyTime indicates an expected call of ResetDailyTotalStudyTime.
-func (mr *MockRepositoryMockRecorder) ResetDailyTotalStudyTime(ctx, userRef any) *gomock.Call {
+func (mr *MockRepositoryMockRecorder) ResetDailyTotalStudyTime(ctx, userRef, now any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ResetDailyTotalStudyTime", reflect.TypeOf((*MockRepository)(nil).ResetDailyTotalStudyTime), ctx, userRef)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ResetDailyTotalStudyTime", reflect.TypeOf((*MockRepository)(nil).ResetDailyTotalStudyTime), ctx, userRef, now)
 }
 
 // SwitchLiveChat mocks base method.

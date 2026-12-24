@@ -97,7 +97,7 @@ Hosting の画像接続先一覧（`img-src` 専用で `script` / `connect` / `f
 確定済みの事項:
 
 - 受付担当は運営者本人（らいど開発）が担う。返信は元の窓口から行い、内部目標は数営業日以内とする（公開約束は受付から7暦日以内）。通知先・保管場所・閲覧権限・保持期間・削除方法の実値は0A初回リリース前に実フォームで確定し、受信・返信の到達を実証する。
-- 公開本文は privacy v4 / terms v1 とする。v1 は2026-11-17に運営者が正式承認した。v2 は、OpenAI API への情報の送信を第8節「AIサービスへの送信」などに明記する改定で、文面と再同意を求めることを2026-12-16に運営者が確認した。v3 は、入室のコマンドに書かれた入室時間を読み取るため、そのコマンドの作業名を OpenAI API へ送ることを第3節と第8節に足す改定で、再同意を求める（利用規約は改定しない）。v4 は、作業名をもとに作業の種類ごとの件数を時間帯別に集計し、特定の利用者を識別できない形で運営内部の改善に使う目的と、入室・退室の時刻や作業時間などの利用記録を識別できない統計に加工して改善や運営の判断に使う目的を第3節に足す改定で、あわせて、ライブチャットに投稿する方（コマンドを使わない方を含む）と支援を行う方への適用（第1節）、OpenAI と Discord が米国の事業者であることと外国にある第三者への提供について法令で定める情報を求めに応じて提供すること（第8節）、運営者・モデレーターへの通知の宛先ごとの内容と、YouTube から取得した情報を含む通知を取得から30日以内に削除すること（第8節・第10節・第12節）、外的環境の把握（第14節）を明記する。再同意を求める（利用規約は改定しない）。施行日は初回本番公開日（両文書同日）、プライバシーポリシーの最終改定日は、その版を本番に公開する日とする（`POLICY_PRIVACY_REVISED_DATE`）。
+- 公開本文は privacy v4 / terms v1 とする。v1 は2026-11-17に運営者が正式承認した。v2 は、OpenAI API への情報の送信を第8節「AIサービスへの送信」などに明記する改定で、文面と再同意を求めることを2026-12-16に運営者が確認した。v3 は、入室のコマンドに書かれた入室時間を読み取るため、そのコマンドの作業名を OpenAI API へ送ることを第3節と第8節に足す改定で、再同意を求める（利用規約は改定しない）。v4 は、作業名をもとに作業の種類ごとの件数を時間帯別に集計し、特定の利用者を識別できない形で運営内部の改善に使う目的と、入室・退室の時刻や作業時間などの利用記録を識別できない統計に加工して改善や運営の判断に使う目的を第3節に足す改定で、あわせて、ライブチャットに投稿する方（コマンドを使わない方を含む）と支援を行う方への適用（第1節）、OpenAI と、運営者・モデレーターへの通知に使う外部のチャットサービスの提供者が米国の事業者であることと外国にある第三者への提供について法令で定める情報を求めに応じて提供すること（第8節）、運営者・モデレーターへの通知の宛先ごとの内容と、YouTube から取得した情報を含む通知を取得から30日以内に削除すること（第8節・第10節・第12節）、外的環境の把握（第14節）を明記する。再同意を求める（利用規約は改定しない）。施行日は初回本番公開日（両文書同日）、プライバシーポリシーの最終改定日は、その版を本番に公開する日とする（`POLICY_PRIVACY_REVISED_DATE`）。
 
 ---
 
@@ -146,7 +146,7 @@ Go 変更の必須検査は [AGENTS.md](../../../AGENTS.md) に従い生成後�
 
 移行用の一時規則を削除した後に、公開中の版を `**` が `/index.html` の旧版へ手動で戻した場合、次の配備は `hosting-settings-changed` で止まります。復旧は、コンソールで `**` が `/app.html` の版（直近に配備された版）へロールバックしてから、新しく配備を実行します（そのロールバックのリリースは受け入れられ、設定が一致するため配備が進みます）。その版が見つからないときは、移行用の一時規則を戻す PR を出して配備し、再度削除します。
 
-ページの更新は基盤 Terraform Apply とは別に `Deploy MyPage Frontend`（[`deploy-mypage-frontend.yml`](../../../.github/workflows/deploy-mypage-frontend.yml)）を手動実行します。DEV は `dev` から `environment=development`、本番は `main` から `environment=production` で実行し、同じジョブとスクリプトを使います（実行 SHA には選択した ref の `github.sha` を使い、手入力しません。PR 実行・環境と ref の組み合わせ違い・別所有者・再実行・SHA 不一致は拒否し、失敗時は同じ Run を再実行せず、現在の状態を確認して新しく実行します）。以下は DEV の値で説明し、本番の差分は手順の後に示します。
+ページの更新は基盤 Terraform Apply とは別に `Deploy MyPage Frontend`（[`deploy-mypage-frontend.yml`](../../../.github/workflows/deploy-mypage-frontend.yml)）を手動実行します。DEV は `dev` から `environment=development`、本番は `main` から `environment=production` で実行し、同じジョブとスクリプトを使います。DEV だけは、AI 用マシンアカウントも起動できる [DEV 専用の入口](backend-ci.md#dev-専用の入口) `Deploy MyPage Frontend (development)` からも公開できます（有効にするまでは起動しません）。どちらの入口でも、実行 SHA には選択した ref の `github.sha` を使い、手入力しません。PR 実行・環境と ref の組み合わせ違い・許可していない起動者・再実行・SHA 不一致は拒否します。失敗時は同じ Run を再実行せず、現在の状態を確認して新しく実行します。以下は DEV の値で説明し、本番の差分は手順の後に示します。
 
 1. 同じ Run 内でまず MyPage の認証なし CI（`ci-frontend.yml` の `mypage`: audit・cost model・フォント整合性・check・test・build）を通し、続くクラウド認証情報なしの Build ジョブで固定依存検査・check・typecheck・テスト・DEV 公開設定検査・ビルドを実行します。
 2. 成果物を別 Apply ジョブへ渡し、ソース SHA・Run ID・30 分の期限・設定・全ファイルの SHA256 を再検証してから専用 WIF と短命トークンで認証します（SA 鍵や Firebase ログイントークンは不使用）。
@@ -154,7 +154,7 @@ Go 変更の必須検査は [AGENTS.md](../../../AGENTS.md) に従い生成後�
 4. 配備後は全ファイルのバイト列・`Cache-Control`・CSP・`/` と `/mypage`・匿名 API の 403・API メタデータ不変を確認し、別の認証なし Browser ジョブで匿名画面・Cookie 設定・同意バナー表示・同意前と拒否後の GA4 通信 0 件を確認します（実 GA4 送信・認証済み E2E・公開条件完了とは区別）。
 
 - GitHub Environment の `mypage-dev-hosting` には公開項目だけの `MYPAGE_HOSTING_PUBLIC_CONFIG_JSON` と専用プロバイダー名 `MYPAGE_HOSTING_WIF_PROVIDER` を Variables に設定し、デプロイ時に DEV の測定 ID・公開オリジン・固定 CSP 許可先（`https://www.googletagmanager.com/gtag/js`、`https://www.google-analytics.com`、`https://region1.google-analytics.com`）を補います（変数に残る旧項目の `VITE_MYPAGE_ANALYTICS_READY` と同意版・`publicPolicy` は検査前に取り除くため、変数から段階的に削除できます）。有効化後は検証用ブラウザでアクセス解析を許可した状態で Network タブと GA4 Realtime の受信を照合し、拒否へ戻して通信が止まることも確認します。
-- 権限は専用の `mypage-hosting` WIF pool/provider と `mypage-hosting-deploy` SA に分離します。Firebase Hosting にはカスタムロールがないため DEV プロジェクトに `roles/firebasehosting.admin` を付与しつつ、サイト 1 個への限定は固定 API/配備仕様と厳格な WIF 受入検査で担保します（加えて `mypage-api` 1 サービスの `roles/run.viewer` と DEV `roles/serviceusage.serviceUsageConsumer` だけを追加）。
+- 権限は専用の `mypage-hosting` WIF pool/provider と `mypage-hosting-deploy` SA に分離します（DEV 専用の入口は、別の pool `mypage-dev-hosting` を使います）。Firebase Hosting にはカスタムロールがないため DEV プロジェクトに `roles/firebasehosting.admin` を付与しつつ、サイト 1 個への限定は固定 API/配備仕様と厳格な WIF 受入検査で担保します（加えて `mypage-api` 1 サービスの `roles/run.viewer` と DEV `roles/serviceusage.serviceUsageConsumer` だけを追加）。
 - Firebase のリリース切替 API には compare-and-swap がないため実行中は別経路の更新を避け、リリース記録は切替 API 呼び出し前に `unknown` で保存して応答確認後に `confirmed` へ更新します（成否にかかわらず CI 成果物で 14 日間保存、ビルド成果物は 1 日で期限切れ。失敗時は `previousVersion` / `previousRelease` と現在配信を照合して手動復旧判断）。
 - 一度も公開していないサイト（リリース 0 件）への初回公開に限り、比較する現在の設定が無いため設定の照合を省き、記録の `previousRelease` / `previousVersion` は `null` になります。
 

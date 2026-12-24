@@ -36,6 +36,11 @@ func CommonVipSeatId(seatID int) string {
 	return engine.TranslateDefault("common:vip-seat-id", seatID)
 }
 
+// MembershipWelcome: key "membership:welcome"
+func MembershipWelcome(inCommand string) string {
+	return engine.TranslateDefault("membership:welcome", inCommand)
+}
+
 // CommandOptionWarn: key "command:option-warn"
 func CommandOptionWarn(username string) string {
 	return engine.TranslateDefault("command:option-warn", username)
@@ -129,6 +134,11 @@ func CommandInStartNoWork(username string, untilExitMin int, seat string) string
 // CommandInFirstEntryOutHint: key "command-in:first-entry-out-hint"
 func CommandInFirstEntryOutHint(outCommand string) string {
 	return engine.TranslateDefault("command-in:first-entry-out-hint", outCommand)
+}
+
+// CommandInMemberRoomHint: key "command-in:member-room-hint"
+func CommandInMemberRoomHint(memberInCommand string) string {
+	return engine.TranslateDefault("command-in:member-room-hint", memberInCommand)
 }
 
 // CommandInMemberSeatForbidden: key "command-in:member-seat-forbidden"
