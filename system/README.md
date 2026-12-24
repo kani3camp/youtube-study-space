@@ -341,6 +341,9 @@ PC の再起動・回線切れ・プロセスの終了・固まりで Bot が止
 - オーケストレーション: AWS Step Functions（直列実行）
 - スケジュール: EventBridge Scheduler が **毎日 00:00 JST**（CDK では UTC 15:00）に `start_daily_batch` Lambda を実行し、Step Functions が起動。**SFN 定義では先頭に 15 秒の Wait（日付境界ずれ対策）**のあと ECS タスクが実行される
 - 実行順序（ECS 上のジョブ）: `reset-daily-total` → `update-rp` → `transfer-bq`
+- `transfer-bq` が読むエクスポート: 前日（JST）の終わり、つまり当日の JST 0時以降に始まった Firestore のエクスポートのうち、最初のもの。開始時刻は既定のフォルダ名（`2017-05-25T23:54:39_76544` の形、UTC）から読む
+  - 前日の途中に始まったものしかなければ、行が欠けたまま転送せずに失敗にする（Firestore の古い履歴も消さない）
+  - 開始時刻を読めない名前のフォルダは、条件に合うものがないときだけ、名前順で最初のものを使い、警告をログに残す
 - Google Cloud認証: AWS Task RoleからWorkload Identity Federation (WIF)で既存Service Accountをimpersonate
 - ネットワーク: Public Subnet, Public IP割当, HTTPS/DNS/ECS Task credential endpointへの最小egress
 - ログ: CloudWatch Logs（ECS/Step Functions/Lambda）
