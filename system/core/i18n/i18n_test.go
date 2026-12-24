@@ -141,18 +141,21 @@ func TestI18nRealWorldUsage(t *testing.T) {
 	})
 }
 
+// 訳があればその言語で、なければ予備の言語で返す。
 func TestI18nFallback(t *testing.T) {
+	require.NoError(t, i18n.LoadLocaleFolderFS())
+	t.Cleanup(func() {
+		i18n.SetDefaultLanguage(i18n.LanguageJA)
+		i18n.SetDefaultFallback(i18n.LanguageJA)
+	})
+
 	i18n.SetDefaultLanguage(i18n.LanguageKO)
 	i18n.SetDefaultFallback(i18n.LanguageJA)
+	assert.Contains(t, engine.TranslateDefault("common:work"), "작업중입니다")
 
-	err := i18n.LoadLocaleFolderFS()
-	assert.NoError(t, err)
-
-	existingKey := engine.TranslateDefault("common:work")
-	assert.NotEmpty(t, existingKey, "Existing key in Korean should return Korean translation")
-
-	jaWork := engine.TranslateDefault("common:work")
-	assert.NotEmpty(t, jaWork)
+	i18n.SetDefaultLanguage("xx") // 訳のない言語
+	i18n.SetDefaultFallback(i18n.LanguageKO)
+	assert.Contains(t, engine.TranslateDefault("common:work"), "작업중입니다")
 }
 
 func TestI18nEdgeCases(t *testing.T) {
