@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"strconv"
 	"time"
 
@@ -322,7 +323,10 @@ func (app *WorkspaceApp) OrganizeDBForceMove(stopCtx context.Context, seatsSnaps
 				isTarget: func(currentSeat repository.SeatDoc, isInMemberSeat bool) bool {
 					return isInMemberSeat == isMemberSeat && currentSeat.SeatID == seatSnapshot.SeatID && currentSeat.SessionID == seatSnapshot.SessionID
 				},
-				announcement: i18nmsg.OthersForceMove(app.ProcessedUserDisplayName, seatIDStr),
+				announce: func() {
+					app.MessageToLiveChat(ctx, i18nmsg.OthersForceMove(app.ProcessedUserDisplayName, seatIDStr))
+				},
+				maxSeatID: math.MaxInt,
 			}
 			if err := app.moveSeatBySystem(ctx, isMemberSeat, move); err != nil {
 				return fmt.Errorf("利用者（%s）の自動席移動処理中にエラーが発生しました: %w", app.ProcessedUserID, err)

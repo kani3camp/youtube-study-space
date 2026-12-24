@@ -420,8 +420,8 @@ func (app *WorkspaceApp) GetUserIDsToProcessRP(ctx context.Context) ([]string, e
 	return userIDs, nil
 }
 
-// MinAvailableSeatIDForUser 空いている最小の席番号を求める。該当ユーザーの入室上限にかからない範囲に限定する。
-func (app *WorkspaceApp) MinAvailableSeatIDForUser(ctx context.Context, tx *firestore.Transaction, userID string, isMemberSeat bool) (int, error) {
+// MinAvailableSeatIDForUser 空いている最小の席番号を求める。該当ユーザーの入室上限にかからない、maxSeatID 番以下の席に限定する。
+func (app *WorkspaceApp) MinAvailableSeatIDForUser(ctx context.Context, tx *firestore.Transaction, userID string, maxSeatID int, isMemberSeat bool) (int, error) {
 	var seats []repository.SeatDoc
 	var err error
 	if isMemberSeat {
@@ -451,6 +451,7 @@ func (app *WorkspaceApp) MinAvailableSeatIDForUser(ctx context.Context, tx *fire
 	if isMemberSeat {
 		maxSeats = constants.MemberMaxSeats
 	}
+	maxSeats = min(maxSeats, maxSeatID)
 
 	// 使用されていない最小の席番号を求める。1から順に探索
 	searchingSeatID := 1
@@ -1038,9 +1039,13 @@ type systemSeatMove struct {
 	// isTarget は、トランザクション内で読んだ現在席が移動の対象かを返す。
 	// 移動の判断に使ったスナップショットは古くなりうるため、確定する試行ごとに評価する。
 	isTarget func(currentSeat repository.SeatDoc, isMemberSeat bool) bool
-	// announcement は、移動の結果より先にライブチャットへ投稿する案内。空なら投稿しない。
-	// 移動が確定したときだけ投稿し、移動の対象でなくなっていた場合や失敗した場合は投稿しない。
-	announcement string
+	// announce は、移動の結果より先に、ライブチャットへ案内を投稿する。
+	// 移動が確定したときだけ呼び、移動の対象でなくなっていた場合や失敗した場合は呼ばない。
+	announce func()
+	// maxSeatID は、移動先にしてよい最大の席番号。
+	maxSeatID int
+	// retriedIfNoSeat は、移動先の席がないときに呼び出し元が後でやり直すことを表す。やり直すたびに本人へエラーを返信しない。
+	retriedIfNoSeat bool
 }
 
 // moveSeatBySystem は、app.ProcessedUser を同じ種別のルームの最小番号の空席へ移動させる。
@@ -1049,6 +1054,7 @@ type systemSeatMove struct {
 // 作業名と残り作業時間は、トランザクション内で読んだ最新の座席から引き継ぐため、オプションでは指定しない。
 // メニューは moveSeat が移動元の座席のメニューコードをそのまま新しい座席へ引き継ぐ。
 // ユーザーによる注文ではないため IsOrderSet は false とし、注文履歴を作らない（当日の注文回数を増やさない）。
+// 移動先の席がなければ、席を変えずに studyspaceerror.ErrNoSeatAvailable を返す。
 func (app *WorkspaceApp) moveSeatBySystem(ctx context.Context, isMemberSeat bool, move systemSeatMove) error {
 	return app.enterOrMoveSeat(ctx, &utils.InOption{
 		IsSeatIDSet:        true,

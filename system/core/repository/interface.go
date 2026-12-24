@@ -41,6 +41,7 @@ type Repository interface {
 	ReadSeatsExpiredBreakUntil(ctx context.Context, thresholdTime time.Time, isMemberSeat bool) ([]SeatDoc, error)
 	ReadSeat(ctx context.Context, tx *firestore.Transaction, seatID int, isMemberSeat bool) (SeatDoc, error)
 	ReadSeatWithUserID(ctx context.Context, tx *firestore.Transaction, userID string, isMemberSeat bool) (SeatDoc, error)
+	HasSeatAbove(ctx context.Context, tx *firestore.Transaction, seatID int, isMemberSeat bool) (bool, error)
 	ReadSeatControlSettings(ctx context.Context, tx *firestore.Transaction) (SeatControlSettings, error)
 	ReadSeatControlSnapshot(ctx context.Context) (SeatControlSnapshot, error)
 	ReadActiveWorkNameSeats(ctx context.Context, isMemberSeat bool) ([]SeatDoc, error)

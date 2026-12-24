@@ -416,6 +416,18 @@ func (c *FirestoreControllerImplements) ReadActiveWorkNameSeats(ctx context.Cont
 	return getDocDataFromIterator[SeatDoc](iter)
 }
 
+// HasSeatAbove は、番号が seatID より大きい席に誰かが座っているかを、tx の中で検索して返す。
+//
+// 1件だけ検索するので、読み取りの件数は席数によらない。検索の範囲が競合検知の対象になるため、誰もいないと返した後に
+// その範囲へ誰かが座ると、tx は最初から再試行されるか、座る側が再試行される。
+func (c *FirestoreControllerImplements) HasSeatAbove(_ context.Context, tx *firestore.Transaction, seatID int, isMemberSeat bool) (bool, error) {
+	docs, err := tx.Documents(c.seatsCollection(isMemberSeat).Where(SeatIDDocProperty, ">", seatID).Limit(1)).GetAll()
+	if err != nil {
+		return false, fmt.Errorf("query seats above limit: %w", err)
+	}
+	return len(docs) > 0, nil
+}
+
 // ReadSeatControlSettings は、席数の設定を読む。tx が nil でなければ、その中で読む。
 // 項目が欠けているか型が合わなければ ErrInvalidSeatControlConstants を返す。ReadSystemConstantsConfig の結果では、欠けた項目が 0 や false と区別できない。
 func (c *FirestoreControllerImplements) ReadSeatControlSettings(ctx context.Context, tx *firestore.Transaction) (SeatControlSettings, error) {
