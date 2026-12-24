@@ -54,7 +54,11 @@ func TestDailyBatchPurgesExpiredRawLiveChatAndKeepsRecentRows(t *testing.T) {
 	create(repository.LiveChatHistory, "at-cutoff", repository.PublishedAtDocProperty, cutoff)
 	create(repository.LiveChatHistory, "recent", repository.PublishedAtDocProperty, now.Add(-time.Hour))
 	create(repository.UserActivities, "expired-activity", repository.TakenAtDocProperty, cutoff.Add(-time.Minute))
+	create(repository.UserActivities, "at-cutoff", repository.TakenAtDocProperty, cutoff)
+	create(repository.UserActivities, "recent", repository.TakenAtDocProperty, now.Add(-time.Hour))
 	create(repository.OrderHistory, "expired-order", repository.OrderedAtDocProperty, cutoff.Add(-time.Minute))
+	create(repository.OrderHistory, "at-cutoff", repository.OrderedAtDocProperty, cutoff)
+	create(repository.OrderHistory, "recent", repository.OrderedAtDocProperty, now.Add(-time.Hour))
 
 	count := func(collection string) int {
 		t.Helper()
@@ -82,7 +86,7 @@ func TestDailyBatchPurgesExpiredRawLiveChatAndKeepsRecentRows(t *testing.T) {
 	require.Equal(t, expiredRawRows+len(retained), count(repository.LiveChatHistory))
 	require.True(t, lastTransfer().Equal(previousTransfer))
 
-	// 転送が成功した日は、期限切れの生ライブチャットをすべて削除し、境界ちょうど・期限内の行は残す。
+	// 転送が成功した日は、生ライブチャット・行動ログ・注文履歴の期限切れの行をすべて削除し、境界ちょうど・期限内の行は残す。
 	app.transferCollectionHistoryFunc = func(context.Context, option.ClientOption) error {
 		transfers++
 		return nil
@@ -90,15 +94,15 @@ func TestDailyBatchPurgesExpiredRawLiveChatAndKeepsRecentRows(t *testing.T) {
 	err = app.BackupCollectionHistoryFromGcsToBigquery(ctx, nil)
 	require.NoError(t, err)
 	require.Equal(t, 2, transfers)
-	rows, err := client.Collection(repository.LiveChatHistory).Documents(ctx).GetAll()
-	require.NoError(t, err)
-	remaining := make([]string, 0, len(rows))
-	for _, row := range rows {
-		remaining = append(remaining, row.Ref.ID)
+	for _, collection := range []string{repository.LiveChatHistory, repository.UserActivities, repository.OrderHistory} {
+		rows, err := client.Collection(collection).Documents(ctx).GetAll()
+		require.NoError(t, err)
+		remaining := make([]string, 0, len(rows))
+		for _, row := range rows {
+			remaining = append(remaining, row.Ref.ID)
+		}
+		require.ElementsMatch(t, retained, remaining, collection)
 	}
-	require.ElementsMatch(t, retained, remaining)
-	require.Zero(t, count(repository.UserActivities))
-	require.Zero(t, count(repository.OrderHistory))
 	require.True(t, lastTransfer().Equal(now))
 
 	// 同じ日の再実行では、転送も削除も行わない。

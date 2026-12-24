@@ -135,6 +135,29 @@ func TestDailyResetKeepsWorkSinceMidnight(t *testing.T) {
 	assert.True(t, saved.LastResetDailyTotalStudySec.Equal(now))
 }
 
+// 前回のリセットと「日」や「月」の数字が同じでも、別の日ならリセットする。
+func TestDailyResetRunsOnSameDayNumberOfAnotherDate(t *testing.T) {
+	for _, tt := range []struct {
+		name          string
+		years, months int
+	}{
+		{"1か月後", 0, 1},
+		{"1年後", 1, 0},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			repo, midnight := newDailyResetFixture(t)
+			now := midnight.Add(9 * time.Hour)
+			app := newDailyResetApp(repo, func() time.Time { return now })
+			app.Configs.Constants.LastResetDailyTotalStudySec = now.AddDate(-tt.years, -tt.months, 0)
+
+			_, err := app.ResetDailyTotalStudyTime(context.Background())
+
+			require.NoError(t, err)
+			assert.Zero(t, storedDailySec(t, repo, resetNightUserID))
+		})
+	}
+}
+
 // 日次リセットと退室のどちらが先に確定しても、当日の作業時間は0時から退室までの30秒だけになる。
 func TestDailyResetRacesWithExit(t *testing.T) {
 	ctx := context.Background()
