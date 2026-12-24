@@ -1098,6 +1098,59 @@ describe('app interactive flows', () => {
 		},
 	)
 
+	it.each([
+		{ entry: '/login/', text: 'マイページへログイン', uid: null },
+		{ entry: '/Login', text: 'マイページへログイン', uid: null },
+		{ entry: '/mypage/', text: 'おかえりなさい。', uid: 'synthetic' },
+		{ entry: '/MyPage', text: 'おかえりなさい。', uid: 'synthetic' },
+		{ entry: '/Mypage/Account/', text: 'アカウント管理', uid: 'synthetic' },
+	])(
+		'opens the same page once for every path the router matches: $entry',
+		async ({ entry, text, uid }) => {
+			const { session, setUID } = sessionFixture()
+			setUID(uid)
+			const request = vi.fn<typeof fetch>(async (path) => {
+				if (path === '/api/public/mypage-status') return status(false)
+				if (path === '/api/auth/session/complete')
+					return new Response(null, { status: 204 })
+				if (path === '/api/mypage') return Response.json(fixture)
+				throw new Error(`unexpected request: ${String(path)}`)
+			})
+			await renderApp({
+				entry,
+				runtime: makeRuntime(session, request),
+				services: consentFixture().services,
+			})
+			await flush(20)
+			expect(document.body.textContent).toContain(text)
+			expect(document.querySelectorAll('header')).toHaveLength(1)
+			expect(document.querySelectorAll('footer')).toHaveLength(1)
+		},
+	)
+
+	it.each(['/login/', '/Login', '/mypage/', '/MyPage', '/Mypage/Account/'])(
+		'keeps the maintenance gate for every path the router matches: %s',
+		async (entry) => {
+			const { session, setUID } = sessionFixture()
+			setUID('synthetic')
+			const request = vi.fn<typeof fetch>(async (path) => {
+				if (path === '/api/public/mypage-status') return status(true)
+				throw new Error(`unexpected request: ${String(path)}`)
+			})
+			const router = await renderApp({
+				entry,
+				runtime: makeRuntime(session, request),
+				services: consentFixture().services,
+			})
+			await flush(20)
+			expect(router.state.location.pathname).toBe('/maintenance')
+			expect(document.body.textContent).toContain('ただいまメンテナンス中です')
+			expect(request.mock.calls.map(([path]) => path)).toEqual([
+				'/api/public/mypage-status',
+			])
+		},
+	)
+
 	it.each(['/mypage', '/login', '/mypage/account'])(
 		'keeps the saved login when its check fails temporarily at %s and recovers with the retry button',
 		async (entry) => {

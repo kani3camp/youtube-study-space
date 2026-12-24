@@ -311,8 +311,11 @@ export function createApp(
 					: null
 			setCookieOpen(true)
 		}
+		// ルーターは大文字小文字や末尾の / の違いを区別せずにページを選ぶため、
+		// 画面ごとの判定も同じ形にそろえたパスで行う。
 		const pathname = useRouterState({
-			select: (state) => state.location.pathname,
+			select: (state) =>
+				state.location.pathname.toLowerCase().replace(/\/+$/, '') || '/',
 		})
 		useLayoutEffect(() => {
 			let stopRouteFocus = () => {}
