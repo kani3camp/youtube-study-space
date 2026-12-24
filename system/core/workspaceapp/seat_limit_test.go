@@ -14,8 +14,9 @@ import (
 	"app.modules/core/timeutil"
 )
 
-// 入室制限の判定は、削除バッチが消す前の期限切れレコードを無視し、有効なレコードだけで重複・矛盾を検査する。
-func TestCheckIfUserSittingTooMuchForSeat_IgnoresExpiredSeatLimits(t *testing.T) {
+// 入室制限の判定は、削除バッチが消す前の期限切れレコードを無視し、有効なレコードだけで判定する。
+// 同じリストの重複は1件のときと同じに扱い、両方のリストにあるときだけ矛盾としてエラーにする。
+func TestCheckIfUserSittingTooMuchForSeat_UsesActiveSeatLimits(t *testing.T) {
 	const userID = "seat-limit-user"
 	const seatID = 7
 	now := time.Date(2026, time.October, 8, 10, 0, 0, 0, timeutil.JapanLocation())
@@ -32,7 +33,8 @@ func TestCheckIfUserSittingTooMuchForSeat_IgnoresExpiredSeatLimits(t *testing.T)
 		{name: "期限切れと再登録した有効なホワイトリスト", white: []repository.SeatLimitDoc{expired, active}},
 		{name: "有効なホワイトリストと期限切れのブラックリスト", white: []repository.SeatLimitDoc{active}, black: []repository.SeatLimitDoc{expired}},
 		{name: "期限切れのホワイトリストと有効なブラックリスト", white: []repository.SeatLimitDoc{expired}, black: []repository.SeatLimitDoc{active}, wantLimited: true},
-		{name: "有効なホワイトリストの重複はエラー", white: []repository.SeatLimitDoc{active, active}, wantErr: true},
+		{name: "有効なホワイトリストの重複", white: []repository.SeatLimitDoc{active, active}},
+		{name: "有効なブラックリストの重複", black: []repository.SeatLimitDoc{active, active}, wantLimited: true},
 		{name: "有効なホワイトリストとブラックリストの両方はエラー", white: []repository.SeatLimitDoc{active}, black: []repository.SeatLimitDoc{active}, wantErr: true},
 	}
 	for _, tt := range tests {
