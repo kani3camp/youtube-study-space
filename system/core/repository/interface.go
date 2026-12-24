@@ -72,7 +72,7 @@ type Repository interface {
 	// Work Segment Operations
 	CreateWorkSegmentDoc(ctx context.Context, tx *firestore.Transaction, workSegment WorkSegmentDoc) error
 	ReadWorkStateSegmentsBySessionID(ctx context.Context, sessionID string) ([]WorkSegmentDoc, error)
-	ReadWorkSegmentsEndedAfter(ctx context.Context, userID string, endedAfter time.Time) ([]WorkSegmentDoc, error)
+	ReadWorkSegmentsEndedBetween(ctx context.Context, tx *firestore.Transaction, userID string, after, notAfter time.Time, limit int) ([]WorkSegmentDoc, error)
 
 	// Seat Limit Operations
 	ReadSeatLimitsWHITEListWithSeatIDAndUserID(ctx context.Context, seatID int, userID string, isMemberSeat bool) ([]SeatLimitDoc, error)

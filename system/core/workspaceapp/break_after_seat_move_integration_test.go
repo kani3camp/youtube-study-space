@@ -72,3 +72,82 @@ func TestProcessMessageBreakCountsWorkAcrossSeatMoves(t *testing.T) {
 		})
 	}
 }
+
+// 自動退室側の時計が進んでいて、入り直しの時刻が退室の時刻まで補正されても、入室の直後は休憩できない。
+// 作業時間と区間の記録にも、重なりや逆転が残らない。
+func TestProcessMessageBreakAfterReentryAtRecordedExitTime(t *testing.T) {
+	r := newChatRoom(t)
+	start := r.now
+	r.mustSay(chatMember, "!3 数学 min 30")
+	exitedAt := start.Add(30*time.Minute + time.Second)
+	r.now = exitedAt // 自動退室側の時計は、Bot より1秒進んでいる
+	require.NoError(t, r.app.OrganizeDB(context.Background(), false))
+	require.Empty(t, r.seatOf(chatMember))
+
+	r.now = exitedAt.Add(-time.Second)
+	r.mustSay(chatMember, "!2 英語")
+	r.now = exitedAt.Add(time.Minute)
+	reply := r.mustSay(chatMember, "!break")
+
+	assert.Contains(t, reply, "さん、作業を始めてから10分間は休憩できません")
+	r.now = exitedAt.Add(20 * time.Minute)
+	r.mustSay(chatMember, "!out")
+	requireOrderedSegments(t, r, []int{30*60 + 1, 20 * 60})
+	assert.Equal(t, 50*60+1, r.user(chatMember).TotalStudySec)
+}
+
+// 休憩の開始と再開が同じ時刻でも、再開の後に席を移った直後は休憩できない。
+func TestProcessMessageBreakAfterResumeAtSameInstantAndMove(t *testing.T) {
+	for _, movedAfter := range []time.Duration{0, 2 * time.Minute} {
+		t.Run("再開から移動まで "+movedAfter.String(), func(t *testing.T) {
+			r := newChatRoom(t)
+			start := r.now
+			r.mustSay(chatMember, "!3 数学 min 300")
+			r.now = start.Add(30 * time.Minute)
+			r.mustSay(chatMember, "!break")
+			r.mustSay(chatMember, "!resume")
+			r.now = r.now.Add(movedAfter)
+			r.mustSay(chatMember, "!2")
+			r.now = r.now.Add(time.Minute)
+			reply := r.mustSay(chatMember, "!break")
+
+			assert.Contains(t, reply, "さん、作業を始めてから10分間は休憩できません")
+			r.now = start.Add(50 * time.Minute)
+			r.mustSay(chatMember, "!out")
+			assert.Equal(t, 50*60, r.user(chatMember).TotalStudySec)
+		})
+	}
+}
+
+// 判断に使う区間が上限を超えて多いときは、続けて作業していたとみなさず、移動からの時間で判断する。
+func TestProcessMessageBreakTreatsTruncatedHistoryAsNotContinuous(t *testing.T) {
+	r := newChatRoom(t)
+	start := r.now
+	r.mustSay(chatMember, "!3 数学 min 300")
+	r.now = start.Add(30 * time.Minute)
+	r.mustSay(chatMember, "!2")
+	for i := range maxSegmentsForBreakInterval {
+		endedAt := r.now.Add(-time.Duration(i+1) * time.Second)
+		require.NoError(t, r.repo.CreateWorkSegmentDoc(context.Background(), nil, repository.WorkSegmentDoc{
+			UserID: chatMember.id, SeatID: 3, SessionID: "synthetic-many", SegmentType: repository.WorkState,
+			StartedAt: endedAt.Add(-time.Second), EndedAt: endedAt, DurationSec: 1,
+		}))
+	}
+	r.now = start.Add(31 * time.Minute)
+
+	assert.Contains(t, r.mustSay(chatMember, "!break"), "現在1分作業中です")
+}
+
+// requireOrderedSegments は、区間が重なりも逆転もせずに並び、長さ（秒）が wantSec と一致することを確認する。
+func requireOrderedSegments(t *testing.T, r *chatRoom, wantSec []int) {
+	t.Helper()
+	segments := readAll[repository.WorkSegmentDoc](r, repository.WorkSegments, "started-at")
+	require.Len(t, segments, len(wantSec))
+	for i, segment := range segments {
+		assert.True(t, segment.EndedAt.After(segment.StartedAt))
+		assert.Equal(t, wantSec[i], segment.DurationSec)
+		if i > 0 {
+			assert.False(t, segment.StartedAt.Before(segments[i-1].EndedAt), "区間が重なっている")
+		}
+	}
+}

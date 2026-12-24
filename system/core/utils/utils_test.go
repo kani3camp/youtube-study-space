@@ -242,6 +242,18 @@ func TestGenerateSessionID(t *testing.T) {
 	})
 }
 
+// 移動先の SessionID は移動元だけで決まり、移動を重ねても、別の席とも重ならない。
+func TestMovedSessionID(t *testing.T) {
+	first := GenerateSessionID()
+	moved := MovedSessionID(first)
+
+	assert.Regexp(t, "^[0-9a-f]{32}$", moved)
+	assert.Equal(t, moved, MovedSessionID(first))
+	assert.NotEqual(t, first, moved)
+	assert.NotEqual(t, moved, MovedSessionID(moved))
+	assert.NotEqual(t, moved, MovedSessionID(GenerateSessionID()))
+}
+
 func TestTruncateStringUTF8(t *testing.T) {
 	t.Run("negative maxBytes should not panic", func(t *testing.T) {
 		assert.NotPanics(t, func() {
