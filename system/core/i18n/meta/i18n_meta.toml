@@ -62,6 +62,7 @@ no-message = ["username: string"]
 owner = ["reportCommand: string", "userID: string", "userDisplayName: string", "message: string"]
 moderators = ["reportCommand: string", "userDisplayName: string", "message: string"]
 alert = ["username: string"]
+undelivered = ["username: string"]
 
 [command-kick]
 kick = ["username: string", "seat: string", "targetUser: string"]
