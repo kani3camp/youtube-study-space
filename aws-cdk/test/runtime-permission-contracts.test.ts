@@ -45,10 +45,15 @@ const only = <T>(values: T[]): T => {
 }
 const lambdaId = (functionName: string) =>
 	only(ofType('AWS::Lambda::Function').filter(([, fn]) => fn.Properties.FunctionName === functionName))[0]
+// Lambda の Ref は名前、Fn::GetAtt の Arn は ARN になる。ARN が必須の欄には functionNameOfArn を使う。
 const functionNameOf = (reference: any): string => {
 	const [id, attribute] = reference['Fn::GetAtt'] ?? [reference.Ref, 'Arn']
 	expect({ type: resources[id]?.Type, attribute }).toEqual({ type: 'AWS::Lambda::Function', attribute: 'Arn' })
 	return resources[id].Properties.FunctionName
+}
+const functionNameOfArn = (reference: any): string => {
+	expect(reference).toHaveProperty(['Fn::GetAtt'])
+	return functionNameOf(reference)
 }
 
 const APP_LAMBDAS = [
@@ -84,7 +89,10 @@ describe('IAM roles', () => {
 				.flatMap(ofType)
 				.flatMap(([, { Properties: p }]) => {
 					expect([p.Users, p.Groups]).toEqual([undefined, undefined])
-					return [...asList(p.Roles), ...asList(p.RoleName)].map((reference) => ({
+					const attachments = [...asList(p.Roles), ...asList(p.RoleName)]
+					// 付与先のない許可は、どのロールの検査にも現れないので落とす。
+					expect(attachments).not.toEqual([])
+					return attachments.map((reference) => ({
 						roleId: roleIdOf(reference),
 						document: p.PolicyDocument,
 					}))
@@ -432,7 +440,7 @@ describe('failure notification wiring', () => {
 
 	test('ERROR logs of every other application Lambda are subscribed by error_log_notify_discord', () => {
 		const subscriptions = ofType('AWS::Logs::SubscriptionFilter').map(([, { Properties: p }]) => {
-			expect(functionNameOf(p.DestinationArn)).toBe('error_log_notify_discord')
+			expect(functionNameOfArn(p.DestinationArn)).toBe('error_log_notify_discord')
 			expect(p.FilterPattern).toBe('{ $.level = "ERROR" }')
 			const logGroupName = resources[p.LogGroupName['Fn::GetAtt'][0]].Properties.LogGroupName
 			return functionNameOf(logGroupName['Fn::Join'][1][1])
@@ -446,7 +454,7 @@ describe('scheduled work', () => {
 		const rules = ofType('AWS::Events::Rule').map(([, { Properties: p }]) => ({
 			schedule: p.ScheduleExpression,
 			state: p.State,
-			targets: p.Targets.map((target: any) => functionNameOf(target.Arn)).sort(),
+			targets: p.Targets.map((target: any) => functionNameOfArn(target.Arn)).sort(),
 		}))
 		expect(rules.sort((a, b) => a.schedule.localeCompare(b.schedule))).toEqual([
 			{ schedule: 'rate(1 minute)', state: 'ENABLED', targets: ['check_live_stream_status', 'youtube_organize_database'] },
@@ -463,7 +471,7 @@ describe('scheduled work', () => {
 		})
 		// 未指定なら UTC。15:00 UTC が 00:00 JST にあたる。
 		expect(schedule.Properties.ScheduleExpressionTimezone ?? 'UTC').toBe('UTC')
-		expect(functionNameOf(schedule.Properties.Target.Arn)).toBe('start_daily_batch')
+		expect(functionNameOfArn(schedule.Properties.Target.Arn)).toBe('start_daily_batch')
 		const { id } = only(stateMachineDefinitions().filter(({ name }) => name === 'dailybatchsfn'))
 		expect(resources[lambdaId('start_daily_batch')].Properties.Environment.Variables.STATE_MACHINE_ARN).toEqual({
 			Ref: id,
