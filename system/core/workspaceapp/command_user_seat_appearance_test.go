@@ -204,10 +204,26 @@ func TestSystem_My(t *testing.T) {
 		{
 			name:                 "お気に入りカラー設定（使用可能）",
 			constantsConfig:      repository.ConstantsConfigDoc{MaxSeats: 10},
-			commandDetails:       utils.CommandDetails{CommandType: utils.My, MyOptions: []utils.MyOption{{Type: utils.FavoriteColor, StringValue: ""}}},
+			commandDetails:       utils.CommandDetails{CommandType: utils.My, MyOptions: []utils.MyOption{{Type: utils.FavoriteColor, StringValue: "アクアマリン"}}},
 			userIsMember:         false,
 			currentUserDoc:       repository.UserDoc{FavoriteColor: "", TotalStudySec: int(1000 * time.Hour)},
 			expectedReplyMessage: "@テストユーザー さん、お気に入りカラーを更新しました🎨",
+		},
+		{
+			name:                 "お気に入りカラーをリセット（使用可能）",
+			constantsConfig:      repository.ConstantsConfigDoc{MaxSeats: 10},
+			commandDetails:       utils.CommandDetails{CommandType: utils.My, MyOptions: []utils.MyOption{{Type: utils.FavoriteColor, StringValue: ""}}},
+			userIsMember:         false,
+			currentUserDoc:       repository.UserDoc{FavoriteColor: "000000", TotalStudySec: int(1000 * time.Hour)},
+			expectedReplyMessage: "@テストユーザー さん、お気に入りカラーをリセットしました🎨",
+		},
+		{
+			name:                 "お気に入りカラーをリセット（まだ使用不可でも、使える条件の案内は付けない）",
+			constantsConfig:      repository.ConstantsConfigDoc{MaxSeats: 10},
+			commandDetails:       utils.CommandDetails{CommandType: utils.My, MyOptions: []utils.MyOption{{Type: utils.FavoriteColor, StringValue: ""}}},
+			userIsMember:         false,
+			currentUserDoc:       repository.UserDoc{FavoriteColor: "000000"},
+			expectedReplyMessage: "@テストユーザー さん、お気に入りカラーをリセットしました🎨",
 		},
 	}
 
