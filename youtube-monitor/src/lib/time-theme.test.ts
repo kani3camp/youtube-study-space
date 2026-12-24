@@ -57,6 +57,8 @@ describe('getTimeTheme', () => {
 	})
 
 	test.each<[string, TimeTheme]>([
+		['2026-08-01T14:40:00Z', 'night'], // JST 23:40
+		['2026-08-01T15:04:00Z', 'night'], // JST 00:04
 		['2026-08-01T15:24:00Z', 'night'], // JST 00:24
 		['2026-08-01T15:25:00Z', 'midnight'], // JST 00:25
 		['2026-08-01T19:54:00Z', 'midnight'], // JST 04:54
@@ -106,7 +108,9 @@ describe('twilight の文字トーン', () => {
 		['2026-08-01T09:47:30Z', 'light'], // JST 18:47:30 (135分の中点)
 		['2026-08-01T10:54:59Z', 'light'], // JST 19:54:59
 	])('%s のトーンを %s と判定する', (iso, expected) => {
-		expect(getTextTone(new Date(iso))).toBe(expected)
+		expect(
+			resolveThemePresentation(new Date(iso), undefined, undefined, false),
+		).toEqual({ timeTheme: 'twilight', textTone: expected })
 	})
 
 	test('進捗はEvening全体で単調増加し、中点が0.5になる', () => {
