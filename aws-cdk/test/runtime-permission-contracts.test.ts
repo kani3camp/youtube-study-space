@@ -353,8 +353,12 @@ describe('failure notifications', () => {
 			const { Value } = only<any>(p.Dimensions)
 			return `${p.Namespace} ${p.MetricName} ${functionNameOf(Value) ?? label(Value.Ref)}`
 		})
-		expect(watched.sort()).toEqual(
-			[...APP_LAMBDAS.map((name) => `AWS/Lambda Errors ${name}`), 'AWS/States ExecutionsFailed dailybatchsfn'].sort(),
+		// アラームの追加は妨げず、必要なアラームが欠けたときだけ落とす。
+		expect(watched).toEqual(
+			expect.arrayContaining([
+				...APP_LAMBDAS.map((name) => `AWS/Lambda Errors ${name}`),
+				'AWS/States ExecutionsFailed dailybatchsfn',
+			]),
 		)
 	})
 
