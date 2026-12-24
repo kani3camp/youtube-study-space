@@ -159,15 +159,17 @@ func TestFirestoreRepository_ReadSeatControlSnapshot(t *testing.T) {
 
 	require.NoError(t, err)
 	assert.Equal(t, repository.SeatControlSnapshot{
-		MaxSeats:                 20,
-		MemberMaxSeats:           8,
-		DesiredMaxSeats:          25,
-		DesiredMemberMaxSeats:    12,
-		MinVacancyRate:           0.2,
-		YoutubeMembershipEnabled: true,
-		FixedMaxSeatsEnabled:     false,
-		NumGeneralSeats:          3,
-		NumMemberSeats:           1,
+		SeatControlSettings: repository.SeatControlSettings{
+			MaxSeats:                 20,
+			MemberMaxSeats:           8,
+			DesiredMaxSeats:          25,
+			DesiredMemberMaxSeats:    12,
+			MinVacancyRate:           0.2,
+			YoutubeMembershipEnabled: true,
+			FixedMaxSeatsEnabled:     false,
+		},
+		NumGeneralSeats: 3,
+		NumMemberSeats:  1,
 	}, got)
 
 	// 空席率は整数で保存されていても読める。

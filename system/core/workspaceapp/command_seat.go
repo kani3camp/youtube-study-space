@@ -382,6 +382,9 @@ func (app *WorkspaceApp) enterOrMoveSeat(ctx context.Context, inOption *utils.In
 	if txErr == nil && systemMove != nil && systemMove.announcement != "" {
 		app.MessageToLiveChat(ctx, systemMove.announcement)
 	}
+	if errors.Is(txErr, errSeatControlPremise) {
+		return txErr
+	}
 	if txErr != nil {
 		slog.Error("txErr in In()", "txErr", txErr)
 		replyMessage = i18nmsg.CommandError(app.ProcessedUserDisplayName)
@@ -413,10 +416,19 @@ func (app *WorkspaceApp) enterOrMoveSeat(ctx context.Context, inOption *utils.In
 }
 
 func (app *WorkspaceApp) Out(ctx context.Context) error {
+	return app.exitCurrentSeat(ctx, nil)
+}
+
+// exitCurrentSeat は、app.ProcessedUser を今の席から退室させる。
+// isTarget が nil でなければ、トランザクション内で読んだ現在席が対象のときだけ退室させる。
+// 退室済みか、対象でない席へ移っていた人には、何もせず返信もしない。
+func (app *WorkspaceApp) exitCurrentSeat(ctx context.Context, isTarget func(currentSeat repository.SeatDoc, isMemberSeat bool) bool) error {
 	var replyMessage string
+	skipped := false
 	txErr := app.RunTransaction(ctx, func(ctx context.Context, tx *firestore.Transaction) error {
 		// リトライされても前の試行の結果を持ち越さない
 		replyMessage = ""
+		skipped = false
 
 		userDoc, err := app.Repository.ReadUser(ctx, tx, app.ProcessedUserID)
 		if err != nil {
@@ -429,6 +441,10 @@ func (app *WorkspaceApp) Out(ctx context.Context) error {
 		}
 		isInRoom := isInMemberRoom || isInGeneralRoom
 		if !isInRoom {
+			if isTarget != nil {
+				skipped = true
+				return nil
+			}
 			if userDoc.LastExited.IsZero() {
 				replyMessage = i18nmsg.CommandOutAlreadyExit(app.ProcessedUserDisplayName)
 			} else {
@@ -442,6 +458,10 @@ func (app *WorkspaceApp) Out(ctx context.Context) error {
 		seat, err := app.CurrentSeat(ctx, tx, app.ProcessedUserID, isInMemberRoom)
 		if err != nil {
 			return fmt.Errorf("in CurrentSeat(): %w", err)
+		}
+		if isTarget != nil && !isTarget(seat, isInMemberRoom) {
+			skipped = true
+			return nil
 		}
 
 		workSegments, err := app.Repository.ReadWorkStateSegmentsBySessionID(ctx, seat.SessionID)
@@ -458,6 +478,9 @@ func (app *WorkspaceApp) Out(ctx context.Context) error {
 		replyMessage = i18nmsg.CommandExit(app.ProcessedUserDisplayName, workedTimeSec/60, seatIDStr)
 		return nil
 	})
+	if errors.Is(txErr, errSeatControlPremise) || (txErr == nil && skipped) {
+		return txErr
+	}
 	if txErr != nil {
 		slog.Error("txErr in Out()", "txErr", txErr)
 		replyMessage = i18nmsg.CommandError(app.ProcessedUserDisplayName)

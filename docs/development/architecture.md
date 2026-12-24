@@ -29,12 +29,14 @@ flowchart TD
     Current --> Monitor
 ```
 
+上の図は、環境変数 `SEAT_CONTROL_ROOM_CONFIG` を設定していないとき（既定）の流れです。設定すると、Bot が自分で希望席数を計算します（[Bot による希望席数の計算](#bot-による希望席数の計算既定は無効)）。
+
 ### Values with different roles
 
 | Value | Role | Primary source/consumer |
 | --- | --- | --- |
 | `max_seats` / `member_max_seats` | Current seat-count limit used by the system. | Firestore `config/constants`; backend reconciliation and monitor layout construction |
-| `desired_max_seats` / `desired_member_max_seats` | Requested target. The monitor writes these through the API; the Bot reconciles current limits toward them. The Lambda skips the write when both values already match the latest stored values, and otherwise writes both in one update. | `set_desired_max_seats` Lambda, `WorkspaceApp.AdjustMaxSeats` |
+| `desired_max_seats` / `desired_member_max_seats` | Requested target. The monitor writes these through the API; the Bot reconciles current limits toward them. With `SEAT_CONTROL_ROOM_CONFIG` set, the Bot overwrites them with its own calculation. The Lambda skips the write when both values already match the latest stored values, and otherwise writes both in one update. | `set_desired_max_seats` Lambda, `WorkspaceApp.AdjustMaxSeats` |
 | Basic room seat count | Capacity explicitly represented by the normal room-layout definitions. In fixed mode this becomes the requested capacity. | `youtube-monitor/src/rooms/rooms-config.ts` (also exported to the backend; see [定員の正本](#定員の正本と希望席数の計算)) |
 | Temporary rooms | Extra layouts used to cover variable capacity when more seats are required. | `youtube-monitor/src/rooms/rooms-config.ts`, layout builders |
 
@@ -76,7 +78,7 @@ pnpm generate:room-capacities
 
 ### 希望席数の照合
 
-Bot は、Firestore に保存された希望席数（`desired_max_seats` / `desired_member_max_seats`）と、バックエンドが計算した希望席数を比べてログに残せます（`system/core/workspaceapp/desired_seats_parity.go`）。席数を制御しているのはモニターの計算結果で、照合は Firestore を読むだけです。席数には影響しません。
+Bot は、Firestore に保存された希望席数（`desired_max_seats` / `desired_member_max_seats`）と、バックエンドが計算した希望席数を比べてログに残せます（`system/core/workspaceapp/desired_seats_parity.go`）。照合は Firestore を読むだけで、席数には影響しません。`SEAT_CONTROL_ROOM_CONFIG` を設定していないときに、モニターの計算とバックエンドの計算が同じになることを確かめるためのものです。設定した後は Bot が希望席数を書き換えるので、モニターとの比較にはなりません。
 
 これは、席数の制御をモニターからバックエンドへ移す間だけの暫定機能です。モニターが希望席数を送らなくなったら、照合のコード、環境変数 `SEAT_PARITY_ROOM_CONFIG`、この節を削除します。
 
@@ -113,6 +115,57 @@ Bot の環境変数 `SEAT_PARITY_ROOM_CONFIG` に、同じ環境のモニター�
 
 ログに出すのは件数・席数・設定だけで、利用者の情報は含めません。
 
+### Bot による希望席数の計算（既定は無効）
+
+Bot の環境変数 `SEAT_CONTROL_ROOM_CONFIG` に、同じ環境のモニターの `NEXT_PUBLIC_ROOM_CONFIG` と同じ値（`PROD` または `DEV`）を設定すると、Bot はモニターが送った希望席数の代わりに、自分で計算した希望席数で席数を調整します（`system/core/workspaceapp/bot_seat_control.go`）。モニターが止まっていても席数の増減が続きます。未設定なら、モニターが送った希望席数で調整します。
+
+Firestore の設定ではなく環境変数にしているのは、Firestore を読めないときにどちらの計算を使うかが曖昧にならず、部屋の定義を埋め込んだバイナリと同じ場所で指定できるためです。`config/constants` に項目を足すと増える、起動時の未設定の項目の確認も増えません。代わりに、切り替えと戻しには Bot の再起動が必要です。
+
+#### 有効なときの動き
+
+- **Bot の計算だけを正とします。** モニターは希望席数を送り続けますが、席数を決める材料にはしません。Bot は確認のたびに `desired_max_seats` / `desired_member_max_seats` を自分の計算結果に書き換えますが、モニターもその後に書き込めるため、保存された希望席数が Bot の計算と同じとは限りません。
+- 計算の後に、固定・可変、メンバー機能、空席率、現在の席数のどれかが変わったら、古い計算を捨てます。希望席数の保存・席の移動・退室・席数の更新のそれぞれを確定するトランザクションの中で確かめ、変わっていればそこで止めて、次の確認で計算し直します。それまでに済んだ移動や退室は戻しません。
+- 席の移動・退室、空席率による却下、上限（1000席）、固定・可変の規則は、無効のときと同じです。固定席で席が減ると、なくなる席の人は退室します（退室の直前に残る席へ移っていた人は退室させません）。却下したときは、希望席数を現在の席数へ書き戻しません。
+- 次のどれかに当たる間は、席数も希望席数も変えません。席が足りなくなっても増やしません。
+  - 席数の設定か席の利用状況を読めない、または席数の設定が欠けているか型が合わない、空席率が有限の数でない（調整の途中で欠けたときも、そこで止める）
+  - `SEAT_CONTROL_ROOM_CONFIG` の値が `PROD` でも `DEV` でもない
+  - 保存された希望席数が、Bot の部屋の定義からは作れない値になっている（モニターと部屋の定義の版が違うか、環境の指定が違う）
+- 計算した希望席数が上限を超えたときは、超えた側（一般席かメンバー席）だけを変えません。
+- 上のどの場合も、また席数の更新に失敗したときも、オーナーへ知らせます。知らせるのは、理由が変わったときと、調整できる状態に戻ったときです。同じ理由が続く間は1時間ごとに知らせ直し、確認のたびに `seats are not adjusted as calculated` を `error_class` つきでログに残します。
+
+部屋の定義の違いは、モニターが送った値からしか分かりません。モニターの部屋の定義だけが古くても、送った値が Bot の定義からも作れる席数なら気づけません（基本の部屋の1つを、臨時の部屋の先頭へ移した場合など）。このとき Bot が席を減らすと、画面には使えない席が空席として残ります。そのため、有効な間に部屋の席数か並びを変えるリリースでは、**モニターを先に更新し、画面が新しい部屋の定義で動いていることを確かめてから Bot を更新**してください。
+
+更新の途中で部屋の定義の違いを知らせる通知が届くことがあります。モニターは計算結果が今の席数と同じ間は送信しないため、両方をそろえた後も、次に席数が変わるまで「元に戻りました」が届かないことがあります。
+
+#### 切り替える前に確かめること
+
+1. 同じ環境で `SEAT_PARITY_ROOM_CONFIG` を設定し、[希望席数の照合](#希望席数の照合)の集計が毎時間残っていて、`matched` が大半を占めている。
+2. `recorded_mismatches` と `unfit_rooms` が0である。0でなければ「警告の見方」で原因を確かめ、計算や部屋の定義の違いではないと分かっている。
+3. 照合の期間に、可変席で席が増えた時間と減った時間の両方が含まれている。固定席を使う環境では、固定席の期間も含まれている。
+4. 動いているモニターと Bot が、同じ版の部屋の定義を使っている。
+
+#### 切り替え方と戻し方
+
+- 切り替える：Bot の `.env` に `SEAT_CONTROL_ROOM_CONFIG=PROD`（DEV では `DEV`）を足し、Bot を再起動します。`SEAT_PARITY_ROOM_CONFIG` は外してかまいません。席数が変わるときに `adjusting seats to the bot's own calculation` がログに残ります。
+- 戻す：次を確かめてから、`SEAT_CONTROL_ROOM_CONFIG` を消して Bot を再起動します。
+
+無効に戻した Bot は、その時に保存されている希望席数をそのまま採用します。Bot の最後の確認の後にモニターが書いた値や、部屋の定義が違う証拠として残した値でも同じです。固定席では、その値まで席を減らし、後ろの席の人を退室させることがあります。そのため、次がそろうまで戻しません。
+
+1. モニターが動いていて、Bot と同じ版の部屋の定義を使い、Firestore と同期している（画面に接続のエラーが出ていない）。部屋の定義の違いを知らせる通知が続いているなら、先に版をそろえる。
+2. モニターの送信が落ち着いている。画面の console で最後の送信が終わっていて、送り直しも続いていない。応答を30秒で打ち切った要求は後から書き込まれることがあるので、最後の送信から1分以上待つ。
+3. `config/constants` の `desired-max-seats` と `max-seats`、`desired-member-max-seats` と `member-max-seats` がそれぞれ同じで、いまの利用人数と設定から計算した席数とも合っている。違うときは、入退室が少ない時間に、そろうのを待つ。
+
+確かめた後から再起動までの間にも、人の出入りでモニターが送信することがあります。再起動した後に、もう一度3を確かめてください。モニターが止まっているときに戻すと、席数は増減しなくなります。
+
+#### 切り替えた後に消すもの
+
+両方の環境で Bot の計算に切り替え、戻す必要がないと判断したら、次を消します。それまでは戻すために残します。
+
+- モニターの希望席数の計算と送信、`POST /set_desired_max_seats` の API と Lambda
+- 希望席数の照合のコードと `SEAT_PARITY_ROOM_CONFIG`
+- モニターの希望席数で調整する経路（`checkDesiredMaxSeats`）と、無効にする選択肢
+- 保存された希望席数から部屋の定義の違いを見つける処理（送る側がなくなると、違いの証拠も届かなくなるため）
+
 ### Change checklist for monitor layouts
 
 Before treating a layout change as visual-only, answer all of these:
@@ -123,6 +176,7 @@ Before treating a layout change as visual-only, answer all of these:
 4. Can any occupied seat ID become greater than the requested/current maximum?
 5. Are general and member room calculations both covered?
 6. Was `system/core/seatcapacity/room-capacities.json` regenerated if any seat count or temporary-room order changed?
+7. If the Bot runs with `SEAT_CONTROL_ROOM_CONFIG`, will the monitor be released before the Bot?
 
 See [`../../youtube-monitor/README.md`](../../youtube-monitor/README.md) for build/test setup.
 
@@ -179,7 +233,7 @@ Changes to storage, forwarding, archival, or deletion must also be checked again
 
 ## Current architecture vs desired direction
 
-**Current fact:** the monitor participates in max-seat control as described above.
+**Current fact:** the monitor participates in max-seat control as described above. The Bot can take over the calculation with `SEAT_CONTROL_ROOM_CONFIG`, which is off by default.
 
 **Design direction:** prefer moving control decisions out of the presentation client so the monitor can eventually become a read/render-only component. This is a target boundary, not a statement that migration is complete. Until code changes remove the request path, reviews and tests must assume the current control loop exists.
 

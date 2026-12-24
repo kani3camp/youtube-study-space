@@ -94,3 +94,41 @@ func TestAdjustMaxSeatsRevertsOnlyDesiredSeatsStillOverLimit(t *testing.T) {
 		})
 	}
 }
+
+// モニターの希望席数で固定席を減らす途中に、対象の人が残る席へ移っていれば退室させ、退室済みならその旨を返信する。
+func TestAdjustMaxSeatsMonitorPathExitsUserWhoLeftRemovedSeat(t *testing.T) {
+	for message, wantReply := range map[string]string{
+		"!2":   "@司会 さんが退室しました🚪 （+ 0分、2番席）",
+		"!out": "@司会 さん、すでに退室しています（前回の退室時刻：12時10分）⏰",
+	} {
+		t.Run(message, func(t *testing.T) {
+			r := newChatRoom(t)
+			r.enterTargets()
+			require.NoError(t, r.repo.UpdateDesiredSeats(context.Background(), nil, 2, 4))
+			_, err := r.repo.FirestoreClient().Collection(repository.CONFIG).Doc(repository.SystemConstantsConfigDocName).Update(context.Background(),
+				[]firestore.Update{{Path: "fixed-max-seats-enabled", Value: true}})
+			require.NoError(t, err)
+			transactions := 0
+			r.repo.beforeAttempt = func(attempt int) {
+				if attempt != 1 {
+					return
+				}
+				if transactions++; transactions != 1 {
+					return
+				}
+				user := newRaceApp(r.repo.FirestoreControllerImplements, r.app.Configs.Constants, func() time.Time { return r.now })
+				assert.NoError(t, user.ProcessMessage(context.Background(), NGWordConfig{}, message, chatModerator.id, chatModerator.name, "https://example.com/"+chatModerator.id, true, false, false))
+			}
+
+			require.NoError(t, r.app.AdjustMaxSeats(context.Background()))
+
+			assert.Equal(t, 1, transactions, "退室のほかにトランザクションを使わない")
+			assert.Empty(t, r.seatOf(chatModerator))
+			messages := r.chat.Messages()
+			assert.Contains(t, messages[len(messages)-1], wantReply)
+			constants, err := r.repo.ReadSystemConstantsConfig(context.Background(), nil)
+			require.NoError(t, err)
+			assert.Equal(t, 2, constants.MaxSeats)
+		})
+	}
+}

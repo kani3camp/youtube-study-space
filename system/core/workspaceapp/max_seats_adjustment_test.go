@@ -90,6 +90,55 @@ func TestAdjustMaxSeats_KeepsValidDesiredSeatsWrittenAfterRead(t *testing.T) {
 	assert.Empty(t, owner.messages)
 }
 
+// モニターの希望席数で調整する経路は、設定を最初に1回だけ読み、トランザクションを使わずに席数を更新する。却下したら希望席数を現在の席数に戻す。
+// 期待していない読み書きやトランザクションは、gomock が失敗にする。
+func TestAdjustMaxSeats_MonitorPathReadsOnceWithoutTransaction(t *testing.T) {
+	base := repository.ConstantsConfigDoc{MaxSeats: 15, DesiredMaxSeats: 15, MemberMaxSeats: 6, DesiredMemberMaxSeats: 6, MinVacancyRate: 0.2}
+	for _, tc := range []struct {
+		name            string
+		general, member int
+		fixed           bool
+		expect          func(db *mock_repository.MockRepositoryMockRecorder)
+	}{
+		{"増やす", 20, 8, false, func(db *mock_repository.MockRepositoryMockRecorder) {
+			db.UpdateMaxSeats(gomock.Any(), nil, 20).Return(nil)
+			db.UpdateMemberMaxSeats(gomock.Any(), nil, 8).Return(nil)
+		}},
+		{"減らす", 10, 4, false, func(db *mock_repository.MockRepositoryMockRecorder) {
+			db.ReadGeneralSeats(gomock.Any()).Return(seatsFromFirst(8), nil)
+			db.ReadMemberSeats(gomock.Any()).Return(seatsFromFirst(3), nil)
+			db.UpdateMaxSeats(gomock.Any(), nil, 10).Return(nil)
+			db.UpdateMemberMaxSeats(gomock.Any(), nil, 4).Return(nil)
+		}},
+		{"固定で減らす", 10, 4, true, func(db *mock_repository.MockRepositoryMockRecorder) {
+			db.ReadGeneralSeats(gomock.Any()).Return(seatsFromFirst(10), nil)
+			db.ReadMemberSeats(gomock.Any()).Return(seatsFromFirst(4), nil)
+			db.UpdateMaxSeats(gomock.Any(), nil, 10).Return(nil)
+			db.UpdateMemberMaxSeats(gomock.Any(), nil, 4).Return(nil)
+		}},
+		{"却下する", 10, 4, false, func(db *mock_repository.MockRepositoryMockRecorder) {
+			db.ReadGeneralSeats(gomock.Any()).Return(seatsFromFirst(9), nil)
+			db.ReadMemberSeats(gomock.Any()).Return(seatsFromFirst(4), nil)
+			db.UpdateDesiredMaxSeats(gomock.Any(), nil, 15).Return(nil)
+			db.UpdateDesiredMemberMaxSeats(gomock.Any(), nil, 6).Return(nil)
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctrl := gomock.NewController(t)
+			mockDB := mock_repository.NewMockRepository(ctrl)
+			liveChatBot := mock_youtubebot.NewMockLiveChatBot(ctrl)
+			liveChatBot.EXPECT().PostMessage(gomock.Any(), gomock.Any()).Return(nil).AnyTimes()
+			constants := base
+			constants.DesiredMaxSeats, constants.DesiredMemberMaxSeats, constants.FixedMaxSeatsEnabled = tc.general, tc.member, tc.fixed
+			mockDB.EXPECT().ReadSystemConstantsConfig(gomock.Any(), nil).Return(constants, nil).Times(1)
+			tc.expect(mockDB.EXPECT())
+
+			app := WorkspaceApp{Repository: mockDB, LiveChatBot: liveChatBot}
+			require.NoError(t, app.AdjustMaxSeats(context.Background()))
+		})
+	}
+}
+
 // expectTransactions は、トランザクションの処理をそのまま1回実行する Firestore クライアントを用意する。
 func expectTransactions(ctrl *gomock.Controller, mockDB *mock_repository.MockRepository) {
 	client := mock_repository.NewMockDBClient(ctrl)

@@ -69,8 +69,8 @@ type ConstantsConfigDoc struct {
 // ErrInvalidSeatControlConstants は、config/constants は読めたが、席数の制御に使う項目が欠けているか型が合わないことを表す。
 var ErrInvalidSeatControlConstants = errors.New("invalid seat control constants")
 
-// SeatControlSnapshot は、希望席数の計算と照合に使う値だけをまとめたもの。利用者の情報は含めない。
-type SeatControlSnapshot struct {
+// SeatControlSettings は、config/constants のうち席数の制御に使う項目。
+type SeatControlSettings struct {
 	MaxSeats              int
 	MemberMaxSeats        int
 	DesiredMaxSeats       int
@@ -81,6 +81,11 @@ type SeatControlSnapshot struct {
 	MinVacancyRate           float64
 	YoutubeMembershipEnabled bool
 	FixedMaxSeatsEnabled     bool
+}
+
+// SeatControlSnapshot は、希望席数の計算と照合に使う値だけをまとめたもの。利用者の情報は含めない。
+type SeatControlSnapshot struct {
+	SeatControlSettings
 
 	NumGeneralSeats int // 使用中の一般席の数
 	NumMemberSeats  int // 使用中のメンバー席の数

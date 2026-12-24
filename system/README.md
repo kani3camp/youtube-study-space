@@ -191,6 +191,7 @@ Bot を1台で稼働させ、取得位置の先行保存によって処理する
 | `CHAT_HINT_JUDGE_MODE` | 案内が必要な発言の判定。未設定・`off` は何もしない（既定）。`count` は返信せず件数だけ数える |
 | `ENTRY_TIME_AI_MODE` | `!in 数学 30分` のように作業名へ書かれた時間の読み取り。未設定・`off` は何もしない（既定）。`on` は AI に聞いて入室に使う |
 | `OPENAI_API_KEY` | `CHAT_HINT_JUDGE_MODE=count` か `ENTRY_TIME_AI_MODE=on` のときだけ読む OpenAI の API キー |
+| `SEAT_CONTROL_ROOM_CONFIG` | Bot が自分で計算した希望席数で席数を調整する。未設定なら、モニターが送った希望席数で調整する（既定）。`PROD` か `DEV` を設定すると有効になる。切り替える前の確認と戻し方は [`../docs/development/architecture.md`](../docs/development/architecture.md) の「Bot による希望席数の計算」 |
 | `MYPAGE_PUBLIC_ENTRY_URL` | マイページの入口 URL。未設定ならコマンドは無効（既定）。詳しくは「マイページの入口 URL コマンド」 |
 | `DEV_TREAT_ALL_CHAT_AS_MEMBERS` | DEV のテスト配信専用。`true`（この1つだけ）にすると、チャットした全員をメンバーとして扱う。未設定（既定）なら今までどおり。詳しくは「テスト配信で全員をメンバー扱いにする」 |
 

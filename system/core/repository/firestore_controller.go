@@ -416,13 +416,12 @@ func (c *FirestoreControllerImplements) ReadActiveWorkNameSeats(ctx context.Cont
 	return getDocDataFromIterator[SeatDoc](iter)
 }
 
-// ReadSeatControlSnapshot は、席数の設定と使用中の席数を読む。席の文書は取得せず、件数だけを集計する。
-// 設定と件数は別々の読み取りなので、読む間の変更で数秒分ずれることがある。
-// モニターは必要な項目が欠けるか型が合わないと席数を計算しないため、その場合は ErrInvalidSeatControlConstants を返す。
-func (c *FirestoreControllerImplements) ReadSeatControlSnapshot(ctx context.Context) (SeatControlSnapshot, error) {
-	doc, err := c.get(ctx, nil, c.configCollection().Doc(SystemConstantsConfigDocName))
+// ReadSeatControlSettings は、席数の設定を読む。tx が nil でなければ、その中で読む。
+// 項目が欠けているか型が合わなければ ErrInvalidSeatControlConstants を返す。ReadSystemConstantsConfig の結果では、欠けた項目が 0 や false と区別できない。
+func (c *FirestoreControllerImplements) ReadSeatControlSettings(ctx context.Context, tx *firestore.Transaction) (SeatControlSettings, error) {
+	doc, err := c.get(ctx, tx, c.configCollection().Doc(SystemConstantsConfigDocName))
 	if err != nil {
-		return SeatControlSnapshot{}, fmt.Errorf("read seat control constants: %w", err)
+		return SeatControlSettings{}, fmt.Errorf("read seat control constants: %w", err)
 	}
 	var constants struct {
 		MaxSeats                 *int     `firestore:"max-seats"`
@@ -434,14 +433,32 @@ func (c *FirestoreControllerImplements) ReadSeatControlSnapshot(ctx context.Cont
 		FixedMaxSeatsEnabled     *bool    `firestore:"fixed-max-seats-enabled"`
 	}
 	if err := doc.DataTo(&constants); err != nil {
-		return SeatControlSnapshot{}, fmt.Errorf("decode seat control constants: %w: %w", ErrInvalidSeatControlConstants, err)
+		return SeatControlSettings{}, fmt.Errorf("decode seat control constants: %w: %w", ErrInvalidSeatControlConstants, err)
 	}
 	if constants.MaxSeats == nil || constants.MemberMaxSeats == nil ||
 		constants.DesiredMaxSeats == nil || constants.DesiredMemberMaxSeats == nil ||
 		constants.MinVacancyRate == nil || constants.YoutubeMembershipEnabled == nil || constants.FixedMaxSeatsEnabled == nil {
-		return SeatControlSnapshot{}, fmt.Errorf("missing fields: %w", ErrInvalidSeatControlConstants)
+		return SeatControlSettings{}, fmt.Errorf("missing fields: %w", ErrInvalidSeatControlConstants)
 	}
+	return SeatControlSettings{
+		MaxSeats:                 *constants.MaxSeats,
+		MemberMaxSeats:           *constants.MemberMaxSeats,
+		DesiredMaxSeats:          *constants.DesiredMaxSeats,
+		DesiredMemberMaxSeats:    *constants.DesiredMemberMaxSeats,
+		MinVacancyRate:           *constants.MinVacancyRate,
+		YoutubeMembershipEnabled: *constants.YoutubeMembershipEnabled,
+		FixedMaxSeatsEnabled:     *constants.FixedMaxSeatsEnabled,
+	}, nil
+}
 
+// ReadSeatControlSnapshot は、席数の設定と使用中の席数を読む。席の文書は取得せず、件数だけを集計する。
+// 設定と件数は別々の読み取りなので、読む間の変更で数秒分ずれることがある。
+// モニターは必要な項目が欠けるか型が合わないと席数を計算しないため、その場合は ErrInvalidSeatControlConstants を返す。
+func (c *FirestoreControllerImplements) ReadSeatControlSnapshot(ctx context.Context) (SeatControlSnapshot, error) {
+	settings, err := c.ReadSeatControlSettings(ctx, nil)
+	if err != nil {
+		return SeatControlSnapshot{}, err
+	}
 	numGeneralSeats, err := countDocuments(ctx, c.generalSeatsCollection().Query)
 	if err != nil {
 		return SeatControlSnapshot{}, fmt.Errorf("count general seats: %w", err)
@@ -450,17 +467,10 @@ func (c *FirestoreControllerImplements) ReadSeatControlSnapshot(ctx context.Cont
 	if err != nil {
 		return SeatControlSnapshot{}, fmt.Errorf("count member seats: %w", err)
 	}
-
 	return SeatControlSnapshot{
-		MaxSeats:                 *constants.MaxSeats,
-		MemberMaxSeats:           *constants.MemberMaxSeats,
-		DesiredMaxSeats:          *constants.DesiredMaxSeats,
-		DesiredMemberMaxSeats:    *constants.DesiredMemberMaxSeats,
-		MinVacancyRate:           *constants.MinVacancyRate,
-		YoutubeMembershipEnabled: *constants.YoutubeMembershipEnabled,
-		FixedMaxSeatsEnabled:     *constants.FixedMaxSeatsEnabled,
-		NumGeneralSeats:          int(numGeneralSeats),
-		NumMemberSeats:           int(numMemberSeats),
+		SeatControlSettings: settings,
+		NumGeneralSeats:     int(numGeneralSeats),
+		NumMemberSeats:      int(numMemberSeats),
 	}, nil
 }
 

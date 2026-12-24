@@ -560,6 +560,21 @@ func (mr *MockRepositoryMockRecorder) ReadSeat(ctx, tx, seatID, isMemberSeat any
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ReadSeat", reflect.TypeOf((*MockRepository)(nil).ReadSeat), ctx, tx, seatID, isMemberSeat)
 }
 
+// ReadSeatControlSettings mocks base method.
+func (m *MockRepository) ReadSeatControlSettings(ctx context.Context, tx *firestore.Transaction) (repository.SeatControlSettings, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "ReadSeatControlSettings", ctx, tx)
+	ret0, _ := ret[0].(repository.SeatControlSettings)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// ReadSeatControlSettings indicates an expected call of ReadSeatControlSettings.
+func (mr *MockRepositoryMockRecorder) ReadSeatControlSettings(ctx, tx any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ReadSeatControlSettings", reflect.TypeOf((*MockRepository)(nil).ReadSeatControlSettings), ctx, tx)
+}
+
 // ReadSeatControlSnapshot mocks base method.
 func (m *MockRepository) ReadSeatControlSnapshot(ctx context.Context) (repository.SeatControlSnapshot, error) {
 	m.ctrl.T.Helper()
