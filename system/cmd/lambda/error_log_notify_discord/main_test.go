@@ -369,7 +369,7 @@ func stubErrorLogNotifyDeps(
 	firestoreClientOptionErrorLog = func() (option.ClientOption, error) {
 		return option.WithoutAuthentication(), firestoreErr
 	}
-	newErrorLogWorkspaceApp = func(ctx context.Context, isTest bool, clientOption option.ClientOption) (errorLogNotifyApp, error) {
+	newErrorLogWorkspaceApp = func(ctx context.Context, clientOption option.ClientOption) (errorLogNotifyApp, error) {
 		if newAppErr != nil {
 			return nil, newAppErr
 		}

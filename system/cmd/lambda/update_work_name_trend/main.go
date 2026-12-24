@@ -28,8 +28,8 @@ var (
 	// Unit test で初期化失敗や timeout 分岐を差し替え検証できるようにしている。
 	secretFieldFromSecretsManager = awsruntime.SecretFieldFromSecretsManager
 	firestoreClientOptionTrend    = awsruntime.FirestoreClientOption
-	newTrendWorkspaceApp          = func(ctx context.Context, isTest bool, clientOption option.ClientOption) (updateWorkNameTrendApp, error) {
-		return workspaceapp.NewWorkspaceApp(ctx, isTest, clientOption)
+	newTrendWorkspaceApp          = func(ctx context.Context, clientOption option.ClientOption) (updateWorkNameTrendApp, error) {
+		return workspaceapp.NewWorkspaceAppWithoutMenu(ctx, clientOption)
 	}
 )
 
@@ -62,7 +62,7 @@ func UpdateWorkNameTrend(ctx context.Context) error {
 		return nil
 	}
 
-	app, err := newTrendWorkspaceApp(gracefulCtx, false, clientOption)
+	app, err := newTrendWorkspaceApp(gracefulCtx, clientOption)
 	if err != nil {
 		slog.ErrorContext(ctx, "failed to get WorkspaceApp",
 			logging.ErrorClassAttrs("workspace_init_failed", err)...,

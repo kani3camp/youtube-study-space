@@ -255,7 +255,7 @@ func logSeatOrganizeFailure(ctx context.Context, seatID int, isMemberRoom bool, 
 }
 
 // OrganizeDBDeleteExpiredSeatLimits は、一時着席制限ホワイトリスト・ブラックリストのuntilを過ぎているドキュメントを削除する。
-// 1回に消すのはリストごとに最大500件で、残りは次の回に消す。期限切れのドキュメントは着席制限の判定に使われないため、
+// 1回に消すのはリストごとに最大500件で、残りは次に呼ばれたときに消す。期限切れのドキュメントは着席制限の判定に使われないため、
 // 残っていても影響はない。
 func (app *WorkspaceApp) OrganizeDBDeleteExpiredSeatLimits(ctx context.Context, isMemberRoom bool) error {
 	slog.Info("一時着席制限ブラックリスト・ホワイトリストのクリーニング", "isMemberRoom", isMemberRoom)

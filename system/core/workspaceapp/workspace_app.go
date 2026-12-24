@@ -47,6 +47,8 @@ type WorkspaceApp struct {
 	ProcessedUserIsMember           bool
 
 	SortedMenuItems []repository.MenuDoc // メニューコードで昇順ソートして格納
+	// menuNotLoaded は、メニューを読まずに作った（NewWorkspaceAppWithoutMenu）ことを表す。メニューが0件であることと区別する。
+	menuNotLoaded bool
 
 	nowFunc func() time.Time // テストの時刻注入用
 
@@ -98,6 +100,9 @@ var ErrAborted = errors.New("aborted")
 // ErrUninitializedConstants は、config/constants に未設定の項目があるまま、人への確認なしで起動しようとしたことを表す。
 var ErrUninitializedConstants = errors.New("uninitialized constants")
 
+// ErrMenuNotLoaded は、メニューを読まずに作った WorkspaceApp で、メニューが要る処理をしようとしたことを表す。
+var ErrMenuNotLoaded = errors.New("menu is not loaded")
+
 // constantsCheck は、未設定の項目があったときの扱い。
 type constantsCheck int
 
@@ -110,26 +115,41 @@ const (
 	constantsCheckFail
 )
 
+// menuRequirement は、初期化でメニューを読むか。
+type menuRequirement bool
+
+const (
+	menuRequired    menuRequirement = true
+	menuNotRequired menuRequirement = false
+)
+
 // NewWorkspaceApp は WorkspaceApp を作る。interactive が true のときは、未設定の定数があれば標準入力で続けるかを確認する。
 func NewWorkspaceApp(ctx context.Context, interactive bool, clientOption option.ClientOption) (*WorkspaceApp, error) {
 	check := constantsCheckSkip
 	if interactive {
 		check = constantsCheckPrompt
 	}
-	return buildWorkspaceApp(ctx, check, "", clientOption)
+	return buildWorkspaceApp(ctx, check, menuRequired, "", clientOption)
+}
+
+// NewWorkspaceAppWithoutMenu は、メニューを読まずに WorkspaceApp を作る。未設定の定数の確認はしない。
+// チャットのコマンドも注文も扱わない入口（Lambda と日次バッチ）が、起動のたびにメニューの全件を読まないために使う。
+// メニューが要る処理（ProcessMessage と GetMenuItemByNumber）は ErrMenuNotLoaded で失敗する。
+func NewWorkspaceAppWithoutMenu(ctx context.Context, clientOption option.ClientOption) (*WorkspaceApp, error) {
+	return buildWorkspaceApp(ctx, constantsCheckSkip, menuNotRequired, "", clientOption)
 }
 
 // NewWorkspaceAppForProject は、Firestore の接続先を projectID に固定して WorkspaceApp を作る。確認はしない。
 // NewWorkspaceApp は環境変数 GOOGLE_CLOUD_PROJECT を認証情報より優先して接続先を決めるため、
 // 起動する側が接続先を照合済みのときは、こちらで照合した ID をそのまま使う。
 func NewWorkspaceAppForProject(ctx context.Context, projectID string, clientOption option.ClientOption) (*WorkspaceApp, error) {
-	return buildWorkspaceApp(ctx, constantsCheckSkip, projectID, clientOption)
+	return buildWorkspaceApp(ctx, constantsCheckSkip, menuRequired, projectID, clientOption)
 }
 
 // NewWorkspaceAppUnattended は、標準入力を一切使わず、Firestore の接続先を projectID に固定して WorkspaceApp を作る。
 // 未設定の定数があれば、待たずに ErrUninitializedConstants を含むエラーで失敗する。
 func NewWorkspaceAppUnattended(ctx context.Context, projectID string, clientOption option.ClientOption) (*WorkspaceApp, error) {
-	return buildWorkspaceApp(ctx, constantsCheckFail, projectID, clientOption)
+	return buildWorkspaceApp(ctx, constantsCheckFail, menuRequired, projectID, clientOption)
 }
 
 // newFirestoreController は、projectID が空なら従来どおり接続先を自動検出し、空でなければその ID に固定する。
@@ -185,7 +205,7 @@ func newDiscordBots(ctx context.Context, client repository.DBClient, credentials
 	return discordBots{alertOwner: alertOwner, alertModerators: alertModerators, logModerators: logModerators}, nil
 }
 
-func buildWorkspaceApp(ctx context.Context, check constantsCheck, projectID string, clientOption option.ClientOption) (_ *WorkspaceApp, err error) {
+func buildWorkspaceApp(ctx context.Context, check constantsCheck, menu menuRequirement, projectID string, clientOption option.ClientOption) (_ *WorkspaceApp, err error) {
 	if err := i18n.LoadLocaleFolderFS(); err != nil {
 		return nil, fmt.Errorf("in LoadLocaleFolderFS(): %w", err)
 	}
@@ -215,7 +235,7 @@ func buildWorkspaceApp(ctx context.Context, check constantsCheck, projectID stri
 
 	// YouTube live chatbot
 	slog.InfoContext(ctx, "initializing youtube live chat bot...")
-	liveChatBot, err := youtubebot.NewYoutubeLiveChatBot(credentialsDoc.YoutubeLiveChatID, firestoreController, ctx)
+	liveChatBot, err := youtubebot.NewYoutubeLiveChatBot(credentialsDoc, firestoreController, ctx)
 	if err != nil {
 		return nil, fmt.Errorf("in NewYoutubeLiveChatBot(): %w", err)
 	}
@@ -273,10 +293,13 @@ func buildWorkspaceApp(ctx context.Context, check constantsCheck, projectID stri
 	case constantsCheckSkip:
 	}
 
-	slog.InfoContext(ctx, "reading menu docs...")
-	sortedMenuItems, err := initRead(ctx, firestoreController.ReadAllMenuDocsOrderByCode)
-	if err != nil {
-		return nil, fmt.Errorf("in ReadAllMenuDocsOrderByCode(): %w", err)
+	var sortedMenuItems []repository.MenuDoc
+	if menu == menuRequired {
+		slog.InfoContext(ctx, "reading menu docs...")
+		sortedMenuItems, err = initRead(ctx, firestoreController.ReadAllMenuDocsOrderByCode)
+		if err != nil {
+			return nil, fmt.Errorf("in ReadAllMenuDocsOrderByCode(): %w", err)
+		}
 	}
 
 	return &WorkspaceApp{
@@ -287,6 +310,7 @@ func buildWorkspaceApp(ctx context.Context, check constantsCheck, projectID stri
 		alertModeratorsBot: discordBots.alertModerators,
 		logModeratorsBot:   discordBots.logModerators,
 		SortedMenuItems:    sortedMenuItems,
+		menuNotLoaded:      menu == menuNotRequired,
 		nowFunc:            nil,
 
 		transferCollectionHistoryFunc: nil,
@@ -547,6 +571,10 @@ func (app *WorkspaceApp) ProcessMessage(
 	isChatOwner bool,
 	isChatMember bool,
 ) error {
+	// メニュー番号の確認は、メニューが0件なら利用者に「番号の誤り」と返してしまうため、コマンドを読む前に止める。
+	if app.menuNotLoaded {
+		return ErrMenuNotLoaded
+	}
 	if userID == app.Configs.LiveChatBotChannelID {
 		return nil
 	}
