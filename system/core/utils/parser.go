@@ -14,6 +14,9 @@ import (
 var (
 	emojiCommandRegex = regexp.MustCompile(EmojiCommandPrefix + `[^` + EmojiSide + `]*` + EmojiSide)
 	emojiMinRegex     = regexp.MustCompile(MinString + `[0-9]*` + EmojiSide)
+
+	// leadingNumberRegex は、発言の先頭の `!` / `/` と、それに続く数字。
+	leadingNumberRegex = regexp.MustCompile(`^[!/] *[0-9０-９]+`)
 )
 
 // ParseCommand コマンドを解析
@@ -130,6 +133,16 @@ func ParseCommandWithOptions(fullString string, isMember bool, opts ParseOptions
 	}, ""
 }
 
+// fullWidthDigitsToHalfWidth は、全角の数字だけを半角に変換する。
+func fullWidthDigitsToHalfWidth(s string) string {
+	return strings.Map(func(r rune) rune {
+		if '０' <= r && r <= '９' {
+			return r - '０' + '0'
+		}
+		return r
+	}, s)
+}
+
 // toLowerASCII は ASCII 英字 A-Z だけを小文字にする。
 // strings.ToLower / strings.EqualFold は Kelvin 記号（U+212A）などの非 ASCII 文字を
 // ASCII 英字へ畳み込むため、コマンド名の比較には使わない。
@@ -221,6 +234,10 @@ func FormatStringToParse(fullString string) string {
 	if strings.HasPrefix(fullString, MemberCommandPrefixFullWidth) {
 		fullString = strings.Replace(fullString, MemberCommandPrefixFullWidth, MemberCommandPrefix, 1)
 	}
+
+	// `!５４` のように、`!` や `/` のすぐ後ろの席番号が全角の数字なら半角に変換する。
+	// NOTE: 作業名や min などの値の全角の数字は変えない。
+	fullString = leadingNumberRegex.ReplaceAllStringFunc(fullString, fullWidthDigitsToHalfWidth)
 
 	// `!54数学` のように席番号の後の空白がなければ補う。
 	// NOTE: 空白を入れて書いたときと同じ結果になるよう、空白を手がかりにするオプションの整形より先に行う。

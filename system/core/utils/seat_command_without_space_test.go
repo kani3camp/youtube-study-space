@@ -105,3 +105,46 @@ func TestCutSeatCommandWithoutSpace(t *testing.T) {
 		assert.False(t, ok, message)
 	}
 }
+
+func TestParseCommand_FullWidthSeatNumberIsReadLikeHalfWidth(t *testing.T) {
+	require.NoError(t, i18n.LoadLocaleFolderFS())
+
+	for input, halfWidth := range map[string]string{
+		"!５４":           "!54",
+		"！５４":           "!54",
+		"! ５４":          "! 54",
+		"!5４ 数学":        "!54 数学",
+		"!５４　数学　m＝60":   "!54 数学 m=60",
+		"!５４数学":         "!54数学",
+		"／３":            "/3",
+		"!０":            "!0",
+		"!５４ ２０２４年の過去問": "!54 ２０２４年の過去問",
+	} {
+		t.Run(input, func(t *testing.T) {
+			got, message := ParseCommand(input, false)
+			want, wantMessage := ParseCommand(halfWidth, false)
+			require.Equal(t, In, want.CommandType)
+			assert.Equal(t, want, got)
+			assert.Equal(t, wantMessage, message)
+		})
+	}
+
+	t.Run("時間や年は席番号に読まない", func(t *testing.T) {
+		for _, input := range []string{"！３０分", "!２０２４年", "!５０％", "!３Ｄ"} {
+			got, message := ParseCommand(input, false)
+			assert.Empty(t, message)
+			assert.Equal(t, &CommandDetails{CommandType: InvalidCommand}, got, input)
+		}
+	})
+
+	t.Run("コマンドの引数の全角の数字は変えない", func(t *testing.T) {
+		got, message := ParseCommand("!in ５４", false)
+		assert.Empty(t, message)
+		assert.False(t, got.InOption.IsSeatIDSet)
+		assert.Equal(t, "５４", got.InOption.MinWorkOrderOption.WorkName)
+
+		got, message = ParseCommand("!５４ min=６０", false)
+		assert.Nil(t, got)
+		assert.NotEmpty(t, message)
+	})
+}
