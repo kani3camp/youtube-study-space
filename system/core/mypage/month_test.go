@@ -424,3 +424,14 @@ func TestMonthFixturesMatchWireTypes(t *testing.T) {
 		require.JSONEq(t, string(input), string(output), path)
 	}
 }
+
+func TestMonthRelinkedWhileReadingIsNotReturnedToTheOldLogin(t *testing.T) {
+	h, store, _, _ := monthBoundary()
+	h.Months.Reader = monthReaderFunc(func(context.Context, string, time.Time, time.Time) (WorkSnapshot, error) {
+		store.account.LinkGeneration = strings.Repeat("b", 64)
+		return workFixture(), nil
+	})
+	w := boundaryRequest(h, http.MethodGet, monthPath, "")
+	require.Equal(t, "AUTH_REQUIRED", responseCode(t, w))
+	require.NotContains(t, w.Body.String(), "workNames")
+}

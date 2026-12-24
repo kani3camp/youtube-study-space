@@ -292,7 +292,7 @@ func TestDeletionAfterSupportChannelSelectionRetry(t *testing.T) {
 			require.Equal(t, supportdelete.ResumeStart(), e.Cursor)
 			require.Equal(t, accepted.Add(7*24*time.Hour), e.DeleteBy)
 			require.Equal(t, 1, identity.deletes)
-			now = now.Add(time.Second)
+			now = adapter.Clock().Add(time.Second)
 			adapter.Clock = func() time.Time { return now }
 			engine.Clock = adapter.Clock
 			adapter.Gates.WritersResumedAt = now

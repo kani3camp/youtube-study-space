@@ -147,7 +147,7 @@ Cloud Run `mypage-api` は、3 つの Secret（`mypage-oauth-client-id` / `mypag
 
 マイページのログインに使う OAuth の同意画面とクライアントだけを、別の Google Cloud プロジェクト（以下「移行先」）に置く手順です。Cloud Run・Secret Manager・Firebase・Firestore・Artifact Registry・Terraform の State は、本番プロジェクトに残します。本番プロジェクトにある Bot 用の OAuth クライアントと、本番プロジェクトの API の設定には触れません。
 
-リダイレクト URI は、コードで `MYPAGE_PUBLIC_ORIGIN` + `/api/auth/youtube/callback` に固定しています（[`youtube_provider.go`](../../system/core/mypage/youtube_provider.go)）。クライアント ID のプロジェクトを確かめるコードはなく、フロントエンドの公開設定（`MYPAGE_HOSTING_PUBLIC_CONFIG_JSON`）にもクライアント ID は含まれません。そのため、コードと公開設定は変えずに移せます。
+リダイレクト URI は、コードで `MYPAGE_PUBLIC_ORIGIN` + `/api/auth/youtube/callback` に固定しています（[`youtube_provider.go`](../../system/core/mypage/youtube_provider.go)）。クライアント ID のプロジェクトで変わる動作は、ログインの直後に Google の許可を返すかどうかだけで（[仕様](../../docs/mypage/README.md#youtube-oauth-プロバイダー)）、フロントエンドの公開設定（`MYPAGE_HOSTING_PUBLIC_CONFIG_JSON`）にもクライアント ID は含まれません。そのため、コードと公開設定は変えずに移せます。
 
 実際の値（プロジェクト ID・番号、クライアント ID、シークレット、連絡先のメールアドレス）は、リポジトリ・Issue・PR・チャットに書きません。
 
@@ -195,6 +195,14 @@ Cloud Run `mypage-api` は、3 つの Secret（`mypage-oauth-client-id` / `mypag
 2. ログアウトした状態で、確かめる URL からログインを始める。Google の同意画面のアドレスバーにある `client_id` の先頭の数字が、期待するプロジェクトの番号であることを確かめる。最後までログインでき、マイページが表示されることを確かめる。
 3. Cloud Run `mypage-api` のログに、新しいリビジョンからの起動失敗や OAuth の失敗（`OAUTH_FAILED`）が続いていないことを確かめる。
 4. 期待するプロジェクトの「API とサービス」で、YouTube Data API v3 の呼び出しが記録されていることを確かめる。
+
+**ログインの直後に許可を返す動作を有効にする**（本番を移行先へ切り替えた後）: Google の取り消しは同じプロジェクトの全クライアントに及ぶため、この動作は次の記録を置くまで動きません（[仕様](../../docs/mypage/README.md#youtube-oauth-プロバイダー)）。
+
+1. 移行先の「Google Auth Platform」→「クライアント」で、マイページ用のクライアントだけがあることを確かめる。Bot など、ほかの用途のクライアントが 1 つでもあるプロジェクトでは有効にしない。以後も、移行先にほかの用途のクライアントを作らない。
+2. 本番の Firestore で、文書 `mypage-maintenance/oauth-grant-return` に、文字列のフィールド `dedicatedClientId` として移行先のクライアント ID を書く。
+3. ログアウトした状態から 1 回ログインし、Cloud Run `mypage-api` のログに `mypage_oauth_grant_return enabled=true` が出て、`mypage_oauth_grant_return_failed` が出ないことを確かめる。
+
+止めるときは、この文書を消します。元のクライアントへ戻したときも、クライアント ID が一致しなくなるため止まりますが、文書も消しておきます。
 
 **利用者への影響**: 切り替えはリビジョンの切り替えだけで、止まる時間はほぼありません。ログイン済みの状態は Firebase のセッションなので続きます。新しいクライアントなので、次にログインするときに同意画面がもう一度出ます。切り替えの瞬間にログインの途中だった人（最長 10 分）は失敗するので、やり直してもらいます。記録はチャンネル ID に結び付いているので、同じアカウントで同じ記録に入れます。
 

@@ -15,7 +15,7 @@
 | --- | --- |
 | 確認済み SupportRequest | 初回 Acquire で受付 ID・索引・OAuth 参照・確認情報とその形式を照合します。その結び付けを保持する実行 checkpoint、proof claim、`privacyDeletion` を同じトランザクションで確保します |
 | Firestore | 現行の固定コレクションを直接操作します。対象クエリの先頭ページを繰り返し削除し、各ページで所有者・世代を照合して完了前に全ストアを再読み取りします |
-| Firebase Auth | チャンネル ID と同じ UID のみを対象にします。無効化前に creation timestamp を保存して別アカウント生成（re-incarnation）の混入を防ぎ、削除後に不存在を再読み取りして確認します |
+| Firebase Auth | チャンネル ID と同じ UID のみを対象にします。`cutoff`（`privacyDeletion` を有効にした時刻）から 65 分たつまでは始めず、`MANUAL_GATE_REQUIRED` で止まります。無効化前に creation timestamp を保存して別アカウント生成（re-incarnation）の混入を防ぎ、削除後に不存在を再読み取りして確認します |
 | BigQuery | 固定 `firestore_export` の 2 テーブル（`user-activity-history` / `order-history`）と `tmp` のみを対象にします。メタデータで存在・所有フィールドを確認し、パラメータ化 `DELETE`、安定ジョブ ID による ACK 消失照合、`COUNT` による対象 0 件確認を行います。廃止済みの `live-chat-history` は削除対象にせず、先にメタデータで不存在（404）を確認します。テーブルが存在する場合や確認がエラーになる場合（403 など）は、このステップを完了させずに停止します |
 | Writer / BFF キャッシュ | 所有者が全実行系の停止・完了待ち（drain）、キャッシュ破棄、古いキュー・import・restore の排除を実確認し、非公開の確認記録に残します |
 | Legacy / Backup / Vendor / Log | 自動削除済みとみなさず、所有者が実棚卸しと処置を行ってスコープ別の非公開記録へ参照を残します（未確認の `unknown` がある場合は停止） |
@@ -89,6 +89,15 @@ MYPAGE_ENVIRONMENT=development GOOGLE_CLOUD_PROJECT=test-youtube-study-space \
 ---
 
 ## 所有者Gate
+
+最初の `--execute` で `privacyDeletion` を有効にした後、65 分待ってから writer を止め、`gates.json` を作って再実行します。発行済みのログイン用トークン（Custom Token）は 1 時間有効で、API を止めても使えるため、切れる前に Firebase の利用者を消すと作り直されることがあります。`privacyDeletion` が有効な間は新しいトークンを渡さないので、この間に MyPage や Bot を止めておく必要はありません。ただし、受付の作成とチャレンジの再発行は、最初の `--execute` の前から writer の再開まで止めます。保護だけでは防げず、待っている間に別の受付ができると、消去へ進めなくなるためです。`cutoff` は checkpoint ファイルで確かめます。
+
+この待機も、受付から 7 暦日の期限に含まれます。最初の `--execute`（保護の開始）は、遅くとも次の時刻までに行います。
+
+> 期限（受付 + 168 時間）− 待機 65 分 − 残りの作業の見込み − やり直しの余裕
+
+- 残りの作業は、writer の停止と終了の確認、`gates.json` の確認項目、削除と再読み取り、writer の再開です。準備の調査で見込みを出します。見込みが立たないときは、期限の 24 時間前までに始めます。
+- すでにこの時刻を過ぎている、または途中で足りなくなると分かったときは、その時点ですぐに運営者へ、期限・今の段階・残りの作業を知らせます。間に合わないことを理由に、待機や確認を省いたり、削除を止めたりしません。
 
 checkpoint の `selector` / `generation` / `cutoff` を完全一致で転記した `0600` JSON を作成し、`OwnerDeletionGates` スキーマで実測・確認結果を記録します（ファイル内の宣言だけを第三者検証や自動削除の証拠として公開しないでください）。
 

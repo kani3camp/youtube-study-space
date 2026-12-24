@@ -26,10 +26,12 @@ const youtubeChannelFields = "nextPageToken,pageInfo(totalResults),items(id,snip
 var youtubeChannelID = regexp.MustCompile(`^UC[A-Za-z0-9_-]{22}$`)
 
 // GoogleYouTubeOAuth は Resolve 処理中のみ短命のアクセストークンを使用する。
-// トークンソース・自動更新・再試行・認証情報のログ記録や保存は行わず、基盤と認証情報の確認後にサーバー専用シークレットを渡して使う。
+// トークンソース・自動更新・本人確認の再試行・認証情報のログ記録や保存は行わず、基盤と認証情報の確認後にサーバー専用シークレットを渡して使う。
 type GoogleYouTubeOAuth struct {
 	config oauth2.Config
 	client *http.Client
+	// ReturnGrantsを呼んだときだけ、許可の返却を検討する。
+	grants *grantReturn
 }
 
 func NewGoogleYouTubeOAuth(clientID, clientSecret, publicOrigin string, client *http.Client) (*GoogleYouTubeOAuth, error) {
@@ -62,6 +64,7 @@ func (p *GoogleYouTubeOAuth) Resolve(ctx context.Context, code string) ([]Channe
 	if code == "" {
 		return nil, oauthFailure(oauthStageCode, apiError("OAUTH_FAILED"))
 	}
+	requestCtx := ctx
 	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
 	defer cancel()
 	ctx = context.WithValue(ctx, oauth2.HTTPClient, p.client)
@@ -70,6 +73,8 @@ func (p *GoogleYouTubeOAuth) Resolve(ctx context.Context, code string) ([]Channe
 		// oauth2.RetrieveErrorとURLエラーには、認証情報やプロバイダー本文が含まれ得る。
 		return nil, oauthFailure(oauthStageExchange, apiError("OAUTH_FAILED"))
 	}
+	// 許可はこの後の確認の成否によらず返す。チャンネルを確かめられなかった人の許可も残さない。
+	defer p.returnGrant(requestCtx, token.AccessToken)
 	scope, ok := token.Extra("scope").(string)
 	if !ok || !slices.Contains(strings.Fields(scope), youtubeReadOnly) {
 		return nil, oauthFailure(oauthStageScope, apiError("OAUTH_SCOPE_INSUFFICIENT"))
