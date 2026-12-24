@@ -65,13 +65,17 @@ func TestProcessMessageRejectedSeatSuggestsSameRoomCommand(t *testing.T) {
 }
 
 // 退室の時刻を過ぎた !resume への返信は、座っていた席と同じ種類の席に入り直すコマンドを案内する。
-func TestProcessMessageResumeAfterExitTimeSuggestsSameRoomCommand(t *testing.T) {
+// 着席した後にメンバーの資格を失った人には、メンバー限定席に入れないため、一般席に入るコマンドを案内する。
+func TestProcessMessageResumeAfterExitTimeSuggestsUsableCommand(t *testing.T) {
 	for _, tc := range []struct {
 		name, enter, suggested string
-		isMemberSeat           bool
+		isMemberSeat           bool // 座っていた席
+		lostMembership         bool // 着席した後に、メンバーの資格を失う
+		wantMemberSeat         bool // 案内に従って入る席
 	}{
-		{"メンバー席", "/3 数学 min 60", "/in", true},
-		{"メンバーの一般席", "!3 数学 min 60", "!in", false},
+		{"メンバー席", "/3 数学 min 60", "/in", true, false, true},
+		{"メンバーの一般席", "!3 数学 min 60", "!in", false, false, false},
+		{"資格を失った人のメンバー席", "/3 数学 min 60", "!in", true, true, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := newChatRoom(t)
@@ -81,15 +85,17 @@ func TestProcessMessageResumeAfterExitTimeSuggestsSameRoomCommand(t *testing.T) 
 			r.mustSay(chatMember, "!break 10")
 			r.now = start.Add(65*time.Minute + 20*time.Second)
 
-			reply := r.mustSay(chatMember, "!resume")
+			returning := chatMember
+			returning.member = !tc.lostMembership
+			reply := r.mustSay(returning, "!resume")
 
 			assert.Equal(t, "@"+chatMember.name+" さん、自動退室の時刻を過ぎたため再開できません🙏 続ける場合は、自動退室のあとに「"+tc.suggested+"」で入り直してください", reply)
 			r.now = start.Add(65*time.Minute + 40*time.Second)
 			require.NoError(t, r.app.OrganizeDB(context.Background(), tc.isMemberSeat))
 			require.Empty(t, r.seatOf(chatMember))
-			r.mustSay(chatMember, tc.suggested)
-			seat, err := r.repo.ReadSeatWithUserID(context.Background(), nil, chatMember.id, tc.isMemberSeat)
-			require.NoError(t, err, "案内に従うと、座っていた席と同じ種類の席に入る")
+			r.mustSay(returning, tc.suggested)
+			seat, err := r.repo.ReadSeatWithUserID(context.Background(), nil, chatMember.id, tc.wantMemberSeat)
+			require.NoError(t, err, "案内に従うと、席に入れる")
 			assert.Equal(t, repository.WorkState, seat.State)
 		})
 	}

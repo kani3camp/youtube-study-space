@@ -960,7 +960,8 @@ func (app *WorkspaceApp) Resume(ctx context.Context, resumeOption *utils.WorkNam
 		jstNow := app.timeNotBefore(ctx, currentSeat.CurrentSegmentStartedAt)
 		until := currentSeat.Until
 		if !jstNow.Before(until) {
-			result.Add(usecase.ResumeExitDue{IsMemberSeat: isInMemberRoom})
+			// 着席した後にメンバーの資格を失った人は、メンバー限定席に入り直せない。
+			result.Add(usecase.ResumeExitDue{CanReenterMemberSeat: isInMemberRoom && app.ProcessedUserIsMember})
 			return nil
 		}
 

@@ -202,7 +202,7 @@ func (ResumeBreakOnly) isEvent() {}
 
 // ResumeExitDue は、自動退室予定に達しているため作業を再開しなかったことを表す。
 type ResumeExitDue struct {
-	IsMemberSeat bool
+	CanReenterMemberSeat bool // メンバー限定席に座っていて、今もメンバー限定席に入れるか
 }
 
 func (ResumeExitDue) isEvent() {}

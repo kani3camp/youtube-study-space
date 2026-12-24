@@ -14,8 +14,8 @@ func SeatIDStr(seatID int, isMemberSeat bool) string {
 	return strconv.Itoa(seatID)
 }
 
-// InCommandFor は、席を指定せずに同じ種類の席（一般席かメンバー限定席）へ入室するコマンド名を返す。
-// 一般席用のコマンドは一般席に入室させるため、メンバー限定席の利用者への案内には使わない。
+// InCommandFor は、席を指定せずに、isMemberSeat が表す種類の席（一般席かメンバー限定席）へ入室するコマンド名を返す。
+// メンバー限定席用のコマンドはメンバーしか使えないため、isMemberSeat が true になるのは、メンバーへの案内だけにする。
 func InCommandFor(isMemberSeat bool) string {
 	if isMemberSeat {
 		return utils.MemberInCommand

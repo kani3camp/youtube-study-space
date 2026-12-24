@@ -16,7 +16,7 @@ func BuildResumeMessage(res usecase.Result, displayName string) string {
 		case usecase.ResumeBreakOnly:
 			msg += i18nmsg.CommandResumeBreakOnly(displayName)
 		case usecase.ResumeExitDue:
-			msg += i18nmsg.CommandResumeExitDue(displayName, InCommandFor(e.IsMemberSeat))
+			msg += i18nmsg.CommandResumeExitDue(displayName, InCommandFor(e.CanReenterMemberSeat))
 		case usecase.ResumeStarted:
 			seat := SeatIDStr(e.SeatID, e.IsMemberSeat)
 			msg += i18nmsg.CommandResumeWork(displayName, seat, e.RemainingUntilExitMin)
