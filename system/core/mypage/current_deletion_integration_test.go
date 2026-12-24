@@ -147,7 +147,7 @@ func TestCurrentDeletionCannotAdoptRecreatedAuthUIDOrUnknownManualScope(t *testi
 	require.ErrorIs(t, err, ErrDeletionGate)
 }
 
-// 所有者の承認と手動確認は、条件が1つでも欠けていれば、その手順を完了させない。
+// 所有者の承認の期限と、手動確認の状態・日時は、どれか1つでも条件を外れていれば、その手順を完了させない。
 func TestCurrentDeletionRequiresEveryApprovalCondition(t *testing.T) {
 	a, start, _ := currentAdapterFixture(t)
 	ctx := context.Background()

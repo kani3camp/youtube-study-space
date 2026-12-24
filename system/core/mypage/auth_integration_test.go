@@ -134,6 +134,8 @@ func TestAuthAtomicCallbackAndConfirm(t *testing.T) {
 		t.Fatalf("expected an unregistered test channel before login, got: %v", err)
 	}
 	id, _ := seedTransaction(t, s, "pending", now)
+	// 同意の後にログインが確定する。保存されるのは確定の時刻ではなく、同意した時刻である。
+	s.Now = func() time.Time { return now.Add(time.Minute) }
 	t.Cleanup(func() {
 		for _, ref := range []*firestore.DocumentRef{
 			store.Client.Collection("oauth-transactions").Doc(id),
