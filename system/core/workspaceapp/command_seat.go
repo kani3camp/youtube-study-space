@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"time"
 	"unicode/utf8"
 
@@ -808,6 +809,26 @@ func (app *WorkspaceApp) More(ctx context.Context, moreOption *utils.MoreOption)
 	return txErr
 }
 
+// continuousWorkStartedAt は、作業中の席の利用者が、席の移動をはさんで続けて作業を始めた時刻を返す。
+// segments は、その利用者の作業と休憩の区間を終わった順に並べたもの。
+//
+// 席の移動は退室と入室を同じ時刻で記録し、CurrentStateStartedAt を移動の時刻に置き直す。そのため、今の作業の
+// 始まりと同じ時刻に終わった作業の区間があれば、そこから続いているとみなしてさかのぼる。
+// 休憩の区間か空白があれば、そこで止まる。
+func continuousWorkStartedAt(seat repository.SeatDoc, segments []repository.WorkSegmentDoc) time.Time {
+	startedAt := seat.CurrentStateStartedAt
+	for _, segment := range slices.Backward(segments) {
+		if segment.EndedAt.After(startedAt) {
+			continue // 今の作業を始めた後に、作業名の変更で区切った区間
+		}
+		if !segment.EndedAt.Equal(startedAt) || segment.SegmentType != repository.WorkState {
+			break
+		}
+		startedAt = segment.StartedAt
+	}
+	return startedAt
+}
+
 func (app *WorkspaceApp) Break(ctx context.Context, breakOption *utils.BreakOption) error {
 	replyMessage := ""
 	var result usecase.Result
@@ -839,8 +860,17 @@ func (app *WorkspaceApp) Break(ctx context.Context, breakOption *utils.BreakOpti
 
 		jstNow := app.timeNotBefore(ctx, currentSeat.CurrentSegmentStartedAt)
 
-		// 前回の入室または再開から、最低休憩間隔経っているか？
+		// 前回の入室または再開から、最低休憩間隔経っているか？席の移動は入室と数えず、移動の前から続けて作業した時間で判断する。
 		currentWorkedMin := int(timeutil.NoNegativeDuration(jstNow.Sub(currentSeat.CurrentStateStartedAt)).Minutes())
+		if currentWorkedMin < app.Configs.Constants.MinBreakIntervalMin && currentSeat.CurrentStateStartedAt.Equal(currentSeat.EnteredAt) {
+			// 最低休憩間隔より前に終わった区間は、判断にも返信の分数にも影響しないので読まない。
+			minBreakInterval := time.Duration(app.Configs.Constants.MinBreakIntervalMin) * time.Minute
+			segments, err := app.Repository.ReadWorkSegmentsEndedAfter(ctx, currentSeat.UserID, jstNow.Add(-minBreakInterval))
+			if err != nil {
+				return fmt.Errorf("in ReadWorkSegmentsEndedAfter(): %w", err)
+			}
+			currentWorkedMin = int(timeutil.NoNegativeDuration(jstNow.Sub(continuousWorkStartedAt(currentSeat, segments))).Minutes())
+		}
 		if currentWorkedMin < app.Configs.Constants.MinBreakIntervalMin {
 			result.Add(usecase.BreakWarn{
 				MinBreakIntervalMin: app.Configs.Constants.MinBreakIntervalMin,

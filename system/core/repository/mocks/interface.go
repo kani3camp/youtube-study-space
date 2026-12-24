@@ -680,6 +680,21 @@ func (mr *MockRepositoryMockRecorder) ReadUser(ctx, tx, userID any) *gomock.Call
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ReadUser", reflect.TypeOf((*MockRepository)(nil).ReadUser), ctx, tx, userID)
 }
 
+// ReadWorkSegmentsEndedAfter mocks base method.
+func (m *MockRepository) ReadWorkSegmentsEndedAfter(ctx context.Context, userID string, endedAfter time.Time) ([]repository.WorkSegmentDoc, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "ReadWorkSegmentsEndedAfter", ctx, userID, endedAfter)
+	ret0, _ := ret[0].([]repository.WorkSegmentDoc)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// ReadWorkSegmentsEndedAfter indicates an expected call of ReadWorkSegmentsEndedAfter.
+func (mr *MockRepositoryMockRecorder) ReadWorkSegmentsEndedAfter(ctx, userID, endedAfter any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ReadWorkSegmentsEndedAfter", reflect.TypeOf((*MockRepository)(nil).ReadWorkSegmentsEndedAfter), ctx, userID, endedAfter)
+}
+
 // ReadWorkStateSegmentsBySessionID mocks base method.
 func (m *MockRepository) ReadWorkStateSegmentsBySessionID(ctx context.Context, sessionID string) ([]repository.WorkSegmentDoc, error) {
 	m.ctrl.T.Helper()
