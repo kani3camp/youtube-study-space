@@ -487,6 +487,23 @@ func TestProcessMessage_SeatNumberHint_NoGuidanceDoesNotConsumeLimit(t *testing.
 	require.Len(t, h.sendOK(t, "!in 117"), 2, "直前の発言で枠を使っていない")
 }
 
+// `!in 30 min` は時間のつもりの書き方なので、席番号の案内を出さない。作業名と入室時間の読み取りは変えない。
+func TestProcessMessage_SeatNumberHint_NotForMinWithoutValue(t *testing.T) {
+	h := newSeatNumberHintHarness(t)
+
+	posts := h.sendOK(t, "!in 30 min")
+
+	require.Len(t, posts, 1, "入室の返信だけを返す: %q", posts)
+	assert.Contains(t, posts[0], "作業を始めました")
+	require.Len(t, h.createdSeats, 1)
+	seat := h.createdSeats[0]
+	assert.Equal(t, "30", seat.WorkName)
+	assert.Equal(t, time.Duration(h.app.Configs.Constants.DefaultWorkTimeMin)*time.Minute, seat.Until.Sub(seat.EnteredAt))
+	assert.Zero(t, h.hintReads, "案内のための読み取りもしない")
+
+	require.Len(t, h.sendOK(t, "!in 117"), 2, "案内の枠を使っていないので、続く席番号には案内する")
+}
+
 // 返信できない枠のときは、案内の要否のための読み取りをしない。
 func TestProcessMessage_SeatNumberHint_SkipsReadsWhenLimited(t *testing.T) {
 	h := newSeatNumberHintHarness(t)

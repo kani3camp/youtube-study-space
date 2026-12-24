@@ -26,7 +26,8 @@ type SeatNumberHint struct {
 //   - 作業名の全体が半角数字の1〜3桁で、0 ではない（`117`。`117 過去問` や `2026` は対象外）
 //   - `work` オプションで作業名を明示していない（`!in work 117` は作業名として書いたとみなす）
 //
-// `min` と `order` の指定があってもよい（`!in 117 min 60`）。席が使用中か、席が存在するか、
+// `min` と `order` の指定があってもよい（`!in 117 min 60`）。ただし、値のない `min` だけが付くとき（`!in 30 min`）は、
+// 数字が席番号ではなく時間（30分）のつもりと考えられるため対象外にする。席が使用中か、席が存在するか、
 // 本人がどの席にいるかは判定しない。
 func DetectSeatNumberHint(commandString string) (hint SeatNumberHint, ok bool) {
 	fields := strings.Fields(FormatStringToParse(commandString))
@@ -51,6 +52,9 @@ func DetectSeatNumberHint(commandString string) (hint SeatNumberHint, ok bool) {
 	}
 	for _, field := range fields[1:] {
 		if field == WorkNameOptionKey {
+			return SeatNumberHint{}, false
+		}
+		if field == TimeOptionKey && !options.IsDurationMinSet {
 			return SeatNumberHint{}, false
 		}
 	}
