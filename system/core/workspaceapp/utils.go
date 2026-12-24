@@ -566,7 +566,8 @@ func (app *WorkspaceApp) DeleteIteratorDocs(ctx context.Context, iter *firestore
 // そのためリストへの登録はトランザクション外で即座に行う。
 //   - 呼び出し元がロールバック・エラー（例: 全候補が制限対象で ErrNoSeatAvailable）になっても、確定した制限は残す。
 //   - トランザクションのリトライ時は、再試行の判定が直前に登録したレコードを読んで早期に返るため、重複登録しない。
-//   - 同じ座席・ユーザーについて有効（Until が現在より後）なレコードは、ホワイト・ブラック合わせて高々1件である。
+//   - 登録はトランザクション外なので、居座りチェックと本人のコマンドなどが同時に判定すると、同じリストに有効（Until が現在より後）な
+//     レコードが複数できることがある。どれも同じ判定結果なので、1件のときと同じに扱う。両方のリストに有効なレコードがあれば矛盾とする。
 //     期限切れのレコードは削除バッチが消すまで残り得るため判定から除外し、新しいレコードと共存しても矛盾とみなさない。
 func (app *WorkspaceApp) CheckIfUserSittingTooMuchForSeat(ctx context.Context, userID string, seatID int, isMemberSeat bool) (bool, error) {
 	jstNow := app.currentTime()
@@ -589,15 +590,11 @@ func (app *WorkspaceApp) CheckIfUserSittingTooMuchForSeat(ctx context.Context, u
 	if len(activeWhiteList) > 0 && len(activeBlackList) > 0 {
 		return false, errors.New("len(activeWhiteList) > 0 && len(activeBlackList) > 0")
 	}
-	if len(activeWhiteList) > 1 {
-		return false, fmt.Errorf("len(activeWhiteList) > 1, seatID=%d, userID=%s", seatID, userID)
-	} else if len(activeWhiteList) == 1 {
+	if len(activeWhiteList) > 0 {
 		slog.InfoContext(ctx, "seat limit check skipped", "reason", "white_list_active")
 		return false, nil
 	}
-	if len(activeBlackList) > 1 {
-		return false, fmt.Errorf("len(activeBlackList) > 1, seatID=%d, userID=%s", seatID, userID)
-	} else if len(activeBlackList) == 1 {
+	if len(activeBlackList) > 0 {
 		slog.InfoContext(ctx, "seat limit check skipped", "reason", "black_list_active")
 		return true, nil
 	}
