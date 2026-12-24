@@ -9,7 +9,7 @@ module.exports = {
   globalSetup: '<rootDir>/test/support/jest-global-setup.cjs',
   globalTeardown: '<rootDir>/test/support/jest-global-teardown.cjs',
   // tsconfig.json の isolatedModules により、ここでは型を検査せず変換だけを行う。
-  // 型の検査は、テストの前に必ず走る tsc が test/ も含めて行う（`pnpm test` は pretest、直接の起動は globalSetup）。
+  // 型の検査は、globalSetup がテストの前に走らせる tsc が test/ も含めて行う。
   transform: {
     '^.+\\.tsx?$': 'ts-jest'
   }

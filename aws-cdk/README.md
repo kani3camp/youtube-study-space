@@ -18,7 +18,7 @@ aws sts get-caller-identity --profile プロファイル名
 
 - `pnpm build` compile typescript to js
 - `pnpm watch` watch and compile
-- `pnpm test` perform the jest unit tests（並列数は `jest.config.js` の `maxWorkers: 2` に制限している。最も重いテストファイルが約 2GB 使うため。型の検査は jest の前に走る `tsc` が行い、`pnpm exec jest` のように直接起動したときも同じ `tsc` を先に走らせる。実行中の一時ファイルは実行ごとの `cdk-jest-*` ディレクトリに集め、終了時に削除する。`kill -9` で中断すると残るので、その場合は自分の `cdk-jest-*` を手で消す）
+- `pnpm test` perform the jest unit tests（並列数は `jest.config.js` の `maxWorkers: 2` に制限している。最も重いテストファイルが約 2GB 使うため。型の検査は、jest がテストの前に一度だけ走らせる `tsc` が行う。`pnpm exec jest` のように直接起動したときも同じ。実行中の一時ファイルは実行ごとの `cdk-jest-*` ディレクトリに集め、終了時に削除する。`kill -9` で中断すると残るので、その場合は自分の `cdk-jest-*` を手で消す）
 - `pnpm cdk:bootstrap` 当該 AWS アカウント環境で初めての場合
 - `pnpm cdk:deploy` deploy this stack to your default AWS account/region
 - `pnpm cdk:diff` compare deployed stack with current state
