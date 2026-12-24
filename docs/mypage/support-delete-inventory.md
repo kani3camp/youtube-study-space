@@ -15,7 +15,7 @@
 | `firestore-primary` | `users`（月次読取マーカー含む）、work segment、`work-months`、`mypage-history-budgets`、activity、order、4 種 seat limit、旧生履歴 | 直接参照および各等値クエリの全件ページング・再走査・不存在確認（月次再構築は元の SAC チェックポイントを各操作へ束縛） |
 | `firestore-web` | WebAccount、プロセスのキャッシュ/flight、配信済みの画面データ | アカウント不存在、全プロセスでの古い出力の抑止、アカウント再作成との世代分離 |
 | `firestore-oauth` | ログイン/サポート用 OAuth、チャンネル未確定 callback | チャンネルクエリ、受付関連、明示トランザクション、未確定 callback の受付制御を合わせた閉鎖確認 |
-| `firestore-support-relations` | 対象者の全受付レコード、チャレンジ/リクエストインデックス、サポート OAuth | 他受付を含む所有権照合、完了依存関係を保ったうえでの関連整理 |
+| `firestore-support-relations` | 対象者の全受付レコード（受付内の削除用確認記録を含む）、チャレンジ/リクエストインデックス、サポート OAuth | 他受付を含む所有権照合、完了依存関係を保ったうえでの関連整理 |
 | `legacy-mappings` | 旧チャンネル所有者 / 旧 UID アカウント / 連携済み Auth | 旧 UID の有無と逆引き・重複・移行関係、旧 writer / restore の確認 |
 | `firebase-auth` | 現行チャンネル UID、トークン発行・セッション（旧 UID / テナントは legacy Gate） | プロジェクト・テナント・UID の明示、発行と配信の drain、無効化・削除結果の再読み取り |
 | `bigquery` | 2 テーブル（`user-activity-history` / `order-history`）、`tmp`、load / query / copy / export ジョブと結果コピー | 本表・`tmp` からの不存在、廃止済み `live-chat-history` テーブルの不存在（404 のみ通過）、実行中・再開可能な古いジョブ/ソースから再投入されないこと |

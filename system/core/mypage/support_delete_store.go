@@ -44,16 +44,34 @@ func (s *FirestoreDeletionStore) check(selector supportdelete.Selector) error {
 	return nil
 }
 
-func readDeletionExecution(doc *firestore.DocumentSnapshot) (supportdelete.Execution, error) {
-	var e supportdelete.Execution
-	if doc == nil || len(doc.Data()) != 12 || doc.DataTo(&e) != nil || e.Validate() != nil {
+type deletionCheckpoint struct {
+	supportdelete.Execution
+	ReceiptBinding deletionReceiptBinding `firestore:"receiptBinding"`
+}
+
+func readDeletionExecution(doc *firestore.DocumentSnapshot) (deletionCheckpoint, error) {
+	var e deletionCheckpoint
+	if doc == nil || len(doc.Data()) != 13 || doc.DataTo(&e) != nil || e.Validate() != nil {
 		return e, supportdelete.ErrUnavailable
 	}
 	data := doc.Data()
-	for _, key := range []string{"selector", "manifest", "ownerRef", "revision", "generation", "guardSince", "cutoff", "acceptedAt", "deleteBy", "updatedAt", "cursor", "evidenceDigest"} {
+	for _, key := range []string{"selector", "manifest", "ownerRef", "revision", "generation", "guardSince", "cutoff", "acceptedAt", "deleteBy", "updatedAt", "cursor", "evidenceDigest", "receiptBinding"} {
 		if _, ok := data[key]; !ok {
 			return e, supportdelete.ErrUnavailable
 		}
+	}
+	binding, ok := data["receiptBinding"].(map[string]any)
+	size := 2
+	if _, exists := binding["verifiedCommit"]; exists {
+		if e.ReceiptBinding.VerifiedCommit.IsZero() {
+			return e, supportdelete.ErrUnavailable
+		}
+		size++
+	}
+	if !ok || len(binding) != size || binding["receipt"] != e.ReceiptBinding.Receipt ||
+		binding["legacyProof"] != e.ReceiptBinding.LegacyProof || !supportdelete.ValidRef(e.ReceiptBinding.Receipt) ||
+		(e.ReceiptBinding.LegacyProof != "" && !supportdelete.ValidRef(e.ReceiptBinding.LegacyProof)) {
+		return e, supportdelete.ErrUnavailable
 	}
 	selector, ok := data["selector"].(map[string]interface{})
 	if !ok || len(selector) != 4 {
@@ -122,37 +140,33 @@ func (s *FirestoreDeletionStore) Acquire(ctx context.Context, start supportdelet
 			if e.OwnerRef != start.OwnerRef {
 				return supportdelete.ErrBusy
 			}
-			result = e
+			if _, err := s.readClaimedDeletionReceipt(tx, e); err != nil {
+				return err
+			}
+			result = e.Execution
 			return nil
 		}
 		if status.Code(err) != codes.NotFound {
 			return supportdelete.ErrUnavailable
 		}
 		selector := start.Selector
-		receiptDoc, err := tx.Get(s.Client.Collection("support-requests").Doc(selector.RequestRef))
+		receipt, err := s.readDeletionReceipt(tx, selector, start.Now)
 		if err != nil {
+			return err
+		}
+		legacyProof, err := s.readDeletionOAuth(tx, selector, receipt)
+		if err != nil {
+			return err
+		}
+		if receipt.DeleteVerification == nil && legacyProof == "" {
 			return supportdelete.ErrUnavailable
 		}
-		var receipt SupportRequest
-		dry := DryRunSelector{Environment: selector.Target.Environment, ExpectedProject: selector.Target.ProjectID, RequestRef: selector.RequestRef, Purpose: SupportDelete, Now: start.Now}
-		if receiptDoc.DataTo(&receipt) != nil || validateDryRunReceipt(receipt, dry) != nil || receipt.TargetChannel != selector.Target.ChannelID || receipt.ProofRef != selector.ProofRef {
-			return supportdelete.ErrConflict
+		binding := s.deletionBindingFor(selector, receipt, legacyProof)
+		if err := s.checkDeletionIndex(tx, selector, receipt); err != nil {
+			return err
 		}
-		oauthDoc, err := tx.Get(s.Client.Collection("oauth-transactions").Doc(receipt.OAuthTransactionID))
-		if err != nil {
-			return supportdelete.ErrUnavailable
-		}
-		var oauth OAuthTransaction
-		if oauthDoc.DataTo(&oauth) != nil || validateDryRunProof(receipt, oauth, dry) != nil {
-			return supportdelete.ErrConflict
-		}
-		index, err := tx.Get(s.Client.Collection("support-request-ids").Doc(digest(receipt.Environment + ":" + receipt.RequestID)))
-		if err != nil {
-			return supportdelete.ErrUnavailable
-		}
-		var binding supportChallengeIndex
-		if index.DataTo(&binding) != nil || binding.RequestRef != selector.RequestRef || binding.Environment != selector.Target.Environment {
-			return supportdelete.ErrConflict
+		if err := s.checkSoleDeletionReceipt(tx, selector); err != nil {
+			return err
 		}
 		claimRef := s.Client.Collection(supportDeleteClaims).Doc(selector.ProofRef)
 		_, err = tx.Get(claimRef)
@@ -178,12 +192,25 @@ func (s *FirestoreDeletionStore) Acquire(ctx context.Context, start supportdelet
 		if result.Validate() != nil {
 			return supportdelete.ErrInvalid
 		}
-		if tx.Create(claimRef, map[string]interface{}{"executionRef": selector.ExecutionRef, "requestRef": selector.RequestRef}) != nil || tx.Create(execRef, result) != nil || tx.Set(s.Client.Collection(serviceaccess.Collection).Doc(selector.Target.ChannelID), next) != nil {
+		if tx.Create(claimRef, map[string]interface{}{"executionRef": selector.ExecutionRef, "requestRef": selector.RequestRef}) != nil || tx.Create(execRef, deletionCheckpoint{Execution: result, ReceiptBinding: binding}) != nil || tx.Set(s.Client.Collection(serviceaccess.Collection).Doc(selector.Target.ChannelID), next) != nil {
 			return supportdelete.ErrUnavailable
 		}
 		return nil
 	})
 	return result, deletionStoreError(err)
+}
+
+// 初回確保は、対象チャンネルの受付が今回の1件だけの場合に限る。
+// 競合時は claim・checkpoint・利用状態のどれも書かない。
+func (s *FirestoreDeletionStore) checkSoleDeletionReceipt(tx *firestore.Transaction, selector supportdelete.Selector) error {
+	receipts, err := tx.Documents(s.Client.Collection("support-requests").Where("targetChannel", "==", selector.Target.ChannelID).Select().Limit(2)).GetAll()
+	if err != nil {
+		return supportdelete.ErrUnavailable
+	}
+	if len(receipts) != 1 || receipts[0].Ref.ID != selector.RequestRef {
+		return supportdelete.ErrConflict
+	}
+	return nil
 }
 
 func deletionStoreError(err error) error {
@@ -198,23 +225,27 @@ func deletionStoreError(err error) error {
 	return supportdelete.ErrUnavailable
 }
 
-func (s *FirestoreDeletionStore) readFence(tx *firestore.Transaction, expected supportdelete.Execution, exactGeneration bool) (supportdelete.Execution, serviceaccess.Snapshot, error) {
+func (s *FirestoreDeletionStore) readFence(tx *firestore.Transaction, expected supportdelete.Execution, exactGeneration bool) (SupportRequest, serviceaccess.Snapshot, error) {
 	doc, err := tx.Get(s.Client.Collection(supportDeleteExecutions).Doc(expected.Selector.ExecutionRef))
 	if err != nil {
-		return supportdelete.Execution{}, serviceaccess.Snapshot{}, supportdelete.ErrUnavailable
+		return SupportRequest{}, serviceaccess.Snapshot{}, supportdelete.ErrUnavailable
 	}
 	e, err := readDeletionExecution(doc)
 	if err != nil {
-		return e, serviceaccess.Snapshot{}, err
+		return SupportRequest{}, serviceaccess.Snapshot{}, err
 	}
-	if e != expected {
-		return e, serviceaccess.Snapshot{}, supportdelete.ErrConflict
+	if e.Execution != expected {
+		return SupportRequest{}, serviceaccess.Snapshot{}, supportdelete.ErrConflict
+	}
+	receipt, err := s.readClaimedDeletionReceipt(tx, e)
+	if err != nil {
+		return SupportRequest{}, serviceaccess.Snapshot{}, err
 	}
 	control, err := (&serviceaccess.FirestoreStore{Client: s.Client}).ReadTransaction(tx, e.Selector.Target.ChannelID)
 	if err != nil || !control.Exists || !control.Control.PrivacyDeletion.Active || control.Control.PrivacyDeletion.RequestRef != e.Selector.RequestRef || !control.Control.PrivacyDeletion.Since.Equal(e.GuardSince) || control.Control.Generation < e.Generation || (exactGeneration && control.Control.Generation != e.Generation) {
-		return e, control, supportdelete.ErrConflict
+		return SupportRequest{}, control, supportdelete.ErrConflict
 	}
-	return e, control, nil
+	return receipt, control, nil
 }
 
 func (s *FirestoreDeletionStore) Refresh(ctx context.Context, expected supportdelete.Execution, now time.Time) (supportdelete.Execution, error) {
@@ -223,7 +254,8 @@ func (s *FirestoreDeletionStore) Refresh(ctx context.Context, expected supportde
 	}
 	var result supportdelete.Execution
 	err := s.Client.RunTransaction(ctx, func(_ context.Context, tx *firestore.Transaction) error {
-		e, control, err := s.readFence(tx, expected, false)
+		e := expected
+		_, control, err := s.readFence(tx, e, false)
 		if err != nil {
 			return err
 		}
@@ -259,7 +291,8 @@ func (s *FirestoreDeletionStore) Commit(ctx context.Context, expected supportdel
 	}
 	var result supportdelete.Execution
 	err := s.Client.RunTransaction(ctx, func(_ context.Context, tx *firestore.Transaction) error {
-		e, _, err := s.readFence(tx, expected, true)
+		e := expected
+		_, _, err := s.readFence(tx, e, true)
 		if err != nil {
 			return err
 		}
@@ -294,13 +327,13 @@ func (s *FirestoreDeletionStore) Recover(ctx context.Context, proof supportdelet
 		if e.Selector != proof.Selector || e.OwnerRef != proof.PreviousOwnerRef || e.Manifest.Ref != proof.ManifestRef || e.Revision != proof.Revision || e.Generation != proof.Generation || e.Revision == math.MaxInt64 || now.Before(e.UpdatedAt) || proof.ObservedAt.Before(e.UpdatedAt) {
 			return supportdelete.ErrConflict
 		}
-		if _, _, err = s.readFence(tx, e, true); err != nil {
+		if _, _, err = s.readFence(tx, e.Execution, true); err != nil {
 			return err
 		}
 		e.OwnerRef = proof.NewOwnerRef
 		e.Revision++
 		e.UpdatedAt = now.UTC().Truncate(time.Microsecond)
-		if tx.Set(s.Client.Collection(supportDeleteExecutions).Doc(e.Selector.ExecutionRef), e, mergeDeletionExecution()) != nil {
+		if tx.Set(s.Client.Collection(supportDeleteExecutions).Doc(e.Selector.ExecutionRef), e.Execution, mergeDeletionExecution()) != nil {
 			return supportdelete.ErrUnavailable
 		}
 		return nil
@@ -313,24 +346,24 @@ func (s *FirestoreDeletionStore) Finalize(ctx context.Context, expected supportd
 		return supportdelete.ErrInvalid
 	}
 	err := s.Client.RunTransaction(ctx, func(_ context.Context, tx *firestore.Transaction) error {
-		e, control, err := s.readFence(tx, expected, true)
+		e := expected
+		receipt, control, err := s.readFence(tx, e, true)
 		if err != nil {
 			return err
 		}
+		// inspect 後に関連が変わった場合も、他受付の証跡を消したり保護を解除したりしない。
+		for _, lookup := range append(receiptDeletionLookups(e.Selector),
+			deletionLookup{"oauth-transactions", "support.requestRef", e.Selector.RequestRef, ""},
+			deletionLookup{"oauth-transactions", "support.requestId", "", ""}) {
+			docs, err := s.deletionPage(tx, lookup, receipt, "")
+			if err != nil {
+				return err
+			}
+			if len(docs) != 0 {
+				return supportdelete.ErrConflict
+			}
+		}
 		receiptRef := s.Client.Collection("support-requests").Doc(e.Selector.RequestRef)
-		doc, err := tx.Get(receiptRef)
-		if err != nil {
-			return supportdelete.ErrUnavailable
-		}
-		var receipt SupportRequest
-		dry := DryRunSelector{Environment: e.Selector.Target.Environment, ExpectedProject: e.Selector.Target.ProjectID, RequestRef: e.Selector.RequestRef, Purpose: SupportDelete, Now: now}
-		if doc.DataTo(&receipt) != nil || validateDryRunReceipt(receipt, dry) != nil || receipt.TargetChannel != e.Selector.Target.ChannelID || receipt.ProofRef != e.Selector.ProofRef || !receipt.AcceptedAt.Equal(e.AcceptedAt) || !receipt.DeleteBy.Equal(e.DeleteBy) {
-			return supportdelete.ErrConflict
-		}
-		claim, err := tx.Get(s.Client.Collection(supportDeleteClaims).Doc(e.Selector.ProofRef))
-		if err != nil || len(claim.Data()) != 2 || claim.Data()["executionRef"] != e.Selector.ExecutionRef || claim.Data()["requestRef"] != e.Selector.RequestRef {
-			return supportdelete.ErrConflict
-		}
 		next, _, err := serviceaccess.Transition(control, serviceaccess.Change{Reason: serviceaccess.PrivacyDeletion, Active: false}, now)
 		if err != nil {
 			return supportdelete.ErrConflict
@@ -345,7 +378,7 @@ func (s *FirestoreDeletionStore) Finalize(ctx context.Context, expected supportd
 		if err := currentAuthCleanup(); err != nil {
 			return err
 		}
-		for _, ref := range []*firestore.DocumentRef{s.Client.Collection("oauth-transactions").Doc(receipt.OAuthTransactionID), s.Client.Collection("support-request-ids").Doc(digest(receipt.Environment + ":" + receipt.RequestID)), s.Client.Collection(supportDeleteClaims).Doc(e.Selector.ProofRef)} {
+		for _, ref := range []*firestore.DocumentRef{s.Client.Collection("oauth-transactions").Doc(receipt.OAuthTransactionID), s.deletionIndex(receipt), s.Client.Collection(supportDeleteClaims).Doc(e.Selector.ProofRef)} {
 			if tx.Delete(ref) != nil {
 				return supportdelete.ErrUnavailable
 			}
@@ -371,7 +404,7 @@ func completionBinding(selector supportdelete.Selector, manifest supportdelete.M
 	return digest(selector.Target.Environment + ":" + selector.Target.ProjectID + ":" + selector.Target.ChannelID + ":" + selector.RequestRef + ":" + selector.ExecutionRef + ":" + selector.ProofRef + ":" + manifest.Ref + ":" + manifest.Mode)
 }
 
-// 通常の更新では固定チェックポイントのフィールドだけを更新する。
+// 進捗・所有者の更新では、初回確保した受付の結び付けを保持する。
 func mergeDeletionExecution() firestore.SetOption {
 	var paths []firestore.FieldPath
 	for _, key := range []string{"selector", "manifest", "ownerRef", "revision", "generation", "guardSince", "cutoff", "acceptedAt", "deleteBy", "updatedAt", "cursor", "evidenceDigest"} {

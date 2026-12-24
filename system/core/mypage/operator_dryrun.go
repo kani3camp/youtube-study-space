@@ -20,7 +20,7 @@ type DryRunSelector struct {
 
 // DryRunReader はデータの変更・認証失効・Google API 呼び出しを行わない読み取り専用インターフェース。
 // 受付記録・利用可能な本人確認証拠・対象件数を単一の読み取り時刻でまとめて確認する。
-// TTL で消去済みの OAuth 追跡記録は「不明」のまま残し、実行許可は出さない。
+// 旧形式で OAuth 追跡記録が消去済みの場合は「不明」とし、診断からは実行許可を出さない。
 type DryRunReader interface {
 	Inspect(context.Context, DryRunSelector) (DryRunSnapshot, error)
 }
@@ -71,12 +71,35 @@ func validateDryRunReceipt(value SupportRequest, s DryRunSelector) error {
 	return nil
 }
 
-func validateDryRunProof(value SupportRequest, oauth OAuthTransaction, s DryRunSelector) error {
+func matchesConsumedSupportOAuth(value SupportRequest, oauth OAuthTransaction, s DryRunSelector) bool {
 	b := oauth.Support
-	if oauth.Purpose != "support" || oauth.Status != "consumed" || b == nil || b.RequestRef != s.RequestRef || b.RequestID != value.RequestID || b.Environment != s.Environment || b.Purpose != s.Purpose || !validOpaque(b.ChallengeHash) || oauth.Channel.ID != "" || oauth.StateHash != "" || oauth.ConfirmationRef != "" || oauth.CreatedAt.IsZero() || oauth.CreatedAt.After(oauth.VerifiedAt) || oauth.VerifiedAt.IsZero() || oauth.VerifiedAt.After(oauth.ConsumedAt) || !oauth.ConsumedAt.Equal(*value.VerifiedAt) || !oauth.ExpiresAt.After(oauth.ConsumedAt) || oauth.ExpiresAt.Sub(oauth.CreatedAt) > 10*time.Minute || oauth.CreatedAt.Before(value.AcceptedAt) {
+	return value.VerifiedAt != nil && oauth.Purpose == "support" && oauth.Status == "consumed" && b != nil &&
+		b.RequestRef == s.RequestRef && b.RequestID == value.RequestID && b.Environment == s.Environment && b.Purpose == s.Purpose &&
+		oauth.Channel.ID == "" && oauth.StateHash == "" && oauth.ConfirmationRef == "" && oauth.ConsumedAt.Equal(*value.VerifiedAt) &&
+		supportOAuthWindowValid(value.AcceptedAt, oauth.CreatedAt, oauth.VerifiedAt, oauth.ConsumedAt, oauth.ExpiresAt)
+}
+
+func validateDryRunProof(value SupportRequest, oauth OAuthTransaction, s DryRunSelector) error {
+	if !matchesConsumedSupportOAuth(value, oauth, s) || !validOpaque(oauth.Support.ChallengeHash) {
 		return ErrDryRunUnavailable
 	}
 	return nil
+}
+
+func dryRunProofTrace(snapshot DryRunSnapshot, s DryRunSelector) (string, error) {
+	if snapshot.Receipt.DeleteVerification != nil {
+		if err := validateDeleteVerification(snapshot.Receipt, s); err != nil {
+			return "", err
+		}
+		return "verified", nil
+	}
+	if snapshot.OAuthMissing {
+		return "unknown", nil
+	}
+	if err := validateDryRunProof(snapshot.Receipt, snapshot.OAuth, s); err != nil {
+		return "", err
+	}
+	return "verified", nil
 }
 
 // BuildDryRun は秘匿項目を除いた読み取り専用の診断レポートを生成する。
@@ -95,12 +118,9 @@ func BuildDryRun(ctx context.Context, s DryRunSelector, reader DryRunReader) (Dr
 	if err := validateDryRunReceipt(snapshot.Receipt, s); err != nil {
 		return DryRunReport{}, err
 	}
-	proofTrace := "unknown"
-	if !snapshot.OAuthMissing {
-		if err := validateDryRunProof(snapshot.Receipt, snapshot.OAuth, s); err != nil {
-			return DryRunReport{}, err
-		}
-		proofTrace = "verified"
+	proofTrace, err := dryRunProofTrace(snapshot, s)
+	if err != nil {
+		return DryRunReport{}, err
 	}
 	counts := make(map[string]InventoryCount, len(dryRunLookups)+len(uninspectedDryRunStores))
 	for name, lookup := range dryRunLookups {
