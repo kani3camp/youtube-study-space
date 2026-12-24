@@ -35,6 +35,14 @@ describe('desired max seats sender', () => {
 		vi.unstubAllEnvs()
 	})
 
+	test('sends the request as a POST with the API key', async () => {
+		createDesiredMaxSeatsSender().request(seats(100), sync)
+		await advance(0)
+		const [, init] = vi.mocked(fetch).mock.calls[0]
+		expect(init?.method).toBe('POST')
+		expect(new Headers(init?.headers).get('x-api-key')).toBe('ci-dummy-api-key')
+	})
+
 	test('sends only the latest value after the request in flight', async () => {
 		let finish: (response: Response) => void = () => undefined
 		vi.mocked(fetch).mockReturnValueOnce(
@@ -98,6 +106,16 @@ describe('desired max seats sender', () => {
 		await advance(MAX_SEATS_REQUEST_TIMEOUT_MS + MAX_SEATS_RETRY_BASE_DELAY_MS)
 		expect(sentGeneralSeats()).toEqual([100, 110])
 	})
+
+	test.each([408, 429])(
+		'retries the same value after a temporary %i response',
+		async (status) => {
+			vi.mocked(fetch).mockResolvedValueOnce(new Response('{}', { status }))
+			createDesiredMaxSeatsSender().request(seats(100), sync)
+			await advance(MAX_SEATS_RETRY_BASE_DELAY_MS)
+			expect(sentGeneralSeats()).toEqual([100, 100])
+		},
+	)
 
 	test('does not retry a value the API rejects', async () => {
 		vi.mocked(fetch).mockImplementation(

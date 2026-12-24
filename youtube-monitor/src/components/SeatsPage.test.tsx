@@ -97,6 +97,35 @@ describe('SeatsPage', () => {
 		})
 	})
 
+	test('derives elapsed time, remaining time and progress from when the occupant entered', () => {
+		const minute = 60_000
+		vi.setSystemTime(105 * minute)
+		render(
+			<SeatsPage
+				roomLayout={roomLayout}
+				usedSeats={[
+					{
+						...occupiedSeat,
+						entered_at: Timestamp.fromMillis(30 * minute),
+						until: Timestamp.fromMillis(255 * minute),
+					},
+				]}
+				firstSeatId={1}
+				display={true}
+				memberOnly={true}
+				menuImageMap={new Map()}
+			/>,
+		)
+
+		expect(seatBoxProps(2)).toMatchObject({
+			hoursElapsed: 1,
+			minutesElapsed: 75,
+			hoursRemaining: 2,
+			minutesRemaining: 150,
+			elapsedRatio: expect.closeTo(75 / 225),
+		})
+	})
+
 	test('refreshes elapsed values when the page renders again', () => {
 		const props = {
 			roomLayout,
