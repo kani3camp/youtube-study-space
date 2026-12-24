@@ -71,6 +71,7 @@
 "owner" = "【{0} 수신】\n채널 ID: {1}\n채널 이름: {2}\n\n{3}" # 0: ReportCommand, 1: UserID, 2: UserDisplayName, 3: ReportOption.Message
 "moderators" = "【{0} 수신】\n채널 이름: `{1}`\n메시지: `{2}`"    # 0: ReportCommand, 1: UserDisplayName, 2: ReportOption.Message
 "alert" = "@{0} 님, 관리자에게 메시지를 전송하였습니다⚠" # 0: UserName
+"undelivered" = "@{0} 님, 메시지를 전송하지 못했습니다🙏 잠시 후 다시 시도해 주세요" # 0: UserName
 
 [command-kick]
 "kick" = "@{0} 님, {1}번 좌석의 {2}님을 퇴장시킵니다 🚫" # 0: Username, 1: SeatID, 2: seat user

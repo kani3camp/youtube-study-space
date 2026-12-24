@@ -26,15 +26,24 @@ func (app *WorkspaceApp) Report(ctx context.Context, reportOption *utils.ReportO
 	}
 
 	ownerMessage := i18nmsg.CommandReportOwner(utils.ReportCommand, app.ProcessedUserID, app.ProcessedUserDisplayName, reportOption.Message)
-	app.MessageToOwner(ctx, ownerMessage)
-
-	messageForModerators := i18nmsg.CommandReportModerators(utils.ReportCommand, app.ProcessedUserDisplayName, reportOption.Message)
-	if err := app.MessageToModerators(ctx, messageForModerators); err != nil {
-		// モデレーターへ送ろうとした通報の文（表示名・本文）と、Discord の応答本文は、オーナーへ重ねて送らない。
-		app.MessageToOwner(ctx, fmt.Sprintf("直前の通報をモデレーターへ送れませんでした（%d文字）。必要ならモデレーターへ共有してください。エラー詳細: %s",
-			utf8.RuneCountInString(messageForModerators), logging.ErrorSummary(err)))
+	ownerErr := app.MessageToOwnerOrError(ctx, ownerMessage)
+	if ownerErr != nil {
+		slog.ErrorContext(ctx, "failed to send message to owner", logging.ErrorClassAttrs("delivery_failed", ownerErr)...)
 	}
 
+	messageForModerators := i18nmsg.CommandReportModerators(utils.ReportCommand, app.ProcessedUserDisplayName, reportOption.Message)
+	moderatorsErr := app.MessageToModerators(ctx, messageForModerators)
+	if moderatorsErr != nil {
+		// モデレーターへ送ろうとした通報の文（表示名・本文）と、Discord の応答本文は、オーナーへ重ねて送らない。
+		app.MessageToOwner(ctx, fmt.Sprintf("直前の通報をモデレーターへ送れませんでした（%d文字）。必要ならモデレーターへ共有してください。エラー詳細: %s",
+			utf8.RuneCountInString(messageForModerators), logging.ErrorSummary(moderatorsErr)))
+	}
+
+	// どちらか一方に届いていれば通報は伝わっているので、だれにも届かなかったときだけ送り直しをお願いする。
+	if ownerErr != nil && moderatorsErr != nil {
+		app.MessageToLiveChat(ctx, i18nmsg.CommandReportUndelivered(app.ProcessedUserDisplayName))
+		return nil
+	}
 	app.MessageToLiveChat(ctx, i18nmsg.CommandReportAlert(app.ProcessedUserDisplayName))
 	return nil
 }

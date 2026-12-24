@@ -246,6 +246,11 @@ func CommandReportAlert(username string) string {
 	return engine.TranslateDefault("command-report:alert", username)
 }
 
+// CommandReportUndelivered: key "command-report:undelivered"
+func CommandReportUndelivered(username string) string {
+	return engine.TranslateDefault("command-report:undelivered", username)
+}
+
 // CommandKickKick: key "command-kick:kick"
 func CommandKickKick(username string, seat string, targetUser string) string {
 	return engine.TranslateDefault("command-kick:kick", username, seat, targetUser)
