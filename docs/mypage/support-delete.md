@@ -29,7 +29,7 @@
 1. [人的 Privacy 運用](support-operator.md) で受付を記録し、同じ目的・チャンネルの fresh YouTube OAuth を確認します（通常の Firebase セッションでは代用しません）。OAuth 記録の TTL 消去前に初回 checkpoint を確保してください（消失済みの場合は推測で作らず、新しい本人確認で整合を取るまで停止します）。
 2. 対象環境・認証プロジェクト・チャンネル・`request` / `proof` / `execution` 参照を非公開に照合します（DEV は `test-youtube-study-space`、Production は `youtube-study-space`。認証情報ファイル・エミュレーター・矛盾するプロジェクト指定は CLI が拒否します）。
 3. [削除対象一覧](support-delete-inventory.md) をもとに、稼働中リビジョン/インスタンス、配信 PC の Bot、AWS Batch / SFN、手動 runner、export / restore、ベンダー側のコピーを調査します（旧合成 checkpoint が実環境に存在しないことも配備前に確認します）。
-4. パーミッション `0600` の通常ファイルにマニフェストを保存します（`schemaVersion: 1`、`operation: delete`、`target`、`requestRef`、`executionRef`、`proofRef`、同値の `confirmation` を設定。UID や参照を CLI 引数・公開ログ・PR に貼らないでください）。
+4. パーミッション `0600` の通常ファイルにマニフェストを保存します（`schemaVersion: 1`、`operation: delete`、`target`、`requestRef`、`executionRef`、`proofRef`、同値の `confirmation` を設定。UID や参照を CLI 引数・公開ログ・PR に貼らないでください）。`proofRef` は、[受付元と確認結果の照合](support-operator.md#受付元と確認結果の照合)で一致したものだけを記入します。この照合と、[同じチャンネルの別の受付](#同じチャンネルの別の受付)の確認が済むまで `--execute` しません。
 5. `--execute` の前に、実行と同じ所有者の ADC で BigQuery を事前確認します。`firestore_export` データセットのメタデータが `200`、廃止済みの `live-chat-history` テーブルのメタデータが `404` であることを確かめます。所有者 ADC には、データセットのメタデータ取得権限に加え、データセットまたはプロジェクトのレベルで `bigquery.tables.get` が必要です（ないとテーブル確認が `403` になり、BigQuery ステップは完了せずに停止します）。`curl` には `-q` を最初の引数として付け、既定の設定ファイル（`~/.curlrc` など）を読ませません。設定に `verbose` などがあると、アクセストークンが標準エラーに出るためです。テーブルが `200` の場合は実行せず、[生ライブチャット履歴アーカイブの廃止](../privacy/raw-live-chat-archive-retirement-runbook.md#再出現した場合) の手順に従います。
 
 ```sh
@@ -57,6 +57,34 @@ MYPAGE_ENVIRONMENT=development GOOGLE_CLOUD_PROJECT=test-youtube-study-space \
 
 ※Production 環境では環境変数・プロジェクトの両方を本番用に切り替え、`--allow-production` を追加します（これは操作意図の確認であり、対象データやバックアップの削除承認そのものではありません）。
 
+### 同じチャンネルの別の受付
+
+初回の `--execute` の前に 1〜6 を、checkpoint を確保した後に 7・8 を確かめます。Firestore は読むだけにします。
+
+1. 受付 CLI の `create`・`recover` を新しく起動せず、実行中の処理の終了を確かめます。停止は writer の再開まで続けます。窓口での依頼の受領と期限の管理は止めません。
+2. 次の条件で検索します。
+   - `support-requests`: `targetChannel` が対象チャンネル
+   - `oauth-transactions`: `channel.channelId` が対象チャンネル、`support.requestRef` が今回の受付参照、`support.requestId` が今回の依頼 ID（別々に検索）
+   - `oauth-transactions`（チャンネルの条件なし）: `purpose` が `support` で、`status` が `pending` か `processing`（別々に検索）
+   - `support-delete-executions`: `selector.target.channelID` が対象チャンネル
+3. 見つかった文書を次のように分けます。
+   - 今回の依頼: 今回の受付と、`support.requestRef`・`support.requestId` の両方が今回の受付に一致する試行。
+   - 通常ログイン: `support` が null か未設定で、`purpose` が `login`・未設定・空文字のどれかの `oauth-transactions`。削除処理の対象なので、開始の妨げにしません。
+   - 未確定: チャンネルの条件なしの検索で見つかり、今回以外の受付に属する試行。6 に従います。
+   - 別の受付: 今回以外の受付、それに属する試行（未確定を除く）、今回以外の実行。
+   - 不明: 上のどれとも確定できないもの。`support.requestRef` と `support.requestId` の片方だけが一致するものや、`purpose` が null のものを含みます。
+4. 別の受付があれば、受付ごとに次の関連文書を調べ、非公開の記録と照合して、対応済み・重複・本人確認前・実行中のどれかを記録します。
+   - `support-request-ids`・`support-challenges`: `requestRef`
+   - `oauth-transactions`: 受付の `oauthTransactionId`（文書 ID）、`support.requestRef`、`support.requestId`
+   - `support-delete-executions`: `selector.requestRef`
+   - `support-delete-proof-claims`: `requestRef`、受付の `proofRef`（文書 ID）
+5. 別の受付か不明なものが 1 件でもあれば、初回の `--execute` を始めずに保留し、所有者の判断を仰ぎます。受付 CLI には受付を閉じる・取り除く操作がないため、文書を手で消しません。実行中の受付は、文書も利用停止も変えずに引き継ぎます。所有者が承認した整理のあとは、2 からやり直します。
+6. 発行済みのリンクによる本人確認は、受付 CLI を止めている間も進みます。未確定の試行は、対象チャンネルがまだ決まっていないため、終わるか `expiresAt` を過ぎるまで待ちます。そのうえで初回の `--execute` の直前に 2 と 3 をもう一度行い、別の受付・不明なもの・期限内の未確定の試行がないことを確かめます。
+7. 初回の `--execute` で checkpoint を確保し、全 writer の停止と開始済み処理の終了を確かめたら、消去に進む次の `--execute`（`--gates` を付けるもの）の前に、2 と 3 を必ずもう一度行います。期限内の未確定の試行は、6 と同じように待ってから検索し直します。`support-delete-executions` は、文書 ID が今回の `executionRef` で、`selector` が保存済みの checkpoint と一致するものだけを今回の実行として扱います。
+8. 初回の `--execute` の後に別の受付か不明なものが見つかった場合は、次の `--execute` を始めず、利用停止も解除せずに、所有者の判断を仰ぎます。
+
+元の受付時刻と 7 暦日の期限（`deleteBy`）は、保留・整理・再検索では変えません。受付を記録する時点でも別の受付を確かめ、間に合わないおそれがあれば期限の前に所有者へ引き継ぎます。
+
 ---
 
 ## 所有者Gate
@@ -70,6 +98,8 @@ checkpoint の `selector` / `generation` / `cutoff` を完全一致で転記し�
 - `manual`: `legacy-mappings`、`backups-exports`、`derived-vendor`、`platform-logs` の各項目について、`status`（`completed` または不存在を確認した `absent`）、64 桁 16 進数の非公開 `evidenceRef`、`cutoff` 以降の `observedAt` を記録します（未確認なら `unknown` のまま停止）。
   - `legacy-mappings` の `absent` は、チャンネル UID 以外の旧 UID・テナント・共有アカウントが存在しないことまで含みます（存在した場合はこの CLI で推測削除せず、同じ依頼と期限のもとで別途帰属確認と処置を行います）。
 - `writersResumedAt`: `resume` 段階に到達するまでは未設定/ゼロを必須とします（非ゼロなら副作用の前に拒否）。全 `inspect` 完了後に CLI が `resume` Gate で停止したことを checkpoint で確認し、古いジョブやキューを破棄した状態で writer を再開・照合した時刻（checkpoint 更新時刻以降）を記録します（早期再開が判明した場合は時刻だけ書き換えず、全 writer の停止・drain と再生成データ調査をやり直します）。
+
+消去に進む前に、[同じチャンネルの別の受付](#同じチャンネルの別の受付)の 7 を済ませます。
 
 ```sh
 MYPAGE_ENVIRONMENT=development GOOGLE_CLOUD_PROJECT=test-youtube-study-space \
