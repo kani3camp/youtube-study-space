@@ -98,6 +98,16 @@ func TestGetGcsYesterdayExportFolderName(t *testing.T) {
 			want:    yesterday + "T15:00:06_83201",
 		},
 		{
+			name:    "当日の JST 9時の直前に始まったエクスポートを選ぶ",
+			objects: []string{object(yesterday + "T23:59:59_83201"), object(now.Format(time.DateOnly) + "T00:00:00_12345")},
+			want:    yesterday + "T23:59:59_83201",
+		},
+		{
+			name:    "当日の JST 9時以降に始まったエクスポートは対象にしない",
+			objects: []string{object(now.Format(time.DateOnly) + "T00:00:00_12345")},
+			wantErr: true,
+		},
+		{
 			name:    "対象日の途中に始まったものしかなければ失敗にする",
 			objects: []string{object(yesterday + "T03:10:00_12345")},
 			wantErr: true,
