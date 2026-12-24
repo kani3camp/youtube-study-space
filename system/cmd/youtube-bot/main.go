@@ -255,7 +255,7 @@ func serveBot(ctx context.Context, config bootConfig, unattended bool, app *work
 		app:                   app,
 		ngWordConfig:          words.current,
 		treatAllChatAsMembers: treatAllChatAsMembers,
-		checkMaxSeats:         func(ctx context.Context) { checkDesiredMaxSeats(ctx, app) },
+		checkMaxSeats:         newSeatCheck(app, os.Getenv),
 		maxSeatsInterval:      time.Duration(app.Configs.Constants.CheckDesiredMaxSeatsIntervalSec) * time.Second,
 		minPollingInterval:    time.Duration(app.Configs.Constants.SleepIntervalMilli) * time.Millisecond,
 	}
@@ -268,6 +268,14 @@ func serveBot(ctx context.Context, config bootConfig, unattended bool, app *work
 	}
 	slog.InfoContext(ctx, "取得済みの発言を処理し終えたため、終了します。")
 	return nil
+}
+
+// newSeatCheck は、席数を定期的に調整する処理を返す。環境変数で部屋構成を指定したときだけ、Bot が計算した希望席数を使う。
+func newSeatCheck(app *workspaceapp.WorkspaceApp, getenv func(string) string) func(ctx context.Context) {
+	if control := workspaceapp.NewBotSeatControl(app, getenv(workspaceapp.SeatControlRoomConfigEnv)); control != nil {
+		return control.Check
+	}
+	return func(ctx context.Context) { checkDesiredMaxSeats(ctx, app) }
 }
 
 // checkDesiredMaxSeats は、希望席数が現在の席数と違えば席数を調整する。
