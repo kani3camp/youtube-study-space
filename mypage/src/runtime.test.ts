@@ -1127,22 +1127,28 @@ describe('browser authentication runtime', () => {
 		).rejects.toMatchObject({ code: 'SUPPORT_CHALLENGE_INVALID' })
 		expect(request).toHaveBeenCalledTimes(1)
 	})
-	it('never redirects an authorization URL to an arbitrary host', async () => {
-		const { session } = sessionFixture()
-		const runtime = new BrowserRuntime(
-			session,
-			{ privacy: 'p1', terms: 't1' },
-			vi.fn<typeof fetch>(async () =>
-				Response.json({
-					authorizationUrl: 'https://example.invalid/login',
-					expiresAt: fixture.generatedAt,
-				}),
-			),
-		)
-		await expect(
-			runtime.start(new AbortController().signal),
-		).rejects.toMatchObject({ code: 'TEMPORARY_UNAVAILABLE' })
-	})
+	it.each([
+		'https://example.invalid/o/oauth2/v2/auth',
+		'https://accounts.google.com/login',
+	])(
+		'never redirects to a URL other than the Google authorization page: %s',
+		async (authorizationUrl) => {
+			const { session } = sessionFixture()
+			const runtime = new BrowserRuntime(
+				session,
+				{ privacy: 'p1', terms: 't1' },
+				vi.fn<typeof fetch>(async () =>
+					Response.json({
+						authorizationUrl,
+						expiresAt: fixture.generatedAt,
+					}),
+				),
+			)
+			await expect(
+				runtime.start(new AbortController().signal),
+			).rejects.toMatchObject({ code: 'TEMPORARY_UNAVAILABLE' })
+		},
+	)
 	it('pagehide clears data and prevents delayed pageshow or auth events from restoring it', async () => {
 		const windowTarget = new EventTarget()
 		const documentTarget = Object.assign(new EventTarget(), {
