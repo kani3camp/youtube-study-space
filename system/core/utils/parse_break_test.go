@@ -267,6 +267,83 @@ func TestParseBreak(t *testing.T) {
 			},
 		},
 		{
+			Name:  "再開（workで始まる語は作業名のまま残す１）",
+			Input: "!resume workshop準備",
+			Output: &CommandDetails{
+				CommandType: Resume,
+				ResumeOption: WorkNameOption{
+					IsWorkNameSet: true,
+					WorkName:      "workshop準備",
+				},
+			},
+		},
+		{
+			Name:  "再開（workで始まる語は作業名のまま残す２）",
+			Input: "!resume working paper",
+			Output: &CommandDetails{
+				CommandType: Resume,
+				ResumeOption: WorkNameOption{
+					IsWorkNameSet: true,
+					WorkName:      "working paper",
+				},
+			},
+		},
+		{
+			Name:  "再開（オプション名の後の作業名がworkで始まる）",
+			Input: "!resume work workshop準備",
+			Output: &CommandDetails{
+				CommandType: Resume,
+				ResumeOption: WorkNameOption{
+					IsWorkNameSet: true,
+					WorkName:      "workshop準備",
+				},
+			},
+		},
+		{
+			Name:  "再開（作業名がworkという語で始まる）",
+			Input: "!resume work work plan",
+			Output: &CommandDetails{
+				CommandType: Resume,
+				ResumeOption: WorkNameOption{
+					IsWorkNameSet: true,
+					WorkName:      "work plan",
+				},
+			},
+		},
+		{
+			Name:  "再開（全角の空白で区切ったworkオプション）",
+			Input: "!resume　work　英語",
+			Output: &CommandDetails{
+				CommandType: Resume,
+				ResumeOption: WorkNameOption{
+					IsWorkNameSet: true,
+					WorkName:      "英語",
+				},
+			},
+		},
+		{
+			Name:  "再開（workの後に空白がなければ、全体を作業名にする）",
+			Input: "!resume work英語",
+			Output: &CommandDetails{
+				CommandType: Resume,
+				ResumeOption: WorkNameOption{
+					IsWorkNameSet: true,
+					WorkName:      "work英語",
+				},
+			},
+		},
+		{
+			Name:  "再開（短縮形のwオプション）",
+			Input: "!resume w 英語",
+			Output: &CommandDetails{
+				CommandType: Resume,
+				ResumeOption: WorkNameOption{
+					IsWorkNameSet: true,
+					WorkName:      "英語",
+				},
+			},
+		},
+		{
 			Name:     "非メンバーによる絵文字再開（無効）",
 			Input:    TestEmojiResume0,
 			IsMember: false,
