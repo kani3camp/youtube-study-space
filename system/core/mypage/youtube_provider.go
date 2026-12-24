@@ -95,6 +95,9 @@ func (p *GoogleYouTubeOAuth) Resolve(ctx context.Context, code string) ([]Channe
 	}
 	defer response.Body.Close() //nolint:errcheck // Closing a read-only response cannot change the proof; never log credential-bearing transport errors.
 	if response.StatusCode != http.StatusOK {
+		if temporaryChannelFailure(response) {
+			return nil, oauthFailure(oauthStageChannelStatus, apiError("TEMPORARY_UNAVAILABLE"))
+		}
 		return nil, oauthFailure(oauthStageChannelStatus, apiError("CHANNEL_UNAVAILABLE"))
 	}
 	channel, err := decodePublicChannel(response.Body)
@@ -102,6 +105,40 @@ func (p *GoogleYouTubeOAuth) Resolve(ctx context.Context, code string) ([]Channe
 		return nil, oauthFailure(oauthStageChannelDecode, err)
 	}
 	return []Channel{channel}, nil
+}
+
+// temporaryChannelFailureは、アカウントを選び直しても直らない、YouTube側の一時的な失敗かを返す。
+// 403は権限の不足やチャンネルの停止でも返るため、理由がすべて割り当て切れか回数の制限のときだけ一時的とみなす。
+// https://developers.google.com/youtube/v3/docs/core_errors
+func temporaryChannelFailure(response *http.Response) bool {
+	if response.StatusCode == http.StatusTooManyRequests || response.StatusCode >= http.StatusInternalServerError {
+		return true
+	}
+	if response.StatusCode != http.StatusForbidden {
+		return false
+	}
+	data, err := io.ReadAll(io.LimitReader(response.Body, 65537))
+	if err != nil || len(data) > 65536 {
+		return false
+	}
+	var result struct {
+		Error struct {
+			Errors []struct {
+				Reason string `json:"reason"`
+			} `json:"errors"`
+		} `json:"error"`
+	}
+	if json.Unmarshal(data, &result) != nil || len(result.Error.Errors) == 0 {
+		return false
+	}
+	for _, item := range result.Error.Errors {
+		switch item.Reason {
+		case "quotaExceeded", "dailyLimitExceeded", "rateLimitExceeded", "userRateLimitExceeded":
+		default:
+			return false
+		}
+	}
+	return true
 }
 
 func decodePublicChannel(body io.Reader) (Channel, error) {

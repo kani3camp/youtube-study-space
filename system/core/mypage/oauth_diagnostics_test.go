@@ -239,6 +239,48 @@ func TestOAuthDiagnosticsHTTPRedirectDoesNotIncludePrivateError(t *testing.T) {
 	requireDiagnostic(t, queue, "transaction_claim", "INTERNAL_ERROR")
 }
 
+// YouTube側の一時的な失敗ではアカウントの選び直しを案内せず、どの失敗でも手続きを失敗で終える。
+func TestCallbackSeparatesTemporaryYouTubeFailure(t *testing.T) {
+	quota := fmt.Sprintf(`{"error":{"code":403,"message":%q,"errors":[{"reason":"quotaExceeded","message":%q}]}}`, diagnosticSentinel, diagnosticSentinel)
+	for _, tc := range []struct {
+		name, purpose, body, code, location string
+		status                              int
+	}{
+		{"login unavailable", "login", diagnosticSentinel, "TEMPORARY_UNAVAILABLE", "/login?error=oauth_failed", 503},
+		{"login quota", "login", quota, "TEMPORARY_UNAVAILABLE", "/login?error=oauth_failed", 403},
+		{"login forbidden", "login", diagnosticSentinel, "CHANNEL_UNAVAILABLE", "/login?error=channel_unavailable", 403},
+		{"support unavailable", "support", diagnosticSentinel, "TEMPORARY_UNAVAILABLE", "/contact?supportError=oauth_failed", 503},
+		{"support quota", "support", quota, "TEMPORARY_UNAVAILABLE", "/contact?supportError=oauth_failed", 403},
+		{"support forbidden", "support", diagnosticSentinel, "CHANNEL_UNAVAILABLE", "/contact?supportError=channel_unavailable", 403},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			calls := 0
+			provider, err := NewGoogleYouTubeOAuth("client-sentinel", "client-secret-sentinel", "https://example.invalid", &http.Client{Transport: providerTransport(func(*http.Request) (*http.Response, error) {
+				calls++
+				if calls == 1 {
+					return providerResponse(200, syntheticGrant), nil
+				}
+				return providerResponse(tc.status, tc.body), nil
+			})})
+			require.NoError(t, err)
+			s, store, _, queue := diagnosticFixture()
+			s.Provider = provider
+			store.purpose = tc.purpose
+			h := &HTTPHandler{Auth: s}
+			r := httptest.NewRequest("GET", "/api/auth/youtube/callback?state=state-sentinel&code=code-sentinel", nil)
+			r.AddCookie(&http.Cookie{Name: "__session", Value: strings.Repeat("a", 64)})
+			w := httptest.NewRecorder()
+			h.callback(w, r, "synthetic-request")
+			require.Equal(t, http.StatusFound, w.Code)
+			require.Equal(t, tc.location, w.Header().Get("Location"))
+			require.NotContains(t, w.Body.String()+fmt.Sprint(w.Header()), "DO_NOT_LOG")
+			require.Equal(t, []string{"read", "claim", "fail"}, store.calls)
+			require.Equal(t, 2, calls)
+			requireDiagnostic(t, queue, "channel_status", tc.code)
+		})
+	}
+}
+
 // 削除済み・存在しないトランザクションは「このログインはもう使えない」とだけ伝え、期限切れや依存先の詳細を示さない。
 func TestCallbackPurposeReadClassifiesOnlyMissingTransaction(t *testing.T) {
 	for _, tc := range []struct {
