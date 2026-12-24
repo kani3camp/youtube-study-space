@@ -36,7 +36,7 @@ func TestProcessMessage_NumberWithTimeUnitDoesNotEnterOrReply(t *testing.T) {
 func TestProcessMessage_NumberWithOtherMeaningKeepsSeatedUserInPlace(t *testing.T) {
 	for _, message := range []string{
 		"!5日半", "!5年半", "!5hrs", "!5百円", "!5万5000円", "!5円です",
-		"!5休憩", "!5退室します", "!5延長", "!5終了", "!5break", "!5rest 10", "!5out", "!5more 30", "!5order 1",
+		"!5休憩", "!5休憩開始", "!5再開", "!5退席", "!5退室します", "!5延長", "!5終了", "!5break", "!5rest 10", "!5out", "!5more 30", "!5order 1",
 	} {
 		t.Run(message, func(t *testing.T) {
 			h := newSeatNumberHintHarness(t)

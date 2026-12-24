@@ -46,6 +46,7 @@ func TestParseCommand_SeatNumberWithoutSpaceIsReadLikeWithSpace(t *testing.T) {
 		{input: "!54分析の課題 m=60", withSpace: "!54 分析の課題 m=60", seatID: 54, workName: "分析の課題"},
 		// 除外する語と同じ字で始まる、ふつうの作業名
 		{input: "!54延長コード作り", withSpace: "!54 延長コード作り", seatID: 54, workName: "延長コード作り"},
+		{input: "!54再開発の資料", withSpace: "!54 再開発の資料", seatID: 54, workName: "再開発の資料"},
 		{input: "!54restaurant", withSpace: "!54 restaurant", seatID: 54, workName: "restaurant"},
 		{input: "!54outline", withSpace: "!54 outline", seatID: 54, workName: "outline"},
 		{input: "!54application", withSpace: "!54 application", seatID: 54, workName: "application"},
@@ -85,7 +86,7 @@ func TestParseCommand_NumbersThatAreNotSeatEntriesStayInvalid(t *testing.T) {
 		// 金額・大きい数
 		"!500円", "!500円ください", "!5百円", "!5千円", "!5万5000円", "!5万人", "!5億円",
 		// 別の操作
-		"!5休憩", "!5休憩します", "!5休憩 10", "!5休憩終了", "!5休憩中", "!5延長中", "!5退室", "!5延長", "!5終了です",
+		"!5再開", "!5再開します", "!5作業再開", "!5退席", "!5休憩開始", "!5休憩終わり", "!5休憩", "!5休憩します", "!5休憩 10", "!5休憩終了", "!5休憩中", "!5延長中", "!5退室", "!5延長", "!5終了です",
 		"!5break", "!5break 10", "!5Rest", "!5out", "!5more 30", "!5order 2", "!5order=2", "!5seat", "!5check 3",
 		// 数量・順番
 		"!100点", "!100点とった", "!2人", "!3人で勉強", "!1位", "!3回目", "!3回", "!3日目", "!1日1問", "!3年生", "!2級",
@@ -104,6 +105,21 @@ func TestParseCommand_NumbersThatAreNotSeatEntriesStayInvalid(t *testing.T) {
 			got, message := ParseCommand(input, false)
 			assert.Empty(t, message)
 			assert.Equal(t, &CommandDetails{CommandType: InvalidCommand}, got)
+		})
+	}
+}
+
+// 除外する語も、空白を入れれば今までどおり作業名になる。
+func TestParseCommand_OperationWordsAfterSpaceStayWorkNames(t *testing.T) {
+	require.NoError(t, i18n.LoadLocaleFolderFS())
+
+	for _, word := range []string{"再開", "作業再開", "退席", "休憩開始", "休憩終わり"} {
+		t.Run(word, func(t *testing.T) {
+			got, message := ParseCommand("!5 "+word, false)
+			require.Empty(t, message)
+			require.Equal(t, In, got.CommandType)
+			assert.Equal(t, 5, got.InOption.SeatID)
+			assert.Equal(t, word, got.InOption.MinWorkOrderOption.WorkName)
 		})
 	}
 }
