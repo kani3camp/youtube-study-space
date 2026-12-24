@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -60,6 +61,16 @@ func TestGetGcsYesterdayExportFolderName(t *testing.T) {
 		return folder + "/all_namespaces/kind_user-activities/output-0"
 	}
 
+	// finished は、転送に要るメタデータまでそろったエクスポートのファイルを返す。
+	finished := func(folder string) []string {
+		return []string{
+			folder + "/" + folder + ".overall_export_metadata",
+			folder + "/all_namespaces/kind_order-history/all_namespaces_kind_order-history.export_metadata",
+			folder + "/all_namespaces/kind_user-activities/all_namespaces_kind_user-activities.export_metadata",
+			object(folder),
+		}
+	}
+
 	for _, tc := range []struct {
 		name    string
 		objects []string
@@ -102,13 +113,45 @@ func TestGetGcsYesterdayExportFolderName(t *testing.T) {
 			want:    yesterday + "T15:00:06_83201",
 		},
 		{
+			name:    "開始時刻を読める名前があれば、対象日の途中のものしかなくても、読めない名前は使わない",
+			objects: []string{object(yesterday + "-manual"), object(yesterday + "T14:00:00_12345")},
+			wantErr: true,
+		},
+		{
+			name:    "先に始まったものにファイルが足りなければ、そろったものを選ぶ",
+			objects: append([]string{object(yesterday + "T15:00:01_11111")}, finished(yesterday+"T15:01:02_22222")...),
+			want:    yesterday + "T15:01:02_22222",
+		},
+		{
+			name: "転送する種類のメタデータが片方だけのものより、そろったものを選ぶ",
+			objects: slices.Concat(
+				slices.Delete(finished(yesterday+"T15:00:01_11111"), 1, 2),
+				finished(yesterday+"T15:01:02_22222")),
+			want: yesterday + "T15:01:02_22222",
+		},
+		{
+			name:    "全体のメタデータがないものより、そろったものを選ぶ",
+			objects: slices.Concat(finished(yesterday + "T15:00:01_11111")[1:], finished(yesterday+"T15:01:02_22222")),
+			want:    yesterday + "T15:01:02_22222",
+		},
+		{
+			name:    "そろったものが複数あれば、最初に始まったものを選ぶ",
+			objects: slices.Concat(finished(yesterday+"T15:00:01_11111"), finished(yesterday+"T15:01:02_22222")),
+			want:    yesterday + "T15:00:01_11111",
+		},
+		{
+			name:    "対象日の途中に終わったものは、そろっていても選ばない",
+			objects: append(finished(yesterday+"T03:10:00_12345"), object(yesterday+"T15:00:01_11111"), object(yesterday+"T15:01:02_22222")),
+			want:    yesterday + "T15:00:01_11111",
+		},
+		{
 			name:    "前日の日付のエクスポートがなければ失敗にする",
 			objects: []string{object(dayBefore + "T15:00:06_11111")},
 			wantErr: true,
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got, err := newExportBucketServer(t, tc.objects).GetGcsYesterdayExportFolderName(t.Context(), "synthetic-bucket")
+			got, err := newExportBucketServer(t, tc.objects).GetGcsYesterdayExportFolderName(t.Context(), "synthetic-bucket", []string{"user-activities", "order-history"})
 			if tc.wantErr {
 				require.Error(t, err)
 				return
@@ -119,14 +162,14 @@ func TestGetGcsYesterdayExportFolderName(t *testing.T) {
 	}
 }
 
-func TestSelectExportFolderUsesJSTDayBoundary(t *testing.T) {
+func TestExportFolderCandidatesUseJSTDayBoundary(t *testing.T) {
 	folders := []string{"2026-12-31T03:10:00_1", "2026-12-31T15:00:06_2"}
 	for _, now := range []time.Time{
 		time.Date(2026, 12, 31, 15, 0, 20, 0, time.UTC),
 		time.Date(2027, 1, 1, 14, 59, 59, 0, time.UTC),
 	} {
-		got, err := selectExportFolder(folders, now)
+		got, err := exportFolderCandidates(folders, now)
 		require.NoError(t, err)
-		assert.Equal(t, "2026-12-31T15:00:06_2", got)
+		assert.Equal(t, []string{"2026-12-31T15:00:06_2"}, got)
 	}
 }

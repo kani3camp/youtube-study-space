@@ -44,13 +44,19 @@ func (controller *StorageController) CloseClient() {
 	}
 }
 
-// Firestore のエクスポートは、出力先にバケットだけを指定すると、開始時刻（UTC）から
-// `2017-05-25T23:54:39_76544` の形のフォルダ名を作る。
+// Firestore のエクスポートは、出力先にバケットだけを指定すると、開始時刻からフォルダ名を作る。
+// 公式の文書の例は `2017-05-25T23:54:39_76544`。同じ形式を使う Datastore の文書の例では、操作の開始時刻（UTC）の
+// 秒より下を切り捨てた値と一致する。どちらも例であり、仕様として保証されたものではないので、想定として扱う。
 // https://firebase.google.com/docs/firestore/manage-data/export-import
+// https://cloud.google.com/datastore/docs/export-import-entities
 var exportFolderName = regexp.MustCompile(`^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})_\d+$`)
 
-// GetGcsYesterdayExportFolderName は、前日（JST）の1日分がそろっているエクスポートのフォルダ名を返す。
-func (controller *StorageController) GetGcsYesterdayExportFolderName(ctx context.Context, bucketName string) (string,
+// GetGcsYesterdayExportFolderName は、前日（JST）の終わり以降に始まったエクスポートのうち、
+// collections の転送に使うフォルダ名を返す。
+//
+// NOTE: 探すのは、名前が前日の日付で始まるフォルダだけ。UTC の日付なので、当日の JST 0時から9時の前までに
+// 始まったエクスポートが対象になり、9時以降に始めたものは見つからない。
+func (controller *StorageController) GetGcsYesterdayExportFolderName(ctx context.Context, bucketName string, collections []string) (string,
 	error,
 ) {
 	now := timeutil.JstNow()
@@ -72,7 +78,56 @@ func (controller *StorageController) GetGcsYesterdayExportFolderName(ctx context
 			folders = append(folders, strings.TrimSuffix(obj.Prefix, "/"))
 		}
 	}
-	return selectExportFolder(folders, now)
+	candidates, err := exportFolderCandidates(folders, now)
+	if err != nil {
+		return "", err
+	}
+	return controller.preferFinishedExport(ctx, bucketName, candidates, collections)
+}
+
+// preferFinishedExport は、候補が2つ以上あるとき、転送に要るメタデータがそろった最初のものを選ぶ。
+// 書き出しの途中や中断されたエクスポートも、ファイルが1つあればフォルダとして見えるため。
+//
+// NOTE: エクスポートの完了は、本来は操作の状態で分かる。メタデータのファイルが最後に書かれることは
+// 公式の文書で保証されていないので、ここでは候補の優先順位にだけ使う。そろったものがなければ最初の候補を返し、
+// ファイルが足りないときは BigQuery の読み込みを失敗させる。
+func (controller *StorageController) preferFinishedExport(ctx context.Context, bucketName string, candidates, collections []string) (string, error) {
+	if len(candidates) == 1 {
+		return candidates[0], nil
+	}
+	for _, folder := range candidates {
+		finished, err := controller.hasExportMetadata(ctx, bucketName, folder, collections)
+		if err != nil {
+			return "", err
+		}
+		if finished {
+			return folder, nil
+		}
+	}
+	slog.WarnContext(ctx, "no export folder has all metadata files; using the first candidate", "candidates", len(candidates))
+	return candidates[0], nil
+}
+
+// hasExportMetadata は、エクスポート全体と、collections それぞれのメタデータのファイルがあるかを返す。
+func (controller *StorageController) hasExportMetadata(ctx context.Context, bucketName, folder string, collections []string) (bool, error) {
+	paths := []string{folder + "/" + folder + ".overall_export_metadata"}
+	for _, collection := range collections {
+		paths = append(paths, folder+"/all_namespaces/kind_"+collection+"/all_namespaces_kind_"+collection+".export_metadata")
+	}
+	for _, path := range paths {
+		// 一覧の権限だけで確かめる。名前順の一覧なので、同じ名前のファイルがあれば必ず最初に返る。
+		obj, err := controller.Client.Bucket(bucketName).Objects(ctx, &storage.Query{Prefix: path}).Next()
+		if errors.Is(err, iterator.Done) {
+			return false, nil
+		}
+		if err != nil {
+			return false, fmt.Errorf("look up export metadata: %w", err)
+		}
+		if obj.Name != path {
+			return false, nil
+		}
+	}
+	return true, nil
 }
 
 // startOfJSTDay は、転送の対象日（now の前日）の終わりでもある、now の日の JST 0時を返す。
@@ -87,14 +142,15 @@ func exportFolderDate(now time.Time) string {
 	return startOfJSTDay(now).UTC().Format(time.DateOnly)
 }
 
-// selectExportFolder は、対象日の終わり（JST 0時）以降に始まったエクスポートのうち、最初のものを選ぶ。
-// 対象日の途中に始まったものは、その後の行が欠けているので選ばない。それしかなければ、欠けたまま転送せずに失敗にする。
+// exportFolderCandidates は、対象日の終わり（JST 0時）以降に始まったエクスポートを、名前順（開始の早い順）に返す。
+// 対象日の途中に始まったものは、その後の行が欠けているので選ばない。それしかなければ失敗にする。
 //
-// NOTE: 開始時刻を読めない名前は、欠けているとは言い切れない。対象日の終わり以降だと分かるものがないときに限り、
-// 名前順で最初のものを選ぶ。名前の形が想定と違うだけで、毎日の転送が止まらないようにするため。
-func selectExportFolder(folders []string, now time.Time) (string, error) {
+// NOTE: 開始時刻を読める名前が1つもないときに限り、名前順で最初のものだけを候補にする。名前の形の想定が外れただけで、
+// 毎日の転送が止まらないようにするため。このときは対象日の途中に始まったものを見分けられず、行が欠けたまま
+// 転送が成功し得る。読める名前があれば想定は合っているので、読めない名前は使わない。
+func exportFolderCandidates(folders []string, now time.Time) ([]string, error) {
 	dayEnd := startOfJSTDay(now)
-	var complete, unreadable []string
+	var candidates, unreadable []string
 	for _, folder := range folders {
 		match := exportFolderName.FindStringSubmatch(folder)
 		if match == nil {
@@ -107,16 +163,17 @@ func selectExportFolder(folders []string, now time.Time) (string, error) {
 			continue
 		}
 		if !startedAt.Before(dayEnd) {
-			complete = append(complete, folder)
+			candidates = append(candidates, folder)
 		}
 	}
-	if len(complete) > 0 {
-		return slices.Min(complete), nil
+	if len(candidates) > 0 {
+		slices.Sort(candidates)
+		return candidates, nil
 	}
-	if len(unreadable) > 0 {
+	if len(unreadable) > 0 && len(unreadable) == len(folders) {
 		slog.Warn("export folder start time is unreadable; using the first folder by name", "candidates", len(unreadable))
-		return slices.Min(unreadable), nil
+		return []string{slices.Min(unreadable)}, nil
 	}
-	return "", fmt.Errorf("no export that started at or after %s (found %d export folders beginning with %s)",
-		dayEnd.UTC().Format(time.RFC3339), len(folders), exportFolderDate(now))
+	return nil, fmt.Errorf("no export that started at or after %s (found %d folders beginning with %s, %d with an unreadable start time)",
+		dayEnd.UTC().Format(time.RFC3339), len(folders), exportFolderDate(now), len(unreadable))
 }
