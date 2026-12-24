@@ -695,6 +695,21 @@ func (mr *MockRepositoryMockRecorder) ReadUser(ctx, tx, userID any) *gomock.Call
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ReadUser", reflect.TypeOf((*MockRepository)(nil).ReadUser), ctx, tx, userID)
 }
 
+// ReadWorkSegmentsEndedBetween mocks base method.
+func (m *MockRepository) ReadWorkSegmentsEndedBetween(ctx context.Context, tx *firestore.Transaction, userID string, after, notAfter time.Time, limit int) ([]repository.WorkSegmentDoc, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "ReadWorkSegmentsEndedBetween", ctx, tx, userID, after, notAfter, limit)
+	ret0, _ := ret[0].([]repository.WorkSegmentDoc)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// ReadWorkSegmentsEndedBetween indicates an expected call of ReadWorkSegmentsEndedBetween.
+func (mr *MockRepositoryMockRecorder) ReadWorkSegmentsEndedBetween(ctx, tx, userID, after, notAfter, limit any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ReadWorkSegmentsEndedBetween", reflect.TypeOf((*MockRepository)(nil).ReadWorkSegmentsEndedBetween), ctx, tx, userID, after, notAfter, limit)
+}
+
 // ReadWorkStateSegmentsBySessionID mocks base method.
 func (m *MockRepository) ReadWorkStateSegmentsBySessionID(ctx context.Context, sessionID string) ([]repository.WorkSegmentDoc, error) {
 	m.ctrl.T.Helper()

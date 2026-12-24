@@ -309,3 +309,9 @@ func SplitStringRunes(s string, maxRunes int) []string {
 func GenerateSessionID() string {
 	return strings.ReplaceAll(uuid.New().String(), "-", "")
 }
+
+// MovedSessionID は、sessionID の席から作業を続けたまま移った先の席の SessionID を返す。同じ sessionID からは必ず同じ値になる。
+// 形は GenerateSessionID と同じ、ハイフンのない UUID（32文字）。
+func MovedSessionID(sessionID string) string {
+	return strings.ReplaceAll(uuid.NewSHA1(uuid.NameSpaceOID, []byte("seat-move:"+sessionID)).String(), "-", "")
+}
