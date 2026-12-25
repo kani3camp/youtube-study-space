@@ -76,7 +76,7 @@ const loginErrorMessages = new Map([
 	[
 		'oauth_state_invalid',
 		// Cookieを保存できないブラウザでも、手続きを照合できずにこのコードになる。
-		'手続きの有効期限が切れたか、別の画面でやり直されています。もう一度最初からやり直してください。くり返し表示されるときは、ブラウザの設定でCookieを許可してください。',
+		'手続きの有効期限が切れたか、別の画面でやり直されています。もう一度最初からやり直してください。くり返し表示されるときは、お使いのブラウザ本体の設定でCookieを許可してください。',
 	],
 ])
 const supportOAuthErrors = new Set([
@@ -145,7 +145,7 @@ function message(error: unknown) {
 	return '手続きを完了できませんでした。少し待ってから、もう一度お試しください。'
 }
 
-// 広告などを止める機能がApp Checkの部品を止めると、開始の要求は拒否か時間切れになる。
+// 広告ブロックなどの機能がApp Checkの部品を止めると、開始の要求は拒否か時間切れになる。
 // サーバーの一時的な障害とは区別できないため、断定せず、続くときの対処として添える。
 function startMessage(error: unknown) {
 	const code = error instanceof RequestError ? error.code : ''
@@ -153,7 +153,7 @@ function startMessage(error: unknown) {
 		navigator.onLine !== false &&
 		(code === 'APP_CHECK_REQUIRED' || code === 'TEMPORARY_UNAVAILABLE')
 	)
-		return `${message(error)}続くときは、広告などを止める機能を切るか、別のブラウザでお試しください。`
+		return `${message(error)}続くときは、広告ブロックなどの機能をオフにするか、別のブラウザでお試しください。`
 	return message(error)
 }
 
@@ -620,6 +620,7 @@ export function createApp(
 		const [terms, setTerms] = useState(false)
 		const [busy, setBusy] = useState(false)
 		const [error, setError] = useState<string | null>(null)
+		const [linkRejected, setLinkRejected] = useState(false)
 		const controller = useRef<AbortController | null>(null)
 		useEffect(() => {
 			const interrupt = () => {
@@ -674,13 +675,17 @@ export function createApp(
 					await new Promise((resolve) => setTimeout(resolve, leaveTimeout))
 				}
 			} catch (e) {
-				if (controller.current === current)
+				if (controller.current === current) {
 					// 開始前の一時的な失敗は、この画面のボタンからそのままやり直せる。
 					setError(
 						supportMode && !isTemporaryFailure(e)
 							? supportMessage(e)
 							: startMessage(e),
 					)
+					setLinkRejected(
+						e instanceof RequestError && e.code === 'SUPPORT_CHALLENGE_INVALID',
+					)
+				}
 			} finally {
 				if (controller.current === current) {
 					controller.current = null
@@ -824,13 +829,15 @@ export function createApp(
 								</p>
 							)}
 							{error && <p role="alert">{error}</p>}
-							{!runtime.unavailable && !search.supportInvalid && (
-								<p className="muted">
-									{supportMode
-										? '本人確認の画面へ進めないときは、SafariやChromeなどのブラウザで、届いた本人確認リンクを開き直してください。'
-										: 'ログインできないときは、SafariやChromeなどのブラウザで、このページを開き直してください。'}
-								</p>
-							)}
+							{!runtime.unavailable &&
+								!search.supportInvalid &&
+								!linkRejected && (
+									<p className="muted">
+										{supportMode
+											? 'Googleの認証画面へ進めないときは、SafariやChromeなどのブラウザで、届いた本人確認リンクを開き直してください。'
+											: 'ログインできないときは、SafariやChromeなどのブラウザで、このページを開き直してください。'}
+									</p>
+								)}
 						</>
 					)}
 				</section>

@@ -1013,13 +1013,13 @@ describe('app interactive flows', () => {
 	})
 
 	const cookieHelp =
-		'くり返し表示されるときは、ブラウザの設定でCookieを許可してください。'
+		'くり返し表示されるときは、お使いのブラウザ本体の設定でCookieを許可してください。'
 	const blockerHelp =
-		'続くときは、広告などを止める機能を切るか、別のブラウザでお試しください。'
+		'続くときは、広告ブロックなどの機能をオフにするか、別のブラウザでお試しください。'
 	const browserHelp =
 		'ログインできないときは、SafariやChromeなどのブラウザで、このページを開き直してください。'
 	const supportBrowserHelp =
-		'本人確認の画面へ進めないときは、SafariやChromeなどのブラウザで、届いた本人確認リンクを開き直してください。'
+		'Googleの認証画面へ進めないときは、SafariやChromeなどのブラウザで、届いた本人確認リンクを開き直してください。'
 
 	it.each([
 		['oauth_state_invalid', true],
@@ -1141,6 +1141,27 @@ describe('app interactive flows', () => {
 		})
 		await flush()
 		expect(mainText()).toContain('本人確認リンクが無効です。')
+		expect(mainText()).not.toContain(supportBrowserHelp)
+	})
+
+	it('stops telling a support visitor to reopen a link that the server rejected', async () => {
+		const { session } = sessionFixture()
+		const { services } = consentFixture()
+		const runtime = makeRuntime(session, async (path) =>
+			path === '/api/public/mypage-status'
+				? status(false)
+				: failure('SUPPORT_CHALLENGE_INVALID', 400),
+		)
+		await renderApp({
+			entry: `/login?supportChallenge=${'c'.repeat(64)}`,
+			runtime,
+			services,
+		})
+		await flush()
+		expect(mainText()).toContain(supportBrowserHelp)
+		await act(async () => button('同意して本人確認を始める')?.click())
+		await flush()
+		expect(mainText()).toContain('新しいリンクをご依頼ください。')
 		expect(mainText()).not.toContain(supportBrowserHelp)
 	})
 
