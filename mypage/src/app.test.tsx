@@ -1238,6 +1238,43 @@ describe('app interactive flows', () => {
 		},
 	)
 
+	it('points to the connection before blockers when starting a login times out', async () => {
+		const expired = new AbortController()
+		const timeout = vi
+			.spyOn(AbortSignal, 'timeout')
+			.mockImplementation((ms) =>
+				ms === 20_000 ? expired.signal : new AbortController().signal,
+			)
+		try {
+			const { session } = sessionFixture()
+			const { services } = consentFixture()
+			const runtime = makeRuntime(session, async (path) =>
+				path === '/api/public/mypage-status'
+					? status(false)
+					: new Promise<Response>(() => {}),
+			)
+			await renderApp({ entry: '/login', runtime, services })
+			await flush()
+			for (const consent of document.querySelectorAll<HTMLInputElement>(
+				'main input[type="checkbox"]',
+			))
+				await act(async () => consent.click())
+			await act(async () => button('YouTubeでログイン')?.click())
+			await flush()
+			expect(document.querySelector('main [role="alert"]')).toBeNull()
+			await act(async () => expired.abort())
+			await flush()
+			expect(
+				document.querySelector('main [role="alert"]')?.textContent,
+			).toContain(
+				'接続に時間がかかり、手続きを始められませんでした。通信状況を確認して、もう一度お試しください。',
+			)
+			expect(button('YouTubeでログイン')?.disabled).toBe(false)
+		} finally {
+			timeout.mockRestore()
+		}
+	})
+
 	it('does not suggest turning off blockers for a support request during maintenance', async () => {
 		const { session } = sessionFixture()
 		const { services } = consentFixture()
