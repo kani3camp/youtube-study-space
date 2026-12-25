@@ -48,6 +48,10 @@ test('PROD general basic rooms keep their order and seat counts, and winter cafe
 	).toEqual([42, 9, 11, 39, 12, 12, 12, 15])
 })
 
+test('PROD does not use the sail loft, which is tried only in DEV', () => {
+	expect(Object.values(roomConfigs.PROD).flat()).not.toContain('sailLoft')
+})
+
 describe('getAllRooms', () => {
 	afterEach(() => vi.unstubAllEnvs())
 
