@@ -245,7 +245,8 @@ A new file/path that should trigger existing validation must be classified by CI
     - **DEV MyPage**: Once the owner has enabled them, agents may dispatch `deploy-mypage-api-dev.yml` and `deploy-mypage-frontend-dev.yml` from `dev` through the AI machine account when a DEV deployment is within the assigned scope. When both change, deploy the API first and the frontend after it succeeds. Never use Re-run; if a run fails after it may have written, check its release record and the live state before dispatching again.
     - Everything else stays with the owner: production, `deploy-aws-cdk.yml` (including `approve_security_changes`), applying the trust stack or the MyPage DEV identities (`dev_dispatch_identity.py`), Terraform, the owner's MyPage deploy workflows (`deploy-mypage-api.yml`, `deploy-mypage-frontend.yml`), and the maintenance workflows (`deploy-mypage-maintenance.yml`, `mypage-maintenance.yml`).
 - Keep commits and PRs coherent. Split independent concerns rather than creating a review mega-bundle.
-- PR descriptions should state the goal, key invariants/non-goals, migration/deploy ordering when relevant, and the checks actually run.
+- Start every PR description with a `## 何が問題か` section, before the goal: in 2–4 lines that a reader can follow without the code, say when it happens, what goes wrong, who is affected, and whether it is happening now or is only possible. For a new feature or an update, say why it is needed instead. Do not open with function names or PR/task numbers, and never include personal information or describe how to exploit an unfixed weakness. Dependabot PRs are exempt.
+- After that section, PR descriptions should state the goal, key invariants/non-goals, migration/deploy ordering when relevant, and the checks actually run.
 - Never claim a check ran locally when it only ran in GitHub Actions.
 - Before merging/rebasing stacked/integration-branch PRs, re-check that each PR contains only its intended delta.
 
@@ -257,7 +258,7 @@ All review agents (Copilot, Claude, Codex, Antigravity, etc.) follow these share
 - **優先順位**: correctness、security、data integrity、既存契約・回帰を最優先する。CI・formatter・linter が機械的に担保している事項、賞賛のみのコメント、価値の低い nitpick は避ける。
 - **重大度の明示**: 指摘には重大度と意図を明示する（例: Conventional Comments の `issue (blocking):` / `suggestion:` / `question:` / `todo:` / `chore:` / `note:`）。変更スコープ外の無関係なリファクタ提案は blocking に混ぜない。
 - **blocking 判定のリスク比例原則**: 本番ランタイム、IAM・権限、認証、データ整合性、セキュリティ（XSS・インジェクション・境界逸脱）の不具合は厳格に `issue (blocking):` として止める。一方、開発専用ツール・ローカルスクリプト・スキル・テスト補助における極端な人工入力や発生確率の極めて低いエッジケースは、実害や安全上の脅威がない限り `suggestion:` / `note:` に留め、リスクに見合わない修正と再レビューの反復を避ける。
-- **事実と正本の突合**: PR 本文の Goal / Invariants / Non-goals / Verification を鵜呑みにせず、実 diff・CI 結果・対象領域の正本（`Task-specific Contracts` 参照）と突き合わせる。
+- **事実と正本の突合**: PR 本文の「何が問題か」/ Goal / Invariants / Non-goals / Verification を鵜呑みにせず、実 diff・CI 結果・対象領域の正本（`Task-specific Contracts` 参照）と突き合わせる。
 - **周辺コードと再利用の確認**: 変更箇所単体だけでなく、呼び出し元・共有ロジックを使う各レイアウトやルーム構成・類似分岐に同じ不具合がないか確認する。既存の共通ユーティリティ（例: `system/core/timeutil` など）や既存テストヘルパーで簡潔に置き換えられる箇所も確認する。
 - **Go 変更の重点観点**: Firestore トランザクション境界、エラーラップと `errors.Is` / `errors.As` の互換性、テストの並行安全性（別ゴルーチン内での `t.FailNow` / `require.*` 呼び出し等）を重点確認する。
 - **一時的記述の排除**: 恒久ドキュメントやコードコメントに、PR作成時点限りの文脈・レビュー専用メモ・削除条件のない暫定記述が残っていないか確認する。
