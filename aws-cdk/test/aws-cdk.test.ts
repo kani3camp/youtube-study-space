@@ -5,15 +5,17 @@ import * as path from 'node:path'
 import * as cdk from 'aws-cdk-lib'
 import { Match, Template } from 'aws-cdk-lib/assertions'
 
-import { AwsCdkStack, type AwsCdkStackProps } from '../lib/aws-cdk-stack'
+import { AwsCdkStack } from '../lib/aws-cdk-stack'
+import { deepFreeze } from './support/deep-freeze'
 
 const REPO_SYSTEM_DIR = path.resolve(__dirname, '../../system')
 
-const createTemplate = (props?: AwsCdkStackProps) => {
+// 合成は重いので 1 回だけ行い、テスト間で共有する。書き換えが他のテストへ影響しないよう凍結する。
+const synthesizeTemplate = () => {
 	const app = new cdk.App()
-	const stack = new AwsCdkStack(app, 'TestStack', props)
+	const stack = new AwsCdkStack(app, 'TestStack')
 
-	return Template.fromStack(stack)
+	return Template.fromJSON(deepFreeze(Template.fromStack(stack).toJSON()))
 }
 
 // Step Functions の Catch の ResultPath と Parameters のうち、このスタックが使う形だけを再現する。
@@ -42,7 +44,7 @@ const resolvePayload = (payload: Record<string, string>, input: object, context:
 	)
 
 describe('AwsCdkStack', () => {
-	const template = createTemplate()
+	const template = synthesizeTemplate()
 	const allResources = template.toJSON().Resources as Record<
 		string,
 		{
@@ -314,20 +316,18 @@ describe('AwsCdkStack', () => {
 	})
 
 	test('defines AlarmEmail template parameter for SNS email backstop', () => {
-		const t = createTemplate()
-		t.hasParameter('AlarmEmail', { Type: 'String', Default: '' })
+		template.hasParameter('AlarmEmail', { Type: 'String', Default: '' })
 	})
 
 	test('defines WIF parameters and propagates them to Google Cloud workloads', () => {
-		const t = createTemplate()
-		t.hasParameter('GoogleCloudProject', { Type: 'String', Default: '' })
-		t.hasParameter('GcpWifAudience', { Type: 'String', Default: '' })
-		t.hasParameter('GcpWifServiceAccountEmail', {
+		template.hasParameter('GoogleCloudProject', { Type: 'String', Default: '' })
+		template.hasParameter('GcpWifAudience', { Type: 'String', Default: '' })
+		template.hasParameter('GcpWifServiceAccountEmail', {
 			Type: 'String',
 			Default: '',
 		})
 
-		const json = t.toJSON() as {
+		const json = template.toJSON() as {
 			Resources?: Record<
 				string,
 				{
@@ -367,7 +367,7 @@ describe('AwsCdkStack', () => {
 			)
 		}
 
-		t.hasResourceProperties('AWS::ECS::TaskDefinition', {
+		template.hasResourceProperties('AWS::ECS::TaskDefinition', {
 			ContainerDefinitions: Match.arrayWith([
 				Match.objectLike({
 					Environment: Match.arrayWith([
@@ -390,7 +390,7 @@ describe('AwsCdkStack', () => {
 	})
 
 	test('removes legacy DynamoDB credential reads and gateway endpoint', () => {
-		const json = createTemplate().toJSON() as {
+		const json = template.toJSON() as {
 			Resources?: Record<
 				string,
 				{
@@ -416,8 +416,7 @@ describe('AwsCdkStack', () => {
 	})
 
 	test('subscribes AlarmsTopic to email and Lambda notifier', () => {
-		const t = createTemplate()
-		const json = t.toJSON() as {
+		const json = template.toJSON() as {
 			Conditions?: Record<string, unknown>
 			Resources?: Record<
 				string,
@@ -428,18 +427,18 @@ describe('AwsCdkStack', () => {
 				}
 			>
 		}
-		const alarmsTopic = t.getResourceId('AWS::SNS::Topic', {
+		const alarmsTopic = template.getResourceId('AWS::SNS::Topic', {
 			Properties: { DisplayName: 'youtube-study-space-alarms' },
 		})
-		const subs = t.findResources('AWS::SNS::Subscription', {
+		const subs = template.findResources('AWS::SNS::Subscription', {
 			Properties: { TopicArn: { Ref: alarmsTopic } },
 		})
 		expect(Object.keys(subs).length).toBe(2)
 		expect(json.Conditions).toHaveProperty('HasAlarmEmail')
-		t.hasResourceProperties('AWS::SNS::Subscription', {
+		template.hasResourceProperties('AWS::SNS::Subscription', {
 			Protocol: 'email',
 		})
-		t.hasResourceProperties('AWS::SNS::Subscription', {
+		template.hasResourceProperties('AWS::SNS::Subscription', {
 			Protocol: 'lambda',
 		})
 		const emailSubscription = Object.values(json.Resources ?? {}).find(
@@ -451,8 +450,7 @@ describe('AwsCdkStack', () => {
 	})
 
 	test('creates error_log_notify_discord Lambda and target ERROR subscription filters', () => {
-		const t = createTemplate()
-		const json = t.toJSON() as {
+		const json = template.toJSON() as {
 			Resources?: Record<
 				string,
 				{
@@ -510,8 +508,7 @@ describe('AwsCdkStack', () => {
 	})
 
 	test('every Lambda function has an Errors > 0 alarm wired to AWS/Lambda metric', () => {
-		const t = createTemplate()
-		const json = t.toJSON() as {
+		const json = template.toJSON() as {
 			Resources?: Record<
 				string,
 				{
@@ -638,6 +635,15 @@ describe('Docker asset determinism (issue #692)', () => {
 		}
 	}
 
+	// 変更前のコピーの合成結果。どのコピーも元は同じ内容なので、1 回だけ合成して比較の基準にする。
+	let baselineKeysByDockerfile: Readonly<{ lambda: string; fargate: string }> | undefined
+	const baselineImageKeysByDockerfile = () =>
+		(baselineKeysByDockerfile ??= Object.freeze(withTemporarySystemDir(synthDockerImageKeysByDockerfile)))
+	const baselineImageKeys = (): string[] => {
+		const { lambda, fargate } = baselineImageKeysByDockerfile()
+		return [lambda, fargate].sort()
+	}
+
 	// system/ の一時コピー配下だけを書き換え、リポジトリ実ファイルは一切変更しない。
 	const writeTemporaryFile = (
 		systemDir: string,
@@ -694,7 +700,7 @@ describe('Docker asset determinism (issue #692)', () => {
 
 	test('Lambda-only edits leave the Fargate asset tag unchanged, and batch-only edits leave the Lambda asset tag unchanged', () => {
 		withTemporarySystemDir((systemDir) => {
-			const baseline = synthDockerImageKeysByDockerfile(systemDir)
+			const baseline = baselineImageKeysByDockerfile()
 			writeTemporaryFile(
 				systemDir,
 				path.join('cmd', 'lambda', 'sns_notify_discord', 'main.go'),
@@ -706,7 +712,7 @@ describe('Docker asset determinism (issue #692)', () => {
 		})
 
 		withTemporarySystemDir((systemDir) => {
-			const baseline = synthDockerImageKeysByDockerfile(systemDir)
+			const baseline = baselineImageKeysByDockerfile()
 			writeTemporaryFile(
 				systemDir,
 				path.join('cmd', 'batch', 'main.go'),
@@ -718,7 +724,7 @@ describe('Docker asset determinism (issue #692)', () => {
 		})
 
 		withTemporarySystemDir((systemDir) => {
-			const baseline = synthDockerImageKeysByDockerfile(systemDir)
+			const baseline = baselineImageKeysByDockerfile()
 			writeTemporaryFile(systemDir, 'Dockerfile.lambda', '# synthetic lambda dockerfile change\n')
 			const afterLambdaDocker = synthDockerImageKeysByDockerfile(systemDir)
 			expect(afterLambdaDocker.lambda).not.toBe(baseline.lambda)
@@ -726,7 +732,7 @@ describe('Docker asset determinism (issue #692)', () => {
 		})
 
 		withTemporarySystemDir((systemDir) => {
-			const baseline = synthDockerImageKeysByDockerfile(systemDir)
+			const baseline = baselineImageKeysByDockerfile()
 			writeTemporaryFile(systemDir, 'Dockerfile.fargate', '# synthetic fargate dockerfile change\n')
 			const afterFargateDocker = synthDockerImageKeysByDockerfile(systemDir)
 			expect(afterFargateDocker.fargate).not.toBe(baseline.fargate)
@@ -736,7 +742,7 @@ describe('Docker asset determinism (issue #692)', () => {
 
 	test('monthly writer source changes update both Docker asset tags', () => {
 		withTemporarySystemDir((systemDir) => {
-			const before = synthDockerImageKeys(systemDir)
+			const before = baselineImageKeys()
 			writeTemporaryFile(systemDir, path.join('core', 'repository', 'monthly_work.go'), '// synthetic source fingerprint change\n')
 			const after = synthDockerImageKeys(systemDir)
 			expect(before).toHaveLength(2)
@@ -800,7 +806,7 @@ describe('Docker asset determinism (issue #692)', () => {
 		'dockerImages keys unaffected by changes to $name',
 		({ rel, content }) => {
 			withTemporarySystemDir((systemDir) => {
-				const baselineKeys = synthDockerImageKeys(systemDir)
+				const baselineKeys = baselineImageKeys()
 				expect(baselineKeys.length).toBeGreaterThan(0)
 
 				writeTemporaryFile(systemDir, rel, content)
