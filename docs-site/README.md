@@ -33,6 +33,10 @@ Inspect [`package.json`](./package.json) before assuming whether a command modif
 
 `tinypool`（ページ生成のワーカースレッド）と`sockjs`の下の`uuid`・`websocket-driver`（開発サーバーのSockJS）は、今の設定の`pnpm build`と`pnpm start`では動きません。版を変えるときは、その機能を有効にして確かめます。
 
+## 同梱する部品の条文（`third-party-licenses.txt`）
+
+`pnpm build`は、ブラウザへ配るJavaScriptとCSSに入ったパッケージを調べ、著作権表示と条文を言語ごとの出力の`third-party-licenses.txt`にまとめます（`src/licenses/`）。条文は、各パッケージの`LICENSE`などのファイル、なければREADMEから取ります。どちらにもないパッケージが入ると、ビルドは名前を示して止まります。配布元の条文を`src/licenses/`に置き、`src/licenses/plugin.ts`の`supplements`に足してください。
+
 ## トップページ（`/`）
 
 初めて来た人に、どんな場所かと入り方を見せるページです。本体は`src/pages/index.tsx`と`src/home/`にあります。
