@@ -95,11 +95,14 @@ flowchart LR
     Bot -->|Validate and update| DB[(Firestore)]
     DB -->|Room state| Monitor[Next.js room display]
     Monitor --> Stream[24/7 YouTube livestream]
+    Monitor -->|Desired seat count| SeatAPI[Seat count API]
+    SeatAPI -->|Update desired_*| DB
+    Bot -->|Reconcile desired_* with current count| DB
     Bot -->|Reply| Chat
     Stream --> Viewer
 ```
 
-When a command arrives, the backend parses it, validates the requested action, updates the room state in a Firestore transaction, and posts a response when needed. The monitor reads the current state and renders the virtual room shown in the livestream. Scheduled AWS workloads handle recurring maintenance and analytics tasks.
+When a command arrives, the backend parses it, validates the requested action, updates the room state in a Firestore transaction, and posts a response when needed. The monitor reads the current state and renders the virtual room shown in the livestream, but **it is not display-only in the current implementation**. It calculates the desired number of seats from the room definitions and current usage and sends it to an API, and the bot applies it to the actual seat count. Layout changes that affect the number of seats can therefore also affect control logic. See [`docs/development/architecture.md`](./docs/development/architecture.md) for details. Scheduled AWS workloads handle recurring maintenance and analytics tasks.
 
 <details>
 <summary><strong>Repository map for technically curious visitors</strong></summary>
