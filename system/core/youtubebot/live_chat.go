@@ -404,7 +404,7 @@ func sleepContext(ctx context.Context, d time.Duration) error {
 	case <-timer.C:
 		return nil
 	case <-ctx.Done():
-		return ctx.Err()
+		return fmt.Errorf("wait before retrying: %w", ctx.Err())
 	}
 }
 
