@@ -1,0 +1,27 @@
+.page {
+	max-width: 960px;
+	margin: 0 auto;
+	padding: 1.5rem 1rem 3rem;
+}
+
+.lead {
+	margin-bottom: 1.25rem;
+	line-height: 1.7;
+}
+
+.sampleNotice {
+	margin-bottom: 1.25rem;
+	padding: 0.5rem 0.75rem;
+	border: 1px dashed var(--ifm-color-warning-darker);
+	border-radius: var(--ifm-global-radius);
+	background: var(--ifm-color-warning-contrast-background);
+	color: var(--ifm-color-warning-contrast-foreground);
+	font-weight: 700;
+}
+
+.notes {
+	margin: 1.25rem 0 0;
+	padding-left: 1.25rem;
+	color: var(--ifm-color-emphasis-700);
+	line-height: 1.7;
+}

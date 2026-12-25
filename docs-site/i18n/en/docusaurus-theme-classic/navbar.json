@@ -7,6 +7,10 @@
 		"message": "Documents",
 		"description": "Navbar item with label ドキュメント"
 	},
+	"item.label.メニュー": {
+		"message": "Menu",
+		"description": "Navbar item with label メニュー"
+	},
 	"item.label.GitHub": {
 		"message": "GitHub",
 		"description": "Navbar item with label GitHub"

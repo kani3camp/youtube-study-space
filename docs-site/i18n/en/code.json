@@ -372,5 +372,49 @@
 	},
 	"homepage.copiedStatus": {
 		"message": "Copied. Paste and send it in the chat."
+	},
+	"homepage.menu": {
+		"message": "View Menu",
+		"description": "Menu button text"
+	},
+	"menu.title": {
+		"message": "Menu",
+		"description": "The title of the menu page"
+	},
+	"menu.description": {
+		"message": "All the items on the stream menu. Tap an item to copy its order command.",
+		"description": "The description of the menu page"
+	},
+	"menu.lead": {
+		"message": "Free virtual menu for the stream. Tap an item to copy its command, then send it in the live chat to show it at the top left of your seat.",
+		"description": "The introduction of the menu page"
+	},
+	"menu.listLabel": {
+		"message": "Menu items",
+		"description": "The accessible label of the menu item list"
+	},
+	"menu.empty": {
+		"message": "No menu items available right now.",
+		"description": "Shown when the menu has no items"
+	},
+	"menu.removeLabel": {
+		"message": "Remove ordered item",
+		"description": "The label before the command that removes the ordered item"
+	},
+	"menu.copied": {
+		"message": "Copied. Paste and send it in the chat.",
+		"description": "Shown after the command is copied"
+	},
+	"menu.copyFailed": {
+		"message": "Couldn’t copy. Type this in the chat instead.",
+		"description": "Shown when the command could not be copied"
+	},
+	"menu.sampleNotice": {
+		"message": "Sample data. This is not the real menu.",
+		"description": "Shown only while the menu page uses sample data"
+	},
+	"menu.limitNote": {
+		"message": "There is a daily limit on orders. YouTube members can order without limits.",
+		"description": "The note about the daily order limit"
 	}
 }

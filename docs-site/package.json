@@ -6,7 +6,8 @@
 	"scripts": {
 		"docusaurus": "docusaurus",
 		"start": "docusaurus start",
-		"build": "pnpm test && docusaurus build",
+		"build": "pnpm test && pnpm check:menu && docusaurus build",
+		"check:menu": "node --no-warnings scripts/check-menu-data.ts",
 		"test": "node --no-warnings --test \"src/**/*.test.ts\"",
 		"swizzle": "docusaurus swizzle",
 		"clear": "docusaurus clear",

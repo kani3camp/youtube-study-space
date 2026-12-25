@@ -173,6 +173,8 @@ Not only `!more`, but `!okawari` can also be used as the same command. Use which
 Choose your favorite item from the menu on screen and order it with this command. Orders are just for fun and free of charge.
 The ordered item is displayed next to your name at your seat on screen. It stays there during break mode, until you remove it or leave the room.
 
+You can see every item and its number on the [menu page](/menu). Tap an item to copy its command.
+
 ```text title="Example: Order item 3"
 !order 3
 ```

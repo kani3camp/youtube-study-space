@@ -46,6 +46,11 @@ function Hero(): JSX.Element {
 								コマンド一覧
 							</Translate>
 						</Link>
+						<Link className={clsx('button button--lg', styles.action, styles.secondary)} to="/menu">
+							<Translate id="homepage.menu" description="Menu button text">
+								メニューを見る
+							</Translate>
+						</Link>
 					</div>
 					<ul className={styles.points}>
 						<li>
