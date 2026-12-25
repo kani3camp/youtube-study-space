@@ -739,7 +739,8 @@ Lambda 用アセット（`Dockerfile.lambda`）は `/cmd/batch` と `/Dockerfile
 - 日次バッチ: EventBridge Scheduler が **00:00 JST** に `start_daily_batch` を実行 → Step Functions 起動。**SFN は先頭で 15 秒 Wait** したうえで ECS Fargate を直列実行（`reset-daily-total` → `update-rp` → `transfer-bq`）。
 - 定時実行では各ジョブの進捗・件数を CloudWatch Logs に記録し、全ジョブが成功したときに `BatchCompletionTopic` 経由で Discord へ完了を1件送信。
 - 失敗通知は SNS Topic 経由で `sns_notify_discord` Lambda が Discord へ送信。
-- Lambdaの Errors>0 と Step Functions ExecutionsFailed>0 のアラームをSNSに連携。
+- Lambdaの Errors>0 と、定時の日次バッチの Step Functions ExecutionsFailed>0・ExecutionsTimedOut>0 のアラームをSNSに連携。
+  - 全体の上限（3時間）に達した実行は、ジョブの失敗通知も `ExecutionsFailed` も出ないため、`ExecutionsTimedOut` のアラームで知らせる。
 - 主要出力（CfnOutput）:
   - `BatchClusterArn`, `DailyBatchTaskDefinitionArn`, `BatchSecurityGroupId`, `BatchPublicSubnetIds`, `BatchVpcId`, `DailyBatchStateMachineArn`
 - `AlarmEmail` パラメータにメールアドレスを指定すると、`AlarmsTopic` に Email subscription を追加する。未指定の場合は Email subscription を作らない。
