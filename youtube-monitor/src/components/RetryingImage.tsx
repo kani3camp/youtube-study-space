@@ -38,7 +38,11 @@ const RetryingImage: FC<RetryingImageProps> = ({
 				// 長時間の稼働で URL の種類が増え続けないよう、時刻ではなく回数を付ける。
 				currentTarget.src = `${src}?${numRetried + 1}`
 			}}
-			onLoad={onLoad}
+			onLoad={({ currentTarget }) => {
+				// 同じ要素のまま次の画像に変わったとき、前の失敗の回数を引き継がない。
+				delete currentTarget.dataset.numRetried
+				onLoad()
+			}}
 		/>
 	)
 }

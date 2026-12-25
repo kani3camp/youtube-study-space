@@ -5,7 +5,7 @@ import type { Seat } from '../types/api'
 import type { RoomLayout } from '../types/room-layout'
 import BackgroundImage from './BackgroundImage'
 import MenuBox from './MenuBox'
-import SeatBox from './SeatBox'
+import SeatBox, { MAX_IMAGE_RELOAD_ATTEMPTS } from './SeatBox'
 import SeatsPage from './SeatsPage'
 
 vi.mock('next-i18next/pages', async () =>
@@ -61,7 +61,11 @@ const seatBox = (
 const avatar = (url = 'https://yt3.ggpht.com/a.png') =>
 	seatBox(seat({ user_profile_image_url: url }))
 
-const room = (floorImage = '/images/rooms/a.png', memberOnly = false) => {
+const room = (
+	floorImage = '/images/rooms/a.png',
+	memberOnly = false,
+	display = true,
+) => {
 	const roomLayout: RoomLayout = {
 		floor_image: floorImage,
 		font_size_ratio: 1,
@@ -76,7 +80,7 @@ const room = (floorImage = '/images/rooms/a.png', memberOnly = false) => {
 			roomLayout={roomLayout}
 			usedSeats={[]}
 			firstSeatId={1}
-			display={true}
+			display={display}
 			memberOnly={memberOnly}
 			menuImageMap={new Map()}
 		/>
@@ -227,6 +231,37 @@ describe('images after a temporary outage', () => {
 			expect(image(alt)).toBe(recovered)
 		},
 	)
+
+	test('a hidden room is loaded again before it is shown', async () => {
+		const { rerender } = render(room())
+		const failed = image('room image')
+		failAll('room image')
+		rerender(room(undefined, false, false))
+		await advance(FIRST_DELAY_MS)
+		const recovered = image('room image')
+		expect(recovered).not.toBe(failed)
+		fireEvent.load(recovered)
+		await advance(0)
+
+		rerender(room())
+		expect(image('room image')).toBe(recovered)
+		expect(vi.getTimerCount()).toBe(0)
+	})
+
+	test('a loaded image gets its immediate retries back', async () => {
+		render(avatar())
+		const element = image('profile image')
+		for (let round = 0; round < 2; round++) {
+			for (let i = 1; i <= MAX_IMAGE_RELOAD_ATTEMPTS; i++) {
+				fireEvent.error(element)
+				expect(element.src).toMatch(new RegExp(`\\?${i}$`))
+			}
+			fireEvent.load(element)
+			await advance(0)
+		}
+		expect(image('profile image')).toBe(element)
+		expect(vi.getTimerCount()).toBe(0)
+	})
 
 	describe('ordered menu image on a seat', () => {
 		const ordered = seat({ menu_code: 'coffee' })

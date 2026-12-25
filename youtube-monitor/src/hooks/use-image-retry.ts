@@ -5,6 +5,7 @@ import { getImageRetryDelayMs } from '../lib/image-retry'
  * 読み込めなかった画像を、読み込めるまで間隔を空けて読み込み直す。
  * 返す attempt を画像の key に渡す。増えるのは失敗した画像を読み込み直すときだけで、
  * 読み込めている画像は作り直さない。
+ * 隠れている部屋の画像も、次に表示するときに揃っているよう、同じ間隔で読み込み直す。
  */
 export const useImageRetry = (
 	src: string | undefined,
