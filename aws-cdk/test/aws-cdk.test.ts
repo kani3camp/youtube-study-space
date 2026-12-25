@@ -16,6 +16,31 @@ const createTemplate = (props?: AwsCdkStackProps) => {
 	return Template.fromStack(stack)
 }
 
+// Step Functions の Catch の ResultPath と Parameters のうち、このスタックが使う形だけを再現する。
+const applyResultPath = (input: object, output: object, resultPath: string | null = '$'): object => {
+	if (resultPath === null) return input
+	if (resultPath === '$') return output
+	const [, key] = /^\$\.(\w+)$/.exec(resultPath) ?? []
+	if (key === undefined) throw new Error(`Unsupported ResultPath: ${resultPath}`)
+	return { ...input, [key]: output }
+}
+
+const resolvePayload = (payload: Record<string, string>, input: object, context: object) =>
+	Object.fromEntries(
+		Object.entries(payload).map(([key, value]) => {
+			if (!key.endsWith('.$')) return [key, value]
+			const [root, ...keys] = value.split('.')
+			let resolved: unknown = root === '$$' ? context : input
+			for (const name of keys) {
+				if (resolved === null || typeof resolved !== 'object' || !(name in resolved)) {
+					throw new Error(`Unresolved path: ${value}`)
+				}
+				resolved = (resolved as Record<string, unknown>)[name]
+			}
+			return [key.slice(0, -2), resolved]
+		}),
+	)
+
 describe('AwsCdkStack', () => {
 	const template = createTemplate()
 	const allResources = template.toJSON().Resources as Record<
@@ -27,6 +52,24 @@ describe('AwsCdkStack', () => {
 			}
 		}
 	>
+
+	const stateMachineDefinitions = Object.values(
+		template.findResources('AWS::StepFunctions::StateMachine'),
+	).map(({ Properties }) => {
+		const [separator, parts] = Properties.DefinitionString['Fn::Join'] as [
+			string,
+			Array<string | { Ref?: string }>,
+		]
+		return JSON.parse(
+			parts
+				.map((part) => {
+					if (typeof part === 'string') return part
+					if (part.Ref === 'AWS::Partition') return 'aws'
+					return part.Ref ?? 'resource-arn'
+				})
+				.join(separator),
+		)
+	})
 
 	test('keeps the daily batch schedule invariant', () => {
 		template.hasResourceProperties('AWS::Scheduler::Schedule', {
@@ -58,20 +101,8 @@ describe('AwsCdkStack', () => {
 			{ Properties: { Protocol: 'lambda', Endpoint: { 'Fn::GetAtt': [notifier, 'Arn'] } } },
 		])
 
-		const stateMachines = Object.values(template.findResources('AWS::StepFunctions::StateMachine'))
-			.map(({ Properties }) => {
-				const [separator, parts] = Properties.DefinitionString['Fn::Join'] as [
-					string,
-					Array<string | { Ref?: string }>,
-				]
-				return JSON.parse(parts.map((part) => {
-					if (typeof part === 'string') return part
-					if (part.Ref === 'AWS::Partition') return 'aws'
-					return part.Ref ?? 'resource-arn'
-				}).join(separator))
-			})
 		const jobs = ['reset-daily-total', 'update-rp', 'transfer-bq']
-		const daily = stateMachines.find(({ StartAt }) => StartAt === 'wait-00:00:15')
+		const daily = stateMachineDefinitions.find(({ StartAt }) => StartAt === 'wait-00:00:15')
 		expect(daily.States[daily.StartAt].Next).toBe(jobs[0])
 		const successState = 'notify-on-success-sns'
 		for (const [index, job] of jobs.entries()) {
@@ -108,7 +139,7 @@ describe('AwsCdkStack', () => {
 			},
 		})
 		expect(daily.States[daily.States['notify-on-failure-sns'].Next]).toMatchObject({ Type: 'Fail' })
-		for (const { States } of stateMachines.filter((machine) => machine !== daily)) {
+		for (const { States } of stateMachineDefinitions.filter((machine) => machine !== daily)) {
 			expect(JSON.stringify(States)).not.toContain(completionTopic)
 			expect(JSON.stringify(States)).not.toContain('BATCH_PROGRESS_LOG_ONLY')
 		}
@@ -170,6 +201,47 @@ describe('AwsCdkStack', () => {
 				MaximumRetryAttempts: 0,
 			})
 		}
+	})
+
+	describe.each([
+		['manual-reset-daily-total', 'manual-reset-notify-on-failure'],
+		['manual-update-rp', 'manual-update-notify-on-failure'],
+		['manual-transfer-bq', 'manual-transfer-notify-on-failure'],
+	])('%s state machine', (job, notify) => {
+		const { States } = stateMachineDefinitions.find(({ StartAt }) => StartAt === job)
+
+		test('publishes the job failure to AlarmsTopic and then fails the execution', () => {
+			const alarmsTopic = template.getResourceId('AWS::SNS::Topic', {
+				Properties: { DisplayName: 'youtube-study-space-alarms' },
+			})
+			expect(States[job]).toMatchObject({
+				Type: 'Task',
+				End: true,
+				Catch: [{ ErrorEquals: ['States.ALL'], ResultPath: '$.jobFailure', Next: notify }],
+			})
+			expect(States[notify]).toMatchObject({
+				Type: 'Task',
+				Resource: 'arn:aws:states:::sns:publish',
+				Parameters: { TopicArn: alarmsTopic, Subject: `${job} failed` },
+			})
+			expect(States[States[notify].Next]).toEqual({ Type: 'Fail' })
+		})
+
+		// パスが 1 つでも解決できないと、Step Functions は通知を送る前に実行を止める。
+		// Cause は必ず付くとは限らないため、ない場合も確かめる。
+		test.each([
+			['with a cause', { Error: 'States.TaskFailed', Cause: '{"StoppedReason":"Essential container in task exited"}' }],
+			['without a cause', { Error: 'States.TaskFailed' }],
+		])('resolves the notification for an empty input and an error %s', (_name, errorOutput) => {
+			const context = { State: { Name: notify }, Execution: { Id: 'execution-arn' } }
+			const input = applyResultPath({}, errorOutput, States[job].Catch[0].ResultPath)
+			expect(resolvePayload(States[notify].Parameters.Message, input, context)).toEqual({
+				workflow: job,
+				stateName: notify,
+				executionArn: 'execution-arn',
+				failure: errorOutput,
+			})
+		})
 	})
 
 	test('keeps API Gateway protected by an API key', () => {
