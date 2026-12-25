@@ -1047,10 +1047,11 @@ describe('app interactive flows', () => {
 
 	it.each([
 		{ code: 'APP_CHECK_REQUIRED', http: 403, online: true, expected: true },
-		{ code: 'TEMPORARY_UNAVAILABLE', http: 503, online: true, expected: true },
+		{ code: 'no response', http: 0, online: true, expected: true },
+		{ code: 'TEMPORARY_UNAVAILABLE', http: 503, online: true, expected: false },
 		{
-			code: 'TEMPORARY_UNAVAILABLE',
-			http: 503,
+			code: 'no response',
+			http: 0,
 			online: false,
 			expected: false,
 		},
@@ -1075,11 +1076,12 @@ describe('app interactive flows', () => {
 				]) {
 					const { session } = sessionFixture()
 					const { services } = consentFixture()
-					const runtime = makeRuntime(session, async (path) =>
-						path === '/api/public/mypage-status'
-							? status(false)
-							: failure(code, http),
-					)
+					const runtime = makeRuntime(session, async (path) => {
+						if (path === '/api/public/mypage-status') return status(false)
+						// httpが0の行は、応答が届かない失敗を表す。
+						if (http === 0) throw new TypeError('Failed to fetch')
+						return failure(code, http)
+					})
 					await renderApp({ entry, runtime, services })
 					await flush()
 					expect(mainText()).not.toContain(blockerHelp)

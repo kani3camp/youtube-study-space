@@ -26,6 +26,7 @@ import {
 	SiteHeader,
 } from './components/site-header'
 import { ContactPage } from './contact'
+import { ResponseError } from './features/mypage/client'
 import {
 	isTemporaryFailure,
 	RequestError,
@@ -145,13 +146,14 @@ function message(error: unknown) {
 	return '手続きを完了できませんでした。少し待ってから、もう一度お試しください。'
 }
 
-// 広告ブロックなどの機能がApp Checkの部品を止めると、開始の要求は拒否か時間切れになる。
-// サーバーの一時的な障害とは区別できないため、断定せず、続くときの対処として添える。
+// 広告ブロックなどの機能がApp Checkの部品や通信を止めると、開始の要求は拒否されるか、応答が届かない。
+// サーバーが一時的な障害を返したときは、機能をオフにしても直らないため添えない。
 function startMessage(error: unknown) {
 	const code = error instanceof RequestError ? error.code : ''
 	if (
 		navigator.onLine !== false &&
-		(code === 'APP_CHECK_REQUIRED' || code === 'TEMPORARY_UNAVAILABLE')
+		(code === 'APP_CHECK_REQUIRED' ||
+			(code === 'TEMPORARY_UNAVAILABLE' && !(error instanceof ResponseError)))
 	)
 		return `${message(error)}続くときは、広告ブロックなどの機能をオフにするか、別のブラウザでお試しください。`
 	return message(error)
@@ -620,7 +622,7 @@ export function createApp(
 		const [terms, setTerms] = useState(false)
 		const [busy, setBusy] = useState(false)
 		const [error, setError] = useState<string | null>(null)
-		const [linkRejected, setLinkRejected] = useState(false)
+		const [rejectedLink, setRejectedLink] = useState<string | undefined>()
 		const controller = useRef<AbortController | null>(null)
 		useEffect(() => {
 			const interrupt = () => {
@@ -682,9 +684,11 @@ export function createApp(
 							? supportMessage(e)
 							: startMessage(e),
 					)
-					setLinkRejected(
-						e instanceof RequestError && e.code === 'SUPPORT_CHALLENGE_INVALID',
+					if (
+						e instanceof RequestError &&
+						e.code === 'SUPPORT_CHALLENGE_INVALID'
 					)
+						setRejectedLink(search.supportChallenge)
 				}
 			} finally {
 				if (controller.current === current) {
@@ -831,7 +835,8 @@ export function createApp(
 							{error && <p role="alert">{error}</p>}
 							{!runtime.unavailable &&
 								!search.supportInvalid &&
-								!linkRejected && (
+								(!search.supportChallenge ||
+									search.supportChallenge !== rejectedLink) && (
 									<p className="muted">
 										{supportMode
 											? 'Googleの認証画面へ進めないときは、SafariやChromeなどのブラウザで、届いた本人確認リンクを開き直してください。'

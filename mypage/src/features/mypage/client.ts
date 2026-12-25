@@ -183,6 +183,9 @@ export function parseMyPage(value: unknown): MyPage {
 	return value as MyPage
 }
 
+// サーバーが返した失敗。応答が届かなかった失敗と見分けるために使う。
+export class ResponseError extends RequestError {}
+
 export async function checkedJSON(response: Response): Promise<unknown> {
 	if (!response.ok) {
 		let code =
@@ -203,7 +206,7 @@ export async function checkedJSON(response: Response): Promise<unknown> {
 		const retryAfter = /^\d+$/.test(rawRetry)
 			? Math.min(3600, Number(rawRetry))
 			: 0
-		throw new RequestError(response.status, code, retryAfter)
+		throw new ResponseError(response.status, code, retryAfter)
 	}
 	if (response.status === 204) return null
 	try {
