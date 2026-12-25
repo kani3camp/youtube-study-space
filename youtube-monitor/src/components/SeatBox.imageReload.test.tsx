@@ -1,12 +1,8 @@
 import { fireEvent, render, screen } from '@testing-library/react'
 import type { Timestamp } from 'firebase/firestore'
-import type { ComponentPropsWithoutRef, SyntheticEvent } from 'react'
+import type { ComponentPropsWithoutRef } from 'react'
 import type { Seat } from '../types/api'
-import SeatBox, {
-	createImageReloader,
-	MAX_IMAGE_RELOAD_ATTEMPTS,
-	type SeatProps,
-} from './SeatBox'
+import SeatBox, { MAX_IMAGE_RELOAD_ATTEMPTS, type SeatProps } from './SeatBox'
 
 vi.mock('next-i18next/pages', async () =>
 	(await import('../dev/test-translation')).mockTranslationModule(),
@@ -16,7 +12,13 @@ vi.mock('next/image', () => ({
 	__esModule: true,
 	default: ({ alt, src, onError, onLoad }: ComponentPropsWithoutRef<'img'>) => (
 		// biome-ignore lint/performance/noImgElement: next/image の代替としてテスト内で描画する
-		<img alt={alt} src={src} onError={onError} onLoad={onLoad} />
+		<img
+			alt={alt}
+			src={src}
+			srcSet="/optimized 1x"
+			onError={onError}
+			onLoad={onLoad}
+		/>
 	),
 }))
 
@@ -30,68 +32,6 @@ vi.mock('next/font/google', () => ({
 		className: 'mock-source-code-pro-class',
 	})),
 }))
-
-const failingImageEvent = () => {
-	const image = document.createElement('img')
-	image.srcset = '/_next/image?w=1 1x, /_next/image?w=2 2x'
-	return {
-		image,
-		event: { currentTarget: image } as unknown as SyntheticEvent<
-			HTMLImageElement,
-			Event
-		>,
-	}
-}
-
-describe('createImageReloader', () => {
-	beforeEach(() => {
-		vi.spyOn(console, 'error').mockImplementation(() => undefined)
-	})
-
-	test('retries a failing image with a cache-busting query up to the attempt cap', () => {
-		const reload = createImageReloader().onError
-		for (let attempt = 0; attempt < MAX_IMAGE_RELOAD_ATTEMPTS; attempt++) {
-			const { image, event } = failingImageEvent()
-			reload(event, 'https://example.com/a.png')
-			expect(image.src).toMatch(/^https:\/\/example\.com\/a\.png\?\d+$/)
-			expect(image).not.toHaveAttribute('srcset')
-		}
-	})
-
-	test('stops retrying once the cap is reached', () => {
-		const reload = createImageReloader().onError
-		for (let attempt = 0; attempt < MAX_IMAGE_RELOAD_ATTEMPTS; attempt++) {
-			reload(failingImageEvent().event, 'https://example.com/a.png')
-		}
-		const { image, event } = failingImageEvent()
-		reload(event, 'https://example.com/a.png')
-		expect(image.src).toBe('')
-	})
-
-	test('counts attempts per image source', () => {
-		const reload = createImageReloader(1).onError
-		reload(failingImageEvent().event, 'https://example.com/a.png')
-		const { image, event } = failingImageEvent()
-		reload(event, 'https://example.com/b.png')
-		expect(image.src).toMatch(/^https:\/\/example\.com\/b\.png\?\d+$/)
-	})
-
-	test('a successful load resets the attempt count so later failures retry again', () => {
-		const { onError, onLoad } = createImageReloader(1)
-		const src = 'https://example.com/a.png'
-		const first = failingImageEvent()
-		onError(first.event, src)
-		expect(first.image.src).toMatch(/\?\d+$/)
-		const exhausted = failingImageEvent()
-		onError(exhausted.event, src)
-		expect(exhausted.image.src).toBe('')
-
-		onLoad(src)
-		const later = failingImageEvent()
-		onError(later.event, src)
-		expect(later.image.src).toMatch(/^https:\/\/example\.com\/a\.png\?\d+$/)
-	})
-})
 
 describe('SeatBox profile image', () => {
 	const timestamp = {} as Timestamp
@@ -129,6 +69,26 @@ describe('SeatBox profile image', () => {
 		seatPosition: { x: 0, y: 0, rotate: 0 },
 		seatShape: { widthPx: 230, heightPx: 150 },
 		menuImageMap: new Map(),
+	})
+
+	test('immediately retries a failing image without srcset up to the cap', () => {
+		vi.spyOn(console, 'error').mockImplementation(() => undefined)
+		render(<SeatBox {...seatProps(occupiedSeat)} />)
+		const image = screen.getByAltText('profile image')
+		const srcs = new Set<string | null>()
+		for (let i = 0; i < MAX_IMAGE_RELOAD_ATTEMPTS; i++) {
+			fireEvent.error(image)
+			expect(image.getAttribute('src')).toMatch(
+				/^https:\/\/example\.com\/a\.png\?\d+$/,
+			)
+			expect(image).not.toHaveAttribute('srcset')
+			srcs.add(image.getAttribute('src'))
+		}
+		expect(srcs.size).toBe(MAX_IMAGE_RELOAD_ATTEMPTS)
+
+		const lastSrc = image.getAttribute('src')
+		fireEvent.error(image)
+		expect(image).toHaveAttribute('src', lastSrc)
 	})
 
 	test('another user with the same image URL gets a fresh set of retries', () => {

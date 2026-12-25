@@ -3,12 +3,12 @@ import { Timestamp } from 'firebase/firestore'
 import { FixedMinuteOfDayContext } from '../hooks/use-minute-of-day'
 import { LIGHT_WAIT_LIMIT_MS } from '../hooks/use-scene-images'
 import { toMinuteOfDay } from '../lib/daylight'
+import { IMAGE_RETRY_DELAY_MS } from '../lib/image-retry'
 import { ROOM_NIGHT_LIGHT } from '../lib/room-night-light'
 import { monitorColor } from '../styles/MonitorPalette.styles'
 import type { Seat } from '../types/api'
 import type { ClockTime, RoomLayout } from '../types/room-layout'
 import RoomPages from './RoomPages'
-import { IMAGE_RETRY_DELAY_MS } from './SceneImage'
 import type { LayoutPageProps } from './SeatsPage'
 
 type SeatBoxProps = {

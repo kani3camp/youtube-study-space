@@ -1,13 +1,7 @@
 import Image, { type ImageProps } from 'next/image'
 import { type FC, useEffect, useState } from 'react'
 import type { ImageFailures, ImageResult } from '../hooks/use-scene-images'
-
-/** 最初の失敗から読み込み直すまでの時間。失敗のたびに2倍に延ばす。 */
-export const IMAGE_RETRY_DELAY_MS = 5_000
-const MAX_RETRY_DELAY_MS = 5 * 60 * 1000
-
-const getRetryDelayMs = (numFailures: number): number =>
-	Math.min(IMAGE_RETRY_DELAY_MS * 2 ** (numFailures - 1), MAX_RETRY_DELAY_MS)
+import { getImageRetryDelayMs } from '../lib/image-retry'
 
 type SceneImageProps = Omit<
 	ImageProps,
@@ -72,7 +66,7 @@ const SceneImage: FC<SceneImageProps> = ({
 				const numFailures = (failures.get(src)?.numFailures ?? 0) + 1
 				failures.set(src, {
 					numFailures,
-					retryAt: performance.now() + getRetryDelayMs(numFailures),
+					retryAt: performance.now() + getImageRetryDelayMs(numFailures),
 				})
 				setIsWaiting(true)
 			}}

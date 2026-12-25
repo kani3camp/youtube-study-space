@@ -1,10 +1,10 @@
-import Image from 'next/image'
 import { type FC, useEffect, useMemo, useReducer } from 'react'
 import { Constants } from '../lib/constants'
 import { getElapsedRatio } from '../lib/seat-time'
 import * as styles from '../styles/SeatsPage.styles'
 import type { Seat, SeatState as SeatStateValue } from '../types/api'
 import type { RoomLayout } from '../types/room-layout'
+import RetryingImage from './RetryingImage'
 import SceneRoom from './SceneRoom'
 import SeatBox from './SeatBox'
 
@@ -198,7 +198,7 @@ const SeatsPage: FC<SeatsPageProps> = ({
 		<div css={styles.roomLayout} style={roomStyle}>
 			{roomLayout.floor_image && (
 				<>
-					<Image
+					<RetryingImage
 						alt="room image"
 						css={styles.roomImage}
 						src={roomLayout.floor_image}
