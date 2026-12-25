@@ -92,7 +92,7 @@ Phase 0A の運営者限定試験と並行して準備できますが、以下�
 
 ## 急いで止める・戻す
 
-オーナーが Cloud Shell で、必要なブロックだけを 1 つずつそのまま貼ります。待てるなら、先に[メンテナンスモード](../maintenance-mode.md)を使います。配備の直後に壊れただけなら、止めずに前の版へ戻します（画面は Firebase コンソールの Hosting のリリース履歴、API は[手動配備・ロールバック](backend-ci.md#手動配備ロールバック)）。
+オーナーが Cloud Shell で、必要なブロックだけを 1 つずつそのまま貼ります。待てるなら、先に[メンテナンスモード](../maintenance-mode.md)を使います。配備の直後に壊れただけなら、止めずに前の版へ戻します（画面は Firebase コンソールの Hosting のリリース履歴、API は[手動配備・ロールバック](backend-ci.md#手動配備ロールバック)）。止める前に、画面と API の配備が動いていないことを GitHub Actions で確かめます。
 
 | 操作 | 見えるようになるもの | 効くまで |
 | --- | --- | --- |
@@ -123,10 +123,11 @@ mypage_hosting() { curl -fsS --max-time 30 -H "Authorization: Bearer $(gcloud au
   f="$HOME/mypage-iam-${MYPAGE_PROJECT:?先に「準備」を貼ってください}.json"
   gcloud run services get-iam-policy mypage-api --project="$MYPAGE_PROJECT" --region="${MYPAGE_REGION:?}" --format=json >"$f.tmp"
   jq -e 'any(.bindings[]?; .role == "roles/run.invoker" and .condition == null and any(.members[]; . == "allUsers"))' "$f.tmp" >/dev/null ||
-    { echo '公開の設定（allUsers）がありません（すでに止めた後など）。何も変えていません。'; exit 1; }
-  mv -f "$f.tmp" "$f"
+    { echo 'すでに非公開です。何も変えていません。戻すときに控えがなければ、下の「API の控えを失ったら」を見てください。'; exit 1; }
+  rm -f "$f"
   gcloud run services remove-iam-policy-binding mypage-api --project="$MYPAGE_PROJECT" --region="$MYPAGE_REGION" --member=allUsers --role=roles/run.invoker --condition=None ||
     { echo '結果が分かりません。同じブロックをもう一度貼ってください。'; exit 1; }
+  mv -f "$f.tmp" "$f"
   echo "API を止めました: $MYPAGE_PROJECT"
 )
 ```
@@ -141,6 +142,8 @@ mypage_hosting() { curl -fsS --max-time 30 -H "Authorization: Bearer $(gcloud au
   v=$(jq -r '.releases[0] | select(.type == "DEPLOY" or .type == "ROLLBACK") | .version.name' <<<"$log")
   [[ $v =~ ^sites/$MYPAGE_SITE/versions/[A-Za-z0-9_-]+$ ]] ||
     { echo '公開中の版がありません（すでに停止中など）。何も変えていません。'; exit 1; }
+  [ "$(cat "$f" 2>/dev/null || echo "$v")" = "$v" ] ||
+    { echo "前の控えと公開中の版が違います。何も変えていません。配備が入っていないか確かめ、それでも止めるなら、次を実行してから貼り直してください: rm $f"; exit 1; }
   printf '%s\n' "$v" >"$f.tmp"
   mv -f "$f.tmp" "$f"
   mypage_hosting '' -d '{"type":"SITE_DISABLE"}' | jq -e '.type == "SITE_DISABLE"' >/dev/null ||
@@ -155,12 +158,14 @@ mypage_hosting() { curl -fsS --max-time 30 -H "Authorization: Bearer $(gcloud au
 (
   set -euo pipefail
   f="$HOME/mypage-iam-${MYPAGE_PROJECT:?先に「準備」を貼ってください}.json"
-  [ -s "$f" ] || { echo '止める前の控えがありません。何も変えていません。'; exit 1; }
-  gcloud run services add-iam-policy-binding mypage-api --project="$MYPAGE_PROJECT" --region="${MYPAGE_REGION:?}" --member=allUsers --role=roles/run.invoker --condition=None ||
+  [ -s "$f" ] || { echo '止める前の控えがありません。何も変えていません。下の「API の控えを失ったら」を見てください。'; exit 1; }
+  now=$(gcloud run services get-iam-policy mypage-api --project="$MYPAGE_PROJECT" --region="${MYPAGE_REGION:?}" --format=json)
+  rest='[.bindings[]? | .members -= $skip | select(.members != []) | .members |= sort] | sort_by(.role)'
+  diff <(jq -S --argjson skip '["allUsers"]' "$rest" "$f") <(jq -S --argjson skip '["allUsers"]' "$rest" <<<"$now") ||
+    { echo '止める前と、allUsers のほかの権限に上の差があります。何も変えていません。'; exit 1; }
+  now=$(gcloud run services add-iam-policy-binding mypage-api --project="$MYPAGE_PROJECT" --region="$MYPAGE_REGION" --member=allUsers --role=roles/run.invoker --condition=None --format=json) ||
     { echo '結果が分かりません。同じブロックをもう一度貼ってください。'; exit 1; }
-  now=$(gcloud run services get-iam-policy mypage-api --project="$MYPAGE_PROJECT" --region="$MYPAGE_REGION" --format=json)
-  same='[.bindings[]? | .members |= sort] | sort_by(.role)'
-  diff <(jq -S "$same" "$f") <(jq -S "$same" <<<"$now") ||
+  diff <(jq -S --argjson skip '[]' "$rest" "$f") <(jq -S --argjson skip '[]' "$rest" <<<"$now") ||
     { echo '公開は戻しましたが、止める前の権限と上の差があります。'; exit 1; }
   mv -f "$f" "$f.restored"
   echo "API を戻しました。権限は止める前と同じです: $MYPAGE_PROJECT"
@@ -174,12 +179,13 @@ mypage_hosting() { curl -fsS --max-time 30 -H "Authorization: Bearer $(gcloud au
   set -euo pipefail
   f="$HOME/mypage-version-${MYPAGE_SITE:?先に「準備」を貼ってください}"
   log=$(mypage_hosting '?pageSize=100')
-  jq -e '.releases[0].type == "SITE_DISABLE"' <<<"$log" >/dev/null || { echo '停止中ではありません。何も変えていません。'; exit 1; }
+  jq -e '.releases[0].type == "SITE_DISABLE"' <<<"$log" >/dev/null || { rm -f "$f"; echo '停止中ではありません。画面は変えていません。'; exit 1; }
   v=$(jq -r 'first(.releases[] | select(.type == "DEPLOY" or .type == "ROLLBACK")).version.name' <<<"$log")
-  [ -s "$f" ] && [ "$(cat "$f")" = "$v" ] ||
+  [ "$(cat "$f" 2>/dev/null)" = "$v" ] ||
     { echo '控えがないか、止める直前の版と違います。「画面の控えを失ったとき」へ進んでください。'; exit 1; }
   mypage_hosting "?versionName=$v" -d '{}' | jq -e --arg v "$v" '.version.name == $v' >/dev/null ||
     { echo '結果が分かりません。同じブロックをもう一度貼ってください。'; exit 1; }
+  rm -f "$f"
   echo "画面を戻しました: $v"
 )
 ```
@@ -202,7 +208,12 @@ mypage_hosting() { curl -fsS --max-time 30 -H "Authorization: Bearer $(gcloud au
 
 - 両方止めるときも戻すときも、API を先にします。止めたら公開サイトを開いて確かめ、戻したらトップ・規約・ログイン・マイページを開いて確かめます。
 - API を戻した後は、権限が「止める前と同じ」と出ることに加え、`infra/mypage-platform` の Terraform の Plan に差分がないことを確かめてから、Apply を再開します。
-- API の控えを失ったら、Cloud Run の監査ログ（`SetIamPolicy`）で、止める前に `allUsers` があったことを確かめてから、「API を戻す」の `gcloud run services add-iam-policy-binding` のコマンドだけを実行します。
+- **API の控えを失ったら**（停止の応答が途切れ、貼り直したらすでに非公開だったときも同じ）、Cloud Run の監査ログ（`SetIamPolicy`）で、`allUsers` を外したのが自分の停止で、ほかの操作ではないことを確かめます。そのうえで、次を実行します。
+
+  ```bash
+  gcloud run services add-iam-policy-binding mypage-api --project="${MYPAGE_PROJECT:?}" --region="${MYPAGE_REGION:?}" --member=allUsers --role=roles/run.invoker --condition=None
+  ```
+
 - 止めている間は、画面と API の配備も Terraform の Apply も流しません。画面を止めている間の配備は、公開中の版を読み取れずに止まります。
 - 画面の停止は「停止」のリリースを 1 件足すだけで、独自ドメイン・証明書・DNS・ログインや App Check の鍵の設定は変えません。急ぐときも、サイト・独自ドメイン・DNS の記録・サービスは削除しません。
 - 規約とプライバシーポリシーは Google のログイン審査に登録したページです。画面の停止は、画面そのものが危ないときだけに使い、短く終えます。
