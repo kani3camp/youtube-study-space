@@ -105,19 +105,19 @@ func TestFailedLookupIsNotRememberedAsAbsence(t *testing.T) {
 	require.Equal(t, 2, b.refreshes)
 }
 
-// 消去に失敗した不在は、表示を止めたまま、1時間ではなく5分で消去をやり直す。
+// 消去に失敗した不在は、表示を止めたまま、通常の失敗の5分も待たずに消去をやり直す。
 func TestAbsenceWithFailedClearStaysHiddenAndRetriesClearSoon(t *testing.T) {
 	b := newAbsenceBFF()
 	start := b.now
 	b.refresh = func(WebAccount) (WebAccount, error) {
 		return WebAccount{}, errors.Join(ErrPublicChannelMissing, errors.New("synthetic failed clear"))
 	}
-	for _, at := range []time.Duration{0, 31 * time.Second, metadataRefreshBackoff - 30*time.Second} {
+	for _, at := range []time.Duration{0, time.Second, 29 * time.Second} {
 		b.now = start.Add(at)
 		require.Nil(t, b.read(t, context.Background()).Data)
 	}
 	require.Equal(t, 1, b.refreshes)
-	b.now = start.Add(metadataRefreshBackoff)
+	b.now = start.Add(30 * time.Second)
 	b.refresh = b.clear
 	require.Nil(t, b.read(t, context.Background()).Data)
 	require.Equal(t, 2, b.refreshes)
@@ -348,6 +348,22 @@ func TestMetadataOutcomesStayBoundedAndKeepUnclearedAbsence(t *testing.T) {
 		b.recordMetadataRefresh(fmt.Sprintf("absent-%d", i), b.account, WebAccount{}, errAbsentNotCleared)
 	}
 	require.LessOrEqual(t, len(b.metadataOutcomes), 1024)
+}
+
+// 消去まで終えた不在だけで上限に達していても、消去に失敗した印を先に追い出さない。
+func TestClearedAbsencesAreEvictedBeforeUnclearedOne(t *testing.T) {
+	b := newAbsenceBFF()
+	b.refresh = func(WebAccount) (WebAccount, error) { return WebAccount{}, errAbsentNotCleared }
+	require.Nil(t, b.read(t, context.Background()).Data)
+	// 同時に進んだ取得の一時的な失敗が後から届いても、消去の失敗を忘れない。
+	b.recordMetadataRefresh("synthetic", b.account, WebAccount{}, apiError("TEMPORARY_UNAVAILABLE"))
+	for i := range 6000 {
+		b.recordMetadataRefresh(fmt.Sprintf("cleared-%d", i), b.account, WebAccount{ChannelAbsent: true}, nil)
+	}
+	require.LessOrEqual(t, len(b.metadataOutcomes), 1024)
+	b.now = b.now.Add(metadataRefreshBackoff)
+	b.refresh = func(WebAccount) (WebAccount, error) { return WebAccount{}, apiError("TEMPORARY_UNAVAILABLE") }
+	require.Nil(t, b.read(t, context.Background()).Data)
 }
 
 // ほかの処理が先に消した空の文書から不在を確かめた場合も、消去前に読んだ写しの古い名前は表示しない。

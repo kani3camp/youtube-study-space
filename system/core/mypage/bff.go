@@ -31,6 +31,8 @@ type (
 		linkGeneration string
 		accountVersion string
 		absent         bool
+		// 不在を確かめたのに消去に失敗し、公開情報が保存先に残っているかもしれない。
+		uncleared bool
 		// この時刻までに取得した公開情報を隠す。再取得の対象になる 24 時間前を境にし、
 		// それより新しい情報は、別の再取得やログインで確かめたものなので隠さない。
 		absentThrough time.Time
@@ -64,6 +66,9 @@ const (
 	// チャンネル不在を確かめて消去まで終えた後、次に確かめるまでの期間。
 	// 戻ったチャンネルが表示に戻るまでの遅れにもなるため、通常の再取得の 24 時間より短くする。
 	metadataAbsenceInterval = time.Hour
+	// 不在を確かめた後の消去に失敗したとき、次に確認と消去をやり直すまでの期間。
+	// 残った公開情報を別のプロセスが表示しうるため、通常の失敗より早くやり直す。
+	metadataClearRetryInterval = 30 * time.Second
 )
 
 func (b *BFF) cacheHit(key cacheKey, now time.Time, account WebAccount) (Response, bool) {
@@ -308,11 +313,11 @@ func (b *BFF) recordMetadataRefresh(uid string, account, refreshed WebAccount, e
 	previous := b.metadataOutcomes[uid]
 	remembered := previous.absent && previous.linkGeneration == account.LinkGeneration
 	if remembered {
-		outcome.absent, outcome.absentThrough = true, previous.absentThrough
+		outcome.absent, outcome.uncleared, outcome.absentThrough = true, previous.uncleared, previous.absentThrough
 	}
 	absent := refreshed.ChannelAbsent || errors.Is(err, ErrPublicChannelMissing)
 	if absent {
-		outcome.absent = true
+		outcome.absent, outcome.uncleared = true, err != nil
 		for _, through := range []time.Time{now.Add(-24 * time.Hour), account.MetadataFetchedAt} {
 			if through.After(outcome.absentThrough) {
 				outcome.absentThrough = through
@@ -333,8 +338,9 @@ func (b *BFF) recordMetadataRefresh(uid string, account, refreshed WebAccount, e
 		return
 	case remembered && previous.active(now):
 		// 同時に進んだ別の読み取りの失敗で、確かめた不在を次に確かめるまでの期間を短くしない。
-		// 消去に失敗した不在は、ここに当たらなければ通常の失敗と同じ間隔でやり直す。
-		outcome.at, outcome.wait = previous.at, previous.wait
+		outcome.at, outcome.wait, outcome.uncleared = previous.at, previous.wait, previous.uncleared
+	case absent:
+		outcome.wait = metadataClearRetryInterval
 	}
 	if b.metadataOutcomes == nil {
 		b.metadataOutcomes = make(map[string]metadataOutcome)
@@ -345,24 +351,24 @@ func (b *BFF) recordMetadataRefresh(uid string, account, refreshed WebAccount, e
 	b.metadataOutcomes[uid] = outcome
 }
 
-// 上限に達したら、待つ期間も隠す情報もない記録を消し、足りなければ1件を追い出す。
+// 上限に達したら、待つ期間が終わり、消去の失敗も残っていない記録を消し、足りなければ1件を追い出す。
 // 追い出した uid は再取得が1回増える。消去に失敗した不在の印なら、次に不在を確かめるまで
 // 30 日判定だけに戻るため、ほかに追い出せる記録がある間は残す。
 func (b *BFF) evictMetadataOutcomesLocked(now time.Time) {
-	hides := func(o metadataOutcome) bool {
-		return o.absent && now.Sub(o.absentThrough) < 30*24*time.Hour
+	mustHide := func(o metadataOutcome) bool {
+		return o.uncleared && now.Sub(o.absentThrough) < 30*24*time.Hour
 	}
 	for victim, outcome := range b.metadataOutcomes {
-		if !outcome.active(now) && !hides(outcome) {
+		if !outcome.active(now) && !mustHide(outcome) {
 			delete(b.metadataOutcomes, victim)
 		}
 	}
-	for _, keepHiding := range []bool{true, false} {
+	for _, keepUncleared := range []bool{true, false} {
 		for victim, outcome := range b.metadataOutcomes {
 			if len(b.metadataOutcomes) < 1024 {
 				return
 			}
-			if !keepHiding || !hides(outcome) {
+			if !keepUncleared || !mustHide(outcome) {
 				delete(b.metadataOutcomes, victim)
 			}
 		}
