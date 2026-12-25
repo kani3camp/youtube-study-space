@@ -90,6 +90,42 @@ Phase 0A の運営者限定試験と並行して準備できますが、以下�
 
 ---
 
+## 急いで止める・戻す
+
+オーナーが Cloud Shell で実行します。待てるなら、先に[メンテナンスモード](../maintenance-mode.md)を使います。配備の直後に壊れただけなら、止めずに前の版へ戻します（画面は Firebase コンソールの Hosting のリリース履歴、API は [手動配備・ロールバック](backend-ci.md#手動配備ロールバック)）。
+
+| 操作 | 見えるようになるもの | 効くまで |
+| --- | --- | --- |
+| API だけ止める | トップ・規約・お問い合わせは読める。ログインとマイページは「現在、マイページの状態を確認できません」 | 通常 2 分ほど。7 分以上かかることもある |
+| 画面も止める | サイト全体が Firebase の「Site Not Found」。規約・お問い合わせも読めない。開いたままのタブには画面が残る | 新しく開く人にはすぐ。必ず開いて確かめる |
+| 戻す | 止める前と同じ | 止めるときと同じ |
+
+```bash
+# 本番の値。DEV は test-youtube-study-space / asia-southeast2 / test--study-space
+PROJECT=youtube-study-space REGION=asia-northeast2 SITE=study-space
+API="https://firebasehosting.googleapis.com/v1beta1/sites/$SITE/releases"
+hosting() { curl -sS --fail-with-body -H "Authorization: Bearer $(gcloud auth print-access-token)" -H "x-goog-user-project: $PROJECT" -H 'Content-Type: application/json' "$@"; }
+
+# API だけ止める（戻すときは remove を add に変える）
+gcloud run services remove-iam-policy-binding mypage-api --project="$PROJECT" --region="$REGION" --member=allUsers --role=roles/run.invoker
+
+# 画面も止める。先に、最初の命令が返す version.name（sites/…/versions/…）を必ず控える
+hosting "$API?pageSize=1"
+hosting -X POST "$API" -d '{"type":"SITE_DISABLE"}'
+
+# 画面を戻す（控えた version.name を入れる）
+VERSION='sites/…/versions/…'
+hosting -X POST "$API?versionName=$VERSION" -d '{}'
+```
+
+- 両方止めるときは API から、戻すときも API から行います。戻したら、トップ・規約・ログイン・マイページを開いて確かめます。
+- 止めている間は、画面と API の配備も Terraform の Apply も流しません。画面を止めている間の配備は、公開中の版を読み取れずに止まります。
+- 画面の停止は「停止」のリリースを 1 件足すだけで、独自ドメイン・証明書・DNS・ログインや App Check の鍵の設定は変えません。急ぐときも、サイト・独自ドメイン・DNS の記録・サービスは削除しません。
+- 規約とプライバシーポリシーは Google のログイン審査に登録したページです。画面の停止は、画面そのものが危ないときだけに使い、短く終えます。
+- 実行中の処理と発行済みのログインは、どちらの操作でも止まりません（下の「既存処理への注意」）。停止中は[応答なしの知らせ](../../../infra/gcp/README.md#mypage-が使えないときのアラート)も鳴ります。
+
+---
+
 ## 緊急遮断と復旧のリハーサル（未実施）
 
 既存構成における緊急遮断の候補手段は、オーナーが対象 Cloud Run サービスの公開 Invoker（`allUsers`）を取り消す方法です。これにより OAuth・個人 API への公開経路をサーバー側で閉じつつ、別配信の Hosting 上の静的規約ページを維持します。DEV 環境で遮断と復旧の両方を実証するまで「停止可能」の Gate を合格としません（IAM 変更は対象・時間窓・復旧対を記録した個別承認後にのみ実施）。
@@ -99,3 +135,4 @@ Phase 0A の運営者限定試験と並行して準備できますが、以下�
 3. 既存処理への注意: 新規リクエスト遮断だけでは、すでに実行中の処理や発行済み Firebase セッションは止まりません。侵害や削除対応時は [全ランタイムの停止・drain](../support-delete-inventory.md) やセッション失効を別途行います（Firestore Rules をサーバー権限遮断の代用にしません）。
 4. 復旧の実行: 原因修正後、復旧承認を得て同じサービスの元メンバーだけを `etag` 保護で復元します。正常経路・拒否プローブ・同意版・S01/S04 を再検証し、元ポリシーとの差分がないことを確認します。
 5. **Terraform State との整合**: 一時的な IAM 差分は専用 Terraform State に対する drift になるため、遮断中に自動修復や公開パイプラインを走らせないでください。`destroy`、Secret 削除、TTL/DB 削除、認証緩和は使わないでください。
+6. **DEV での練習**: オーナーが、上の[急いで止める・戻す](#急いで止める戻す)を DEV の値で、API・画面の順に「止める→見え方を確かめる→戻す→確かめる」まで通します。画面を止めている間は、`/privacy` と `/api/public/mypage-status` の返り方も見ます。操作ごとに効くまでの時間と見え方を記録し、最後に画面の配備を 1 回流して、止める前と同じに配備できることを確かめます。
