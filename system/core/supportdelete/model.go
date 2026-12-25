@@ -17,11 +17,13 @@ var (
 	ErrInvalid     = errors.New("invalid deletion selection")
 	ErrUnavailable = errors.New("deletion adapter unavailable")
 	ErrEvidence    = errors.New("deletion evidence incomplete")
-	ErrConflict    = errors.New("deletion checkpoint conflict")
-	ErrBusy        = errors.New("deletion execution owned")
-	ErrCompleted   = errors.New("deletion execution completed")
-	opaque         = regexp.MustCompile(`^[a-f0-9]{64}$`)
-	project        = regexp.MustCompile(`^[a-z][a-z0-9-]{4,61}[a-z0-9]$`)
+	// ErrRemaining は、不存在の確認で対象が実際に見つかったことを表す。読み取りの失敗には使わない。
+	ErrRemaining = fmt.Errorf("deletion target remains: %w", ErrEvidence)
+	ErrConflict  = errors.New("deletion checkpoint conflict")
+	ErrBusy      = errors.New("deletion execution owned")
+	ErrCompleted = errors.New("deletion execution completed")
+	opaque       = regexp.MustCompile(`^[a-f0-9]{64}$`)
+	project      = regexp.MustCompile(`^[a-z][a-z0-9-]{4,61}[a-z0-9]$`)
 )
 
 type Target struct {
@@ -101,6 +103,8 @@ type Store interface {
 	Acquire(context.Context, Start) (Execution, error)
 	Refresh(context.Context, Execution, time.Time) (Execution, error)
 	Commit(context.Context, Execution, Evidence, time.Time) (Execution, error)
+	// Restart は、不存在の確認の段階にある実行を最初のステップへ戻し、検出時刻を UpdatedAt に残す。
+	Restart(context.Context, Execution, time.Time) (Execution, error)
 	Finalize(context.Context, Execution, time.Time) error
 	Recover(context.Context, Recovery, time.Time) error
 }

@@ -40,6 +40,13 @@ func (r *Engine) Run(ctx context.Context, selector Selector, owner string) (Outc
 		op := NewOperation(e, r.Clock())
 		v, applyErr := r.Effects.Apply(ctx, op)
 		if applyErr != nil {
+			// 消去の後に書き戻された対象は、同じ確認を繰り返しても消えない。最初のステップへ戻して止まり、
+			// 次の実行で writer の停止から確かめ直す。記録に失敗したときは、次の確認で同じ対象を検出する。
+			if op.Step.Action == "inspect" && errors.Is(applyErr, ErrRemaining) {
+				if _, err = r.Store.Restart(ctx, e, r.Clock()); err != nil {
+					return blocked, fmt.Errorf("restart deletion: %w", errors.Join(applyErr, err))
+				}
+			}
 			return blocked, fmt.Errorf("deletion effect unavailable: %w", applyErr)
 		}
 		if err = v.Validate(op, r.Clock()); err != nil {

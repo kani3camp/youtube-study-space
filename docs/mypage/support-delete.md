@@ -104,7 +104,7 @@ checkpoint の `selector` / `generation` / `cutoff` を完全一致で転記し�
 - `expiresAt`: 現在から 1 時間以内の期限（期限や世代が変わった場合は実状態を再確認）。
 - `writersStoppedAt`: MyPage（mint / metadata / flight）、Bot、Batch、受付作成・チャレンジ再発行などの手動処理、import、Auth 作成を含む全 writer を停止し、開始済み処理の終了を確認した時刻。
 - `cachePurgedAt`: 全 BFF インスタンス/リビジョンのキャッシュを破棄した時刻（保護開始後のインスタンス再起動と実行中処理の終了確認を用い、旧リビジョンを再稼働させない）。
-- `restoreExcludedAt`: 古いキュー、スナップショット、copy / import / restore が対象を再生成しないことを確認した時刻（停止確認の 3 時刻は `cutoff` 以降にします）。
+- `restoreExcludedAt`: 古いキュー、スナップショット、copy / import / restore が対象を再生成しないことを確認した時刻（停止確認の 3 時刻は `cutoff` 以降にします。[消去の後に対象が見つかった場合](#消去の後に対象が見つかった場合)は、checkpoint の `updatedAt` 以降にします）。
 - `manual`: `legacy-mappings`、`backups-exports`、`derived-vendor`、`platform-logs` の各項目について、`status`（`completed` または不存在を確認した `absent`）、64 桁 16 進数の非公開 `evidenceRef`、`cutoff` 以降の `observedAt` を記録します（未確認なら `unknown` のまま停止）。
   - `legacy-mappings` の `absent` は、チャンネル UID 以外の旧 UID・テナント・共有アカウントが存在しないことまで含みます（存在した場合はこの CLI で推測削除せず、同じ依頼と期限のもとで別途帰属確認と処置を行います）。
 - `writersResumedAt`: `resume` 段階に到達するまでは未設定/ゼロを必須とします（非ゼロなら副作用の前に拒否）。全 `inspect` 完了後に CLI が `resume` Gate で停止したことを checkpoint で確認し、古いジョブやキューを破棄した状態で writer を再開・照合した時刻（checkpoint 更新時刻以降）を記録します（早期再開が判明した場合は時刻だけ書き換えず、全 writer の停止・drain と再生成データ調査をやり直します）。
@@ -130,6 +130,19 @@ MYPAGE_ENVIRONMENT=development GOOGLE_CLOUD_PROJECT=test-youtube-study-space \
 - 未消費のサポート OAuth は、受付作成後、本人確認の確定前に作られた試行だけを整理します。受付参照と受付 ID の両方が一致し、環境・目的・状態・同意時刻・期限・参照形式に矛盾がないことが条件です。誤ったチャンネルを選んだ試行、チャレンジ再発行前の試行、別タブから確定後にコールバックが届いた試行も対象です。他の受付から証跡として参照されている場合や、別チャンネルの削除処理から見つかった場合は停止します。
 - 開始と確定の順序は Firestore の文書作成時刻と受付の更新時刻で判定します。アプリが確認時刻を取得してから確認が確定するまでにも試行は作成され得ます。確認済みの受付は初回確保まで書き換えないでください。初回確保時の上限を Firestore の checkpoint 内の `receiptBinding.verifiedCommit` に固定し、取消から復旧しても上限を延ばしません。
 - 確認済み受付に追加の受付索引やチャレンジがある場合、別受付が同じ証跡を参照している場合、帰属が不明な場合は、当該ページを消去せず停止します。所有者が元の受付と関連文書を照合し、矛盾を解消するまで再開しないでください。既に確定した別のページの削除は巻き戻りません。完了時には当該受付への参照を再確認し、残存検査後の新しいログインや別受付をチャンネルで再走査しません。
+
+### 消去の後に対象が見つかった場合
+
+消去の後の `inspect` で、Firestore か Firebase Auth に対象が残っていると、CLI は `DELETION_INCOMPLETE` で止まり、checkpoint の `cursor` を `0` に戻します。`updatedAt` は見つけた時刻になります。その実行では消去しません。停止し忘れた writer が書き戻した可能性があるため、所有者が次の順で確かめ直します。
+
+1. 書き込んだ経路を調べ、全 writer の停止と開始済み処理の終了、キャッシュの破棄、古いキュー・import・restore の排除を、実環境でもう一度確かめます。`manual` の 4 項目も、書き戻しで増えたコピーがないかを確かめ直します。
+2. `gates.json` の停止確認の 3 時刻、`manual` の `observedAt`、`expiresAt` を、実際に確かめ直した時刻で作り直します。`updatedAt` より前の確認が 1 つでもあると、CLI は `MANUAL_GATE_REQUIRED` で止まり、消去を始めません。確かめずに時刻だけを書き換えないでください。
+3. [同じチャンネルの別の受付](#同じチャンネルの別の受付)の 2 と 3 をもう一度行い、同じマニフェストと checkpoint ファイルに `--gates` を付けて再実行します。CLI は最初のステップから、消去と確認をすべてやり直します。
+
+- `privacyDeletion`、受付、`cutoff`、7 暦日の期限（`deleteBy`）は変わりません。間に合わないおそれがあれば、その時点で運営者へ知らせます。
+- `cursor` が `0` に戻るのは、対象が実際に見つかったときだけです。読み取りの失敗では、同じ `inspect` にとどまります。別の Firebase 利用者として作り直されていた場合と、同じチャンネルの別の受付が見つかった場合は、やり直しても消去せずに止まるため、所有者の判断を仰ぎます。
+- BigQuery に対象の行が残っている場合は `cursor` を戻さず、止まり続けます（[BigQuery ジョブの失敗と再実行](#bigquery-ジョブの失敗と再実行)）。
+- writer の再開を確認する段階（`resume`）まで進んだ後は戻りません。
 
 ### BigQuery ジョブの失敗と再実行
 

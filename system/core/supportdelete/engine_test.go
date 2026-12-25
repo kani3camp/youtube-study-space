@@ -24,6 +24,7 @@ type scriptedStore struct {
 	commitFaultCursor                    int
 	commitFaultAfter, commitFaultPending bool
 	finalizeFailures                     int
+	restarts, restartFailures            int
 }
 
 func newScriptedStore() *scriptedStore {
@@ -94,6 +95,22 @@ func (s *scriptedStore) Commit(_ context.Context, expected Execution, evidence E
 	return *s.e, nil
 }
 
+func (s *scriptedStore) Restart(_ context.Context, expected Execution, now time.Time) (Execution, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.restarts++
+	if s.restartFailures > 0 {
+		s.restartFailures--
+		return Execution{}, errSyntheticFailure
+	}
+	if s.e == nil || expected != *s.e || expected.Generation != s.generation {
+		return Execution{}, ErrConflict
+	}
+	s.e.Cursor, s.e.UpdatedAt = 0, now
+	s.e.Revision++
+	return *s.e, nil
+}
+
 func (s *scriptedStore) Finalize(_ context.Context, expected Execution, _ time.Time) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -145,6 +162,7 @@ type scriptedEffects struct {
 	evidenceFaultCursor      int
 	evidenceFault            func(*Evidence)
 	after                    func(Operation)
+	reject                   func(Operation) error
 }
 
 func newScriptedEffects() *scriptedEffects {
@@ -158,6 +176,12 @@ func newScriptedEffects() *scriptedEffects {
 func (s *scriptedEffects) Apply(_ context.Context, op Operation) (Evidence, error) {
 	s.mu.Lock()
 	s.calls = append(s.calls, op)
+	if s.reject != nil {
+		if err := s.reject(op); err != nil {
+			s.mu.Unlock()
+			return Evidence{}, err
+		}
+	}
 	fault := s.faultPending && op.Execution.Cursor == s.faultCursor
 	if fault && !s.faultAfter {
 		s.faultPending = false
@@ -384,6 +408,50 @@ func TestEngineModerationFenceRestartsPartialInspectionOnlyBeforeDurableResumeIn
 				if !users["new-legitimate-fixture-user"] {
 					t.Fatalf("generation refresh deleted new legitimate fixture user in %s", scope)
 				}
+			}
+		})
+	}
+}
+
+func TestEngineRestartsOnlyWhenInspectionFindsRemainingTarget(t *testing.T) {
+	inspected, resumed := InspectionStart()+1, ResumeStart()
+	for name, tc := range map[string]struct {
+		cursor, failures, restarts, want int
+		err                              error
+	}{
+		"found":              {cursor: inspected, err: ErrRemaining, restarts: 1, want: 0},
+		"restart-lost":       {cursor: inspected, err: ErrRemaining, failures: 1, restarts: 1, want: inspected},
+		"evidence-only":      {cursor: inspected, err: ErrEvidence, want: inspected},
+		"unreadable":         {cursor: inspected, err: ErrUnavailable, want: inspected},
+		"other-owner":        {cursor: inspected, err: ErrConflict, want: inspected},
+		"delete-step":        {cursor: inspected - len(DeletionScopes()), err: ErrRemaining, want: inspected - len(DeletionScopes())},
+		"after-resume-start": {cursor: resumed, err: ErrRemaining, want: resumed},
+	} {
+		t.Run(name, func(t *testing.T) {
+			store, effects := newScriptedStore(), newScriptedEffects()
+			store.restartFailures = tc.failures
+			failed := false
+			effects.reject = func(op Operation) error {
+				if op.Execution.Cursor != tc.cursor || failed {
+					return nil
+				}
+				failed = true
+				return tc.err
+			}
+			engine := newScriptedEngine(store, effects)
+			_, err := engine.Run(context.Background(), store.selector, syntheticRef("owner"))
+			if !errors.Is(err, tc.err) {
+				t.Fatalf("lost the original failure: %v", err)
+			}
+			e, guard, done := store.snapshot()
+			if e.Cursor != tc.want || store.restarts != tc.restarts || !guard || done {
+				t.Fatalf("cursor=%d restarts=%d guard=%t done=%t", e.Cursor, store.restarts, guard, done)
+			}
+			if calls := effects.operations(); calls[len(calls)-1].Execution.Cursor != tc.cursor {
+				t.Fatal("the run that found the target must stop before any further effect")
+			}
+			if out, err := engine.Run(context.Background(), store.selector, syntheticRef("owner")); err != nil || out.Code != "MOCK_COMPLETED" {
+				t.Fatalf("retry did not complete: %#v %v", out, err)
 			}
 		})
 	}

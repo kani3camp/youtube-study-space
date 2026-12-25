@@ -57,6 +57,25 @@ func (g OwnerDeletionGates) check(e supportdelete.Execution, now time.Time) erro
 			return ErrDeletionGate
 		}
 	}
+	if e.Cursor == 0 {
+		return g.checkRestart(e)
+	}
+	return nil
+}
+
+// 書き戻しの検出で最初のステップへ戻った実行は、UpdatedAt が検出時刻になる。検出より前の確認では、
+// 止め漏れた writer を見つけていないため、消去へ進めない。初回は UpdatedAt が Cutoff と同じになる。
+func (g OwnerDeletionGates) checkRestart(e supportdelete.Execution) error {
+	for _, at := range []time.Time{g.WritersStoppedAt, g.CachePurgedAt, g.RestoreExcludedAt} {
+		if at.Before(e.UpdatedAt) {
+			return ErrDeletionGate
+		}
+	}
+	for _, record := range g.Manual {
+		if (record.Status == "completed" || record.Status == "absent") && record.ObservedAt.Before(e.UpdatedAt) {
+			return ErrDeletionGate
+		}
+	}
 	return nil
 }
 
@@ -209,7 +228,7 @@ func (a *CurrentDeletionEffects) authOperation(ctx context.Context, op supportde
 		}
 	case "inspect":
 		if created != -1 {
-			return supportdelete.ErrEvidence
+			return supportdelete.ErrRemaining
 		}
 		err = a.Store.Client.RunTransaction(ctx, func(_ context.Context, tx *firestore.Transaction) error {
 			if _, _, err := a.Store.readFence(tx, e, true); err != nil {

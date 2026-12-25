@@ -309,6 +309,38 @@ func (s *FirestoreDeletionStore) Commit(ctx context.Context, expected supportdel
 	return result, deletionStoreError(err)
 }
 
+// Restart は進捗だけを戻す。受付・期限・cutoff・所有者・世代は変えず、次の消去には
+// UpdatedAt より後の停止確認が要る（OwnerDeletionGates.check）。再開段階以降からは戻さない。
+func (s *FirestoreDeletionStore) Restart(ctx context.Context, expected supportdelete.Execution, now time.Time) (supportdelete.Execution, error) {
+	if s.check(expected.Selector) != nil || expected.Validate() != nil || now.Before(expected.UpdatedAt) || expected.Revision == math.MaxInt64 ||
+		expected.Cursor < supportdelete.InspectionStart() || expected.Cursor >= supportdelete.ResumeStart() {
+		return supportdelete.Execution{}, supportdelete.ErrInvalid
+	}
+	var result supportdelete.Execution
+	err := s.Client.RunTransaction(ctx, func(_ context.Context, tx *firestore.Transaction) error {
+		e := expected
+		if _, _, err := s.readFence(tx, e, true); err != nil {
+			return err
+		}
+		// 最初のステップは、Auth の作成時刻の記録がないと新しく記録する。記録を失った状態で戻すと、
+		// 作り直された利用者を対象に取り込むため、戻さない。
+		if e.Manifest.Mode == "live" {
+			if _, err := tx.Get(s.Client.Collection(currentAuthTargets).Doc(e.Selector.ExecutionRef)); err != nil {
+				return supportdelete.ErrUnavailable
+			}
+		}
+		result = e
+		result.Cursor = 0
+		result.Revision++
+		result.UpdatedAt = now.UTC().Truncate(time.Microsecond)
+		if tx.Set(s.Client.Collection(supportDeleteExecutions).Doc(e.Selector.ExecutionRef), result, mergeDeletionExecution()) != nil {
+			return supportdelete.ErrUnavailable
+		}
+		return nil
+	})
+	return result, deletionStoreError(err)
+}
+
 func (s *FirestoreDeletionStore) Recover(ctx context.Context, proof supportdelete.Recovery, now time.Time) error {
 	// このメソッドは信頼済みランタイムアダプターの証拠だけを受け入れる。
 	// CLIに、Stopped/TraceRefの証拠を作り出せる復旧JSONフラグは設けない。
