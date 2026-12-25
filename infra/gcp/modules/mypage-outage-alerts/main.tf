@@ -55,8 +55,10 @@ locals {
   }
   channel_owned = var.notification_channel == null ? false : startswith(var.notification_channel, "projects/${var.project_id}/notificationChannels/")
 
-  # The runbook is a public document of this repository.
-  runbook = "[急いで止める・戻す](https://github.com/kani3camp/youtube-study-space/blob/dev/docs/mypage/release/e2e.md)"
+  # The runbook is a public document of this repository. The fragment is GitHub's
+  # anchor of the heading, which drops the middle dot.
+  runbook    = "[急いで止める・戻す](https://github.com/kani3camp/youtube-study-space/blob/dev/docs/mypage/release/e2e.md#${urlencode("急いで止める戻す")})"
+  public_url = "https://${var.public_host}"
 }
 
 # The path goes through DNS, TLS, Hosting, its rewrite, Cloud Run and one
@@ -119,10 +121,12 @@ resource "google_monitoring_alert_policy" "unreachable" {
       comparison      = "COMPARISON_GT"
       threshold_value = 1
       # One failed round stays the latest result for one 300-second period. The
-      # retest is longer, so every location has checked again before it opens.
+      # retest is longer, so while results keep arriving, two locations must still
+      # be failing after the next round.
       duration = "360s"
       # If the checkers go quiet, an open alert stays open instead of claiming
-      # recovery.
+      # recovery. Missing results do not reset the retest either: going quiet right
+      # after one failed round can open the alert, which errs towards notifying.
       evaluation_missing_data = "EVALUATION_MISSING_DATA_NO_OP"
       aggregations {
         alignment_period     = "1200s"
@@ -140,9 +144,10 @@ resource "google_monitoring_alert_policy" "unreachable" {
 
       **最初に見る所**
 
-      1. 公開サイトのトップページを開く。開かなければ、Firebase Hosting・ドメイン・証明書を調べる。
-      2. トップページが開けば、Cloud Run の `mypage-api` のリビジョンとログを調べる。直前に配備していれば、まず配備を疑う。
-      3. どちらにも変わった所がなければ、Google Cloud と Firebase の障害情報を見る。
+      1. ${local.public_url} を開く。開かなければ、Firebase Hosting・ドメイン・証明書を調べる。
+      2. 開けば、${local.public_url}/api/public/mypage-status を開く。JSON でなく画面（HTML）が返れば、Hosting の転送の設定を疑う。
+      3. エラーが返れば、Cloud Run の `mypage-api` のリビジョンとログを調べる。直前に配備していれば、まず配備を疑う。
+      4. どこにも変わった所がなければ、Google Cloud と Firebase の障害情報を見る。
 
       **止める・戻す**: ${local.runbook}
 
@@ -202,7 +207,7 @@ resource "google_monitoring_alert_policy" "api_errors" {
 
       **最初に見る所**
 
-      1. マイページを開いてログインし、自分も使えないかを確かめる。
+      1. ${local.public_url} を開いてログインし、自分も使えないかを確かめる。メンテナンス中なら、受け付けを断る 503 を数えている場合がある。
       2. Cloud Run の `mypage-api` のログを 5xx で絞り、どの操作で起きているかを見る。
       3. 直前に配備していれば、まず配備を疑う。していなければ、Google Cloud の障害情報を見る。
 

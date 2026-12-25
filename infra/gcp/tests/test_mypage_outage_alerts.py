@@ -18,6 +18,7 @@ import sys
 import tempfile
 import unittest
 from unittest.mock import patch
+from urllib.parse import unquote
 
 ROOT = Path(__file__).resolve().parents[3]
 GCP = ROOT / "infra/gcp"
@@ -107,6 +108,13 @@ def seconds(duration: str) -> int:
     return int(match.group(1))
 
 
+def heading_anchors(markdown: str) -> set[str]:
+    """GitHub anchors of the headings: lower case, punctuation dropped, spaces to hyphens."""
+    prose = re.sub(r"(?ms)^```.*?^```$", "", markdown)
+    return {re.sub(r"[^\w\- ]", "", heading.strip().lower()).replace(" ", "-")
+            for heading in re.findall(r"(?m)^#{1,6} (.+)$", prose)}
+
+
 def threshold(resource: dict) -> dict:
     return resource["change"]["after"]["conditions"][0]["condition_threshold"][0]
 
@@ -187,15 +195,22 @@ class OutageAlertsTest(unittest.TestCase):
         self.assertEqual((aggregation["per_series_aligner"], aggregation["cross_series_reducer"]),
                          ("ALIGN_NEXT_OLDER", "REDUCE_COUNT_FALSE"))
         self.assertGreater(seconds(aggregation["alignment_period"]), period)
-        # A failed round is the latest result for one period; the next round must
-        # fail too. Two locations fail within one period, so mail leaves in about ten minutes.
+        self.assertEqual(aggregation["group_by_fields"], ["resource.label.host"])
+        # A failed round is the latest result for one period. While results keep
+        # arriving, two locations must still fail after the next round. Two locations
+        # fail within one period, so mail leaves in about ten minutes.
         self.assertGreater(seconds(condition["duration"]), period)
         self.assertLessEqual(period + seconds(condition["duration"]), 11 * 60)
 
     def test_api_error_alert_ignores_a_burst_and_catches_continued_failures(self):
         condition = threshold(self.enabled()[API_ERRORS])
         self.assertEqual(condition["comparison"], "COMPARISON_GT")
-        window = seconds(condition["aggregations"][0]["alignment_period"])
+        aggregation = condition["aggregations"][0]
+        # One total for the Service: errors spread over revisions and status codes add up.
+        self.assertEqual((aggregation["per_series_aligner"], aggregation["cross_series_reducer"],
+                          aggregation["group_by_fields"]),
+                         ("ALIGN_SUM", "REDUCE_SUM", ["resource.label.service_name"]))
+        window = seconds(aggregation["alignment_period"])
         duration, allowed = seconds(condition["duration"]), condition["threshold_value"]
 
         def opens(events):
@@ -204,6 +219,8 @@ class OutageAlertsTest(unittest.TestCase):
         self.assertFalse(opens([0]))
         # A deployment blip: several visitors, each with the client's quick retries.
         self.assertFalse(opens([visitor + retry for visitor in range(0, 30, 5) for retry in (0, 0.5, 1.5, 11.5)]))
+        # Failures spaced out like this are a documented limit of the alert.
+        self.assertFalse(opens([180 * turn for turn in range(20)]))
         # One visitor whose session check keeps failing through its automatic retries.
         self.assertTrue(opens([0, 0.5, 1.5, 11.5, 41.5, 101.5, 221.5]))
         # Nobody visits, but the three uptime locations keep receiving 5xx.
@@ -214,11 +231,12 @@ class OutageAlertsTest(unittest.TestCase):
 
     def test_alerts_notify_opening_and_closing_without_repeats(self):
         alerts = self.enabled()
-        for address in (UNREACHABLE, API_ERRORS):
+        for address, auto_close in ((UNREACHABLE, "604800s"), (API_ERRORS, "1800s")):
             with self.subTest(address=address):
                 strategy = alerts[address]["change"]["after"]["alert_strategy"][0]
                 self.assertEqual(strategy["notification_prompts"], ["OPENED", "CLOSED"])
                 self.assertFalse(strategy["notification_channel_strategy"])
+                self.assertEqual(strategy["auto_close"], auto_close)
         # Quiet checkers are not a recovery.
         self.assertEqual(threshold(alerts[UNREACHABLE])["evaluation_missing_data"], "EVALUATION_MISSING_DATA_NO_OP")
 
@@ -227,10 +245,14 @@ class OutageAlertsTest(unittest.TestCase):
             with self.subTest(address=address):
                 content = self.enabled()[address]["change"]["after"]["documentation"][0]["content"]
                 self.assertIn("最初に見る所", content)
-                section, path = re.search(r"\[([^\]]+)\]\(https://github\.com/kani3camp/youtube-study-space/blob/dev/([^)#]+)\)",
-                                          content).groups()
+                self.assertIn("https://outage-test.example", content)
+                section, path, anchor = re.search(
+                    r"\[([^\]]+)\]\(https://github\.com/kani3camp/youtube-study-space/blob/dev/([^)#]+)#([^)]+)\)",
+                    content).groups()
                 self.assertEqual(ROOT / path, RUNBOOK)
-                self.assertRegex(RUNBOOK.read_text(), rf"(?m)^## {re.escape(section)}")
+                self.assertIn(f"\n## {section}\n", RUNBOOK.read_text())
+                self.assertEqual({unquote(anchor)}, heading_anchors(f"## {section}"))
+                self.assertIn(unquote(anchor), heading_anchors(RUNBOOK.read_text()))
 
     def test_dev_wiring_creates_alerts_notifying_the_owned_channel_through_the_normal_contract(self):
         changes = self.dev_plans["enabled_with_the_owned_channel"]["resource_changes"]

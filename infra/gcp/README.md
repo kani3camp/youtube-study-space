@@ -207,11 +207,11 @@ MyPage の公開メタデータを削除する 2 つの Cloud Run Job（`mypage-
 
 手順は両環境で同じです。DEV を終えてから本番へ進みます。
 
-1. 公開ホスト（DEV は `https://test--study-space.web.app`、本番は `https://moku.work`）の `/api/public/mypage-status` を開き、`maintenanceEnabled` を含む JSON が返ることを確かめます。本番では、主要メール通知先の採用と事後 no-op も先に終えます。
+1. 公開ホスト（DEV は `https://test--study-space.web.app`、本番は `https://moku.work`）の `/api/public/mypage-status` を開き、`maintenanceEnabled` を含む JSON が返ることを確かめます。本番では、[主要メール通知先の採用](docs/production-readiness.md#本番の主要メール通知先の採用と通知の修復)と事後 no-op も先に終えます。
 2. `normal.tfvars.json` に `"mypage_outage_alerts_enabled": true` を記載する PR を作ります。DEV はそのブランチから、本番は `main` へ取り込んだ後に `Terraform`（`component=core`、`operation=plan`）を実行し、上記の `create` 3 件だけであることを確かめます。
 3. 同じ HEAD から `operation=apply` を実行し、事後 full-root no-op を確認します。
 4. Cloud Monitoring の「稼働時間チェック」で、3 か所とも成功していることを確かめます。
-5. DEV では、[API だけ止める練習](../../docs/mypage/release/e2e.md#緊急遮断と復旧のリハーサル未実施)と合わせて「応答しない」のメールが届き、戻すと閉じたメールが届くことを確かめます。no-op や有効なポリシーは、メールの到達を証明しません。
+5. [DEV での練習](../../docs/mypage/release/e2e.md#緊急遮断と復旧のリハーサル未実施)と合わせて「応答しない」のメールが届き、戻すと閉じたメールが届くことを確かめます。no-op や有効なポリシーは、メールの到達を証明しません。
 
 自分で長く止めるときや、メンテナンス中に「5xx が続く」が鳴るときは、Cloud Monitoring のスヌーズに終わりの時刻を付けて止めます。無効にするときは入力を `false` に戻し、同じ PR の `normal-operations.json` に 3 件のアドレスと `["delete"]` を記載します。
 
