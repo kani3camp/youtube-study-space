@@ -17,6 +17,12 @@ var (
 
 	// leadingNumberRegex は、発言の先頭の `!` / `/` と、それに続く数字。
 	leadingNumberRegex = regexp.MustCompile(commandPrefixPattern + `[0-9０-９]+`)
+
+	// hyphenOptionRegex は、`-` で値を区切った時間か注文のオプションの1語。値は、続く空白の後ろにあってもよい。
+	// `o-level` や `m-1の練習` のような作業名をオプションと読まないよう、`-` の後ろが数字か on・off だけの語に限る。
+	// 全角の数字と `分` は値として読めないが、作業名にせず、時間や番号の書き方の誤りとして案内するために含める。
+	// on と off は、`!my min-off` の取り消しとして読む。
+	hyphenOptionRegex = regexp.MustCompile(`^(min|m|order|o)-([+-]?[0-9０-９]+分?|on|off)?$`)
 )
 
 // ParseCommand コマンドを解析
@@ -262,10 +268,7 @@ func FormatStringToParse(fullString string) string {
 	fullString = strings.ReplaceAll(fullString, " o=", " o ")
 	fullString = strings.ReplaceAll(fullString, " work-", " work ")
 	fullString = strings.ReplaceAll(fullString, " w-", " work ")
-	fullString = strings.ReplaceAll(fullString, " min-", " min ")
-	fullString = strings.ReplaceAll(fullString, " m-", " min ")
-	fullString = strings.ReplaceAll(fullString, " order-", " order ")
-	fullString = strings.ReplaceAll(fullString, " o-", " order ")
+	fullString = splitHyphenOptions(fullString)
 	fullString = strings.ReplaceAll(fullString, " rank=", " rank ")
 	fullString = strings.ReplaceAll(fullString, " color=", " color ")
 
@@ -286,6 +289,18 @@ func FormatStringToParse(fullString string) string {
 	}
 
 	return fullString
+}
+
+// splitHyphenOptions は、`min-30` や `o-3` のような語の `-` を空白に変え、オプション名と値に分ける。
+// 先頭の語はコマンドなので変えない。
+func splitHyphenOptions(s string) string {
+	words := strings.Split(s, HalfWidthSpace)
+	for i, word := range words[1:] {
+		if match := hyphenOptionRegex.FindStringSubmatch(word); match != nil {
+			words[i+1] = match[1] + HalfWidthSpace + match[2]
+		}
+	}
+	return strings.Join(words, HalfWidthSpace)
 }
 
 func ParseIn(argStr string, isTargetMemberSeat bool, isSeatIDSet bool, seatID int) (*CommandDetails, string) {

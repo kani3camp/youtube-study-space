@@ -6,6 +6,7 @@ import (
 	"github.com/stretchr/testify/assert"
 
 	"app.modules/core/i18n"
+	i18nmsg "app.modules/core/i18n/typed"
 )
 
 func TestParseIn(t *testing.T) {
@@ -741,5 +742,167 @@ func TestParseIn(t *testing.T) {
 				assert.Equal(t, testCase.Output, out, "Command details do not match")
 			}
 		})
+	}
+}
+
+func TestParseInWorkNameWithHyphenatedOptionPrefix(t *testing.T) {
+	testCases := []ParseCommandTestCase{
+		{
+			Name:  "o-で始まる作業名",
+			Input: "!in o-level math",
+			Output: &CommandDetails{
+				CommandType: In,
+				InOption: InOption{
+					MinWorkOrderOption: &MinWorkOrderOption{
+						IsWorkNameSet: true,
+						WorkName:      "o-level math",
+					},
+				},
+			},
+		},
+		{
+			Name:  "work指定つきでo-で始まる作業名",
+			Input: "!in work o-level math",
+			Output: &CommandDetails{
+				CommandType: In,
+				InOption: InOption{
+					MinWorkOrderOption: &MinWorkOrderOption{
+						IsWorkNameSet: true,
+						WorkName:      "o-level math",
+					},
+				},
+			},
+		},
+		{
+			Name:  "min-で始まる作業名",
+			Input: "!in min-max法",
+			Output: &CommandDetails{
+				CommandType: In,
+				InOption: InOption{
+					MinWorkOrderOption: &MinWorkOrderOption{
+						IsWorkNameSet: true,
+						WorkName:      "min-max法",
+					},
+				},
+			},
+		},
+		{
+			Name:  "m-で始まる作業名",
+			Input: "!in m-1の練習",
+			Output: &CommandDetails{
+				CommandType: In,
+				InOption: InOption{
+					MinWorkOrderOption: &MinWorkOrderOption{
+						IsWorkNameSet: true,
+						WorkName:      "m-1の練習",
+					},
+				},
+			},
+		},
+		{
+			Name:  "大文字O-で始まる作業名（比較用）",
+			Input: "!in O-level math",
+			Output: &CommandDetails{
+				CommandType: In,
+				InOption: InOption{
+					MinWorkOrderOption: &MinWorkOrderOption{
+						IsWorkNameSet: true,
+						WorkName:      "O-level math",
+					},
+				},
+			},
+		},
+		{
+			Name:  "従来のハイフン付きオプション（min-30 order-3）は維持",
+			Input: "!in min-30 order-3",
+			Output: &CommandDetails{
+				CommandType: In,
+				InOption: InOption{
+					MinWorkOrderOption: &MinWorkOrderOption{
+						IsDurationMinSet: true,
+						DurationMin:      30,
+						IsOrderSet:       true,
+						OrderNum:         3,
+					},
+				},
+			},
+		},
+		{
+			Name:  "従来のハイフン後に空白があるオプション（min- 30 order- +3）は維持",
+			Input: "!in min- 30 order- +3",
+			Output: &CommandDetails{
+				CommandType: In,
+				InOption: InOption{
+					MinWorkOrderOption: &MinWorkOrderOption{
+						IsDurationMinSet: true,
+						DurationMin:      30,
+						IsOrderSet:       true,
+						OrderNum:         3,
+					},
+				},
+			},
+		},
+	}
+
+	if err := i18n.LoadLocaleFolderFS(); err != nil {
+		panic(err)
+	}
+
+	for _, testCase := range testCases {
+		t.Run(testCase.Name, func(t *testing.T) {
+			out, message := ParseCommand(testCase.Input, testCase.IsMember)
+			assert.Empty(t, message, "Expected no error message but got: %s", message)
+			assert.Equal(t, testCase.Output, out, "Command details do not match")
+		})
+	}
+}
+
+// `-` の後ろが数字か空白のオプションと、`=` で書いたオプションの値の誤りの案内は、作業名として読まない。
+func TestParseInHyphenOptionKeepsMeaning(t *testing.T) {
+	if err := i18n.LoadLocaleFolderFS(); err != nil {
+		panic(err)
+	}
+
+	for input, want := range map[string]MinWorkOrderOption{
+		"!in o-3":               {IsOrderSet: true, OrderNum: 3},
+		"!in m-30 数学":           {IsDurationMinSet: true, DurationMin: 30, IsWorkNameSet: true, WorkName: "数学"},
+		"!in order- 3":          {IsOrderSet: true, OrderNum: 3},
+		"!in 数学　min-30　o-+3":    {IsDurationMinSet: true, DurationMin: 30, IsOrderSet: true, OrderNum: 3, IsWorkNameSet: true, WorkName: "数学"},
+		"!in w-o-level m-30":    {IsDurationMinSet: true, DurationMin: 30, IsWorkNameSet: true, WorkName: "o-level"},
+		"!in min-":              {},
+		"!in order-made min=30": {IsDurationMinSet: true, DurationMin: 30, IsWorkNameSet: true, WorkName: "order-made"},
+	} {
+		t.Run(input, func(t *testing.T) {
+			out, message := ParseCommand(input, false)
+			assert.Empty(t, message)
+			assert.Equal(t, &want, out.InOption.MinWorkOrderOption)
+		})
+	}
+
+	for input, want := range map[string]string{
+		"!in m=abc":   i18nmsg.ParseCheckOption(TimeOptionPrefix),
+		"!in o=abc":   i18nmsg.ParseCheckOption(OrderOptionPrefix),
+		"!in m-６０":    i18nmsg.ParseCheckOption(TimeOptionPrefix),
+		"!in min-60分": i18nmsg.ParseCheckOption(TimeOptionPrefix),
+	} {
+		t.Run(input, func(t *testing.T) {
+			_, message := ParseCommand(input, false)
+			assert.Equal(t, want, message)
+		})
+	}
+}
+
+// `-` でつないだ on と off も、いつもの作業時間の取り消しとして読む。
+func TestParseMyResetsStudyMinWithHyphenatedOnOff(t *testing.T) {
+	for input, want := range map[string]string{
+		"!my min-off":           "!my min off",
+		"!my m-on":              "!my min on",
+		"!my min-off color ピンク": "!my min off color ピンク",
+	} {
+		got, message := ParseCommand(input, false)
+		assert.Empty(t, message, input)
+		expected, _ := ParseCommand(want, false)
+		assert.NotEmpty(t, expected.MyOptions, input)
+		assert.Equal(t, expected, got, input)
 	}
 }
