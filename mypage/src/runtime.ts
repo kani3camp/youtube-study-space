@@ -73,6 +73,7 @@ export class BrowserRuntime {
 		memory: number
 		automaticRetries: number
 		manualAt: number
+		manualMonoAt: number
 		automaticAt: number | null
 		forceAppCheck: boolean
 	} | null = null
@@ -219,6 +220,7 @@ export class BrowserRuntime {
 	) {
 		const now = Date.now()
 		const cooldown = retryAfter * 1000
+		const manualWait = Math.max(SESSION_RETRY_MIN_INTERVAL_MS, cooldown)
 		const delay = SESSION_RETRY_DELAYS_MS[automaticRetries]
 		this.heldSession = {
 			uid,
@@ -226,7 +228,8 @@ export class BrowserRuntime {
 			confirmation: this.confirmationGeneration,
 			memory: this.memory.generation,
 			automaticRetries,
-			manualAt: now + Math.max(SESSION_RETRY_MIN_INTERVAL_MS, cooldown),
+			manualAt: now + manualWait,
+			manualMonoAt: performance.now() + manualWait,
 			automaticAt: delay === undefined ? null : now + Math.max(delay, cooldown),
 			forceAppCheck,
 		}
@@ -284,7 +287,9 @@ export class BrowserRuntime {
 			return true
 		}
 		if (this.restoringController) return true
-		if (Date.now() < held.manualAt) return false
+		// 端末の時計を戻されても、待ち時間の長さ以上は待たせない。
+		if (Date.now() < held.manualAt && performance.now() < held.manualMonoAt)
+			return false
 		this.checkSession(held.uid, 1, held.automaticRetries, held.forceAppCheck)
 		return true
 	}
@@ -429,7 +434,17 @@ export class BrowserRuntime {
 	}
 
 	mountMaintenance() {
-		return this.maintenance.mount()
+		const unmount = this.maintenance.mount()
+		// 通信できずに状態を確認できなかった画面は、通信が戻ったら確認し直す。
+		const online = () => {
+			if (this.maintenance.getSnapshot().phase === 'unknown')
+				void this.maintenance.check()
+		}
+		window.addEventListener('online', online)
+		return () => {
+			window.removeEventListener('online', online)
+			unmount()
+		}
 	}
 
 	resumeAfterMaintenance() {

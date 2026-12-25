@@ -87,6 +87,32 @@ describe('browser authentication runtime', () => {
 		])
 	})
 
+	it('checks the unknown service status again when the connection returns', async () => {
+		const { windowTarget } = browserFixture()
+		const request = vi
+			.fn<typeof fetch>()
+			.mockRejectedValueOnce(new TypeError('offline'))
+			.mockImplementation(async () =>
+				Response.json({ maintenanceEnabled: false }),
+			)
+		const runtime = new BrowserRuntime(
+			sessionFixture().session,
+			{ privacy: 'p1', terms: 't1' },
+			request,
+		)
+		const dispose = runtime.mountMaintenance()
+		runtime.maintenance.setRouteActive(true)
+		await settle()
+		expect(runtime.maintenance.getSnapshot().phase).toBe('unknown')
+		windowTarget.dispatchEvent(new Event('online'))
+		await settle()
+		expect(runtime.maintenance.getSnapshot().phase).toBe('normal')
+		windowTarget.dispatchEvent(new Event('online'))
+		await settle()
+		expect(request).toHaveBeenCalledTimes(2)
+		dispose()
+	})
+
 	it('turns a maintenance API response into immediate private-memory clearing', async () => {
 		const { session, setUID } = sessionFixture()
 		setUID('synthetic')
@@ -736,6 +762,21 @@ describe('browser authentication runtime', () => {
 			expect(t.runtime.memory.getSnapshot().data).not.toBeNull()
 			await vi.advanceTimersByTimeAsync(4 * 60_000)
 			expect(t.completions()).toBe(5)
+			t.dispose()
+		})
+
+		it('端末の時計が戻っても、手動の再試行は待ち時間の長さだけで受け付ける', async () => {
+			const t = restoring(() => temporary())
+			await vi.advanceTimersByTimeAsync(5_000)
+			expect(t.runtime.retrySession()).toBe(true)
+			await settle()
+			const before = t.completions()
+			vi.setSystemTime(Date.now() - 60 * 60_000)
+			expect(t.runtime.retrySession()).toBe(false)
+			await vi.advanceTimersByTimeAsync(2_000)
+			expect(t.runtime.retrySession()).toBe(true)
+			await settle()
+			expect(t.completions()).toBe(before + 1)
 			t.dispose()
 		})
 
