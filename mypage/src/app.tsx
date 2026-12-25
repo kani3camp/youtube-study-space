@@ -634,9 +634,11 @@ export function createApp(
 		)
 		const [privacy, setPrivacy] = useState(restored?.privacy ?? false)
 		const [terms, setTerms] = useState(restored?.terms ?? false)
+		// 本文を別タブで開いた後にチェックを変えたときも、古い控えを残さない。
+		// biome-ignore lint/correctness/useExhaustiveDependencies: チェックの変更を、控えを消す合図にする
 		useEffect(() => {
 			keptConsent = null
-		}, [])
+		}, [privacy, terms])
 		const keepConsent = () => {
 			if (entry) keptConsent = { entry, privacy, terms }
 		}

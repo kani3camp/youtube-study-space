@@ -185,6 +185,37 @@ describe('app interactive flows', () => {
 		expect(box()?.checked).toBe(true)
 	})
 
+	it('does not restore a consent withdrawn after opening a policy in another tab', async () => {
+		const router = await renderApp({
+			entry: '/login',
+			runtime: makeRuntime(sessionFixture().session, async () => status(false)),
+			services: consentFixture().services,
+		})
+		await flush()
+		const box = () =>
+			document.querySelector<HTMLInputElement>('main input[type="checkbox"]')
+		await act(async () => box()?.click())
+		await act(async () => {
+			document
+				.querySelector<HTMLElement>('label a[href="/terms"]')
+				?.dispatchEvent(
+					new MouseEvent('click', {
+						bubbles: true,
+						cancelable: true,
+						ctrlKey: true,
+					}),
+				)
+		})
+		expect(router.state.location.pathname).toBe('/login')
+		if (box()?.checked) await act(async () => box()?.click())
+		expect(box()?.checked).toBe(false)
+		await act(async () => router.navigate({ to: '/contact' }))
+		await flush()
+		await act(async () => router.history.back())
+		await flush()
+		expect(box()?.checked).toBe(false)
+	})
+
 	it('does not carry the consent over to a login page opened anew', async () => {
 		const router = await renderApp({
 			entry: '/login',
