@@ -158,14 +158,20 @@ mypage_hosting() { curl -fsS --max-time 30 -H "Authorization: Bearer $(gcloud au
 (
   set -euo pipefail
   f="$HOME/mypage-iam-${MYPAGE_PROJECT:?先に「準備」を貼ってください}.json"
-  [ -s "$f" ] || { echo '止める前の控えがありません。何も変えていません。下の「API の控えを失ったら」を見てください。'; exit 1; }
-  now=$(gcloud run services get-iam-policy mypage-api --project="$MYPAGE_PROJECT" --region="${MYPAGE_REGION:?}" --format=json)
+  jq -e 'any(.bindings[]?; .role == "roles/run.invoker" and .condition == null and any(.members[]; . == "allUsers"))' "$f" >/dev/null 2>&1 ||
+    { echo '止める前の控えがないか、読めません。何も変えていません。下の「API の控えを失ったら」を見てください。'; exit 1; }
+  policy() { gcloud run services get-iam-policy mypage-api --project="$MYPAGE_PROJECT" --region="${MYPAGE_REGION:?}" --format=json; }
   rest='[.bindings[]? | .members -= $skip | select(.members != []) | .members |= sort] | sort_by(.role)'
-  diff <(jq -S --argjson skip '["allUsers"]' "$rest" "$f") <(jq -S --argjson skip '["allUsers"]' "$rest" <<<"$now") ||
+  now=$(policy)
+  a=$(jq -eS --argjson skip '["allUsers"]' "$rest" "$f")
+  b=$(jq -eS --argjson skip '["allUsers"]' "$rest" <<<"$now")
+  diff <(echo "$a") <(echo "$b") ||
     { echo '止める前と、allUsers のほかの権限に上の差があります。何も変えていません。'; exit 1; }
-  now=$(gcloud run services add-iam-policy-binding mypage-api --project="$MYPAGE_PROJECT" --region="$MYPAGE_REGION" --member=allUsers --role=roles/run.invoker --condition=None --format=json) ||
+  gcloud run services add-iam-policy-binding mypage-api --project="$MYPAGE_PROJECT" --region="$MYPAGE_REGION" --member=allUsers --role=roles/run.invoker --condition=None >/dev/null && now=$(policy) ||
     { echo '結果が分かりません。同じブロックをもう一度貼ってください。'; exit 1; }
-  diff <(jq -S --argjson skip '[]' "$rest" "$f") <(jq -S --argjson skip '[]' "$rest" <<<"$now") ||
+  a=$(jq -eS --argjson skip '[]' "$rest" "$f")
+  b=$(jq -eS --argjson skip '[]' "$rest" <<<"$now")
+  diff <(echo "$a") <(echo "$b") ||
     { echo '公開は戻しましたが、止める前の権限と上の差があります。'; exit 1; }
   mv -f "$f" "$f.restored"
   echo "API を戻しました。権限は止める前と同じです: $MYPAGE_PROJECT"
@@ -179,7 +185,12 @@ mypage_hosting() { curl -fsS --max-time 30 -H "Authorization: Bearer $(gcloud au
   set -euo pipefail
   f="$HOME/mypage-version-${MYPAGE_SITE:?先に「準備」を貼ってください}"
   log=$(mypage_hosting '?pageSize=100')
-  jq -e '.releases[0].type == "SITE_DISABLE"' <<<"$log" >/dev/null || { rm -f "$f"; echo '停止中ではありません。画面は変えていません。'; exit 1; }
+  last=$(jq -er '.releases[0].type' <<<"$log") || { echo '履歴を読めません。何も変えていません。もう一度貼ってください。'; exit 1; }
+  case $last in
+    SITE_DISABLE) ;;
+    DEPLOY | ROLLBACK) rm -f "$f"; echo '停止中ではありません。画面は変えていません。'; exit 1 ;;
+    *) echo "想定外の状態です（${last}）。何も変えていません。"; exit 1 ;;
+  esac
   v=$(jq -r 'first(.releases[] | select(.type == "DEPLOY" or .type == "ROLLBACK")).version.name' <<<"$log")
   [ "$(cat "$f" 2>/dev/null)" = "$v" ] ||
     { echo '控えがないか、止める直前の版と違います。「画面の控えを失ったとき」へ進んでください。'; exit 1; }
