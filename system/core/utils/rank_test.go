@@ -14,6 +14,7 @@ type InputDailyUpdateRankPoint struct {
 	CurrentActivityStateStarted time.Time
 	LastEntered                 time.Time
 	LastExited                  time.Time
+	IsInRoom                    bool
 	JstNow                      time.Time
 }
 
@@ -134,7 +135,7 @@ func TestDailyUpdateRankPoint(t *testing.T) {
 	for _, testCase := range testCases {
 		t.Run(testCase.Name, func(t *testing.T) {
 			in := testCase.Input
-			isContinuousActive, currentActivityStateStarted := DailyUpdateRankPoint(in.IsContinuousActive, in.CurrentActivityStateStarted, in.LastEntered, in.LastExited, in.JstNow)
+			isContinuousActive, currentActivityStateStarted := DailyUpdateRankPoint(in.IsContinuousActive, in.CurrentActivityStateStarted, in.LastEntered, in.LastExited, in.IsInRoom, in.JstNow)
 			resultOutput := OutputDailyUpdateRankPoint{
 				IsContinuousActive:          isContinuousActive,
 				CurrentActivityStateStarted: currentActivityStateStarted,
@@ -152,6 +153,7 @@ func TestLastActiveAt(t *testing.T) {
 	type args struct {
 		lastEntered time.Time
 		lastExited  time.Time
+		isInRoom    bool
 		now         time.Time
 	}
 	tests := []struct {
@@ -187,7 +189,25 @@ func TestLastActiveAt(t *testing.T) {
 			want: time.Time{},
 		},
 		{
-			name: "（基本ないけど）入室と退室が同じ時間",
+			name: "席の移動の後、いまも入室中（入室と退室が同じ時刻で、席がある）",
+			args: args{
+				lastEntered: TIME1,
+				lastExited:  TIME1,
+				isInRoom:    true,
+				now:         TIME3,
+			},
+			want: TIME3,
+		},
+		{
+			name: "記録のない利用者は、席の有無を渡しても活動なし",
+			args: args{
+				isInRoom: true,
+				now:      TIME3,
+			},
+			want: time.Time{},
+		},
+		{
+			name: "入室と退室が同じ時刻で、席がない",
 			args: args{
 				lastEntered: TIME1,
 				lastExited:  TIME1,
@@ -198,7 +218,7 @@ func TestLastActiveAt(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			result := LastActiveAt(tt.args.lastEntered, tt.args.lastExited, tt.args.now)
+			result := LastActiveAt(tt.args.lastEntered, tt.args.lastExited, tt.args.isInRoom, tt.args.now)
 			assert.Equal(t, tt.want, result, "LastActiveAt(%v, %v, %v)", tt.args.lastEntered, tt.args.lastExited, tt.args.now)
 		})
 	}
@@ -211,7 +231,7 @@ func TestDailyUpdateRankPoint_ContinuousStateStableWhileResting(t *testing.T) {
 	active, state := true, started
 	for restDays := 0; restDays <= 35; restDays++ {
 		now := lastExited.AddDate(0, 0, restDays)
-		active, state = DailyUpdateRankPoint(active, state, lastExited.Add(-time.Hour), lastExited, now)
+		active, state = DailyUpdateRankPoint(active, state, lastExited.Add(-time.Hour), lastExited, false, now)
 		if restDays <= 1 {
 			assert.True(t, active, "restDays=%d: 昨日か今日までは連続中", restDays)
 			assert.Equal(t, started, state, "restDays=%d", restDays)

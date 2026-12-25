@@ -215,6 +215,24 @@ export const V2General2000Hours: Story = {
 	}),
 }
 
+export const GeneralWithoutAppearance: Story = {
+	name: '一般席 外見を読めない席',
+	args: createBaseArgs({
+		isUsed: true,
+		processingSeat: createSeat({ appearance: null }),
+	}),
+}
+
+export const MemberWithoutAppearance: Story = {
+	name: 'メンバー席 外見を読めない席',
+	args: createBaseArgs({
+		isUsed: true,
+		memberOnly: true,
+		seatShape: memberSeatShape,
+		processingSeat: createSeat({ appearance: null }),
+	}),
+}
+
 export const VacantMember: Story = {
 	name: 'メンバー席 空席',
 	args: createBaseArgs({

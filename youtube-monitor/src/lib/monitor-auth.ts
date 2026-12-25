@@ -22,6 +22,10 @@ export type MonitorAuthorizationState =
 	| { status: 'error' }
 	| { status: 'configuration-error' }
 
+/** 一時的な障害で読み取りの可否を確かめられなかったときに、確かめ直す間隔。失敗のたびに2倍に延ばす。 */
+export const MONITOR_ACCESS_RETRY_BASE_DELAY_MS = 1_000
+export const MONITOR_ACCESS_RETRY_MAX_DELAY_MS = 30_000
+
 type AuthorizationObserver = (state: MonitorAuthorizationState) => void
 
 const getMonitorAuth = () => getAuth(getFirebaseApp())
@@ -33,6 +37,43 @@ export const observeMonitorAuthorization = (
 	let tokenRevision = 0
 	let authorizedUid: string | null = null
 	let unsubscribe: () => void = () => undefined
+	let retryTimeoutId: number | undefined
+
+	/**
+	 * 読み取りの可否を確かめて通知する。一時的な障害なら、次のトークンの更新（約1時間後）を
+	 * 待たずに確かめ直し、許可済みの画面はその間も閉じない。認証切れ・拒否・設定なし・
+	 * 想定外の例外では閉じる。
+	 */
+	const checkAccess = async (
+		user: User,
+		revision: number,
+		retryAttempt = 0,
+	): Promise<void> => {
+		const access = await checkMonitorFirestoreAccess()
+		if (stopped || revision !== tokenRevision) {
+			return
+		}
+		if (access === 'ready') {
+			authorizedUid = user.uid
+			observer({ status: 'authorized', user })
+			return
+		}
+		if (access !== 'unreachable') {
+			authorizedUid = null
+			observer({ status: 'denied', issue: access })
+			return
+		}
+		if (authorizedUid !== user.uid) {
+			observer({ status: 'denied', issue: 'firestore-error' })
+		}
+		retryTimeoutId = window.setTimeout(
+			() => void checkAccess(user, revision, retryAttempt + 1),
+			Math.min(
+				MONITOR_ACCESS_RETRY_BASE_DELAY_MS * 2 ** retryAttempt,
+				MONITOR_ACCESS_RETRY_MAX_DELAY_MS,
+			),
+		)
+	}
 
 	void Promise.resolve()
 		.then(async () => {
@@ -52,6 +93,7 @@ export const observeMonitorAuthorization = (
 						return
 					}
 					const revision = ++tokenRevision
+					window.clearTimeout(retryTimeoutId)
 					if (user === null) {
 						authorizedUid = null
 						observer({ status: 'signed-out' })
@@ -61,27 +103,12 @@ export const observeMonitorAuthorization = (
 					if (authorizedUid !== user.uid) {
 						observer({ status: 'checking' })
 					}
-					void checkMonitorFirestoreAccess()
-						.then((access) => {
-							if (!stopped && revision === tokenRevision) {
-								authorizedUid = access === 'ready' ? user.uid : null
-								observer(
-									access === 'ready'
-										? { status: 'authorized', user }
-										: { status: 'denied', issue: access },
-								)
-							}
-						})
-						.catch(() => {
-							if (!stopped && revision === tokenRevision) {
-								authorizedUid = null
-								observer({ status: 'error' })
-							}
-						})
+					void checkAccess(user, revision)
 				},
 				() => {
 					if (!stopped) {
 						tokenRevision++
+						window.clearTimeout(retryTimeoutId)
 						authorizedUid = null
 						observer({ status: 'error' })
 					}
@@ -102,6 +129,7 @@ export const observeMonitorAuthorization = (
 	return () => {
 		stopped = true
 		tokenRevision++
+		window.clearTimeout(retryTimeoutId)
 		unsubscribe()
 	}
 }

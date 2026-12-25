@@ -244,6 +244,31 @@ func TestOverlapSecondsInJSTDay(t *testing.T) {
 	}
 }
 
+func TestIsBeforeJSTDayOf(t *testing.T) {
+	loc := JapanLocation()
+	midnight := time.Date(2026, 2, 2, 0, 0, 0, 0, loc)
+	tests := []struct {
+		name      string
+		t         time.Time
+		dayAnchor time.Time
+		expected  bool
+	}{
+		{name: "0時の直前1秒以内で小数部が操作時刻より大きい", t: midnight.Add(-100 * time.Millisecond), dayAnchor: midnight.Add(time.Hour + 200*time.Millisecond), expected: true},
+		{name: "0時の1ナノ秒前と0時ちょうど", t: midnight.Add(-time.Nanosecond), dayAnchor: midnight, expected: true},
+		{name: "0時ちょうどは当日", t: midnight, dayAnchor: midnight.Add(time.Hour), expected: false},
+		{name: "同じ時刻は当日", t: midnight, dayAnchor: midnight, expected: false},
+		{name: "25時間前", t: midnight.Add(-23 * time.Hour), dayAnchor: midnight.Add(2 * time.Hour), expected: true},
+		{name: "UTC表現でもJSTの日で判定する", t: midnight.Add(-time.Second).UTC(), dayAnchor: midnight.Add(time.Second).UTC(), expected: true},
+		{name: "UTCの日付だけが変わる場合は当日", t: midnight.Add(8 * time.Hour).UTC(), dayAnchor: midnight.Add(10 * time.Hour).UTC(), expected: false},
+		{name: "時計の逆行で翌日に始まっていても日またぎとしない", t: midnight.Add(100 * time.Millisecond), dayAnchor: midnight.Add(-100 * time.Millisecond), expected: false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.expected, IsBeforeJSTDayOf(tt.t, tt.dayAnchor))
+		})
+	}
+}
+
 func TestJapanLocation(t *testing.T) {
 	loc := JapanLocation()
 	assert.NotNil(t, loc)

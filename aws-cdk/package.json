@@ -34,5 +34,11 @@
     "aws-cdk-lib": "^2.278.0",
     "constructs": "^10.8.1",
     "source-map-support": "^0.5.21"
+  },
+  "pnpm": {
+    "overrides": {
+      "glob@<14.0.6": "^14.0.6",
+      "minimatch@<11.0.8": "^11.0.8"
+    }
   }
 }

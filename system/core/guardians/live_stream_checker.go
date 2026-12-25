@@ -33,7 +33,8 @@ func NewLiveStreamChecker(ctx context.Context, repo repository.Repository) (*Liv
 	if err != nil {
 		return nil, fmt.Errorf("read credentials config: %w", err)
 	}
-	ownerBot, err := moderatorbot.NewDiscordBot(credentials.DiscordOwnerBotToken, credentials.DiscordOwnerBotTextChannelID)
+	ownerBot, err := moderatorbot.NewDiscordBot(credentials.DiscordOwnerBotToken, credentials.DiscordOwnerBotTextChannelID,
+		moderatorbot.EnvironmentLabel(ctx, repo.FirestoreClient()))
 	if err != nil {
 		return nil, fmt.Errorf("create owner Discord bot: %w", err)
 	}

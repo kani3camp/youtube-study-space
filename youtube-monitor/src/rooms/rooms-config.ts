@@ -44,7 +44,6 @@ export const roomConfigs = {
 			'bookOffice2',
 			'memberBoxRooms2',
 			'memberBoxRooms3',
-			'memberIllustratedRoomSpring',
 			'memberIllustratedRoom1',
 		],
 		memberTemporaryRooms: [
@@ -52,7 +51,6 @@ export const roomConfigs = {
 			'bookOffice2',
 			'memberBoxRooms2',
 			'memberBoxRooms3',
-			'memberIllustratedRoomSpring',
 			'memberIllustratedRoom1',
 		],
 	},

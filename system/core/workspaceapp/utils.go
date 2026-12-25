@@ -153,10 +153,10 @@ func (app *WorkspaceApp) CurrentSeat(ctx context.Context, tx *firestore.Transact
 	return seat, nil
 }
 
-func (app *WorkspaceApp) UpdateTotalWorkTime(tx *firestore.Transaction, userID string, previousUserDoc *repository.UserDoc, newWorkedTimeSec int, newDailyWorkedTimeSec int) error {
-	// 更新前の値
+func (app *WorkspaceApp) UpdateTotalWorkTime(tx *firestore.Transaction, userID string, previousUserDoc *repository.UserDoc, newWorkedTimeSec int, newDailyWorkedTimeSec int, exitDate time.Time) error {
+	// 更新前の値。日次処理が前の日の分を0に戻す前の退室でも、前の日の分を当日の値に持ち越さない。
 	previousTotalSec := previousUserDoc.TotalStudySec
-	previousDailyTotalSec := previousUserDoc.DailyTotalStudySec
+	previousDailyTotalSec := previousUserDoc.DailyTotalStudySecAt(exitDate)
 	// 更新後の値
 	newTotalSec := previousTotalSec + newWorkedTimeSec
 	newDailyTotalSec := previousDailyTotalSec + newDailyWorkedTimeSec
@@ -172,6 +172,19 @@ func (app *WorkspaceApp) UpdateTotalWorkTime(tx *firestore.Transaction, userID s
 	return nil
 }
 
+// isInRoomForLastActive は、utils.LastActiveAt に渡す isInRoom を返す。
+// 入退室の時刻で決まる利用者では、席を検索せずに false を返す。
+func (app *WorkspaceApp) isInRoomForLastActive(ctx context.Context, tx *firestore.Transaction, userID string, userDoc repository.UserDoc) (bool, error) {
+	if !utils.NeedsSeatToTellPresence(userDoc.LastEntered, userDoc.LastExited) {
+		return false, nil
+	}
+	isInMemberRoom, isInGeneralRoom, err := app.IsUserInRoom(ctx, tx, userID)
+	if err != nil {
+		return false, fmt.Errorf("in IsUserInRoom(): %w", err)
+	}
+	return isInMemberRoom || isInGeneralRoom, nil
+}
+
 // GetUserRealtimeTotalStudyDurations リアルタイムの累積作業時間・当日累積作業時間を返す。
 func (app *WorkspaceApp) GetUserRealtimeTotalStudyDurations(ctx context.Context, tx *firestore.Transaction, userID string) (time.Duration, time.Duration, error) {
 	// 入室中ならばリアルタイムの作業時間も加算する
@@ -181,14 +194,13 @@ func (app *WorkspaceApp) GetUserRealtimeTotalStudyDurations(ctx context.Context,
 	if err != nil {
 		return 0, 0, fmt.Errorf("failed IsUserInRoom: %w", err)
 	}
+	jstNow := app.currentTime() // 席の検索の後の時刻で計算する
 	if isInMemberRoom || isInGeneralRoom {
 		// 作業時間を計算
 		currentSeat, err := app.CurrentSeat(ctx, tx, userID, isInMemberRoom)
 		if err != nil {
 			return 0, 0, fmt.Errorf("failed s.CurrentSeat(): %w", err)
 		}
-		jstNow := app.currentTime()
-
 		realtimeDuration, err = utils.RealTimeTotalStudyDurationOfSeat(currentSeat, jstNow)
 		if err != nil {
 			return 0, 0, fmt.Errorf("in RealTimeTotalStudyDurationOfSeat: %w", err)
@@ -208,7 +220,7 @@ func (app *WorkspaceApp) GetUserRealtimeTotalStudyDurations(ctx context.Context,
 	totalDuration := realtimeDuration + time.Duration(userData.TotalStudySec)*time.Second
 
 	// 当日の累計
-	dailyTotalDuration := realtimeDailyDuration + time.Duration(userData.DailyTotalStudySec)*time.Second
+	dailyTotalDuration := realtimeDailyDuration + time.Duration(userData.DailyTotalStudySecAt(jstNow))*time.Second
 
 	return totalDuration, dailyTotalDuration, nil
 }
@@ -642,16 +654,23 @@ func (app *WorkspaceApp) GetRecentUserSittingTimeForSeat(ctx context.Context, us
 	if err != nil {
 		return 0, fmt.Errorf("in "+utils.NameOf(app.Repository.GetExitRoomUserActivityDocIDsAfterDateForUserAndSeat)+": %w", err)
 	}
-	activityOnlyEnterExitList := append(enterRoomActivities, exitRoomActivities...)
 
-	// activityListは長さ0の可能性もあることに注意
-
-	// 入室と退室が交互に並んでいるか確認
-	utils.SortUserActivityByTakenAtAscending(activityOnlyEnterExitList)
-	orderOK := utils.CheckEnterExitActivityOrder(activityOnlyEnterExitList)
-	if !orderOK {
-		slog.ErrorContext(ctx, "seat activities are not alternating enter/exit", "activity_count", len(activityOnlyEnterExitList))
-		return 0, errors.New("入室activityと退室activityが交互に並んでいない")
+	// 入室と退室を、実際に起きた順に交互に並べる。長さ0の可能性もあることに注意
+	activityOnlyEnterExitList, err := utils.OrderEnterExitActivities(enterRoomActivities, exitRoomActivities, func() (bool, error) {
+		seat, err := app.Repository.ReadSeat(ctx, nil, seatID, isMemberSeat)
+		if status.Code(err) == codes.NotFound {
+			return false, nil
+		}
+		if err != nil {
+			return false, fmt.Errorf("in ReadSeat(): %w", err)
+		}
+		return seat.UserID == userID, nil
+	})
+	if errors.Is(err, utils.ErrEnterExitNotAlternating) {
+		slog.ErrorContext(ctx, "seat activities are not alternating enter/exit", "activity_count", len(enterRoomActivities)+len(exitRoomActivities))
+	}
+	if err != nil {
+		return 0, fmt.Errorf("in OrderEnterExitActivities(): %w", err)
 	}
 
 	slog.InfoContext(ctx, "seat activity documents read", "activity_count", len(activityOnlyEnterExitList))
@@ -660,14 +679,19 @@ func (app *WorkspaceApp) GetRecentUserSittingTimeForSeat(ctx context.Context, us
 	totalEntryDuration := time.Duration(0)
 	lastEnteredTimestamp := checkDurationFrom
 	for i, activity := range activityOnlyEnterExitList {
+		// 時計の進んだ側が記録した入退室は、自分の現在より後になり得る。まだ過ぎていない時間は数えない。
+		takenAt := activity.TakenAt
+		if takenAt.After(jstNow) {
+			takenAt = jstNow
+		}
 		if activity.ActivityType == repository.EnterRoomActivity {
-			lastEnteredTimestamp = activity.TakenAt
+			lastEnteredTimestamp = takenAt
 			if i+1 == len(activityOnlyEnterExitList) { // 最後のactivityであった場合、現在時刻までの時間を加算
-				totalEntryDuration += timeutil.NoNegativeDuration(jstNow.Sub(activity.TakenAt))
+				totalEntryDuration += timeutil.NoNegativeDuration(jstNow.Sub(takenAt))
 			}
 			continue
 		} else if activity.ActivityType == repository.ExitRoomActivity {
-			totalEntryDuration += timeutil.NoNegativeDuration(activity.TakenAt.Sub(lastEnteredTimestamp))
+			totalEntryDuration += timeutil.NoNegativeDuration(takenAt.Sub(lastEnteredTimestamp))
 		}
 	}
 	return totalEntryDuration, nil
@@ -871,7 +895,7 @@ func (app *WorkspaceApp) exitRoom(
 	previousUserDoc *repository.UserDoc,
 	previousWorkSegments []repository.WorkSegmentDoc,
 ) (int, error) {
-	return app.exitRoomAt(ctx, tx, isMemberSeat, previousSeat, previousUserDoc, previousWorkSegments, app.currentTime())
+	return app.exitRoomAt(ctx, tx, isMemberSeat, previousSeat, previousUserDoc, previousWorkSegments, app.timeNotBefore(ctx, previousSeat.CurrentSegmentStartedAt))
 }
 
 // exitRoomAtは座席移動で、旧区間終了と新座席入室に同じ半開区間の遷移境界を使う。
@@ -899,8 +923,7 @@ func (app *WorkspaceApp) exitRoomAt(
 	case repository.BreakState:
 		addedWorkedTimeSec = previousSeat.CumulativeWorkSec
 		// もし直前の休憩で日付を跨いでたら
-		justBreakTimeSec := int(timeutil.NoNegativeDuration(exitDate.Sub(previousSeat.CurrentStateStartedAt)).Seconds())
-		if justBreakTimeSec > timeutil.SecondsOfDay(exitDate) {
+		if timeutil.IsBeforeJSTDayOf(previousSeat.CurrentStateStartedAt, exitDate) {
 			addedDailyWorkedTimeSec = 0
 		} else {
 			addedDailyWorkedTimeSec = previousSeat.DailyCumulativeWorkSec
@@ -909,7 +932,7 @@ func (app *WorkspaceApp) exitRoomAt(
 		justWorkedTimeSec := int(timeutil.NoNegativeDuration(exitDate.Sub(previousSeat.CurrentStateStartedAt)).Seconds())
 		addedWorkedTimeSec = previousSeat.CumulativeWorkSec + justWorkedTimeSec
 		// もし日付変更を跨いで入室してたら、当日の累計時間は日付変更からの時間にする
-		if justWorkedTimeSec > timeutil.SecondsOfDay(exitDate) {
+		if timeutil.IsBeforeJSTDayOf(previousSeat.CurrentStateStartedAt, exitDate) {
 			addedDailyWorkedTimeSec = timeutil.SecondsOfDay(exitDate)
 		} else {
 			addedDailyWorkedTimeSec = previousSeat.DailyCumulativeWorkSec + justWorkedTimeSec
@@ -933,8 +956,8 @@ func (app *WorkspaceApp) exitRoomAt(
 		return 0, fmt.Errorf("in CreateUserActivityDoc: %w", err)
 	}
 	// work segmentログ記録
-	if err := app.Repository.CreateWorkSegmentDoc(ctx, tx, workSegment); err != nil {
-		return 0, fmt.Errorf("in CreateWorkSegmentDoc: %w", err)
+	if err := app.createWorkSegment(ctx, tx, workSegment); err != nil {
+		return 0, fmt.Errorf("in createWorkSegment: %w", err)
 	}
 	// 退室時刻を記録
 	if err := app.Repository.UpdateUserLastExitedDate(tx, previousSeat.UserID, exitDate); err != nil {
@@ -1000,7 +1023,7 @@ func (app *WorkspaceApp) exitRoomAt(
 	}
 
 	// 累計作業時間を更新
-	if err := app.UpdateTotalWorkTime(tx, previousSeat.UserID, previousUserDoc, addedWorkedTimeSec, addedDailyWorkedTimeSec); err != nil {
+	if err := app.UpdateTotalWorkTime(tx, previousSeat.UserID, previousUserDoc, addedWorkedTimeSec, addedDailyWorkedTimeSec, exitDate); err != nil {
 		return 0, fmt.Errorf("in UpdateTotalWorkTime: %w", err)
 	}
 
@@ -1046,7 +1069,7 @@ func (app *WorkspaceApp) moveSeat(
 	previousWorkSegments []repository.WorkSegmentDoc,
 	boundary ...time.Time,
 ) (int, int, error) {
-	jstNow := app.currentTime()
+	jstNow := app.timeNotBefore(ctx, previousSeat.CurrentSegmentStartedAt)
 	if len(boundary) == 1 {
 		jstNow = boundary[0]
 	}

@@ -84,11 +84,6 @@ func (app *WorkspaceApp) enterOrMoveSeat(ctx context.Context, inOption *utils.In
 			return nil
 		}
 
-		// 判定と書き込みに使う時刻は、現在席を確認した後に試行ごとに取得する。
-		// 確認より前の時刻だと、並行して確定した自動退室・休憩復帰より過去の時刻で
-		// 作業区間を記録し、区間の重複や逆転を生む。
-		jstNow := app.currentTime()
-
 		// 入室中に席番号を指定したか、現在と異なるルーム種別を指定した場合は席移動として扱う。
 		// ただし現在座っている席と同じルーム種別・同じ席番号を指定した場合は席移動せず、
 		// 同一席に留まって指定されたオプションのみ更新する。
@@ -147,6 +142,15 @@ func (app *WorkspaceApp) enterOrMoveSeat(ctx context.Context, inOption *utils.In
 			return fmt.Errorf("in ReadUser(): %w", err)
 		}
 
+		// 判定と書き込みに使う時刻は、現在席と利用者を確認した後に試行ごとに取得する。
+		// 確認より前の時刻だと、並行して確定した自動退室・休憩復帰より過去の時刻で
+		// 作業区間を記録し、区間の重複や逆転を生む。
+		recordedAt := userDoc.LastExited
+		if isInRoom {
+			recordedAt = currentSeat.CurrentSegmentStartedAt
+		}
+		jstNow := app.timeNotBefore(ctx, recordedAt)
+
 		// 新規入室のときだけ、作業時間の既定値と席の色を決める。
 		// 席移動では移動元の席と退室後の累計から moveSeat が決め、同じ席に留まる場合はどちらも変えない。
 		var seatAppearance repository.SeatAppearance
@@ -175,9 +179,11 @@ func (app *WorkspaceApp) enterOrMoveSeat(ctx context.Context, inOption *utils.In
 		var totalOrderCount int64
 		var targetMenuItem repository.MenuDoc
 		var orderLimitExceeded bool
+		// 注文の日は、!order と同じく自分の時計で決める。席や区間に合わせた jstNow は翌日になり得て、翌日の注文回数を先に使わせてしまう。
+		orderedAt := app.currentTime()
 		if option.MinWorkOrderOption.IsOrderSet {
 			// メンバーでない場合は、本日の注文回数をチェック
-			totalOrderCount, err = app.Repository.CountUserOrdersOfTheDay(ctx, app.ProcessedUserID, jstNow)
+			totalOrderCount, err = app.Repository.CountUserOrdersOfTheDay(ctx, app.ProcessedUserID, orderedAt)
 			if err != nil {
 				return fmt.Errorf("in CountUserOrdersOfTheDay(): %w", err)
 			}
@@ -223,7 +229,7 @@ func (app *WorkspaceApp) enterOrMoveSeat(ctx context.Context, inOption *utils.In
 					MenuCode:     targetMenuItem.Code,
 					SeatID:       orderSeatID,
 					IsMemberSeat: orderIsMemberSeat,
-					OrderedAt:    jstNow,
+					OrderedAt:    orderedAt,
 				}
 				if err := app.Repository.CreateOrderHistoryDoc(ctx, tx, orderHistoryDoc); err != nil {
 					return fmt.Errorf("in CreateOrderHistoryDoc: %w", err)
@@ -274,8 +280,8 @@ func (app *WorkspaceApp) enterOrMoveSeat(ctx context.Context, inOption *utils.In
 				if err != nil {
 					return fmt.Errorf("in GenerateWorkSegment: %w", err)
 				}
-				if err := app.Repository.CreateWorkSegmentDoc(ctx, tx, workSegment); err != nil {
-					return fmt.Errorf("in CreateWorkSegmentDoc: %w", err)
+				if err := app.createWorkSegment(ctx, tx, workSegment); err != nil {
+					return fmt.Errorf("in createWorkSegment: %w", err)
 				}
 
 				currentSeat.SetWorkName(option.MinWorkOrderOption.WorkName)
@@ -350,7 +356,7 @@ func (app *WorkspaceApp) enterOrMoveSeat(ctx context.Context, inOption *utils.In
 				targetMenuItem.Code,
 				repository.WorkState,
 				userDoc.IsContinuousActive,
-				utils.LastActiveAt(userDoc.LastEntered, userDoc.LastExited, jstNow),
+				utils.LastActiveAt(userDoc.LastEntered, userDoc.LastExited, isInRoom, jstNow),
 				time.Time{},
 				time.Time{},
 				jstNow)
@@ -558,7 +564,7 @@ func (app *WorkspaceApp) Change(ctx context.Context, changeOption *utils.MinWork
 		if err != nil {
 			return fmt.Errorf("failed app.CurrentSeat(): %w", err)
 		}
-		jstNow := app.currentTime()
+		jstNow := app.timeNotBefore(ctx, currentSeat.CurrentSegmentStartedAt)
 
 		// validation
 		if err := app.ValidateChange(*changeOption, currentSeat.State); err != nil {
@@ -573,8 +579,8 @@ func (app *WorkspaceApp) Change(ctx context.Context, changeOption *utils.MinWork
 			if err != nil {
 				return fmt.Errorf("in GenerateWorkSegment: %w", err)
 			}
-			if err := app.Repository.CreateWorkSegmentDoc(ctx, tx, workSegment); err != nil {
-				return fmt.Errorf("in CreateWorkSegmentDoc: %w", err)
+			if err := app.createWorkSegment(ctx, tx, workSegment); err != nil {
+				return fmt.Errorf("in createWorkSegment: %w", err)
 			}
 
 			// seatを更新
@@ -822,7 +828,7 @@ func (app *WorkspaceApp) Break(ctx context.Context, breakOption *utils.BreakOpti
 			return nil
 		}
 
-		jstNow := app.currentTime()
+		jstNow := app.timeNotBefore(ctx, currentSeat.CurrentSegmentStartedAt)
 
 		// 前回の入室または再開から、最低休憩間隔経っているか？
 		currentWorkedMin := int(timeutil.NoNegativeDuration(jstNow.Sub(currentSeat.CurrentStateStartedAt)).Minutes())
@@ -845,8 +851,8 @@ func (app *WorkspaceApp) Break(ctx context.Context, breakOption *utils.BreakOpti
 			if err != nil {
 				return fmt.Errorf("in GenerateWorkSegment: %w", err)
 			}
-			if err := app.Repository.CreateWorkSegmentDoc(ctx, tx, workSegment); err != nil {
-				return fmt.Errorf("in CreateWorkSegmentDoc: %w", err)
+			if err := app.createWorkSegment(ctx, tx, workSegment); err != nil {
+				return fmt.Errorf("in createWorkSegment: %w", err)
 			}
 		}
 
@@ -919,7 +925,7 @@ func (app *WorkspaceApp) Resume(ctx context.Context, resumeOption *utils.WorkNam
 
 		// 自動退室予定（Until）に達した席は再開させず、次の自動退室に任せる。
 		// 再開させると、Until から自動退室までの時間が作業時間に余分に加算される。
-		jstNow := app.currentTime()
+		jstNow := app.timeNotBefore(ctx, currentSeat.CurrentSegmentStartedAt)
 		until := currentSeat.Until
 		if !jstNow.Before(until) {
 			result.Add(usecase.ResumeExitDue{})
@@ -934,8 +940,8 @@ func (app *WorkspaceApp) Resume(ctx context.Context, resumeOption *utils.WorkNam
 				return fmt.Errorf("in GenerateWorkSegment: %w", err)
 			}
 
-			if err := app.Repository.CreateWorkSegmentDoc(ctx, tx, breakSegment); err != nil {
-				return fmt.Errorf("in CreateWorkSegmentDoc: %w", err)
+			if err := app.createWorkSegment(ctx, tx, breakSegment); err != nil {
+				return fmt.Errorf("in createWorkSegment: %w", err)
 			}
 		}
 
@@ -1102,7 +1108,7 @@ func (app *WorkspaceApp) Clear(ctx context.Context) error {
 		if err != nil {
 			return fmt.Errorf("failed app.CurrentSeat(): %w", err)
 		}
-		jstNow := app.currentTime()
+		jstNow := app.timeNotBefore(ctx, seat.CurrentSegmentStartedAt)
 
 		// これ以降は書き込みのみ
 
@@ -1112,8 +1118,8 @@ func (app *WorkspaceApp) Clear(ctx context.Context) error {
 			if err != nil {
 				return fmt.Errorf("in GenerateWorkSegment: %w", err)
 			}
-			if err := app.Repository.CreateWorkSegmentDoc(ctx, tx, workSegment); err != nil {
-				return fmt.Errorf("in CreateWorkSegmentDoc: %w", err)
+			if err := app.createWorkSegment(ctx, tx, workSegment); err != nil {
+				return fmt.Errorf("in createWorkSegment: %w", err)
 			}
 		}
 
