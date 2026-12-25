@@ -353,8 +353,23 @@ PC の再起動・回線切れ・プロセスの終了・固まりで Bot が止
 - `transfer-bq` のやり直し: 失敗した日は、当日中（JST）に手動で実行し直せる。BigQuery の履歴の表にすでにある行は、文書のパス（`__key__.path`）で見分けて飛ばすので、片方の種類だけ書き込んだ後の失敗でも重複しない
   - 前の実行と、その BigQuery のジョブが終わってからやり直す。同時に動くと、行が重複したり、途中で失敗したりすることがある
   - やり直しは、その日のエクスポートの中身を書き込む。利用者データの削除に対応している間と、対応した日は、[削除の手順](../docs/mypage/support-delete.md)で確かめるまでやり直さない
+  - 前のジョブ（`reset-daily-total`・`update-rp`）の失敗で `transfer-bq` が始まらなかった日も、転送されていない。`transfer-bq` は前のジョブの結果を使わないので、前のジョブの復旧を待たず、同じ日のうちに手動で実行する。実行には、CDK の出力 `ManualTransferBqStateMachineArn` のステートマシンを使う（定時のステートマシンは、`transfer-bq` だけを実行できない）
+  - 手動の実行の成否は、ステートマシン全体の表示だけで決めず、実行履歴の `manual-transfer-bq` のタスクが成功し、そのログに `successfully transfer yesterday's user activities and order history to bigquery.` があることで確かめる
+  - 日付が変わる直前（JST）には始めない。処理の途中で0時をまたぐと、転送する対象日がずれ、入らなかった日が成功として記録されることがある。その日は、下の「転送が抜けた日」の知らせにも出ない
   - 転送するのは、実行した日の前日の分だけ。日付が変わった後にやり直しても、失敗した日に転送するはずだった分は入らない
   - 前からある重複は消さない。文書のパスが NULL の行は見分けられないので、飛ばさずに書き込む
+- 転送が抜けた日: 日付が変わるまでにやり直せなかった日の分は、BigQuery に入らない。その後の `transfer-bq` が最後まで成功すると、「成功の記録がない対象日があります」とオーナーの Discord へ知らせる
+  - 抜けた日の行も、Firestore の保持期間（`collection-history-retention-days`）を過ぎると消える。N 日なら、対象日の N+1 日後以降に成功した処理で消える
+  - 転送は終わり、その後の古い履歴の削除か、成功の記録だけが失敗した日も知らせに入る。次のコマンド（読み取りだけ）で Firestore と BigQuery の日別の件数を比べ、その日の `transfer-bq` の実行ログと合わせて判断する
+
+    ```sh
+    # system/ で実行。system/.env が必要（空でも可）。認証情報は対象環境のファイルを指定する
+    CREDENTIAL_FILE_LOCATION=/path/to/credentials.json \
+      go run ./cmd/history-transfer-gap-audit --from YYYY-MM-DD
+    ```
+
+  - 件数の違いは調べる手がかりになるが、件数が同じでも、行がすべて一致する証明にはならない。Firestore の行が消えた後は、件数も比べられない
+  - 抜けた日を指定して転送するコマンドはない。Firestore のエクスポートを手作業で BigQuery に読み込んで補わない。利用者の依頼で削除した行が戻るおそれがある
 - Google Cloud認証: AWS Task RoleからWorkload Identity Federation (WIF)で既存Service Accountをimpersonate
 - ネットワーク: Public Subnet, Public IP割当, HTTPS/DNS/ECS Task credential endpointへの最小egress
 - ログ: CloudWatch Logs（ECS/Step Functions/Lambda）
