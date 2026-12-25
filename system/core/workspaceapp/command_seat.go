@@ -349,8 +349,7 @@ func (app *WorkspaceApp) enterOrMoveSeat(ctx context.Context, inOption *utils.In
 
 					if requestedUntil.Before(jstNow) {
 						// もし現在時刻が指定時間を経過していたら却下
-						remainingBreakDuration := currentSeat.CurrentStateUntil.Sub(jstNow)
-						replyMessage += i18nmsg.CommandChangeBreakDurationBefore(option.MinWorkOrderOption.DurationMin, int(realtimeBreakDuration.Minutes()), int(remainingBreakDuration.Minutes()))
+						replyMessage += i18nmsg.CommandChangeBreakDurationBefore(option.MinWorkOrderOption.DurationMin, int(realtimeBreakDuration.Minutes()), currentSeat.RemainingBreakMin(jstNow))
 					} else if requestedUntil.After(currentSeat.Until) {
 						// 休憩の終了予定は自動退室予定（Until）を超えられないため、休憩時間の変更だけを見送る。
 						// !in の時間指定は作業時間の範囲で検証される。
@@ -695,11 +694,10 @@ func (app *WorkspaceApp) Change(ctx context.Context, changeOption *utils.MinWork
 
 				if requestedUntil.Before(jstNow) {
 					// もし現在時刻が指定時間を経過していたら却下
-					remainingBreakDuration := currentSeat.CurrentStateUntil.Sub(jstNow)
 					result.Add(usecase.ChangeBreakDurationRejectedBefore{
 						RequestedMin:             changeOption.DurationMin,
 						RealtimeBreakDurationMin: int(realtimeBreakDuration.Minutes()),
-						RemainingBreakMin:        int(remainingBreakDuration.Minutes()),
+						RemainingBreakMin:        currentSeat.RemainingBreakMin(jstNow),
 					})
 				} else if requestedUntil.After(currentSeat.Until) {
 					// 休憩の終了予定は自動退室予定（Until）を超えられないため、休憩時間の変更だけを見送る
