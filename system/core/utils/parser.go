@@ -118,7 +118,7 @@ func ParseCommandWithOptions(fullString string, isMember bool, opts ParseOptions
 			}, ""
 		default: // !席番号 or 間違いコマンド
 			// "!席番号" or "/席番号" かも（`!+1` と `!-0` は席番号とみなさない）
-			if number := commandToken[1:]; strings.HasPrefix(number, "+") || strings.HasPrefix(number, "-0") {
+			if number := commandToken[1:]; strings.HasPrefix(number, "+") || (strings.HasPrefix(number, "-") && strings.Trim(number, "-0") == "") {
 				return &CommandDetails{CommandType: InvalidCommand}, ""
 			}
 			if num, err := strconv.Atoi(strings.TrimPrefix(commandToken, CommandPrefix)); err == nil {

@@ -62,14 +62,26 @@ func FuzzParseCommand(f *testing.F) {
 }
 
 func TestParseCommand_ReportKeepsMessageAsWritten(t *testing.T) {
-	got, _ := ParseCommand("！report　5 m 先で w=1 と o-chem", false)
-	assert.Equal(t, "!report 5 m 先で w=1 と o-chem", got.ReportOption.Message)
+	for input, want := range map[string]string{
+		"！report　5 m 先で w=1 と o-chem":         "!report 5 m 先で w=1 と o-chem",
+		"！\u0085RePoRt\u2003👩\u200d🔬 w＝1 !in": "!RePoRt 👩\u200d🔬 w＝1 !in",
+		"!report:_commandIn0: 本文":             "!report :_commandIn0: 本文",
+	} {
+		got, _ := ParseCommand(input, true)
+		assert.Equal(t, want, got.ReportOption.Message, "%q", input)
+	}
 }
 
 func TestParseCommand_SignedNumberIsNotSeatNumber(t *testing.T) {
 	for _, input := range []string{"!+1", "/+5", "!-0", "!+1 わかる"} {
 		got, _ := ParseCommand(input, false)
 		assert.Equal(t, InvalidCommand, got.CommandType, input)
+	}
+	// 負の数には、席番号として使えないことを案内する。
+	for input, want := range map[string]int{"!-1": -1, "!-01": -1} {
+		got, _ := ParseCommand(input, false)
+		assert.Equal(t, In, got.CommandType, input)
+		assert.Equal(t, want, got.InOption.SeatID, input)
 	}
 }
 
