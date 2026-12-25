@@ -8,7 +8,7 @@ function CrashPage() {
 			<section className="card" role="alert">
 				<h1>画面を表示できませんでした</h1>
 				<p>
-					再読み込みしても直らないときは、お問い合わせからご連絡ください。作業記録が消えたわけではありません。
+					まずは再読み込みをお試しください。直らない場合は、お問い合わせからご連絡ください。保存済みの作業記録には影響ありません。
 				</p>
 				<div className="hero-links">
 					<button
