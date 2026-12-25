@@ -891,3 +891,18 @@ func TestParseInHyphenOptionKeepsMeaning(t *testing.T) {
 		})
 	}
 }
+
+// `-` でつないだ on と off も、いつもの作業時間の取り消しとして読む。
+func TestParseMyResetsStudyMinWithHyphenatedOnOff(t *testing.T) {
+	for input, want := range map[string]string{
+		"!my min-off":           "!my min off",
+		"!my m-on":              "!my min on",
+		"!my min-off color ピンク": "!my min off color ピンク",
+	} {
+		got, message := ParseCommand(input, false)
+		assert.Empty(t, message, input)
+		expected, _ := ParseCommand(want, false)
+		assert.NotEmpty(t, expected.MyOptions, input)
+		assert.Equal(t, expected, got, input)
+	}
+}

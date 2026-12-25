@@ -19,9 +19,10 @@ var (
 	leadingNumberRegex = regexp.MustCompile(commandPrefixPattern + `[0-9０-９]+`)
 
 	// hyphenOptionRegex は、`-` で値を区切った時間か注文のオプションの1語。値は、続く空白の後ろにあってもよい。
-	// `o-level` や `m-1の練習` のような作業名をオプションと読まないよう、`-` の後ろが数字だけの語に限る。
+	// `o-level` や `m-1の練習` のような作業名をオプションと読まないよう、`-` の後ろが数字か on・off だけの語に限る。
 	// 全角の数字と `分` は値として読めないが、作業名にせず、時間や番号の書き方の誤りとして案内するために含める。
-	hyphenOptionRegex = regexp.MustCompile(`^(min|m|order|o)-([+-]?[0-9０-９]+分?)?$`)
+	// on と off は、`!my min-off` の取り消しとして読む。
+	hyphenOptionRegex = regexp.MustCompile(`^(min|m|order|o)-([+-]?[0-9０-９]+分?|on|off)?$`)
 )
 
 // ParseCommand コマンドを解析
