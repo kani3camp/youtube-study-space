@@ -581,7 +581,7 @@ func TestFailedMetadataRefreshBacksOffPerAccountState(t *testing.T) {
 	require.Equal(t, 3, refreshes, "a changed account state must be refreshed immediately")
 }
 
-func TestMetadataGateAndConfirmedMissingAreRecheckedOnEveryUncachedRequest(t *testing.T) {
+func TestMetadataGateIsRecheckedOnEveryUncachedRequest(t *testing.T) {
 	start := workFixture().AsOf
 	for _, test := range []struct {
 		name string
@@ -590,7 +590,6 @@ func TestMetadataGateAndConfirmedMissingAreRecheckedOnEveryUncachedRequest(t *te
 		{"restricted", &accessGateError{cause: apiError("SERVICE_ACCESS_RESTRICTED")}},
 		{"gate-unavailable", fmt.Errorf("save public metadata: %w", &accessGateError{cause: apiError("TEMPORARY_UNAVAILABLE")})},
 		{"reconsent", apiError("PRIVACY_RECONSENT_REQUIRED")},
-		{"confirmed-missing", errors.Join(ErrPublicChannelMissing, errors.New("synthetic failed clear"))},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			now := start
@@ -613,19 +612,11 @@ func TestMetadataGateAndConfirmedMissingAreRecheckedOnEveryUncachedRequest(t *te
 			for i := range 2 {
 				now = start.Add(time.Duration(i) * 31 * time.Second)
 				response, err := b.get(context.Background(), testAuthorizedWebAccount("synthetic", account))
-				if test.name == "confirmed-missing" {
-					require.NoError(t, err)
-					require.Nil(t, response.Account.Data)
-					require.Equal(t, MetadataTooOld, *response.Account.ReasonCode)
-					continue
-				}
 				require.True(t, metadataGateError(err), "error=%v", err)
 				require.True(t, response.GeneratedAt.IsZero())
 			}
-			require.Equal(t, 2, refreshes, "gate and absence verdicts must never be skipped by the failure backoff")
-			if test.name != "confirmed-missing" {
-				require.Zero(t, reads)
-			}
+			require.Equal(t, 2, refreshes, "gate verdicts must never be skipped by the failure backoff")
+			require.Zero(t, reads)
 		})
 	}
 }

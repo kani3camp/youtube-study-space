@@ -23,8 +23,13 @@ type (
 		response       Response
 		accountVersion string
 	}
-	metadataFailure struct {
-		at             time.Time
+	// metadataOutcome は、次の再取得まで待つ理由になる直近の結果。
+	metadataOutcome struct {
+		at   time.Time
+		wait time.Duration
+		// チャンネル不在を確かめた結果だけ true にする。取得や保存の失敗では false。
+		absent         bool
+		linkGeneration string
 		accountVersion string
 	}
 	MetadataRefresher interface {
@@ -42,8 +47,8 @@ type BFF struct {
 	mu          sync.Mutex
 	cache       map[cacheKey]cachedAggregate
 	flights     map[string]*metadataFlight
-	// 認可エラーやチャンネル不在以外の理由で失敗したメタデータ再取得を UID ごとに記録する。
-	metadataFailures map[string]metadataFailure
+	// メタデータ再取得の失敗とチャンネル不在を UID ごとに記録する。認可エラーは記録しない。
+	metadataOutcomes map[string]metadataOutcome
 }
 
 const (
@@ -53,6 +58,9 @@ const (
 	metadataRefreshTimeout = 3 * time.Second
 	// 再取得が失敗した際、キャッシュされない後続リクエストで毎回再試行しないための待機期間。
 	metadataRefreshBackoff = 5 * time.Minute
+	// チャンネル不在を確かめて消去まで終えた後、次に確かめるまでの期間。
+	// 戻ったチャンネルが表示に戻るまでの遅れにもなるため、通常の再取得の 24 時間より短くする。
+	metadataAbsenceInterval = time.Hour
 )
 
 func (b *BFF) cacheHit(key cacheKey, now time.Time, account WebAccount) (Response, bool) {
@@ -142,12 +150,20 @@ func (b *BFF) get(ctx context.Context, authorized authorizedWebAccount) (Respons
 				if value, ok := b.cacheHit(key, b.Now().UTC(), account); ok {
 					return value, nil
 				}
-				if b.Metadata != nil && (account.MetadataFetchedAt.IsZero() || b.Now().Sub(account.MetadataFetchedAt) >= 24*time.Hour) && !b.metadataBackingOff(uid, account) {
+				refreshDue := b.Metadata != nil && (account.MetadataFetchedAt.IsZero() || b.Now().Sub(account.MetadataFetchedAt) >= 24*time.Hour)
+				if refreshDue {
+					waiting, absent := b.metadataWaiting(uid, account)
+					if absent {
+						account = withoutMetadata(account)
+					}
+					refreshDue = !waiting
+				}
+				if refreshDue {
 					// 再取得は共有処理の期限内に収め、応答の待ち時間を延ばさない。
 					// 作業スナップショットの読み取り用に、残り時間の半分以上を残しておく。
 					metadataCtx, stop := context.WithTimeout(workCtx, min(metadataRefreshTimeout, time.Until(workDeadline)/2))
 					refreshed, err := b.Metadata.Refresh(metadataCtx, uid, account)
-					b.recordMetadataRefresh(uid, account, err)
+					b.recordMetadataRefresh(uid, account, refreshed, err)
 					if err == nil {
 						account = refreshed
 					} else if metadataGateError(err) {
@@ -159,9 +175,7 @@ func (b *BFF) get(ctx context.Context, authorized authorizedWebAccount) (Respons
 						return Response{}, gateErr
 					} else if errors.Is(err, ErrPublicChannelMissing) {
 						// Firestore 上の消去に失敗しても、不在が確認されたチャンネルの表示はここで止める。
-						account.DisplayName = ""
-						account.Handle, account.AvatarURL = nil, nil
-						account.MetadataFetchedAt = time.Time{}
+						account = withoutMetadata(account)
 					}
 					stop()
 				}
@@ -243,52 +257,92 @@ func (b *BFF) acquireFlight(key string) (*metadataFlight, bool) {
 	return flight, true
 }
 
-// metadataBackingOff は、同じアカウント状態で直近に再取得が失敗していれば true を返す。
+// metadataWaiting は、直近の結果により今は再取得しないなら waiting を true にする。
+// 待つ理由がチャンネル不在なら absent も true にし、保存先に残っている公開情報も表示させない。
 // 再取得を省略しても、既存の 24 時間・30 日判定に基づいてアカウント情報を表示できる
 // （アクセス状態は HTTP 入口で毎回検証済みのため、メタデータが新しい場合と同様に扱える）。
-func (b *BFF) metadataBackingOff(uid string, account WebAccount) bool {
+func (b *BFF) metadataWaiting(uid string, account WebAccount) (waiting, absent bool) {
 	now := b.Now().UTC()
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	failure, ok := b.metadataFailures[uid]
+	outcome, ok := b.metadataOutcomes[uid]
 	if !ok {
-		return false
+		return false, false
 	}
-	if failure.accountVersion != metadataAccountVersion(account) || now.Before(failure.at) || now.Sub(failure.at) >= metadataRefreshBackoff {
-		delete(b.metadataFailures, uid)
-		return false
+	if !outcome.appliesTo(account) || !outcome.active(now) {
+		delete(b.metadataOutcomes, uid)
+		return false, false
 	}
-	return true
+	return true, outcome.absent
 }
 
-// recordMetadataRefresh は、通常の取得・保存失敗だけをバックオフ対象として記録する。
-// 認可エラーやチャンネル不在時は待機せず、次のリクエストでも毎回再取得して判定し直す。
-func (b *BFF) recordMetadataRefresh(uid string, account WebAccount, err error) {
+func (o metadataOutcome) active(now time.Time) bool {
+	return !now.Before(o.at) && now.Sub(o.at) < o.wait
+}
+
+// 不在は YouTube 側の状態なので、公開情報と関係しない文書の更新では確かめ直さず、連携の世代だけを照合する。
+// 失敗は文書の競合でも起きるため、アカウント状態が変われば待たずに試す。
+func (o metadataOutcome) appliesTo(account WebAccount) bool {
+	if o.absent {
+		return o.linkGeneration == account.LinkGeneration
+	}
+	return o.accountVersion == metadataAccountVersion(account)
+}
+
+// recordMetadataRefresh は、チャンネル不在と、通常の取得・保存失敗を記録する。
+// 認可エラーでは待機せず、次のリクエストでも毎回再取得して判定し直す。
+func (b *BFF) recordMetadataRefresh(uid string, account, refreshed WebAccount, err error) {
 	now := b.Now().UTC()
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if err == nil || metadataGateError(err) || errors.Is(err, ErrPublicChannelMissing) {
-		delete(b.metadataFailures, uid)
+	outcome := metadataOutcome{at: now, wait: metadataRefreshBackoff, linkGeneration: account.LinkGeneration, accountVersion: metadataAccountVersion(account)}
+	switch {
+	case metadataGateError(err):
+		delete(b.metadataOutcomes, uid)
 		return
+	case err == nil && metadataEmpty(refreshed):
+		// 再取得が成功して空になるのは、不在を確かめて消去まで終えた場合だけである。
+		outcome.absent, outcome.wait = true, metadataAbsenceInterval
+	case err == nil:
+		delete(b.metadataOutcomes, uid)
+		return
+	default:
+		if previous := b.metadataOutcomes[uid]; previous.absent && previous.appliesTo(account) && previous.active(now) {
+			// 同時に進んだ別の読み取りの失敗で、確かめた不在の期間を短くしない。
+			return
+		}
+		// 不在を確かめても消去に失敗した場合は、公開情報を長く残さないよう通常の失敗と同じ間隔でやり直す。
+		outcome.absent = errors.Is(err, ErrPublicChannelMissing)
 	}
-	if b.metadataFailures == nil {
-		b.metadataFailures = make(map[string]metadataFailure)
+	if b.metadataOutcomes == nil {
+		b.metadataOutcomes = make(map[string]metadataOutcome)
 	}
-	if _, ok := b.metadataFailures[uid]; !ok && len(b.metadataFailures) >= 1024 {
-		for victim, failure := range b.metadataFailures {
-			if now.Before(failure.at) || now.Sub(failure.at) >= metadataRefreshBackoff {
-				delete(b.metadataFailures, victim)
+	if _, ok := b.metadataOutcomes[uid]; !ok && len(b.metadataOutcomes) >= 1024 {
+		for victim, previous := range b.metadataOutcomes {
+			if !previous.active(now) {
+				delete(b.metadataOutcomes, victim)
 			}
 		}
 		// 上限時に1件を追い出しても、そのuidの再取得が1回増えるだけである。
-		for victim := range b.metadataFailures {
-			if len(b.metadataFailures) < 1024 {
+		for victim := range b.metadataOutcomes {
+			if len(b.metadataOutcomes) < 1024 {
 				break
 			}
-			delete(b.metadataFailures, victim)
+			delete(b.metadataOutcomes, victim)
 		}
 	}
-	b.metadataFailures[uid] = metadataFailure{at: now, accountVersion: metadataAccountVersion(account)}
+	b.metadataOutcomes[uid] = outcome
+}
+
+func metadataEmpty(account WebAccount) bool {
+	return account.DisplayName == "" && account.Handle == nil && account.AvatarURL == nil && account.MetadataFetchedAt.IsZero()
+}
+
+func withoutMetadata(account WebAccount) WebAccount {
+	account.DisplayName = ""
+	account.Handle, account.AvatarURL = nil, nil
+	account.MetadataFetchedAt = time.Time{}
+	return account
 }
 
 func minDeadline(a, b time.Time) time.Time {
