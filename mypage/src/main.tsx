@@ -1,6 +1,7 @@
 import { RouterProvider } from '@tanstack/react-router'
 import { createRoot } from 'react-dom/client'
 import { createApp } from './app'
+import { withCrashPage } from './crash-page'
 import { initializeRuntime } from './firebase'
 import { configuredPrivacy, type TagWindow } from './ga4-loader'
 import { removeStaticHome, staticHomeID } from './static-home-marker'
@@ -8,13 +9,15 @@ import './style.css'
 
 const root = document.getElementById('root')
 if (root) {
-	const router = createApp(
-		initializeRuntime(),
-		undefined,
-		configuredPrivacy(
-			import.meta.env,
-			window as unknown as TagWindow,
-			document,
+	const router = withCrashPage(
+		createApp(
+			initializeRuntime(),
+			undefined,
+			configuredPrivacy(
+				import.meta.env,
+				window as unknown as TagWindow,
+				document,
+			),
 		),
 	)
 	// 「/」のHTMLには、JavaScriptなしで読める静的トップが#rootの外にある。
