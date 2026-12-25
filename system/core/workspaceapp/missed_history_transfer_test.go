@@ -41,8 +41,9 @@ func TestMissedHistoryTransferNotice(t *testing.T) {
 				return
 			}
 			require.Len(t, bot.messages, 1)
-			assert.Contains(t, bot.messages[0], tc.wantPeriod)
-			assert.Contains(t, bot.messages[0], "保持期間（5日）")
+			assert.Equal(t, "BigQuery への履歴の転送で、成功の記録がない対象日があります: "+tc.wantPeriod+"\n"+
+				"自動では補われず、Firestore の元の行は保持期間（5日）を過ぎたものから通常どおり消えます。\n"+
+				"確かめ方は system/README.md の「転送が抜けた日」を見てください。", bot.messages[0])
 		})
 	}
 }

@@ -466,7 +466,6 @@ func (app *WorkspaceApp) BackupCollectionHistoryFromGcsToBigquery(ctx context.Co
 	if err := transfer(ctx, clientOption); err != nil {
 		return fmt.Errorf("transfer yesterday's collection history to BigQuery: %w", err)
 	}
-	app.notifyMissedHistoryTransfer(ctx, previousDate, now)
 
 	// 一定期間前のライブチャットおよびユーザー行動ログを削除
 	retentionFromDate := collectionHistoryRetentionCutoff(now, app.Configs.Constants.CollectionHistoryRetentionDays)
@@ -485,6 +484,7 @@ func (app *WorkspaceApp) BackupCollectionHistoryFromGcsToBigquery(ctx context.Co
 	if err := app.Repository.UpdateLastTransferCollectionHistoryBigquery(ctx, now); err != nil {
 		return fmt.Errorf("in UpdateLastTransferCollectionHistoryBigquery(): %w", err)
 	}
+	app.notifyMissedHistoryTransfer(ctx, previousDate, now)
 	return nil
 }
 
@@ -506,7 +506,10 @@ func startOfJSTDay(t time.Time) time.Time {
 }
 
 // notifyMissedHistoryTransfer は、転送の成功が記録されていない日があればオーナーへ知らせる。抜けた日の転送も、
-// 古い履歴の削除の延期もしない。最終転送日時を更新すると抜けを見分けられなくなるので、更新の前に呼ぶ。
+// 古い履歴の削除の延期もしない。lastSuccess には、今回の更新より前に読んだ最終転送日時を渡す。
+//
+// 削除と最終転送日時の更新が終わってから呼ぶ。先に送ると、その後の失敗をやり直すたびに同じ日を知らせ、
+// 送信の待ち時間が削除と更新に使える時間を減らす。送信に失敗しても、日次の処理は成功のまま終える。
 //
 // NOTE: 定時の実行では MessageToOwner が実行ログにだけ出るため、Discord へ直接送る。
 // 転送の後の削除か記録だけが失敗した日も、成功の記録がないので含まれる。
@@ -520,8 +523,8 @@ func (app *WorkspaceApp) notifyMissedHistoryTransfer(ctx context.Context, lastSu
 		period += "〜" + first.AddDate(0, 0, days-1).Format(time.DateOnly)
 	}
 	slog.WarnContext(ctx, "history transfer has days without a recorded success", "period", period, "days", days)
-	message := fmt.Sprintf("BigQuery への履歴の転送で、成功の記録がない日があります: %s（%d日分）。自動では補われず、"+
-		"Firestore の元の行は、保持期間（%d日）を過ぎたものから通常どおり消えます。"+
+	message := fmt.Sprintf("BigQuery への履歴の転送で、成功の記録がない対象日があります: %s（%d日分）\n"+
+		"自動では補われず、Firestore の元の行は保持期間（%d日）を過ぎたものから通常どおり消えます。\n"+
 		"確かめ方は system/README.md の「転送が抜けた日」を見てください。",
 		period, days, app.Configs.Constants.CollectionHistoryRetentionDays)
 	if err := app.MessageToOwnerOrError(ctx, message); err != nil {
