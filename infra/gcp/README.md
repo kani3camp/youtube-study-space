@@ -197,6 +197,24 @@ MyPage の公開メタデータを削除する 2 つの Cloud Run Job（`mypage-
 
 無効にするときは入力を `false` に戻します。5 件の `delete` になるため、同じ PR の `normal-operations.json` に各アドレスと `["delete"]` を記載します。
 
+## MyPage が使えないときのアラート
+
+マイページが全員に使えなくなったとき、各環境の主要メール通知先へ知らせるアラートを、両 root の `module.mypage_outage_alerts` で定義しています。知らせは「外から見て応答しない」と「API の 5xx が続く」の 2 つです。条件と値の理由は [モジュールの README](modules/mypage-outage-alerts/README.md)、届いた後の動き方は[急いで止める・戻す](../../docs/mypage/release/e2e.md#急いで止める戻す)を参照してください。
+
+- 有効化は非秘密の入力 `mypage_outage_alerts_enabled`（既定 `false`）を、その環境の `normal.tfvars.json` に `true` で記載する通常変更です。既定のままなら、Plan は変わりません。
+- 有効化には、Terraform が所有する主要メール通知先（managed 入力の `manage_primary_email=true`）が必要です。欠けていれば入力の検証で Plan が止まります。
+- 有効にした Plan は `google_monitoring_uptime_check_config` 1 件と `google_monitoring_alert_policy` 2 件の `create` だけです。使う権限（`monitoring.uptimeCheckConfigs.*`・`monitoring.alertPolicies.*`）は、ソースで定義した通常の Plan 用・Apply 用ロールの範囲にあります。
+
+手順は両環境で同じです。DEV を終えてから本番へ進みます。
+
+1. 公開ホスト（DEV は `https://test--study-space.web.app`、本番は `https://moku.work`）の `/api/public/mypage-status` を開き、`maintenanceEnabled` を含む JSON が返ることを確かめます。本番では、主要メール通知先の採用と事後 no-op も先に終えます。
+2. `normal.tfvars.json` に `"mypage_outage_alerts_enabled": true` を記載する PR を作ります。DEV はそのブランチから、本番は `main` へ取り込んだ後に `Terraform`（`component=core`、`operation=plan`）を実行し、上記の `create` 3 件だけであることを確かめます。
+3. 同じ HEAD から `operation=apply` を実行し、事後 full-root no-op を確認します。
+4. Cloud Monitoring の「稼働時間チェック」で、3 か所とも成功していることを確かめます。
+5. DEV では、[API だけ止める練習](../../docs/mypage/release/e2e.md#緊急遮断と復旧のリハーサル未実施)と合わせて「応答しない」のメールが届き、戻すと閉じたメールが届くことを確かめます。no-op や有効なポリシーは、メールの到達を証明しません。
+
+自分で長く止めるときや、メンテナンス中に「5xx が続く」が鳴るときは、Cloud Monitoring のスヌーズに終わりの時刻を付けて止めます。無効にするときは入力を `false` に戻し、同じ PR の `normal-operations.json` に 3 件のアドレスと `["delete"]` を記載します。
+
 ## MyPage リクエスト URL のログ除外（S04）
 
 `mypage-api` のリクエストログから OAuth コールバック URL とクエリ付き `/api/` URL を除く既存の除外 `mypage-sensitive-request-url`（`_Default` sink）を、両 root の `module.mypage_request_log_exclusion` で定義しています。filter と不変条件は [モジュールの README](modules/mypage-request-log-exclusion/README.md) を参照してください。
@@ -283,6 +301,7 @@ python3 -B infra/gcp/tests/test_terraform_normal_ops.py
 python3 -B infra/gcp/tests/test_terraform_normal_ops_native.py
 python3 -B infra/gcp/tests/test_primary_email_adoption.py
 python3 -B infra/gcp/tests/test_mypage_metadata_cleanup_alerts.py
+python3 -B infra/gcp/tests/test_mypage_outage_alerts.py
 python3 -B infra/gcp/tests/test_mypage_request_log_exclusion.py
 terraform fmt -check -recursive infra/gcp
 for env in dev prod; do

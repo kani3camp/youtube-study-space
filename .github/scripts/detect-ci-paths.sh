@@ -159,6 +159,10 @@ classify_path() {
 				docs/mypage/release/backend-ci.md|docs/mypage/release/metadata-monitoring.md|docs/mypage/release/public-config.example.json)
 					gcp_terraform=true
 					;;
+				# The outage alert contract test reads the public status path and the stop procedure.
+				docs/mypage/openapi.yaml|docs/mypage/release/e2e.md)
+					gcp_terraform=true
+					;;
 			esac
 			matched=true
 			;;

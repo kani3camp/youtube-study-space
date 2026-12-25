@@ -52,11 +52,11 @@ assert_exact_groups firestore_integration firebase/firestore.indexes.json
 assert_exact_groups youtube_monitor youtube-monitor/src/app.ts
 assert_exact_groups mypage mypage/src/main.tsx
 assert_exact_groups mypage mypage/package.json
-assert_exact_groups mypage docs/mypage/openapi.yaml
+assert_exact_groups "mypage gcp_terraform" docs/mypage/openapi.yaml
 assert_exact_groups "mypage system" docs/mypage/fixtures/available.json
 assert_exact_groups "mypage system" docs/mypage/fixtures/month/current.json
 assert_exact_groups "mypage firestore_integration" docs/mypage/query-index.json
-for path in backend-ci.md metadata-monitoring.md public-config.example.json; do
+for path in backend-ci.md e2e.md metadata-monitoring.md public-config.example.json; do
 	assert_exact_groups "mypage gcp_terraform" "docs/mypage/release/$path"
 done
 assert_exact_groups mypage docs/mypage/release/README.md
@@ -94,10 +94,13 @@ assert_exact_groups gcp_terraform infra/gcp/scripts/monitor_auth.py
 assert_exact_groups gcp_terraform infra/gcp/scripts/primary_email_adoption.py
 assert_exact_groups gcp_terraform infra/gcp/tests/test_primary_email_adoption.py
 assert_exact_groups gcp_terraform infra/gcp/tests/test_mypage_metadata_cleanup_alerts.py
+assert_exact_groups gcp_terraform infra/gcp/tests/test_mypage_outage_alerts.py
 assert_exact_groups gcp_terraform infra/gcp/scripts/mypage_request_log_exclusion.py
 assert_exact_groups gcp_terraform infra/gcp/tests/test_mypage_request_log_exclusion.py
 assert_exact_groups gcp_terraform infra/gcp/modules/mypage-metadata-cleanup-alerts/main.tf
 assert_exact_groups gcp_terraform infra/gcp/environments/prod/mypage-metadata-cleanup-alerts.tf
+assert_exact_groups gcp_terraform infra/gcp/modules/mypage-outage-alerts/main.tf
+assert_exact_groups gcp_terraform infra/gcp/environments/prod/mypage-outage-alerts.tf
 assert_exact_groups gcp_terraform infra/gcp/environments/prod/main.tf
 assert_exact_groups "gcp_terraform mypage" infra/mypage-platform/environments/dev/main.tf
 assert_exact_groups "gcp_terraform mypage" infra/mypage-platform/environments/prod/terraform.tfvars.example
