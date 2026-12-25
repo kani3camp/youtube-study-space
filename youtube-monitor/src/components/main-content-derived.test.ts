@@ -152,6 +152,28 @@ describe('buildLayoutPageProps', () => {
 		expect(generalLayout).not.toHaveProperty('display')
 		expect(memberLayout).not.toHaveProperty('display')
 	})
+
+	test('continues seat IDs into the next room and keeps the last seat of each room', () => {
+		const pages = buildLayoutPageProps({
+			generalLayouts: [roomLayoutWithSeats(2), roomLayoutWithSeats(3)],
+			memberLayouts: [],
+			generalSeats: [1, 2, 3, 4, 5].map(seatWithId),
+			memberSeats: [],
+			membershipEnabled: false,
+			menuImageMap: new Map(),
+			displayedPageIndex: 0,
+		})
+
+		expect(
+			pages.map(({ firstSeatId, usedSeats }) => ({
+				firstSeatId,
+				usedSeatIds: usedSeats.map((seat) => seat.seat_id),
+			})),
+		).toEqual([
+			{ firstSeatId: 1, usedSeatIds: [1, 2] },
+			{ firstSeatId: 3, usedSeatIds: [3, 4, 5] },
+		])
+	})
 })
 
 test.each(['1.5', '0', '-1', 'abc', ''])(

@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"log"
+	"sync/atomic"
 
 	"app.modules/core/mypage"
 )
@@ -32,4 +33,46 @@ func oauthFailureDiagnostics(ctx context.Context, logger *log.Logger) chan<- myp
 
 func logOAuthFailure(logger *log.Logger, observation mypage.OAuthFailureObservation) {
 	logger.Printf("mypage_oauth_failure stage=%s code=%s", observation.Stage(), observation.ErrorCode())
+}
+
+// grantReturnDiagnostics は、Googleの許可の返却が動いているかと、返せなかった件数を固定文で記録する。
+// 識別子・失敗の理由・トークンは渡されない。リクエストはログI/Oを待たない。
+// 重なった失敗は1行にまとめ、件数は落とさない。
+func grantReturnDiagnostics(ctx context.Context, logger *log.Logger) mypage.GrantReturnObserver {
+	var failures atomic.Int64
+	wake := make(chan struct{}, 1)
+	states := make(chan bool, 32)
+	flush := func() {
+		if count := failures.Swap(0); count > 0 {
+			logger.Printf("mypage_oauth_grant_return_failed count=%d", count)
+		}
+	}
+	go func() {
+		for {
+			select {
+			case <-ctx.Done():
+				flush()
+				return
+			case enabled := <-states:
+				logger.Printf("mypage_oauth_grant_return enabled=%t", enabled)
+			case <-wake:
+				flush()
+			}
+		}
+	}()
+	return mypage.GrantReturnObserver{
+		Enabled: func(enabled bool) {
+			select {
+			case states <- enabled:
+			default:
+			}
+		},
+		Failed: func() {
+			failures.Add(1)
+			select {
+			case wake <- struct{}{}:
+			default:
+			}
+		},
+	}
 }

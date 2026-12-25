@@ -19,6 +19,7 @@ import (
 	"app.modules/core/mybigquery"
 	"app.modules/core/mystorage"
 	"app.modules/core/repository"
+	"app.modules/core/studyspaceerror"
 	"app.modules/core/timeutil"
 	"app.modules/core/utils"
 	"app.modules/core/workspaceapp/presenter"
@@ -255,7 +256,7 @@ func logSeatOrganizeFailure(ctx context.Context, seatID int, isMemberRoom bool, 
 }
 
 // OrganizeDBDeleteExpiredSeatLimits は、一時着席制限ホワイトリスト・ブラックリストのuntilを過ぎているドキュメントを削除する。
-// 1回に消すのはリストごとに最大500件で、残りは次の回に消す。期限切れのドキュメントは着席制限の判定に使われないため、
+// 1回に消すのはリストごとに最大500件で、残りは次に呼ばれたときに消す。期限切れのドキュメントは着席制限の判定に使われないため、
 // 残っていても影響はない。
 func (app *WorkspaceApp) OrganizeDBDeleteExpiredSeatLimits(ctx context.Context, isMemberRoom bool) error {
 	slog.Info("一時着席制限ブラックリスト・ホワイトリストのクリーニング", "isMemberRoom", isMemberRoom)
@@ -273,13 +274,20 @@ func (app *WorkspaceApp) OrganizeDBDeleteExpiredSeatLimits(ctx context.Context, 
 }
 
 // OrganizeDBForceMove は、seatsSnapshot のうち長時間入室制限にかかる利用者の席を移動する。
-// stopCtx のキャンセルは次の席へ進まないことだけに使い、1席分の書き込みと案内は途中で切らずに nil を返す。
+// stopCtx のキャンセルは次の席へ進まないことだけに使い、1席分の書き込みと案内は途中で切らない。
+//
+// 移動に失敗しても次の席へ進み、失敗を errors.Join でまとめて返す（なければ nil）。まとめた1件が、オーナーへの通知の1通になる。
+// 空席がない失敗は、席が空くまで確認のたびに人数分起きるので、1件にまとめ、本人にも返信しない。次の確認でやり直す。
+// ほかの失敗は1人に1件とし、チャットへのエラーの返信は1回の呼び出しで最初の1人だけにする。
 func (app *WorkspaceApp) OrganizeDBForceMove(stopCtx context.Context, seatsSnapshot []repository.SeatDoc, isMemberSeat bool) error {
 	ctx := withReplyKind(context.WithoutCancel(stopCtx), "長時間入室による席移動")
 	slog.Info(utils.NameOf(app.OrganizeDBForceMove), "isMemberSeat", isMemberSeat, "len(seatsSnapshot)", len(seatsSnapshot))
+	var failures []error
+	var firstNoSeat error
+	noSeatCount := 0
 	for _, seatSnapshot := range seatsSnapshot {
 		if stopCtx.Err() != nil {
-			return nil
+			break
 		}
 		var forcedMove bool // 長時間入室制限による強制席移動
 		txErr := app.RunTransaction(ctx, func(ctx context.Context, tx *firestore.Transaction) error {
@@ -326,14 +334,27 @@ func (app *WorkspaceApp) OrganizeDBForceMove(stopCtx context.Context, seatsSnaps
 				announce: func() {
 					app.MessageToLiveChat(ctx, i18nmsg.OthersForceMove(app.ProcessedUserDisplayName, seatIDStr))
 				},
-				maxSeatID: math.MaxInt,
+				maxSeatID:       math.MaxInt,
+				retriedIfNoSeat: true,
+				skipErrorReply:  len(failures) > 0,
 			}
 			if err := app.moveSeatBySystem(ctx, isMemberSeat, move); err != nil {
-				return fmt.Errorf("利用者（%s）の自動席移動処理中にエラーが発生しました: %w", app.ProcessedUserID, err)
+				err = fmt.Errorf("利用者（%s）の自動席移動処理中にエラーが発生しました: %w", app.ProcessedUserID, err)
+				if !errors.Is(err, studyspaceerror.ErrNoSeatAvailable) {
+					failures = append(failures, err)
+					continue
+				}
+				noSeatCount++
+				if firstNoSeat == nil {
+					firstNoSeat = err
+				}
 			}
 		}
 	}
-	return nil
+	if noSeatCount > 1 {
+		firstNoSeat = fmt.Errorf("%w（ほかに%d人も、空席がなく移動できませんでした）", firstNoSeat, noSeatCount-1)
+	}
+	return errors.Join(append(failures, firstNoSeat)...)
 }
 
 func (app *WorkspaceApp) ResetDailyTotalStudyTime(ctx context.Context) (int, error) {

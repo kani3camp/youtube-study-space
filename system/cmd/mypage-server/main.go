@@ -157,6 +157,7 @@ func runWith(ctx context.Context, get func(string) string, deps bootstrapDepende
 	if config.server.Environment == "development" {
 		oauthFailures = oauthFailureDiagnostics(diagnosticCtx, log.Default())
 	}
+	provider.ReturnGrants(mypage.FirestoreDedicatedClient(database), config.server.ProjectNumber, grantReturnDiagnostics(diagnosticCtx, log.Default()))
 	handler, err := mypage.NewMyPageServer(config.server, mypage.ServerDependencies{Firestore: database, Firebase: sdk, AppCheck: appCheck, OAuth: provider, PublicMetadata: metadata, ReadObserver: readObserver, OAuthFailures: oauthFailures})
 	if err != nil || bootstrapCtx.Err() != nil {
 		return errors.New("MyPage handler unavailable")

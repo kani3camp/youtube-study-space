@@ -307,6 +307,8 @@ describe('app interactive flows', () => {
 				consent.click()
 		})
 		vi.useFakeTimers()
+		const assign = vi.fn()
+		vi.stubGlobal('location', { assign })
 		try {
 			const press = async () => {
 				await act(async () => {
@@ -316,8 +318,11 @@ describe('app interactive flows', () => {
 				})
 				await flush()
 			}
-			// jsdomは別のページへ移動しないため、移動の応答を待っている間と同じ状態が続く。
+			// 移動先を記録するだけで移動しないため、移動の応答を待っている間と同じ状態が続く。
 			await press()
+			expect(assign).toHaveBeenCalledExactlyOnceWith(
+				'https://accounts.google.com/o/oauth2/v2/auth',
+			)
 			expect(button('手続きを開始しています…')?.disabled).toBe(true)
 			await press()
 			expect(starts()).toBe(1)
@@ -337,6 +342,7 @@ describe('app interactive flows', () => {
 			})
 			expect(button('YouTubeでログイン')?.disabled).toBe(false)
 		} finally {
+			vi.unstubAllGlobals()
 			vi.useRealTimers()
 		}
 	})
@@ -1004,36 +1010,153 @@ describe('app interactive flows', () => {
 		expect(mainText()).not.toContain(supportRestart)
 	})
 
-	it('turns a service restriction into the public notice without private data', async () => {
+	it.each([
+		{
+			code: 'SERVICE_ACCESS_RESTRICTED',
+			heading: 'サービスの利用を制限しています',
+			guidance: '利用制限については、お問い合わせからご連絡ください。',
+		},
+		{
+			code: 'DATA_DELETION_IN_PROGRESS',
+			heading: '保存データの削除手続き中です',
+			guidance: '手続きについては、お問い合わせからご連絡ください。',
+		},
+	])(
+		'turns $code into the public notice without private data',
+		async ({ code, heading, guidance }) => {
+			const { session } = sessionFixture()
+			const { port, services } = consentFixture()
+			const request = vi.fn<typeof fetch>(async (path) => {
+				if (path === '/api/public/mypage-status') return status(false)
+				if (path === '/api/auth/youtube/channel')
+					return Response.json({ error: { code } }, { status: 403 })
+				throw new Error(`unexpected request: ${String(path)}`)
+			})
+			const runtime = makeRuntime(session, request)
+			await renderApp({
+				entry: '/login/channel-confirm',
+				runtime,
+				services,
+			})
+			await flush()
+			expect(document.querySelector('main h1')?.textContent).toBe(heading)
+			expect(
+				document.querySelector('main [role="alert"]')?.textContent,
+			).toContain(guidance)
+			expect(document.body.textContent).toContain('別のチャンネルでログイン')
+			expect(document.body.textContent).not.toContain(
+				'このチャンネルでログイン',
+			)
+			expect(runtime.memory.getSnapshot()).toMatchObject({
+				phase: 'restricted',
+				data: null,
+				error: code,
+			})
+			expect(port.send).not.toHaveBeenCalled()
+		},
+	)
+
+	it('explains the restriction on the login page to a visitor choosing another channel', async () => {
 		const { session } = sessionFixture()
-		const { port, services } = consentFixture()
-		const request = vi.fn<typeof fetch>(async (path) => {
-			if (path === '/api/public/mypage-status') return status(false)
-			if (path === '/api/auth/youtube/channel')
-				return Response.json(
-					{ error: { code: 'SERVICE_ACCESS_RESTRICTED' } },
-					{ status: 403 },
-				)
-			throw new Error(`unexpected request: ${String(path)}`)
+		const { services } = consentFixture()
+		const runtime = makeRuntime(session, async () => status(false))
+		await renderApp({ entry: '/login', runtime, services })
+		await flush()
+		await act(async () => {
+			runtime.memory.restrict('SERVICE_ACCESS_RESTRICTED')
 		})
-		const runtime = makeRuntime(session, request)
+		expect(mainText()).toContain(
+			'現在のチャンネルではマイページを利用できません。',
+		)
+	})
+
+	it.each([
+		[
+			'SUPPORTED_BROWSER_REQUIRED',
+			'このブラウザではログインを開始できません。',
+		],
+		['LOGIN_UNAVAILABLE', '現在ログインをご利用いただけません。'],
+	])('explains why login cannot start for %s', async (unavailable, text) => {
+		activeRuntime = new BrowserRuntime(
+			null,
+			{ privacy: 'p1', terms: 't1' },
+			async () => status(false),
+			unavailable,
+		)
 		await renderApp({
-			entry: '/login/channel-confirm',
-			runtime,
-			services,
+			entry: '/login',
+			runtime: activeRuntime,
+			services: consentFixture().services,
 		})
 		await flush()
-		expect(document.body.textContent).toContain(
-			'サービスの利用を制限しています',
-		)
-		expect(document.body.textContent).toContain('別のチャンネルでログイン')
-		expect(document.body.textContent).not.toContain('このチャンネルでログイン')
-		expect(runtime.memory.getSnapshot()).toMatchObject({
-			phase: 'restricted',
-			data: null,
-			error: 'SERVICE_ACCESS_RESTRICTED',
+		expect(
+			document.querySelector('main [role="alert"]')?.textContent,
+		).toContain(text)
+	})
+
+	it.each([
+		{ scene: 'on the login page', entry: '/mypage' },
+		{ scene: 'on the restriction notice', entry: '/login/channel-confirm' },
+	])(
+		'completes a failed logout with the retry button $scene',
+		async ({ entry }) => {
+			const { session, setUID } = sessionFixture()
+			setUID('synthetic')
+			vi.mocked(session.signOut).mockRejectedValueOnce(new Error('synthetic'))
+			const request = vi.fn<typeof fetch>(async (path) => {
+				if (path === '/api/public/mypage-status') return status(false)
+				if (path === '/api/auth/session/complete')
+					return new Response(null, { status: 204 })
+				if (path === '/api/mypage') return Response.json(fixture)
+				if (path === '/api/auth/youtube/channel')
+					return failure('SERVICE_ACCESS_RESTRICTED', 403)
+				throw new Error(`unexpected request: ${String(path)}`)
+			})
+			const runtime = makeRuntime(session, request)
+			await renderApp({ entry, runtime, services: consentFixture().services })
+			await flush(20)
+			await act(async () => {
+				await runtime.memory.logout()
+			})
+			await flush()
+			expect(session.currentUID()).toBe('synthetic')
+			await act(async () => {
+				button('ログアウトを再試行')?.click()
+			})
+			await flush()
+			expect(session.currentUID()).toBeNull()
+			expect(button('ログアウトを再試行')).toBeNull()
+		},
+	)
+
+	it('starts analytics when the visitor allows it in the consent banner', async () => {
+		const { port, services, values } = consentFixture()
+		const runtime = makeRuntime(sessionFixture().session, vi.fn<typeof fetch>())
+		await renderApp({ entry: '/', runtime, services })
+		await act(async () => {
+			button('許可する')?.click()
 		})
-		expect(port.send).not.toHaveBeenCalled()
+		expect(values.get(consentKey)).toBe('granted')
+		expect(port.start).toHaveBeenCalledOnce()
+		expect(button('許可する')).toBeNull()
+	})
+
+	it('tells the visitor in the cookie dialog when the choice could not be saved', async () => {
+		const services = createPrivacy(
+			new ConsentStore(null),
+			consentFixture().port,
+		)
+		const runtime = makeRuntime(sessionFixture().session, vi.fn<typeof fetch>())
+		await renderApp({ entry: '/', runtime, services })
+		await act(async () => {
+			button('許可しない')?.click()
+		})
+		await act(async () => {
+			button('Cookie設定')?.click()
+		})
+		expect(
+			document.querySelector('dialog [role="alert"]')?.textContent,
+		).toContain('設定を保存できませんでした。')
 	})
 
 	it('applies the consent banner and the cookie dialog switch without analytics before consent', async () => {

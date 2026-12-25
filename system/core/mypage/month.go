@@ -232,9 +232,13 @@ func daySegments(spans []workSpan, start, midnight, dayEnd time.Time) []MonthSeg
 	return segments
 }
 
-func (h *HTTPHandler) serveMonth(ctx context.Context, w http.ResponseWriter, authorized authorizedWebAccount, requested string, requestID string) {
+func (h *HTTPHandler) serveMonth(ctx context.Context, w http.ResponseWriter, authorized authorizedWebAccount, binding LoginBinding, requested string, requestID string) {
 	// 本人確認などの待ち時間に月が替わり得るため、リクエストの受付時刻ではなく、判定の直前の時刻を使う。
 	response, err := h.Months.get(ctx, authorized, requested, h.Auth.Now())
+	if err == nil {
+		// 読み取り中に再連携された場合は、旧世代に個人データを返さない。
+		_, err = h.readSessionAccount(ctx, binding)
+	}
 	if err != nil {
 		code := errorCode(err)
 		writeAPIError(w, statusFor(code), code, requestID)

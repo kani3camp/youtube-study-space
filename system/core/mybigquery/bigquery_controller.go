@@ -5,10 +5,12 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"strings"
 	"time"
 
 	"cloud.google.com/go/bigquery"
+	"google.golang.org/api/googleapi"
 	"google.golang.org/api/iterator"
 	"google.golang.org/api/option"
 
@@ -110,6 +112,10 @@ func retainedCollectionProjection(collectionName string, schema bigquery.Schema)
 	return strings.Join(projection, ", "), nil
 }
 
+// ReadCollectionsFromGcs は、エクスポートのうち前日（JST）の行を、コレクションごとの履歴の表へ追記する。
+// 履歴の表にすでにある文書は飛ばすので、途中で失敗しても、同じ日のうちは最初からやり直せる。
+//
+// NOTE: 一時テーブルを共有し、照合と追記の間に他の追記を防ぐ仕組みもないので、同時に2つ動かさない。
 func (c *BigqueryController) ReadCollectionsFromGcs(ctx context.Context,
 	gcsFolderName string, bucketName string,
 	collections []string,
@@ -176,22 +182,27 @@ func (c *BigqueryController) ReadCollectionsFromGcs(ctx context.Context,
 			return err
 		}
 
+		var timeColumn string
+		var mainTable *bigquery.Table
 		switch collectionName {
 		case repository.UserActivities:
-			query = c.Client.Query("SELECT " + projection + " FROM `" + c.Client.Project() + "." + DatasetName + "." +
-				TemporaryTableName + "` WHERE " + yesterdayCondition("taken_at", jstNow))
+			timeColumn, mainTable = "taken_at", dataset.Table(UserActivityHistoryMainTableName)
 		case repository.OrderHistory:
-			query = c.Client.Query("SELECT " + projection + " FROM `" + c.Client.Project() + "." + DatasetName + "." +
-				TemporaryTableName + "` WHERE " + yesterdayCondition("ordered_at", jstNow))
+			timeColumn, mainTable = "ordered_at", dataset.Table(OrderHistoryMainTableName)
 		}
+		condition := yesterdayCondition(timeColumn, jstNow)
+		mainTableExists, err := tableExists(ctx, mainTable)
+		if err != nil {
+			return fmt.Errorf("check main BigQuery table for collection %q: %w", collectionName, err)
+		}
+		if mainTableExists { // まだない表は照合できない。最初の追記で作られる
+			condition += " AND " + c.notInTableCondition(mainTable)
+		}
+		query = c.Client.Query("SELECT " + projection + " FROM `" + c.Client.Project() + "." + DatasetName + "." +
+			TemporaryTableName + "` AS src WHERE " + condition)
 		query.Location = c.WorkingRegion
 		query.WriteDisposition = bigquery.WriteAppend // 追加
-		switch collectionName {
-		case repository.UserActivities:
-			query.Dst = dataset.Table(UserActivityHistoryMainTableName)
-		case repository.OrderHistory:
-			query.Dst = dataset.Table(OrderHistoryMainTableName)
-		}
+		query.Dst = mainTable
 		job, err = query.Run(ctx)
 		if err != nil {
 			return fmt.Errorf("in query.Run: %w", err)
@@ -222,6 +233,28 @@ func yesterdayCondition(column string, now time.Time) string {
 	const layout = "2006-01-02 15:04:05-07:00"
 	return fmt.Sprintf("%s >= TIMESTAMP('%s') AND %s < TIMESTAMP('%s')",
 		column, today.AddDate(0, 0, -1).Format(layout), column, today.Format(layout))
+}
+
+// notInTableCondition は、src の行のうち、同じ文書が table にまだないものだけを選ぶ条件を返す。
+// `__key__`.path はコレクション名と文書 ID の並びで、文書 ID は作成のたびに新しく振られるため、行の区別に使える。
+//
+// NOTE: path が NULL の行は、どの行とも一致しないので必ず選ばれる。NOT IN に変えると、table に NULL が1つあるだけで、
+// すべての行が黙って落ちる。
+func (c *BigqueryController) notInTableCondition(table *bigquery.Table) string {
+	return "NOT EXISTS (SELECT 1 FROM `" + c.Client.Project() + "." + DatasetName + "." + table.TableID +
+		"` AS dst WHERE dst.`__key__`.path = src.`__key__`.path)"
+}
+
+func tableExists(ctx context.Context, table *bigquery.Table) (bool, error) {
+	_, err := table.Metadata(ctx)
+	var apiErr *googleapi.Error
+	if errors.As(err, &apiErr) && apiErr.Code == http.StatusNotFound {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("read table metadata: %w", err)
+	}
+	return true, nil
 }
 
 func iteratorSize(it *bigquery.RowIterator) (int, error) {

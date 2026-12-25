@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"log"
 	"net/http"
 	"testing"
@@ -125,4 +126,54 @@ func TestOAuthFailureLogPanicCannotCrashAuthentication(t *testing.T) {
 	for range 64 {
 		require.Error(t, service.Callback(context.Background(), "", "state-secret", "code-secret", false))
 	}
+}
+
+type lineWriter chan string
+
+func (w lineWriter) Write(p []byte) (int, error) {
+	w <- string(p)
+	return len(p), nil
+}
+
+func (w lineWriter) next(t *testing.T) string {
+	t.Helper()
+	select {
+	case line := <-w:
+		return line
+	case <-time.After(5 * time.Second):
+		t.Fatal("diagnostic was not recorded")
+		return ""
+	}
+}
+
+// ログ先が詰まっている間に失敗が重なっても、件数の合計は変わらない。
+func TestGrantReturnDiagnosticsNeverLoseFailureCount(t *testing.T) {
+	const failures = 1000
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	lines := make(lineWriter)
+	observer := grantReturnDiagnostics(ctx, log.New(lines, "", 0))
+	for range failures {
+		observer.Failed()
+	}
+	total := 0
+	for total < failures {
+		var count int
+		_, err := fmt.Sscanf(lines.next(t), "mypage_oauth_grant_return_failed count=%d\n", &count)
+		require.NoError(t, err)
+		require.Positive(t, count)
+		total += count
+	}
+	require.Equal(t, failures, total)
+}
+
+func TestGrantReturnDiagnosticsReportWhetherItRuns(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	lines := make(lineWriter)
+	observer := grantReturnDiagnostics(ctx, log.New(lines, "", 0))
+	observer.Enabled(false)
+	require.Equal(t, "mypage_oauth_grant_return enabled=false\n", lines.next(t))
+	observer.Enabled(true)
+	require.Equal(t, "mypage_oauth_grant_return enabled=true\n", lines.next(t))
 }

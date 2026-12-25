@@ -283,16 +283,51 @@ func TestOrganizeDatabaseLogsReplyFailuresFromTheStart(t *testing.T) {
 	}
 }
 
+// cleanUpRunTime は、期限切れの着席制限を掃除する回の開始時刻。
+var cleanUpRunTime = time.Date(2026, 12, 25, 3, 0, 0, 0, time.UTC)
+
+// 掃除は毎時0分台に始まった回だけ行い、席の処理と案内は毎回行う。0分台の起動が抜けても、次の1時間後の回で行う。
+func TestOrganizeDatabaseCleansUpSeatLimitsHourly(t *testing.T) {
+	app := &mockOrganizeDatabaseApp{organizeDBFunc: func(context.Context, bool) error { return nil }}
+	t.Cleanup(stubOrganizeDatabaseDeps(t, app, nil, nil))
+	everyRun := []string{"seats:member", "seats:general", "replies"}
+
+	var cleanUpMinutes []int
+	for minute := 1; minute <= 180; minute++ { // 3:00 の起動が抜け、3:01 から 6:00 まで毎分起動する
+		startedAt := cleanUpRunTime.Add(time.Duration(minute)*time.Minute + 59*time.Second)
+		// 0分台に始まった回は、席の処理の間に1分台になっても掃除する。
+		currentTime = func() time.Time { return startedAt }
+		app.organizeDBFunc = func(context.Context, bool) error {
+			currentTime = func() time.Time { return startedAt.Add(time.Minute) }
+			return nil
+		}
+		app.steps = nil
+
+		_, err := OrganizeDatabase(context.Background())
+
+		require.NoError(t, err)
+		require.GreaterOrEqual(t, len(app.steps), len(everyRun))
+		require.Equal(t, everyRun, app.steps[:len(everyRun)])
+		if cleanUp := app.steps[len(everyRun):]; len(cleanUp) > 0 {
+			require.Equal(t, []string{"cleanup:member", "cleanup:general"}, cleanUp)
+			cleanUpMinutes = append(cleanUpMinutes, minute)
+		}
+	}
+	assert.Equal(t, []int{60, 120, 180}, cleanUpMinutes)
+}
+
 func stubOrganizeDatabaseDeps(t *testing.T, app organizeDatabaseApp, clientOptErr error, newAppErr error) func() {
 	t.Helper()
 
 	originalFirestoreClientOption := firestoreClientOption
 	originalNewWorkspaceApp := newWorkspaceApp
+	originalCurrentTime := currentTime
 
+	currentTime = func() time.Time { return cleanUpRunTime }
 	firestoreClientOption = func() (option.ClientOption, error) {
 		return option.WithoutAuthentication(), clientOptErr
 	}
-	newWorkspaceApp = func(ctx context.Context, isTest bool, clientOption option.ClientOption) (organizeDatabaseApp, error) {
+	newWorkspaceApp = func(ctx context.Context, clientOption option.ClientOption) (organizeDatabaseApp, error) {
 		if newAppErr != nil {
 			return nil, newAppErr
 		}
@@ -302,5 +337,6 @@ func stubOrganizeDatabaseDeps(t *testing.T, app organizeDatabaseApp, clientOptEr
 	return func() {
 		firestoreClientOption = originalFirestoreClientOption
 		newWorkspaceApp = originalNewWorkspaceApp
+		currentTime = originalCurrentTime
 	}
 }
