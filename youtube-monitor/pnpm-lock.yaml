@@ -13,53 +13,53 @@ importers:
     dependencies:
       '@emotion/react':
         specifier: ^11.14.0
-        version: 11.14.0(@types/react@18.3.28)(react@18.3.1)
+        version: 11.14.0(@types/react@19.3.4)(react@19.3.1)
       firebase:
         specifier: ^13.5.1
-        version: 13.5.1(@types/react@18.3.28)(next@16.5.3(@babel/core@7.29.21)(@opentelemetry/api@1.10.0)(@types/node@24.19.5)(react-dom@18.3.1(react@18.3.1))(react@18.3.1)(sass@1.108.2))(react@18.3.1)
+        version: 13.5.1(@types/react@19.3.4)(next@16.5.3(@babel/core@7.29.21)(@opentelemetry/api@1.10.0)(@types/node@24.19.5)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(sass@1.108.2))(react@19.3.1)
       music-metadata:
         specifier: ^13.6.1
         version: 13.6.1
       next:
         specifier: ^16.5.2
-        version: 16.5.3(@babel/core@7.29.21)(@opentelemetry/api@1.10.0)(@types/node@24.19.5)(react-dom@18.3.1(react@18.3.1))(react@18.3.1)(sass@1.108.2)
+        version: 16.5.3(@babel/core@7.29.21)(@opentelemetry/api@1.10.0)(@types/node@24.19.5)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(sass@1.108.2)
       next-i18next:
         specifier: ^16.5.3
-        version: 16.5.3(@types/react@18.3.28)(i18next@26.7.2(typescript@5.9.3))(next@16.5.3(@babel/core@7.29.21)(@opentelemetry/api@1.10.0)(@types/node@24.19.5)(react-dom@18.3.1(react@18.3.1))(react@18.3.1)(sass@1.108.2))(react-i18next@17.0.6(i18next@26.7.2(typescript@5.9.3))(react-dom@18.3.1(react@18.3.1))(react@18.3.1)(typescript@5.9.3))(react@18.3.1)
+        version: 16.5.3(@types/react@19.3.4)(i18next@26.7.2(typescript@5.9.3))(next@16.5.3(@babel/core@7.29.21)(@opentelemetry/api@1.10.0)(@types/node@24.19.5)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(sass@1.108.2))(react-i18next@17.0.6(i18next@26.7.2(typescript@5.9.3))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(typescript@5.9.3))(react@19.3.1)
       react:
-        specifier: ^18.3.1
-        version: 18.3.1
+        specifier: ^19.3.1
+        version: 19.3.1
       react-dom:
-        specifier: ^18.3.1
-        version: 18.3.1(react@18.3.1)
+        specifier: ^19.3.1
+        version: 19.3.1(react@19.3.1)
       react-icons:
         specifier: ^5.7.0
-        version: 5.7.0(react@18.3.1)
+        version: 5.7.0(react@19.3.1)
     devDependencies:
       '@biomejs/biome':
         specifier: 2.6.11
         version: 2.6.11
       '@chromatic-com/storybook':
         specifier: ^5.6.1
-        version: 5.6.1(storybook@10.6.10(@types/react@18.3.28)(react@18.3.1))
+        version: 5.6.1(storybook@10.6.10(@types/react@19.3.4)(react@19.3.1))
       '@storybook/addon-docs':
         specifier: ^10.6.10
-        version: 10.6.10(@types/react-dom@18.3.7(@types/react@18.3.28))(@types/react@18.3.28)(storybook@10.6.10(@types/react@18.3.28)(react@18.3.1))
+        version: 10.6.10(@types/react-dom@19.3.0(@types/react@19.3.4))(@types/react@19.3.4)(storybook@10.6.10(@types/react@19.3.4)(react@19.3.1))
       '@storybook/addon-onboarding':
         specifier: ^10.6.10
-        version: 10.6.10(storybook@10.6.10(@types/react@18.3.28)(react@18.3.1))
+        version: 10.6.10(storybook@10.6.10(@types/react@19.3.4)(react@19.3.1))
       '@storybook/addon-themes':
         specifier: ^10.6.10
-        version: 10.6.10(storybook@10.6.10(@types/react@18.3.28)(react@18.3.1))
+        version: 10.6.10(storybook@10.6.10(@types/react@19.3.4)(react@19.3.1))
       '@storybook/nextjs-vite':
         specifier: ^10.6.10
-        version: 10.6.10(@babel/core@7.29.21)(@types/react-dom@18.3.7(@types/react@18.3.28))(@types/react@18.3.28)(next@16.5.3(@babel/core@7.29.21)(@opentelemetry/api@1.10.0)(@types/node@24.19.5)(react-dom@18.3.1(react@18.3.1))(react@18.3.1)(sass@1.108.2))(react-dom@18.3.1(react@18.3.1))(react@18.3.1)(rollup@4.70.0)(storybook@10.6.10(@types/react@18.3.28)(react@18.3.1))(typescript@5.9.3)(vite@8.4.4(@types/node@24.19.5)(esbuild@0.28.2)(jiti@2.6.1)(sass@1.108.2)(terser@5.51.4))
+        version: 10.6.10(@babel/core@7.29.21)(@types/react-dom@19.3.0(@types/react@19.3.4))(@types/react@19.3.4)(next@16.5.3(@babel/core@7.29.21)(@opentelemetry/api@1.10.0)(@types/node@24.19.5)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(sass@1.108.2))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(rollup@4.70.0)(storybook@10.6.10(@types/react@19.3.4)(react@19.3.1))(typescript@5.9.3)(vite@8.4.4(@types/node@24.19.5)(esbuild@0.28.2)(jiti@2.6.1)(sass@1.108.2)(terser@5.51.4))
       '@testing-library/jest-dom':
         specifier: ^8.0.0
         version: 8.0.0(@testing-library/dom@10.4.2)(vitest@5.1.2(@opentelemetry/api@1.10.0)(@types/node@24.19.5)(jsdom@30.1.1)(vite@8.4.4(@types/node@24.19.5)(esbuild@0.28.2)(jiti@2.6.1)(sass@1.108.2)(terser@5.51.4)))
       '@testing-library/react':
         specifier: ^16.3.3
-        version: 16.3.3(@testing-library/dom@10.4.2)(@types/react-dom@18.3.7(@types/react@18.3.28))(@types/react@18.3.28)(react-dom@18.3.1(react@18.3.1))(react@18.3.1)
+        version: 16.3.3(@testing-library/dom@10.4.2)(@types/react-dom@19.3.0(@types/react@19.3.4))(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@testing-library/user-event':
         specifier: ^14.6.15
         version: 14.6.15(@testing-library/dom@10.4.2)
@@ -67,11 +67,11 @@ importers:
         specifier: ^24.19.4
         version: 24.19.5
       '@types/react':
-        specifier: ^18.3.28
-        version: 18.3.28
+        specifier: ^19.3.4
+        version: 19.3.4
       '@types/react-dom':
-        specifier: ^18.3.7
-        version: 18.3.7(@types/react@18.3.28)
+        specifier: ^19.3.0
+        version: 19.3.0(@types/react@19.3.4)
       i18next-http-backend:
         specifier: ^4.1.3
         version: 4.1.3
@@ -80,7 +80,7 @@ importers:
         version: 30.1.1
       storybook:
         specifier: ^10.6.10
-        version: 10.6.10(@types/react@18.3.28)(react@18.3.1)
+        version: 10.6.10(@types/react@19.3.4)(react@19.3.1)
       ts-node:
         specifier: ^10.9.2
         version: 10.9.2(@types/node@24.19.5)(typescript@5.9.3)
@@ -2028,16 +2028,13 @@ packages:
   '@types/parse-json@4.0.2':
     resolution: {integrity: sha512-dISoDXWWQwUquiKsyZ4Ng+HX2KsPL7LyHKHQwgGFEA3IaKac4Obd+h2a/a6waisAoepJlBcx9paWqjA8/HVjCw==}
 
-  '@types/prop-types@15.7.15':
-    resolution: {integrity: sha512-F6bEyamV9jKGAFBEmlQnesRPGOQqS2+Uwi0Em15xenOxHaf2hv6L8YCVn3rPdPJOiJfPiCnLIRyvwVaqMY3MIw==}
-
-  '@types/react-dom@18.3.7':
-    resolution: {integrity: sha512-MEe3UeoENYVFXzoXEWsvcpg6ZvlrFNlOQ7EOsvhI3CfAXwzPfO8Qwuxd40nepsYKqyyVQnTdEfv68q91yLcKrQ==}
+  '@types/react-dom@19.3.0':
+    resolution: {integrity: sha512-ZI7bU42mZXXKHn/qNLEw2IrbiINU7X5+vfgdixBHkCNpYWXjKgfQ/P+uyGb5CjOLB9UcnTeg3rylQtV2hym44Q==}
     peerDependencies:
-      '@types/react': ^18.0.0
+      '@types/react': ^19.3.0
 
-  '@types/react@18.3.28':
-    resolution: {integrity: sha512-z9VXpC7MWrhfWipitjNdgCauoMLRdIILQsAEV+ZesIzBq/oUlxk0m3ApZuMFCXdnS4U7KrI+l3WRUEGQ8K1QKw==}
+  '@types/react@19.3.4':
+    resolution: {integrity: sha512-T+yZThgNTZ3fbdj82vUZZMO8JtHd6YiHXHhd65LkIyi8wrWmc3rMXgQsFM0M7AqNqkr+A0Yvvg9+Do6MlK5GbA==}
 
   '@types/resolve@1.20.6':
     resolution: {integrity: sha512-A4STmOXPhMUtHH+S6ymgE2GiBSMqf4oTvcQZMcHzokuTLVYzXTB8ttjcgxOVaAp2lGwEdzZ0J+cRbbeevQj1UQ==}
@@ -2617,10 +2614,6 @@ packages:
   long@5.3.2:
     resolution: {integrity: sha512-mNAgZ1GmyNhD7AuqnTG3/VQ26o760+ZYBPKjPvugO8+nLbYfX6TVpJPseBvopbdY+qpZ/lKUnmEc1LeZYS3QAA==}
 
-  loose-envify@1.4.0:
-    resolution: {integrity: sha512-lyuxPGr/Wfhrlem2CL/UcnUc1zcqKAImBDzukY7Y5F/yQiNdko6+fRLevlw1HgMySw7f611UIY408EtxRSoK3Q==}
-    hasBin: true
-
   loupe@3.2.1:
     resolution: {integrity: sha512-CdzqowRJCeLU72bHvWqwRBBlLcMEtIvGrlvef74kMnV2AolS9Y8xUv1I0U/MNAWMhBlKIoyuEgoJ0t/bbwHbLQ==}
 
@@ -2836,10 +2829,10 @@ packages:
     resolution: {integrity: sha512-Msnq+qK+OqSG1dHOYUROyEwiq0oW58cQyIy72AkgEyq4r9RQ2m5cwBvYzc1gk3uIPUqjc2z1GPZcYnUgn9h45w==}
     engines: {node: ^20.9.0 || >=22}
 
-  react-dom@18.3.1:
-    resolution: {integrity: sha512-5m4nQKp+rZRb09LNH59GM4BxTh9251/ylbKIbpe7TpGxfJ+9kv6BLkLBXIjjspbgbnIBNqlI23tRnTWT0snUIw==}
+  react-dom@19.3.1:
+    resolution: {integrity: sha512-Y0bARz53lhEC1NMCASs0/j+faB/zqt3R8hpvg1e8+61ZVJ4UL0UdC4cBbXfZMcIuhrfgeILTLe+ZeBCavQPtKQ==}
     peerDependencies:
-      react: ^18.3.1
+      react: ^19.3.1
 
   react-i18next@17.0.6:
     resolution: {integrity: sha512-WzJ6SMKF+GTD7JZZqxSR1AKKmXjaSu39sClUrNlwxS4Tl7a99O+ltFy6yhPMO+wgZuxpQjJ2PZkfrQKmAqrLhw==}
@@ -2868,8 +2861,8 @@ packages:
   react-is@17.0.2:
     resolution: {integrity: sha512-w2GsyukL62IJnlaff/nRegPQR94C/XXamvMWmSHRJ4y7Ts/4ocGRmTHvOs8PSE6pB3dWOrD/nueuU5sduBsQ4w==}
 
-  react@18.3.1:
-    resolution: {integrity: sha512-wS+hAgJShR0KhEvPJArfuPVN1+Hz1t0Y6n5jLrGQbkb4urgPE/0Rve+1kMB1v/oWgHgm4WIcV+i7F2pTVj+2iQ==}
+  react@19.3.1:
+    resolution: {integrity: sha512-QNhWdt7nrgVWWQG58QuGsAR3jv3Hbe4mb4vz7w2csnHavciZJgda1CPNaldF6eVxv90ud3jUXpKlHL69gO38yw==}
     engines: {node: '>=0.10.0'}
 
   readdirp@5.1.1:
@@ -2938,8 +2931,8 @@ packages:
     resolution: {integrity: sha512-xAg7SOnEhrm5zI3puOOKyy1OMcMlIJZYNJY7xLBwSze0UjhPLnWfj2GF2EpT0jmzaJKIWKHLsaSSajf35bcYnA==}
     engines: {node: '>=v12.22.7'}
 
-  scheduler@0.23.2:
-    resolution: {integrity: sha512-UOShsPwz7NrMUqhR6t0hWjFduvOzbtv7toDH1/hIrfRNIDBnnBWd0CwJTGvTpngVlmwGCdP9/Zl/tVrDqcuYzQ==}
+  scheduler@0.28.0:
+    resolution: {integrity: sha512-juorfCmIkIw8tT+p5BXSm6PJjQF/ycEYmKyzURCIt/RaZIhL+PulbQ9Yu2z1HdOJDdqDTlxA1+xKBmHXJsczAw==}
 
   semver@6.3.2:
     resolution: {integrity: sha512-GYrCADwpu6yV5OAvchkQ27Z5wwMxWAEMg5NNWjyHh/5DboFFqbdbvYNIvZouQpxXyeMPoTOh0vdPYKlf0ZswdQ==}
@@ -3583,12 +3576,12 @@ snapshots:
     dependencies:
       css-tree: 3.2.1
 
-  '@chromatic-com/storybook@5.6.1(storybook@10.6.10(@types/react@18.3.28)(react@18.3.1))':
+  '@chromatic-com/storybook@5.6.1(storybook@10.6.10(@types/react@19.3.4)(react@19.3.1))':
     dependencies:
       '@neoconfetti/react': 1.0.0
       chromatic: 18.18.1
       jsonfile: 6.2.1
-      storybook: 10.6.10(@types/react@18.3.28)(react@18.3.1)
+      storybook: 10.6.10(@types/react@19.3.4)(react@19.3.1)
       strip-ansi: 7.2.0
     transitivePeerDependencies:
       - '@chromatic-com/cypress'
@@ -3688,19 +3681,19 @@ snapshots:
 
   '@emotion/memoize@0.9.0': {}
 
-  '@emotion/react@11.14.0(@types/react@18.3.28)(react@18.3.1)':
+  '@emotion/react@11.14.0(@types/react@19.3.4)(react@19.3.1)':
     dependencies:
       '@babel/runtime': 7.28.6
       '@emotion/babel-plugin': 11.13.5
       '@emotion/cache': 11.14.0
       '@emotion/serialize': 1.3.3
-      '@emotion/use-insertion-effect-with-fallbacks': 1.2.0(react@18.3.1)
+      '@emotion/use-insertion-effect-with-fallbacks': 1.2.0(react@19.3.1)
       '@emotion/utils': 1.4.2
       '@emotion/weak-memoize': 0.4.0
       hoist-non-react-statics: 3.3.2
-      react: 18.3.1
+      react: 19.3.1
     optionalDependencies:
-      '@types/react': 18.3.28
+      '@types/react': 19.3.4
     transitivePeerDependencies:
       - supports-color
 
@@ -3716,9 +3709,9 @@ snapshots:
 
   '@emotion/unitless@0.10.0': {}
 
-  '@emotion/use-insertion-effect-with-fallbacks@1.2.0(react@18.3.1)':
+  '@emotion/use-insertion-effect-with-fallbacks@1.2.0(react@19.3.1)':
     dependencies:
-      react: 18.3.1
+      react: 19.3.1
 
   '@emotion/utils@1.4.2': {}
 
@@ -3911,7 +3904,7 @@ snapshots:
       '@firebase/util': 1.15.4
       tslib: 2.9.1
 
-  '@firebase/crashlytics@0.2.1(@firebase/app-types@0.9.6)(@firebase/app@0.16.8)(@types/react@18.3.28)(next@16.5.3(@babel/core@7.29.21)(@opentelemetry/api@1.10.0)(@types/node@24.19.5)(react-dom@18.3.1(react@18.3.1))(react@18.3.1)(sass@1.108.2))(react@18.3.1)':
+  '@firebase/crashlytics@0.2.1(@firebase/app-types@0.9.6)(@firebase/app@0.16.8)(@types/react@19.3.4)(next@16.5.3(@babel/core@7.29.21)(@opentelemetry/api@1.10.0)(@types/node@24.19.5)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(sass@1.108.2))(react@19.3.1)':
     dependencies:
       '@firebase/app': 0.16.8
       '@firebase/app-types': 0.9.6
@@ -3934,9 +3927,9 @@ snapshots:
       '@opentelemetry/semantic-conventions': 1.45.0
       tslib: 2.9.1
     optionalDependencies:
-      '@types/react': 18.3.28
-      next: 16.5.3(@babel/core@7.29.21)(@opentelemetry/api@1.10.0)(@types/node@24.19.5)(react-dom@18.3.1(react@18.3.1))(react@18.3.1)(sass@1.108.2)
-      react: 18.3.1
+      '@types/react': 19.3.4
+      next: 16.5.3(@babel/core@7.29.21)(@opentelemetry/api@1.10.0)(@types/node@24.19.5)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(sass@1.108.2)
+      react: 19.3.1
     transitivePeerDependencies:
       - supports-color
 
@@ -4314,11 +4307,11 @@ snapshots:
 
   '@js-sdsl/ordered-map@4.4.2': {}
 
-  '@mdx-js/react@3.1.1(@types/react@18.3.28)(react@18.3.1)':
+  '@mdx-js/react@3.1.1(@types/react@19.3.4)(react@19.3.1)':
     dependencies:
       '@types/mdx': 2.0.14
-      '@types/react': 18.3.28
-      react: 18.3.1
+      '@types/react': 19.3.4
+      react: 19.3.1
 
   '@napi-rs/wasm-runtime@1.2.4(@emnapi/core@1.11.0)(@emnapi/runtime@1.11.0)':
     dependencies:
@@ -4890,57 +4883,57 @@ snapshots:
   '@rollup/rollup-win32-x64-msvc@4.70.0':
     optional: true
 
-  '@storybook/addon-docs@10.6.10(@types/react-dom@18.3.7(@types/react@18.3.28))(@types/react@18.3.28)(storybook@10.6.10(@types/react@18.3.28)(react@18.3.1))':
+  '@storybook/addon-docs@10.6.10(@types/react-dom@19.3.0(@types/react@19.3.4))(@types/react@19.3.4)(storybook@10.6.10(@types/react@19.3.4)(react@19.3.1))':
     dependencies:
-      '@mdx-js/react': 3.1.1(@types/react@18.3.28)(react@18.3.1)
-      '@storybook/icons': 2.1.0(react@18.3.1)
-      '@storybook/react-dom-shim': 10.6.10(@types/react-dom@18.3.7(@types/react@18.3.28))(@types/react@18.3.28)(react-dom@18.3.1(react@18.3.1))(react@18.3.1)(storybook@10.6.10(@types/react@18.3.28)(react@18.3.1))
-      react: 18.3.1
-      react-dom: 18.3.1(react@18.3.1)
-      storybook: 10.6.10(@types/react@18.3.28)(react@18.3.1)
+      '@mdx-js/react': 3.1.1(@types/react@19.3.4)(react@19.3.1)
+      '@storybook/icons': 2.1.0(react@19.3.1)
+      '@storybook/react-dom-shim': 10.6.10(@types/react-dom@19.3.0(@types/react@19.3.4))(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(storybook@10.6.10(@types/react@19.3.4)(react@19.3.1))
+      react: 19.3.1
+      react-dom: 19.3.1(react@19.3.1)
+      storybook: 10.6.10(@types/react@19.3.4)(react@19.3.1)
       ts-dedent: 2.3.0
       unplugin: 2.3.11
     optionalDependencies:
-      '@types/react': 18.3.28
+      '@types/react': 19.3.4
     transitivePeerDependencies:
       - '@types/react-dom'
 
-  '@storybook/addon-onboarding@10.6.10(storybook@10.6.10(@types/react@18.3.28)(react@18.3.1))':
+  '@storybook/addon-onboarding@10.6.10(storybook@10.6.10(@types/react@19.3.4)(react@19.3.1))':
     dependencies:
-      storybook: 10.6.10(@types/react@18.3.28)(react@18.3.1)
+      storybook: 10.6.10(@types/react@19.3.4)(react@19.3.1)
 
-  '@storybook/addon-themes@10.6.10(storybook@10.6.10(@types/react@18.3.28)(react@18.3.1))':
+  '@storybook/addon-themes@10.6.10(storybook@10.6.10(@types/react@19.3.4)(react@19.3.1))':
     dependencies:
-      storybook: 10.6.10(@types/react@18.3.28)(react@18.3.1)
+      storybook: 10.6.10(@types/react@19.3.4)(react@19.3.1)
       ts-dedent: 2.3.0
 
-  '@storybook/builder-vite@10.6.10(storybook@10.6.10(@types/react@18.3.28)(react@18.3.1))(vite@8.4.4(@types/node@24.19.5)(esbuild@0.28.2)(jiti@2.6.1)(sass@1.108.2)(terser@5.51.4))':
+  '@storybook/builder-vite@10.6.10(storybook@10.6.10(@types/react@19.3.4)(react@19.3.1))(vite@8.4.4(@types/node@24.19.5)(esbuild@0.28.2)(jiti@2.6.1)(sass@1.108.2)(terser@5.51.4))':
     dependencies:
-      storybook: 10.6.10(@types/react@18.3.28)(react@18.3.1)
+      storybook: 10.6.10(@types/react@19.3.4)(react@19.3.1)
       ts-dedent: 2.3.0
       vite: 8.4.4(@types/node@24.19.5)(esbuild@0.28.2)(jiti@2.6.1)(sass@1.108.2)(terser@5.51.4)
 
   '@storybook/global@5.0.0': {}
 
-  '@storybook/icons@2.1.0(react@18.3.1)':
+  '@storybook/icons@2.1.0(react@19.3.1)':
     dependencies:
-      react: 18.3.1
+      react: 19.3.1
 
-  '@storybook/nextjs-vite@10.6.10(@babel/core@7.29.21)(@types/react-dom@18.3.7(@types/react@18.3.28))(@types/react@18.3.28)(next@16.5.3(@babel/core@7.29.21)(@opentelemetry/api@1.10.0)(@types/node@24.19.5)(react-dom@18.3.1(react@18.3.1))(react@18.3.1)(sass@1.108.2))(react-dom@18.3.1(react@18.3.1))(react@18.3.1)(rollup@4.70.0)(storybook@10.6.10(@types/react@18.3.28)(react@18.3.1))(typescript@5.9.3)(vite@8.4.4(@types/node@24.19.5)(esbuild@0.28.2)(jiti@2.6.1)(sass@1.108.2)(terser@5.51.4))':
+  '@storybook/nextjs-vite@10.6.10(@babel/core@7.29.21)(@types/react-dom@19.3.0(@types/react@19.3.4))(@types/react@19.3.4)(next@16.5.3(@babel/core@7.29.21)(@opentelemetry/api@1.10.0)(@types/node@24.19.5)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(sass@1.108.2))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(rollup@4.70.0)(storybook@10.6.10(@types/react@19.3.4)(react@19.3.1))(typescript@5.9.3)(vite@8.4.4(@types/node@24.19.5)(esbuild@0.28.2)(jiti@2.6.1)(sass@1.108.2)(terser@5.51.4))':
     dependencies:
-      '@storybook/builder-vite': 10.6.10(storybook@10.6.10(@types/react@18.3.28)(react@18.3.1))(vite@8.4.4(@types/node@24.19.5)(esbuild@0.28.2)(jiti@2.6.1)(sass@1.108.2)(terser@5.51.4))
-      '@storybook/react': 10.6.10(@types/react-dom@18.3.7(@types/react@18.3.28))(@types/react@18.3.28)(react-dom@18.3.1(react@18.3.1))(react@18.3.1)(storybook@10.6.10(@types/react@18.3.28)(react@18.3.1))(typescript@5.9.3)
-      '@storybook/react-vite': 10.6.10(@types/react-dom@18.3.7(@types/react@18.3.28))(@types/react@18.3.28)(react-dom@18.3.1(react@18.3.1))(react@18.3.1)(rollup@4.70.0)(storybook@10.6.10(@types/react@18.3.28)(react@18.3.1))(typescript@5.9.3)(vite@8.4.4(@types/node@24.19.5)(esbuild@0.28.2)(jiti@2.6.1)(sass@1.108.2)(terser@5.51.4))
-      next: 16.5.3(@babel/core@7.29.21)(@opentelemetry/api@1.10.0)(@types/node@24.19.5)(react-dom@18.3.1(react@18.3.1))(react@18.3.1)(sass@1.108.2)
-      react: 18.3.1
-      react-dom: 18.3.1(react@18.3.1)
-      storybook: 10.6.10(@types/react@18.3.28)(react@18.3.1)
-      styled-jsx: 5.1.6(@babel/core@7.29.21)(react@18.3.1)
+      '@storybook/builder-vite': 10.6.10(storybook@10.6.10(@types/react@19.3.4)(react@19.3.1))(vite@8.4.4(@types/node@24.19.5)(esbuild@0.28.2)(jiti@2.6.1)(sass@1.108.2)(terser@5.51.4))
+      '@storybook/react': 10.6.10(@types/react-dom@19.3.0(@types/react@19.3.4))(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(storybook@10.6.10(@types/react@19.3.4)(react@19.3.1))(typescript@5.9.3)
+      '@storybook/react-vite': 10.6.10(@types/react-dom@19.3.0(@types/react@19.3.4))(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(rollup@4.70.0)(storybook@10.6.10(@types/react@19.3.4)(react@19.3.1))(typescript@5.9.3)(vite@8.4.4(@types/node@24.19.5)(esbuild@0.28.2)(jiti@2.6.1)(sass@1.108.2)(terser@5.51.4))
+      next: 16.5.3(@babel/core@7.29.21)(@opentelemetry/api@1.10.0)(@types/node@24.19.5)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(sass@1.108.2)
+      react: 19.3.1
+      react-dom: 19.3.1(react@19.3.1)
+      storybook: 10.6.10(@types/react@19.3.4)(react@19.3.1)
+      styled-jsx: 5.1.6(@babel/core@7.29.21)(react@19.3.1)
       vite: 8.4.4(@types/node@24.19.5)(esbuild@0.28.2)(jiti@2.6.1)(sass@1.108.2)(terser@5.51.4)
-      vite-plugin-storybook-nextjs: 10.6.10(next@16.5.3(@babel/core@7.29.21)(@opentelemetry/api@1.10.0)(@types/node@24.19.5)(react-dom@18.3.1(react@18.3.1))(react@18.3.1)(sass@1.108.2))(rollup@4.70.0)(storybook@10.6.10(@types/react@18.3.28)(react@18.3.1))(typescript@5.9.3)(vite@8.4.4(@types/node@24.19.5)(esbuild@0.28.2)(jiti@2.6.1)(sass@1.108.2)(terser@5.51.4))
+      vite-plugin-storybook-nextjs: 10.6.10(next@16.5.3(@babel/core@7.29.21)(@opentelemetry/api@1.10.0)(@types/node@24.19.5)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(sass@1.108.2))(rollup@4.70.0)(storybook@10.6.10(@types/react@19.3.4)(react@19.3.1))(typescript@5.9.3)(vite@8.4.4(@types/node@24.19.5)(esbuild@0.28.2)(jiti@2.6.1)(sass@1.108.2)(terser@5.51.4))
     optionalDependencies:
-      '@types/react': 18.3.28
-      '@types/react-dom': 18.3.7(@types/react@18.3.28)
+      '@types/react': 19.3.4
+      '@types/react-dom': 19.3.0(@types/react@19.3.4)
       typescript: 5.9.3
     transitivePeerDependencies:
       - '@babel/core'
@@ -4948,28 +4941,28 @@ snapshots:
       - rollup
       - supports-color
 
-  '@storybook/react-dom-shim@10.6.10(@types/react-dom@18.3.7(@types/react@18.3.28))(@types/react@18.3.28)(react-dom@18.3.1(react@18.3.1))(react@18.3.1)(storybook@10.6.10(@types/react@18.3.28)(react@18.3.1))':
+  '@storybook/react-dom-shim@10.6.10(@types/react-dom@19.3.0(@types/react@19.3.4))(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(storybook@10.6.10(@types/react@19.3.4)(react@19.3.1))':
     dependencies:
-      react: 18.3.1
-      react-dom: 18.3.1(react@18.3.1)
-      storybook: 10.6.10(@types/react@18.3.28)(react@18.3.1)
+      react: 19.3.1
+      react-dom: 19.3.1(react@19.3.1)
+      storybook: 10.6.10(@types/react@19.3.4)(react@19.3.1)
     optionalDependencies:
-      '@types/react': 18.3.28
-      '@types/react-dom': 18.3.7(@types/react@18.3.28)
+      '@types/react': 19.3.4
+      '@types/react-dom': 19.3.0(@types/react@19.3.4)
 
-  '@storybook/react-vite@10.6.10(@types/react-dom@18.3.7(@types/react@18.3.28))(@types/react@18.3.28)(react-dom@18.3.1(react@18.3.1))(react@18.3.1)(rollup@4.70.0)(storybook@10.6.10(@types/react@18.3.28)(react@18.3.1))(typescript@5.9.3)(vite@8.4.4(@types/node@24.19.5)(esbuild@0.28.2)(jiti@2.6.1)(sass@1.108.2)(terser@5.51.4))':
+  '@storybook/react-vite@10.6.10(@types/react-dom@19.3.0(@types/react@19.3.4))(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(rollup@4.70.0)(storybook@10.6.10(@types/react@19.3.4)(react@19.3.1))(typescript@5.9.3)(vite@8.4.4(@types/node@24.19.5)(esbuild@0.28.2)(jiti@2.6.1)(sass@1.108.2)(terser@5.51.4))':
     dependencies:
       '@joshwooding/vite-plugin-react-docgen-typescript': 0.7.0(typescript@5.9.3)(vite@8.4.4(@types/node@24.19.5)(esbuild@0.28.2)(jiti@2.6.1)(sass@1.108.2)(terser@5.51.4))
       '@rollup/pluginutils': 5.6.1(rollup@4.70.0)
-      '@storybook/builder-vite': 10.6.10(storybook@10.6.10(@types/react@18.3.28)(react@18.3.1))(vite@8.4.4(@types/node@24.19.5)(esbuild@0.28.2)(jiti@2.6.1)(sass@1.108.2)(terser@5.51.4))
-      '@storybook/react': 10.6.10(@types/react-dom@18.3.7(@types/react@18.3.28))(@types/react@18.3.28)(react-dom@18.3.1(react@18.3.1))(react@18.3.1)(storybook@10.6.10(@types/react@18.3.28)(react@18.3.1))(typescript@5.9.3)
+      '@storybook/builder-vite': 10.6.10(storybook@10.6.10(@types/react@19.3.4)(react@19.3.1))(vite@8.4.4(@types/node@24.19.5)(esbuild@0.28.2)(jiti@2.6.1)(sass@1.108.2)(terser@5.51.4))
+      '@storybook/react': 10.6.10(@types/react-dom@19.3.0(@types/react@19.3.4))(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(storybook@10.6.10(@types/react@19.3.4)(react@19.3.1))(typescript@5.9.3)
       empathic: 2.1.0
       magic-string: 1.5.1
-      react: 18.3.1
+      react: 19.3.1
       react-docgen: 8.0.5
-      react-dom: 18.3.1(react@18.3.1)
+      react-dom: 19.3.1(react@19.3.1)
       resolve: 1.22.14
-      storybook: 10.6.10(@types/react@18.3.28)(react@18.3.1)
+      storybook: 10.6.10(@types/react@19.3.4)(react@19.3.1)
       tsconfig-paths: 4.2.0
       vite: 8.4.4(@types/node@24.19.5)(esbuild@0.28.2)(jiti@2.6.1)(sass@1.108.2)(terser@5.51.4)
     optionalDependencies:
@@ -4980,18 +4973,18 @@ snapshots:
       - rollup
       - supports-color
 
-  '@storybook/react@10.6.10(@types/react-dom@18.3.7(@types/react@18.3.28))(@types/react@18.3.28)(react-dom@18.3.1(react@18.3.1))(react@18.3.1)(storybook@10.6.10(@types/react@18.3.28)(react@18.3.1))(typescript@5.9.3)':
+  '@storybook/react@10.6.10(@types/react-dom@19.3.0(@types/react@19.3.4))(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(storybook@10.6.10(@types/react@19.3.4)(react@19.3.1))(typescript@5.9.3)':
     dependencies:
       '@storybook/global': 5.0.0
-      '@storybook/react-dom-shim': 10.6.10(@types/react-dom@18.3.7(@types/react@18.3.28))(@types/react@18.3.28)(react-dom@18.3.1(react@18.3.1))(react@18.3.1)(storybook@10.6.10(@types/react@18.3.28)(react@18.3.1))
-      react: 18.3.1
+      '@storybook/react-dom-shim': 10.6.10(@types/react-dom@19.3.0(@types/react@19.3.4))(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(storybook@10.6.10(@types/react@19.3.4)(react@19.3.1))
+      react: 19.3.1
       react-docgen: 8.0.5
       react-docgen-typescript: 2.4.0(typescript@5.9.3)
-      react-dom: 18.3.1(react@18.3.1)
-      storybook: 10.6.10(@types/react@18.3.28)(react@18.3.1)
+      react-dom: 19.3.1(react@19.3.1)
+      storybook: 10.6.10(@types/react@19.3.4)(react@19.3.1)
     optionalDependencies:
-      '@types/react': 18.3.28
-      '@types/react-dom': 18.3.7(@types/react@18.3.28)
+      '@types/react': 19.3.4
+      '@types/react-dom': 19.3.0(@types/react@19.3.4)
       typescript: 5.9.3
     transitivePeerDependencies:
       - supports-color
@@ -5030,15 +5023,15 @@ snapshots:
     optionalDependencies:
       vitest: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@24.19.5)(jsdom@30.1.1)(vite@8.4.4(@types/node@24.19.5)(esbuild@0.28.2)(jiti@2.6.1)(sass@1.108.2)(terser@5.51.4))
 
-  '@testing-library/react@16.3.3(@testing-library/dom@10.4.2)(@types/react-dom@18.3.7(@types/react@18.3.28))(@types/react@18.3.28)(react-dom@18.3.1(react@18.3.1))(react@18.3.1)':
+  '@testing-library/react@16.3.3(@testing-library/dom@10.4.2)(@types/react-dom@19.3.0(@types/react@19.3.4))(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)':
     dependencies:
       '@babel/runtime': 7.29.7
       '@testing-library/dom': 10.4.2
-      react: 18.3.1
-      react-dom: 18.3.1(react@18.3.1)
+      react: 19.3.1
+      react-dom: 19.3.1(react@19.3.1)
     optionalDependencies:
-      '@types/react': 18.3.28
-      '@types/react-dom': 18.3.7(@types/react@18.3.28)
+      '@types/react': 19.3.4
+      '@types/react-dom': 19.3.0(@types/react@19.3.4)
 
   '@testing-library/user-event@14.6.15(@testing-library/dom@10.4.2)':
     dependencies:
@@ -5095,9 +5088,9 @@ snapshots:
 
   '@types/estree@1.0.11': {}
 
-  '@types/hoist-non-react-statics@3.3.7(@types/react@18.3.28)':
+  '@types/hoist-non-react-statics@3.3.7(@types/react@19.3.4)':
     dependencies:
-      '@types/react': 18.3.28
+      '@types/react': 19.3.4
       hoist-non-react-statics: 3.3.2
 
   '@types/mdx@2.0.14': {}
@@ -5108,15 +5101,12 @@ snapshots:
 
   '@types/parse-json@4.0.2': {}
 
-  '@types/prop-types@15.7.15': {}
-
-  '@types/react-dom@18.3.7(@types/react@18.3.28)':
+  '@types/react-dom@19.3.0(@types/react@19.3.4)':
     dependencies:
-      '@types/react': 18.3.28
+      '@types/react': 19.3.4
 
-  '@types/react@18.3.28':
+  '@types/react@19.3.4':
     dependencies:
-      '@types/prop-types': 15.7.15
       csstype: 3.2.3
 
   '@types/resolve@1.20.6': {}
@@ -5407,7 +5397,7 @@ snapshots:
 
   find-root@1.1.0: {}
 
-  firebase@13.5.1(@types/react@18.3.28)(next@16.5.3(@babel/core@7.29.21)(@opentelemetry/api@1.10.0)(@types/node@24.19.5)(react-dom@18.3.1(react@18.3.1))(react@18.3.1)(sass@1.108.2))(react@18.3.1):
+  firebase@13.5.1(@types/react@19.3.4)(next@16.5.3(@babel/core@7.29.21)(@opentelemetry/api@1.10.0)(@types/node@24.19.5)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(sass@1.108.2))(react@19.3.1):
     dependencies:
       '@firebase/ai': 3.2.0(@firebase/app-types@0.9.6)(@firebase/app@0.16.8)
       '@firebase/analytics': 0.10.27(@firebase/app@0.16.8)
@@ -5419,7 +5409,7 @@ snapshots:
       '@firebase/app-types': 0.9.6
       '@firebase/auth': 1.13.13(@firebase/app@0.16.8)
       '@firebase/auth-compat': 0.6.18(@firebase/app-compat@0.5.24)(@firebase/app-types@0.9.6)(@firebase/app@0.16.8)
-      '@firebase/crashlytics': 0.2.1(@firebase/app-types@0.9.6)(@firebase/app@0.16.8)(@types/react@18.3.28)(next@16.5.3(@babel/core@7.29.21)(@opentelemetry/api@1.10.0)(@types/node@24.19.5)(react-dom@18.3.1(react@18.3.1))(react@18.3.1)(sass@1.108.2))(react@18.3.1)
+      '@firebase/crashlytics': 0.2.1(@firebase/app-types@0.9.6)(@firebase/app@0.16.8)(@types/react@19.3.4)(next@16.5.3(@babel/core@7.29.21)(@opentelemetry/api@1.10.0)(@types/node@24.19.5)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(sass@1.108.2))(react@19.3.1)
       '@firebase/data-connect': 0.7.5(@firebase/app@0.16.8)
       '@firebase/database': 1.1.8
       '@firebase/database-compat': 2.1.10(@firebase/app-compat@0.5.24)(@firebase/app@0.16.8)
@@ -5651,10 +5641,6 @@ snapshots:
 
   long@5.3.2: {}
 
-  loose-envify@1.4.0:
-    dependencies:
-      js-tokens: 4.0.0
-
   loupe@3.2.1: {}
 
   lru-cache@11.5.3: {}
@@ -5725,19 +5711,19 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
-  next-i18next@16.5.3(@types/react@18.3.28)(i18next@26.7.2(typescript@5.9.3))(next@16.5.3(@babel/core@7.29.21)(@opentelemetry/api@1.10.0)(@types/node@24.19.5)(react-dom@18.3.1(react@18.3.1))(react@18.3.1)(sass@1.108.2))(react-i18next@17.0.6(i18next@26.7.2(typescript@5.9.3))(react-dom@18.3.1(react@18.3.1))(react@18.3.1)(typescript@5.9.3))(react@18.3.1):
+  next-i18next@16.5.3(@types/react@19.3.4)(i18next@26.7.2(typescript@5.9.3))(next@16.5.3(@babel/core@7.29.21)(@opentelemetry/api@1.10.0)(@types/node@24.19.5)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(sass@1.108.2))(react-i18next@17.0.6(i18next@26.7.2(typescript@5.9.3))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(typescript@5.9.3))(react@19.3.1):
     dependencies:
-      '@types/hoist-non-react-statics': 3.3.7(@types/react@18.3.28)
+      '@types/hoist-non-react-statics': 3.3.7(@types/react@19.3.4)
       hoist-non-react-statics: 3.3.2
       i18next: 26.7.2(typescript@5.9.3)
       i18next-resources-to-backend: 1.3.0
-      next: 16.5.3(@babel/core@7.29.21)(@opentelemetry/api@1.10.0)(@types/node@24.19.5)(react-dom@18.3.1(react@18.3.1))(react@18.3.1)(sass@1.108.2)
-      react: 18.3.1
-      react-i18next: 17.0.6(i18next@26.7.2(typescript@5.9.3))(react-dom@18.3.1(react@18.3.1))(react@18.3.1)(typescript@5.9.3)
+      next: 16.5.3(@babel/core@7.29.21)(@opentelemetry/api@1.10.0)(@types/node@24.19.5)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(sass@1.108.2)
+      react: 19.3.1
+      react-i18next: 17.0.6(i18next@26.7.2(typescript@5.9.3))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(typescript@5.9.3)
     optionalDependencies:
-      '@types/react': 18.3.28
+      '@types/react': 19.3.4
 
-  next@16.5.3(@babel/core@7.29.21)(@opentelemetry/api@1.10.0)(@types/node@24.19.5)(react-dom@18.3.1(react@18.3.1))(react@18.3.1)(sass@1.108.2):
+  next@16.5.3(@babel/core@7.29.21)(@opentelemetry/api@1.10.0)(@types/node@24.19.5)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(sass@1.108.2):
     dependencies:
       '@next/env': 16.5.3
       '@next/safe-image-optimization': 0.0.5
@@ -5745,9 +5731,9 @@ snapshots:
       baseline-browser-mapping: 2.11.43
       caniuse-lite: 1.0.30001832
       postcss: 8.5.23
-      react: 18.3.1
-      react-dom: 18.3.1(react@18.3.1)
-      styled-jsx: 5.1.6(@babel/core@7.29.21)(react@18.3.1)
+      react: 19.3.1
+      react-dom: 19.3.1(react@19.3.1)
+      styled-jsx: 5.1.6(@babel/core@7.29.21)(react@19.3.1)
     optionalDependencies:
       '@next/swc-darwin-arm64': 16.5.3
       '@next/swc-darwin-x64': 16.5.3
@@ -5922,34 +5908,31 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
-  react-dom@18.3.1(react@18.3.1):
+  react-dom@19.3.1(react@19.3.1):
     dependencies:
-      loose-envify: 1.4.0
-      react: 18.3.1
-      scheduler: 0.23.2
+      react: 19.3.1
+      scheduler: 0.28.0
 
-  react-i18next@17.0.6(i18next@26.7.2(typescript@5.9.3))(react-dom@18.3.1(react@18.3.1))(react@18.3.1)(typescript@5.9.3):
+  react-i18next@17.0.6(i18next@26.7.2(typescript@5.9.3))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(typescript@5.9.3):
     dependencies:
       '@babel/runtime': 7.29.20
       html-parse-stringify: 3.1.0
       i18next: 26.7.2(typescript@5.9.3)
-      react: 18.3.1
-      use-sync-external-store: 1.7.0(react@18.3.1)
+      react: 19.3.1
+      use-sync-external-store: 1.7.0(react@19.3.1)
     optionalDependencies:
-      react-dom: 18.3.1(react@18.3.1)
+      react-dom: 19.3.1(react@19.3.1)
       typescript: 5.9.3
 
-  react-icons@5.7.0(react@18.3.1):
+  react-icons@5.7.0(react@19.3.1):
     dependencies:
-      react: 18.3.1
+      react: 19.3.1
 
   react-is@16.13.1: {}
 
   react-is@17.0.2: {}
 
-  react@18.3.1:
-    dependencies:
-      loose-envify: 1.4.0
+  react@19.3.1: {}
 
   readdirp@5.1.1:
     optional: true
@@ -6063,9 +6046,7 @@ snapshots:
     dependencies:
       xmlchars: 2.2.0
 
-  scheduler@0.23.2:
-    dependencies:
-      loose-envify: 1.4.0
+  scheduler@0.28.0: {}
 
   semver@6.3.2: {}
 
@@ -6119,10 +6100,10 @@ snapshots:
 
   std-env@4.3.0: {}
 
-  storybook@10.6.10(@types/react@18.3.28)(react@18.3.1):
+  storybook@10.6.10(@types/react@19.3.4)(react@19.3.1):
     dependencies:
       '@storybook/global': 5.0.0
-      '@storybook/icons': 2.1.0(react@18.3.1)
+      '@storybook/icons': 2.1.0(react@19.3.1)
       '@testing-library/dom': 10.4.2
       '@testing-library/jest-dom': 6.9.1
       '@testing-library/user-event': 14.6.15(@testing-library/dom@10.4.2)
@@ -6136,10 +6117,10 @@ snapshots:
       oxc-resolver: 11.21.2
       recast: 0.23.21
       semver: 7.8.6
-      use-sync-external-store: 1.7.0(react@18.3.1)
+      use-sync-external-store: 1.7.0(react@19.3.1)
       ws: 8.23.4
     optionalDependencies:
-      '@types/react': 18.3.28
+      '@types/react': 19.3.4
     transitivePeerDependencies:
       - bufferutil
       - react
@@ -6171,10 +6152,10 @@ snapshots:
     dependencies:
       '@tokenizer/token': 1.0.0
 
-  styled-jsx@5.1.6(@babel/core@7.29.21)(react@18.3.1):
+  styled-jsx@5.1.6(@babel/core@7.29.21)(react@19.3.1):
     dependencies:
       client-only: 0.0.1
-      react: 18.3.1
+      react: 19.3.1
     optionalDependencies:
       '@babel/core': 7.29.21
 
@@ -6278,23 +6259,23 @@ snapshots:
       escalade: 3.2.0
       picocolors: 1.1.1
 
-  use-sync-external-store@1.7.0(react@18.3.1):
+  use-sync-external-store@1.7.0(react@19.3.1):
     dependencies:
-      react: 18.3.1
+      react: 19.3.1
 
   v8-compile-cache-lib@3.0.1: {}
 
-  vite-plugin-storybook-nextjs@10.6.10(next@16.5.3(@babel/core@7.29.21)(@opentelemetry/api@1.10.0)(@types/node@24.19.5)(react-dom@18.3.1(react@18.3.1))(react@18.3.1)(sass@1.108.2))(rollup@4.70.0)(storybook@10.6.10(@types/react@18.3.28)(react@18.3.1))(typescript@5.9.3)(vite@8.4.4(@types/node@24.19.5)(esbuild@0.28.2)(jiti@2.6.1)(sass@1.108.2)(terser@5.51.4)):
+  vite-plugin-storybook-nextjs@10.6.10(next@16.5.3(@babel/core@7.29.21)(@opentelemetry/api@1.10.0)(@types/node@24.19.5)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(sass@1.108.2))(rollup@4.70.0)(storybook@10.6.10(@types/react@19.3.4)(react@19.3.1))(typescript@5.9.3)(vite@8.4.4(@types/node@24.19.5)(esbuild@0.28.2)(jiti@2.6.1)(sass@1.108.2)(terser@5.51.4)):
     dependencies:
       '@next/env': 16.5.3
       '@rollup/pluginutils': 5.6.1(rollup@4.70.0)
       magic-string: 0.30.21
       module-alias: 2.3.5
-      next: 16.5.3(@babel/core@7.29.21)(@opentelemetry/api@1.10.0)(@types/node@24.19.5)(react-dom@18.3.1(react@18.3.1))(react@18.3.1)(sass@1.108.2)
+      next: 16.5.3(@babel/core@7.29.21)(@opentelemetry/api@1.10.0)(@types/node@24.19.5)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(sass@1.108.2)
       pathe: 2.0.3
       probe-image-size: 7.5.0
       semver: 7.8.6
-      storybook: 10.6.10(@types/react@18.3.28)(react@18.3.1)
+      storybook: 10.6.10(@types/react@19.3.4)(react@19.3.1)
       ts-dedent: 2.3.0
       vite: 8.4.4(@types/node@24.19.5)(esbuild@0.28.2)(jiti@2.6.1)(sass@1.108.2)(terser@5.51.4)
       vite-tsconfig-paths: 5.1.4(typescript@5.9.3)(vite@8.4.4(@types/node@24.19.5)(esbuild@0.28.2)(jiti@2.6.1)(sass@1.108.2)(terser@5.51.4))
