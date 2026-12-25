@@ -45,14 +45,20 @@ async function pressCopy(clipboard: unknown) {
 		(item) => item.textContent === '参照番号をコピー',
 	)
 	await act(async () => button?.click())
-	return status()
+	const first = container.querySelector('[role="status"] > *')
+	const message = status()
+	// もう一度押して同じ結果になっても、読み上げの対象を新しくする。
+	await act(async () => button?.click())
+	expect(status()).toBe(message)
+	expect(container.querySelector('[role="status"] > *')).not.toBe(first)
+	return message
 }
 
 describe('copying the support reference', () => {
 	it('copies the whole reference and announces the result', async () => {
 		const writeText = vi.fn(async () => {})
 		expect(await pressCopy({ writeText })).toBe('参照番号をコピーしました。')
-		expect(writeText.mock.calls).toEqual([[proof]])
+		expect(writeText.mock.calls).toEqual([[proof], [proof]])
 	})
 
 	it.each([
