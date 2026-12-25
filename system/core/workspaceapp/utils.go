@@ -967,22 +967,29 @@ func (app *WorkspaceApp) exitRoomAt(
 		return 0, fmt.Errorf("in UpdateUserLastExitedDate: %w", err)
 	}
 
+	// 検算で許す差の下限。
+	// 区間ごとに1秒未満を切り捨てるため、正しい記録でも、長さのある作業の区間の数に近い秒数まで差が出る。
+	// 区間がこれより多いときは、区間の数の秒数まで許す。1秒未満の区間も切り捨てが起こるので数える。
+	const minAllowedDiffSec = 10
+	workSegments := append(slices.Clone(previousWorkSegments), workSegment)
+
 	// 検算：addedWorkedTimeSec
 	{
 		onlyWorkSegmentSec := 0
-		if workSegment.SegmentType == repository.WorkState {
-			onlyWorkSegmentSec += workSegment.DurationSec
-		}
-		for _, segment := range previousWorkSegments {
+		workSegmentCount := 0
+		for _, segment := range workSegments {
 			if segment.SegmentType == repository.WorkState {
 				onlyWorkSegmentSec += segment.DurationSec
+				if segment.EndedAt.After(segment.StartedAt) {
+					workSegmentCount++
+				}
 			}
 		}
 		diffSec := onlyWorkSegmentSec - addedWorkedTimeSec
 		if diffSec < 0 {
 			diffSec = -diffSec
 		}
-		const allowedDiffSec = 10
+		allowedDiffSec := max(minAllowedDiffSec, workSegmentCount)
 		if diffSec > allowedDiffSec {
 			message := fmt.Sprintf(
 				"検算エラー: onlyWorkSegmentSec = %d, addedWorkedTimeSec = %d, diffSec = %d, allowedDiffSec = %d (userID=%s, seatID=%d)",
@@ -999,19 +1006,21 @@ func (app *WorkspaceApp) exitRoomAt(
 	// 検算：addedDailyWorkedTimeSec
 	{
 		onlyDailyWorkSec := 0
-		for _, segment := range previousWorkSegments {
-			if segment.SegmentType == repository.WorkState {
-				onlyDailyWorkSec += timeutil.OverlapSecondsInJSTDay(segment.StartedAt, segment.EndedAt, exitDate)
+		dailyWorkSegmentCount := 0
+		for _, segment := range workSegments {
+			if segment.SegmentType != repository.WorkState {
+				continue
 			}
-		}
-		if workSegment.SegmentType == repository.WorkState {
-			onlyDailyWorkSec += timeutil.OverlapSecondsInJSTDay(workSegment.StartedAt, workSegment.EndedAt, exitDate)
+			if overlap := timeutil.OverlapInJSTDay(segment.StartedAt, segment.EndedAt, exitDate); overlap > 0 {
+				onlyDailyWorkSec += int(overlap.Seconds())
+				dailyWorkSegmentCount++
+			}
 		}
 		diffDailySec := onlyDailyWorkSec - addedDailyWorkedTimeSec
 		if diffDailySec < 0 {
 			diffDailySec = -diffDailySec
 		}
-		const allowedDailyDiffSec = 10
+		allowedDailyDiffSec := max(minAllowedDiffSec, dailyWorkSegmentCount)
 		if diffDailySec > allowedDailyDiffSec {
 			message := fmt.Sprintf(
 				"検算エラー: onlyDailyWorkSec = %d, addedDailyWorkedTimeSec = %d, diffDailySec = %d, allowedDailyDiffSec = %d (userID=%s, seatID=%d)",
