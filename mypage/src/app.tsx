@@ -151,7 +151,7 @@ function message(error: unknown) {
 function startMessage(error: unknown) {
 	const code = error instanceof RequestError ? error.code : ''
 	if (error instanceof ResponseTimeoutError)
-		return '時間内に手続きを始められませんでした。通信状況を確認して、もう一度お試しください。続くときは、広告ブロックなどの機能をオフにするか、別のブラウザでお試しください。'
+		return '接続に時間がかかり、手続きを始められませんでした。通信状況を確認して、もう一度お試しください。続くときは、広告ブロックなどの機能をオフにするか、別のブラウザでお試しください。'
 	if (
 		navigator.onLine !== false &&
 		(code === 'APP_CHECK_REQUIRED' ||

@@ -1267,7 +1267,7 @@ describe('app interactive flows', () => {
 			expect(
 				document.querySelector('main [role="alert"]')?.textContent,
 			).toContain(
-				'時間内に手続きを始められませんでした。通信状況を確認して、もう一度お試しください。',
+				'接続に時間がかかり、手続きを始められませんでした。通信状況を確認して、もう一度お試しください。',
 			)
 			expect(button('YouTubeでログイン')?.disabled).toBe(false)
 		} finally {
