@@ -27,8 +27,7 @@ func ParseCommand(fullString string, isMember bool) (*CommandDetails, string) {
 // ParseCommandWithOptions は ParseCommand に、環境によって有効にするコマンドの切り替えを加えたもの。
 // opts がゼロ値のときの結果は ParseCommand と同じ。
 func ParseCommandWithOptions(fullString string, isMember bool, opts ParseOptions) (*CommandDetails, string) {
-	// コマンド解析前に文字列を整形
-	fullString = FormatStringToParse(fullString)
+	original := strings.TrimSpace(fullString)
 
 	// メンバーの場合は絵文字コマンドを文字に置換
 	if isMember {
@@ -37,10 +36,11 @@ func ParseCommandWithOptions(fullString string, isMember bool, opts ParseOptions
 		if message != "" {
 			return nil, message
 		}
-		fullString = FormatStringToParse(fullString)
 		slog.Info("Replaced emoji command to text", "fullString", fullString)
 	}
 
+	// NOTE: 2回整形すると結果が変わるため（`w w x`）、絵文字の置換後に1回だけ行う。
+	fullString = FormatStringToParse(fullString)
 	slog.Info("formatted string", "fullString", fullString)
 
 	if strings.HasPrefix(fullString, CommandPrefix) || strings.HasPrefix(fullString, MemberCommandPrefix) {
@@ -79,7 +79,9 @@ func ParseCommandWithOptions(fullString string, isMember bool, opts ParseOptions
 			return ParseSeat(argStr)
 		case ReportCommand:
 			// NOTE: !reportの場合は全文を送信する。
-			return ParseReport(fullString)
+			// 本文をオプションとして書き換えないよう、整形前の発言から作る。
+			body := strings.TrimSpace(strings.TrimLeft(original, CommandPrefix+CommandPrefixFullWidth))[len("report"):]
+			return ParseReport(strings.Join(strings.Fields(commandToken+HalfWidthSpace+body), HalfWidthSpace))
 		case KickCommand:
 			return ParseKick(argStr, false)
 		case MemberKickCommand:
@@ -115,7 +117,10 @@ func ParseCommandWithOptions(fullString string, isMember bool, opts ParseOptions
 				CommandType: Clear,
 			}, ""
 		default: // !席番号 or 間違いコマンド
-			// "!席番号" or "/席番号" かも
+			// "!席番号" or "/席番号" かも（`!+1` と `!-0` は席番号とみなさない）
+			if number := commandToken[1:]; strings.HasPrefix(number, "+") || (strings.HasPrefix(number, "-") && strings.Trim(number, "-0") == "") {
+				return &CommandDetails{CommandType: InvalidCommand}, ""
+			}
 			if num, err := strconv.Atoi(strings.TrimPrefix(commandToken, CommandPrefix)); err == nil {
 				return ParseSeatIn(num, argStr, false)
 			} else if num, err := strconv.Atoi(strings.TrimPrefix(commandToken, MemberCommandPrefix)); err == nil {
@@ -244,6 +249,9 @@ func FormatStringToParse(fullString string) string {
 	if seatCommand, args, ok := CutSeatCommandWithoutSpace(fullString); ok {
 		fullString = seatCommand + HalfWidthSpace + args
 	}
+
+	// タブなどで区切ったオプションも読めるよう、先に空白をそろえる。
+	fullString = strings.Join(strings.Fields(fullString), HalfWidthSpace)
 
 	// work=やmin=のようなオプションで=を空白に変換。
 	fullString = strings.ReplaceAll(fullString, " work=", " work ")
