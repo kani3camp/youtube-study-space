@@ -336,7 +336,9 @@ func (b *YoutubeLiveChatBot) postMessage(ctx context.Context, message string) er
 	}
 
 	// 投稿が速すぎると断られたときは、すぐ送り直しても断られやすいので、少し待つ。
-	if isRateLimitError(err) {
+	// 待って送り直すのは、1投稿につき1回まで。その後は、どの理由で断られても終える。
+	waited := isRateLimitError(err)
+	if waited {
 		if waitErr := sleepContext(ctx, rateLimitRetryWait); waitErr != nil {
 			return fmt.Errorf("post live chat message: %w: %w", waitErr, err)
 		}
@@ -352,18 +354,25 @@ func (b *YoutubeLiveChatBot) postMessage(ctx context.Context, message string) er
 	if result == postGaveUp {
 		return nil
 	}
-	if stopsRetryingWrite(ctx, err) || isRateLimitError(err) {
+	if stopsRetryingWrite(ctx, err) || waited {
 		return fmt.Errorf("post live chat message: %w", err)
 	}
 
-	slog.Warn("second post failed; refreshing live chat id", logging.ErrorClassAttrs("post_failed", err)...)
+	if isRateLimitError(err) {
+		slog.Warn("second post failed; retrying after a wait", logging.ErrorClassAttrs("post_failed", err)...)
+		if waitErr := sleepContext(ctx, rateLimitRetryWait); waitErr != nil {
+			return fmt.Errorf("post live chat message: %w: %w", waitErr, err)
+		}
+	} else {
+		slog.Warn("second post failed; refreshing live chat id", logging.ErrorClassAttrs("post_failed", err)...)
 
-	// live chat idが変わっている可能性があるため、更新して再試行
-	if err := b.refreshLiveChatID(ctx); err != nil {
-		return err
+		// live chat idが変わっている可能性があるため、更新して再試行
+		if err := b.refreshLiveChatID(ctx); err != nil {
+			return err
+		}
 	}
 
-	// 3回目の試行（更新されたLiveChatIDで）
+	// 3回目の試行
 	result, err = post()
 	switch result {
 	case postSucceeded:

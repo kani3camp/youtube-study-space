@@ -25,12 +25,14 @@ func TestWritesDoNotPileUpRequestsOnUsageLimit(t *testing.T) {
 		wantWait time.Duration
 		wantErr  bool
 	}{
-		"割り当ての使い切りは送り直さない":          {[]string{"quotaExceeded"}, post, []string{"hello"}, 0, true},
-		"1日の上限は送り直さない":              {[]string{"dailyLimitExceeded"}, post, []string{"hello"}, 0, true},
-		"送り直しで割り当てを使い切ったら終える":       {[]string{"backendError", "quotaExceeded"}, post, []string{"hello", "hello"}, 0, true},
-		"速すぎると断られたら、待って1回だけ送り直して届く": {[]string{"rateLimitExceeded", ok}, post, []string{"hello", "hello"}, rateLimitRetryWait, false},
-		"待って送り直しても速すぎると断られたら終える":    {[]string{"userRateLimitExceeded", "rateLimitExceeded"}, post, []string{"hello", "hello"}, rateLimitRetryWait, true},
-		"割り当ての使い切りではブロックも繰り返さない":    {[]string{"quotaExceeded"}, ban, []string{"ban user-id"}, 0, true},
+		"割り当ての使い切りは送り直さない":               {[]string{"quotaExceeded"}, post, []string{"hello"}, 0, true},
+		"1日の上限は送り直さない":                   {[]string{"dailyLimitExceeded"}, post, []string{"hello"}, 0, true},
+		"送り直しで割り当てを使い切ったら終える":            {[]string{"backendError", "quotaExceeded"}, post, []string{"hello", "hello"}, 0, true},
+		"速すぎると断られたら、待って1回だけ送り直して届く":      {[]string{"rateLimitExceeded", ok}, post, []string{"hello", "hello"}, rateLimitRetryWait, false},
+		"待って送り直しても速すぎると断られたら終える":         {[]string{"userRateLimitExceeded", "rateLimitExceeded"}, post, []string{"hello", "hello"}, rateLimitRetryWait, true},
+		"待って送り直した後は、ほかの理由で断られても終える":      {[]string{"rateLimitExceeded", "backendError"}, post, []string{"hello", "hello"}, rateLimitRetryWait, true},
+		"送り直しで初めて速すぎると断られたら、待って1回だけ送り直す": {[]string{"backendError", "rateLimitExceeded", ok}, post, []string{"hello", "hello", "hello"}, rateLimitRetryWait, false},
+		"割り当ての使い切りではブロックも繰り返さない":         {[]string{"quotaExceeded"}, ban, []string{"ban user-id"}, 0, true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
