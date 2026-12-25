@@ -8,7 +8,7 @@ import (
 	"app.modules/core/mypage"
 )
 
-// DEVの診断専用。リクエストは固定値だけをキューへ渡し、ログI/Oを待たない。
+// 失敗の切り分け用。リクエストは固定値だけをキューへ渡し、ログI/Oを待たない。
 // キューが満杯のときや終了時には診断を破棄できるため、完全な監査記録ではない。
 func oauthFailureDiagnostics(ctx context.Context, logger *log.Logger) chan<- mypage.OAuthFailureObservation {
 	queue := make(chan mypage.OAuthFailureObservation, 32)

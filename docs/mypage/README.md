@@ -69,13 +69,14 @@
 
 一次資料: [Google OAuth server flow](https://developers.google.com/youtube/v3/guides/auth/server-side-web-apps) / [channels.list](https://developers.google.com/youtube/v3/docs/channels/list) / [トークンの取り消し](https://developers.google.com/identity/protocols/oauth2/web-server#tokenrevoke)
 
-### DEV の OAuth 失敗診断
+### OAuth 失敗と異常終了の診断
 
-DEV サーバーのコールバック失敗は `mypage_oauth_failure stage=<固定値> code=<許可済みAPIコード>` として記録します（本番では接続しません）。
+サーバーは DEV・本番とも、コールバックの失敗を `mypage_oauth_failure stage=<固定値> code=<許可済みAPIコード>` として記録します。利用者が Google の画面で自分でやめた場合も `stage=provider_denied` として出ます。
 
 - `stage` は用途読み取り・メンテナンス確認・入力確認・処理権確保・拒否・プロバイダー解決・コード有無・トークン交換・scope 検証・token 検証・チャンネルリクエスト（構築/通信/status/decode）・チャンネル選択・失敗状態保存・確認参照生成・検証結果保存を区別します。Google のエラー理由の推測には使わず、たとえば `token_exchange` だけでは設定不備と通信失敗を区別できません。
 - 診断イベントには固定の許可リスト（allowlist）にある段階名と公開エラーコードだけを渡します。認可コード・`state`・Cookie・トークン・クライアントシークレット・URL/クエリ・プロバイダーの本文や生エラー・アカウント/チャンネル/文書の識別子・任意文字列は渡しません。既存の認証検証・10 分期限・1 回のコード交換・公開エラー/リダイレクトは維持します。
 - サーバーごとに最大 32 件の非ブロッキングキューを使い、単一のワーカーが出力します。キューが満杯の場合や、受信先不在・終了時は診断イベントを破棄してよく、認証の成否には影響させません。成功イベントは出さないため、完全な監査記録や失敗件数の正確な集計には使えません（ソース統合だけでは反映されず、承認済みの API 配備が必要）。
+- リクエストの処理中に panic したときは `mypage_http_panic at=<関数名>(<ファイル名>:<行>)` を 1 行記録します。出すのは自前のコードの位置だけで、panic の値・接続元の IP アドレス・URL・ヘッダーは出しません。HTTP サーバーのそのほかのエラーは記録しません。
 
 ### Firebase の検証
 
