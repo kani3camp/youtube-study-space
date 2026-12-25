@@ -3,7 +3,10 @@ import { Timestamp } from 'firebase/firestore'
 import { FixedMinuteOfDayContext } from '../hooks/use-minute-of-day'
 import { LIGHT_WAIT_LIMIT_MS } from '../hooks/use-scene-images'
 import { toMinuteOfDay } from '../lib/daylight'
-import { IMAGE_RETRY_DELAY_MS } from '../lib/image-retry'
+import {
+	IMAGE_RETRY_DELAY_MS,
+	MAX_LOCAL_IMAGE_RETRY_DELAY_MS,
+} from '../lib/image-retry'
 import { ROOM_NIGHT_LIGHT } from '../lib/room-night-light'
 import { monitorColor } from '../styles/MonitorPalette.styles'
 import type { Seat } from '../types/api'
@@ -453,6 +456,29 @@ describe('seat lights and loading', () => {
 		expect(vi.getTimerCount()).toBe(1)
 		rerender(monitor({ rooms: [createPlainRoom('a')] }))
 		expect(vi.getTimerCount()).toBe(0)
+	})
+
+	test('opens a scene image that keeps failing every 30 seconds, and logs it only once', async () => {
+		vi.useFakeTimers()
+		const consoleError = vi
+			.spyOn(console, 'error')
+			.mockImplementation(() => undefined)
+		const { container } = render(monitor({}))
+		for (let i = 0; i < 10; i++) {
+			fireEvent.error(image(container, NIGHT_OFF))
+			await advance(MAX_LOCAL_IMAGE_RETRY_DELAY_MS)
+		}
+		const count = () =>
+			consoleError.mock.calls.filter(([message]) =>
+				String(message).endsWith(NIGHT_OFF),
+			).length
+		expect(count()).toBe(1)
+
+		fireEvent.error(image(container, NIGHT_OFF))
+		await advance(MAX_LOCAL_IMAGE_RETRY_DELAY_MS - 1)
+		expect(images(container)).not.toContain(NIGHT_OFF)
+		await advance(1)
+		expect(images(container)).toContain(NIGHT_OFF)
 	})
 
 	test('starts the retries over only after the image is loaded, not when the pages go around', async () => {
