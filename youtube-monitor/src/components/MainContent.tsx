@@ -189,6 +189,7 @@ const Seats: FC<SeatsProps> = ({ data, onReadError }) => {
 			<RoomPages
 				pages={pageProps}
 				currentPageIndex={displayedPageIndex}
+				isPinned={queryPageIndex !== undefined}
 				seats={allSeats}
 				workNameTrend={workNameTrend}
 				menuImageMap={menuImageMap}
