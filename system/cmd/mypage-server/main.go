@@ -158,7 +158,7 @@ func runWith(ctx context.Context, get func(string) string, deps bootstrapDepende
 	if err != nil || bootstrapCtx.Err() != nil {
 		return errors.New("MyPage handler unavailable")
 	}
-	server := &http.Server{Addr: ":" + config.port, Handler: handler, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 25 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16384, ErrorLog: log.New(panicDiagnosticWriter{logger: log.Default()}, "", 0)}
+	server := &http.Server{Addr: ":" + config.port, Handler: handler, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 25 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16384, ErrorLog: log.New(newPanicDiagnosticWriter(diagnosticCtx, log.Default()), "", 0)}
 	return serve(ctx, server)
 }
 

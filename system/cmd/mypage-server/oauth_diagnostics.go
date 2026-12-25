@@ -8,10 +8,10 @@ import (
 	"app.modules/core/mypage"
 )
 
-// 失敗の切り分け用。リクエストは固定値だけをキューへ渡し、ログI/Oを待たない。
-// キューが満杯のときや終了時には診断を破棄できるため、完全な監査記録ではない。
-func oauthFailureDiagnostics(ctx context.Context, logger *log.Logger) chan<- mypage.OAuthFailureObservation {
-	queue := make(chan mypage.OAuthFailureObservation, 32)
+// diagnosticQueue は、固定値だけの診断を1つのワーカーから出力する。
+// 送る側は満杯なら捨て、ログI/Oを待たない。終了時にも破棄できるため、完全な監査記録ではない。
+func diagnosticQueue[T any](ctx context.Context, write func(T)) chan<- T {
+	queue := make(chan T, 32)
 	go func() {
 		// 診断先のpanicもサービスへ伝播させず、値は出力しない。
 		defer func() {
@@ -23,12 +23,16 @@ func oauthFailureDiagnostics(ctx context.Context, logger *log.Logger) chan<- myp
 			select {
 			case <-ctx.Done():
 				return
-			case observation := <-queue:
-				logOAuthFailure(logger, observation)
+			case diagnostic := <-queue:
+				write(diagnostic)
 			}
 		}
 	}()
 	return queue
+}
+
+func oauthFailureDiagnostics(ctx context.Context, logger *log.Logger) chan<- mypage.OAuthFailureObservation {
+	return diagnosticQueue(ctx, func(observation mypage.OAuthFailureObservation) { logOAuthFailure(logger, observation) })
 }
 
 func logOAuthFailure(logger *log.Logger, observation mypage.OAuthFailureObservation) {
