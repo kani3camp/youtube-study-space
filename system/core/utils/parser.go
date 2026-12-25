@@ -360,6 +360,13 @@ func ParseMyOptions(argStr string) ([]MyOption, string) {
 	isFavoriteColorSet := false
 	var favoriteColorValue string
 
+	// NOTE: 指定済みの設定の名前は含めない。含めると、`min min 60` の 60 を捨てて、入力とは違う値で設定してしまう。
+	isUnsetOptionName := func(field string) bool {
+		return (field == RetiredRankMyOptionKey && !isRetiredRankSet) ||
+			(field == TimeOptionKey && !isDefaultStudyMinSet) ||
+			(field == FavoriteColorMyOptionKey && !isFavoriteColorSet)
+	}
+
 	for _, field := range fields {
 		switch currentMode {
 		case Rank:
@@ -374,6 +381,10 @@ func ParseMyOptions(argStr string) ([]MyOption, string) {
 			continue
 		case Min:
 			// 0もしくは空欄ならリセットとする。リセットは内部的には0で扱う。
+			if isUnsetOptionName(field) {
+				currentMode = Any
+				break
+			}
 			if field == MyOptionValueOn || field == MyOptionValueOff {
 				defaultStudyMinValue = 0
 			} else {
@@ -386,6 +397,10 @@ func ParseMyOptions(argStr string) ([]MyOption, string) {
 			currentMode = Any
 			continue
 		case Color:
+			if isUnsetOptionName(field) {
+				currentMode = Any
+				break
+			}
 			favoriteColorValue = field
 			currentMode = Any
 			continue
