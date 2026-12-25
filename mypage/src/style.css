@@ -135,6 +135,8 @@ h2 {
 }
 .site-header {
 	display: flex;
+	/* 文字だけを大きくして1行に入らないときは、文字を折らずに操作のボタンを次の行へ送る。 */
+	flex-wrap: wrap;
 	justify-content: space-between;
 	align-items: center;
 	gap: 12px;
@@ -155,8 +157,9 @@ h2 {
 .brand-mark {
 	display: grid;
 	place-items: center;
-	width: 34px;
-	height: 36px;
+	/* 文字だけを拡大する設定でも、文字が枠からはみ出さないようにする。 */
+	width: max(34px, 1.4em);
+	height: max(36px, 1.5em);
 	flex-shrink: 0;
 	border-radius: 11px;
 	background: var(--color-accent);
@@ -189,6 +192,8 @@ h2 {
 }
 .header-actions {
 	display: flex;
+	flex-shrink: 0;
+	margin-left: auto;
 	align-items: center;
 	gap: 14px;
 }
@@ -225,6 +230,7 @@ h2 {
 	min-height: 44px;
 	font-size: 14px;
 	font-weight: 500;
+	white-space: nowrap;
 	color: var(--color-muted);
 }
 .main-content {
@@ -1182,8 +1188,8 @@ h2 {
 		font-size: 11px;
 	}
 	.brand-mark {
-		width: 30px;
-		height: 32px;
+		width: max(30px, 1.4em);
+		height: max(32px, 1.5em);
 		font-size: 16px;
 	}
 	.refresh-button {

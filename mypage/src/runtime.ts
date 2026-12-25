@@ -1,6 +1,7 @@
 import {
 	checkedJSON,
 	createLoader,
+	ResponseTimeoutError,
 	type TokenSource,
 } from './features/mypage/client'
 import {
@@ -39,6 +40,8 @@ export type ChannelConfirmation = (
 // 保存済みのログインを一時的に確認できないときの、自動の再試行の間隔。使い切ったら手動だけにする。
 const SESSION_RETRY_DELAYS_MS = [10_000, 30_000, 60_000, 120_000]
 const SESSION_RETRY_MIN_INTERVAL_MS = 2_000
+// ログインの開始では、初めての訪問でApp Checkの部品の読み込みも待つため、ほかの通信より長く待つ。
+const LOGIN_START_TIMEOUT_MS = 20_000
 
 export class BrowserRuntime {
 	readonly memory: MyPageMemory
@@ -551,13 +554,20 @@ export class BrowserRuntime {
 		signal: AbortSignal,
 		uid?: string,
 		forceAppCheck = false,
+		timeoutMs = 8000,
 	) {
 		const session = this.session
 		if (!session) throw new RequestError(503, 'TEMPORARY_UNAVAILABLE')
-		const budget = AbortSignal.any([signal, AbortSignal.timeout(8000)])
+		const timeout = AbortSignal.timeout(timeoutMs)
+		const budget = AbortSignal.any([signal, timeout])
 		let onAbort: () => void = () => {}
 		const aborted = new Promise<never>((_, reject) => {
-			onAbort = () => reject(new RequestError(503, 'TEMPORARY_UNAVAILABLE'))
+			onAbort = () =>
+				reject(
+					timeout.aborted && !signal.aborted
+						? new ResponseTimeoutError()
+						: new RequestError(503, 'TEMPORARY_UNAVAILABLE'),
+				)
 			budget.addEventListener('abort', onAbort, { once: true })
 			if (budget.aborted) onAbort()
 		})
@@ -612,6 +622,9 @@ export class BrowserRuntime {
 				termsAccepted: true,
 			},
 			signal,
+			undefined,
+			false,
+			LOGIN_START_TIMEOUT_MS,
 		)
 		if (signal.aborted) throw new RequestError(503, 'TEMPORARY_UNAVAILABLE')
 		if (

@@ -26,7 +26,7 @@ import {
 	SiteHeader,
 } from './components/site-header'
 import { ContactPage } from './contact'
-import { ResponseError } from './features/mypage/client'
+import { ResponseError, ResponseTimeoutError } from './features/mypage/client'
 import {
 	isTemporaryFailure,
 	RequestError,
@@ -150,6 +150,8 @@ function message(error: unknown) {
 // サーバーが一時的な障害を返したときは、機能をオフにしても直らないため添えない。
 function startMessage(error: unknown) {
 	const code = error instanceof RequestError ? error.code : ''
+	if (error instanceof ResponseTimeoutError)
+		return '時間内に手続きを始められませんでした。通信状況を確認して、もう一度お試しください。続くときは、広告ブロックなどの機能をオフにするか、別のブラウザでお試しください。'
 	if (
 		navigator.onLine !== false &&
 		(code === 'APP_CHECK_REQUIRED' ||
