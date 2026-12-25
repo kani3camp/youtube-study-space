@@ -66,6 +66,17 @@ const refreshButton = () =>
 	document.querySelector<HTMLButtonElement>('.refresh-button')
 
 describe('refresh while it cannot run', () => {
+	it('offers a reload instead of an endless loading state when no fetch starts', () => {
+		show({ ...loaded(), data: null })
+		expect(document.body.textContent).toContain('情報を取得できませんでした')
+		expect(document.body.textContent).not.toContain('読み込んでいます…')
+		expect(
+			[...document.querySelectorAll('button')].some(
+				(item) => item.textContent === '再読み込み' && !item.disabled,
+			),
+		).toBe(true)
+	})
+
 	it('explains being offline and re-enables refresh when the connection returns', () => {
 		const online = vi.spyOn(navigator, 'onLine', 'get')
 		online.mockReturnValue(false)

@@ -399,6 +399,61 @@ describe('app interactive flows', () => {
 		expect(document.body.textContent).not.toContain('おかえりなさい')
 	})
 
+	it('shows the loading state, never a failure, when the my page opens right after login', async () => {
+		const { session } = sessionFixture()
+		const { services } = consentFixture()
+		const request = vi.fn<typeof fetch>(async (path) => {
+			if (path === '/api/public/mypage-status') return status(false)
+			if (path === '/api/auth/youtube/channel')
+				return Response.json({
+					purpose: 'login',
+					displayName: 'Synthetic channel',
+					handle: '@synthetic',
+					avatarUrl: null,
+					confirmationRef: 'a'.repeat(64),
+				})
+			if (path === '/api/auth/youtube/confirm')
+				return Response.json({
+					purpose: 'login',
+					customToken: 'synthetic-custom',
+				})
+			if (path === '/api/auth/session/complete')
+				return new Response(null, { status: 204 })
+			if (path === '/api/mypage') return Response.json(fixture)
+			throw new Error(`unexpected request: ${String(path)}`)
+		})
+		const runtime = makeRuntime(session, request)
+		await renderApp({ entry: '/login/channel-confirm', runtime, services })
+		await flush()
+		// すぐに書き換わる文も、書き換え前の文字と追加された要素から拾う。
+		const shown: string[] = []
+		const record = (changes: MutationRecord[]) => {
+			for (const change of changes) {
+				shown.push(change.oldValue ?? '')
+				for (const node of change.addedNodes) shown.push(node.textContent ?? '')
+				for (const node of change.removedNodes)
+					shown.push(node.textContent ?? '')
+			}
+		}
+		const observer = new MutationObserver(record)
+		observer.observe(document.body, {
+			childList: true,
+			characterData: true,
+			characterDataOldValue: true,
+			subtree: true,
+		})
+		await act(async () => {
+			button('このチャンネルでログイン')?.click()
+		})
+		await flush(20)
+		record(observer.takeRecords())
+		observer.disconnect()
+		expect(document.body.textContent).toContain('読書')
+		expect(shown.join()).toContain('読み込んでいます…')
+		expect(shown.join()).not.toContain('取得できませんでした')
+		expect(shown.join()).not.toContain('取得できません')
+	})
+
 	it.each([
 		{ label: 'プライバシー', path: '/privacy', viaAccountPanel: false },
 		{ label: '利用規約', path: '/terms', viaAccountPanel: false },

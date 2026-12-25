@@ -668,6 +668,11 @@ export function MyPageView({
 	const statsAsOf = workStatsAsOf(data)
 	const account = data?.account.data ?? null
 	const initialFailure = !data && !state.busy && !!state.error
+	// 最初の取得は、この画面を描画した後のエフェクトで始まる。それまでは失敗ではなく読み込み中とする。
+	// 描画後も始まらないとき（前の失敗からの待機中など）は、読み込み中のまま止めずに再読み込みを出す。
+	const [mounted, setMounted] = useState(false)
+	useEffect(() => setMounted(true), [])
+	const loading = state.busy || (!mounted && !data && !state.error && !blocked)
 	const closePanel = () => {
 		setPanelOpen(false)
 		avatar.current?.focus()
@@ -729,7 +734,7 @@ export function MyPageView({
 						>
 							<CurrentCard
 								value={data?.current}
-								busy={state.busy}
+								busy={loading}
 								retry={refresh}
 								blocked={blocked}
 								liveURL={liveURL}
@@ -738,7 +743,7 @@ export function MyPageView({
 								<>
 									<SummaryCard
 										data={data}
-										busy={state.busy}
+										busy={loading}
 										asOf={statsAsOf}
 										refresh={refresh}
 										blocked={blocked}
@@ -746,7 +751,7 @@ export function MyPageView({
 									/>
 									<RecentCard
 										data={data}
-										busy={state.busy}
+										busy={loading}
 										asOf={statsAsOf}
 										retained={retained}
 									/>
