@@ -126,6 +126,7 @@ describe('refresh for keyboard and screen reader users', () => {
 		expect(document.activeElement).toBe(button)
 		expect(button?.getAttribute('aria-disabled')).toBe('true')
 		expect(note()).toBe('更新しています…')
+		t.wait(3_000)
 		await press()
 		await t.finish('ok')
 		expect(t.load).toHaveBeenCalledTimes(2)
