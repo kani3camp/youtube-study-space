@@ -612,14 +612,36 @@ export function createApp(
 	function PublicHomePage() {
 		return <PublicHome liveURL={liveURL} />
 	}
+	// 同意の欄から本文を開いて戻ったときに、付けたチェックを残す。メモリだけに置き、
+	// 開いたときと同じ履歴の位置へ戻ったときだけ使う。別に開いたログイン画面へは引き継がず、
+	// ログイン画面を一度開いたら消す。
+	let keptConsent: {
+		entry: string
+		privacy: boolean
+		terms: boolean
+	} | null = null
 	function Login() {
 		const state = useMemory()
 		const maintenance = useMaintenance()
 		const search = loginRoute.useSearch()
 		const receipt = useContext(SupportReceipt)
 		const supportMode = !!search.supportChallenge || !!search.supportInvalid
-		const [privacy, setPrivacy] = useState(false)
-		const [terms, setTerms] = useState(false)
+		const entry = useRouterState({
+			select: (state) => state.location.state.__TSR_key,
+		})
+		const [restored] = useState(() =>
+			entry && keptConsent?.entry === entry ? keptConsent : null,
+		)
+		const [privacy, setPrivacy] = useState(restored?.privacy ?? false)
+		const [terms, setTerms] = useState(restored?.terms ?? false)
+		// 本文を別タブで開いた後にチェックを変えたときも、古い控えを残さない。
+		// biome-ignore lint/correctness/useExhaustiveDependencies: チェックの変更を、控えを消す合図にする
+		useEffect(() => {
+			keptConsent = null
+		}, [privacy, terms])
+		const keepConsent = () => {
+			if (entry) keptConsent = { entry, privacy, terms }
+		}
 		const [busy, setBusy] = useState(false)
 		const [error, setError] = useState<string | null>(null)
 		const [rejectedLink, setRejectedLink] = useState<string | undefined>()
@@ -792,7 +814,9 @@ export function createApp(
 											onChange={(e) => setPrivacy(e.target.checked)}
 										/>
 										<span>
-											<Link to="/privacy">プライバシーポリシー</Link>
+											<Link to="/privacy" onClick={keepConsent}>
+												プライバシーポリシー
+											</Link>
 											を確認し、同意します
 										</span>
 									</label>
@@ -803,7 +827,10 @@ export function createApp(
 											onChange={(e) => setTerms(e.target.checked)}
 										/>
 										<span>
-											<Link to="/terms">利用規約</Link>を確認し、同意します
+											<Link to="/terms" onClick={keepConsent}>
+												利用規約
+											</Link>
+											を確認し、同意します
 										</span>
 									</label>
 								</>

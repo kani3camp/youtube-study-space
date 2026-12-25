@@ -165,6 +165,83 @@ function unmountApp() {
 afterEach(unmountApp)
 
 describe('app interactive flows', () => {
+	it('keeps the given consent while a policy is read', async () => {
+		const router = await renderApp({
+			entry: '/login',
+			runtime: makeRuntime(sessionFixture().session, async () => status(false)),
+			services: consentFixture().services,
+		})
+		await flush()
+		const box = () =>
+			document.querySelector<HTMLInputElement>('main input[type="checkbox"]')
+		await act(async () => box()?.click())
+		await act(async () =>
+			document.querySelector<HTMLElement>('label a[href="/terms"]')?.click(),
+		)
+		await flush()
+		expect(box()).toBeNull()
+		await act(async () => router.history.back())
+		await flush()
+		expect(box()?.checked).toBe(true)
+	})
+
+	it('does not restore a consent withdrawn after opening a policy in another tab', async () => {
+		const router = await renderApp({
+			entry: '/login',
+			runtime: makeRuntime(sessionFixture().session, async () => status(false)),
+			services: consentFixture().services,
+		})
+		await flush()
+		const box = () =>
+			document.querySelector<HTMLInputElement>('main input[type="checkbox"]')
+		await act(async () => box()?.click())
+		await act(async () => {
+			document
+				.querySelector<HTMLElement>('label a[href="/terms"]')
+				?.dispatchEvent(
+					new MouseEvent('click', {
+						bubbles: true,
+						cancelable: true,
+						ctrlKey: true,
+					}),
+				)
+		})
+		expect(router.state.location.pathname).toBe('/login')
+		if (box()?.checked) await act(async () => box()?.click())
+		expect(box()?.checked).toBe(false)
+		await act(async () => router.navigate({ to: '/contact' }))
+		await flush()
+		await act(async () => router.history.back())
+		await flush()
+		expect(box()?.checked).toBe(false)
+	})
+
+	it('does not carry the consent over to a login page opened anew', async () => {
+		const router = await renderApp({
+			entry: '/login',
+			runtime: makeRuntime(sessionFixture().session, async () => status(false)),
+			services: consentFixture().services,
+		})
+		await flush()
+		const boxes = () => [
+			...document.querySelectorAll<HTMLInputElement>(
+				'main input[type="checkbox"]',
+			),
+		]
+		for (const index of [0, 1]) await act(async () => boxes()[index]?.click())
+		expect(boxes().map((item) => item.checked)).toEqual([true, true])
+		await act(async () =>
+			document.querySelector<HTMLElement>('label a[href="/terms"]')?.click(),
+		)
+		await flush()
+		await act(async () => router.navigate({ to: '/login' }))
+		await flush()
+		expect(boxes().map((item) => item.checked)).toEqual([false, false])
+		await act(async () => router.history.go(-2))
+		await flush()
+		expect(boxes().map((item) => item.checked)).toEqual([false, false])
+	})
+
 	it('requires both policy consents before login, keeps analytics silent and retries after a failure', async () => {
 		const { session } = sessionFixture()
 		const { port, services } = consentFixture()
