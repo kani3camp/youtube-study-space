@@ -57,26 +57,30 @@ func (g OwnerDeletionGates) check(e supportdelete.Execution, now time.Time) erro
 			return ErrDeletionGate
 		}
 	}
-	if e.Cursor == 0 {
-		return g.checkRestart(e)
+	if e.RemainingSince.IsZero() {
+		return nil
+	}
+	// 書き戻しが見つかった実行では、検出の前か同時の確認は、止め漏れた writer を見落としている。
+	// ファイルを差し替えても通らないよう、完了まで毎回、欠けのない確認し直しを求める。
+	for _, at := range []time.Time{g.WritersStoppedAt, g.CachePurgedAt, g.RestoreExcludedAt} {
+		if !at.After(e.RemainingSince) {
+			return ErrDeletionGate
+		}
+	}
+	for _, scope := range manualDeletionScopes() {
+		if record := g.Manual[scope]; !record.valid(now) || !record.ObservedAt.After(e.RemainingSince) {
+			return ErrDeletionGate
+		}
 	}
 	return nil
 }
 
-// 書き戻しの検出で最初のステップへ戻った実行は、UpdatedAt が検出時刻になる。検出より前の確認では、
-// 止め漏れた writer を見つけていないため、消去へ進めない。初回は UpdatedAt が Cutoff と同じになる。
-func (g OwnerDeletionGates) checkRestart(e supportdelete.Execution) error {
-	for _, at := range []time.Time{g.WritersStoppedAt, g.CachePurgedAt, g.RestoreExcludedAt} {
-		if at.Before(e.UpdatedAt) {
-			return ErrDeletionGate
-		}
-	}
-	for _, record := range g.Manual {
-		if (record.Status == "completed" || record.Status == "absent") && record.ObservedAt.Before(e.UpdatedAt) {
-			return ErrDeletionGate
-		}
-	}
-	return nil
+func manualDeletionScopes() []string {
+	return []string{"legacy-mappings", "backups-exports", "derived-vendor", "platform-logs"}
+}
+
+func (r DeletionGateRecord) valid(now time.Time) bool {
+	return (r.Status == "completed" || r.Status == "absent") && supportdelete.ValidRef(r.EvidenceRef) && !r.ObservedAt.After(now)
 }
 
 type FirebaseDeletionClient interface {
@@ -147,8 +151,8 @@ func (a *CurrentDeletionEffects) Apply(ctx context.Context, op supportdelete.Ope
 			return supportdelete.Evidence{}, fmt.Errorf("delete current BigQuery data: %w", err)
 		}
 	case "legacy-mappings", "backups-exports", "derived-vendor", "platform-logs":
-		record, ok := a.Gates.Manual[op.Step.Scope]
-		if !ok || (record.Status != "completed" && record.Status != "absent") || !supportdelete.ValidRef(record.EvidenceRef) || record.ObservedAt.Before(op.Execution.Cutoff) || record.ObservedAt.After(a.Clock()) {
+		record := a.Gates.Manual[op.Step.Scope]
+		if !record.valid(a.Clock()) || record.ObservedAt.Before(op.Execution.Cutoff) {
 			return supportdelete.Evidence{}, ErrDeletionGate
 		}
 		v.TraceRef = record.EvidenceRef
@@ -193,7 +197,8 @@ func (a *CurrentDeletionEffects) authOperation(ctx context.Context, op supportde
 		}
 		doc, err := tx.Get(ref)
 		if status.Code(err) == codes.NotFound {
-			if e.Cursor != 0 {
+			// 消去を始めた後は、記録を失っても作り直さない。別の利用者を対象に取り込むため。
+			if e.Cursor != 0 || !e.RemainingSince.IsZero() {
 				return supportdelete.ErrConflict
 			}
 			if err := tx.Create(ref, map[string]any{"createdAtMillis": created, "inspected": false}); err != nil {

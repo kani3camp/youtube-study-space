@@ -73,10 +73,13 @@ type Execution struct {
 	UpdatedAt      time.Time `firestore:"updatedAt"`
 	Cursor         int       `firestore:"cursor"`
 	EvidenceDigest string    `firestore:"evidenceDigest"`
+	// RemainingSince は、消去の後に対象が見つかった最後の時刻。完了まで変えずに持ち、
+	// 停止の確認がこれより後かを照合する。見つかっていない実行の記録には項目がない。
+	RemainingSince time.Time `firestore:"remainingSince,omitempty"`
 }
 
 func (e Execution) Validate() error {
-	if e.Selector.Validate() != nil || e.Manifest.Validate() != nil || !ValidRef(e.OwnerRef) || e.Revision < 1 || e.Generation < 1 || e.GuardSince.IsZero() || !e.Cutoff.Equal(e.GuardSince) || e.AcceptedAt.IsZero() || e.AcceptedAt.After(e.Cutoff) || !e.DeleteBy.Equal(e.AcceptedAt.Add(7*24*time.Hour)) || e.UpdatedAt.Before(e.Cutoff) || e.Cursor < 0 || e.Cursor > len(Steps()) || !ValidRef(e.EvidenceDigest) {
+	if e.Selector.Validate() != nil || e.Manifest.Validate() != nil || !ValidRef(e.OwnerRef) || e.Revision < 1 || e.Generation < 1 || e.GuardSince.IsZero() || !e.Cutoff.Equal(e.GuardSince) || e.AcceptedAt.IsZero() || e.AcceptedAt.After(e.Cutoff) || !e.DeleteBy.Equal(e.AcceptedAt.Add(7*24*time.Hour)) || e.UpdatedAt.Before(e.Cutoff) || (!e.RemainingSince.IsZero() && e.RemainingSince.Before(e.Cutoff)) || e.Cursor < 0 || e.Cursor > len(Steps()) || !ValidRef(e.EvidenceDigest) {
 		return ErrInvalid
 	}
 	return nil
@@ -103,8 +106,10 @@ type Store interface {
 	Acquire(context.Context, Start) (Execution, error)
 	Refresh(context.Context, Execution, time.Time) (Execution, error)
 	Commit(context.Context, Execution, Evidence, time.Time) (Execution, error)
-	// Restart は、不存在の確認の段階にある実行を最初のステップへ戻し、検出時刻を UpdatedAt に残す。
+	// Restart は、不存在の確認で対象が見つかった実行を最初のステップへ戻し、検出時刻を RemainingSince に残す。
 	Restart(context.Context, Execution, time.Time) (Execution, error)
+	// Reinspect は、不存在の確認の途中にある実行を、確認の先頭へ戻す。
+	Reinspect(context.Context, Execution, time.Time) (Execution, error)
 	Finalize(context.Context, Execution, time.Time) error
 	Recover(context.Context, Recovery, time.Time) error
 }

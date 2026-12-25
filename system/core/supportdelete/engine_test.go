@@ -106,7 +106,18 @@ func (s *scriptedStore) Restart(_ context.Context, expected Execution, now time.
 	if s.e == nil || expected != *s.e || expected.Generation != s.generation {
 		return Execution{}, ErrConflict
 	}
-	s.e.Cursor, s.e.UpdatedAt = 0, now
+	s.e.Cursor, s.e.UpdatedAt, s.e.RemainingSince = 0, now, now
+	s.e.Revision++
+	return *s.e, nil
+}
+
+func (s *scriptedStore) Reinspect(_ context.Context, expected Execution, now time.Time) (Execution, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.e == nil || expected != *s.e {
+		return Execution{}, ErrConflict
+	}
+	s.e.Cursor, s.e.UpdatedAt = InspectionStart(), now
 	s.e.Revision++
 	return *s.e, nil
 }
@@ -285,6 +296,10 @@ func TestEngineResumesEveryStepAcrossEffectAndCheckpointLostAcknowledgements(t *
 				for index := range Steps() {
 					want := 1
 					if index == cursor && fault != "after-commit" {
+						want = 2
+					}
+					// 確認の途中で止まった実行は、済んだ確認も先頭からやり直す。
+					if index >= InspectionStart() && index < wantCursor && wantCursor < ResumeStart() {
 						want = 2
 					}
 					if counts[index] != want || effects.applications[ids[index]] != 1 {
