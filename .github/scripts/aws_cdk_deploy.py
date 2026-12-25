@@ -268,10 +268,10 @@ RESULT_LIMIT = 4096
 # Job Summary に添える固定の説明。行の意味の正本は aws-cdk/README.md「公開ログに出すもの」の表。
 SUMMARY_DESCRIPTIONS = {
     'NO_CHANGES': '変更なし',
-    'CHANGES_PRESENT': '変更あり。権限を広げる変更を検出したときは `SECURITY_CHANGES` も出る',
+    'CHANGES_PRESENT': '変更あり',
     'CHANGES UNKNOWN': '変更の有無を確定できない（「変更なし」ではない）',
     'SECURITY_CHANGES': 'IAM・セキュリティグループの権限を広げる変更を含む（種類が分からない権限の変更も含む）',
-    'FAILURE security-approval-required': '権限を広げる変更が承認されていないため、止めた',
+    'FAILURE security-approval-required': '権限を広げる変更（種類が分からないものも含む）が承認されていないため、止めた',
     'FAILURE disallowed-production-change': '本番で許可した範囲の変更だと確かめられなかったため、止めた',
     'FAILURE execution-role-unverified': '本番の実行ロールの権限が正しいと確かめられなかったため、止めた',
     'FAILURE unexpected-prompt': 'CDK が想定外の確認を求めたため、拒否した',
@@ -292,7 +292,7 @@ SUMMARY_DESCRIPTIONS = {
 SUMMARY_RESULTS = {
     'diff': {
         'RESULT ok': '成功。差分を確かめただけで、配備はしていない',
-        'RESULT failed': '失敗。差分の確認が正常に終わらなかった（配備はしていない）',
+        'RESULT failed': '失敗。差分を確かめる実行が正常に終わらなかった（配備はしていない）',
     },
     'deploy': {
         'RESULT ok': '配備に成功',
