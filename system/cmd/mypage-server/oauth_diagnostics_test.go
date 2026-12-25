@@ -80,7 +80,7 @@ func TestOAuthFailureBlockedLogDoesNotDelayAuthenticationOrGrowQueue(t *testing.
 	require.Len(t, queue, cap(queue), "excess events must be dropped")
 }
 
-func TestOAuthFailureDiagnosticsWiredOnlyForDevelopment(t *testing.T) {
+func TestOAuthFailureDiagnosticsWiredInEveryEnvironment(t *testing.T) {
 	for _, environment := range []string{"development", "production"} {
 		t.Run(environment, func(t *testing.T) {
 			values := syntheticConfiguration()
@@ -92,11 +92,7 @@ func TestOAuthFailureDiagnosticsWiredOnlyForDevelopment(t *testing.T) {
 			err := runWith(context.Background(), func(key string) string { return values[key] }, syntheticBootstrap(t, "", &events), func(_ context.Context, server *http.Server) error {
 				handler, ok := server.Handler.(*mypage.HTTPHandler)
 				require.True(t, ok)
-				if environment == "development" {
-					require.NotNil(t, handler.Auth.OAuthFailures)
-				} else {
-					require.Nil(t, handler.Auth.OAuthFailures)
-				}
+				require.NotNil(t, handler.Auth.OAuthFailures)
 				return nil
 			})
 			require.NoError(t, err)
