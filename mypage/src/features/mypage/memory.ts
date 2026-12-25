@@ -506,7 +506,9 @@ export class MyPageMemory {
 			this.schedule(remaining)
 			return
 		}
-		if (manual && this.now() - this.lastManual < 2000) return
+		// 端末の時計が戻ると差が負になる。そのときは連打とみなさず、更新を受け付ける。
+		const sinceManual = this.now() - this.lastManual
+		if (manual && sinceManual >= 0 && sinceManual < 2000) return
 		if (manual) this.lastManual = this.now()
 		this.pendingManual = false
 		// 定期取得は、集計が現在のJST日付で同期済みの場合と、欠けた集計を取り直す時刻の前に

@@ -95,6 +95,21 @@ describe('private MyPage memory', () => {
 		memory.dispose()
 	})
 
+	it('accepts a manual refresh after the device clock moves back, but still ignores rapid presses', async () => {
+		const load = vi.fn().mockImplementation(async () => sample())
+		const memory = new MyPageMemory(load, async () => {})
+		memory.setIdentity('synthetic')
+		await settle()
+		await memory.refresh(true)
+		await memory.refresh(true)
+		expect(load).toHaveBeenCalledTimes(2)
+		vi.setSystemTime(new Date('2026-10-06T02:00:00Z'))
+		await memory.refresh(true)
+		await memory.refresh(true)
+		expect(load).toHaveBeenCalledTimes(3)
+		memory.dispose()
+	})
+
 	describe('JST日付をまたいだ定期取得', () => {
 		function at(generatedAt: string): MyPage {
 			const page = sample()
