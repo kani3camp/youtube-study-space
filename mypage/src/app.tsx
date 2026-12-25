@@ -612,14 +612,23 @@ export function createApp(
 	function PublicHomePage() {
 		return <PublicHome liveURL={liveURL} />
 	}
+	// 同意の欄から本文を開いて戻ったときに、付けたチェックを残す。この画面を開いている間だけ
+	// メモリに置き、一度戻したら消す。
+	let keptConsent = { privacy: false, terms: false }
 	function Login() {
 		const state = useMemory()
 		const maintenance = useMaintenance()
 		const search = loginRoute.useSearch()
 		const receipt = useContext(SupportReceipt)
 		const supportMode = !!search.supportChallenge || !!search.supportInvalid
-		const [privacy, setPrivacy] = useState(false)
-		const [terms, setTerms] = useState(false)
+		const [privacy, setPrivacy] = useState(keptConsent.privacy)
+		const [terms, setTerms] = useState(keptConsent.terms)
+		useEffect(() => {
+			keptConsent = { privacy: false, terms: false }
+		}, [])
+		const keepConsent = () => {
+			keptConsent = { privacy, terms }
+		}
 		const [busy, setBusy] = useState(false)
 		const [error, setError] = useState<string | null>(null)
 		const [rejectedLink, setRejectedLink] = useState<string | undefined>()
@@ -792,7 +801,9 @@ export function createApp(
 											onChange={(e) => setPrivacy(e.target.checked)}
 										/>
 										<span>
-											<Link to="/privacy">プライバシーポリシー</Link>
+											<Link to="/privacy" onClick={keepConsent}>
+												プライバシーポリシー
+											</Link>
 											を確認し、同意します
 										</span>
 									</label>
@@ -803,7 +814,10 @@ export function createApp(
 											onChange={(e) => setTerms(e.target.checked)}
 										/>
 										<span>
-											<Link to="/terms">利用規約</Link>を確認し、同意します
+											<Link to="/terms" onClick={keepConsent}>
+												利用規約
+											</Link>
+											を確認し、同意します
 										</span>
 									</label>
 								</>

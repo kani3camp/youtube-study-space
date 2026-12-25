@@ -165,6 +165,26 @@ function unmountApp() {
 afterEach(unmountApp)
 
 describe('app interactive flows', () => {
+	it('keeps the given consent while a policy is read', async () => {
+		const router = await renderApp({
+			entry: '/login',
+			runtime: makeRuntime(sessionFixture().session, async () => status(false)),
+			services: consentFixture().services,
+		})
+		await flush()
+		const box = () =>
+			document.querySelector<HTMLInputElement>('main input[type="checkbox"]')
+		await act(async () => box()?.click())
+		await act(async () =>
+			document.querySelector<HTMLElement>('label a[href="/terms"]')?.click(),
+		)
+		await flush()
+		expect(box()).toBeNull()
+		await act(async () => router.history.back())
+		await flush()
+		expect(box()?.checked).toBe(true)
+	})
+
 	it('requires both policy consents before login, keeps analytics silent and retries after a failure', async () => {
 		const { session } = sessionFixture()
 		const { port, services } = consentFixture()
