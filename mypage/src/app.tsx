@@ -612,22 +612,33 @@ export function createApp(
 	function PublicHomePage() {
 		return <PublicHome liveURL={liveURL} />
 	}
-	// 同意の欄から本文を開いて戻ったときに、付けたチェックを残す。この画面を開いている間だけ
-	// メモリに置き、一度戻したら消す。
-	let keptConsent = { privacy: false, terms: false }
+	// 同意の欄から本文を開いて戻ったときに、付けたチェックを残す。メモリだけに置き、
+	// 開いたときと同じ履歴の位置へ戻ったときだけ使う。別に開いたログイン画面へは引き継がず、
+	// ログイン画面を一度開いたら消す。
+	let keptConsent: {
+		entry: string
+		privacy: boolean
+		terms: boolean
+	} | null = null
 	function Login() {
 		const state = useMemory()
 		const maintenance = useMaintenance()
 		const search = loginRoute.useSearch()
 		const receipt = useContext(SupportReceipt)
 		const supportMode = !!search.supportChallenge || !!search.supportInvalid
-		const [privacy, setPrivacy] = useState(keptConsent.privacy)
-		const [terms, setTerms] = useState(keptConsent.terms)
+		const entry = useRouterState({
+			select: (state) => state.location.state.__TSR_key,
+		})
+		const [restored] = useState(() =>
+			entry && keptConsent?.entry === entry ? keptConsent : null,
+		)
+		const [privacy, setPrivacy] = useState(restored?.privacy ?? false)
+		const [terms, setTerms] = useState(restored?.terms ?? false)
 		useEffect(() => {
-			keptConsent = { privacy: false, terms: false }
+			keptConsent = null
 		}, [])
 		const keepConsent = () => {
-			keptConsent = { privacy, terms }
+			if (entry) keptConsent = { entry, privacy, terms }
 		}
 		const [busy, setBusy] = useState(false)
 		const [error, setError] = useState<string | null>(null)

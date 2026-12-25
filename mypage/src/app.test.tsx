@@ -185,6 +185,32 @@ describe('app interactive flows', () => {
 		expect(box()?.checked).toBe(true)
 	})
 
+	it('does not carry the consent over to a login page opened anew', async () => {
+		const router = await renderApp({
+			entry: '/login',
+			runtime: makeRuntime(sessionFixture().session, async () => status(false)),
+			services: consentFixture().services,
+		})
+		await flush()
+		const boxes = () => [
+			...document.querySelectorAll<HTMLInputElement>(
+				'main input[type="checkbox"]',
+			),
+		]
+		for (const index of [0, 1]) await act(async () => boxes()[index]?.click())
+		expect(boxes().map((item) => item.checked)).toEqual([true, true])
+		await act(async () =>
+			document.querySelector<HTMLElement>('label a[href="/terms"]')?.click(),
+		)
+		await flush()
+		await act(async () => router.navigate({ to: '/login' }))
+		await flush()
+		expect(boxes().map((item) => item.checked)).toEqual([false, false])
+		await act(async () => router.history.go(-2))
+		await flush()
+		expect(boxes().map((item) => item.checked)).toEqual([false, false])
+	})
+
 	it('requires both policy consents before login, keeps analytics silent and retries after a failure', async () => {
 		const { session } = sessionFixture()
 		const { port, services } = consentFixture()
