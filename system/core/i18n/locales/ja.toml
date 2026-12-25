@@ -28,6 +28,8 @@
 # 0: Username, 1: InCommand
 "no-seat" = "@{0} さん、その番号の席は今は使えません。他の空いている席を選ぶか、「{1}」で席を指定せずに入室してください🪑"
 "no-availability" = "@{0} さん、その番号の席は長時間入室制限のためしばらく使えません。他の空いている席を選ぶか、「{1}」で席を指定せずに入室してください⏳"
+# no-vacancy: 席をおまかせにした入室・移動で、座れる席が1つもないとき。入力は !in・!0 などさまざまなので、コマンド名は出さない。0: Username
+"no-vacancy" = "@{0} さん、今は座れる席がありません🙏 しばらくしてから、もう一度お試しください"
 "already-seat" = "@{0} さんは{1}番席に座っています🪑"
 # seat-move: 0: Username, 1: workName, 2: fromSeat, 3: toSeat, 4: workedMin, 5: untilExitMin
 # seat-move-no-work（作業名なし）: 0: Username, 1: fromSeat, 2: toSeat, 3: workedMin, 4: untilExitMin
@@ -90,6 +92,7 @@
 
 [command-change]
 "update-work" = "作業内容を\"{0}\"に更新しました✍️（{1}番席）"
+"reset-work" = "作業内容をリセットしました🧹（{0}番席）"
 "work-duration-before" = "すでに{0}分以上入室しているため変更できません。現在の入室時間（{1}分）より長い時間を指定してください（自動退室まで残り{2}分）⏱️"
 "work-duration-after" = "自動退室までの時間は現在時刻から{0}分後までしか設定できません。現在{1}分入室中、自動退室まで残り{2}分です⏱️"
 "work-duration" = "入室時間を{0}分に変更しました。現在{1}分入室中、自動退室まで残り{2}分です⏱️"

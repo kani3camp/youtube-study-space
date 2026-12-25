@@ -316,7 +316,7 @@ func (app *WorkspaceApp) enterOrMoveSeat(ctx context.Context, inOption *utils.In
 				}
 
 				currentSeat.SetWorkName(option.MinWorkOrderOption.WorkName)
-				replyMessage += i18nmsg.CommandChangeUpdateWork(option.MinWorkOrderOption.WorkName, seatIDStr)
+				replyMessage += presenter.WorkNameChanged(option.MinWorkOrderOption.WorkName, seatIDStr)
 				currentSeat.SetCurrentSegmentStartedAt(jstNow)
 			}
 
@@ -423,6 +423,11 @@ func (app *WorkspaceApp) enterOrMoveSeat(ctx context.Context, inOption *utils.In
 			return txErr
 		}
 		replyMessage = i18nmsg.CommandError(app.ProcessedUserDisplayName)
+		// 満席は本人の打ち間違いでも故障でもないので、そう伝える。席数の不足に気づけるよう、エラーは今までどおり返す。
+		// システム都合の移動は本人が入力していないため、やり直しを頼まない。
+		if systemMove == nil && errors.Is(txErr, studyspaceerror.ErrNoSeatAvailable) {
+			replyMessage = i18nmsg.CommandInNoVacancy(app.ProcessedUserDisplayName)
+		}
 	} else {
 		message, outHint := presenter.BuildInMessage(result, app.ProcessedUserDisplayName)
 		replyMessage += message

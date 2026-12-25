@@ -106,6 +106,11 @@ func CommandInNoAvailability(username string, inCommand string) string {
 	return engine.TranslateDefault("command-in:no-availability", username, inCommand)
 }
 
+// CommandInNoVacancy: key "command-in:no-vacancy"
+func CommandInNoVacancy(username string) string {
+	return engine.TranslateDefault("command-in:no-vacancy", username)
+}
+
 // CommandInAlreadySeat: key "command-in:already-seat"
 func CommandInAlreadySeat(username string, seat string) string {
 	return engine.TranslateDefault("command-in:already-seat", username, seat)
@@ -294,6 +299,11 @@ func CommandMyAlertFavoriteColor(hour int) string {
 // CommandChangeUpdateWork: key "command-change:update-work"
 func CommandChangeUpdateWork(workName string, seat string) string {
 	return engine.TranslateDefault("command-change:update-work", workName, seat)
+}
+
+// CommandChangeResetWork: key "command-change:reset-work"
+func CommandChangeResetWork(seat string) string {
+	return engine.TranslateDefault("command-change:reset-work", seat)
 }
 
 // CommandChangeWorkDurationBefore: key "command-change:work-duration-before"
