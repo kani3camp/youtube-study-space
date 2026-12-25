@@ -10,7 +10,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import fixture from '../../../../docs/mypage/fixtures/available.json'
 import type { MyPage } from './contract'
-import { type MemoryState, mergeResponse } from './memory'
+import { type MemoryState, MyPageMemory, mergeResponse } from './memory'
 import { MyPageView } from './view'
 
 if (typeof HTMLDialogElement.prototype.showModal !== 'function') {
@@ -39,7 +39,11 @@ function loaded(error: string | null = null): MemoryState {
 		receivedAt: null,
 	}
 }
-function show(state: MemoryState, retryWait?: () => number) {
+function show(
+	state: MemoryState,
+	retryWait?: () => number,
+	refresh: () => void = () => {},
+) {
 	const router = createRouter({
 		routeTree: createRootRoute(),
 		history: createMemoryHistory(),
@@ -47,23 +51,116 @@ function show(state: MemoryState, retryWait?: () => number) {
 	container = document.createElement('div')
 	document.body.appendChild(container)
 	root = createRoot(container)
-	act(() => {
-		root?.render(
-			<RouterContextProvider router={router}>
-				<MyPageView
-					state={state}
-					refresh={() => {}}
-					logout={() => {}}
-					cookieSettings={() => {}}
-					liveURL={null}
-					retryWait={retryWait}
-				/>
-			</RouterContextProvider>,
-		)
-	})
+	const update = (next: MemoryState) =>
+		act(() => {
+			root?.render(
+				<RouterContextProvider router={router}>
+					<MyPageView
+						state={next}
+						refresh={refresh}
+						logout={() => {}}
+						cookieSettings={() => {}}
+						liveURL={null}
+						retryWait={retryWait}
+					/>
+				</RouterContextProvider>,
+			)
+		})
+	update(state)
+	return update
 }
 const refreshButton = () =>
 	document.querySelector<HTMLButtonElement>('.refresh-button')
+
+describe('refresh for keyboard and screen reader users', () => {
+	const note = () =>
+		document.querySelector('header [role="status"]')?.textContent
+
+	// 押した更新が受け付けられたかどうかまで含めて確かめるため、本物のMyPageMemoryにつなぐ。
+	async function connected() {
+		let now = Date.parse('2026-10-06T03:00:00Z')
+		let settle: { ok: () => void; fail: () => void } | null = null
+		const load = vi.fn(
+			() =>
+				new Promise<MyPage>((resolve, reject) => {
+					settle = {
+						ok: () => resolve(structuredClone(fixture) as MyPage),
+						fail: () => reject(new Error('synthetic')),
+					}
+				}),
+		)
+		const memory = new MyPageMemory(
+			load,
+			async () => {},
+			() => now,
+		)
+		const finish = (result: 'ok' | 'fail') =>
+			act(async () => settle?.[result]())
+		memory.setIdentity('synthetic')
+		await finish('ok')
+		const update = show(memory.getSnapshot(), undefined, () => {
+			void memory.refresh(true)
+		})
+		const unsubscribe = memory.subscribe(() => update(memory.getSnapshot()))
+		return {
+			load,
+			finish,
+			wait: (ms: number) => {
+				now += ms
+			},
+			periodic: () => act(async () => void memory.refresh(false, true)),
+			dispose: () => {
+				unsubscribe()
+				memory.dispose()
+			},
+		}
+	}
+	const press = () => act(async () => refreshButton()?.click())
+
+	it('keeps focus, ignores presses while running and announces the result', async () => {
+		const t = await connected()
+		const button = refreshButton()
+		button?.focus()
+		await press()
+		expect(t.load).toHaveBeenCalledTimes(2)
+		expect(document.activeElement).toBe(button)
+		expect(button?.getAttribute('aria-disabled')).toBe('true')
+		expect(note()).toBe('更新しています…')
+		t.wait(3_000)
+		await press()
+		await t.finish('ok')
+		expect(t.load).toHaveBeenCalledTimes(2)
+		expect(document.activeElement).toBe(button)
+		expect(note()).toBe('更新しました。')
+		t.dispose()
+	})
+
+	it('stays silent for a periodic refresh, even after a press that was not accepted', async () => {
+		const t = await connected()
+		await press()
+		await t.finish('ok')
+		await press()
+		expect(t.load).toHaveBeenCalledTimes(2)
+		t.wait(5 * 60_000)
+		await t.periodic()
+		expect(t.load).toHaveBeenCalledTimes(3)
+		expect(note()).toBe('')
+		await t.finish('ok')
+		expect(note()).toBe('')
+		t.dispose()
+	})
+
+	it('never reports success after a failure', async () => {
+		const t = await connected()
+		await press()
+		await t.finish('fail')
+		expect(note()).toBe('')
+		expect(document.querySelector('main .notice')?.textContent).toContain(
+			'最新の情報に更新できませんでした。',
+		)
+		t.dispose()
+	})
+})
 
 describe('refresh while it cannot run', () => {
 	it('offers a reload instead of an endless loading state when no fetch starts', () => {

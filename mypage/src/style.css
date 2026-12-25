@@ -1342,6 +1342,7 @@ h2 {
 }
 .channel-identity .muted {
 	margin-bottom: 0;
+	overflow-wrap: anywhere;
 }
 .channel-confirm .button.primary {
 	min-height: 52px;

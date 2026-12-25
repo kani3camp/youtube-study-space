@@ -673,6 +673,25 @@ export function MyPageView({
 	const [mounted, setMounted] = useState(false)
 	useEffect(() => setMounted(true), [])
 	const loading = state.busy || (!mounted && !data && !state.error && !blocked)
+	// 「更新」を押した人にだけ、読み上げで経過を知らせる。定期の更新では知らせない。
+	// 失敗の知らせは、下の「更新できませんでした」の案内が受け持つ。
+	const [manual, setManual] = useState<
+		'idle' | 'requested' | 'running' | 'done'
+	>('idle')
+	useEffect(() => {
+		// 受け付けられた更新は、押した処理の中で取得中になる。ならなければ受け付けられなかった
+		// ものとして捨て、後の定期の更新と取り違えない。
+		if (manual === 'requested') setManual(state.busy ? 'running' : 'idle')
+		else if (manual === 'running' && !state.busy)
+			setManual(state.error ? 'idle' : 'done')
+		else if (manual === 'done' && state.busy) setManual('idle')
+	}, [manual, state.busy, state.error])
+	const refreshNote =
+		manual === 'running'
+			? '更新しています…'
+			: manual === 'done'
+				? '更新しました。'
+				: ''
 	const closePanel = () => {
 		setPanelOpen(false)
 		avatar.current?.focus()
@@ -690,13 +709,24 @@ export function MyPageView({
 					<button
 						className="refresh-button"
 						type="button"
-						onClick={refresh}
-						disabled={state.busy || !!blocked}
+						// 更新中もフォーカスを失わないよう、disabledではなくaria-disabledを使う。
+						onClick={() => {
+							if (state.busy) return
+							setManual('requested')
+							refresh()
+						}}
+						disabled={!!blocked}
+						aria-disabled={state.busy}
 						aria-label="最新の情報に更新"
 					>
 						<Icon name="refresh" />
 						{state.busy ? '更新中…' : '更新'}
 					</button>
+				)}
+				{privateVisible && (
+					<span className="sr-only" role="status">
+						{refreshNote}
+					</span>
 				)}
 				<button
 					type="button"
