@@ -380,15 +380,21 @@ func (app *WorkspaceApp) LogToModerators(ctx context.Context, logMessage string)
 	return nil
 }
 
+// longTimeSittingReadTimeout は、長時間の着席を確認する座席の読み取り1回の期限。応答が止まると読み取りはエラーを返さずに待ち続け、
+// 確認が止まったことに誰も気づけないため、期限切れの失敗として知らせる。Bot の停止の期限（cmd/youtube-bot の drainTimeout）にも収まる長さにする。
+const longTimeSittingReadTimeout = 20 * time.Second
+
 // CheckLongTimeSitting は、長時間座り続けている利用者の席を移動する。ctx のキャンセルの扱いは OrganizeDBForceMove と同じ。
 func (app *WorkspaceApp) CheckLongTimeSitting(ctx context.Context, isMemberRoom bool) error {
 	// 全座席のスナップショットをとる（トランザクションなし）
+	readCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), longTimeSittingReadTimeout)
+	defer cancel()
 	var seatsSnapshot []repository.SeatDoc
 	var err error
 	if isMemberRoom {
-		seatsSnapshot, err = app.Repository.ReadMemberSeats(context.WithoutCancel(ctx))
+		seatsSnapshot, err = app.Repository.ReadMemberSeats(readCtx)
 	} else {
-		seatsSnapshot, err = app.Repository.ReadGeneralSeats(context.WithoutCancel(ctx))
+		seatsSnapshot, err = app.Repository.ReadGeneralSeats(readCtx)
 	}
 	if err != nil {
 		return fmt.Errorf("failed to read seats: %w", err)
