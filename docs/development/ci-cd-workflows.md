@@ -177,7 +177,7 @@ GitHub Actions のワークフローを「人間が実行したいユースケ�
 
 ### 3.4 Rollback
 
-- API / Operator は各 Deploy ワークフローの `mode=deploy-existing` で検証済み不変 digest と `source SHA` を指定します（パッケージ・Registry 存在・source SHA タグと digest の一致・現 HEAD の祖先チェックを通過した対象リソースのみ更新し、従来の `backend_release.py` の rollback 検査を流用しています）。API は、指定した版のソースが[戻せる版の条件](../mypage/release/backend-ci.md#戻せる版の条件)を満たすことも確認します。
+- API / Operator は各 Deploy ワークフローの `mode=deploy-existing` で検証済み不変 digest と `source SHA` を指定します（パッケージ・Registry 存在・source SHA タグと digest の一致・現 HEAD の祖先チェックを通過した対象リソースのみ更新し、従来の `backend_release.py` の rollback 検査を流用しています）。API は、HEAD と違う版を指定したときに、そのソースが[戻せる版の条件](../mypage/release/backend-ci.md#戻せる版の条件)を満たすことも確認します。
 - Frontend は現行の Hosting release record に直前リリース・バージョンが保持されており、復旧方式（過去バージョンの再公開または過去コミットからの再ビルド）を Frontend 移行 PR で決定します。
 
 ### 3.5 Concurrency（同時実行制御）
