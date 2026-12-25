@@ -92,33 +92,117 @@ Phase 0A の運営者限定試験と並行して準備できますが、以下�
 
 ## 急いで止める・戻す
 
-オーナーが Cloud Shell で実行します。待てるなら、先に[メンテナンスモード](../maintenance-mode.md)を使います。配備の直後に壊れただけなら、止めずに前の版へ戻します（画面は Firebase コンソールの Hosting のリリース履歴、API は [手動配備・ロールバック](backend-ci.md#手動配備ロールバック)）。
+オーナーが Cloud Shell で、必要なブロックだけを 1 つずつそのまま貼ります。待てるなら、先に[メンテナンスモード](../maintenance-mode.md)を使います。配備の直後に壊れただけなら、止めずに前の版へ戻します（画面は Firebase コンソールの Hosting のリリース履歴、API は[手動配備・ロールバック](backend-ci.md#手動配備ロールバック)）。
 
 | 操作 | 見えるようになるもの | 効くまで |
 | --- | --- | --- |
-| API だけ止める | トップ・規約・お問い合わせは読める。ログインとマイページは「現在、マイページの状態を確認できません」 | 通常 2 分ほど。7 分以上かかることもある |
-| 画面も止める | サイト全体が Firebase の「Site Not Found」。規約・お問い合わせも読めない。開いたままのタブには画面が残る | 新しく開く人にはすぐ。必ず開いて確かめる |
-| 戻す | 止める前と同じ | 止めるときと同じ |
+| API を止める | トップ・規約・プライバシーポリシー・お問い合わせは読める。ログインとマイページは「現在、マイページの状態を確認できません」 | 通常 2 分ほど。7 分以上かかることもある |
+| 画面も止める | サイト全体が Firebase の「Site Not Found」。トップ・規約・プライバシーポリシー・お問い合わせも読めない。開いたままのタブには画面が残る | 新しく開く人にはすぐ |
+| API を戻す | ログインとマイページが使える（画面も戻っている場合） | 通常 2 分ほど。7 分以上かかることもある |
+| 画面を戻す | 止める直前の版の画面 | 新しく開く人にはすぐ |
+
+**準備（本番）**: 最初と、Cloud Shell がつなぎ直されたときに貼ります。忘れても、後のブロックは何も変えずに止まります。
 
 ```bash
-# 本番の値。DEV は test-youtube-study-space / asia-southeast2 / test--study-space
-PROJECT=youtube-study-space REGION=asia-northeast2 SITE=study-space
-API="https://firebasehosting.googleapis.com/v1beta1/sites/$SITE/releases"
-hosting() { curl -sS --fail-with-body -H "Authorization: Bearer $(gcloud auth print-access-token)" -H "x-goog-user-project: $PROJECT" -H 'Content-Type: application/json' "$@"; }
-
-# API だけ止める（戻すときは remove を add に変える）
-gcloud run services remove-iam-policy-binding mypage-api --project="$PROJECT" --region="$REGION" --member=allUsers --role=roles/run.invoker
-
-# 画面も止める。先に、最初の命令が返す version.name（sites/…/versions/…）を必ず控える
-hosting "$API?pageSize=1"
-hosting -X POST "$API" -d '{"type":"SITE_DISABLE"}'
-
-# 画面を戻す（控えた version.name を入れる）
-VERSION='sites/…/versions/…'
-hosting -X POST "$API?versionName=$VERSION" -d '{}'
+MYPAGE_PROJECT=youtube-study-space MYPAGE_REGION=asia-northeast2 MYPAGE_SITE=study-space
+mypage_hosting() { curl -fsS --max-time 30 -H "Authorization: Bearer $(gcloud auth print-access-token)" -H "x-goog-user-project: ${MYPAGE_PROJECT:?}" -H 'Content-Type: application/json' "https://firebasehosting.googleapis.com/v1beta1/sites/${MYPAGE_SITE:?}/releases$1" "${@:2}"; }
 ```
 
-- 両方止めるときは API から、戻すときも API から行います。戻したら、トップ・規約・ログイン・マイページを開いて確かめます。
+**準備（DEV）**
+
+```bash
+MYPAGE_PROJECT=test-youtube-study-space MYPAGE_REGION=asia-southeast2 MYPAGE_SITE=test--study-space
+mypage_hosting() { curl -fsS --max-time 30 -H "Authorization: Bearer $(gcloud auth print-access-token)" -H "x-goog-user-project: ${MYPAGE_PROJECT:?}" -H 'Content-Type: application/json' "https://firebasehosting.googleapis.com/v1beta1/sites/${MYPAGE_SITE:?}/releases$1" "${@:2}"; }
+```
+
+**API を止める**
+
+```bash
+(
+  set -euo pipefail
+  f="$HOME/mypage-iam-${MYPAGE_PROJECT:?先に「準備」を貼ってください}.json"
+  gcloud run services get-iam-policy mypage-api --project="$MYPAGE_PROJECT" --region="${MYPAGE_REGION:?}" --format=json >"$f.tmp"
+  jq -e 'any(.bindings[]?; .role == "roles/run.invoker" and .condition == null and any(.members[]; . == "allUsers"))' "$f.tmp" >/dev/null ||
+    { echo '公開の設定（allUsers）がありません（すでに止めた後など）。何も変えていません。'; exit 1; }
+  mv -f "$f.tmp" "$f"
+  gcloud run services remove-iam-policy-binding mypage-api --project="$MYPAGE_PROJECT" --region="$MYPAGE_REGION" --member=allUsers --role=roles/run.invoker --condition=None ||
+    { echo '結果が分かりません。同じブロックをもう一度貼ってください。'; exit 1; }
+  echo "API を止めました: $MYPAGE_PROJECT"
+)
+```
+
+**画面も止める**
+
+```bash
+(
+  set -euo pipefail
+  f="$HOME/mypage-version-${MYPAGE_SITE:?先に「準備」を貼ってください}"
+  log=$(mypage_hosting '?pageSize=1')
+  v=$(jq -r '.releases[0] | select(.type == "DEPLOY" or .type == "ROLLBACK") | .version.name' <<<"$log")
+  [[ $v =~ ^sites/$MYPAGE_SITE/versions/[A-Za-z0-9_-]+$ ]] ||
+    { echo '公開中の版がありません（すでに停止中など）。何も変えていません。'; exit 1; }
+  printf '%s\n' "$v" >"$f.tmp"
+  mv -f "$f.tmp" "$f"
+  mypage_hosting '' -d '{"type":"SITE_DISABLE"}' | jq -e '.type == "SITE_DISABLE"' >/dev/null ||
+    { echo '結果が分かりません。同じブロックをもう一度貼ってください。'; exit 1; }
+  echo "画面を止めました: $MYPAGE_SITE（控え: $v）"
+)
+```
+
+**API を戻す**: 止める前に公開されていたときだけ戻します。
+
+```bash
+(
+  set -euo pipefail
+  f="$HOME/mypage-iam-${MYPAGE_PROJECT:?先に「準備」を貼ってください}.json"
+  [ -s "$f" ] || { echo '止める前の控えがありません。何も変えていません。'; exit 1; }
+  gcloud run services add-iam-policy-binding mypage-api --project="$MYPAGE_PROJECT" --region="${MYPAGE_REGION:?}" --member=allUsers --role=roles/run.invoker --condition=None ||
+    { echo '結果が分かりません。同じブロックをもう一度貼ってください。'; exit 1; }
+  now=$(gcloud run services get-iam-policy mypage-api --project="$MYPAGE_PROJECT" --region="$MYPAGE_REGION" --format=json)
+  same='[.bindings[]? | .members |= sort] | sort_by(.role)'
+  diff <(jq -S "$same" "$f") <(jq -S "$same" <<<"$now") ||
+    { echo '公開は戻しましたが、止める前の権限と上の差があります。'; exit 1; }
+  mv -f "$f" "$f.restored"
+  echo "API を戻しました。権限は止める前と同じです: $MYPAGE_PROJECT"
+)
+```
+
+**画面を戻す**
+
+```bash
+(
+  set -euo pipefail
+  f="$HOME/mypage-version-${MYPAGE_SITE:?先に「準備」を貼ってください}"
+  log=$(mypage_hosting '?pageSize=100')
+  jq -e '.releases[0].type == "SITE_DISABLE"' <<<"$log" >/dev/null || { echo '停止中ではありません。何も変えていません。'; exit 1; }
+  v=$(jq -r 'first(.releases[] | select(.type == "DEPLOY" or .type == "ROLLBACK")).version.name' <<<"$log")
+  [ -s "$f" ] && [ "$(cat "$f")" = "$v" ] ||
+    { echo '控えがないか、止める直前の版と違います。「画面の控えを失ったとき」へ進んでください。'; exit 1; }
+  mypage_hosting "?versionName=$v" -d '{}' | jq -e --arg v "$v" '.version.name == $v' >/dev/null ||
+    { echo '結果が分かりません。同じブロックをもう一度貼ってください。'; exit 1; }
+  echo "画面を戻しました: $v"
+)
+```
+
+**画面の控えを失ったとき**: 履歴から、最新の停止の直前に公開していた版を探して控えを作り直します。表示された版が正しければ、「画面を戻す」を貼ります。
+
+```bash
+(
+  set -euo pipefail
+  f="$HOME/mypage-version-${MYPAGE_SITE:?先に「準備」を貼ってください}"
+  log=$(mypage_hosting '?pageSize=100')
+  jq -r '.releases[:5][] | [.releaseTime, .type, .version.name // "-"] | @tsv' <<<"$log"
+  jq -e '.releases[0].type == "SITE_DISABLE"' <<<"$log" >/dev/null || { echo '停止中ではありません。何も変えていません。'; exit 1; }
+  v=$(jq -r 'first(.releases[] | select(.type == "DEPLOY" or .type == "ROLLBACK")).version.name' <<<"$log")
+  [[ $v =~ ^sites/$MYPAGE_SITE/versions/[A-Za-z0-9_-]+$ ]] || { echo '戻せる版が見つかりません。'; exit 1; }
+  printf '%s\n' "$v" >"$f"
+  echo "控えを作り直しました: $v"
+)
+```
+
+- 両方止めるときも戻すときも、API を先にします。止めたら公開サイトを開いて確かめ、戻したらトップ・規約・ログイン・マイページを開いて確かめます。
+- API を戻した後は、権限が「止める前と同じ」と出ることに加え、`infra/mypage-platform` の Terraform の Plan に差分がないことを確かめてから、Apply を再開します。
+- API の控えを失ったら、Cloud Run の監査ログ（`SetIamPolicy`）で、止める前に `allUsers` があったことを確かめてから、「API を戻す」の `gcloud run services add-iam-policy-binding` のコマンドだけを実行します。
 - 止めている間は、画面と API の配備も Terraform の Apply も流しません。画面を止めている間の配備は、公開中の版を読み取れずに止まります。
 - 画面の停止は「停止」のリリースを 1 件足すだけで、独自ドメイン・証明書・DNS・ログインや App Check の鍵の設定は変えません。急ぐときも、サイト・独自ドメイン・DNS の記録・サービスは削除しません。
 - 規約とプライバシーポリシーは Google のログイン審査に登録したページです。画面の停止は、画面そのものが危ないときだけに使い、短く終えます。
@@ -135,4 +219,4 @@ hosting -X POST "$API?versionName=$VERSION" -d '{}'
 3. 既存処理への注意: 新規リクエスト遮断だけでは、すでに実行中の処理や発行済み Firebase セッションは止まりません。侵害や削除対応時は [全ランタイムの停止・drain](../support-delete-inventory.md) やセッション失効を別途行います（Firestore Rules をサーバー権限遮断の代用にしません）。
 4. 復旧の実行: 原因修正後、復旧承認を得て同じサービスの元メンバーだけを `etag` 保護で復元します。正常経路・拒否プローブ・同意版・S01/S04 を再検証し、元ポリシーとの差分がないことを確認します。
 5. **Terraform State との整合**: 一時的な IAM 差分は専用 Terraform State に対する drift になるため、遮断中に自動修復や公開パイプラインを走らせないでください。`destroy`、Secret 削除、TTL/DB 削除、認証緩和は使わないでください。
-6. **DEV での練習**: オーナーが、上の[急いで止める・戻す](#急いで止める戻す)を DEV の値で、API・画面の順に「止める→見え方を確かめる→戻す→確かめる」まで通します。画面を止めている間は、`/privacy` と `/api/public/mypage-status` の返り方も見ます。操作ごとに効くまでの時間と見え方を記録し、最後に画面の配備を 1 回流して、止める前と同じに配備できることを確かめます。
+6. **DEV での練習**: オーナーが、上の[急いで止める・戻す](#急いで止める戻す)の「準備（DEV）」を貼ってから、API・画面の順に「止める→見え方を確かめる→戻す→確かめる」まで通します。画面を止めている間は、`/privacy` と `/api/public/mypage-status` の返り方と、「画面の控えを失ったとき」が控えと同じ版を示すことも見ます。操作ごとに効くまでの時間と見え方を記録し、最後に画面の配備を 1 回流して、止める前と同じに配備できることを確かめます。
