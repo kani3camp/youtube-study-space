@@ -3,7 +3,10 @@ import { dirname, join, sep } from 'node:path';
 
 export type PackageLicense = { name: string; version: string; license: string; text: string };
 
-const TEXT_FILE = /^(licen[cs]e|copying|notice)/i;
+const LICENSE_FILE = /^(licen[cs]e|copying)/i;
+const NOTICE_FILE = /^notice/i;
+const MIT_START = /permission is hereby granted/i;
+const MIT_END = /other\s+dealings\s+in\s+the\s+software/i;
 
 // ファイルが属する npm パッケージのフォルダーを返す。node_modules の外なら null。
 // ESM の切り替え用に置かれた、名前や版のない package.json は飛ばす。
@@ -27,10 +30,10 @@ function textInReadme(root: string): string | undefined {
 	if (!readme) return undefined;
 	const [, section] = readFileSync(join(root, readme), 'utf8').split(/^#+ *licen[cs]e.*$/im);
 	const text = section?.split(/^#+ /m)[0].trim();
-	return text && /permission is hereby granted/i.test(text) ? text : undefined;
+	return text && MIT_START.test(text) && MIT_END.test(text) ? text : undefined;
 }
 
-// supplements は、条文のファイルを npm に含めていないパッケージの条文（名前 → 本文）。
+// supplements は、条文のファイルを npm に含めていないパッケージの条文（名前@版 → 本文）。版が変わったら確かめ直す。
 // 条文が見つからないパッケージがあれば、配布物から黙って抜けないよう例外にする。
 export function collectLicenses(
 	roots: Iterable<string>,
@@ -42,18 +45,27 @@ export function collectLicenses(
 		const { name, version, license } = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
 		const id = `${name}@${version}`;
 		if (found.has(id)) continue;
-		const files = readdirSync(root, { withFileTypes: true })
-			.filter((entry) => entry.isFile() && TEXT_FILE.test(entry.name))
+		const names = readdirSync(root, { withFileTypes: true })
+			.filter((entry) => entry.isFile())
 			.map((entry) => entry.name)
 			.sort();
-		const text = files.length
-			? files.map((file) => readFileSync(join(root, file), 'utf8').trim()).join('\n\n')
-			: (textInReadme(root) ?? supplements[name]?.trim());
+		const read = (pattern: RegExp) =>
+			names
+				.filter((file) => pattern.test(file))
+				.map((file) => readFileSync(join(root, file), 'utf8').trim())
+				.join('\n\n');
+		const text = read(LICENSE_FILE) || textInReadme(root) || supplements[id]?.trim();
 		if (!text) {
 			missing.add(id);
 			continue;
 		}
-		found.set(id, { name, version, license: String(license ?? 'see below'), text });
+		const notice = read(NOTICE_FILE);
+		found.set(id, {
+			name,
+			version,
+			license: String(license ?? 'see below'),
+			text: notice ? `${text}\n\n${notice}` : text,
+		});
 	}
 	if (missing.size)
 		throw new Error(
@@ -62,7 +74,17 @@ export function collectLicenses(
 	return [...found.entries()].sort(([a], [b]) => (a < b ? -1 : 1)).map(([, value]) => value);
 }
 
-export function renderLicenses(licenses: PackageLicense[]): string {
+// パッケージの中に、別の作者のコードが含まれることがある。縮小のときに JavaScript から
+// 抜き出された著作権表示（*.LICENSE.txt）を、重なりを除いて返す。
+export function embeddedNotices(texts: Iterable<string>): string[] {
+	const notices = new Set<string>();
+	for (const text of texts)
+		for (const [comment] of text.matchAll(/\/\*[\s\S]*?\*\/|^\/\/.*$/gm))
+			notices.add(comment.trim());
+	return [...notices].sort();
+}
+
+export function renderLicenses(licenses: PackageLicense[], notices: string[] = []): string {
 	const line = '='.repeat(72);
 	return `${[
 		'This site includes the following third-party software.',
@@ -70,5 +92,6 @@ export function renderLicenses(licenses: PackageLicense[]): string {
 			({ name, version, license, text }) =>
 				`${line}\n${name} ${version}\nLicense: ${license}\n${line}\n\n${text}`
 		),
+		...(notices.length ? [`${line}\nNotices found in the bundled code\n${line}`, ...notices] : []),
 	].join('\n\n')}\n`;
 }

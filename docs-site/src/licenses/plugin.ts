@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import type { Plugin } from '@docusaurus/types';
-import { collectLicenses, packageRoot, renderLicenses } from './collect';
+import { collectLicenses, embeddedNotices, packageRoot, renderLicenses } from './collect';
 
 // webpack は直接の依存ではないので、型は Docusaurus の型からたどる。
 type WebpackConfig = Parameters<NonNullable<Plugin['configureWebpack']>>[0];
@@ -26,7 +26,8 @@ class ThirdPartyLicensesPlugin {
 		const { Compilation, sources } = compiler.webpack;
 		compiler.hooks.thisCompilation.tap(NAME, (compilation) => {
 			compilation.hooks.processAssets.tap(
-				{ name: NAME, stage: Compilation.PROCESS_ASSETS_STAGE_ADDITIONS },
+				// 縮小で *.LICENSE.txt ができた後に動かす。
+				{ name: NAME, stage: Compilation.PROCESS_ASSETS_STAGE_SUMMARIZE },
 				() => {
 					// webpack の実行時の処理も、出力の JavaScript に入る。
 					const roots = new Set([dirname(require.resolve('webpack/package.json'))]);
@@ -40,11 +41,20 @@ class ThirdPartyLicensesPlugin {
 					for (const module of compilation.modules)
 						if (compilation.chunkGraph.getNumberOfModuleChunks(module) > 0) visit(module);
 					const licenses = collectLicenses(roots, {
-						infima: readFileSync(join(this.siteDir, 'src/licenses/infima.LICENSE.txt'), 'utf8'),
+						'infima@0.2.0-alpha.45': readFileSync(
+							join(this.siteDir, 'src/licenses/infima.LICENSE.txt'),
+							'utf8'
+						),
 					});
+					const notices = embeddedNotices(
+						compilation
+							.getAssets()
+							.filter(({ name }) => name.endsWith('.LICENSE.txt'))
+							.map(({ source }) => source.source().toString())
+					);
 					compilation.emitAsset(
 						'third-party-licenses.txt',
-						new sources.RawSource(renderLicenses(licenses))
+						new sources.RawSource(renderLicenses(licenses, notices))
 					);
 				}
 			);
