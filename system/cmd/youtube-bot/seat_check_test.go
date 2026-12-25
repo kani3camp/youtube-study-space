@@ -3,7 +3,11 @@ package main
 import (
 	"context"
 	"testing"
+	"testing/synctest"
+	"time"
 
+	"cloud.google.com/go/firestore"
+	"github.com/stretchr/testify/assert"
 	"go.uber.org/mock/gomock"
 
 	"app.modules/core/repository"
@@ -43,4 +47,25 @@ func TestNewSeatCheck_EnabledByRoomConfigEnv(t *testing.T) {
 		return ""
 	})
 	check(context.Background())
+}
+
+// 席数の設定の読み取りが応答しなくても、期限で打ち切ってチャットの処理へ戻る。
+// オーナーへの通知先は用意していないので、期限切れを確認のたびに知らせると panic で失敗する。
+func TestCheckDesiredMaxSeatsGivesUpWhenReadHangs(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		mockDB := mock_repository.NewMockRepository(gomock.NewController(t))
+		mockDB.EXPECT().ReadSystemConstantsConfig(gomock.Any(), nil).DoAndReturn(
+			func(ctx context.Context, _ *firestore.Transaction) (repository.ConstantsConfigDoc, error) {
+				select {
+				case <-ctx.Done():
+				case <-time.After(time.Hour):
+				}
+				return repository.ConstantsConfigDoc{}, ctx.Err()
+			})
+
+		start := time.Now()
+		checkDesiredMaxSeats(t.Context(), &workspaceapp.WorkspaceApp{Repository: mockDB})
+
+		assert.Equal(t, 20*time.Second, time.Since(start))
+	})
 }
