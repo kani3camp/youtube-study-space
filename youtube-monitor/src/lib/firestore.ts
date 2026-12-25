@@ -87,12 +87,9 @@ export const firestoreConstantsConverter: FirestoreDataConverter<SystemConstants
 		},
 	}
 
-/** 席を表示する場所と、経過・残り時間を決める項目が読めるか。 */
+/** 席を表示する場所が決まるか。 */
 const isPlaceableSeat = (seat: Seat): boolean =>
-	Number.isSafeInteger(seat.seat_id) &&
-	seat.seat_id > 0 &&
-	seat.entered_at instanceof Timestamp &&
-	seat.until instanceof Timestamp
+	Number.isSafeInteger(seat.seat_id) && seat.seat_id > 0
 
 /** 保存された値がマップなどでも、文字列への変換で例外を出さずに、エラーの文へ入れる。 */
 const describeNumber = (value: unknown): string =>
@@ -146,6 +143,10 @@ function readSeatAppearanceV2(
 const readText = (value: unknown): string =>
 	value === undefined || value === null ? '' : String(value)
 
+/** 1席の時刻が読めなくても部屋全体が描けなくならないよう、時刻でない値は null にそろえる。 */
+const readTimestamp = (value: unknown): Timestamp | null =>
+	value instanceof Timestamp ? value : null
+
 export const firestoreSeatConverter: FirestoreDataConverter<Seat> = {
 	toFirestore(seat: Seat): DocumentData {
 		const appearance = seat.appearance
@@ -179,8 +180,8 @@ export const firestoreSeatConverter: FirestoreDataConverter<Seat> = {
 			user_id: data['user-id'],
 			user_display_name: readText(data['user-display-name']),
 			work_name: readText(data['work-name']),
-			entered_at: data['entered-at'],
-			until: data.until,
+			entered_at: readTimestamp(data['entered-at']),
+			until: readTimestamp(data.until),
 			appearance: null,
 			menu_code: data['menu-code'],
 			state: data.state,

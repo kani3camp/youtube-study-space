@@ -281,7 +281,9 @@ export const memberTimeProgress = css`
 	background-color: var(--seat-ink);
 `
 
+/** 時間を2つとも出せない席でも、進み具合の線の位置を変えない。 */
 export const memberTimeLabels = css`
+	min-height: 1em;
 	display: flex;
 	justify-content: space-between;
 `
