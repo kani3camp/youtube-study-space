@@ -10,7 +10,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import fixture from '../../../../docs/mypage/fixtures/available.json'
 import type { MyPage } from './contract'
-import { type MemoryState, mergeResponse } from './memory'
+import { type MemoryState, MyPageMemory, mergeResponse } from './memory'
 import { MyPageView } from './view'
 
 if (typeof HTMLDialogElement.prototype.showModal !== 'function') {
@@ -76,40 +76,88 @@ describe('refresh for keyboard and screen reader users', () => {
 	const note = () =>
 		document.querySelector('header [role="status"]')?.textContent
 
-	it('keeps focus, ignores presses while running and announces the result', () => {
-		const refresh = vi.fn()
-		const update = show(loaded(), undefined, refresh)
+	// 押した更新が受け付けられたかどうかまで含めて確かめるため、本物のMyPageMemoryにつなぐ。
+	async function connected() {
+		let now = Date.parse('2026-10-06T03:00:00Z')
+		let settle: { ok: () => void; fail: () => void } | null = null
+		const load = vi.fn(
+			() =>
+				new Promise<MyPage>((resolve, reject) => {
+					settle = {
+						ok: () => resolve(structuredClone(fixture) as MyPage),
+						fail: () => reject(new Error('synthetic')),
+					}
+				}),
+		)
+		const memory = new MyPageMemory(
+			load,
+			async () => {},
+			() => now,
+		)
+		const finish = (result: 'ok' | 'fail') =>
+			act(async () => settle?.[result]())
+		memory.setIdentity('synthetic')
+		await finish('ok')
+		const update = show(memory.getSnapshot(), undefined, () => {
+			void memory.refresh(true)
+		})
+		const unsubscribe = memory.subscribe(() => update(memory.getSnapshot()))
+		return {
+			load,
+			finish,
+			wait: (ms: number) => {
+				now += ms
+			},
+			periodic: () => act(async () => void memory.refresh(false, true)),
+			dispose: () => {
+				unsubscribe()
+				memory.dispose()
+			},
+		}
+	}
+	const press = () => act(async () => refreshButton()?.click())
+
+	it('keeps focus, ignores presses while running and announces the result', async () => {
+		const t = await connected()
 		const button = refreshButton()
 		button?.focus()
-		act(() => button?.click())
-		update({ ...loaded(), busy: true })
+		await press()
+		expect(t.load).toHaveBeenCalledTimes(2)
 		expect(document.activeElement).toBe(button)
 		expect(button?.getAttribute('aria-disabled')).toBe('true')
 		expect(note()).toBe('更新しています…')
-		act(() => button?.click())
-		expect(refresh).toHaveBeenCalledTimes(1)
-		update(loaded())
+		await press()
+		await t.finish('ok')
+		expect(t.load).toHaveBeenCalledTimes(2)
 		expect(document.activeElement).toBe(button)
 		expect(note()).toBe('更新しました。')
-		update({ ...loaded(), busy: true })
-		expect(note()).toBe('')
-		update(loaded())
-		expect(note()).toBe('')
+		t.dispose()
 	})
 
-	it('stays silent for periodic refreshes and never reports success after a failure', () => {
-		const update = show(loaded())
-		update({ ...loaded(), busy: true })
+	it('stays silent for a periodic refresh, even after a press that was not accepted', async () => {
+		const t = await connected()
+		await press()
+		await t.finish('ok')
+		await press()
+		expect(t.load).toHaveBeenCalledTimes(2)
+		t.wait(5 * 60_000)
+		await t.periodic()
+		expect(t.load).toHaveBeenCalledTimes(3)
 		expect(note()).toBe('')
-		update(loaded())
+		await t.finish('ok')
 		expect(note()).toBe('')
-		act(() => refreshButton()?.click())
-		update({ ...loaded(), busy: true })
-		update(loaded('TEMPORARY_UNAVAILABLE'))
+		t.dispose()
+	})
+
+	it('never reports success after a failure', async () => {
+		const t = await connected()
+		await press()
+		await t.finish('fail')
 		expect(note()).toBe('')
 		expect(document.querySelector('main .notice')?.textContent).toContain(
 			'最新の情報に更新できませんでした。',
 		)
+		t.dispose()
 	})
 })
 

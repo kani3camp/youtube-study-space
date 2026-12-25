@@ -679,11 +679,12 @@ export function MyPageView({
 		'idle' | 'requested' | 'running' | 'done'
 	>('idle')
 	useEffect(() => {
-		setManual((now) => {
-			if (state.busy) return now === 'requested' ? 'running' : 'idle'
-			return now === 'running' ? 'done' : now
-		})
-	}, [state.busy])
+		// 受け付けられた更新は、押した処理の中で取得中になる。ならなければ受け付けられなかった
+		// ものとして捨て、後の定期の更新と取り違えない。
+		if (manual === 'requested') setManual(state.busy ? 'running' : 'idle')
+		else if (manual === 'running' && !state.busy) setManual('done')
+		else if (manual === 'done' && state.busy) setManual('idle')
+	}, [manual, state.busy])
 	const refreshNote =
 		manual === 'running'
 			? '更新しています…'
