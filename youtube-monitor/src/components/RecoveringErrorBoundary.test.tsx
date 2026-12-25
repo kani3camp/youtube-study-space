@@ -1,5 +1,6 @@
 import { act, render, screen } from '@testing-library/react'
 import RecoveringErrorBoundary, {
+	RENDER_RETRY_BASE_DELAY_MS,
 	RENDER_RETRY_MAX_DELAY_MS,
 } from './RecoveringErrorBoundary'
 
@@ -57,6 +58,55 @@ describe('RecoveringErrorBoundary', () => {
 		// React は失敗した描画を1回やり直すため、描き直し1回につき数回呼ばれる。
 		expect(renders.mock.calls.length).toBeLessThan(4 * 70)
 		expect(screen.getByText('fallback')).toBeVisible()
+	})
+
+	test('waits only the first delay again after working for a while', () => {
+		const ui = () => (
+			<RecoveringErrorBoundary name="fragile">
+				<Fragile />
+			</RecoveringErrorBoundary>
+		)
+		const { rerender } = render(ui())
+		act(() => {
+			vi.advanceTimersByTime(10 * RENDER_RETRY_MAX_DELAY_MS)
+		})
+		broken.current = false
+		act(() => {
+			vi.advanceTimersByTime(10 * RENDER_RETRY_MAX_DELAY_MS)
+		})
+		expect(screen.getByText('fragile')).toBeVisible()
+
+		broken.current = true
+		rerender(ui())
+		expect(screen.queryByText('fragile')).not.toBeInTheDocument()
+		broken.current = false
+		act(() => {
+			vi.advanceTimersByTime(RENDER_RETRY_BASE_DELAY_MS)
+		})
+		expect(screen.getByText('fragile')).toBeVisible()
+	})
+
+	test('keeps the long delay when the part breaks again soon after a retry', () => {
+		const ui = () => (
+			<RecoveringErrorBoundary name="fragile">
+				<Fragile />
+			</RecoveringErrorBoundary>
+		)
+		const { rerender } = render(ui())
+		act(() => {
+			vi.advanceTimersByTime(10 * RENDER_RETRY_MAX_DELAY_MS)
+		})
+		broken.current = false
+		act(() => {
+			vi.advanceTimersByTime(RENDER_RETRY_MAX_DELAY_MS)
+		})
+		broken.current = true
+		rerender(ui())
+		broken.current = false
+		act(() => {
+			vi.advanceTimersByTime(RENDER_RETRY_BASE_DELAY_MS)
+		})
+		expect(screen.queryByText('fragile')).not.toBeInTheDocument()
 	})
 
 	test('stops retrying after unmount', () => {

@@ -1,6 +1,9 @@
 import { Component, type ReactNode } from 'react'
 
-/** 最初の例外から描き直すまでの時間。例外が続くたびに2倍に延ばす。 */
+/**
+ * 最初の例外から描き直すまでの時間。例外が続くたびに2倍に延ばし、描き直してから
+ * 最長の間隔より長く描けていたら、最初の間隔に戻す。
+ */
 export const RENDER_RETRY_BASE_DELAY_MS = 5_000
 export const RENDER_RETRY_MAX_DELAY_MS = 60_000
 
@@ -26,6 +29,8 @@ class RecoveringErrorBoundary extends Component<
 > {
 	state: RecoveringErrorBoundaryState = { hasError: false }
 	private numErrors = 0
+	/** 最後に描き直した時刻（performance.now()） */
+	private retriedAt = 0
 	private retryTimeoutId: number | undefined
 
 	static getDerivedStateFromError(): RecoveringErrorBoundaryState {
@@ -34,16 +39,19 @@ class RecoveringErrorBoundary extends Component<
 
 	componentDidCatch(error: unknown): void {
 		console.error(`failed to render ${this.props.name}`, error)
+		if (performance.now() - this.retriedAt > RENDER_RETRY_MAX_DELAY_MS) {
+			this.numErrors = 0
+		}
 		const delay = Math.min(
 			RENDER_RETRY_BASE_DELAY_MS * 2 ** this.numErrors,
 			RENDER_RETRY_MAX_DELAY_MS,
 		)
 		this.numErrors += 1
 		window.clearTimeout(this.retryTimeoutId)
-		this.retryTimeoutId = window.setTimeout(
-			() => this.setState({ hasError: false }),
-			delay,
-		)
+		this.retryTimeoutId = window.setTimeout(() => {
+			this.retriedAt = performance.now()
+			this.setState({ hasError: false })
+		}, delay)
 	}
 
 	componentWillUnmount(): void {
