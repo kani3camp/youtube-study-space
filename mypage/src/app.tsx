@@ -75,7 +75,8 @@ const loginErrorMessages = new Map([
 	],
 	[
 		'oauth_state_invalid',
-		'手続きの有効期限が切れたか、別の画面でやり直されています。もう一度最初からやり直してください。',
+		// Cookieを保存できないブラウザでも、手続きを照合できずにこのコードになる。
+		'手続きの有効期限が切れたか、別の画面でやり直されています。もう一度最初からやり直してください。くり返し表示されるときは、ブラウザの設定でCookieを許可してください。',
 	],
 ])
 const supportOAuthErrors = new Set([
@@ -142,6 +143,18 @@ function message(error: unknown) {
 	if (code.startsWith('OAUTH_TRANSACTION_'))
 		return '確認の有効期限が切れたか、別の画面でやり直されています。ログインからもう一度お試しください。'
 	return '手続きを完了できませんでした。少し待ってから、もう一度お試しください。'
+}
+
+// 広告などを止める機能がApp Checkの部品を止めると、開始の要求は拒否か時間切れになる。
+// サーバーの一時的な障害とは区別できないため、断定せず、続くときの対処として添える。
+function startMessage(error: unknown) {
+	const code = error instanceof RequestError ? error.code : ''
+	if (
+		navigator.onLine !== false &&
+		(code === 'APP_CHECK_REQUIRED' || code === 'TEMPORARY_UNAVAILABLE')
+	)
+		return `${message(error)}続くときは、広告などを止める機能を切るか、別のブラウザでお試しください。`
+	return message(error)
 }
 
 // NOTE: createApp は runtime / history / privacyServices を閉包で共有するアプリ生成ファクトリで、
@@ -666,7 +679,7 @@ export function createApp(
 					setError(
 						supportMode && !isTemporaryFailure(e)
 							? supportMessage(e)
-							: message(e),
+							: startMessage(e),
 					)
 			} finally {
 				if (controller.current === current) {
@@ -811,6 +824,13 @@ export function createApp(
 								</p>
 							)}
 							{error && <p role="alert">{error}</p>}
+							{!runtime.unavailable && !search.supportInvalid && (
+								<p className="muted">
+									{supportMode
+										? '本人確認の画面へ進めないときは、SafariやChromeなどのブラウザで、届いた本人確認リンクを開き直してください。'
+										: 'ログインできないときは、SafariやChromeなどのブラウザで、このページを開き直してください。'}
+								</p>
+							)}
 						</>
 					)}
 				</section>
