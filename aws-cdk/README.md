@@ -111,6 +111,10 @@ CDK の出力には、デプロイ済みテンプレートとの差分本文（�
   - 最後の行だけが `RESULT` で、終了コードと一致する。`FAILURE` は 1 つまでで、`FAILURE` があれば `RESULT failed`、なければ `RESULT ok`。
   - 変更の状態（`NO_CHANGES` / `CHANGES_PRESENT` / `CHANGES UNKNOWN`）は、成功したときはちょうど 1 つ、失敗したときは 1 つまで。
   - `SECURITY_CHANGES` は `CHANGES_PRESENT` か `CHANGES UNKNOWN` と一緒のときだけ。
+- Job Summary（`cdk` ジョブ）には、ログに出した行と同じ行を、固定の短い日本語の説明を添えて出す。`diff` と `deploy`、DEV と本番のどれでも、失敗したときも出る。
+  - 書くのは `aws_cdk_deploy.py` だけで、照合を通った行と、同じファイルにある説明（`SUMMARY_DESCRIPTIONS`・`SUMMARY_RESULTS`）のほかは書かない。規則に合わない結果は、ログと同じく `FAILURE unclassified` / `RESULT failed` になる。
+  - Job Summary に書けなくても、ログの出力と終了コードは変わらない。
+  - CDK の実行より前で止まったとき（資格情報の取得前の検査と `cdk synth`、認証、ロールの確認など）や、実行が途中で打ち切られたときは、この結果は出ない。結果がないことを成功や変更なしと扱わず、止まったステップのログを見る。
 - ランナーには GitHub Actions のファイルコマンド（`GITHUB_STEP_SUMMARY`・`GITHUB_OUTPUT`・`GITHUB_ENV`・`GITHUB_PATH`・`GITHUB_STATE`）を渡さない。CDK やアプリのコードが、捨てた stdout / stderr を経ずに Job Summary などへ書けないようにするため。
 - 資格情報の取得前に同じ Run で行う `cdk synth`（`ci-infra.yml` を `quiet_synth: true` で呼ぶ）も、合成したテンプレートと synth のエラー本文を捨て、失敗したときは `FAILURE synth-failed` だけを出す。通常の PR の CI は従来どおり出力する。この synth には Environment の変数も secrets も入らない（`validate` ジョブは Environment を使わず、`ci-infra.yml` は `vars` / `secrets` を参照しない）。
 - `@aws-cdk/toolkit-lib` は、使っている CDK CLI と同じリリースの版に固定する（CLI 2.1149.0 は toolkit-lib 1.46.2 と同時に公開され、これに依存する）。CLI を上げるときは toolkit-lib も合わせて上げる。

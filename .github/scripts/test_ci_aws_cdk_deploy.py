@@ -640,7 +640,7 @@ class AwsCdkDeployGuardTest(unittest.TestCase):
         'target = deploy.load_config()["targets"]["development"]\n'
         'def command(target_name, mode, result_file, outdir):\n'
         '    return [sys.executable, "-I", "-c", sys.argv[2], str(result_file), str(outdir)]\n'
-        'sys.exit(deploy.run("development", target, "diff", command))\n'
+        'sys.exit(deploy.run("development", target, sys.argv[3], command))\n'
     )
 
     def fake_runner_script(self, result: str | None, returncode: int) -> str:
@@ -660,23 +660,29 @@ class AwsCdkDeployGuardTest(unittest.TestCase):
             f'sys.exit({returncode})\n'
         )
 
-    def run_fake(self, result, returncode):
+    def run_fake(self, result, returncode, mode='diff'):
         with tempfile.TemporaryDirectory() as work:
             files = {name: Path(work) / name for name in deploy.RUNNER_DROPPED_ENV}
             for path in files.values():
                 path.write_bytes(b'')
             process = subprocess.run(
                 [sys.executable, '-I', '-c', self.RUN_IN_PROCESS,
-                 str(ROOT / '.github/scripts/aws_cdk_deploy.py'), self.fake_runner_script(result, returncode)],
+                 str(ROOT / '.github/scripts/aws_cdk_deploy.py'), self.fake_runner_script(result, returncode),
+                 mode],
                 env={**os.environ, **{name: str(path) for name, path in files.items()}},
                 stdin=subprocess.DEVNULL, capture_output=True, timeout=60, check=False)
-            # ランナーには GitHub のファイルコマンドを渡さないので、Job Summary などにも何も書かれない。
-            for name, path in files.items():
-                self.assertEqual(path.read_bytes(), b'', name)
+            written = {name: path.read_bytes() for name, path in files.items()}
         self.assertNotIn(self.SECRET.encode(), process.stdout + process.stderr)
         self.assertEqual(process.stderr, b'')
         lines = process.stdout.decode('ascii').splitlines()
         self.assertLessEqual(set(lines), self.ALLOWED_LINES)
+        # ランナーには GitHub のファイルコマンドを渡さないので、ランナーが書こうとした値はどこにも残らない。
+        # Job Summary にあるのは、ログに出した行と固定の説明だけ。ほかのファイルには何も書かれない。
+        summary = written.pop('GITHUB_STEP_SUMMARY')
+        self.assertNotIn(self.SECRET.encode(), summary)
+        self.assertEqual(summary.decode('utf-8'), deploy.summary_text(lines, mode))
+        for name, content in written.items():
+            self.assertEqual(content, b'', name)
         return process.returncode, lines
 
     def test_four_runner_outcomes_are_published_as_fixed_codes_only(self):
@@ -688,10 +694,58 @@ class AwsCdkDeployGuardTest(unittest.TestCase):
             ('CHANGES_PRESENT\nSECURITY_CHANGES\nFAILURE security-approval-required\nRESULT failed\n', 1, 1),
             ('FAILURE change-set-creation-failed\nRESULT failed\n', 1, 1),
         ):
-            with self.subTest(result=result):
-                code, lines = self.run_fake(result, returncode)
-                self.assertEqual(code, expected_code)
-                self.assertEqual(lines, result.splitlines())
+            for mode in deploy.MODES:
+                with self.subTest(result=result, mode=mode):
+                    code, lines = self.run_fake(result, returncode, mode)
+                    self.assertEqual(code, expected_code)
+                    self.assertEqual(lines, result.splitlines())
+
+    def test_summary_explains_every_published_line_with_fixed_text(self):
+        for mode in deploy.MODES:
+            for line in sorted(self.ALLOWED_LINES):
+                with self.subTest(mode=mode, line=line):
+                    heading, blank, header, rule, row, *rest = deploy.summary_text([line], mode).split('\n')
+                    self.assertEqual((heading, blank, header, rule, rest),
+                                     (f'### AWS CDK {mode} の結果', '', '| 行 | 説明 |', '| --- | --- |', ['', '']))
+                    self.assertRegex(row, rf'^\| `{re.escape(line)}` \| [^|\n]+ \|$')
+
+    def test_summary_does_not_overstate_what_a_line_means(self):
+        def row(line, mode):
+            return deploy.summary_text([line], mode).splitlines()[4]
+
+        self.assertEqual(row('NO_CHANGES', 'diff'), '| `NO_CHANGES` | 変更なし |')
+        for mode in deploy.MODES:
+            # 変更の有無が分からないことを、変更なしと読ませない。
+            self.assertIn('変更の有無を確定できない（「変更なし」ではない）', row('CHANGES UNKNOWN', mode))
+            self.assertIn('種類が分からない権限の変更も含む', row('SECURITY_CHANGES', mode))
+        # diff の成功を、配備の成功と読ませない。
+        self.assertIn('配備はしていない', row('RESULT ok', 'diff'))
+        self.assertIn('配備に成功', row('RESULT ok', 'deploy'))
+        # deploy の失敗を、何も変わっていないと読ませない。
+        self.assertIn('AWS 側で確かめる', row('RESULT failed', 'deploy'))
+
+    def test_missing_or_unwritable_summary_changes_neither_the_log_nor_the_result(self):
+        with tempfile.TemporaryDirectory() as work:
+            destinations = [None, '', work, str(Path(work) / 'missing/summary')]
+            if os.path.exists('/dev/full'):
+                destinations.append('/dev/full')  # 開けるが、書き込みで失敗する
+            for destination in destinations:
+                for result, returncode in (
+                    ('CHANGES_PRESENT\nRESULT ok\n', 0),
+                    ('FAILURE stack-deployment-failed\nRESULT failed\n', 1),
+                ):
+                    with self.subTest(destination=destination, result=result):
+                        env = {name: value for name, value in os.environ.items()
+                               if name not in deploy.RUNNER_DROPPED_ENV}
+                        if destination is not None:
+                            env['GITHUB_STEP_SUMMARY'] = destination
+                        process = subprocess.run(
+                            [sys.executable, '-I', '-c', self.RUN_IN_PROCESS,
+                             str(ROOT / '.github/scripts/aws_cdk_deploy.py'),
+                             self.fake_runner_script(result, returncode), 'deploy'],
+                            env=env, stdin=subprocess.DEVNULL, capture_output=True, timeout=60, check=False)
+                        self.assertEqual((process.returncode, process.stdout.decode('ascii'), process.stderr),
+                                         (returncode, result, b''))
 
     def test_contradictory_line_combinations_are_unclassified(self):
         for result, returncode in (
@@ -749,7 +803,8 @@ class AwsCdkDeployGuardTest(unittest.TestCase):
             return [sys.executable, '-I', '-c', script, str(result_file), str(outdir)]
 
         target = CONFIG['targets']['development']
-        with contextlib.redirect_stdout(io.StringIO()):
+        # CI で動かしたときに、このテスト自身の Job Summary へ書かない。
+        with mock.patch.dict(os.environ, {'GITHUB_STEP_SUMMARY': ''}), contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(deploy.run('development', target, 'deploy', command), 0)
         result_file, outdir = seen[0]
         self.assertEqual(outdir.parent, result_file.parent)
