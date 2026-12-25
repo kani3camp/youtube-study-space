@@ -26,6 +26,7 @@ import {
 	SiteHeader,
 } from './components/site-header'
 import { ContactPage } from './contact'
+import { ResponseError } from './features/mypage/client'
 import {
 	isTemporaryFailure,
 	RequestError,
@@ -75,7 +76,8 @@ const loginErrorMessages = new Map([
 	],
 	[
 		'oauth_state_invalid',
-		'手続きの有効期限が切れたか、別の画面でやり直されています。もう一度最初からやり直してください。',
+		// Cookieを保存できないブラウザでも、手続きを照合できずにこのコードになる。
+		'手続きの有効期限が切れたか、別の画面でやり直されています。もう一度最初からやり直してください。くり返し表示されるときは、お使いのブラウザ本体の設定でCookieを許可してください。',
 	],
 ])
 const supportOAuthErrors = new Set([
@@ -142,6 +144,19 @@ function message(error: unknown) {
 	if (code.startsWith('OAUTH_TRANSACTION_'))
 		return '確認の有効期限が切れたか、別の画面でやり直されています。ログインからもう一度お試しください。'
 	return '手続きを完了できませんでした。少し待ってから、もう一度お試しください。'
+}
+
+// 広告ブロックなどの機能がApp Checkの部品や通信を止めると、開始の要求は拒否されるか、応答が届かない。
+// サーバーが一時的な障害を返したときは、機能をオフにしても直らないため添えない。
+function startMessage(error: unknown) {
+	const code = error instanceof RequestError ? error.code : ''
+	if (
+		navigator.onLine !== false &&
+		(code === 'APP_CHECK_REQUIRED' ||
+			(code === 'TEMPORARY_UNAVAILABLE' && !(error instanceof ResponseError)))
+	)
+		return `${message(error)}続くときは、広告ブロックなどの機能をオフにするか、別のブラウザでお試しください。`
+	return message(error)
 }
 
 // NOTE: createApp は runtime / history / privacyServices を閉包で共有するアプリ生成ファクトリで、
@@ -607,6 +622,7 @@ export function createApp(
 		const [terms, setTerms] = useState(false)
 		const [busy, setBusy] = useState(false)
 		const [error, setError] = useState<string | null>(null)
+		const [rejectedLink, setRejectedLink] = useState<string | undefined>()
 		const controller = useRef<AbortController | null>(null)
 		useEffect(() => {
 			const interrupt = () => {
@@ -661,13 +677,19 @@ export function createApp(
 					await new Promise((resolve) => setTimeout(resolve, leaveTimeout))
 				}
 			} catch (e) {
-				if (controller.current === current)
+				if (controller.current === current) {
 					// 開始前の一時的な失敗は、この画面のボタンからそのままやり直せる。
 					setError(
 						supportMode && !isTemporaryFailure(e)
 							? supportMessage(e)
-							: message(e),
+							: startMessage(e),
 					)
+					if (
+						e instanceof RequestError &&
+						e.code === 'SUPPORT_CHALLENGE_INVALID'
+					)
+						setRejectedLink(search.supportChallenge)
+				}
 			} finally {
 				if (controller.current === current) {
 					controller.current = null
@@ -811,6 +833,16 @@ export function createApp(
 								</p>
 							)}
 							{error && <p role="alert">{error}</p>}
+							{!runtime.unavailable &&
+								!search.supportInvalid &&
+								(!search.supportChallenge ||
+									search.supportChallenge !== rejectedLink) && (
+									<p className="muted">
+										{supportMode
+											? 'Googleの認証画面へ進めないときは、SafariやChromeなどのブラウザで、届いた本人確認リンクを開き直してください。'
+											: 'ログインできないときは、SafariやChromeなどのブラウザで、このページを開き直してください。'}
+									</p>
+								)}
 						</>
 					)}
 				</section>
