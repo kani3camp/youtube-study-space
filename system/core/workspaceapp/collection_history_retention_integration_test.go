@@ -117,3 +117,58 @@ func TestDailyBatchPurgesExpiredRawLiveChatAndKeepsRecentRows(t *testing.T) {
 	require.Equal(t, 2, transfers)
 	require.Equal(t, len(retained)+1, count(repository.LiveChatHistory))
 }
+
+// 前回の成功から日が空いた後の処理では、抜けた日をオーナーへ1回だけ知らせる。知らせても、
+// 保持期間を過ぎた行の削除と最終転送日時の更新は、抜けがない日と同じように行うことを固定する。
+func TestDailyBatchNotifiesMissedTransferDaysAndKeepsRetention(t *testing.T) {
+	integrationtest.ResetFirestore(t)
+	repo := integrationtest.NewFirestoreController(t)
+	ctx := context.Background()
+	client := repo.FirestoreClient()
+
+	const retentionDays = 5
+	now := time.Date(2026, 12, 14, 0, 1, 0, 0, timeutil.JapanLocation())
+	cutoff := collectionHistoryRetentionCutoff(now, retentionDays)
+	constants := repository.ConstantsConfigDoc{CollectionHistoryRetentionDays: retentionDays, LastTransferCollectionHistoryBigquery: now.AddDate(0, 0, -2)}
+	_, err := client.Collection(repository.CONFIG).Doc(repository.SystemConstantsConfigDocName).Set(ctx, constants)
+	require.NoError(t, err)
+	for id, at := range map[string]time.Time{"expired": cutoff.Add(-time.Minute), "missed-day": now.AddDate(0, 0, -2)} {
+		_, err := client.Collection(repository.UserActivities).Doc(id).Create(ctx, map[string]any{repository.TakenAtDocProperty: at})
+		require.NoError(t, err)
+	}
+
+	owner := &recordingAlertBot{}
+	var transferErr error
+	run := func() error {
+		stored, err := repo.ReadSystemConstantsConfig(ctx, nil)
+		require.NoError(t, err)
+		app := &WorkspaceApp{Configs: &Configs{Constants: stored}, Repository: repo, alertOwnerBot: owner, nowFunc: func() time.Time { return now }}
+		app.LogOwnerMessages()
+		app.transferCollectionHistoryFunc = func(context.Context, option.ClientOption) error { return transferErr }
+		return app.BackupCollectionHistoryFromGcsToBigquery(ctx, nil)
+	}
+
+	// 転送に失敗した間は、失敗の通知に任せ、抜けた日は知らせない。
+	transferErr = errSyntheticTransfer
+	require.ErrorIs(t, run(), errSyntheticTransfer)
+	require.Empty(t, owner.Alerts())
+
+	transferErr = nil
+	require.NoError(t, run())
+	require.Len(t, owner.Alerts(), 1)
+	require.Contains(t, owner.Alerts()[0], "2026-12-12（1日分）")
+
+	rows, err := client.Collection(repository.UserActivities).Documents(ctx).GetAll()
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	require.Equal(t, "missed-day", rows[0].Ref.ID)
+	stored, err := repo.ReadSystemConstantsConfig(ctx, nil)
+	require.NoError(t, err)
+	require.True(t, stored.LastTransferCollectionHistoryBigquery.Equal(now))
+
+	// 同じ日と、次の日の処理では、もう知らせない。
+	require.NoError(t, run())
+	now = now.AddDate(0, 0, 1)
+	require.NoError(t, run())
+	require.Len(t, owner.Alerts(), 1)
+}
