@@ -1,6 +1,10 @@
 import { act, fireEvent, render, screen } from '@testing-library/react'
 import { Timestamp } from 'firebase/firestore'
 import type { ReactElement } from 'react'
+import {
+	MAX_EXTERNAL_IMAGE_RETRY_DELAY_MS,
+	MAX_LOCAL_IMAGE_RETRY_DELAY_MS,
+} from '../lib/image-retry'
 import type { Seat } from '../types/api'
 import type { RoomLayout } from '../types/room-layout'
 import BackgroundImage from './BackgroundImage'
@@ -18,7 +22,6 @@ vi.mock('next/font/google', () => ({
 }))
 
 const FIRST_DELAY_MS = 5_000
-const MAX_DELAY_MS = 5 * 60_000
 const HOUR_MS = 60 * 60_000
 
 const seat = (overrides: Partial<Seat> = {}): Seat => ({
@@ -153,13 +156,17 @@ describe('images after a temporary outage', () => {
 	)
 
 	test.each(cases)(
-		'%s that never loads is retried at most every 5 minutes, without flooding the log',
-		async (_name, alt, ui) => {
+		'%s that never loads is retried at a limited rate, without flooding the log',
+		async (name, alt, ui) => {
+			const maxDelayMs =
+				name === 'avatar'
+					? MAX_EXTERNAL_IMAGE_RETRY_DELAY_MS
+					: MAX_LOCAL_IMAGE_RETRY_DELAY_MS
 			render(ui())
 			const srcs = new Set<string>()
 			let numRounds = 0
 			let current: HTMLImageElement | undefined
-			const end = Date.now() + 24 * HOUR_MS
+			const end = Date.now() + 288 * maxDelayMs
 			while (Date.now() < end) {
 				if (image(alt) !== current) {
 					current = image(alt)
@@ -171,10 +178,10 @@ describe('images after a temporary outage', () => {
 					}
 					expect(vi.getTimerCount()).toBeLessThanOrEqual(1)
 				}
-				await advance(MAX_DELAY_MS / 10)
+				await advance(maxDelayMs / 10)
 			}
 			expect(numRounds).toBeGreaterThan(200)
-			expect(numRounds).toBeLessThan((24 * HOUR_MS) / MAX_DELAY_MS + 10)
+			expect(numRounds).toBeLessThan(288 + 10)
 			expect(srcs.size).toBeLessThan(5)
 			expect(vi.mocked(console.error).mock.calls.length).toBeLessThan(6)
 		},
@@ -201,7 +208,7 @@ describe('images after a temporary outage', () => {
 			const { rerender } = render(before)
 			for (let i = 0; i < 5; i++) {
 				failAll(alt)
-				await advance(MAX_DELAY_MS)
+				await advance(MAX_EXTERNAL_IMAGE_RETRY_DELAY_MS)
 			}
 			failAll(alt)
 

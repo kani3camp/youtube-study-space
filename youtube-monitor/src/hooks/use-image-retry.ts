@@ -29,10 +29,10 @@ export const useImageRetry = (
 		const timeoutId = window.setTimeout(
 			() =>
 				setState((current) => ({ ...current, attempt: current.attempt + 1 })),
-			getImageRetryDelayMs(numFailures),
+			getImageRetryDelayMs(src, numFailures),
 		)
 		return () => window.clearTimeout(timeoutId)
-	}, [numFailures])
+	}, [src, numFailures])
 
 	const onError = useCallback(() => {
 		// 存在しない画像でもログがあふれないよう、続けて失敗している間は最初の1回だけ出す。
