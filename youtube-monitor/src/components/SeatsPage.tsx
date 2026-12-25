@@ -1,5 +1,5 @@
 import Image from 'next/image'
-import { type FC, useMemo } from 'react'
+import { type FC, useEffect, useMemo, useReducer } from 'react'
 import { Constants } from '../lib/constants'
 import { getElapsedRatio } from '../lib/seat-time'
 import * as styles from '../styles/SeatsPage.styles'
@@ -25,6 +25,8 @@ export const SeatState = {
 type SeatsPageProps = LayoutPageProps & {
 	/** 次に表示するページの場合はtrue。3Dで描いた部屋の絵を先に読み込む。 */
 	preload?: boolean
+	/** 1分ごとに描き直し、経過・残り時間を進める。ページが切り替わらない表示で使う。 */
+	refreshEveryMinute?: boolean
 }
 
 const SeatsPage: FC<SeatsPageProps> = ({
@@ -35,7 +37,19 @@ const SeatsPage: FC<SeatsPageProps> = ({
 	memberOnly,
 	menuImageMap,
 	preload = false,
+	refreshEveryMinute = false,
 }) => {
+	const [, refresh] = useReducer((count: number) => count + 1, 0)
+	useEffect(() => {
+		if (!refreshEveryMinute) {
+			return
+		}
+		const id = setInterval(refresh, 60_000)
+		return () => {
+			clearInterval(id)
+		}
+	}, [refreshEveryMinute])
+
 	const roomShape = useMemo(() => {
 		const frameWidth = Constants.screenWidth - Constants.sideBarWidth
 		const frameHeight = Constants.screenHeight - Constants.messageBarHeight
