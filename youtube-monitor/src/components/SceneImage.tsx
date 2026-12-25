@@ -62,11 +62,14 @@ const SceneImage: FC<SceneImageProps> = ({
 				onSettle(src, 'loaded')
 			}}
 			onError={() => {
-				console.error(`failed to load room scene image: ${src}`)
 				const numFailures = (failures.get(src)?.numFailures ?? 0) + 1
+				// 存在しない画像でもログがあふれないよう、続けて失敗している間は最初の1回だけ出す。
+				if (numFailures === 1) {
+					console.error(`failed to load room scene image: ${src}`)
+				}
 				failures.set(src, {
 					numFailures,
-					retryAt: performance.now() + getImageRetryDelayMs(numFailures),
+					retryAt: performance.now() + getImageRetryDelayMs(src, numFailures),
 				})
 				setIsWaiting(true)
 			}}
