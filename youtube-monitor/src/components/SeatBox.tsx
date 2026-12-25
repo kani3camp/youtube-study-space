@@ -88,7 +88,11 @@ const WorkName: FC<FittedTextProps> = ({ text, lineWidthPx, memberOnly }) => {
 		<div
 			ref={ref}
 			// 省略した3行目は2行目のすぐ下に隠れている。切り取る範囲を広げると、その上端が見える。
-			css={[styles.workName, !isTruncated && styles.descenderSpace]}
+			css={[
+				styles.workName,
+				!isTruncated && styles.descenderSpace,
+				isTruncated && !memberOnly && styles.ellipsisSpace,
+			]}
 			data-testid="seat-work-name"
 			style={{ fontSize: styles.seatPx(sizePx) }}
 		>
