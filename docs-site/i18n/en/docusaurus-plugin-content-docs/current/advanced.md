@@ -92,6 +92,10 @@ You can specify break time in minutes with the `min` option.
 !break min 20
 ```
 
+:::warning
+If the break would end at or after your automatic exit time, work does not resume and you leave the room instead. To keep working, extend your time with `!more` before the break.
+:::
+
 You can also omit `min` and give just the number. The following two are equivalent.
 
 ```text title="Example: Both take a 20-minute break."
@@ -113,5 +117,6 @@ Adding an option that cannot be used with a break, such as `!break 20 work walk`
 
 Resume work from break mode.
 This can only be used when in break mode.
+You can also change your work name at the same time, as in `!resume English`.
 
 Break mode will automatically end after the specified time, but if you want to return to work earlier, you can use this command to immediately resume work.
