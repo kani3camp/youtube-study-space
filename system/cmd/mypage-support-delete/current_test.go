@@ -151,8 +151,6 @@ func TestCheckpointSaveKeepsExclusiveLockAcrossReplacement(t *testing.T) {
 	early, err := os.OpenFile(path, os.O_RDWR, 0)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, early.Close()) })
-	// 中断した保存の書きかけは、次の保存を妨げない。
-	require.NoError(t, os.WriteFile(path+".next", []byte("{"), 0o600))
 
 	for generation := int64(1); generation <= 2; generation++ {
 		require.NoError(t, writeCheckpoint(f, supportdelete.Execution{Selector: r, OwnerRef: owner, Generation: generation, Cutoff: time.Now().UTC()}))
@@ -177,6 +175,55 @@ func TestCheckpointSaveKeepsExclusiveLockAcrossReplacement(t *testing.T) {
 	require.NoError(t, os.Link(path, linked))
 	_, _, err = openCheckpoint(linked, r)
 	require.Error(t, err, "a hard link would escape the lock after the next save")
+}
+
+// 同じフォルダにある別の依頼の checkpoint などは、名前が似ていても保存で変えない。
+func TestCheckpointSaveLeavesNeighborsUntouched(t *testing.T) {
+	r, err := readRequest(strings.NewReader(requestJSON(t, nil)))
+	require.NoError(t, err)
+	for _, kind := range []string{"finished", "locked", "hard-link", "symlink"} {
+		t.Run(kind, func(t *testing.T) {
+			dir := t.TempDir()
+			path := filepath.Join(dir, "checkpoint.json")
+			neighbor := path + ".next"
+			outside := filepath.Join(t.TempDir(), "outside.json")
+			require.NoError(t, os.WriteFile(outside, []byte("private"), 0o600))
+			switch kind {
+			case "hard-link":
+				require.NoError(t, os.Link(outside, neighbor))
+			case "symlink":
+				require.NoError(t, os.Symlink(outside, neighbor))
+			default:
+				other := r
+				other.Target.ChannelID = "UCsynthetic0000000000002"
+				f, _, err := openCheckpoint(neighbor, other)
+				require.NoError(t, err)
+				if kind == "finished" {
+					require.NoError(t, f.Close())
+				} else {
+					t.Cleanup(func() { require.NoError(t, f.Close()) })
+				}
+			}
+			info, err := os.Lstat(neighbor)
+			require.NoError(t, err)
+			content, err := os.ReadFile(neighbor)
+			require.NoError(t, err)
+
+			f, owner, err := openCheckpoint(path, r)
+			require.NoError(t, err)
+			require.NoError(t, writeCheckpoint(f, supportdelete.Execution{Selector: r, OwnerRef: owner, Generation: 1, Cutoff: time.Now().UTC()}))
+			require.NoError(t, f.Close())
+			after, err := os.Lstat(neighbor)
+			require.NoError(t, err)
+			require.True(t, os.SameFile(info, after))
+			kept, err := os.ReadFile(neighbor)
+			require.NoError(t, err)
+			require.Equal(t, string(content), string(kept))
+			entries, err := os.ReadDir(dir)
+			require.NoError(t, err)
+			require.Len(t, entries, 2, "a finished save leaves no temporary file")
+		})
+	}
 }
 
 func TestLiveBootstrapRejectsUnboundEnvironmentWithoutCredentials(t *testing.T) {

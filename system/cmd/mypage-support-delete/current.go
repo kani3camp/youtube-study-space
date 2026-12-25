@@ -110,18 +110,14 @@ func openCheckpoint(path string, selector supportdelete.Selector) (*checkpointFi
 // パスには前の内容か新しい内容のどちらかが残り、owner 識別子を失わない。
 // 新しいファイルはパスに現れる前にロックし、別の実行が入る隙を作らない。
 func (f *checkpointFile) save(stored checkpoint) error {
-	nextPath := f.path + ".next"
-	// ロック中なので、残っているのは中断した保存の書きかけだけである。
-	if info, err := os.Lstat(nextPath); err == nil && (!info.Mode().IsRegular() || os.Remove(nextPath) != nil) {
-		return errInput
-	}
-	next, err := os.OpenFile(nextPath, os.O_RDWR|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW, 0o600)
+	// 名前は毎回新しく作る。似た名前の別の checkpoint などを、置き換えや削除に巻き込まない。
+	next, err := os.CreateTemp(filepath.Dir(f.path), filepath.Base(f.path)+".*.tmp")
 	if err != nil {
 		return errInput
 	}
-	if _, err := lockCheckpoint(next); err != nil || json.NewEncoder(next).Encode(stored) != nil || next.Sync() != nil || os.Rename(nextPath, f.path) != nil {
-		next.Close()        //nolint:errcheck // The previous checkpoint is still in place.
-		os.Remove(nextPath) //nolint:errcheck // A leftover is replaced by the next save.
+	if _, err := lockCheckpoint(next); err != nil || json.NewEncoder(next).Encode(stored) != nil || next.Sync() != nil || os.Rename(next.Name(), f.path) != nil {
+		next.Close()           //nolint:errcheck // The previous checkpoint is still in place.
+		os.Remove(next.Name()) //nolint:errcheck // Only the file created above; the runbook covers leftovers.
 		return errInput
 	}
 	f.replaced = append(f.replaced, f.File)
