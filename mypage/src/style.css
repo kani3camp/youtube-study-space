@@ -1382,6 +1382,8 @@ summary {
 .proof-reference {
 	overflow-wrap: anywhere;
 	font-family: monospace;
+	/* 長い番号を、一部だけでなく全体で選べるようにする。 */
+	user-select: all;
 }
 
 .policy-page input,
