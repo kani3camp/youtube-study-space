@@ -363,8 +363,8 @@ PC の再起動・回線切れ・プロセスの終了・固まりで Bot が止
   - 転送は終わり、その後の古い履歴の削除か、成功の記録だけが失敗した日も知らせに入る。次のコマンド（読み取りだけ）で Firestore と BigQuery の日別の件数を比べ、その日の `transfer-bq` の実行ログと合わせて判断する
 
     ```sh
-    # system/ で実行。system/.env が必要（空でも可）
-    CREDENTIAL_FILE_LOCATION=<対象環境の認証情報ファイル> \
+    # system/ で実行。system/.env が必要（空でも可）。認証情報は対象環境のファイルを指定する
+    CREDENTIAL_FILE_LOCATION=/path/to/credentials.json \
       go run ./cmd/history-transfer-gap-audit --from YYYY-MM-DD
     ```
 
