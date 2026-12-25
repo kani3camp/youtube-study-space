@@ -278,11 +278,22 @@ func newSeatCheck(app *workspaceapp.WorkspaceApp, getenv func(string) string) fu
 	return func(ctx context.Context) { checkDesiredMaxSeats(ctx, app) }
 }
 
+// desiredMaxSeatsReadTimeout は、席数を変える必要があるかを調べる読み取りの期限。チャットの取得と同じループで動くため、
+// 応答が止まったときに、チャットの処理と、取得の失敗の通知を止め続けないようにする。
+const desiredMaxSeatsReadTimeout = 20 * time.Second
+
 // checkDesiredMaxSeats は、希望席数が現在の席数と違えば席数を調整する。
 func checkDesiredMaxSeats(ctx context.Context, app *workspaceapp.WorkspaceApp) {
 	slog.Info("checking desired max seats")
-	constants, err := app.Repository.ReadSystemConstantsConfig(ctx, nil)
+	readCtx, cancel := context.WithTimeout(ctx, desiredMaxSeatsReadTimeout)
+	defer cancel()
+	constants, err := app.Repository.ReadSystemConstantsConfig(readCtx, nil)
 	if err != nil {
+		if errors.Is(readCtx.Err(), context.DeadlineExceeded) {
+			// 確認のたびに通知が届かないよう、期限切れはログにだけ残す。Firestore につながらないことは、取得位置の読み取りの失敗として知らせる。
+			slog.WarnContext(ctx, "timed out reading desired max seats", logging.ErrorClassAttrs("seat_check_timeout", err)...)
+			return
+		}
 		app.MessageToOwnerWithError(ctx, "app.firestoreController.ReadSystemConstantsConfig(ctx)でエラー", err)
 		return
 	}
