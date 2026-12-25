@@ -17,7 +17,7 @@ func BuildChangeMessage(res usecase.Result, displayName string) string {
 			builder.WriteString(e.Message)
 		case usecase.ChangeUpdatedWork:
 			seat := SeatIDStr(e.SeatID, e.IsMemberSeat)
-			builder.WriteString(i18nmsg.CommandChangeUpdateWork(e.WorkName, seat))
+			builder.WriteString(WorkNameChanged(e.WorkName, seat))
 		case usecase.ChangeWorkDurationRejectedBefore:
 			builder.WriteString(i18nmsg.CommandChangeWorkDurationBefore(e.RequestedMin, e.RealtimeEntryDurationMin, e.RemainingWorkMin))
 		case usecase.ChangeWorkDurationRejectedAfter:
@@ -35,4 +35,12 @@ func BuildChangeMessage(res usecase.Result, displayName string) string {
 		}
 	}
 	return builder.String()
+}
+
+// WorkNameChanged は作業名を変えたことの文を返す。空の作業名にしたときは、消したことを伝える。
+func WorkNameChanged(workName, seat string) string {
+	if strings.TrimSpace(workName) == "" {
+		return i18nmsg.CommandChangeResetWork(seat)
+	}
+	return i18nmsg.CommandChangeUpdateWork(workName, seat)
 }

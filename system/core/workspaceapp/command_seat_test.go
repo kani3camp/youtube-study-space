@@ -871,7 +871,7 @@ func TestSystem_In_RoomSwitchWithoutSeatID_MemberRoomFullKeepsCurrentSeat(t *tes
 	mockDB.EXPECT().ReadSystemConstantsConfig(gomock.Any(), gomock.Any()).Return(constants, nil).Times(1)
 
 	mockLiveChatBot := mock_youtubebot.NewMockLiveChatBot(ctrl)
-	mockLiveChatBot.EXPECT().PostMessage(gomock.Any(), "@テストユーザー さん、エラーが発生しました。もう一度試してみてください🔄").Return(nil).Times(1)
+	mockLiveChatBot.EXPECT().PostMessage(gomock.Any(), "@テストユーザー さん、今は座れる席がありません🙏 しばらくしてから、もう一度「/in」と入力してください").Return(nil).Times(1)
 
 	app := WorkspaceApp{
 		Configs:                  &Configs{Constants: constants},
@@ -1726,7 +1726,7 @@ func TestSystem_Change(t *testing.T) {
 				EnteredAt:               fixedNow.Add(-10 * time.Minute),
 				Until:                   fixedNow.Add(90 * time.Minute),
 			},
-			expectedReplyMessage: "@テストユーザー さん、作業内容を\"\"に更新しました✍️（5番席）",
+			expectedReplyMessage: "@テストユーザー さん、作業内容をリセットしました🧹（5番席）",
 		},
 		{
 			name: "休憩中に通常の作業名を空にクリア（BreakState）",
@@ -1755,7 +1755,7 @@ func TestSystem_Change(t *testing.T) {
 				Until:                   fixedNow.Add(90 * time.Minute),
 				CurrentStateUntil:       fixedNow.Add(20 * time.Minute),
 			},
-			expectedReplyMessage: "@テストユーザー さん、作業内容を\"\"に更新しました✍️（5番席）",
+			expectedReplyMessage: "@テストユーザー さん、作業内容をリセットしました🧹（5番席）",
 		},
 	}
 
