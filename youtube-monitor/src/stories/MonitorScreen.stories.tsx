@@ -26,7 +26,7 @@ type MonitorStoryProps = {
 	startsAt: string
 	room: FixtureRoomName
 	/**
-	 * 臨時ルームも1つずつ全部開いたときに表示する部屋（0始まり、29部屋まで）。
+	 * 臨時ルームも1つずつ全部開いたときに表示する部屋（0始まり、27部屋まで）。
 	 * 指定すると room は使わない。
 	 */
 	crowdedPageIndex?: number
@@ -231,17 +231,17 @@ export const LargeRoom: Story = {
 }
 
 export const CrowdedGeneral: Story = {
-	name: '混雑時・一般ルーム（29部屋、長い文字）',
+	name: '混雑時・一般ルーム（27部屋、長い文字）',
 	args: { crowdedPageIndex: 8, trend: 'longest', longText: true },
 }
 
 export const CrowdedMember: Story = {
-	name: '混雑時・メンバー限定ルーム（29部屋、長い文字、夜）',
+	name: '混雑時・メンバー限定ルーム（27部屋、長い文字、夜）',
 	args: {
 		timeTheme: 'night',
 		textTone: 'light',
 		startsAt: '2026-12-12T20:37:20',
-		crowdedPageIndex: 22,
+		crowdedPageIndex: 21,
 		trend: 'long',
 		longText: true,
 	},

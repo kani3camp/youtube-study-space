@@ -15,13 +15,12 @@
       ]
     },
     "member": {
-      "basicSeats": 51,
+      "basicSeats": 46,
       "temporaryRoomSeats": [
         8,
         7,
         10,
         9,
-        5,
         12
       ]
     }
