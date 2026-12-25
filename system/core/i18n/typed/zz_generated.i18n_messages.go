@@ -107,8 +107,8 @@ func CommandInNoAvailability(username string, inCommand string) string {
 }
 
 // CommandInNoVacancy: key "command-in:no-vacancy"
-func CommandInNoVacancy(username string, inCommand string) string {
-	return engine.TranslateDefault("command-in:no-vacancy", username, inCommand)
+func CommandInNoVacancy(username string) string {
+	return engine.TranslateDefault("command-in:no-vacancy", username)
 }
 
 // CommandInAlreadySeat: key "command-in:already-seat"

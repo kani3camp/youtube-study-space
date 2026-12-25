@@ -28,8 +28,8 @@
 # 0: Username, 1: Seat
 "no-seat" = "@{0} 님, 해당 번호의 좌석은 현재 사용 불가합니다. 다른 빈 좌석을 선택하거나 「{1}」 명령어로 좌석을 지정하지 않고 입장해주세요🪑"
 "no-availability" = "@{0} 님, 해당 번호의 좌석은 장시간 이용 제한으로 인해 당분간 사용할 수 없습니다. 다른 빈 좌석을 선택하거나 「{1}」 명령어로 좌석을 지정하지 않고 입장해주세요⏳"
-# no-vacancy: 席をおまかせにした入室・移動で、座れる席が1つもないとき。0: Username, 1: InCommand
-"no-vacancy" = "@{0} 님, 지금은 앉을 수 있는 좌석이 없습니다🙏 잠시 후 「{1}」 명령어를 다시 입력해주세요"
+# no-vacancy: 席をおまかせにした入室・移動で、座れる席が1つもないとき。入力は !in・!0 などさまざまなので、コマンド名は出さない。0: Username
+"no-vacancy" = "@{0} 님, 지금은 앉을 수 있는 좌석이 없습니다🙏 잠시 후 다시 시도해주세요"
 "already-seat" = "@{0} 님은 {1}번 좌석에 앉아 있습니다🪑"
 # seat-move: 0: Username, 1: workName, 2: CurrentSeat, 3: NewSeat, 4: time, 5: Until Exit
 # seat-move-no-work（작업 이름 없음）: 0: Username, 1: CurrentSeat, 2: NewSeat, 3: time, 4: Until Exit

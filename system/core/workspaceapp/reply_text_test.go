@@ -49,8 +49,8 @@ func TestProcessMessage_ReplyText(t *testing.T) {
 		wantErr error
 		setup   func(*WorkspaceApp, *repository.UserDoc)
 	}{
-		{msg: "!in", want: "今は座れる席がありません🙏 しばらくしてから、もう一度「!in」と入力してください", wantErr: studyspaceerror.ErrNoSeatAvailable, setup: fullRoom},
-		{msg: "!0", want: "今は座れる席がありません🙏 しばらくしてから、もう一度「!in」と入力してください", wantErr: studyspaceerror.ErrNoSeatAvailable, setup: fullRoom},
+		{msg: "!in", want: "今は座れる席がありません🙏 しばらくしてから、もう一度お試しください", wantErr: studyspaceerror.ErrNoSeatAvailable, setup: fullRoom},
+		{msg: "!0", want: "今は座れる席がありません🙏 しばらくしてから、もう一度お試しください", wantErr: studyspaceerror.ErrNoSeatAvailable, setup: fullRoom},
 		{msg: "!change work=", seat: work(60), want: "作業内容をリセットしました🧹（3番席）"},
 		{msg: "!in work=", seat: work(60), want: "@A さんは3番席に座っています🪑作業内容をリセットしました🧹（3番席）"},
 		{msg: "!5", want: "その番号の席は長時間入室制限のためしばらく使えません。他の空いている席を選ぶか、「!in」で席を指定せずに入室してください⏳"},

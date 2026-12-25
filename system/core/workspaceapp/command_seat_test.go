@@ -871,7 +871,7 @@ func TestSystem_In_RoomSwitchWithoutSeatID_MemberRoomFullKeepsCurrentSeat(t *tes
 	mockDB.EXPECT().ReadSystemConstantsConfig(gomock.Any(), gomock.Any()).Return(constants, nil).Times(1)
 
 	mockLiveChatBot := mock_youtubebot.NewMockLiveChatBot(ctrl)
-	mockLiveChatBot.EXPECT().PostMessage(gomock.Any(), "@テストユーザー さん、今は座れる席がありません🙏 しばらくしてから、もう一度「/in」と入力してください").Return(nil).Times(1)
+	mockLiveChatBot.EXPECT().PostMessage(gomock.Any(), "@テストユーザー さん、今は座れる席がありません🙏 しばらくしてから、もう一度お試しください").Return(nil).Times(1)
 
 	app := WorkspaceApp{
 		Configs:                  &Configs{Constants: constants},

@@ -424,9 +424,9 @@ func (app *WorkspaceApp) enterOrMoveSeat(ctx context.Context, inOption *utils.In
 		}
 		replyMessage = i18nmsg.CommandError(app.ProcessedUserDisplayName)
 		// 満席は本人の打ち間違いでも故障でもないので、そう伝える。席数の不足に気づけるよう、エラーは今までどおり返す。
-		// システム都合の移動は本人が入力していないため、入力し直しを頼まない。
+		// システム都合の移動は本人が入力していないため、やり直しを頼まない。
 		if systemMove == nil && errors.Is(txErr, studyspaceerror.ErrNoSeatAvailable) {
-			replyMessage = i18nmsg.CommandInNoVacancy(app.ProcessedUserDisplayName, presenter.InCommandFor(isTargetMemberSeat))
+			replyMessage = i18nmsg.CommandInNoVacancy(app.ProcessedUserDisplayName)
 		}
 	} else {
 		message, outHint := presenter.BuildInMessage(result, app.ProcessedUserDisplayName)
