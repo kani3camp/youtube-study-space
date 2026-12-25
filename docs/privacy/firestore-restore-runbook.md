@@ -33,6 +33,7 @@ Firestore の記録が消えた・壊れたときに、日次の控え（マネ�
 
 ```sh
 # 読むだけ。PROJECT_ID は対象環境のものを、毎回確かめて指定する
+gcloud firestore databases describe --project=PROJECT_ID --database='(default)'
 gcloud firestore backups schedules list --project=PROJECT_ID --database='(default)'
 gcloud firestore backups list --project=PROJECT_ID
 gcloud firestore backups describe --project=PROJECT_ID --location=LOCATION --backup=BACKUP_ID
@@ -45,8 +46,8 @@ gcloud firestore backups describe --project=PROJECT_ID --location=LOCATION --bac
 復元先には、控えの後に削除した人の記録も入ります。復元する前に、対象プロジェクトの Firestore を読める人・鍵・プログラムを調べます。プロジェクト全体にかかる権限は、復元先にも届きます。
 
 - 所有者のほかに、人が読める権限や、使っていない鍵があれば、先に外します。
-- プログラム用のサービスアカウントは、接続先が `(default)` だけで、鍵がほかへ渡っていないことを確かめます。
-- 外せない、または確かめられなければ、復元せずに止めます。
+- プログラム用のサービスアカウントも、復元先を読めないようにします。権限を [`(default)` だけに絞る](https://firebase.google.com/docs/firestore/manage-databases#configure_per-database_access_permissions)か、復元先を消すまで、その権限で動くサービスを止めます。どちらにするかは所有者が決めます。
+- どれかができない、または確かめられなければ、復元せずに止めます。
 
 `NEW_DATABASE_ID` は、使われていない新しい名前にします（例: `restore-20270115`）。`(default)` を指定したり、空けるために `(default)` を消したりしません。
 
@@ -82,6 +83,7 @@ gcloud firestore operations list --project=PROJECT_ID --database=NEW_DATABASE_ID
 **`users` を候補にする条件**: `users` には、累計の時間と、最後の入室・退室の時刻が入っています。控えの後に入退室した人の分をそのまま戻すと、次の退室での加算や、続けて作業した時間の判定がずれます。
 
 - 今の `seats` と `member-seats` のどちらにも、その人の席がない。
+- 復元先の `seats` と `member-seats` にもその人の席がなく、復元先の `users` の `last-exited` が `last-entered` 以後である（控えの時点で退室が済んでいる）。
 - 控えの時点以後の入室・退室・休憩の記録がない（`user-activities`・`work-segments` で確かめる）。
 - 今日と通算の累計が、残っている作業の区間と月の記録で説明できる。
 
@@ -95,9 +97,9 @@ gcloud firestore operations list --project=PROJECT_ID --database=NEW_DATABASE_ID
 2. 非公開の受付の記録で、控えの時点以後に、保存データの削除を依頼した人・処置した人。
 3. 控えの時点をまたいで、削除を受け付けた・処置していた人。
 4. 今の `service-access-controls` の世代・リビジョンが、復元先の同じ文書より進んでいる人。片方にしかない、または食い違う人も含めます。
-5. 控えの時点以後に記録を訂正した人。訂正後の内容で戻せると確かめた文書だけ、候補へ戻します。
+5. 控えの時点以後に記録を訂正した人。訂正後の内容で戻せると確かめた文書だけ、候補へ戻します。ただし、1〜4 で外した人は、訂正後の内容が分かっても戻しません。
 
-`updatedAt` は処理した側の時計の時刻で、削除専用でもありません。1 だけで決めず、2〜4 と必ず突き合わせます。1 と 4 には、利用制限とその解除だけの人も入ります。削除ではないと受付の記録で確かめた人だけ、候補へ戻します。どちらか分からない人は、外したままにします。
+`updatedAt` は処理した側の時計の時刻で、削除専用でもありません。1 だけで決めず、2〜4 と必ず突き合わせます。1 と 4 には、利用制限とその解除だけの人も入ります。削除ではないと受付の記録で確かめた人だけを、1 と 4 の対象から除きます。どちらか分からない人は、外したままにします。
 
 外した人数、写す文書の種類ごとの件数、控えの時点を記録します。写す文書と外す人の一覧は、非公開の場所にパーミッション `0600` で置きます。
 
@@ -134,6 +136,8 @@ gcloud firestore databases delete --project=PROJECT_ID --database=NEW_DATABASE_I
 # 一覧から消えたことを確かめる
 gcloud firestore databases list --project=PROJECT_ID
 ```
+
+手順 3 で絞った権限や止めたサービスは、復元先が消えたことを確かめてから、元に戻すかを決めます。
 
 作業の記録には、日時・控えの時点・種類ごとの件数・確認結果だけを残します。チャンネル ID と文書の中身は残しません。
 
