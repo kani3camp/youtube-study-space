@@ -325,7 +325,7 @@ type chatLoop struct {
 }
 
 // run は stopCtx がキャンセルされるまでチャットの取得と処理を繰り返す。
-// stopCtx のキャンセルは、新しい取得を始めないことと、待ち時間を切り上げることだけに使う。
+// stopCtx のキャンセルは、新しい取得を始めないことと、待ち時間と取得位置の読み取りを切り上げることだけに使う。
 // 取得済みのページと、AI の答えを待っている入室は、キャンセルされない ctx で最後まで処理する。
 func (l *chatLoop) run(ctx, stopCtx context.Context) {
 	stopped := false
@@ -363,8 +363,12 @@ func (l *chatLoop) run(ctx, stopCtx context.Context) {
 		} else {
 			// 取得位置の読み取り
 			var err error
-			from, err = l.app.GetLiveChatPosition(ctx)
+			from, err = readLiveChatPosition(stopCtx, l.app)
 			if err != nil {
+				// 停止の合図で中断した読み取りは、失敗として数えず、知らせない。
+				if stopCtx.Err() != nil {
+					break
+				}
 				pageTokenNotice.failed(ctx, err)
 				waitSeconds := CalculateRetryIntervalSec(RetryIntervalCalculationBase, pageTokenNotice.count)
 				l.waitOrStop(ctx, stopCtx, time.Duration(waitSeconds)*time.Second)
@@ -437,6 +441,21 @@ type heldPage struct {
 	from      repository.LiveChatPosition // このページの取得元。停止のときに戻す
 	page      youtubebot.LiveChatPage
 	fetchedAt time.Time
+}
+
+// readPositionTimeout は、取得位置の読み取り1回の期限。Firestore につながらない間、読み取りはエラーを返さずに待ち続けるため、
+// 期限がないと、失敗の通知も再試行も始まらない。チャットの取得の期限（youtubebot の defaultReadTimeout）と同じ長さにする。
+const readPositionTimeout = 30 * time.Second
+
+// readLiveChatPosition は、取得位置を期限つきで読み取る。読み取りだけで何も変えないため、停止の合図ですぐ中断する。
+func readLiveChatPosition(stopCtx context.Context, app chatApp) (repository.LiveChatPosition, error) {
+	ctx, cancel := context.WithTimeout(stopCtx, readPositionTimeout)
+	defer cancel()
+	position, err := app.GetLiveChatPosition(ctx)
+	if err != nil {
+		return repository.LiveChatPosition{}, fmt.Errorf("get live chat position: %w", err)
+	}
+	return position, nil
 }
 
 // fetchLiveChatPage は position からチャットを1ページ取得する。メッセージは処理しない。
