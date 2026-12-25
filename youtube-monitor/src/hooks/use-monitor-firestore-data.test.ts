@@ -410,7 +410,9 @@ describe('useMonitorFirestoreData recovery', () => {
 		act(() => {
 			latestSubscriptions().get('menu')?.fail({ code: 'unavailable' })
 		})
+		expect(vi.getTimerCount()).toBe(1)
 		view.unmount()
+		expect(vi.getTimerCount()).toBe(0)
 
 		act(() => {
 			vi.advanceTimersByTime(MONITOR_FIRESTORE_RETRY_MAX_DELAY_MS * 2)
