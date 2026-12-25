@@ -103,6 +103,10 @@ classify_path() {
 				system/core/mypage/policy.go)
 					mypage=true
 					;;
+				# The MyPage API release only accepts rollback sources that contain the markers it reads from these files.
+				system/core/mypage/firebase_boundary.go|system/core/mypage/auth.go|system/core/mypage/http.go|system/core/mypage/support.go|system/core/mypage/support_auth_store.go)
+					gcp_terraform=true
+					;;
 				# The YouTube monitor tests read the generated room capacities and the shared golden cases.
 				system/core/seatcapacity/*.json)
 					youtube_monitor=true

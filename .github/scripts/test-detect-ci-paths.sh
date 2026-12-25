@@ -69,6 +69,11 @@ assert_exact_groups "system firestore_integration youtube_monitor" system/core/s
 assert_exact_groups "system firestore_integration" system/core/seatcapacity/seatcapacity.go
 assert_exact_groups "system firestore_integration gcp_terraform" system/cmd/mypage-metadata-cleanup/main.go
 assert_exact_groups "system firestore_integration gcp_terraform" system/core/mypage/metadata_cleanup.go
+assert_exact_groups "system firestore_integration gcp_terraform" system/core/mypage/firebase_boundary.go
+assert_exact_groups "system firestore_integration gcp_terraform" system/core/mypage/auth.go
+assert_exact_groups "system firestore_integration gcp_terraform" system/core/mypage/http.go
+assert_exact_groups "system firestore_integration gcp_terraform" system/core/mypage/support.go
+assert_exact_groups "system firestore_integration gcp_terraform" system/core/mypage/support_auth_store.go
 assert_exact_groups "system firestore_integration" system/scripts/check-mypage-operator-image.sh
 assert_exact_groups "system firestore_integration aws_cdk gcp_terraform" system/Dockerfile.mypage-maintenance-operator
 assert_exact_groups "system firestore_integration mypage" system/core/mypage/policy.go

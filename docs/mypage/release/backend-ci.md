@@ -120,7 +120,7 @@ DEV の API と画面は、オーナー用の入口のほかに、DEV 専用の�
 **配備済みのコードを信頼できないとき**（取り消しだけでは、配備済みのコードは動き続けます）
 
 1. 上の取り消しを先に行います。
-2. オーナー用の入口 `Deploy MyPage API` の `mode=deploy-existing` で、既知の正常な digest へ戻します（[手動配備・ロールバック](#手動配備ロールバック)）。画面は、正常なコミットを `dev` に入れて `Deploy MyPage Frontend` で配備し直します。
+2. オーナー用の入口 `Deploy MyPage API` の `mode=deploy-existing` で、[戻せる版の条件](#戻せる版の条件)を満たす、既知の正常な digest へ戻します（[手動配備・ロールバック](#手動配備ロールバック)）。画面は、正常なコミットを `dev` に入れて `Deploy MyPage Frontend` で配備し直します。
 3. 「[配備したコードが届く範囲](#配備したコードが届く範囲)」にある DEV の Secret と、`config/credentials` の資格情報の入れ替えを検討します。DEV の Firestore は `config/mypage`・`config/constants`・`_monitor-readers` から順に、書き換えられていないかを確かめます。
 
 ---
@@ -147,7 +147,7 @@ DEV の API と画面は、オーナー用の入口のほかに、DEV 専用の�
 - Hosting 転送ホスト: 本番の `*.a.run.app` ホスト名は Service の作成後に決まります。オーナーが Service に `MYPAGE_HOSTING_BACKEND_HOST` だけを追加し、同じ値を runtime settings の `hosting_backend_host` と配備用 Environment の変数 `MYPAGE_HOSTING_BACKEND_HOST` に設定します（Plan はこの 1 変数の追加だけを refresh として受け入れます。手順は [MyPage 基盤の本番初回構築](../../../infra/mypage-platform/README.md#本番の初回構築main-から)）。
 - Hosting との順序: Backend の配備後確認は Hosting 経由の配信を前提とするため、一度も公開していないサイトでは書き込み前に `backend-hosting-unpublished` で停止します。本番の初回は Terraform が bootstrap image で作成した Service に対して Frontend を先に公開し、その後に Backend を配備します。2 回目以降は Backend → Frontend の順です。
 - CI の失敗と配備状態: 書き込みの後に失敗した Run でも配備済みの場合があります。成否にかかわらず保存される `mypage-backend-release-record` の `publishStatus`（`unknown` / `accepted` / `confirmed`）と旧 digest・旧リビジョン、`mypage-operator-release-record` の Job ごとの `status`（`pending` / `accepted` / `confirmed` / `unchanged`）と旧 digest・旧 generation を確認し、Cloud Run の実状態を読み戻してから判断します。同じ Run の再実行は `run_attempt == 1` の制約で拒否されるため、確認後に新しい Run を起動します。
-- ロールバック: DEV と同じく、既知の良好な digest と source SHA を指定する `mode=deploy-existing` の新しい配備として行います（source SHA は `main` HEAD の祖先であることを要求します）。
+- ロールバック: DEV と同じく、既知の良好な digest と source SHA を指定する `mode=deploy-existing` の新しい配備として行います（source SHA は `main` HEAD の祖先で、[戻せる版の条件](#戻せる版の条件)を満たすことを要求します）。
 
 ### 本番 Backend identity の境界
 
@@ -188,8 +188,49 @@ DEV の API と画面は、オーナー用の入口のほかに、DEV 専用の�
 `Deploy MyPage API` を `mode=deploy-existing` で実行し、`image_digest` と `image_source_sha` を指定して既知のイメージを再配備できます（このモードではビルドを行いません。DEV・本番とも同じです）。
 
 - 指定した不変タグと digest の完全一致、および `image_source_sha` が実行 ref（DEV は `dev`、本番は `main`）の HEAD の祖先であることを確認します。
+- HEAD と違う版を選ぶときは、[戻せる版の条件](#戻せる版の条件)も確認します。
 - ロールバックは既知の良好な digest / source SHA を指定する新しい配備として行います。事前にリビジョン・旧 digest・Hosting 互換性・Auth と同意バージョン・秘密参照・設定を確認してください。
 - Service の更新は `resourceVersion` 付きの PUT を 1 回だけ実行し、自動再試行や自動ロールバックは行いません。応答が消失した場合は `publishStatus=unknown` として記録し、実 Cloud Run の状態を読み戻して復旧します。旧 digest / リビジョンの配備記録は 14 日間保持し、ユーザーデータや Secret は巻き戻しません。
+
+### 戻せる版の条件
+
+API を戻せるのは、今の記録の形とログインの確かめ方に対応した版だけです。対応していない古い版は、digest と祖先の条件を満たしていても戻せません。`backend_release.py` が `image_source_sha` のソースを読み、書き込みの前に確かめます。同じ変更が `dev` と `main` に別のコミットとして入ることがあるため、特定のコミットを含むかどうかではなく、ソースの中身で判定します（見る場所は [`ROLLBACK_FLOOR`](../../../infra/mypage-platform/scripts/backend_release.py) が正本です）。
+
+確かめられないときも止まります。Run に出る名前と、することは次のとおりです。
+
+| 止まったときの名前 | 意味 | すること |
+| --- | --- | --- |
+| `backend-rollback-login-format` / `backend-rollback-support-format` | 選んだ版が、今のログインの確かめ方 / 依頼の記録の形に対応していない | より新しい、条件を満たす版を選ぶ。最近の版で起きたときは、コードの名前が変わって目印とずれていないかを確かめ、`ROLLBACK_FLOOR` を直す |
+| `backend-rollback-not-ancestor` | 選んだ版が、実行 ref の履歴にない | 実行 ref から配備した版の `image_source_sha` を選ぶ |
+| `backend-rollback-source-missing` | 選んだ版のコミットが、取り出した履歴にない | 配備記録の `image_source_sha` と照らし合わせる |
+| `backend-rollback-history` / `backend-rollback-git` | 履歴が途中で切れているか、読めない | ワークフローの checkout（`fetch-depth: 0`）を確かめる |
+
+**条件を満たす版がないときは、戻しません。** 検査を外したり、Cloud Run のコンソールから古い版を直接配備したりせず、利用者への提供を止めたまま、直した版を実行 ref に入れて `mode=build-and-deploy` で配備します。通常利用を止める方法は[メンテナンスモード](../maintenance-mode.md)です（依頼・サポート用の経路は止まりません）。
+
+この条件は同意版の一致を確かめません。画面と API の同意版をそろえる順番は[同意版を変える配備](README.md#同意版を変える配備)に従います。
+
+### 新しい版が起動せず、次の配備も始められないとき
+
+> [!WARNING]
+> この手順は、実際の Cloud Run でまだ確かめていません。先に DEV で、起動しない版の配備から復旧までを練習し、結果に合わせてこの手順を直します。**練習が済むまで、本番では使いません。**
+
+配備スクリプトは、Service の最新リビジョンが正常に起動し、トラフィックがその最新リビジョンへ 100% 向いているときだけ書き込みます。新しいリビジョンが起動に失敗したままだと、この条件を満たさず、直した版の配備も前の版への配備も `metrics-live-ready` で止まる見込みです（`Deploy MyPage Frontend` は `backend-ready`）。トラフィックを特定のリビジョンに固定した場合も、`metrics-live-traffic` などで止まります。
+
+抜けるには、オーナーが Cloud Run のコンソールで、正常に起動するイメージの新しいリビジョンを 1 つ作り、配備スクリプトが受け付ける状態へ戻します。
+
+1. ほかの配備と Terraform の Apply が動いていないことを確かめます。以後、終わるまで始めません。
+2. 失敗した Run の `mypage-backend-release-record` で `previousImageDigest` と `previousRevision` を確かめます。記録だけで判断せず、コンソールで `mypage-api` の最新リビジョンの状態、トラフィックの向き先、起動に失敗した理由を読みます。
+3. 使うイメージを決めます。`previousImageDigest` の digest を候補にし、それを配備したときの記録の `imageSourceSHA` が[戻せる版の条件](#戻せる版の条件)を満たすことを、ソースで確かめます。コンソールからの操作では、この検査は動きません。満たさなければ、この手順を使わず、止めたまま対応を決めます。
+4. コンソールで `mypage-api` の新しいリビジョンの編集を開き、コンテナイメージだけを、3 で決めた `...@sha256:<digest>` に変えます。
+   - タグではなく digest で指定します。
+   - 環境変数とその順序、Secret の参照と版、サービスアカウント、CPU・メモリ、スケーリングは変えません。起動に失敗した原因がこれらの設定にあるときは、この手順では直りません。止めたまま、[Terraform との責任境界](#terraform-との責任境界)に沿って直します。
+   - リビジョン名は自分で付けません（名前が固定されると、次の配備が `backend-fixed-revision` で止まります）。
+5. トラフィックは、特定のリビジョンではなく「最新の正常なリビジョン」へ 100% 向けます。分割とリビジョンタグは残しません。
+6. 新しいリビジョンが正常に起動し、トラフィックが 100% 向いたことと、イメージのほかの設定が編集前と同じことを読み戻します。違いがあれば、配備を再開しません。
+7. 同じ digest と `image_source_sha` を指定して `Deploy MyPage API` を `mode=deploy-existing` で新しく起動します。Service を書き換えずに検査だけが通り、`publishStatus` が `unchanged` になることを確かめます。
+8. 原因を直した版を、通常の `mode=build-and-deploy` で配備します。
+
+DEV の練習では、失敗した直後の最新リビジョンの状態とトラフィックの向き先、実際に止まった名前、コンソールの操作で変わった設定の有無、7 の結果を記録します。途中で想定と違う状態になったら、別の操作を重ねずに止めます。
 
 ---
 
