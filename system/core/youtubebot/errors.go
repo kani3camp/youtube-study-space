@@ -20,6 +20,16 @@ func isPageTokenInvalidError(err error) bool {
 	return hasGoogleAPIReason(err, 400, "pageTokenInvalid")
 }
 
+// isQuotaExceededError は、1日の割り当てを使い切ったと YouTube が答えたかを返す。
+func isQuotaExceededError(err error) bool {
+	return hasGoogleAPIReason(err, 403, "quotaExceeded") || hasGoogleAPIReason(err, 403, "dailyLimitExceeded")
+}
+
+// isRateLimitError は、短い間にリクエストを送りすぎたと YouTube が答えたかを返す。割り当ての使い切りと違い、待てば通る。
+func isRateLimitError(err error) bool {
+	return hasGoogleAPIReason(err, 403, "rateLimitExceeded") || hasGoogleAPIReason(err, 403, "userRateLimitExceeded")
+}
+
 func hasGoogleAPIReason(err error, code int, reason string) bool {
 	var googleErr *googleapi.Error
 	if !errors.As(err, &googleErr) {

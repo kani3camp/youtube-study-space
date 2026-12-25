@@ -65,6 +65,10 @@ const defaultReadTimeout = 30 * time.Second
 // （defaultReadTimeout）まで待つ。
 const writeTimeout = 10 * time.Second
 
+// rateLimitRetryWait は、投稿が速すぎると断られた返信を、1回だけ送り直すまでの待ち時間。
+// 待つ間はほかの発言の処理も止まるので、短くする。
+const rateLimitRetryWait = time.Second
+
 const googleTokenURL = "https://accounts.google.com/o/oauth2/token"
 
 // newOAuthConfig は、トークン更新の設定を返す。
@@ -331,6 +335,15 @@ func (b *YoutubeLiveChatBot) postMessage(ctx context.Context, message string) er
 		return fmt.Errorf("post live chat message: %w", err)
 	}
 
+	// 投稿が速すぎると断られたときは、すぐ送り直しても断られやすいので、少し待つ。
+	// 待って送り直すのは、1投稿につき1回まで。その後は、どの理由で断られても終える。
+	waited := isRateLimitError(err)
+	if waited {
+		if waitErr := sleepContext(ctx, rateLimitRetryWait); waitErr != nil {
+			return fmt.Errorf("post live chat message: %w: %w", waitErr, err)
+		}
+	}
+
 	// 2回目の試行
 	slog.Warn("first post failed; retrying", logging.ErrorClassAttrs("post_failed", err)...)
 	result, err = post()
@@ -341,18 +354,25 @@ func (b *YoutubeLiveChatBot) postMessage(ctx context.Context, message string) er
 	if result == postGaveUp {
 		return nil
 	}
-	if stopsRetryingWrite(ctx, err) {
+	if stopsRetryingWrite(ctx, err) || waited {
 		return fmt.Errorf("post live chat message: %w", err)
 	}
 
-	slog.Warn("second post failed; refreshing live chat id", logging.ErrorClassAttrs("post_failed", err)...)
+	if isRateLimitError(err) {
+		slog.Warn("second post failed; retrying after a wait", logging.ErrorClassAttrs("post_failed", err)...)
+		if waitErr := sleepContext(ctx, rateLimitRetryWait); waitErr != nil {
+			return fmt.Errorf("post live chat message: %w: %w", waitErr, err)
+		}
+	} else {
+		slog.Warn("second post failed; refreshing live chat id", logging.ErrorClassAttrs("post_failed", err)...)
 
-	// live chat idが変わっている可能性があるため、更新して再試行
-	if err := b.refreshLiveChatID(ctx); err != nil {
-		return err
+		// live chat idが変わっている可能性があるため、更新して再試行
+		if err := b.refreshLiveChatID(ctx); err != nil {
+			return err
+		}
 	}
 
-	// 3回目の試行（更新されたLiveChatIDで）
+	// 3回目の試行
 	result, err = post()
 	switch result {
 	case postSucceeded:
@@ -380,8 +400,21 @@ func withContextError(ctx context.Context, err error) error {
 // stopsRetryingWrite は、投稿やブロックの失敗のあと、再試行も live chat id の更新もせずに終えるかを返す。
 // 呼び出し元の ctx が終わっていれば、再試行しても失敗するだけである。通信の期限切れ（writeTimeout）なら、
 // YouTube が受け付けたか分からないので、同じ返信を二重に投稿しないよう再試行しない。
+// 1日の割り当てを使い切っているなら、日付が変わるまで何度送っても断られ、ほかの発言の処理を待たせるだけである。
 func stopsRetryingWrite(ctx context.Context, err error) bool {
-	return ctx.Err() != nil || errors.Is(err, context.DeadlineExceeded)
+	return ctx.Err() != nil || errors.Is(err, context.DeadlineExceeded) || isQuotaExceededError(err)
+}
+
+// sleepContext は、d だけ待つ。その前に ctx が終われば、待つのをやめて理由を返す。
+func sleepContext(ctx context.Context, d time.Duration) error {
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	select {
+	case <-timer.C:
+		return nil
+	case <-ctx.Done():
+		return fmt.Errorf("wait before retrying: %w", ctx.Err())
+	}
 }
 
 func handleLiveChatEndedPostFailure(ctx context.Context, err error) bool {
