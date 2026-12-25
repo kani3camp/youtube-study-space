@@ -9,6 +9,8 @@ import (
 
 	"cloud.google.com/go/firestore"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 
 	"app.modules/core/repository"
 )
@@ -26,14 +28,17 @@ func TestSeatAllocationSpec_001_EnterRoomDoesNotOverwriteOccupiedSeat(t *testing
 		r.mustSay(tc.occupant, tc.command)
 		before := r.seatOf(tc.occupant)
 		require.NotEmpty(t, before)
+		seat, err := r.app.Repository.ReadSeat(context.Background(), nil, 1, tc.isMemberSeat)
+		require.NoError(t, err)
+		require.Equal(t, tc.occupant.id, seat.UserID)
 
-		err := r.app.RunTransaction(context.Background(), func(ctx context.Context, tx *firestore.Transaction) error {
+		err = r.app.RunTransaction(context.Background(), func(ctx context.Context, tx *firestore.Transaction) error {
 			_, err := r.app.enterRoom(ctx, tx, chatViewer.id, chatViewer.name, "", 1, tc.isMemberSeat, "", 60,
 				repository.SeatAppearance{}, "", repository.WorkState, true, r.now, time.Time{}, time.Time{}, r.now, "synthetic-late-session")
 			return err
 		})
 
-		require.Error(t, err)
+		require.Equal(t, codes.AlreadyExists, status.Code(err), err)
 		require.Equal(t, before, r.seatOf(tc.occupant))
 		require.Empty(t, r.seatOf(chatViewer))
 	}
