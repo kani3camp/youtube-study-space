@@ -92,10 +92,6 @@ You can specify break time in minutes with the `min` option.
 !break min 20
 ```
 
-:::warning
-If the break would end at or after your automatic exit time, work does not resume and you leave the room instead. To keep working, extend your time with `!more` before the break.
-:::
-
 You can also omit `min` and give just the number. The following two are equivalent.
 
 ```text title="Example: Both take a 20-minute break."
