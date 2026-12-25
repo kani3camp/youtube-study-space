@@ -29,7 +29,8 @@ func (s *FirestoreMetadataCleanupStore) Scan(ctx context.Context, cutoff time.Ti
 	}
 	query := s.Client.Collection("web-accounts").Where("metadataFetchedAt", "<=", cutoff).OrderBy("metadataFetchedAt", firestore.Asc).OrderBy(firestore.DocumentID, firestore.Asc).Select("metadataFetchedAt").Limit(limit + 1)
 	if after != nil {
-		if !youtubeChannelID.MatchString(after.UID) || after.FetchedAt.IsZero() {
+		// 形式の違う文書の次からも続けられるよう、カーソルには文書 ID として使えることだけを求める。
+		if after.UID == "" || strings.Contains(after.UID, "/") {
 			return MetadataCleanupPage{}, ErrMetadataCleanupIncomplete
 		}
 		query = query.StartAfter(after.FetchedAt, s.Client.Collection("web-accounts").Doc(after.UID))
@@ -49,7 +50,8 @@ func (s *FirestoreMetadataCleanupStore) Scan(ctx context.Context, cutoff time.Ti
 			return MetadataCleanupPage{}, fmt.Errorf("read metadata timestamp: %w", err)
 		}
 		fetched, ok := value.(time.Time)
-		if !ok || fetched.IsZero() || fetched.After(cutoff) || !youtubeChannelID.MatchString(doc.Ref.ID) || doc.UpdateTime.IsZero() {
+		// ID や取得日時の形式が違う文書も候補として返し、1件のためにページ全体を失敗にしない。扱いはジョブが決める。
+		if !ok || fetched.After(cutoff) || doc.UpdateTime.IsZero() {
 			return MetadataCleanupPage{}, ErrMetadataCleanupIncomplete
 		}
 		page.Candidates = append(page.Candidates, MetadataCleanupCandidate{UID: doc.Ref.ID, FetchedAt: fetched, Revision: doc.UpdateTime})
@@ -58,7 +60,7 @@ func (s *FirestoreMetadataCleanupStore) Scan(ctx context.Context, cutoff time.Ti
 }
 
 func (s *FirestoreMetadataCleanupStore) Clear(ctx context.Context, candidate MetadataCleanupCandidate, cutoff, now time.Time) (string, error) {
-	if !s.valid() || !youtubeChannelID.MatchString(candidate.UID) || candidate.FetchedAt.IsZero() || candidate.Revision.IsZero() || cutoff.IsZero() || now.IsZero() || candidate.FetchedAt.After(cutoff) || cutoff.After(now.Add(-MetadataCleanupAge)) {
+	if !s.valid() || candidate.malformed() || candidate.Revision.IsZero() || cutoff.IsZero() || now.IsZero() || candidate.FetchedAt.After(cutoff) || cutoff.After(now.Add(-MetadataCleanupAge)) {
 		return "", ErrMetadataCleanupIncomplete
 	}
 	ref := s.Client.Collection("web-accounts").Doc(candidate.UID)

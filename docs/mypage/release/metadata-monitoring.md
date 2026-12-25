@@ -11,7 +11,7 @@
 
 - 実行モード: 引数は `-mode=run`（削除処理 `Run`）か `-mode=health`（独立監視 `CheckHealth`）のどちらか 1 つだけです。引数なし・未知の値・重複指定・余分な引数は、認証情報の探索や Firestore 接続より前に終了コード 1 で拒否します。
 - 実行先の固定: `MYPAGE_ENVIRONMENT` は `development`（`test-youtube-study-space`、`asia-southeast2`）か `production`（`youtube-study-space`、`asia-northeast2`）のどちらかで、`GOOGLE_CLOUD_PROJECT` と一致する必要があります。ログのリソースラベルには Cloud Run Job が設定する `CLOUD_RUN_JOB` を使い、未設定や不正な名前の場合もクライアント作成前に終了します。Firestore と Cloud Logging の接続先が食い違わないよう、`FIRESTORE_EMULATOR_HOST` や `GOOGLE_APPLICATION_CREDENTIALS` が設定されている場合も拒否し、実行環境のデフォルト認証情報だけを使います。
-- 処理量と制限時間: 1 回の `Run` は 100 件 × 最大 100 ページを処理し、残件があれば成功扱いにしません。プロセス全体の制限時間は `run` が 11 分（削除処理本体の 10 分 + 後処理の余裕）、`health` が 30 秒です。SIGTERM / SIGINT はキャンセルとして扱い、ランナーが失敗観測の保存と失敗シグナルの送信を試みてから終了します。
+- 処理量と制限時間: 1 回の `Run` は 100 件 × 最大 100 ページを処理し、残件があれば成功扱いにしません（[上限に達したとき](#失敗が続くときの確認)）。プロセス全体の制限時間は `run` が 11 分（削除処理本体の 10 分 + 後処理の余裕）、`health` が 30 秒です。SIGTERM / SIGINT はキャンセルとして扱い、ランナーが失敗観測の保存と失敗シグナルの送信を試みてから終了します。
 - 必要な権限: 実行サービスアカウントには、Firestore の `web-accounts` と `mypage-maintenance/metadata-cleanup` の読み書きと、健全性シグナル用の `logging.logEntries.create` が必要です。宣言しているカスタムロールの内容は [下記](#実行基盤の宣言inframypage-platform) を参照してください。
 - 出力: 標準出力には固定形の JSON を 1 行だけ書きます。`run` は `mode` と匿名の観測結果（開始・完了時刻、結果、固定段階名、件数）、`health` は `mode`・`checkedAt`・`alert`・`reason` です。失敗時は標準エラーへ固定の状態文字列だけを書いて終了コード 1 で終了し、依存先の生エラーは公開ログに出しません。
 
@@ -104,6 +104,17 @@
 - 警告シグナル: `never_succeeded` / `run_failed` / `stale_heartbeat` / `retention_deadline` / `invalid_clock` / `incomplete_observation` / `monitoring_failed`
 
 ※ACK はあくまで「出力先での受理」を意味し、実際の通知配送や担当者による確認までは保証しません。受理済みの異常記録は出力先で保持し、後の正常回復で消去しない運用とします。元のエラーは内部で `unwrap` 可能な形で返しつつ、公開ログには出力しません。
+
+### 失敗が続くときの確認
+
+形式の違う文書（[対象の条件](../README.md#未利用アカウントのメタデータ削除と監視)）は自動で変更しないため、オーナーが対処するまで `run` は毎回失敗します。
+
+- 警告の理由: 過去に成功した走査があり、監視の記録と通知が正常で、ほかに未受理の違反がない場合、取得から 30 日未満なら `run` も `health` も `run_failed` です。30 日以上なら、`run` は実行のたびに `retention_deadline` を 1 回送り、受理されると ACK します。その後の `health` は、次の `run` まで `run_failed` を送ります。届かなかった違反は、次の `health` か `run` が送り直します。成功した走査が一度もなければ `health` は `never_succeeded`、監視の記録や通知に失敗した後は `monitoring_failed` になることがあります。シグナルの送信は、理由によらず 1 回の実行につき 1 回です。
+- 新しい失敗の見落とし防止: 警告が続いている間も、`run` の標準出力の JSON で、実行ごとの `stage`・`scanned`・`cleared`・`failed`・`retentionViolations` を確かめます。あわせて、取得から 29 日以上で残っている形式の違う文書の件数を Firestore で数え、`failed` と比べます。
+  - `failed` のほうが多い、または `stage` が `backlog` 以外なら、別の失敗が起きている可能性があります。走査の後に文書へ対処した場合や、数えた時点・範囲が違う場合にも件数はずれるので、次の `run` の後に数え直して確かめます。
+  - 前回と同じ `failed` でも、形式の違う文書が減っていれば、別の文書の削除が失敗している可能性があります。前回の件数とだけ比べず、毎回残っている件数と比べます。
+- 走査の上限: 1 回の走査は古い順に最大 1 万件（100 件 × 100 ページ）です。超えると `stage` は `budget`、`scanned` は 10000 になり、残りはその回では処理しません。`budget` で `scanned` が 10000 未満なら、10 分の制限時間を超えています。削除できた分は次の回の対象から外れるので、続きへ進みます。形式の違う文書など、削除できない文書が先頭に 1 万件以上残ると、後ろの対象へ進めません。その場合は、取得日時の古いものから対処して、次の `run` で `scanned` と `stage` を確かめます。
+- 前の版へ戻すとき: 削除できずに残った文書を違反に数えない版のイメージは、`retentionViolations` が `cleared` より多い記録を不正な状態として拒否します。`run` の最新の結果がそうなっている間は戻さず、文書に対処して、`retentionViolations` が `cleared` 以下の実行を 1 回記録してから戻します。
 
 ---
 

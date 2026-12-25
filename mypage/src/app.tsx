@@ -101,6 +101,9 @@ const supportGuidance =
 	'ご自身で依頼し、運営からの返信でこのリンクを受け取った場合だけ進んでください。心当たりがなければ、この画面を閉じてください。'
 const CookieSettings = createContext<() => void>(() => {})
 
+// Googleの画面への移動を待つ時間（ミリ秒）。
+const leaveTimeout = 10_000
+
 const supportRestart =
 	'届いた本人確認リンクをもう一度開いてください。開けない場合は、お問い合わせからご連絡ください。'
 
@@ -311,8 +314,17 @@ export function createApp(
 					: null
 			setCookieOpen(true)
 		}
+		// ルーターは大文字小文字や末尾の / の違いを区別せずにページを選ぶため、
+		// 画面ごとの判定は、ルーターが選んだルートのパスで行う。
+		// どのルートにも当たらない URL は、そろえずにそのまま扱う。
 		const pathname = useRouterState({
-			select: (state) => state.location.pathname,
+			select: ({ location }): string => {
+				const [, params, route] = router.getMatchedRoutes(location.pathname)
+				// 途中までしか当たらないときは、残りが ** に入る。
+				return route && params['**'] === undefined
+					? route.fullPath
+					: location.pathname
+			},
 		})
 		useLayoutEffect(() => {
 			let stopRouteFocus = () => {}
@@ -628,7 +640,7 @@ export function createApp(
 				</main>
 			)
 		if (state.phase === 'authenticated' && !search.logout && !supportMode)
-			return <Navigate to="/mypage" />
+			return <Navigate to="/mypage" replace />
 		// 依頼の本人確認では、両文書へのリンクを添えたボタンを押すことが同意になる。
 		// 押した時点で、通常のログインと同じく同意の項目と現在の版を送る。
 		const consented = supportMode || (privacy && terms)
@@ -642,8 +654,12 @@ export function createApp(
 			try {
 				if (!supportMode) privacyServices.analytics.event('login_started')
 				const url = await runtime.start(current.signal, search.supportChallenge)
-				if (controller.current === current && !current.signal.aborted)
+				if (controller.current === current && !current.signal.aborted) {
 					location.assign(url)
+					// Googleの画面が開くまでは、続けて押せないようにする。次の手続きを始めると、先の手続きが無効になる。
+					// 画面を離れればpagehideが戻す。移動が取り消されて残った場合に備え、時間でも戻す。
+					await new Promise((resolve) => setTimeout(resolve, leaveTimeout))
+				}
 			} catch (e) {
 				if (controller.current === current)
 					// 開始前の一時的な失敗は、この画面のボタンからそのままやり直せる。
@@ -932,6 +948,7 @@ export function createApp(
 							void router.navigate({
 								to: '/login',
 								search: { error: 'oauth_state_invalid', logout: true },
+								replace: true,
 							})
 						} else {
 							if (e instanceof RequestError && e.code.startsWith('SUPPORT_'))
@@ -999,7 +1016,8 @@ export function createApp(
 						await router.navigate({ to: '/contact' })
 					} else {
 						privacyServices.analytics.event('login')
-						await router.navigate({ to: '/mypage' })
+						// 使い終わった確認の画面を履歴に残すと、「戻る」で期限切れの案内が出る。
+						await router.navigate({ to: '/mypage', replace: true })
 					}
 				}
 			} catch (e) {
@@ -1138,7 +1156,7 @@ export function createApp(
 			return <Navigate to="/maintenance" replace />
 		if (maintenance.phase !== 'normal') return <MaintenanceGatePending />
 		if (state.phase === 'anonymous')
-			return <Navigate to="/login" search={{ logout: true }} />
+			return <Navigate to="/login" search={{ logout: true }} replace />
 		if (state.phase === 'restricted')
 			return (
 				<main className="main-content public-page">
@@ -1168,7 +1186,7 @@ export function createApp(
 		if (maintenance.phase === 'active')
 			return <Navigate to="/maintenance" replace />
 		if (maintenance.phase !== 'normal') return <MaintenanceGatePending />
-		if (state.phase === 'anonymous') return <Navigate to="/login" />
+		if (state.phase === 'anonymous') return <Navigate to="/login" replace />
 		if (state.phase === 'restricted')
 			return (
 				<main className="main-content public-page">

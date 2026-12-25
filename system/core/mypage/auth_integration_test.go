@@ -134,6 +134,8 @@ func TestAuthAtomicCallbackAndConfirm(t *testing.T) {
 		t.Fatalf("expected an unregistered test channel before login, got: %v", err)
 	}
 	id, _ := seedTransaction(t, s, "pending", now)
+	// 同意の後にログインが確定する。保存されるのは確定の時刻ではなく、同意した時刻である。
+	s.Now = func() time.Time { return now.Add(time.Minute) }
 	t.Cleanup(func() {
 		for _, ref := range []*firestore.DocumentRef{
 			store.Client.Collection("oauth-transactions").Doc(id),
@@ -165,13 +167,24 @@ func TestAuthAtomicCallbackAndConfirm(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if account.PrivacyPolicyVersion != s.Policy.Privacy || account.TermsVersion != s.Policy.Terms {
+	if account.PrivacyPolicyVersion != s.Policy.Privacy || account.TermsVersion != s.Policy.Terms || !account.PrivacyConsentedAt.Equal(now) {
 		t.Fatal("consent was not transferred")
 	}
 	if _, err := user.Get(ctx); err == nil {
 		t.Fatal("web login created a Study Space user")
 	} else if status.Code(err) != codes.NotFound {
 		t.Fatalf("read Study Space user after web login: %v", err)
+	}
+}
+
+func TestAuthRejectsCallbackWithDifferentState(t *testing.T) {
+	s, _, provider, _, now := authTestService(t)
+	id, _ := seedTransaction(t, s, "pending", now)
+	if err := s.Callback(context.Background(), id, "another-state", "synthetic-code", false); errorCode(err) != "OAUTH_FAILED" {
+		t.Fatalf("callback with a different state: %v", err)
+	}
+	if provider.calls.Load() != 0 {
+		t.Fatal("code was exchanged for a callback with a different state")
 	}
 }
 

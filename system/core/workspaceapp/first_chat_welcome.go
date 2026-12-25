@@ -3,7 +3,6 @@ package workspaceapp
 import (
 	"context"
 	"crypto/sha256"
-	"time"
 
 	i18nmsg "app.modules/core/i18n/typed"
 	"app.modules/core/utils"
@@ -32,9 +31,7 @@ func (app *WorkspaceApp) replyFirstChatWelcome(ctx context.Context) {
 	ctx = withReplyKind(ctx, "初めての発言への案内")
 	reply := i18nmsg.CommonSir(app.ProcessedUserDisplayName) + i18nmsg.HintFirstChatWelcome(utils.InCommand, utils.OutCommand)
 	app.sendLiveChatReply(ctx, reply, func(ctx context.Context, message string) error {
-		postCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
-		defer cancel()
-		return app.LiveChatBot.PostMessageOnce(postCtx, liveChatID, message)
+		return app.LiveChatBot.PostMessageOnce(ctx, liveChatID, message)
 	})
 }
 

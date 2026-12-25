@@ -156,3 +156,67 @@ func TestCleanupConcurrentRefreshDeletionAndUnrelatedRevisionChange(t *testing.T
 	_, err = wrong.Scan(ctx, cutoff, nil, 1)
 	require.ErrorIs(t, err, ErrMetadataCleanupIncomplete)
 }
+
+func TestCleanupLeavesMalformedAccountsUntouchedAndClearsTheRest(t *testing.T) {
+	integrationtest.RequireFirestoreEmulator(t)
+	integrationtest.ResetFirestore(t)
+	ctx := context.Background()
+	client, err := firestore.NewClient(ctx, "demo-youtube-study-space-ci", option.WithoutAuthentication())
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, client.Close()) })
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	expired := now.Add(-MetadataCleanupAge)
+	accounts := client.Collection("web-accounts")
+	seed := func(id string, fetchedAt time.Time) map[string]any {
+		_, err := accounts.Doc(id).Set(ctx, WebAccount{DisplayName: "Synthetic private display", MetadataFetchedAt: fetchedAt, PrivacyPolicyVersion: "synthetic-p"})
+		require.NoError(t, err)
+		doc, err := accounts.Doc(id).Get(ctx)
+		require.NoError(t, err)
+		return doc.Data()
+	}
+	// どちらの文書も、時刻と ID の順で正常な対象より前に並ぶ。
+	noFetchedAt, unknownID := "UCcleanup000000000000009", "0-synthetic-legacy-uid"
+	malformed := map[string]map[string]any{
+		noFetchedAt: seed(noFetchedAt, time.Time{}),
+		unknownID:   seed(unknownID, expired),
+	}
+	requireCleared := func(id string) {
+		doc, err := accounts.Doc(id).Get(ctx)
+		require.NoError(t, err)
+		require.NotContains(t, doc.Data(), "displayName")
+		require.NotContains(t, doc.Data(), "metadataFetchedAt")
+		require.Equal(t, "synthetic-p", doc.Data()["privacyPolicyVersion"])
+	}
+	fresh := "UCcleanup000000000000008"
+	freshBefore := seed(fresh, now)
+	for _, id := range []string{"UCcleanup000000000000001", "UCcleanup000000000000002"} {
+		seed(id, expired)
+	}
+	var output cleanupBufferWriter
+	store := &FirestoreMetadataCleanupStore{Client: client, ProjectID: "demo-youtube-study-space-ci"}
+	job := MetadataCleanupJob{Store: store, Recorder: &JSONMetadataCleanupRecorder{Writer: &output}, Now: func() time.Time { return now }, BatchSize: 1, MaxPages: 10}
+
+	o, err := job.Run(ctx)
+	require.ErrorIs(t, err, ErrMetadataCleanupIncomplete)
+	require.False(t, o.Succeeded)
+	require.Equal(t, 2, o.Cleared)
+	require.Equal(t, 2, o.Failed)
+	requireCleared("UCcleanup000000000000001")
+	requireCleared("UCcleanup000000000000002")
+
+	seed("UCcleanup000000000000003", expired)
+	o, err = job.Run(ctx)
+	require.ErrorIs(t, err, ErrMetadataCleanupIncomplete)
+	require.Equal(t, 1, o.Cleared)
+	require.Equal(t, 2, o.Failed)
+	requireCleared("UCcleanup000000000000003")
+
+	malformed[fresh] = freshBefore
+	for id, before := range malformed {
+		doc, err := accounts.Doc(id).Get(ctx)
+		require.NoError(t, err)
+		require.Equal(t, before, doc.Data())
+		require.NotContains(t, output.String(), id)
+	}
+	require.NotContains(t, output.String(), "Synthetic private")
+}

@@ -4,7 +4,9 @@ package mypage
 
 import (
 	"context"
+	"maps"
 	"net/http"
+	"slices"
 	"testing"
 	"time"
 
@@ -60,6 +62,8 @@ func currentAdapterFixture(t *testing.T) (*CurrentDeletionEffects, supportdelete
 	t.Helper()
 	store, start, _ := deletionFixture(t)
 	adapter, identity := currentAdapterForStart(t, store, start)
+	// 時計が戻らないよう、呼び出し元の時刻も操作の時刻にそろえる。
+	start.Now = adapter.Clock()
 	return adapter, start, identity
 }
 
@@ -67,6 +71,8 @@ func currentAdapterForStart(t *testing.T, store *FirestoreDeletionStore, start s
 	t.Helper()
 	e, err := store.Acquire(context.Background(), start)
 	require.NoError(t, err)
+	// 以後の操作は、発行済みのログイン用トークンが切れた後に行う。
+	start.Now = e.Cutoff.Add(loginTokenLifetime)
 	// Obtain a correctly classified SDK error through a local HTTP transport, never the real API.
 	app, err := firebase.NewApp(context.Background(), &firebase.Config{ProjectID: "demo-youtube-study-space-ci"}, option.WithHTTPClient(&http.Client{Transport: providerTransport(func(*http.Request) (*http.Response, error) {
 		return providerResponse(400, `{"error":{"message":"USER_NOT_FOUND"}}`), nil
@@ -120,6 +126,54 @@ func TestCurrentDeletionDeletesOnlyTargetAndWaitsForActualWriterResume(t *testin
 	require.Equal(t, codes.NotFound, status.Code(err))
 }
 
+// 保護を始める直前に発行したログイン用のトークンは、APIを止めた後も1時間使え、Firebaseの利用者を作り直す。
+// その間は利用者の消去も、消す対象の固定も始めない。
+func TestCurrentDeletionWaitsUntilIssuedLoginTokensExpire(t *testing.T) {
+	a, start, identity := currentAdapterFixture(t)
+	ctx := context.Background()
+	e, err := a.Store.Acquire(ctx, start)
+	require.NoError(t, err)
+	now := e.Cutoff
+	exchange := func() bool {
+		if now.Before(e.Cutoff.Add(time.Hour)) {
+			identity.missing = false
+			identity.created++
+			return true
+		}
+		return false
+	}
+	a.Clock = func() time.Time { return now }
+	// ほかの確認は、保護を始めた時点でそろっている。
+	a.Gates.WritersStoppedAt, a.Gates.CachePurgedAt, a.Gates.RestoreExcludedAt = now, now, now
+	for scope, record := range a.Gates.Manual {
+		record.ObservedAt = now
+		a.Gates.Manual[scope] = record
+	}
+	runner := supportdelete.Engine{Store: a.Store, Effects: a, Manifest: start.Manifest, Clock: a.Clock}
+	// 境目は手順書の65分と同じ値を直接書き、本体の定数だけが変わったら失敗させる。
+	const boundary = 65 * time.Minute
+	for _, wait := range []time.Duration{0, time.Hour - time.Second, boundary - time.Nanosecond} {
+		now = e.Cutoff.Add(wait)
+		a.Gates.ExpiresAt = now.Add(time.Minute)
+		_, err = runner.Run(ctx, start.Selector, start.OwnerRef)
+		require.ErrorIs(t, err, ErrDeletionGate)
+		require.Zero(t, identity.deletes)
+		_, err = a.Store.Client.Collection(currentAuthTargets).Doc(start.Selector.ExecutionRef).Get(ctx)
+		require.Equal(t, codes.NotFound, status.Code(err))
+		exchange()
+	}
+	now = e.Cutoff.Add(boundary)
+	a.Gates.ExpiresAt = now.Add(time.Minute)
+	_, err = runner.Run(ctx, start.Selector, start.OwnerRef)
+	require.ErrorIs(t, err, ErrDeletionGate, "消去と確認が終わり、再開の確認で止まる")
+	stopped, err := a.Store.Acquire(ctx, start)
+	require.NoError(t, err)
+	require.Equal(t, supportdelete.ResumeStart(), stopped.Cursor)
+	require.Equal(t, 1, identity.deletes)
+	require.False(t, exchange())
+	require.True(t, identity.missing)
+}
+
 func TestCurrentDeletionCannotAdoptRecreatedAuthUIDOrUnknownManualScope(t *testing.T) {
 	a, start, identity := currentAdapterFixture(t)
 	ctx := context.Background()
@@ -143,6 +197,40 @@ func TestCurrentDeletionCannotAdoptRecreatedAuthUIDOrUnknownManualScope(t *testi
 	a.Gates.Generation++
 	_, err = a.Apply(ctx, supportdelete.NewOperation(e, start.Now))
 	require.ErrorIs(t, err, ErrDeletionGate)
+}
+
+// 所有者の承認の期限と、手動確認の状態・日時は、どれか1つでも条件を外れていれば、その手順を完了させない。
+func TestCurrentDeletionRequiresEveryApprovalCondition(t *testing.T) {
+	a, start, _ := currentAdapterFixture(t)
+	ctx := context.Background()
+	const scope = "legacy-mappings"
+	e, err := a.Store.Acquire(ctx, start)
+	require.NoError(t, err)
+	cursor := slices.Index(supportdelete.Steps(), supportdelete.Step{Action: "delete", Scope: scope})
+	op := supportdelete.NewOperation(advanceDeletion(t, a.Store, e, cursor, start.Now), start.Now)
+	valid, record := a.Gates, a.Gates.Manual[scope]
+	for _, tt := range []struct {
+		name      string
+		expiresAt time.Time
+		record    DeletionGateRecord
+		wantErr   error
+	}{
+		{"すべて満たす", valid.ExpiresAt, record, nil},
+		{"承認の期限が切れた", start.Now, record, ErrDeletionGate},
+		{"承認の期限が1時間より先", start.Now.Add(time.Hour + time.Microsecond), record, ErrDeletionGate},
+		{"手動確認が未完了", valid.ExpiresAt, DeletionGateRecord{"pending", record.EvidenceRef, record.ObservedAt}, ErrDeletionGate},
+		{"手動確認が削除の基準時刻より前", valid.ExpiresAt, DeletionGateRecord{record.Status, record.EvidenceRef, e.Cutoff.Add(-time.Microsecond)}, ErrDeletionGate},
+		{"手動確認が現在より後", valid.ExpiresAt, DeletionGateRecord{record.Status, record.EvidenceRef, start.Now.Add(time.Microsecond)}, ErrDeletionGate},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			a.Gates = valid
+			a.Gates.ExpiresAt = tt.expiresAt
+			a.Gates.Manual = maps.Clone(valid.Manual)
+			a.Gates.Manual[scope] = tt.record
+			_, err := a.Apply(ctx, op)
+			require.ErrorIs(t, err, tt.wantErr)
+		})
+	}
 }
 
 func TestCurrentDeletionRejectsEarlyWriterResumeAndTimestampRewrite(t *testing.T) {

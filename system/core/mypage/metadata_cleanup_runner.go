@@ -127,7 +127,7 @@ func (r *MetadataCleanupRunner) checkHealth(ctx context.Context, current *Metada
 func validMetadataCleanupMonitoringObservation(o MetadataCleanupObservation) bool {
 	if o.StartedAt.IsZero() || o.CompletedAt.IsZero() || o.CompletedAt.Before(o.StartedAt) ||
 		o.Scanned < 0 || o.Cleared < 0 || o.Changed < 0 || o.Missing < 0 || o.Failed < 0 || o.RetentionViolations < 0 ||
-		o.RetentionViolations > o.Cleared || o.Scanned != o.Cleared+o.Changed+o.Missing+o.Failed {
+		o.RetentionViolations > o.Cleared+o.Failed || o.Scanned != o.Cleared+o.Changed+o.Missing+o.Failed {
 		return false
 	}
 	switch o.Stage {

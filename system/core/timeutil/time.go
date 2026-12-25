@@ -43,11 +43,11 @@ func IsBeforeJSTDayOf(t, dayAnchor time.Time) bool {
 	return t.Before(dayAnchor) && !DateEqualJST(t, dayAnchor)
 }
 
-// OverlapSecondsInJSTDay returns the length in whole seconds of the intersection of the
+// OverlapInJSTDay returns the length of the intersection of the
 // half-open interval [start, end) with the JST calendar day that contains dayAnchor
 // (that day is [midnight, next midnight) in Asia/Tokyo).
 // If start is not strictly before end, or there is no overlap, it returns 0.
-func OverlapSecondsInJSTDay(start, end, dayAnchor time.Time) int {
+func OverlapInJSTDay(start, end, dayAnchor time.Time) time.Duration {
 	if !start.Before(end) {
 		return 0
 	}
@@ -69,7 +69,7 @@ func OverlapSecondsInJSTDay(start, end, dayAnchor time.Time) int {
 	if !overlapStart.Before(overlapEnd) {
 		return 0
 	}
-	return int(overlapEnd.Sub(overlapStart).Seconds())
+	return overlapEnd.Sub(overlapStart)
 }
 
 // DurationToString converts a duration to a Japanese string representation.

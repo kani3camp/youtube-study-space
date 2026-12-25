@@ -18,8 +18,6 @@ func (app *WorkspaceApp) WelcomeNewMember(ctx context.Context, liveChatID string
 
 	ctx = withReplyKind(ctx, "新規メンバーへの案内")
 	app.sendLiveChatReply(ctx, i18nmsg.MembershipWelcome(utils.MemberInCommand), func(ctx context.Context, message string) error {
-		postCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
-		defer cancel()
-		return app.LiveChatBot.PostMessageOnce(postCtx, liveChatID, message)
+		return app.LiveChatBot.PostMessageOnce(ctx, liveChatID, message)
 	})
 }

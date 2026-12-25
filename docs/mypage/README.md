@@ -56,10 +56,18 @@
 
 - 認可には `youtube.readonly` だけを使い、`online` と `select_account` を指定します。Google アカウントの選択を YouTube チャンネルの選択とはみなしません。
 - 認可コードの交換は 1 回だけ行い、付与されたスコープを検証してから、同じ短命のアクセストークンで `mine=true` のチャンネルを取得します。チャンネルがない場合・複数ある場合・次のページがある場合は拒否し、唯一のチャンネルの公開メタデータだけを返します（旧カスタム URL から `@handle` を推測しません）。
-- インスタンス・ストア・レスポンスに YouTube トークンを保存せず、リフレッシュトークンも要求しません（`token source` による更新や再試行も行いません）。コールバックのオリジンをリクエストから作らず、外部へのリダイレクトも追わず、処理全体を 8 秒に制限します。
+- インスタンス・ストア・レスポンスに YouTube トークンを保存せず、リフレッシュトークンも要求しません（`token source` による更新や再試行も行いません）。コールバックのオリジンをリクエストから作らず、外部へのリダイレクトも追わず、本人確認の処理全体を 8 秒に制限します。
+- チャンネルを確かめたら、同じリクエストの中で、利用者が Google に与えた許可を返します（`https://oauth2.googleapis.com/revoke`）。通常のログインと、問い合わせの本人確認のどちらでも行い、トークンの交換後にチャンネルを確かめられなかったときも返します。
+  - 1 回 2 秒で時間切れとし、失敗したら 1 回だけやり直します。2 回とも失敗したら `mypage_oauth_grant_return_failed count=<件数>` を記録します（重なった失敗は 1 行にまとめます。識別子・理由・トークンは出しません）。1 回目が Google に届いていて応答だけ失われた場合も失敗に数えるため、件数は実際より多くなることがあります。
+  - 許可を返せなくても、ログインや本人確認は続けます。チャンネルの確認はその時点で終わっていて、トークンは保存せず 1 時間ほどで切れるため、ここで止めても残る許可は減りません。
+  - Google の取り消しは、同じ Google Cloud プロジェクトの全クライアントに与えた許可に及びます。Bot のクライアントと同じプロジェクトで取り消すと、Bot のアカウントでマイページにログインしたときに Bot の許可まで消えます。Bot のクライアントの場所はコードから分からないため、次の 2 つがそろうときだけ返します。
+    - Firestore の `mypage-maintenance/oauth-grant-return` の `dedicatedClientId`（文字列）が、使っている OAuth クライアント ID と完全に一致する。運営が「Bot などほかの用途のクライアントがないプロジェクトの、マイページ専用のクライアントだ」と確かめてから、手で書く記録です。
+    - クライアント ID の先頭のプロジェクト番号が `MYPAGE_PROJECT_NUMBER` と違う。
+  - 記録はログインのたびに 1 秒以内で読みます。記録がない・一致しないときは返さず、読めなかったときは返さずに失敗として数えます。文書を消すと、配備をせずに次のログインから止まります。返却が動くかどうかは、起動後の最初の本人確認と、変わったときに `mypage_oauth_grant_return enabled=<true|false>` で記録します。クライアントを分ける手順は [MyPage の基盤](../../infra/mypage-platform/README.md) の「OAuth クライアントを別のプロジェクトへ移す」にあります。
 - プロバイダーのレスポンス本文や URL エラーは公開を許可したエラーに変換し、シークレット・認可コード・トークンは公開エラーに出しません。
+- チャンネル取得の応答が 429・5xx のときと、403 の理由がすべて割り当て切れか回数の制限のときは `TEMPORARY_UNAVAILABLE` とし、通常のログインではアカウントの選び直しを案内しません。401 とそのほかの 403 は `CHANNEL_UNAVAILABLE` のままです。どの失敗でも手続きはそこで終わり、再試行はしません。
 
-一次資料: [Google OAuth server flow](https://developers.google.com/youtube/v3/guides/auth/server-side-web-apps) / [channels.list](https://developers.google.com/youtube/v3/docs/channels/list)
+一次資料: [Google OAuth server flow](https://developers.google.com/youtube/v3/guides/auth/server-side-web-apps) / [channels.list](https://developers.google.com/youtube/v3/docs/channels/list) / [トークンの取り消し](https://developers.google.com/identity/protocols/oauth2/web-server#tokenrevoke)
 
 ### DEV の OAuth 失敗診断
 
@@ -124,6 +132,7 @@ Bot は既存の座席遷移と原記録の保存を担当します。マイペ�
 `GET /api/mypage/month` は、1 か月分の来た日・日ごとの区間・作業名ごとの時間を返します。サーバーの `MYPAGE_MONTHLY_HISTORY_ENABLED` と画面のビルド設定 `VITE_MYPAGE_MONTHLY_HISTORY` は独立で、どちらも `true` のときだけ使えます。無効なサーバーは未知のパスと同じ 404 を返します。無効な画面は月の記録を通信も表示もせず、ビルドした JavaScript に API のパス・見出し・仮の案内文を含めません（共通の CSS とエラーコードは残ります）。サーバーだけが無効なら、画面は読み込み中に月のカードを出し、404 を受け取ると非表示にします。画面の設定は表示を切り替えるだけで、API への直接の呼び出しは止めません。提供を止めるときは、サーバー側を無効にします。
 
 - **見せてよい範囲**: 今月（サーバー時刻の JST）はログインした本人に返します。今月より前の月は `PremiumGate` が許可した場合だけ、記録を読む前に判定して返します。会員の見分け方が決まるまでの実装 `closedPremiumGate` は誰も許可しません。判定に失敗したときも返しません。今月は判定の直前のサーバー時刻で決め、読み取った時点の月がそれと違えば、結果を捨てて 503 `TEMPORARY_UNAVAILABLE` を返します。画面側では範囲を判定せず、サーバーの `PREMIUM_REQUIRED` に従って案内を出します。
+- **読んでいる間に連携が変わったとき**: 記録を読み終えて返す直前に、連携の世代を確かめ直します。読み取り中に連携がなくなったり、再連携されたりしていたら、読んだ記録を捨てて、前のログインには返しません。
 - **日の区切り**: 区間は秒に丸める前の時刻のまま JST の 0 時で切ります。日・月・作業名の合計は同じ切れ端から計算するため互いに一致し、日の合計は直近 7 日とも一致します。前後の日の時刻は返さず、続いていることだけを `continuesFromPreviousDay` / `continuesToNextDay` で示します。
 - **読めない日の扱い**: 重複や不正な区間がある日は、その日だけを取得不能にします。1 日でも欠けたら、月の合計・来た日の数・作業名ごとの時間は出しません。
 - **読み取りの上限**: 直近 7 日と同じ複合インデックスを使い、1001 件に達したら `HISTORY_LIMIT_EXCEEDED` にします。今月より前の月は、①月内に終わった区間（`月初 < ended-at <= 月末`、最大 1001 件）と、②月末をまたぐ区間を探すための、月末より後に終わった先頭 10 件の 2 回に分けて読みます。どちらも `started-at` で絞らないため、条件に合わない項目を走査せず、後の月の記録がいくら増えても読む量は変わりません。
@@ -288,7 +297,10 @@ go run ./cmd/mypage-operator-dryrun < /path/to/private-synthetic-reference
 ### 未利用アカウントのメタデータ削除と監視
 
 - `MetadataCleanupJob` は利用時の再取得とは独立して動作し、`metadataFetchedAt` が取得から 29 日以上のアカウントをページ単位で処理します。公開メタデータと取得日時の 4 フィールドだけを削除して `updatedAt` を更新し（未利用・`accessBlocked`・旧ポリシーにも適用）、本人情報・同意・`firstWebLoginAt`・アクセス状態は変更せず OAuth や API による再取得・アカウント作成も行いません。
-- Firestore アダプターは明示したプロジェクトを確認し、時刻と文書 ID による安定したページ分割、最大 1001 件の検出、必要フィールドだけの取得、リビジョンの完全一致条件付きトランザクションを使います。並行更新された項目は上書きせず `changed`/`missing` として扱い、最終再走査でデータが残存した場合や、ページ上限・10 分の制限時間・各種失敗が発生した場合は成功扱いとせず、30 日以上のデータが残っていれば保持期限違反を匿名件数で記録します。
+- Firestore アダプターは明示したプロジェクトを確認し、時刻と文書 ID による安定したページ分割、最大 1001 件の検出、必要フィールドだけの取得、リビジョンの完全一致条件付きトランザクションを使います。並行更新された項目は上書きせず `changed`/`missing` として扱い、最終再走査でデータが残存した場合や、ページ上限・10 分の制限時間・各種失敗が発生した場合は成功扱いとしません。
+- 保持期限違反（`retentionViolations`）は、取得から 30 日以上たっていた文書のうち、その実行で削除したものと、失敗（`failed`）と数えて残ったものの匿名件数です。残る間は実行のたびに数えます。並行更新で `changed` になった文書は、内容を確かめられないため、その回は数えません。
+- 取得から 29 日以上の対象のうち、文書 ID が YouTube のチャンネル ID の形でない文書と、取得日時が Go の時刻のゼロ値（`0001-01-01T00:00:00Z`）の文書は、内容を変更せずに失敗と数え、残りの対象の削除を続けます。ゼロ値の文書は経過日数が分からないため、保持期限違反には数えません。`metadataFetchedAt` の項目がない文書や、日時でない型（`null` を含む）の文書は、検索の対象に入らないので、件数にも警告にも出ません。
+- 形式の違う文書が残る間は毎回の実行が失敗になり、警告を出し続けます。対処と、1 回の走査の上限（1 万件）は[監視の手順](release/metadata-monitoring.md#失敗が続くときの確認)を参照してください。
 - `JSONMetadataCleanupRecorder` は匿名の開始・完了時刻、結果、固定段階名、件数だけを出力し（ID・メタデータ・元のエラーは含めず、監視出力の失敗自体もジョブの失敗とし、キャンセル後も 2 秒の制限時間内で記録を試みます）、書き込み期限を実際に適用できる専用パイプやソケット等だけを受け入れて通常ファイルや標準出力は拒否します。
 - `EvaluateMetadataCleanupHealth` は成功実績なし、実行失敗、保持期限違反、成功した走査の `StartedAt` から 23 時間以上のハートビート欠如を警告します。29 日経過時点での対象抽出と処理時間の余裕を考慮し、成功した走査の開始間隔を 23 時間以内、ジョブを 10 分以内にします。Cloud Run Job と Cloud Scheduler（削除は 12 時間ごと、監視は 6 時間ごと）は `infra/mypage-platform` で宣言しています（[実行基盤の宣言と配備手順](release/metadata-monitoring.md#実行基盤の宣言inframypage-platform)）。警告の通知設定は `infra/gcp` で扱います。
 - 定期呼び出し側の [MetadataCleanupRunner](../../system/core/mypage/metadata_cleanup_runner.go) は `Run`（ジョブ + 監視永続化 + 健全性シグナル）とアカウントに触れない独立監視 `CheckHealth` を持ち、起動漏れ検知のため別々に起動する想定です。[`cmd/mypage-metadata-cleanup`](../../system/cmd/mypage-metadata-cleanup/main.go) が `-mode=run` / `-mode=health` でそれぞれを実行し、健全性シグナルは `CloudLoggingMetadataCleanupHealthRecorder` が Cloud Logging のログ `mypage-metadata-cleanup-health` へ書き込みます。[FirestoreMetadataCleanupMonitor](../../system/core/mypage/metadata_cleanup_monitor_store.go) はサーバー専用の `mypage-maintenance/metadata-cleanup` 単一文書へ最新観測・成功走査の開始時刻・未受理の期限違反開始時刻をマイクロ秒精度に正規化して保存し、破損状態は初期化せず拒否、期限違反は出力先の受理後に想定時刻を比較するトランザクションで ACK します。

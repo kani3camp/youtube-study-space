@@ -1,14 +1,17 @@
 package youtubebot
 
 import (
+	"context"
 	"errors"
 	"strings"
 
 	"google.golang.org/api/googleapi"
 )
 
+// isLiveChatEndedError は、配信が終了していると YouTube が断ったかを返す。
+// 期限切れなら、応答を最後まで読めていないので、断られたとは扱わない（切り替え先への送り直しも、黙って諦めることもしない）。
 func isLiveChatEndedError(err error) bool {
-	return hasGoogleAPIReason(err, 403, "liveChatEnded")
+	return !errors.Is(err, context.DeadlineExceeded) && hasGoogleAPIReason(err, 403, "liveChatEnded")
 }
 
 // isPageTokenInvalidError は、取得位置かライブチャット ID の値が使えないと YouTube が答えたかを返す。

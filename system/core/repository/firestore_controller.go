@@ -416,13 +416,24 @@ func (c *FirestoreControllerImplements) ReadActiveWorkNameSeats(ctx context.Cont
 	return getDocDataFromIterator[SeatDoc](iter)
 }
 
-// ReadSeatControlSnapshot は、席数の設定と使用中の席数を読む。席の文書は取得せず、件数だけを集計する。
-// 設定と件数は別々の読み取りなので、読む間の変更で数秒分ずれることがある。
-// モニターは必要な項目が欠けるか型が合わないと席数を計算しないため、その場合は ErrInvalidSeatControlConstants を返す。
-func (c *FirestoreControllerImplements) ReadSeatControlSnapshot(ctx context.Context) (SeatControlSnapshot, error) {
-	doc, err := c.get(ctx, nil, c.configCollection().Doc(SystemConstantsConfigDocName))
+// HasSeatAbove は、番号が seatID より大きい席に誰かが座っているかを、tx の中で検索して返す。
+//
+// 1件だけ検索するので、読み取りの件数は席数によらない。検索の範囲が競合検知の対象になるため、誰もいないと返した後に
+// その範囲へ誰かが座ると、tx は最初から再試行されるか、座る側が再試行される。
+func (c *FirestoreControllerImplements) HasSeatAbove(_ context.Context, tx *firestore.Transaction, seatID int, isMemberSeat bool) (bool, error) {
+	docs, err := tx.Documents(c.seatsCollection(isMemberSeat).Where(SeatIDDocProperty, ">", seatID).Limit(1)).GetAll()
 	if err != nil {
-		return SeatControlSnapshot{}, fmt.Errorf("read seat control constants: %w", err)
+		return false, fmt.Errorf("query seats above limit: %w", err)
+	}
+	return len(docs) > 0, nil
+}
+
+// ReadSeatControlSettings は、席数の設定を読む。tx が nil でなければ、その中で読む。
+// 項目が欠けているか型が合わなければ ErrInvalidSeatControlConstants を返す。ReadSystemConstantsConfig の結果では、欠けた項目が 0 や false と区別できない。
+func (c *FirestoreControllerImplements) ReadSeatControlSettings(ctx context.Context, tx *firestore.Transaction) (SeatControlSettings, error) {
+	doc, err := c.get(ctx, tx, c.configCollection().Doc(SystemConstantsConfigDocName))
+	if err != nil {
+		return SeatControlSettings{}, fmt.Errorf("read seat control constants: %w", err)
 	}
 	var constants struct {
 		MaxSeats                 *int     `firestore:"max-seats"`
@@ -434,14 +445,32 @@ func (c *FirestoreControllerImplements) ReadSeatControlSnapshot(ctx context.Cont
 		FixedMaxSeatsEnabled     *bool    `firestore:"fixed-max-seats-enabled"`
 	}
 	if err := doc.DataTo(&constants); err != nil {
-		return SeatControlSnapshot{}, fmt.Errorf("decode seat control constants: %w: %w", ErrInvalidSeatControlConstants, err)
+		return SeatControlSettings{}, fmt.Errorf("decode seat control constants: %w: %w", ErrInvalidSeatControlConstants, err)
 	}
 	if constants.MaxSeats == nil || constants.MemberMaxSeats == nil ||
 		constants.DesiredMaxSeats == nil || constants.DesiredMemberMaxSeats == nil ||
 		constants.MinVacancyRate == nil || constants.YoutubeMembershipEnabled == nil || constants.FixedMaxSeatsEnabled == nil {
-		return SeatControlSnapshot{}, fmt.Errorf("missing fields: %w", ErrInvalidSeatControlConstants)
+		return SeatControlSettings{}, fmt.Errorf("missing fields: %w", ErrInvalidSeatControlConstants)
 	}
+	return SeatControlSettings{
+		MaxSeats:                 *constants.MaxSeats,
+		MemberMaxSeats:           *constants.MemberMaxSeats,
+		DesiredMaxSeats:          *constants.DesiredMaxSeats,
+		DesiredMemberMaxSeats:    *constants.DesiredMemberMaxSeats,
+		MinVacancyRate:           *constants.MinVacancyRate,
+		YoutubeMembershipEnabled: *constants.YoutubeMembershipEnabled,
+		FixedMaxSeatsEnabled:     *constants.FixedMaxSeatsEnabled,
+	}, nil
+}
 
+// ReadSeatControlSnapshot は、席数の設定と使用中の席数を読む。席の文書は取得せず、件数だけを集計する。
+// 設定と件数は別々の読み取りなので、読む間の変更で数秒分ずれることがある。
+// モニターは必要な項目が欠けるか型が合わないと席数を計算しないため、その場合は ErrInvalidSeatControlConstants を返す。
+func (c *FirestoreControllerImplements) ReadSeatControlSnapshot(ctx context.Context) (SeatControlSnapshot, error) {
+	settings, err := c.ReadSeatControlSettings(ctx, nil)
+	if err != nil {
+		return SeatControlSnapshot{}, err
+	}
 	numGeneralSeats, err := countDocuments(ctx, c.generalSeatsCollection().Query)
 	if err != nil {
 		return SeatControlSnapshot{}, fmt.Errorf("count general seats: %w", err)
@@ -450,17 +479,10 @@ func (c *FirestoreControllerImplements) ReadSeatControlSnapshot(ctx context.Cont
 	if err != nil {
 		return SeatControlSnapshot{}, fmt.Errorf("count member seats: %w", err)
 	}
-
 	return SeatControlSnapshot{
-		MaxSeats:                 *constants.MaxSeats,
-		MemberMaxSeats:           *constants.MemberMaxSeats,
-		DesiredMaxSeats:          *constants.DesiredMaxSeats,
-		DesiredMemberMaxSeats:    *constants.DesiredMemberMaxSeats,
-		MinVacancyRate:           *constants.MinVacancyRate,
-		YoutubeMembershipEnabled: *constants.YoutubeMembershipEnabled,
-		FixedMaxSeatsEnabled:     *constants.FixedMaxSeatsEnabled,
-		NumGeneralSeats:          int(numGeneralSeats),
-		NumMemberSeats:           int(numMemberSeats),
+		SeatControlSettings: settings,
+		NumGeneralSeats:     int(numGeneralSeats),
+		NumMemberSeats:      int(numMemberSeats),
 	}, nil
 }
 
@@ -714,6 +736,22 @@ func (c *FirestoreControllerImplements) ReadWorkStateSegmentsBySessionID(ctx con
 		Where(SegmentTypeDocProperty, "==", WorkState).
 		Documents(ctx)
 	return getDocDataFromIterator[WorkSegmentDoc](iter)
+}
+
+// ReadWorkSegmentsEndedBetween は、userID の作業と休憩の区間のうち、after より後、notAfter までに終わったものを、
+// 終わった順に最大 limit 件返す。複合インデックス（user-id、ended-at、started-at）が要る。
+func (c *FirestoreControllerImplements) ReadWorkSegmentsEndedBetween(ctx context.Context, tx *firestore.Transaction, userID string, after, notAfter time.Time, limit int) ([]WorkSegmentDoc, error) {
+	query := c.workSegmentsCollection().
+		Where(UserIDDocProperty, "==", userID).
+		Where("ended-at", ">", after).
+		Where("ended-at", "<=", notAfter).
+		OrderBy("ended-at", firestore.Asc).
+		OrderBy("started-at", firestore.Asc).
+		Limit(limit)
+	if tx != nil {
+		return getDocDataFromIterator[WorkSegmentDoc](tx.Documents(query))
+	}
+	return getDocDataFromIterator[WorkSegmentDoc](query.Documents(ctx))
 }
 
 func (c *FirestoreControllerImplements) UpdateUserIsContinuousActiveAndCurrentActivityStateStarted(

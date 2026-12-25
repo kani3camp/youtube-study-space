@@ -209,6 +209,10 @@ func TestCleanupWatchdogRejectsMalformedStateAndUnknownPublicSignals(t *testing.
 		func(s *MetadataCleanupMonitoringState) { s.Latest.Stage = "synthetic-private-id" },
 		func(s *MetadataCleanupMonitoringState) { s.LastSuccessfulCoverage = now },
 		func(s *MetadataCleanupMonitoringState) { s.Latest.Cleared = 1 },
+		func(s *MetadataCleanupMonitoringState) {
+			s.Latest.Succeeded, s.Latest.Stage = false, "backlog"
+			s.Latest.Scanned, s.Latest.Cleared, s.Latest.Failed, s.Latest.RetentionViolations = 2, 1, 1, 3
+		},
 		func(s *MetadataCleanupMonitoringState) { s.Latest.StartedAt = time.Time{} },
 		func(s *MetadataCleanupMonitoringState) {
 			s.Latest.CompletedAt = s.Latest.StartedAt.Add(MetadataCleanupBudget + time.Second)
@@ -351,4 +355,95 @@ func TestCleanupRunnerRetriesUndeliveredRetentionAlertAfterNormalCleanup(t *test
 	_, err = runner.Run(context.Background())
 	require.NoError(t, err)
 	require.Contains(t, output.String(), "healthy")
+}
+
+// requireCleanupRetentionLifecycle は、削除できずに残る1件が 29 日から 30 日を過ぎるまでの、件数・警告・ACK を確かめる。
+// store は、fetchedAt に取得した文書を1件だけ返し、それを削除できないものを渡す。
+func requireCleanupRetentionLifecycle(t *testing.T, store MetadataCleanupStore, monitor MetadataCleanupMonitor, fetchedAt time.Time) {
+	t.Helper()
+	ctx := context.Background()
+	now := fetchedAt.Add(MetadataCleanupAge)
+	covered := cleanupCompleteObservation(now.Add(-time.Hour))
+	require.NoError(t, monitor.Record(ctx, covered))
+	sinkErr := errors.New("synthetic private sink failure")
+	var sinkFails bool
+	var reasons []string
+	runner := MetadataCleanupRunner{
+		Store: store, Monitor: monitor, Now: func() time.Time { return now }, BatchSize: 1, MaxPages: 10,
+		Signals: cleanupHealthRecorderFunc(func(_ context.Context, o MetadataCleanupHealthObservation) error {
+			if sinkFails {
+				return sinkErr
+			}
+			reasons = append(reasons, o.Reason)
+			return nil
+		}),
+	}
+	run := func(wantViolations int) {
+		t.Helper()
+		o, err := runner.Run(ctx)
+		require.ErrorIs(t, err, ErrMetadataCleanupIncomplete)
+		require.False(t, o.Succeeded)
+		require.Equal(t, 1, o.Failed)
+		require.Zero(t, o.Cleared)
+		require.Equal(t, wantViolations, o.RetentionViolations)
+	}
+	pending := func() time.Time {
+		t.Helper()
+		state, err := monitor.Load(ctx)
+		require.NoError(t, err)
+		require.True(t, covered.StartedAt.Equal(state.LastSuccessfulCoverage), "失敗した実行で成功時刻を進めない")
+		return state.PendingRetentionStartedAt
+	}
+	check := func() {
+		t.Helper()
+		_, err := runner.CheckHealth(ctx)
+		require.NoError(t, err)
+	}
+
+	run(0)
+	require.True(t, pending().IsZero())
+	now = fetchedAt.Add(MetadataRetentionLimit - time.Microsecond)
+	run(0)
+	require.Equal(t, []string{"run_failed", "run_failed"}, reasons)
+
+	// 30 日からは、残る間の実行ごとに1回だけ違反を知らせる。受理された後の監視は、実行の失敗を知らせる。
+	for _, at := range []time.Duration{MetadataRetentionLimit, MetadataRetentionLimit + 12*time.Hour} {
+		reasons = nil
+		now = fetchedAt.Add(at)
+		run(1)
+		require.True(t, pending().IsZero())
+		now = now.Add(6 * time.Hour)
+		check()
+		require.Equal(t, []string{"retention_deadline", "run_failed"}, reasons)
+	}
+
+	// 出力先に届かなかった違反は、次の監視で送り直し、受理された後に ACK する。
+	reasons, sinkFails = nil, true
+	now = fetchedAt.Add(MetadataRetentionLimit + 24*time.Hour)
+	startedAt := now
+	run(1)
+	require.True(t, startedAt.Equal(pending()))
+	_, err := runner.CheckHealth(ctx)
+	require.ErrorIs(t, err, sinkErr)
+	require.True(t, startedAt.Equal(pending()))
+	sinkFails = false
+	check()
+	require.True(t, pending().IsZero())
+	check()
+	require.Equal(t, []string{"retention_deadline", "monitoring_failed"}, reasons)
+}
+
+func TestCleanupRunnerReportsExpiredAccountsThatRemain(t *testing.T) {
+	fetchedAt := time.Date(2026, 9, 14, 0, 0, 0, 0, time.UTC)
+	for name, uid := range map[string]string{"形式の違う文書": "0-synthetic-legacy-uid", "削除に失敗した文書": "UCsynthetic0000000000001"} {
+		t.Run(name, func(t *testing.T) {
+			candidate := MetadataCleanupCandidate{UID: uid, FetchedAt: fetchedAt, Revision: fetchedAt}
+			store := cleanupStoreFake{scan: func(context.Context, time.Time, *MetadataCleanupCursor, int) (MetadataCleanupPage, error) {
+				return MetadataCleanupPage{Candidates: []MetadataCleanupCandidate{candidate}}, nil
+			}, clear: func(context.Context, MetadataCleanupCandidate, time.Time, time.Time) (string, error) {
+				return "", ErrMetadataCleanupIncomplete
+			}}
+			requireCleanupRetentionLifecycle(t, store, &cleanupMonitorFake{}, fetchedAt)
+		})
+	}
 }

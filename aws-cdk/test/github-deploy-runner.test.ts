@@ -12,7 +12,6 @@ import {
 	Toolkit,
 } from '@aws-cdk/toolkit-lib'
 import * as cdk from 'aws-cdk-lib'
-import { Template } from 'aws-cdk-lib/assertions'
 import * as iam from 'aws-cdk-lib/aws-iam'
 import * as sns from 'aws-cdk-lib/aws-sns'
 import { configureApp } from '../lib/app'
@@ -87,6 +86,25 @@ const ALLOWED_LINES = [
 	'FAILURE throttled',
 	'FAILURE unclassified',
 ]
+
+// AwsCdkStack の合成は重いので、設定ごとに 1 回だけ行う。
+// 呼び出しごとに複製を返し、テストが書き換えても他のテストへ影響しないようにする。
+const synthesizeOnce = (context?: Record<string, unknown>) => {
+	let template: Record<string, any> | undefined
+	return (): Record<string, any> => {
+		if (template === undefined) {
+			const app = new cdk.App({ context })
+			new AwsCdkStack(app, 'AwsCdkStack')
+			template = app.synth().getStackByName('AwsCdkStack').template as Record<string, any>
+		}
+		return structuredClone(template)
+	}
+}
+const synthesizedAwsCdkStack = synthesizeOnce()
+const synthesizedAwsCdkStackWithMetadata = synthesizeOnce({
+	'aws:cdk:enable-path-metadata': true,
+	'aws:cdk:enable-asset-metadata': true,
+})
 
 const expectPublishable = (lines: string[]) => {
 	for (const line of lines) {
@@ -697,7 +715,6 @@ describe('production execution role is verified before anything is executed', ()
 
 	describe('reading the applied state with the AWS CLI', () => {
 		const roleArn = productionRoles(prodTarget).diffStack
-		const synthesized = () => Template.fromStack(new AwsCdkStack(new cdk.App(), config.stackName)).toJSON()
 		const credentials = () =>
 			JSON.stringify({ Credentials: { AccessKeyId: 'x', SecretAccessKey: 'x', SessionToken: 'x' } })
 		const verify = (respond: (args: string[]) => string, assumeRole: () => string = credentials) => {
@@ -705,7 +722,7 @@ describe('production execution role is verified before anything is executed', ()
 			const spy = jest.spyOn(require('node:child_process'), 'execFileSync').mockImplementation(((_file: string, args: string[]) =>
 				args[1] === 'assume-role' ? assumeRole() : respond(args)) as never)
 			try {
-				verifyProductionExecutionRole(config, prodTarget, roleArn, '123', synthesized(), 'hnb659fds')
+				verifyProductionExecutionRole(config, prodTarget, roleArn, '123', synthesizedAwsCdkStack(), 'hnb659fds')
 				return spy.mock.calls.map(([, args]) => args as string[])
 			} finally {
 				spy.mockRestore()
@@ -1003,19 +1020,8 @@ describe('production two-phase deploy and change-set inspection gate', () => {
 		},
 	})
 
-	let realSynthesizedTemplate: Record<string, any> | undefined
 	const makeRealImageTemplateSummary = () => {
-		if (realSynthesizedTemplate === undefined) {
-			const app = new cdk.App({
-				context: {
-					'aws:cdk:enable-path-metadata': true,
-					'aws:cdk:enable-asset-metadata': true,
-				},
-			})
-			new AwsCdkStack(app, 'AwsCdkStack')
-			realSynthesizedTemplate = app.synth().getStackByName('AwsCdkStack').template as Record<string, any>
-		}
-		const synthesized = structuredClone(realSynthesizedTemplate)
+		const synthesized = synthesizedAwsCdkStackWithMetadata()
 		const deployed = structuredClone(synthesized)
 		for (const { logicalId } of PRODUCTION_LAMBDA_TARGETS) {
 			deployed.Resources[logicalId].Properties.Code.ImageUri = subImageUri(OLD_TAG)
@@ -2051,9 +2057,7 @@ describe('production two-phase deploy and change-set inspection gate', () => {
 	})
 
 	test('disallowed production change deletes the prepared ChangeSet and never calls execute-change-set', async () => {
-		const app = new cdk.App()
-		new AwsCdkStack(app, 'AwsCdkStack')
-		const synthesized = structuredClone(app.synth().getStackByName('AwsCdkStack').template) as Record<string, any>
+		const synthesized = synthesizedAwsCdkStack()
 		const deployed = structuredClone(synthesized)
 		deployed.Resources[PRODUCTION_BATCH_TASK_DEFINITION.logicalId].Properties.ContainerDefinitions[0].Image =
 			subImageUri(OLD_TAG)
@@ -2141,9 +2145,7 @@ describe('production two-phase deploy and change-set inspection gate', () => {
 	})
 
 	test('verifies the ChangeSet own Original template and rejects S3 template mismatch or parameter-value-only change', async () => {
-		const app = new cdk.App()
-		new AwsCdkStack(app, 'AwsCdkStack')
-		const synthesized = structuredClone(app.synth().getStackByName('AwsCdkStack').template) as Record<string, any>
+		const synthesized = synthesizedAwsCdkStack()
 		const deployed = structuredClone(synthesized)
 		deployed.Resources[PRODUCTION_BATCH_TASK_DEFINITION.logicalId].Properties.ContainerDefinitions[0].Image =
 			subImageUri(OLD_TAG)
@@ -2237,14 +2239,7 @@ describe('production two-phase deploy and change-set inspection gate', () => {
 	})
 
 	test('rejects top-level Metadata edits, disallowed resource Metadata edits, and Fn::Transform macros anywhere in a template', () => {
-		const app = new cdk.App({
-			context: {
-				'aws:cdk:enable-path-metadata': true,
-				'aws:cdk:enable-asset-metadata': true,
-			},
-		})
-		new AwsCdkStack(app, 'AwsCdkStack')
-		const synthesized = structuredClone(app.synth().getStackByName('AwsCdkStack').template) as Record<string, any>
+		const synthesized = synthesizedAwsCdkStackWithMetadata()
 		const lambdaId = PRODUCTION_LAMBDA_TARGETS[0].logicalId
 		const batchId = PRODUCTION_BATCH_TASK_DEFINITION.logicalId
 		// cdk synth 相当の Metadata が生成されていることを確認した上で検証する。
@@ -2304,9 +2299,7 @@ describe('production two-phase deploy and change-set inspection gate', () => {
 	})
 
 	test('rejects any out-of-allowlist template changes (DeletionPolicy, UpdateReplacePolicy, DependsOn, Rules, Description, resource keys)', () => {
-		const app = new cdk.App()
-		new AwsCdkStack(app, 'AwsCdkStack')
-		const synthesized = structuredClone(app.synth().getStackByName('AwsCdkStack').template) as Record<string, any>
+		const synthesized = synthesizedAwsCdkStack()
 		const deployed = structuredClone(synthesized)
 		deployed.Resources[PRODUCTION_BATCH_TASK_DEFINITION.logicalId].Properties.ContainerDefinitions[0].Image =
 			subImageUri(OLD_TAG)
@@ -2375,9 +2368,7 @@ describe('production two-phase deploy and change-set inspection gate', () => {
 	})
 
 	test('matchesSynthesizedProductionTemplate accepts only known SFN Message/Subject non-ASCII -> ? readback and rejects all other diffs', () => {
-		const app = new cdk.App()
-		new AwsCdkStack(app, 'AwsCdkStack')
-		const synthesized = structuredClone(app.synth().getStackByName('AwsCdkStack').template) as Record<string, any>
+		const synthesized = synthesizedAwsCdkStack()
 
 		// 正常系: 完全一致、および dailybatchsfn40EFB89E の既知 Message / Subject が '?' 化された読み戻しは通る。
 		expect(matchesSynthesizedProductionTemplate(structuredClone(synthesized), synthesized)).toBe(true)
@@ -2443,9 +2434,7 @@ describe('production two-phase deploy and change-set inspection gate', () => {
 			}
 		}
 
-		const app = new cdk.App()
-		new AwsCdkStack(app, 'AwsCdkStack')
-		const template = app.synth().getStackByName('AwsCdkStack').template as Record<string, unknown>
+		const template: Record<string, unknown> = synthesizedAwsCdkStack()
 		const templateParams = TemplateParameters.fromTemplate(template)
 		const deployedParameters: Record<string, string> = {
 			...prodTarget.parameters,
@@ -2494,9 +2483,7 @@ describe('production two-phase deploy and change-set inspection gate', () => {
 			}
 		}
 
-		const app = new cdk.App()
-		new AwsCdkStack(app, 'AwsCdkStack')
-		const synthesized = structuredClone(app.synth().getStackByName('AwsCdkStack').template) as Record<string, any>
+		const synthesized = synthesizedAwsCdkStack()
 
 		const deployed = structuredClone(synthesized)
 		deployed.Resources[PRODUCTION_BATCH_TASK_DEFINITION.logicalId].Properties.ContainerDefinitions[0].Image =

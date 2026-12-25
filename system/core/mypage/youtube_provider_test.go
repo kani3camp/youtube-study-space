@@ -128,7 +128,7 @@ func TestYouTubeUnavailableAmbiguousAndMalformedChannels(t *testing.T) {
 		{"empty title", strings.ReplaceAll(syntheticChannel, "Synthetic Channel", "  "), "CHANNEL_UNAVAILABLE", 200},
 		{"malformed", `invalid synthetic-access`, "TEMPORARY_UNAVAILABLE", 200},
 		{"oversized", strings.Repeat(" ", 65537), "TEMPORARY_UNAVAILABLE", 200},
-		{"upstream failure", `{"error":"synthetic-access synthetic-code"}`, "CHANNEL_UNAVAILABLE", 503},
+		{"upstream failure", `{"error":"synthetic-access synthetic-code"}`, "TEMPORARY_UNAVAILABLE", 503},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			calls := 0
@@ -144,6 +144,66 @@ func TestYouTubeUnavailableAmbiguousAndMalformedChannels(t *testing.T) {
 			require.Nil(t, result)
 			require.Equal(t, tc.code, err.Error())
 			require.Equal(t, 2, calls)
+		})
+	}
+}
+
+// 失敗の応答は、待てば直ると確かに分かるものだけを一時的な失敗とし、それ以外はチャンネルを確認できない扱いに保つ。
+func TestYouTubeChannelStatusSeparatesTemporaryFailures(t *testing.T) {
+	reasons := func(values ...string) string {
+		items := make([]string, len(values))
+		for i, value := range values {
+			items[i] = `{"domain":"synthetic","reason":"` + value + `","message":"synthetic-access"}`
+		}
+		return `{"error":{"code":403,"message":"synthetic-access","errors":[` + strings.Join(items, ",") + `]}}`
+	}
+	const temporary, unavailable = "TEMPORARY_UNAVAILABLE", "CHANNEL_UNAVAILABLE"
+	for _, tc := range []struct {
+		name, body, code string
+		status           int
+	}{
+		{"too many requests", "", temporary, 429},
+		{"internal error", "", temporary, 500},
+		{"bad gateway", "<html>", temporary, 502},
+		{"backend error", reasons("backendError"), temporary, 503},
+		{"gateway timeout", "", temporary, 504},
+		{"quota", reasons("quotaExceeded"), temporary, 403},
+		{"daily limit", reasons("dailyLimitExceeded"), temporary, 403},
+		{"rate limit", reasons("rateLimitExceeded"), temporary, 403},
+		{"user rate limit", reasons("userRateLimitExceeded"), temporary, 403},
+
+		{"forbidden", reasons("forbidden"), unavailable, 403},
+		{"insufficient permissions", reasons("insufficientPermissions"), unavailable, 403},
+		{"suspended channel", reasons("channelSuspended"), unavailable, 403},
+		{"API disabled", reasons("accessNotConfigured"), unavailable, 403},
+		{"access or rate limit", reasons("limitExceeded"), unavailable, 403},
+		{"mixed reasons", reasons("quotaExceeded", "forbidden"), unavailable, 403},
+		{"no reasons", reasons(), unavailable, 403},
+		{"reason only in message", `{"error":{"code":403,"message":"quotaExceeded","errors":[{"message":"quotaExceeded"}]}}`, unavailable, 403},
+		{"malformed forbidden", `quotaExceeded`, unavailable, 403},
+		{"empty forbidden", "", unavailable, 403},
+		{"oversized forbidden", reasons("quotaExceeded") + strings.Repeat(" ", 65537), unavailable, 403},
+		{"quota reason on unauthorized", reasons("quotaExceeded"), unavailable, 401},
+		{"no YouTube channel", reasons("youtubeSignupRequired"), unavailable, 401},
+		{"bad request", reasons("invalidCriteria"), unavailable, 400},
+		{"not found", "", unavailable, 404},
+		{"redirect", "", unavailable, 302},
+		{"channel body on error status", syntheticChannel, temporary, 503},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			calls := 0
+			p, err := NewGoogleYouTubeOAuth("synthetic-client", "synthetic-secret", "https://example.invalid", &http.Client{Transport: providerTransport(func(*http.Request) (*http.Response, error) {
+				calls++
+				if calls == 1 {
+					return providerResponse(200, syntheticGrant), nil
+				}
+				return providerResponse(tc.status, tc.body), nil
+			})})
+			require.NoError(t, err)
+			result, err := p.Resolve(context.Background(), "synthetic-code")
+			require.Nil(t, result)
+			require.EqualError(t, err, tc.code)
+			require.Equal(t, 2, calls, "失敗しても再試行しない")
 		})
 	}
 }

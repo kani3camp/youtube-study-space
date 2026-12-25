@@ -56,7 +56,7 @@ func SetDesiredMaxSeats(ctx context.Context, request events.APIGatewayProxyReque
 		return events.APIGatewayProxyResponse{}, fmt.Errorf("load Firestore client option: %w", err)
 	}
 
-	app, err := workspaceapp.NewWorkspaceApp(gracefulCtx, false, clientOption)
+	app, err := workspaceapp.NewWorkspaceAppWithoutMenu(gracefulCtx, clientOption)
 	if err != nil {
 		if errors.Is(err, context.DeadlineExceeded) {
 			return events.APIGatewayProxyResponse{}, fmt.Errorf("timeout during NewWorkspaceApp: %w", err)
@@ -114,7 +114,7 @@ func SetDesiredMaxSeats(ctx context.Context, request events.APIGatewayProxyReque
 // syncDesiredSeats は希望席数を config/constants に反映する。
 //
 // YouTubeモニターは希望値と現在値が異なる間、座席の変化のたびに呼び出すため、同じ値の書き込みを繰り返さない。
-// 比較には呼び出しごとに読み直した最新の値を使う。NewWorkspaceApp が読んだ設定は初期化処理（外部サービスの接続など）の
+// 比較には呼び出しごとに読み直した最新の値を使う。NewWorkspaceAppWithoutMenu が読んだ設定は初期化処理（外部サービスの接続など）の
 // 前の値であり、他のLambdaやAdjustMaxSeatsによる更新を取りこぼし得るため使わない。
 // 一般席・メンバー席の両方が一致するときだけ書き込みを省き、どちらかが異なるときは2項目を1回の更新で書く。
 func syncDesiredSeats(ctx context.Context, repo repository.Repository, params SetMaxSeatsParams) error {

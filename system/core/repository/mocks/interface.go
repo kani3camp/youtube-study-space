@@ -411,6 +411,21 @@ func (mr *MockRepositoryMockRecorder) GetUsersActiveAfterDate(ctx, date any) *go
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetUsersActiveAfterDate", reflect.TypeOf((*MockRepository)(nil).GetUsersActiveAfterDate), ctx, date)
 }
 
+// HasSeatAbove mocks base method.
+func (m *MockRepository) HasSeatAbove(ctx context.Context, tx *firestore.Transaction, seatID int, isMemberSeat bool) (bool, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "HasSeatAbove", ctx, tx, seatID, isMemberSeat)
+	ret0, _ := ret[0].(bool)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// HasSeatAbove indicates an expected call of HasSeatAbove.
+func (mr *MockRepositoryMockRecorder) HasSeatAbove(ctx, tx, seatID, isMemberSeat any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "HasSeatAbove", reflect.TypeOf((*MockRepository)(nil).HasSeatAbove), ctx, tx, seatID, isMemberSeat)
+}
+
 // MarkBotActive mocks base method.
 func (m *MockRepository) MarkBotActive(ctx context.Context) error {
 	m.ctrl.T.Helper()
@@ -560,6 +575,21 @@ func (mr *MockRepositoryMockRecorder) ReadSeat(ctx, tx, seatID, isMemberSeat any
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ReadSeat", reflect.TypeOf((*MockRepository)(nil).ReadSeat), ctx, tx, seatID, isMemberSeat)
 }
 
+// ReadSeatControlSettings mocks base method.
+func (m *MockRepository) ReadSeatControlSettings(ctx context.Context, tx *firestore.Transaction) (repository.SeatControlSettings, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "ReadSeatControlSettings", ctx, tx)
+	ret0, _ := ret[0].(repository.SeatControlSettings)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// ReadSeatControlSettings indicates an expected call of ReadSeatControlSettings.
+func (mr *MockRepositoryMockRecorder) ReadSeatControlSettings(ctx, tx any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ReadSeatControlSettings", reflect.TypeOf((*MockRepository)(nil).ReadSeatControlSettings), ctx, tx)
+}
+
 // ReadSeatControlSnapshot mocks base method.
 func (m *MockRepository) ReadSeatControlSnapshot(ctx context.Context) (repository.SeatControlSnapshot, error) {
 	m.ctrl.T.Helper()
@@ -678,6 +708,21 @@ func (m *MockRepository) ReadUser(ctx context.Context, tx *firestore.Transaction
 func (mr *MockRepositoryMockRecorder) ReadUser(ctx, tx, userID any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ReadUser", reflect.TypeOf((*MockRepository)(nil).ReadUser), ctx, tx, userID)
+}
+
+// ReadWorkSegmentsEndedBetween mocks base method.
+func (m *MockRepository) ReadWorkSegmentsEndedBetween(ctx context.Context, tx *firestore.Transaction, userID string, after, notAfter time.Time, limit int) ([]repository.WorkSegmentDoc, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "ReadWorkSegmentsEndedBetween", ctx, tx, userID, after, notAfter, limit)
+	ret0, _ := ret[0].([]repository.WorkSegmentDoc)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// ReadWorkSegmentsEndedBetween indicates an expected call of ReadWorkSegmentsEndedBetween.
+func (mr *MockRepositoryMockRecorder) ReadWorkSegmentsEndedBetween(ctx, tx, userID, after, notAfter, limit any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ReadWorkSegmentsEndedBetween", reflect.TypeOf((*MockRepository)(nil).ReadWorkSegmentsEndedBetween), ctx, tx, userID, after, notAfter, limit)
 }
 
 // ReadWorkStateSegmentsBySessionID mocks base method.

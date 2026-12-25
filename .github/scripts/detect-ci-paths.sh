@@ -107,6 +107,10 @@ classify_path() {
 				system/core/seatcapacity/*.json)
 					youtube_monitor=true
 					;;
+				# The MyPage platform contract tests compare the Job modes, the heartbeat and the operator image with these files.
+				system/cmd/mypage-metadata-cleanup/main.go|system/core/mypage/metadata_cleanup.go|system/Dockerfile.mypage-maintenance-operator)
+					gcp_terraform=true
+					;;
 			esac
 			matched=true
 			;;
@@ -142,6 +146,20 @@ classify_path() {
 			;;
 		mypage/*|docs/mypage/*)
 			mypage=true
+			case "$path" in
+				# The Go contract tests decode these shared fixtures.
+				docs/mypage/fixtures/*)
+					system=true
+					;;
+				# firebase/firestore.indexes.test.mjs requires this index in the deployed indexes.
+				docs/mypage/query-index.json)
+					firestore_integration=true
+					;;
+				# The MyPage platform contract tests read these release documents.
+				docs/mypage/release/backend-ci.md|docs/mypage/release/metadata-monitoring.md|docs/mypage/release/public-config.example.json)
+					gcp_terraform=true
+					;;
+			esac
 			matched=true
 			;;
 		# 各パッケージの biome.json が "extends": "//" で継承する共通設定。

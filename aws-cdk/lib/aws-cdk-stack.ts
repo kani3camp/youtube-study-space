@@ -483,12 +483,35 @@ export class AwsCdkStack extends cdk.Stack {
 		})
 		sfnFailedAlarm.addAlarmAction(new cw_actions.SnsAction(alarmsTopic))
 
+		// NOTE: ステートマシン全体の timeout に達した実行は TIMED_OUT で終わる。各ジョブの Catch では
+		// 受けられず、ExecutionsFailed ではなく ExecutionsTimedOut に数えられるため、別のアラームで知らせる。
+		const timedOutMetric = dailyBatchStateMachine.metricTimedOut({
+			statistic: 'sum',
+			period: cdk.Duration.minutes(5),
+		})
+		const sfnTimedOutAlarm = new cloudwatch.Alarm(
+			this,
+			'DailyBatchTimedOutAlarm',
+			{
+				metric: timedOutMetric,
+				threshold: 0,
+				evaluationPeriods: 1,
+				comparisonOperator:
+					cloudwatch.ComparisonOperator.GREATER_THAN_THRESHOLD,
+				treatMissingData: cloudwatch.TreatMissingData.NOT_BREACHING,
+				alarmDescription: 'Daily batch Step Functions timed out executions > 0',
+			},
+		)
+		sfnTimedOutAlarm.addAlarmAction(new cw_actions.SnsAction(alarmsTopic))
+
 		new cdk.CfnOutput(this, 'DailyBatchStateMachineArn', {
 			value: dailyBatchStateMachine.stateMachineArn,
 			exportName: 'DailyBatchStateMachineArn',
 		})
 
 		// Manual one-off runners (no JSON input): 3 dedicated state machines
+		// NOTE: 通知の本文は Catch が $.jobFailure に残した失敗の内容を参照する。ResultPath を DISCARD にすると
+		// 参照先がなく、通知を送る前に実行が止まる。通知の後は、定時の日次バッチと同じく失敗で終わらせる。
 		const manualResetNotify = new sfn_tasks.SnsPublish(
 			this,
 			'manual-reset-notify-on-failure',
@@ -498,16 +521,16 @@ export class AwsCdkStack extends cdk.Stack {
 					workflow: 'manual-reset-daily-total',
 					stateName: sfn.JsonPath.stringAt('$$.State.Name'),
 					executionArn: sfn.JsonPath.stringAt('$$.Execution.Id'),
-					error: sfn.JsonPath.stringAt('$.Error'),
-					cause: sfn.JsonPath.stringAt('$.Cause'),
+					failure: sfn.JsonPath.objectAt('$.jobFailure'),
 				}),
 				subject: 'manual-reset-daily-total failed',
 				resultPath: sfn.JsonPath.DISCARD,
 			},
 		)
+		manualResetNotify.next(new sfn.Fail(this, 'manual-reset-daily-total-job-failed'))
 		const manualResetDefinition = manualResetDailyTotalTask.addCatch(
 			manualResetNotify,
-			{ resultPath: sfn.JsonPath.DISCARD },
+			{ resultPath: '$.jobFailure' },
 		)
 		const manualResetDailyTotalSfn = new sfn.StateMachine(
 			this,
@@ -538,16 +561,16 @@ export class AwsCdkStack extends cdk.Stack {
 					workflow: 'manual-update-rp',
 					stateName: sfn.JsonPath.stringAt('$$.State.Name'),
 					executionArn: sfn.JsonPath.stringAt('$$.Execution.Id'),
-					error: sfn.JsonPath.stringAt('$.Error'),
-					cause: sfn.JsonPath.stringAt('$.Cause'),
+					failure: sfn.JsonPath.objectAt('$.jobFailure'),
 				}),
 				subject: 'manual-update-rp failed',
 				resultPath: sfn.JsonPath.DISCARD,
 			},
 		)
+		manualUpdateNotify.next(new sfn.Fail(this, 'manual-update-rp-job-failed'))
 		const manualUpdateDefinition = manualUpdateRpTask.addCatch(
 			manualUpdateNotify,
-			{ resultPath: sfn.JsonPath.DISCARD },
+			{ resultPath: '$.jobFailure' },
 		)
 		const manualUpdateRpSfn = new sfn.StateMachine(
 			this,
@@ -580,16 +603,16 @@ export class AwsCdkStack extends cdk.Stack {
 					workflow: 'manual-transfer-bq',
 					stateName: sfn.JsonPath.stringAt('$$.State.Name'),
 					executionArn: sfn.JsonPath.stringAt('$$.Execution.Id'),
-					error: sfn.JsonPath.stringAt('$.Error'),
-					cause: sfn.JsonPath.stringAt('$.Cause'),
+					failure: sfn.JsonPath.objectAt('$.jobFailure'),
 				}),
 				subject: 'manual-transfer-bq failed',
 				resultPath: sfn.JsonPath.DISCARD,
 			},
 		)
+		manualTransferNotify.next(new sfn.Fail(this, 'manual-transfer-bq-job-failed'))
 		const manualTransferDefinition = manualTransferBqTask.addCatch(
 			manualTransferNotify,
-			{ resultPath: sfn.JsonPath.DISCARD },
+			{ resultPath: '$.jobFailure' },
 		)
 		const manualTransferBqSfn = new sfn.StateMachine(
 			this,

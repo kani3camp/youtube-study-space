@@ -5,19 +5,46 @@ import * as path from 'node:path'
 import * as cdk from 'aws-cdk-lib'
 import { Match, Template } from 'aws-cdk-lib/assertions'
 
-import { AwsCdkStack, type AwsCdkStackProps } from '../lib/aws-cdk-stack'
+import { AwsCdkStack } from '../lib/aws-cdk-stack'
+import { deepFreeze } from './support/deep-freeze'
 
 const REPO_SYSTEM_DIR = path.resolve(__dirname, '../../system')
 
-const createTemplate = (props?: AwsCdkStackProps) => {
+// 合成は重いので 1 回だけ行い、テスト間で共有する。書き換えが他のテストへ影響しないよう凍結する。
+const synthesizeTemplate = () => {
 	const app = new cdk.App()
-	const stack = new AwsCdkStack(app, 'TestStack', props)
+	const stack = new AwsCdkStack(app, 'TestStack')
 
-	return Template.fromStack(stack)
+	return Template.fromJSON(deepFreeze(Template.fromStack(stack).toJSON()))
 }
 
+// Step Functions の Catch の ResultPath と Parameters のうち、このスタックが使う形だけを再現する。
+const applyResultPath = (input: object, output: object, resultPath: string | null = '$'): object => {
+	if (resultPath === null) return input
+	if (resultPath === '$') return output
+	const [, key] = /^\$\.(\w+)$/.exec(resultPath) ?? []
+	if (key === undefined) throw new Error(`Unsupported ResultPath: ${resultPath}`)
+	return { ...input, [key]: output }
+}
+
+const resolvePayload = (payload: Record<string, string>, input: object, context: object) =>
+	Object.fromEntries(
+		Object.entries(payload).map(([key, value]) => {
+			if (!key.endsWith('.$')) return [key, value]
+			const [root, ...keys] = value.split('.')
+			let resolved: unknown = root === '$$' ? context : input
+			for (const name of keys) {
+				if (resolved === null || typeof resolved !== 'object' || !(name in resolved)) {
+					throw new Error(`Unresolved path: ${value}`)
+				}
+				resolved = (resolved as Record<string, unknown>)[name]
+			}
+			return [key.slice(0, -2), resolved]
+		}),
+	)
+
 describe('AwsCdkStack', () => {
-	const template = createTemplate()
+	const template = synthesizeTemplate()
 	const allResources = template.toJSON().Resources as Record<
 		string,
 		{
@@ -27,6 +54,24 @@ describe('AwsCdkStack', () => {
 			}
 		}
 	>
+
+	const stateMachineDefinitions = Object.values(
+		template.findResources('AWS::StepFunctions::StateMachine'),
+	).map(({ Properties }) => {
+		const [separator, parts] = Properties.DefinitionString['Fn::Join'] as [
+			string,
+			Array<string | { Ref?: string }>,
+		]
+		return JSON.parse(
+			parts
+				.map((part) => {
+					if (typeof part === 'string') return part
+					if (part.Ref === 'AWS::Partition') return 'aws'
+					return part.Ref ?? 'resource-arn'
+				})
+				.join(separator),
+		)
+	})
 
 	test('keeps the daily batch schedule invariant', () => {
 		template.hasResourceProperties('AWS::Scheduler::Schedule', {
@@ -58,20 +103,8 @@ describe('AwsCdkStack', () => {
 			{ Properties: { Protocol: 'lambda', Endpoint: { 'Fn::GetAtt': [notifier, 'Arn'] } } },
 		])
 
-		const stateMachines = Object.values(template.findResources('AWS::StepFunctions::StateMachine'))
-			.map(({ Properties }) => {
-				const [separator, parts] = Properties.DefinitionString['Fn::Join'] as [
-					string,
-					Array<string | { Ref?: string }>,
-				]
-				return JSON.parse(parts.map((part) => {
-					if (typeof part === 'string') return part
-					if (part.Ref === 'AWS::Partition') return 'aws'
-					return part.Ref ?? 'resource-arn'
-				}).join(separator))
-			})
 		const jobs = ['reset-daily-total', 'update-rp', 'transfer-bq']
-		const daily = stateMachines.find(({ StartAt }) => StartAt === 'wait-00:00:15')
+		const daily = stateMachineDefinitions.find(({ StartAt }) => StartAt === 'wait-00:00:15')
 		expect(daily.States[daily.StartAt].Next).toBe(jobs[0])
 		const successState = 'notify-on-success-sns'
 		for (const [index, job] of jobs.entries()) {
@@ -108,11 +141,35 @@ describe('AwsCdkStack', () => {
 			},
 		})
 		expect(daily.States[daily.States['notify-on-failure-sns'].Next]).toMatchObject({ Type: 'Fail' })
-		for (const { States } of stateMachines.filter((machine) => machine !== daily)) {
+		for (const { States } of stateMachineDefinitions.filter((machine) => machine !== daily)) {
 			expect(JSON.stringify(States)).not.toContain(completionTopic)
 			expect(JSON.stringify(States)).not.toContain('BATCH_PROGRESS_LOG_ONLY')
 		}
 	})
+
+	test.each(['ExecutionsFailed', 'ExecutionsTimedOut'])(
+		'notifies AlarmsTopic when the scheduled daily batch reports %s',
+		(metricName) => {
+			const alarmsTopic = template.getResourceId('AWS::SNS::Topic', {
+				Properties: { DisplayName: 'youtube-study-space-alarms' },
+			})
+			const { Value: dailyBatchArn } = Object.values(
+				template.findOutputs('DailyBatchStateMachineArn'),
+			)[0]
+			template.hasResourceProperties('AWS::CloudWatch::Alarm', {
+				Namespace: 'AWS/States',
+				MetricName: metricName,
+				Dimensions: [{ Name: 'StateMachineArn', Value: dailyBatchArn }],
+				Statistic: 'Sum',
+				Period: 300,
+				EvaluationPeriods: 1,
+				Threshold: 0,
+				ComparisonOperator: 'GreaterThanThreshold',
+				TreatMissingData: 'notBreaching',
+				AlarmActions: [{ Ref: alarmsTopic }],
+			})
+		},
+	)
 
 	test('disables retry for all 1 minute rule targets', () => {
 		const resources = template.toJSON().Resources as Record<
@@ -146,6 +203,47 @@ describe('AwsCdkStack', () => {
 				MaximumRetryAttempts: 0,
 			})
 		}
+	})
+
+	describe.each([
+		['manual-reset-daily-total', 'manual-reset-notify-on-failure'],
+		['manual-update-rp', 'manual-update-notify-on-failure'],
+		['manual-transfer-bq', 'manual-transfer-notify-on-failure'],
+	])('%s state machine', (job, notify) => {
+		const { States } = stateMachineDefinitions.find(({ StartAt }) => StartAt === job)
+
+		test('publishes the job failure to AlarmsTopic and then fails the execution', () => {
+			const alarmsTopic = template.getResourceId('AWS::SNS::Topic', {
+				Properties: { DisplayName: 'youtube-study-space-alarms' },
+			})
+			expect(States[job]).toMatchObject({
+				Type: 'Task',
+				End: true,
+				Catch: [{ ErrorEquals: ['States.ALL'], ResultPath: '$.jobFailure', Next: notify }],
+			})
+			expect(States[notify]).toMatchObject({
+				Type: 'Task',
+				Resource: 'arn:aws:states:::sns:publish',
+				Parameters: { TopicArn: alarmsTopic, Subject: `${job} failed` },
+			})
+			expect(States[States[notify].Next]).toEqual({ Type: 'Fail' })
+		})
+
+		// パスが 1 つでも解決できないと、Step Functions は通知を送る前に実行を止める。
+		// Cause は必ず付くとは限らないため、ない場合も確かめる。
+		test.each([
+			['with a cause', { Error: 'States.TaskFailed', Cause: '{"StoppedReason":"Essential container in task exited"}' }],
+			['without a cause', { Error: 'States.TaskFailed' }],
+		])('resolves the notification for an empty input and an error %s', (_name, errorOutput) => {
+			const context = { State: { Name: notify }, Execution: { Id: 'execution-arn' } }
+			const input = applyResultPath({}, errorOutput, States[job].Catch[0].ResultPath)
+			expect(resolvePayload(States[notify].Parameters.Message, input, context)).toEqual({
+				workflow: job,
+				stateName: notify,
+				executionArn: 'execution-arn',
+				failure: errorOutput,
+			})
+		})
 	})
 
 	test('keeps API Gateway protected by an API key', () => {
@@ -218,20 +316,18 @@ describe('AwsCdkStack', () => {
 	})
 
 	test('defines AlarmEmail template parameter for SNS email backstop', () => {
-		const t = createTemplate()
-		t.hasParameter('AlarmEmail', { Type: 'String', Default: '' })
+		template.hasParameter('AlarmEmail', { Type: 'String', Default: '' })
 	})
 
 	test('defines WIF parameters and propagates them to Google Cloud workloads', () => {
-		const t = createTemplate()
-		t.hasParameter('GoogleCloudProject', { Type: 'String', Default: '' })
-		t.hasParameter('GcpWifAudience', { Type: 'String', Default: '' })
-		t.hasParameter('GcpWifServiceAccountEmail', {
+		template.hasParameter('GoogleCloudProject', { Type: 'String', Default: '' })
+		template.hasParameter('GcpWifAudience', { Type: 'String', Default: '' })
+		template.hasParameter('GcpWifServiceAccountEmail', {
 			Type: 'String',
 			Default: '',
 		})
 
-		const json = t.toJSON() as {
+		const json = template.toJSON() as {
 			Resources?: Record<
 				string,
 				{
@@ -271,7 +367,7 @@ describe('AwsCdkStack', () => {
 			)
 		}
 
-		t.hasResourceProperties('AWS::ECS::TaskDefinition', {
+		template.hasResourceProperties('AWS::ECS::TaskDefinition', {
 			ContainerDefinitions: Match.arrayWith([
 				Match.objectLike({
 					Environment: Match.arrayWith([
@@ -294,7 +390,7 @@ describe('AwsCdkStack', () => {
 	})
 
 	test('removes legacy DynamoDB credential reads and gateway endpoint', () => {
-		const json = createTemplate().toJSON() as {
+		const json = template.toJSON() as {
 			Resources?: Record<
 				string,
 				{
@@ -320,8 +416,7 @@ describe('AwsCdkStack', () => {
 	})
 
 	test('subscribes AlarmsTopic to email and Lambda notifier', () => {
-		const t = createTemplate()
-		const json = t.toJSON() as {
+		const json = template.toJSON() as {
 			Conditions?: Record<string, unknown>
 			Resources?: Record<
 				string,
@@ -332,18 +427,18 @@ describe('AwsCdkStack', () => {
 				}
 			>
 		}
-		const alarmsTopic = t.getResourceId('AWS::SNS::Topic', {
+		const alarmsTopic = template.getResourceId('AWS::SNS::Topic', {
 			Properties: { DisplayName: 'youtube-study-space-alarms' },
 		})
-		const subs = t.findResources('AWS::SNS::Subscription', {
+		const subs = template.findResources('AWS::SNS::Subscription', {
 			Properties: { TopicArn: { Ref: alarmsTopic } },
 		})
 		expect(Object.keys(subs).length).toBe(2)
 		expect(json.Conditions).toHaveProperty('HasAlarmEmail')
-		t.hasResourceProperties('AWS::SNS::Subscription', {
+		template.hasResourceProperties('AWS::SNS::Subscription', {
 			Protocol: 'email',
 		})
-		t.hasResourceProperties('AWS::SNS::Subscription', {
+		template.hasResourceProperties('AWS::SNS::Subscription', {
 			Protocol: 'lambda',
 		})
 		const emailSubscription = Object.values(json.Resources ?? {}).find(
@@ -355,8 +450,7 @@ describe('AwsCdkStack', () => {
 	})
 
 	test('creates error_log_notify_discord Lambda and target ERROR subscription filters', () => {
-		const t = createTemplate()
-		const json = t.toJSON() as {
+		const json = template.toJSON() as {
 			Resources?: Record<
 				string,
 				{
@@ -414,8 +508,7 @@ describe('AwsCdkStack', () => {
 	})
 
 	test('every Lambda function has an Errors > 0 alarm wired to AWS/Lambda metric', () => {
-		const t = createTemplate()
-		const json = t.toJSON() as {
+		const json = template.toJSON() as {
 			Resources?: Record<
 				string,
 				{
@@ -542,6 +635,15 @@ describe('Docker asset determinism (issue #692)', () => {
 		}
 	}
 
+	// 変更前のコピーの合成結果。どのコピーも元は同じ内容なので、1 回だけ合成して比較の基準にする。
+	let baselineKeysByDockerfile: Readonly<{ lambda: string; fargate: string }> | undefined
+	const baselineImageKeysByDockerfile = () =>
+		(baselineKeysByDockerfile ??= Object.freeze(withTemporarySystemDir(synthDockerImageKeysByDockerfile)))
+	const baselineImageKeys = (): string[] => {
+		const { lambda, fargate } = baselineImageKeysByDockerfile()
+		return [lambda, fargate].sort()
+	}
+
 	// system/ の一時コピー配下だけを書き換え、リポジトリ実ファイルは一切変更しない。
 	const writeTemporaryFile = (
 		systemDir: string,
@@ -598,7 +700,7 @@ describe('Docker asset determinism (issue #692)', () => {
 
 	test('Lambda-only edits leave the Fargate asset tag unchanged, and batch-only edits leave the Lambda asset tag unchanged', () => {
 		withTemporarySystemDir((systemDir) => {
-			const baseline = synthDockerImageKeysByDockerfile(systemDir)
+			const baseline = baselineImageKeysByDockerfile()
 			writeTemporaryFile(
 				systemDir,
 				path.join('cmd', 'lambda', 'sns_notify_discord', 'main.go'),
@@ -610,7 +712,7 @@ describe('Docker asset determinism (issue #692)', () => {
 		})
 
 		withTemporarySystemDir((systemDir) => {
-			const baseline = synthDockerImageKeysByDockerfile(systemDir)
+			const baseline = baselineImageKeysByDockerfile()
 			writeTemporaryFile(
 				systemDir,
 				path.join('cmd', 'batch', 'main.go'),
@@ -622,7 +724,7 @@ describe('Docker asset determinism (issue #692)', () => {
 		})
 
 		withTemporarySystemDir((systemDir) => {
-			const baseline = synthDockerImageKeysByDockerfile(systemDir)
+			const baseline = baselineImageKeysByDockerfile()
 			writeTemporaryFile(systemDir, 'Dockerfile.lambda', '# synthetic lambda dockerfile change\n')
 			const afterLambdaDocker = synthDockerImageKeysByDockerfile(systemDir)
 			expect(afterLambdaDocker.lambda).not.toBe(baseline.lambda)
@@ -630,7 +732,7 @@ describe('Docker asset determinism (issue #692)', () => {
 		})
 
 		withTemporarySystemDir((systemDir) => {
-			const baseline = synthDockerImageKeysByDockerfile(systemDir)
+			const baseline = baselineImageKeysByDockerfile()
 			writeTemporaryFile(systemDir, 'Dockerfile.fargate', '# synthetic fargate dockerfile change\n')
 			const afterFargateDocker = synthDockerImageKeysByDockerfile(systemDir)
 			expect(afterFargateDocker.fargate).not.toBe(baseline.fargate)
@@ -640,7 +742,7 @@ describe('Docker asset determinism (issue #692)', () => {
 
 	test('monthly writer source changes update both Docker asset tags', () => {
 		withTemporarySystemDir((systemDir) => {
-			const before = synthDockerImageKeys(systemDir)
+			const before = baselineImageKeys()
 			writeTemporaryFile(systemDir, path.join('core', 'repository', 'monthly_work.go'), '// synthetic source fingerprint change\n')
 			const after = synthDockerImageKeys(systemDir)
 			expect(before).toHaveLength(2)
@@ -704,7 +806,7 @@ describe('Docker asset determinism (issue #692)', () => {
 		'dockerImages keys unaffected by changes to $name',
 		({ rel, content }) => {
 			withTemporarySystemDir((systemDir) => {
-				const baselineKeys = synthDockerImageKeys(systemDir)
+				const baselineKeys = baselineImageKeys()
 				expect(baselineKeys.length).toBeGreaterThan(0)
 
 				writeTemporaryFile(systemDir, rel, content)

@@ -26,7 +26,7 @@ func main() {
 		os.Exit(1)
 	}
 
-	app, err := workspaceapp.NewWorkspaceApp(ctx, false, clientOption)
+	app, err := workspaceapp.NewWorkspaceAppWithoutMenu(ctx, clientOption)
 	if err != nil {
 		slog.Error("failed to init WorkspaceApp", logging.ErrorClassAttrs("workspace_init_failed", err)...)
 		os.Exit(1)

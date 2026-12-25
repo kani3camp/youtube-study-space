@@ -37,6 +37,8 @@ type WorkspaceApp struct {
 	replyFailures replyFailureNotice
 	// logReplyFailures が true なら、返信の失敗をオーナーへ直接知らせず、ERROR ログだけに残す（LogReplyFailures を参照）。
 	logReplyFailures bool
+	// organizeReplies は、OrganizeDB が席を確定した順にためた案内。PostOrganizeReplies が投稿する。
+	organizeReplies []organizeReply
 
 	ProcessedUserID                 string
 	ProcessedUserDisplayName        string
@@ -45,6 +47,8 @@ type WorkspaceApp struct {
 	ProcessedUserIsMember           bool
 
 	SortedMenuItems []repository.MenuDoc // メニューコードで昇順ソートして格納
+	// menuNotLoaded は、メニューを読まずに作った（NewWorkspaceAppWithoutMenu）ことを表す。メニューが0件であることと区別する。
+	menuNotLoaded bool
 
 	nowFunc func() time.Time // テストの時刻注入用
 
@@ -98,6 +102,9 @@ var ErrAborted = errors.New("aborted")
 // ErrUninitializedConstants は、config/constants に未設定の項目があるまま、人への確認なしで起動しようとしたことを表す。
 var ErrUninitializedConstants = errors.New("uninitialized constants")
 
+// ErrMenuNotLoaded は、メニューを読まずに作った WorkspaceApp で、メニューが要る処理をしようとしたことを表す。
+var ErrMenuNotLoaded = errors.New("menu is not loaded")
+
 // constantsCheck は、未設定の項目があったときの扱い。
 type constantsCheck int
 
@@ -110,26 +117,41 @@ const (
 	constantsCheckFail
 )
 
+// menuRequirement は、初期化でメニューを読むか。
+type menuRequirement bool
+
+const (
+	menuRequired    menuRequirement = true
+	menuNotRequired menuRequirement = false
+)
+
 // NewWorkspaceApp は WorkspaceApp を作る。interactive が true のときは、未設定の定数があれば標準入力で続けるかを確認する。
 func NewWorkspaceApp(ctx context.Context, interactive bool, clientOption option.ClientOption) (*WorkspaceApp, error) {
 	check := constantsCheckSkip
 	if interactive {
 		check = constantsCheckPrompt
 	}
-	return buildWorkspaceApp(ctx, check, "", clientOption)
+	return buildWorkspaceApp(ctx, check, menuRequired, "", clientOption)
+}
+
+// NewWorkspaceAppWithoutMenu は、メニューを読まずに WorkspaceApp を作る。未設定の定数の確認はしない。
+// チャットのコマンドも注文も扱わない入口（Lambda と日次バッチ）が、起動のたびにメニューの全件を読まないために使う。
+// メニューが要る処理（ProcessMessage と GetMenuItemByNumber）は ErrMenuNotLoaded で失敗する。
+func NewWorkspaceAppWithoutMenu(ctx context.Context, clientOption option.ClientOption) (*WorkspaceApp, error) {
+	return buildWorkspaceApp(ctx, constantsCheckSkip, menuNotRequired, "", clientOption)
 }
 
 // NewWorkspaceAppForProject は、Firestore の接続先を projectID に固定して WorkspaceApp を作る。確認はしない。
 // NewWorkspaceApp は環境変数 GOOGLE_CLOUD_PROJECT を認証情報より優先して接続先を決めるため、
 // 起動する側が接続先を照合済みのときは、こちらで照合した ID をそのまま使う。
 func NewWorkspaceAppForProject(ctx context.Context, projectID string, clientOption option.ClientOption) (*WorkspaceApp, error) {
-	return buildWorkspaceApp(ctx, constantsCheckSkip, projectID, clientOption)
+	return buildWorkspaceApp(ctx, constantsCheckSkip, menuRequired, projectID, clientOption)
 }
 
 // NewWorkspaceAppUnattended は、標準入力を一切使わず、Firestore の接続先を projectID に固定して WorkspaceApp を作る。
 // 未設定の定数があれば、待たずに ErrUninitializedConstants を含むエラーで失敗する。
 func NewWorkspaceAppUnattended(ctx context.Context, projectID string, clientOption option.ClientOption) (*WorkspaceApp, error) {
-	return buildWorkspaceApp(ctx, constantsCheckFail, projectID, clientOption)
+	return buildWorkspaceApp(ctx, constantsCheckFail, menuRequired, projectID, clientOption)
 }
 
 // newFirestoreController は、projectID が空なら従来どおり接続先を自動検出し、空でなければその ID に固定する。
@@ -185,7 +207,7 @@ func newDiscordBots(ctx context.Context, client repository.DBClient, credentials
 	return discordBots{alertOwner: alertOwner, alertModerators: alertModerators, logModerators: logModerators}, nil
 }
 
-func buildWorkspaceApp(ctx context.Context, check constantsCheck, projectID string, clientOption option.ClientOption) (_ *WorkspaceApp, err error) {
+func buildWorkspaceApp(ctx context.Context, check constantsCheck, menu menuRequirement, projectID string, clientOption option.ClientOption) (_ *WorkspaceApp, err error) {
 	if err := i18n.LoadLocaleFolderFS(); err != nil {
 		return nil, fmt.Errorf("in LoadLocaleFolderFS(): %w", err)
 	}
@@ -215,7 +237,7 @@ func buildWorkspaceApp(ctx context.Context, check constantsCheck, projectID stri
 
 	// YouTube live chatbot
 	slog.InfoContext(ctx, "initializing youtube live chat bot...")
-	liveChatBot, err := youtubebot.NewYoutubeLiveChatBot(credentialsDoc.YoutubeLiveChatID, firestoreController, ctx)
+	liveChatBot, err := youtubebot.NewYoutubeLiveChatBot(credentialsDoc, firestoreController, ctx)
 	if err != nil {
 		return nil, fmt.Errorf("in NewYoutubeLiveChatBot(): %w", err)
 	}
@@ -273,10 +295,13 @@ func buildWorkspaceApp(ctx context.Context, check constantsCheck, projectID stri
 	case constantsCheckSkip:
 	}
 
-	slog.InfoContext(ctx, "reading menu docs...")
-	sortedMenuItems, err := initRead(ctx, firestoreController.ReadAllMenuDocsOrderByCode)
-	if err != nil {
-		return nil, fmt.Errorf("in ReadAllMenuDocsOrderByCode(): %w", err)
+	var sortedMenuItems []repository.MenuDoc
+	if menu == menuRequired {
+		slog.InfoContext(ctx, "reading menu docs...")
+		sortedMenuItems, err = initRead(ctx, firestoreController.ReadAllMenuDocsOrderByCode)
+		if err != nil {
+			return nil, fmt.Errorf("in ReadAllMenuDocsOrderByCode(): %w", err)
+		}
 	}
 
 	return &WorkspaceApp{
@@ -287,6 +312,7 @@ func buildWorkspaceApp(ctx context.Context, check constantsCheck, projectID stri
 		alertModeratorsBot: discordBots.alertModerators,
 		logModeratorsBot:   discordBots.logModerators,
 		SortedMenuItems:    sortedMenuItems,
+		menuNotLoaded:      menu == menuNotRequired,
 		nowFunc:            nil,
 
 		transferCollectionHistoryFunc: nil,
@@ -364,10 +390,15 @@ func (app *WorkspaceApp) createWorkSegment(ctx context.Context, tx *firestore.Tr
 //
 // runAfterCommit で登録した処理は、コミットに成功した最後の試行で登録された分だけ、コミット後に実行される。
 // ロールバックされた試行やエラーで終わったトランザクションの登録分は実行されない。
+//
+// ctx が席数の調整の前提（withSeatControlPremise）を持つときだけ、f の前に同じトランザクションで前提を確かめる。
 func (app *WorkspaceApp) RunTransaction(ctx context.Context, f func(ctx context.Context, tx *firestore.Transaction) error) error {
 	var hooks *afterCommitHooks
 	err := app.Repository.FirestoreClient().RunTransaction(ctx, func(txCtx context.Context, tx *firestore.Transaction) error {
 		hooks = &afterCommitHooks{}
+		if err := app.verifySeatControlPremise(txCtx, tx); err != nil {
+			return err
+		}
 		return f(context.WithValue(txCtx, afterCommitHooksKey{}, hooks), tx)
 	})
 	if err != nil {
@@ -429,7 +460,7 @@ func (app *WorkspaceApp) GoroutineCheckLongTimeSitting(ctx context.Context) {
 
 		{
 			if err := app.CheckLongTimeSitting(ctx, true); err != nil {
-				app.MessageToOwnerWithError(context.WithoutCancel(ctx), "in CheckLongTimeSitting", err)
+				app.reportLongTimeSittingFailures(ctx, err)
 			}
 		}
 		if ctx.Err() != nil {
@@ -438,7 +469,7 @@ func (app *WorkspaceApp) GoroutineCheckLongTimeSitting(ctx context.Context) {
 		}
 		{
 			if err := app.CheckLongTimeSitting(ctx, false); err != nil {
-				app.MessageToOwnerWithError(context.WithoutCancel(ctx), "in CheckLongTimeSitting", err)
+				app.reportLongTimeSittingFailures(ctx, err)
 			}
 		}
 
@@ -451,6 +482,27 @@ func (app *WorkspaceApp) GoroutineCheckLongTimeSitting(ctx context.Context) {
 			slog.InfoContext(ctx, "stopped checking long time sitting", "reason", ctx.Err())
 			return
 		case <-timer.C:
+		}
+	}
+}
+
+// reportLongTimeSittingFailures は、居座りチェックの失敗をオーナーへ知らせる。
+// まとめて返された失敗は1件ずつ送る。1通にすると、Discord の文字数の上限を超えてすべて届かなくなることがある。
+// 止められた後は、送信の待ちが重なって Bot の停止の期限を超えないよう、残りを最初の1件と件数だけの1通にする。
+func (app *WorkspaceApp) reportLongTimeSittingFailures(ctx context.Context, err error) {
+	failures := []error{err}
+	if joined, ok := err.(interface{ Unwrap() []error }); ok { //nolint:errorlint // errors.Join の外側だけをほどく。
+		failures = joined.Unwrap()
+	}
+	for i, failure := range failures {
+		rest := len(failures) - i - 1
+		stopped := ctx.Err() != nil
+		if stopped && rest > 0 {
+			failure = fmt.Errorf("%w（停止するため、ほかの%d件の失敗は個別に知らせません）", failure, rest)
+		}
+		app.MessageToOwnerWithError(context.WithoutCancel(ctx), "in CheckLongTimeSitting", failure)
+		if stopped {
+			return
 		}
 	}
 }
@@ -542,6 +594,10 @@ func (app *WorkspaceApp) ProcessMessage(
 	isChatOwner bool,
 	isChatMember bool,
 ) error {
+	// メニュー番号の確認は、メニューが0件なら利用者に「番号の誤り」と返してしまうため、コマンドを読む前に止める。
+	if app.menuNotLoaded {
+		return ErrMenuNotLoaded
+	}
 	if userID == app.Configs.LiveChatBotChannelID {
 		return nil
 	}

@@ -18,7 +18,7 @@ aws sts get-caller-identity --profile プロファイル名
 
 - `pnpm build` compile typescript to js
 - `pnpm watch` watch and compile
-- `pnpm test` perform the jest unit tests（並列数は `jest.config.js` の `maxWorkers: 2` に制限している。ワーカー 1 つで約 4GB 使うため。実行中の一時ファイルは実行ごとの `cdk-jest-*` ディレクトリに集め、終了時に削除する。`kill -9` で中断すると残るので、その場合は自分の `cdk-jest-*` を手で消す）
+- `pnpm test` perform the jest unit tests（並列数は `jest.config.js` の `maxWorkers: 2` に制限している。最も重いテストファイルが約 2GB 使うため。型の検査は、jest がテストの前に一度だけ走らせる `tsc` が行う。`pnpm exec jest` のように直接起動したときも同じ。実行中の一時ファイルは実行ごとの `cdk-jest-*` ディレクトリに集め、終了時に削除する。`kill -9` で中断すると残るので、その場合は自分の `cdk-jest-*` を手で消す）
 - `pnpm cdk:bootstrap` 当該 AWS アカウント環境で初めての場合
 - `pnpm cdk:deploy` deploy this stack to your default AWS account/region
 - `pnpm cdk:diff` compare deployed stack with current state
@@ -737,9 +737,11 @@ Lambda 用アセット（`Dockerfile.lambda`）は `/cmd/batch` と `/Dockerfile
 ## 日次バッチと通知の運用メモ
 
 - 日次バッチ: EventBridge Scheduler が **00:00 JST** に `start_daily_batch` を実行 → Step Functions 起動。**SFN は先頭で 15 秒 Wait** したうえで ECS Fargate を直列実行（`reset-daily-total` → `update-rp` → `transfer-bq`）。
+- 手動の日次処理: `manual-reset-daily-total`・`manual-update-rp`・`manual-transfer-bq` の 3 つのステートマシンが、対応するジョブを 1 つずつ実行する。ジョブが失敗すると、定時の日次バッチと同じく、失敗の内容（`failure`）を付けた通知を 1 件送り、実行も失敗（`FAILED`）で終わる。
 - 定時実行では各ジョブの進捗・件数を CloudWatch Logs に記録し、全ジョブが成功したときに `BatchCompletionTopic` 経由で Discord へ完了を1件送信。
 - 失敗通知は SNS Topic 経由で `sns_notify_discord` Lambda が Discord へ送信。
-- Lambdaの Errors>0 と Step Functions ExecutionsFailed>0 のアラームをSNSに連携。
+- Lambdaの Errors>0 と、定時の日次バッチの Step Functions ExecutionsFailed>0・ExecutionsTimedOut>0 のアラームをSNSに連携。
+  - 全体の上限（3時間）に達した実行は、ジョブの失敗通知も `ExecutionsFailed` も出ないため、`ExecutionsTimedOut` のアラームで知らせる。
 - 主要出力（CfnOutput）:
   - `BatchClusterArn`, `DailyBatchTaskDefinitionArn`, `BatchSecurityGroupId`, `BatchPublicSubnetIds`, `BatchVpcId`, `DailyBatchStateMachineArn`
 - `AlarmEmail` パラメータにメールアドレスを指定すると、`AlarmsTopic` に Email subscription を追加する。未指定の場合は Email subscription を作らない。

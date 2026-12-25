@@ -73,6 +73,7 @@
 "owner" = "【{0}受信】\nチャンネルID: {1}\nチャンネル名: {2}\n\n{3}"   # 0: ReportCommand, 1: UserID, 2: UserDisplayName, 3: ReportOption.Message
 "moderators" = "【{0}受信】\nチャンネル名: `{1}`\nメッセージ: `{2}`"  # 0: ReportCommand, 1: UserDisplayName, 2: ReportOption.Message
 "alert" = "@{0} さん、管理者へメッセージを送信しました⚠" # 0: UserName
+"undelivered" = "@{0} さん、メッセージを送信できませんでした🙏 時間をおいてもう一度お試しください" # 0: UserName
 
 [command-kick]
 "kick" = "@{0} さん、{1}番席の{2}さんを退室させます。"
@@ -103,6 +104,8 @@
 "reply-work" = "自動退室までの時間を{0}分延長しました⏱️"
 "reply-break" = "休憩時間を{0}分延長しました。作業再開まで残り{1}分です☕"
 "reply" = "現在{0}分入室中、自動退室まで残り{1}分です⏳"
+# 退室の時刻を過ぎた作業中の席への !in・!change の返信の末尾にだけ足す: 0: MoreCommand
+"exit-due-hint" = "まもなく自動で退室します。続けるなら {0}"
 
 [command-break]
 "work-only" = "@{0} さん、作業中のみ使えるコマンドです🙏"

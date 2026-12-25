@@ -142,7 +142,7 @@ describe('production template match check', () => {
 	})
 
 	// README の手順と同じ呼び出し方（pnpm スクリプト経由）で確かめる。pnpm は非ゼロの終了コードを 1 にまとめるため、
-	// 不一致と入力不正は出力行で区別する。
+	// 不一致と入力不正は出力行で区別する。入力不正の終了コードと出力行は、同じ入口を直接呼ぶ上のテストで確かめる。
 	test('published pnpm script exits zero only on match and prints only the fixed result line', () => {
 		const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'template-match-pnpm-'))
 		try {
@@ -175,11 +175,6 @@ describe('production template match check', () => {
 			expect(mismatched.status).not.toBe(0)
 			expect(mismatched.stdout).toBe('')
 			expect(mismatched.stderr).toBe('TEMPLATE_MISMATCH\n')
-
-			const invalid = run(synthesizedFile, synthesizedFile)
-			expect(invalid.status).not.toBe(0)
-			expect(invalid.stdout).toBe('')
-			expect(invalid.stderr).toBe('TEMPLATE_INPUT_INVALID\n')
 		} finally {
 			fs.rmSync(dir, { recursive: true, force: true })
 		}
