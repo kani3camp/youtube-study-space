@@ -1,5 +1,6 @@
 import { act, renderHook } from '@testing-library/react'
 import { onSnapshot } from 'firebase/firestore'
+import { StrictMode } from 'react'
 import {
 	getMonitorFirestoreRetryDelay,
 	MONITOR_FIRESTORE_RETRY_MAX_DELAY_MS,
@@ -65,6 +66,13 @@ const latestSubscriptions = () => {
 	}
 	return latest
 }
+
+/** 止めていない購読 */
+const liveSubscriptionPaths = () =>
+	firestoreMocks.subscriptions
+		.filter(({ unsubscribe }) => unsubscribe.mock.calls.length === 0)
+		.map(({ path }) => path)
+		.sort()
 
 type SnapshotOverrides = {
 	fromCache?: boolean
@@ -402,12 +410,39 @@ describe('useMonitorFirestoreData recovery', () => {
 		act(() => {
 			latestSubscriptions().get('menu')?.fail({ code: 'unavailable' })
 		})
+		expect(vi.getTimerCount()).toBe(1)
 		view.unmount()
+		expect(vi.getTimerCount()).toBe(0)
 
 		act(() => {
 			vi.advanceTimersByTime(MONITOR_FIRESTORE_RETRY_MAX_DELAY_MS * 2)
 		})
 		expect(firestoreMocks.subscriptions).toHaveLength(5)
+	})
+
+	test('keeps exactly one live subscription per read through repeated failures, and leaves nothing behind on unmount', () => {
+		const view = renderHook(() => useMonitorFirestoreData())
+		for (let failures = 0; failures < 100; failures += 1) {
+			failAndResubscribe()
+			expect(liveSubscriptionPaths()).toEqual([...readPaths].sort())
+			emitAllSnapshots()
+			expect(view.result.current.readFailure).toBeNull()
+		}
+
+		view.unmount()
+		expect(liveSubscriptionPaths()).toEqual([])
+		expect(vi.getTimerCount()).toBe(0)
+	})
+
+	test('leaves one live subscription per read when StrictMode mounts twice', () => {
+		const view = renderHook(() => useMonitorFirestoreData(), {
+			wrapper: StrictMode,
+		})
+		expect(firestoreMocks.subscriptions).toHaveLength(readPaths.length * 2)
+		expect(liveSubscriptionPaths()).toEqual([...readPaths].sort())
+
+		view.unmount()
+		expect(liveSubscriptionPaths()).toEqual([])
 	})
 })
 
