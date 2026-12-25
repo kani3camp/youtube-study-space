@@ -359,6 +359,11 @@ func (l *chatLoop) run(ctx, stopCtx context.Context) {
 	// NOTE: ここで Firestore から読み直すと、保存は済んだのに応答だけ失われていたとき、処理していないページを飛ばしてしまう。
 	var held *heldPage
 
+	// lastSaved は、最後に保存できた取得位置。
+	// unsureSaves は、保存の失敗が返ったことのある取得位置。応答だけが失われた保存は、後の保存より遅れて書き込まれることがある。
+	var lastSaved repository.LiveChatPosition
+	unsureSaves := map[repository.LiveChatPosition]bool{}
+
 	for stopCtx.Err() == nil {
 		// max_seatsを変えるか確認
 		if timeutil.JstNow().After(lastCheckedDesiredMaxSeats.Add(l.maxSeatsInterval)) {
@@ -387,6 +392,13 @@ func (l *chatLoop) run(ctx, stopCtx context.Context) {
 			}
 			pageTokenNotice.succeeded(ctx, time.Now())
 
+			// 遅れて書き込まれた古い位置から取得すると、処理済みの発言をもう一度処理してしまうため、最後に保存できた位置から続ける。
+			// ほかの位置（返信側が切り替えた新しい配信など）には、そのまま従う。
+			if from != lastSaved && unsureSaves[from] {
+				slog.WarnContext(ctx, "ignored a page token written late by a failed save")
+				from = lastSaved
+			}
+
 			// 席数の確認や取得位置の読み取りの間に停止の合図を受けたら、新しく取得しない。
 			if stopCtx.Err() != nil {
 				break
@@ -408,13 +420,15 @@ func (l *chatLoop) run(ctx, stopCtx context.Context) {
 
 		// 次の取得位置を保存できたときだけ、ページのメッセージを処理する。
 		var saveRetryInterval time.Duration
-		if err := l.app.SaveLiveChatPosition(ctx, page.Next); err != nil {
+		if err := saveLiveChatPosition(ctx, l.app, page.Next); err != nil {
 			saveNotice.failed(ctx, err)
+			unsureSaves[page.Next] = true
 			held = &heldPage{from: from, page: page, fetchedAt: lastChatFetched}
 			saveRetryInterval = time.Duration(CalculateRetryIntervalSec(RetryIntervalCalculationBase, saveNotice.count)) * time.Second
 		} else {
 			// 復旧の通知には、保存が成功した時刻を渡す（持っていたページの取得時刻ではない）。
 			saveNotice.succeeded(ctx, time.Now())
+			lastSaved = page.Next
 			held = nil
 			processLiveChatPage(ctx, l.app, l.ngWordConfig(), l.treatAllChatAsMembers, page)
 		}
@@ -467,6 +481,20 @@ func readLiveChatPosition(stopCtx context.Context, app chatApp) (repository.Live
 		return repository.LiveChatPosition{}, fmt.Errorf("get live chat position: %w", err)
 	}
 	return position, nil
+}
+
+// savePositionTimeout は、取得位置の保存1回の期限。応答が返らない間も、続けて失敗したことを1分以内に知らせ、
+// 停止の合図を受けたときに、取得元の位置を戻す保存（restorePositionTimeout）と合わせても強制終了の期限（drainTimeout）の半分で済む長さにする。
+const savePositionTimeout = 20 * time.Second
+
+// saveLiveChatPosition は、取得位置を期限つきで保存する。エラーが返っても、保存されていないとは限らない。
+func saveLiveChatPosition(ctx context.Context, app chatApp, position repository.LiveChatPosition) error {
+	ctx, cancel := context.WithTimeout(ctx, savePositionTimeout)
+	defer cancel()
+	if err := app.SaveLiveChatPosition(ctx, position); err != nil {
+		return fmt.Errorf("save live chat position: %w", err)
+	}
+	return nil
 }
 
 // fetchLiveChatPage は position からチャットを1ページ取得する。メッセージは処理しない。
