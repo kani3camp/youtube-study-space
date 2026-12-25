@@ -184,6 +184,23 @@ describe('SeatBox text fitting', () => {
 		},
 	)
 
+	test.each([
+		['a truncated work name on a general seat', 92, {}, true],
+		['a work name that fits on a general seat', 64, {}, false],
+		['a truncated work name on a member seat', 92, memberSeat, false],
+	])(
+		'leaves room for the ellipsis only for %s',
+		(_, height, props, hasRoom) => {
+			vi.spyOn(Element.prototype, 'scrollHeight', 'get').mockReturnValue(height)
+			vi.spyOn(Element.prototype, 'clientHeight', 'get').mockReturnValue(61)
+			renderSeat({ work_name: '応用情報技術者試験の午後問題を演習する' }, props)
+			const { paddingRight } = getComputedStyle(
+				screen.getByTestId('seat-work-name'),
+			)
+			expect((Number.parseFloat(paddingRight) || 0) > 0).toBe(hasRoom)
+		},
+	)
+
 	test('stops measuring after the person leaves', () => {
 		const fonts = new EventTarget()
 		Object.defineProperty(document, 'fonts', {

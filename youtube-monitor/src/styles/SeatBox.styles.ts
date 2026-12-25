@@ -218,6 +218,15 @@ export const workName = css`
 	text-wrap: balance;
 `
 
+/**
+ * 中央ぞろえの行では、「…」は行をそろえた後に付くため、右に最大で半文字はみ出す。
+ * 折り返しの幅を変えずに切り取る範囲を右へ広げ、広げた分の半分だけ全体を左へ寄せる。
+ */
+export const ellipsisSpace = css`
+	width: 100%;
+	padding-right: 0.5em;
+`
+
 export const nameRow = css`
 	max-width: 100%;
 	display: flex;
