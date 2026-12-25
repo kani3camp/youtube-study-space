@@ -39,7 +39,11 @@ function loaded(error: string | null = null): MemoryState {
 		receivedAt: null,
 	}
 }
-function show(state: MemoryState, retryWait?: () => number) {
+function show(
+	state: MemoryState,
+	retryWait?: () => number,
+	refresh: () => void = () => {},
+) {
 	const router = createRouter({
 		routeTree: createRootRoute(),
 		history: createMemoryHistory(),
@@ -47,23 +51,67 @@ function show(state: MemoryState, retryWait?: () => number) {
 	container = document.createElement('div')
 	document.body.appendChild(container)
 	root = createRoot(container)
-	act(() => {
-		root?.render(
-			<RouterContextProvider router={router}>
-				<MyPageView
-					state={state}
-					refresh={() => {}}
-					logout={() => {}}
-					cookieSettings={() => {}}
-					liveURL={null}
-					retryWait={retryWait}
-				/>
-			</RouterContextProvider>,
-		)
-	})
+	const update = (next: MemoryState) =>
+		act(() => {
+			root?.render(
+				<RouterContextProvider router={router}>
+					<MyPageView
+						state={next}
+						refresh={refresh}
+						logout={() => {}}
+						cookieSettings={() => {}}
+						liveURL={null}
+						retryWait={retryWait}
+					/>
+				</RouterContextProvider>,
+			)
+		})
+	update(state)
+	return update
 }
 const refreshButton = () =>
 	document.querySelector<HTMLButtonElement>('.refresh-button')
+
+describe('refresh for keyboard and screen reader users', () => {
+	const note = () =>
+		document.querySelector('header [role="status"]')?.textContent
+
+	it('keeps focus, ignores presses while running and announces the result', () => {
+		const refresh = vi.fn()
+		const update = show(loaded(), undefined, refresh)
+		const button = refreshButton()
+		button?.focus()
+		act(() => button?.click())
+		update({ ...loaded(), busy: true })
+		expect(document.activeElement).toBe(button)
+		expect(button?.getAttribute('aria-disabled')).toBe('true')
+		expect(note()).toBe('更新しています…')
+		act(() => button?.click())
+		expect(refresh).toHaveBeenCalledTimes(1)
+		update(loaded())
+		expect(document.activeElement).toBe(button)
+		expect(note()).toBe('更新しました。')
+		update({ ...loaded(), busy: true })
+		expect(note()).toBe('')
+		update(loaded())
+		expect(note()).toBe('')
+	})
+
+	it('stays silent for periodic refreshes and never reports success after a failure', () => {
+		const update = show(loaded())
+		update({ ...loaded(), busy: true })
+		expect(note()).toBe('')
+		update(loaded())
+		expect(note()).toBe('')
+		act(() => refreshButton()?.click())
+		update({ ...loaded(), busy: true })
+		update(loaded('TEMPORARY_UNAVAILABLE'))
+		expect(note()).toBe('')
+		expect(document.querySelector('main .notice')?.textContent).toContain(
+			'最新の情報に更新できませんでした。',
+		)
+	})
+})
 
 describe('refresh while it cannot run', () => {
 	it('offers a reload instead of an endless loading state when no fetch starts', () => {
