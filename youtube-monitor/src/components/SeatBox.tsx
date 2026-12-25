@@ -35,11 +35,13 @@ export type SeatProps = {
 	isUsed: boolean
 	memberOnly: boolean
 	hoursRemaining: number
-	minutesRemaining: number
+	/** 分からないときは null。時間を出さない。 */
+	minutesRemaining: number | null
 	hoursElapsed: number
-	minutesElapsed: number
-	/** 予定の時間のうち、過ぎた割合（0〜1） */
-	elapsedRatio: number
+	/** 分からないときは null。時間を出さない。 */
+	minutesElapsed: number | null
+	/** 予定の時間のうち、過ぎた割合（0〜1）。分からないときは null */
+	elapsedRatio: number | null
 	processingSeat: Seat | undefined
 	seatPosition: {
 		x: number
@@ -172,7 +174,7 @@ const SeatBox: FC<SeatProps> = (props) => {
 	const menuImageRetry = useImageRetry(
 		orderedImageSrc,
 		orderedImageSrc &&
-			`${seat?.user_id}|${seat?.entered_at.seconds}|${orderedImageSrc}`,
+			`${seat?.user_id}|${seat?.entered_at?.seconds}|${orderedImageSrc}`,
 	)
 	if (isUsed && seat === undefined) {
 		throw new Error(
@@ -311,25 +313,29 @@ const SeatBox: FC<SeatProps> = (props) => {
 					</div>
 					<div css={styles.memberTime}>
 						<div css={styles.memberTimeTrack}>
-							<div
-								css={styles.memberTimeProgress}
-								data-testid="seat-time-progress"
-								style={{
-									width: `${100 * props.elapsedRatio}%`,
-								}}
-							/>
+							{props.elapsedRatio !== null && (
+								<div
+									css={styles.memberTimeProgress}
+									data-testid="seat-time-progress"
+									style={{
+										width: `${100 * props.elapsedRatio}%`,
+									}}
+								/>
+							)}
 						</div>
 						<div css={styles.memberTimeLabels}>
 							<div>
-								{formatDuration(props.hoursElapsed, props.minutesElapsed)}
+								{props.minutesElapsed !== null &&
+									formatDuration(props.hoursElapsed, props.minutesElapsed)}
 							</div>
 							<div>
-								{t('seat.remaining', {
-									time: formatDuration(
-										props.hoursRemaining,
-										props.minutesRemaining,
-									),
-								})}
+								{props.minutesRemaining !== null &&
+									t('seat.remaining', {
+										time: formatDuration(
+											props.hoursRemaining,
+											props.minutesRemaining,
+										),
+									})}
 							</div>
 						</div>
 					</div>

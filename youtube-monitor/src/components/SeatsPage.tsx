@@ -1,6 +1,6 @@
 import { type FC, useEffect, useMemo, useReducer } from 'react'
 import { Constants } from '../lib/constants'
-import { getElapsedRatio } from '../lib/seat-time'
+import { getSeatTimes } from '../lib/seat-time'
 import * as styles from '../styles/SeatsPage.styles'
 import type { Seat, SeatState as SeatStateValue } from '../types/api'
 import type { RoomLayout } from '../types/room-layout'
@@ -101,6 +101,7 @@ const SeatsPage: FC<SeatsPageProps> = ({
 		[roomLayout.partition_shapes, roomLayout.partitions, roomLayout.room_shape],
 	)
 
+	const now = Date.now()
 	// ページ切替のたびに経過時間も更新する。空席には別席の利用者情報を渡さない。
 	const seatList = roomLayout.seats.map((_seat, index) => {
 		const globalSeatId = firstSeatId + index
@@ -108,25 +109,6 @@ const SeatsPage: FC<SeatsPageProps> = ({
 			(seat) => seat.seat_id === globalSeatId,
 		)
 		const isUsed = processingSeat !== undefined
-		const minutesElapsed = processingSeat
-			? Math.floor(
-					(Date.now() - processingSeat.entered_at.toMillis()) / 1000 / 60,
-				)
-			: 0
-		const hoursElapsed = processingSeat ? Math.floor(minutesElapsed / 60) : 0
-		const minutesRemaining = processingSeat
-			? Math.floor((processingSeat.until.toMillis() - Date.now()) / 1000 / 60)
-			: 0
-		const hoursRemaining = processingSeat
-			? Math.floor(minutesRemaining / 60)
-			: 0
-		const elapsedRatio = processingSeat
-			? getElapsedRatio(
-					processingSeat.entered_at.toMillis(),
-					processingSeat.until.toMillis(),
-					Date.now(),
-				)
-			: 0
 
 		return (
 			<SeatBox
@@ -137,11 +119,7 @@ const SeatsPage: FC<SeatsPageProps> = ({
 				processingSeat={processingSeat}
 				seatPosition={seatPositions[index]}
 				seatShape={seatShape}
-				minutesElapsed={minutesElapsed}
-				hoursElapsed={hoursElapsed}
-				minutesRemaining={minutesRemaining}
-				hoursRemaining={hoursRemaining}
-				elapsedRatio={elapsedRatio}
+				{...getSeatTimes(processingSeat, now)}
 				menuImageMap={menuImageMap}
 			/>
 		)

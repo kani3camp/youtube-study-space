@@ -97,21 +97,28 @@ type SeatsSnapshotLike = {
  * `seats` / `member-seats` コレクションのスナップショットを、座席配列に変換して通知する関数を作る。
  * onSnapshot の next コールバック内の例外はエラーコールバックに転送されないため、
  * data() が例外を投げた場合は onReadError に通知する。
- * 外見だけが読めない席は、人数と席番号が変わらないよう、外見なしで残す。席番号と理由は、
- * その席の外見が読めない間に1回だけ console に出す。
+ * 外見や時刻が読めない席は、人数と席番号が変わらないよう、それらなしで残す。席番号と理由は、
+ * 読めない間に1回だけ console に出す。
  */
 export const createSeatsSnapshotHandler = (
 	collectionName: 'seats' | 'member-seats',
 ) => {
-	let reportedSeatIds = new Set<number>()
+	let reportedProblems = new Set<string>()
 
 	return (
 		snapshot: SeatsSnapshotLike,
 		onSeats: (seats: Seat[]) => void,
 		onReadError: (error: unknown) => void,
 	): void => {
-		const unreadableSeatIds = new Set<number>()
-		const readSeat = (doc: { data: () => Seat }): Seat => {
+		const problems = new Set<string>()
+		const report = (seat: Seat, problem: string) => {
+			const message = `Showing ${collectionName}/${seat.seat_id} without its ${problem}`
+			if (!reportedProblems.has(message)) {
+				console.error(message)
+			}
+			problems.add(message)
+		}
+		const readWithoutAppearance = (doc: { data: () => Seat }): Seat => {
 			try {
 				return doc.data()
 			} catch (error) {
@@ -119,14 +126,20 @@ export const createSeatsSnapshotHandler = (
 					throw error
 				}
 				const { seat, issue } = error
-				unreadableSeatIds.add(seat.seat_id)
-				if (!reportedSeatIds.has(seat.seat_id)) {
-					console.error(
-						`Showing ${collectionName}/${seat.seat_id.toString()} without its appearance (${issue})`,
-					)
-				}
+				report(seat, `appearance (${issue})`)
 				return seat
 			}
+		}
+		const readSeat = (doc: { data: () => Seat }): Seat => {
+			const seat = readWithoutAppearance(doc)
+			const missingTimes = [
+				seat.entered_at === null && 'entered-at',
+				seat.until === null && 'until',
+			].filter(Boolean)
+			if (missingTimes.length > 0) {
+				report(seat, `time (${missingTimes.join(', ')})`)
+			}
+			return seat
 		}
 
 		let seats: Seat[]
@@ -137,7 +150,7 @@ export const createSeatsSnapshotHandler = (
 			onReadError(error)
 			return
 		}
-		reportedSeatIds = unreadableSeatIds
+		reportedProblems = problems
 		onSeats(seats)
 	}
 }
