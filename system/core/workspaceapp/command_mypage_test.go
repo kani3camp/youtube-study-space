@@ -131,9 +131,9 @@ func TestProcessMessage_MyPage_DisabledKeepsPreviousBehavior(t *testing.T) {
 			}
 			assert.Empty(t, h.takePosts(), "コマンドの存在を見せない")
 
-			// `!my page` は今までどおり、項目なしの `!my` と同じ案内になる。
+			// `!my page` は知らない項目を付けた `!my` と同じ案内になる。
 			h.send(t, "user_a", "!my page")
-			h.send(t, "user_a", "!my")
+			h.send(t, "user_a", "!my unknown")
 			warn := i18nmsg.CommandOptionWarn("テストユーザー")
 			assert.Equal(t, []string{warn, warn}, h.takePosts())
 		})
@@ -201,4 +201,31 @@ func TestConfigureMyPageEntryURL_Logging(t *testing.T) {
 
 		assert.NotContains(t, logs.String(), "utm_")
 	})
+}
+
+// 項目を付けない `!my` にだけ、記録の見方と設定の変え方を案内する。
+func TestProcessMessage_MyWithoutArgsRepliesGuide(t *testing.T) {
+	const guide = "@テストユーザー さん、記録を見るときは「!info」、設定（ふだんの作業時間など）を変えるときは「!my min 60」のように送ってください📊"
+	warn := "@テストユーザー さん、オプションが正しく指定されているか確認してください🙏"
+	for message, want := range map[string]string{
+		"!my":     guide,
+		"！ＭＹ":     "",
+		"！my　":    guide,
+		"! MY":    guide,
+		"!my foo": warn,
+		"!my 60":  warn,
+	} {
+		t.Run(message, func(t *testing.T) {
+			h := newMissingPrefixHintHarness(t)
+
+			h.send(t, "user_a", message)
+
+			if want == "" {
+				assert.Empty(t, h.takePosts())
+				return
+			}
+			assert.Equal(t, []string{want}, h.takePosts())
+			assert.LessOrEqual(t, utf8.RuneCountInString(want)+100, youtubebot.MaxLiveChatMessageLength, "長い表示名でも1投稿に収まる")
+		})
+	}
 }

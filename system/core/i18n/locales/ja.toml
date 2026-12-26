@@ -56,7 +56,6 @@
 [command-user-info]
 "base" = "@{0} さん ［⏱️本日の作業時間：{1}］ ［📊累計作業時間：{2}］" # 0: Username, 1: Daily Total Time, 2: Total Time
 "streak" = "［🏃連続{0}日目］" # 0: 連続の何日目か（日本時間の日付で数える）
-"streak-none" = "［🏃連続日数：なし］"
 "default-work-off" = "［⏱️デフォルト作業時間：なし］"
 "default-work" = "［⏱️デフォルト作業時間：{0}分］" # 0: Value
 "favorite-color-off" = "［🎨お気に入りカラー：なし］"
@@ -84,6 +83,8 @@
 "block" = "@{0} さん、{1}番席の{2}さんをブロックします。"
 
 [command-my]
+# 項目を付けない「!my」への案内: 0: Username, 1: InfoCommand, 2: MyCommand
+"guide" = "@{0} さん、記録を見るときは「{1}」、設定（ふだんの作業時間など）を変えるときは「{2} min 60」のように送ってください📊"
 "reset-default-work" = "デフォルト作業時間をリセットしました🔄"
 "set-default-work" = "デフォルト作業時間を{0}分に設定しました⏱️"
 "reset-favorite-color" = "お気に入りカラーをリセットしました🎨"
