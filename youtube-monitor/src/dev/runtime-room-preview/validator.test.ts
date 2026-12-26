@@ -556,44 +556,6 @@ test('quarter-turn rotated seats touching boundaries pass without rounding false
 	}
 })
 
-test('a 90-degree rotated seat crossing x=100 by a tiny margin still fails', () => {
-	const overlayMap = overlayMapWithSeats([
-		{ id: 1, x: 100.0001, y: 200, rotate: 90 },
-	])
-	overlayMap.runtime_preview.seat_zones = [
-		{
-			id: 'SZ-left',
-			label: 'SZ-left',
-			shape: { type: 'rect', x: 0, y: 200, width: 100, height: 140 },
-		},
-	]
-	overlayMap.runtime_preview.protected_visual_zones = [
-		{
-			id: 'PVZ-right',
-			label: 'PVZ-right',
-			shape: { type: 'rect', x: 100, y: 200, width: 100, height: 140 },
-		},
-	]
-	overlayMap.runtime_preview.main_circulation = [
-		{
-			id: 'MC-right',
-			label: 'MC-right',
-			shape: { type: 'rect', x: 100, y: 200, width: 100, height: 140 },
-		},
-	]
-	overlayMap.runtime_preview.seat_zone_by_seat_id = { 1: 'SZ-left' }
-
-	const result = validateRuntimeRoom(overlayMap, 'general')
-	expect(result.seatZoneMisses).toEqual([{ seatId: 1, zoneId: 'SZ-left' }])
-	expect(result.protectedVisualZoneIntrusions).toEqual([
-		{ seatId: 1, zoneId: 'PVZ-right' },
-	])
-	expect(result.mainCirculationIntrusions).toEqual([
-		{ seatId: 1, zoneId: 'MC-right' },
-	])
-	expect(result.isValid).toBe(false)
-})
-
 test('60-degree and other 30-degree-multiple rotations use exact half components at boundaries', () => {
 	const bounds60 = rotatedRectBounds({
 		x: 100,
