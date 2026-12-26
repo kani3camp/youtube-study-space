@@ -82,6 +82,7 @@ async function show(
 		open?: (month: string | null) => void
 		retry?: () => void
 		blocked?: string
+		pastMonths?: boolean
 	} = {},
 ) {
 	const router = createRouter({
@@ -93,6 +94,7 @@ async function show(
 			<MonthCardsView
 				state={state}
 				blocked={actions.blocked ?? null}
+				pastMonths={actions.pastMonths ?? false}
 				open={actions.open ?? (() => {})}
 				retry={actions.retry ?? (() => {})}
 			/>
@@ -228,7 +230,10 @@ describe('month navigation and failures', () => {
 
 	it('says a past month cannot be opened only after it was refused', async () => {
 		const open = vi.fn()
-		await show(stateOf(fixture, { previous: '2026-09' }), { open })
+		await show(stateOf(fixture, { previous: '2026-09' }), {
+			open,
+			pastMonths: true,
+		})
 		expect(text()).not.toContain(PAST_MONTH_NOTICE)
 		await click(byLabel('前の月'))
 		expect(open).toHaveBeenCalledWith('2026-09')
@@ -239,7 +244,7 @@ describe('month navigation and failures', () => {
 				gated: true,
 				next: '2026-10',
 			}),
-			{ open },
+			{ open, pastMonths: true },
 		)
 		expect(text()).toContain(PAST_MONTH_NOTICE)
 		expect(container?.querySelector('.month-calendar')).toBeNull()
@@ -367,6 +372,11 @@ describe('feature switch', () => {
 		).toHaveLength(1)
 		const added = on.grid.querySelectorAll('.month-card')
 		expect(added).toHaveLength(1)
+		// サーバーが誰にも今月より前の月を許可しない間は、移動のボタンを出さない。
+		expect(added[0].querySelector('.month-name')?.textContent).toBe(
+			'2026年10月',
+		)
+		expect(added[0].querySelector('.month-button')).toBeNull()
 		for (const card of added) card.remove()
 		// 足したカードを除けば、有効にしたときも既存の画面は変わらない。
 		expect(container?.innerHTML).toBe(before)

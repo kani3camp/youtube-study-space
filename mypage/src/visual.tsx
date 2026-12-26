@@ -74,8 +74,9 @@ const september = syntheticMonth(
 
 // 月の記録の表示確認。?months= を付けたときだけ出す。今月より前の月は premium のときだけ見せる。
 function VisualMonths({ mode }: { mode: string }) {
+	const pastMonths = ['past', 'gated', 'past-failure'].includes(mode)
 	const [month, setMonth] = useState<string | null>(
-		['past', 'gated', 'past-failure'].includes(mode) ? '2026-09' : null,
+		pastMonths ? '2026-09' : null,
 	)
 	const premium = mode === 'past'
 	const current = structuredClone(october)
@@ -121,6 +122,7 @@ function VisualMonths({ mode }: { mode: string }) {
 		<MonthCardsView
 			state={state}
 			blocked={null}
+			pastMonths={pastMonths}
 			open={(target) => setMonth(target === '2026-10' ? null : target)}
 			retry={() => {}}
 		/>
