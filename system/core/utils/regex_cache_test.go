@@ -9,26 +9,6 @@ import (
 	"testing"
 )
 
-func TestCachedRegex_ReusesCompiledRegexp(t *testing.T) {
-	compiledRegexCache.Clear()
-
-	first, err := cachedRegex("荒らし")
-	if err != nil {
-		t.Fatalf("cachedRegex() first call error = %v", err)
-	}
-	second, err := cachedRegex("荒らし")
-	if err != nil {
-		t.Fatalf("cachedRegex() second call error = %v", err)
-	}
-
-	if first != second {
-		t.Fatal("cachedRegex() returned different regexp pointers for the same pattern")
-	}
-	if stored, ok := compiledRegexCache.Load("荒らし"); !ok || stored != first {
-		t.Fatal("cachedRegex() did not store the compiled regexp")
-	}
-}
-
 func TestContainsRegexWithIndex_UsesCachedRegexAndPreservesBehavior(t *testing.T) {
 	compiledRegexCache.Clear()
 

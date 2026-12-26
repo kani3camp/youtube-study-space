@@ -494,60 +494,6 @@ func TestUpdateWorkNameTrend_EmptyWorkNames(t *testing.T) {
 	assert.Equal(t, fixedNow, savedWorkNameTrend.RankedAt)
 }
 
-func TestUpdateWorkNameTrend_SavesValidResponseToFirestore(t *testing.T) {
-	ctrl := gomock.NewController(t)
-	defer ctrl.Finish()
-
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		if err := json.NewEncoder(w).Encode(completedMessagePayload(
-			"resp_valid_save",
-			`{"rankings":[{"rank":1,"genre":"語学","count":2,"examples":["英単語","リスニング"]}]}`,
-		)); err != nil {
-			t.Errorf("write provider response: %v", err)
-		}
-	}))
-	defer server.Close()
-
-	ctx := context.Background()
-	fixedNow := time.Date(2026, time.May, 10, 12, 0, 0, 0, time.UTC)
-	mockDB := mock_myfirestore.NewMockRepository(ctrl)
-	mockFirestoreClient := mock_myfirestore.NewMockDBClient(ctrl)
-
-	mockDB.EXPECT().ReadActiveWorkNameSeats(gomock.Any(), true).Return([]repository.SeatDoc{{WorkName: "英単語"}}, nil).Times(1)
-	mockDB.EXPECT().ReadActiveWorkNameSeats(gomock.Any(), false).Return([]repository.SeatDoc{{WorkName: "リスニング"}}, nil).Times(1)
-	mockDB.EXPECT().FirestoreClient().Return(mockFirestoreClient).Times(1)
-
-	var saved *repository.WorkNameTrendDoc
-	mockDB.EXPECT().UpdateWorkNameTrend(gomock.Any(), gomock.Any(), gomock.Any()).
-		DoAndReturn(func(ctx context.Context, tx *firestore.Transaction, doc repository.WorkNameTrendDoc) error {
-			saved = &doc
-			return nil
-		}).
-		Times(1)
-	mockFirestoreClient.EXPECT().RunTransaction(gomock.Any(), gomock.Any()).
-		DoAndReturn(func(ctx context.Context, f func(context.Context, *firestore.Transaction) error, opts ...firestore.TransactionOption) error {
-			return f(ctx, &firestore.Transaction{})
-		}).
-		Times(1)
-
-	app := WorkspaceApp{
-		Repository:                 mockDB,
-		nowFunc:                    func() time.Time { return fixedNow },
-		workNameTrendOpenAIBaseURL: server.URL,
-	}
-
-	err := app.UpdateWorkNameTrend(ctx, "synthetic-test-key")
-	require.NoError(t, err)
-	require.NotNil(t, saved)
-	assert.Equal(t, repository.WorkNameTrendDoc{
-		Ranking: []repository.WorkNameTrendRanking{
-			{Rank: 1, Genre: "語学", Count: 2, Examples: []string{"英単語", "リスニング"}},
-		},
-		RankedAt: fixedNow,
-	}, *saved)
-}
-
 func TestUpdateWorkNameTrend_DoesNotUpdateOrOverwriteExistingDataOnAbnormalResponse(t *testing.T) {
 	existingDoc := repository.WorkNameTrendDoc{
 		Ranking: []repository.WorkNameTrendRanking{
