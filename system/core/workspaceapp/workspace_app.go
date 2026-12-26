@@ -604,7 +604,8 @@ func (app *WorkspaceApp) ProcessMessage(
 	if userID == app.Configs.LiveChatBotChannelID {
 		return nil
 	}
-	app.reportUnreadCommandsOfPastDay(ctx)
+	receivedAt := app.currentTime()
+	app.reportUnreadCommandsOfPastDay(ctx, receivedAt)
 	// この発言の処理中に届く答えは、この発言の後で済ませる。先に届いていた分だけを数えておく。
 	arrivedResults := len(app.EntryTimeResults())
 	if !app.Configs.Constants.YoutubeMembershipEnabled {
@@ -709,7 +710,7 @@ func (app *WorkspaceApp) ProcessMessage(
 	}
 
 	if commandDetails.CommandType == utils.InvalidCommand {
-		app.countUnreadCommand(commandString, user)
+		app.countUnreadCommand(commandString, user, receivedAt)
 	} else {
 		// 本人の前の入室が AI の答えを待っていれば、発言の順番を守るため先に済ませる。
 		app.enterWaitingOf(ctx, userID)
