@@ -302,6 +302,21 @@ describe('private MyPage memory', () => {
 			memory.dispose()
 		})
 
+		it('集計が欠けた後に端末の時計が同じ日の中で戻っても、次の定期取得で全項目を取り直す', async () => {
+			vi.setSystemTime(new Date('2026-10-06T03:00:00Z'))
+			const load = vi
+				.fn()
+				.mockResolvedValueOnce(historyDown('2026-10-06T03:00:00Z'))
+				.mockResolvedValue(full('2026-10-06T03:05:00Z'))
+			const memory = new MyPageMemory(load, async () => {})
+			memory.setIdentity('synthetic')
+			await settle()
+			vi.setSystemTime(new Date('2026-10-06T02:00:00Z'))
+			await vi.advanceTimersByTimeAsync(5 * 60_000)
+			expect(flags(load)).toEqual([false, false])
+			memory.dispose()
+		})
+
 		it('集計が欠けたままなら、全項目の取り直しの間隔を60分まで広げ、通信の回数は増やさない', async () => {
 			const load = vi.fn(async () => historyDown('2026-10-06T03:00:00Z'))
 			const memory = new MyPageMemory(load, async () => {})
@@ -581,8 +596,29 @@ describe('private MyPage memory', () => {
 		expect(load).toHaveBeenCalledTimes(1)
 		await vi.advanceTimersByTimeAsync(2_000)
 		expect(memory.manualRetryWait).toBeLessThanOrEqual(0)
-		await memory.refresh(true)
+		// 待機が明けた時点で、自動の更新が1回済んでいる。
 		expect(load).toHaveBeenCalledTimes(2)
+		await memory.refresh(true)
+		expect(load).toHaveBeenCalledTimes(3)
+		memory.dispose()
+	})
+
+	it('retries automatically after the usual wait even if the device clock is set back', async () => {
+		const load = vi
+			.fn()
+			.mockRejectedValueOnce(new RequestError(503, 'TEMPORARY_UNAVAILABLE'))
+			.mockResolvedValue(sample())
+		const memory = new MyPageMemory(load, async () => {})
+		memory.setIdentity('sample')
+		await settle()
+		vi.setSystemTime(Date.now() - 3_600_000)
+		memory.setVisible(false)
+		memory.setVisible(true)
+		await vi.advanceTimersByTimeAsync(59_999)
+		expect(load).toHaveBeenCalledTimes(1)
+		await vi.advanceTimersByTimeAsync(1)
+		expect(load).toHaveBeenCalledTimes(2)
+		expect(memory.getSnapshot().error).toBeNull()
 		memory.dispose()
 	})
 

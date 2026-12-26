@@ -765,6 +765,22 @@ describe('browser authentication runtime', () => {
 			t.dispose()
 		})
 
+		it('端末の時計が戻っても、タブに戻った後の自動の再試行は元の間隔で行う', async () => {
+			const t = restoring(() => temporary())
+			await vi.advanceTimersByTimeAsync(1_500)
+			expect(t.completions()).toBe(3)
+			vi.setSystemTime(Date.now() - 60 * 60_000)
+			for (const state of ['hidden', 'visible']) {
+				t.documentTarget.visibilityState = state
+				t.documentTarget.dispatchEvent(new Event('visibilitychange'))
+			}
+			await vi.advanceTimersByTimeAsync(9_999)
+			expect(t.completions()).toBe(3)
+			await vi.advanceTimersByTimeAsync(1)
+			expect(t.completions()).toBe(4)
+			t.dispose()
+		})
+
 		it('端末の時計が戻っても、手動の再試行は待ち時間の長さだけで受け付ける', async () => {
 			const t = restoring(() => temporary())
 			await vi.advanceTimersByTimeAsync(5_000)
