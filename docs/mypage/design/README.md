@@ -44,7 +44,7 @@ cd mypage
 pnpm dev --host 127.0.0.1
 
 # 別シェル（Playwright / Chromium が使える環境）
-python -m pip install -r visual-requirements.txt
+python -m pip install -r font-requirements.txt -r visual-requirements.txt
 pnpm test
 python scripts/font-qa.py --output /tmp/mypage-font-qa
 python scripts/route-focus-qa.py
