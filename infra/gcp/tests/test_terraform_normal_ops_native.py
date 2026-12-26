@@ -7,6 +7,7 @@ The dummy API contains only this fixture's invented Pub/Sub topic.
 import itertools
 import json
 import os
+from copy import deepcopy
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 import shutil
@@ -332,6 +333,37 @@ variable "backup_bucket_expiration" {''' + stage + '\nmodule "backup_bucket" {'
                 command('plan', '-input=false', '-detailed-exitcode', *variables, '-out=saved.tfplan', codes=(2,))
                 return json.loads(command('show', '-json', 'saved.tfplan'))
 
+            schema = json.loads(command('providers', 'schema', '-json'))
+
+            def validate(plan, approval, **options):
+                """Normal operations check every Plan against the State it was made from."""
+                ops.validate(plan, approval, state=json.loads(command('state', 'pull')), provider_schema=schema, **options)
+
+            def drifted(plan):
+                """Attributes that the refresh found different from State."""
+                return {key for item in plan.get('resource_drift', []) for key in item['change']['before']
+                        if item['change']['before'][key] != item['change']['after'][key]}
+
+            def refused_after_outside_change(variable):
+                """A change made outside Terraform still stops the Plan when the update time moved too."""
+                kept = deepcopy(bucket)
+                for field, change in (
+                    ('effective_labels', {'labels': {'owner': 'outside'}}),
+                    ('public_access_prevention', {'iamConfiguration': kept['iamConfiguration'] | {'publicAccessPrevention': 'inherited'}}),
+                    ('uniform_bucket_level_access', {'iamConfiguration': kept['iamConfiguration'] | {
+                        'uniformBucketLevelAccess': {'enabled': False}}}),
+                    ('retention_policy', {'retentionPolicy': kept['retentionPolicy'] | {'retentionPeriod': '86400'}}),
+                    ('lifecycle_rule', {'lifecycle': {'rule': [{'action': {'type': 'Delete'}, 'condition': {'age': 1}}]}})):
+                    bucket.update(deepcopy(change)); observe()
+                    command('plan', '-input=false', '-detailed-exitcode', *variable, '-out=outside.tfplan', codes=(0, 2))
+                    plan = json.loads(command('show', '-json', 'outside.tfplan'))
+                    with self.subTest(outside=field):
+                        self.assertLessEqual({field, 'updated'}, drifted(plan))
+                        with self.assertRaises(ops.PlanRejected) as rejected:
+                            validate(plan, {})
+                        self.assertEqual(rejected.exception.reason, 'refresh-fields')
+                    bucket.clear(); bucket.update(deepcopy(kept))
+
             skipped = saved('-var=backup_bucket_expiration=all_exports')
             with self.assertRaises(ops.PlanRejected):
                 ops.validate(skipped, {backup_retention.BUCKET: {'update': {
@@ -353,8 +385,8 @@ variable "backup_bucket_expiration" {''' + stage + '\nmodule "backup_bucket" {'
                                      {('update',)})
                     if approval:
                         with self.assertRaises(ops.PlanRejected):
-                            ops.validate(plan, {})
-                    ops.validate(plan, approval)
+                            validate(plan, {})
+                    validate(plan, approval)
                     command('apply', '-input=false', 'saved.tfplan')
                     self.assertEqual(set(writes), changed)
                     self.assertEqual(bucket['storageClass'], storage_class)
@@ -363,20 +395,18 @@ variable "backup_bucket_expiration" {''' + stage + '\nmodule "backup_bucket" {'
                     self.assertEqual(int(bucket['softDeletePolicy']['retentionDurationSeconds']), 604800)
                     self.assertEqual((bucket.get('lifecycle') or {}).get('rule') or None, rules)
                     self.assertEqual(schedule['retention'], native)
-                    if 'bucket' in changed:
-                        # The pinned provider leaves the old `updated` in State after a bucket update,
-                        # so every normal Plan stops until State is refreshed.
-                        command('plan', '-input=false', '-detailed-exitcode', *variable, '-out=stale.tfplan')
-                        stale = json.loads(command('show', '-json', 'stale.tfplan'))
-                        (drift,) = stale['resource_drift']
-                        old, new = drift['change']['before'], drift['change']['after']
-                        self.assertEqual({key for key in old if old[key] != new[key]}, {'updated'})
-                        with self.assertRaises(ops.PlanRejected) as rejected:
-                            ops.validate(stale, {}, post=True, state=json.loads(command('state', 'pull')))
-                        self.assertEqual(rejected.exception.reason, 'refresh-kind')
-                        command('apply', '-refresh-only', '-auto-approve', '-input=false', *variable)
                     command('plan', '-input=false', '-detailed-exitcode', *variable, '-out=post.tfplan')
-                    ops.validate(json.loads(command('show', '-json', 'post.tfplan')), {}, post=True)
+                    post = json.loads(command('show', '-json', 'post.tfplan'))
+                    # The pinned provider leaves the old update time in State after a bucket update.
+                    self.assertEqual(drifted(post), {'updated'} if 'bucket' in changed else set())
+                    validate(post, {}, post=True)
+                    validate(post, {})
+                    if name == 'new_exports':
+                        refused_after_outside_change(variable)
+                        # Going back from the first stage does not need a State refresh.
+                        back = saved('-var=backup_bucket_expiration=off')
+                        self.assertEqual(drifted(back), {'updated'})
+                        validate(back, {})
 
     def test_production_primary_email_adoption_preserves_values_and_reaches_noop(self):
         """Pinned provider import of the prod root against a loopback Monitoring API."""

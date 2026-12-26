@@ -345,7 +345,7 @@ echo '確認の処理は最後まで終わりました'
 
 日数は目安です。どの段も、日数ではなく、実際に見えた結果で進みます。
 
-**始める前の条件:** 固定しているproviderは、バケットを更新しても `updated` の新しい値をStateに書きません。このため、`backup_bucket_expiration` を変えるApplyは、適用が成功しても直後の確認Planが `refresh-kind` で停止し、`off` へ戻すPlanを含む以後の通常Planも、Stateが更新されるまで停止します。この差の扱いを決め、確認Planがno-opで終わることを確かめるまで、1を始めません。
+バケットを変えるApplyの後は、次のApplyまで、Stateのバケットの `updated` がAPIの値より古いままです。この差だけなら、確認Planも、`off` へ戻すPlanを含む以後の通常Planも通ります（[条件](terraform-authentication-boundary.md#prodの通常planapplymain固定)）。
 
 1. 上の確認の後、`"new_exports"` を適用する。Planは当該バケットの `update` 1件だけであることを確かめる。
 2. 翌日の書き出しが `STANDARD` で作られたことを確かめる。

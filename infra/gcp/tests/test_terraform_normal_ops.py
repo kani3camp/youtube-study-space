@@ -62,7 +62,7 @@ class Contracts(unittest.TestCase):
         schema = {'format_version': '1.0', 'provider_schemas': {'registry.terraform.io/hashicorp/google': {
             'resource_schemas': {'google_bigquery_table': {'version': 0, 'block': {
                 'attributes': {k: {'computed': True, 'type': 'string'}
-                               for k in (ops.NORMAL_OBSERVATIONS | {'creation_time'})}}}}}}}
+                               for k in (ops.NORMAL_OBSERVATIONS['google_bigquery_table'] | {'creation_time'})}}}}}}}
         return p, state, schema
 
     def test_computed_observations_require_exact_native_state_and_refreshed_plan(self):
@@ -111,6 +111,107 @@ class Contracts(unittest.TestCase):
             bad['resource_drift'][0]['change'][key] = None
             with self.subTest(identity_key=key), self.assertRaises(ValueError):
                 ops.validate(bad, {}, state=s, provider_schema=sc)
+
+    def bucket_observation_fixture(self):
+        address = 'module.backup_bucket[0].google_storage_bucket.retained'
+        old = {'project': ops.PROJECT, 'id': 'fixture', 'updated': '2026-01-02T00:00:01.5Z', 'time_created': '2026-01-01T00:00:00Z',
+               'labels': {}, 'public_access_prevention': 'enforced', 'uniform_bucket_level_access': True,
+               'storage_class': 'STANDARD', 'retention_policy': [{'retention_period': '1209600', 'is_locked': False}],
+               'lifecycle_rule': []}
+        refreshed = old | {'updated': '2026-01-02T00:00:02.123Z'}
+        p = plan(('no-op',), address)
+        item = p['resource_changes'][0]
+        item.update(type='google_storage_bucket', name='retained', module_address='module.backup_bucket[0]')
+        item['change'] = {'actions': ['no-op'], 'before': refreshed, 'after': refreshed,
+                          'before_sensitive': {}, 'after_sensitive': {}, 'after_unknown': {}}
+        drift = deepcopy(item)
+        drift['change'] = drift['change'] | {'actions': ['update'], 'before': old}
+        p['resource_drift'] = [drift]
+        state = {'resources': [{'module': 'module.backup_bucket[0]', 'type': 'google_storage_bucket',
+            'name': 'retained', 'mode': 'managed', 'instances': [{'attributes': deepcopy(old)}]}]}
+        schema = {'format_version': '1.0', 'provider_schemas': {'registry.terraform.io/hashicorp/google': {
+            'resource_schemas': {'google_storage_bucket': {'version': 4, 'block': {
+                'attributes': {k: {'computed': True, 'type': 'string'} for k in old}}}}}}}
+        return p, state, schema
+
+    def refreshed(self, fixture, **values):
+        """The same fixture with other values read back from the live bucket."""
+        p, state, schema = deepcopy(fixture)
+        live = p['resource_drift'][0]['change']['after'] | values
+        p['resource_drift'][0]['change']['after'] = live
+        p['resource_changes'][0]['change'].update(before=live, after=live)
+        return p, state, schema
+
+    def test_bucket_update_time_is_the_only_accepted_bucket_observation(self):
+        fixture = self.bucket_observation_fixture()
+        p, state, schema = fixture
+        for post in (False, True):
+            self.assertEqual(ops.validate(p, {}, state=state, provider_schema=schema, post=post)['no-op'], 1)
+        for values in ({'etag': 'new'}, {'time_created': '2026-01-01T00:00:01Z'}, {'labels': {'owner': 'other'}},
+                       {'public_access_prevention': 'inherited'}, {'uniform_bucket_level_access': False},
+                       {'storage_class': 'COLDLINE'}, {'lifecycle_rule': [{'action': [{'type': 'Delete'}]}]},
+                       {'retention_policy': [{'retention_period': '86400', 'is_locked': False}]}):
+            q, s, sc = self.refreshed(fixture, **values)
+            if 'etag' in values:
+                q['resource_drift'][0]['change']['before']['etag'] = 'old'
+                s['resources'][0]['instances'][0]['attributes']['etag'] = 'old'
+            with self.subTest(values=values), self.assertRaises(ops.PlanRejected) as rejected:
+                ops.validate(q, {}, state=s, provider_schema=sc)
+            self.assertEqual(rejected.exception.reason, 'refresh-fields')
+
+    def test_bucket_update_time_must_be_a_newer_utc_time(self):
+        fixture = self.bucket_observation_fixture()
+        for value in ('2026-01-02T00:00:01.4Z', '2025-12-31T23:59:59Z', '', None, 2, 'later', '2026-13-02T00:00:02Z',
+                      '2026-01-03', '2026-01-03T00:00:00', '2026-01-03T00:00:00+09:00', '2026-01-03T00:00:00Z\n'):
+            q, s, sc = self.refreshed(fixture, updated=value)
+            with self.subTest(after=value), self.assertRaises(ops.PlanRejected) as rejected:
+                ops.validate(q, {}, state=s, provider_schema=sc)
+            self.assertEqual(rejected.exception.reason, 'refresh-fields')
+        for value in ('', None, 'earlier'):
+            q, s, sc = deepcopy(fixture)
+            q['resource_drift'][0]['change']['before']['updated'] = value
+            s['resources'][0]['instances'][0]['attributes']['updated'] = value
+            with self.subTest(before=value), self.assertRaises(ops.PlanRejected) as rejected:
+                ops.validate(q, {}, state=s, provider_schema=sc)
+            self.assertEqual(rejected.exception.reason, 'refresh-fields')
+
+    def test_bucket_update_time_keeps_the_state_plan_and_identity_checks(self):
+        fixture = self.bucket_observation_fixture()
+        identity = {'name': 'fixture', 'project': ops.PROJECT}
+        fixture[1]['resources'][0]['instances'][0]['identity'] = identity
+        fixture[0]['resource_changes'][0]['change'].update(before_identity=identity, after_identity=identity)
+        ops.validate(fixture[0], {}, state=fixture[1], provider_schema=fixture[2])
+        attributes = lambda sc: sc['provider_schemas']['registry.terraform.io/hashicorp/google'][
+            'resource_schemas']['google_storage_bucket']['block']['attributes']
+        for reason, mutate in (
+            ('refresh-state-before', lambda p, s, sc: s['resources'][0]['instances'][0]['attributes'].update(
+                updated='2026-01-02T00:00:01Z')),
+            ('refresh-plan-before', lambda p, s, sc: p['resource_changes'][0]['change'].update(
+                before=p['resource_changes'][0]['change']['before'] | {'updated': '2026-01-02T00:00:03Z'})),
+            ('refresh-unknowns', lambda p, s, sc: p['resource_drift'][0]['change'].update(after_unknown={'updated': True})),
+            ('refresh-masks', lambda p, s, sc: p['resource_drift'][0]['change'].update(after_sensitive={'updated': True})),
+            ('refresh-identity', lambda p, s, sc: s['resources'][0]['instances'][0].update(identity={'name': 'other'})),
+            ('refresh-actions', lambda p, s, sc: p['resource_drift'][0]['change'].update(actions=['delete'])),
+            ('refresh-drift', lambda p, s, sc: s.update(resources=[])),
+            ('refresh-drift', lambda p, s, sc: attributes(sc)['updated'].update(optional=True)),
+            ('refresh-kind', lambda p, s, sc: [item.update(type='google_storage_bucket_iam_policy')
+                                               for item in (p['resource_drift'][0], p['resource_changes'][0])]),
+        ):
+            q, s, sc = deepcopy(fixture)
+            mutate(q, s, sc)
+            with self.subTest(reason=reason), self.assertRaises(ops.PlanRejected) as rejected:
+                ops.validate(q, {}, state=s, provider_schema=sc)
+            self.assertEqual(rejected.exception.reason, reason)
+
+    def test_bigquery_table_does_not_accept_the_bucket_observation(self):
+        p, state, schema = self.observation_fixture()
+        old, new = '2026-01-02T00:00:01Z', '2026-01-02T00:00:02Z'
+        p['resource_drift'][0]['change']['before']['updated'] = old
+        state['resources'][0]['instances'][0]['attributes']['updated'] = old
+        with self.assertRaises(ops.PlanRejected) as rejected:
+            q, s, sc = self.refreshed((p, state, schema), updated=new)
+            ops.validate(q, {}, state=s, provider_schema=sc)
+        self.assertEqual(rejected.exception.reason, 'refresh-fields')
 
     def test_observation_drift_remains_in_plan_commitment(self):
         p, state, _ = self.observation_fixture()

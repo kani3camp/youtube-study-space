@@ -8,6 +8,7 @@ S3 version, then apply the freshly saved, matching native plan once.
 from __future__ import annotations
 
 from copy import deepcopy
+from datetime import datetime
 import hashlib
 import hmac
 import json
@@ -43,8 +44,14 @@ PLAN_REJECTIONS = frozenset({'format', 'incomplete', 'deferred', 'refresh-drift'
                             'refresh-fields', 'refresh-state-before', 'refresh-plan-before',
                             'refresh-unknowns', 'refresh-masks', 'refresh-identity',
                             'retention-review'})
-NORMAL_OBSERVATIONS = frozenset({'etag', 'last_modified_time', 'num_bytes',
-                                'num_long_term_bytes', 'num_rows'})
+# Computed-only fields that may differ from State after a refresh, by resource type.
+NORMAL_OBSERVATIONS = {
+    'google_bigquery_table': frozenset({'etag', 'last_modified_time', 'num_bytes',
+                                        'num_long_term_bytes', 'num_rows'}),
+    # The pinned provider does not write the new value to State after it updates a bucket.
+    'google_storage_bucket': frozenset({'updated'}),
+}
+UTC_TIME = re.compile(r'\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,6})?Z', re.ASCII)
 PRIVATE = 'gcp-normal-private'
 MODES = {'normal-plan', 'normal-apply', 'pr-plan'}
 ACTIONS = {('no-op',), ('read',), ('create',), ('update',), ('delete',),
@@ -284,8 +291,18 @@ def verify_storage_ownership(env, plan):
         need(observed.get('name') == bucket and str(observed.get('projectNumber')) == number)
 
 
+def later(before, after):
+    """Whether both are RFC 3339 UTC times and the refreshed one is newer."""
+    if not all(type(value) is str and UTC_TIME.fullmatch(value) for value in (before, after)):
+        return False
+    try:
+        return datetime.fromisoformat(before) < datetime.fromisoformat(after)
+    except ValueError:
+        return False
+
+
 def validate_observation_drift(plan, state, provider_schema):
-    """Bind only computed BigQuery observations to native State and refresh.
+    """Bind only the listed computed observations to native State and refresh.
 
     Configurable fields, identities, masks, unknowns and other resource types
     never qualify. The complete drift remains inside the private Plan HMAC.
@@ -315,7 +332,7 @@ def validate_observation_drift(plan, state, provider_schema):
         need(address not in seen and address in native and address in changes)
         seen.add(address)
         current = changes[address]
-        plan_need(item.get('type') == 'google_bigquery_table' and item.get('mode') == 'managed'
+        plan_need(item.get('type') in NORMAL_OBSERVATIONS and item.get('mode') == 'managed'
                   and item.get('provider_name') == 'registry.terraform.io/hashicorp/google', 'refresh-kind')
         for key in ('address', 'module_address', 'mode', 'type', 'name', 'index', 'provider_name'):
             need(item.get(key) == current.get(key))
@@ -328,6 +345,7 @@ def validate_observation_drift(plan, state, provider_schema):
         differing = {key for key in before if common.canonical(before[key]) != common.canonical(after[key])}
         plan_need(bool(differing) and differing <= common.observation_keys(
             provider_schema, item['type'], NORMAL_OBSERVATIONS), 'refresh-fields')
+        plan_need('updated' not in differing or later(before['updated'], after['updated']), 'refresh-fields')
         plan_need(common.canonical(before) == common.canonical(native[address]['attributes']), 'refresh-state-before')
         plan_need(common.canonical(after) == common.canonical(planned['before']), 'refresh-plan-before')
         # The shared mask validator rejects every unknown leaf, including nested ones.
