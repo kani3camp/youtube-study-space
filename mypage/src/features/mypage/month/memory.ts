@@ -76,6 +76,7 @@ export class MonthMemory {
 	private currentOutdated = true
 	private controller: AbortController | null = null
 	private retryAt = Number.NEGATIVE_INFINITY
+	private retryUID: string | null = null
 
 	private load: MonthLoader
 	private home: MyPageMemory
@@ -89,9 +90,11 @@ export class MonthMemory {
 		this.listeners.add(listener)
 		return () => this.listeners.delete(listener)
 	}
-	// 429の待機の残り（ミリ秒）。
+	// 429の待機の残り（ミリ秒）。サーバーの制限はアカウントごとなので、別のアカウントには引き継がない。
 	get retryWait() {
-		return this.retryAt - performance.now()
+		return this.home.identity === this.retryUID
+			? this.retryAt - performance.now()
+			: 0
 	}
 
 	// ホームの記録と生存期間をそろえる。
@@ -264,9 +267,11 @@ export class MonthMemory {
 			}
 			this.missing = failure.status === 404
 			this.error = failure.code
-			if (failure.status === 429)
+			if (failure.status === 429) {
+				this.retryUID = uid
 				this.retryAt =
 					performance.now() + Math.max(1, failure.retryAfter) * 1000
+			}
 		} finally {
 			if (owns()) {
 				this.controller = null
