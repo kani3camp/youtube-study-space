@@ -141,6 +141,33 @@ class ReleaseTest(unittest.TestCase):
         self.assertTrue(config['hosting']['inventory']['analyticsApproved'])
         self.assertEqual(config['hosting']['inventory']['frame'], ['https://frame.example'])
 
+    def test_only_the_development_build_includes_the_month_history(self):
+        def built(environment_name, ambient):
+            manifest = {'frontend': {}, 'hosting': {'inventory': {'script': [], 'connect': [], 'image': []}}}
+            with tempfile.TemporaryDirectory() as temp:
+                env = environment() | ambient | {
+                    'RUNNER_TEMP': temp, 'GITHUB_OUTPUT': str(Path(temp) / 'output'),
+                    'MYPAGE_HOSTING_PUBLIC_CONFIG_JSON': json.dumps(manifest)}
+
+                def command(args, *, env=None, **_):
+                    if args == ['pnpm', 'build']:
+                        builds.append(env)
+                    else:
+                        Path(args[4]).write_text('{}')
+
+                builds = []
+                with patch.object(h, 'ENVIRONMENT', environment_name), patch.object(h, 'command', command), \
+                        patch.object(h, 'check_ga4_csp'), patch.object(h, 'translate', return_value={}), \
+                        patch.object(h, 'inventory', return_value={}), patch.object(h.shutil, 'copytree'):
+                    h.build(env)
+                self.assertEqual(len(builds), 1)
+                return builds[0]
+
+        self.assertEqual(built('development', {})['VITE_MYPAGE_MONTHLY_HISTORY'], 'true')
+        # 実行環境に値が紛れ込んでいても、本番のビルドには渡さない。
+        self.assertNotIn('VITE_MYPAGE_MONTHLY_HISTORY',
+                         built('production', {'VITE_MYPAGE_MONTHLY_HISTORY': 'true'}))
+
     def test_fallback_switches_from_index_to_app_shell_only_through_the_transition_rule(self):
         candidate = hosting()
         before = copy.deepcopy(candidate)
