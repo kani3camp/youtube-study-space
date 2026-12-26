@@ -4,7 +4,7 @@ const analyticsHost =
 /** 開いただけで外へつながるタグ（解析の読み込みと、先につなぐ指示）を抜き出す。 */
 export function earlyConnections(html: string): string[] {
 	const tags =
-		html.match(/<script\b[^>]*>[\s\S]*?<\/script\s*>|<(?:link|iframe|img)\b[^>]*>/gi) ?? [];
+		html.match(/<script\b[^>]*>[\s\S]*?<\/script[^>]*>|<(?:link|iframe|img)\b[^>]*>/gi) ?? [];
 	return tags.filter(
 		(tag) =>
 			analyticsHost.test(tag) ||

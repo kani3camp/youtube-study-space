@@ -90,7 +90,8 @@ class Tab {
 		await new Promise((done) => this.socket.addEventListener('open', done, { once: true }));
 		this.socket.addEventListener('message', ({ data }) => {
 			const message = JSON.parse(data);
-			if (message.id) this.waiting.get(message.id)?.(message);
+			const settle = this.waiting.get(message.id);
+			if (typeof settle === 'function') settle(message);
 			else if (message.method === 'Fetch.requestPaused') void this.answer(message.params);
 		});
 		const { targetInfos } = await this.call('Target.getTargets');

@@ -9,6 +9,7 @@ it('判定より先に Google の解析へつながるタグを見つける', ()
 		'<link rel="preload" as="script" href="https://www.googletagmanager.com/gtag/js?id=G-X">',
 		'<script async src="https://www.googletagmanager.com/gtag/js?id=G-X"></script>',
 		'<script>function gtag(){dataLayer.push(arguments)}\ngtag("js", new Date())</script>',
+		'<script>gtag("js", new Date())</script\t\n x>',
 		'<iframe src="https://www.googletagmanager.com/ns.html">',
 	])
 		assert.deepEqual(earlyConnections(`<head>${tag}</head>`), [tag]);
