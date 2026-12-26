@@ -252,7 +252,7 @@ AWS の IAM と GitHub の設定を変更するため、DEV アカウントの�
    ```
 
 6. Actions の実行保護（[workflow 設計 3.6](../docs/development/ci-cd-workflows.md#36-actions-の実行保護オーナー設定)）への登録。2026-12-14 に登録済みで、通常は不要。ポリシーを作り直す、またはワークフローを改名するときは、次の順に行う（制限をかける前に除外リストへ加えると、その間は誰でも起動できる）。
-   1. `aws-cdk-authenticated.yml` を「Protect AWS CDK reusable workflow」の対象にする（owner と `chee-su` / `workflow_call`）。
+   1. `aws-cdk-authenticated.yml` を保護する。DEV 専用の入口を使う間は「Protect AWS CDK reusable workflow」（owner と `chee-su` / `workflow_call`）、使わないときは「Protect authenticated reusable workflows」（owner / `workflow_call`）の対象にする。切り替えの順は、[有効にする手順](#有効にする手順オーナーdev-へのマージ後)とその戻し方に従う。
    2. `deploy-aws-cdk.yml` を「Restrict manual AWS CDK deploy」の対象にする（owner / `workflow_dispatch`）。
    3. 1・2 のあとで、2 つを「Block unregistered workflows」の除外リストに加える。除外リストにないと `startup_failure` で起動しない。
 
