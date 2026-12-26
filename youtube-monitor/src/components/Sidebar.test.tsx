@@ -75,7 +75,7 @@ describe('Sidebar', () => {
 		expect(exampleCommand.closest('p')).toHaveTextContent(
 			/^作業名も書けます（例：!in 数学）$/,
 		)
-		expectWideGap(exampleCommand.parentElement)
+		expectWideGap(exampleCommand.parentElement, 'inline-flex')
 		expect(screen.getByText('!out').parentElement).toHaveTextContent(
 			'退室は !out',
 		)

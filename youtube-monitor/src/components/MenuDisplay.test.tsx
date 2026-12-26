@@ -99,7 +99,7 @@ describe('MenuDisplay', () => {
 			orderCommands.map((command) => command.nextElementSibling?.textContent),
 		).toEqual(['1', '2'])
 		for (const command of orderCommands) {
-			expectWideGap(command.parentElement)
+			expectWideGap(command.parentElement, 'flex')
 		}
 	})
 })
