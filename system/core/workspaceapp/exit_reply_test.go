@@ -136,7 +136,7 @@ func TestSelfExitReply(t *testing.T) {
 			startedAt := tt.exitDate.Add(-45 * time.Minute)
 			seat := repository.SeatDoc{SeatID: 12, UserID: userID, State: repository.WorkState, EnteredAt: startedAt, CurrentStateStartedAt: startedAt}
 
-			assert.Equal(t, tt.want, selfExitReply("かに", tt.before, seat, false, tt.exitDate))
+			assert.Equal(t, tt.want, selfExitReply("かに", tt.before, seat, false, tt.exitDate, tt.exitDate))
 		})
 	}
 }
@@ -152,7 +152,7 @@ func TestExitRepliesFallBackWhenTooLong(t *testing.T) {
 
 	assert.Equal(t, want, autoExitReply(seat, false, 0))
 	before := repository.UserDoc{TotalStudySec: 100 * 3600, LastExited: now.AddDate(0, 0, -1), IsContinuousActive: true, CurrentActivityStateStarted: now.AddDate(0, 0, -30)}
-	assert.Equal(t, want, selfExitReply(name, before, seat, false, now))
+	assert.Equal(t, want, selfExitReply(name, before, seat, false, now, now))
 }
 
 type exitReplyChat struct {
@@ -250,4 +250,15 @@ func TestExitRepliesFollowTransactionResult(t *testing.T) {
 			assert.Equal(t, tt.want, chat.messages)
 		})
 	}
+}
+
+// 記録した退室の時刻が時計のずれで翌日になっても、!info と同じく、今の日付で見せる。
+func TestSelfExitReplyUsesTodayWhenRecordedExitIsTomorrow(t *testing.T) {
+	require.NoError(t, i18n.LoadLocaleFolderFS())
+	midnight := time.Date(2026, 12, 26, 0, 0, 0, 0, timeutil.JapanLocation())
+	exitDate, now := midnight.Add(30*time.Second), midnight.Add(-10*time.Second)
+	seat := repository.SeatDoc{SeatID: 12, UserID: exitReplyOnlySelf, State: repository.WorkState, CurrentStateStartedAt: exitDate, CumulativeWorkSec: 3600}
+	before := repository.UserDoc{TotalStudySec: 3600, LastEntered: exitDate, LastExited: midnight.Add(-3 * time.Hour), IsContinuousActive: true, CurrentActivityStateStarted: midnight.AddDate(0, 0, -2)}
+
+	assert.Equal(t, "@かに さんが退室しました🚪（+ 60分、12番席）今日の合計 0分・累計 2時間・連続2日目", selfExitReply("かに", before, seat, false, exitDate, now))
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"time"
 
 	i18nmsg "app.modules/core/i18n/typed"
 	"app.modules/core/repository"
@@ -41,8 +42,7 @@ func (app *WorkspaceApp) ShowUserInfo(ctx context.Context, infoOption *utils.Inf
 			if err != nil {
 				return fmt.Errorf("in isInRoomForLastActive(): %w", err)
 			}
-			lastActiveAt := utils.LastActiveAt(userDoc.LastEntered, userDoc.LastExited, isInRoom, now)
-			streakDays = utils.ContinuousActiveDayNumber(userDoc.CurrentActivityStateStarted, lastActiveAt, now)
+			streakDays = streakDaysAt(userDoc, isInRoom, now)
 		}
 		if streakDays > 0 {
 			replyMessage += i18nmsg.CommandUserInfoStreak(streakDays)
@@ -73,6 +73,16 @@ func (app *WorkspaceApp) ShowUserInfo(ctx context.Context, infoOption *utils.Inf
 	}
 	app.MessageToLiveChat(ctx, replyMessage)
 	return txErr
+}
+
+// streakDaysAt は、now に見せる連続日数を返す。連続していなければ 0。
+// isInRoom は、入退室の時刻だけでは入室中か決まらない利用者にだけ使う（isInRoomForLastActive）。
+func streakDaysAt(user repository.UserDoc, isInRoom bool, now time.Time) int {
+	if !user.IsContinuousActive {
+		return 0
+	}
+	lastActiveAt := utils.LastActiveAt(user.LastEntered, user.LastExited, isInRoom, now)
+	return utils.ContinuousActiveDayNumber(user.CurrentActivityStateStarted, lastActiveAt, now)
 }
 
 func (app *WorkspaceApp) My(ctx context.Context, myOptions []utils.MyOption) error {

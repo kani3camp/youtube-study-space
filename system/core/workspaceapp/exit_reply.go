@@ -50,8 +50,10 @@ func autoExitReply(seat repository.SeatDoc, isMemberSeat bool, workedTimeSec int
 }
 
 // selfExitReply は、自分で退室した人への返事を返す。今日の合計・累計・連続日数は、退室の直後の !info と同じ値になる。
-// before は退室の前の利用者。必要な値はすべて退室の処理で読んだものから求め、返事のための読み取りはしない。
-func selfExitReply(userDisplayName string, before repository.UserDoc, seat repository.SeatDoc, isMemberSeat bool, exitDate time.Time) string {
+// before は退室の前の利用者。exitDate は記録した退室の時刻、now は今の時刻で、時計のずれを合わせたときだけ違う（timeNotBefore）。
+// 記録と同じ値を exitDate で求め、!info と同じく now を「今日」として見せる。
+// 必要な値はすべて退室の処理で読んだものから求め、返事のための読み取りはしない。
+func selfExitReply(userDisplayName string, before repository.UserDoc, seat repository.SeatDoc, isMemberSeat bool, exitDate, now time.Time) string {
 	addedSec, addedDailySec := workedSecAtExit(seat, exitDate)
 	seatIDStr := presenter.SeatIDStr(seat.SeatID, isMemberSeat)
 	workedMin := addedSec / 60
@@ -64,13 +66,10 @@ func selfExitReply(userDisplayName string, before repository.UserDoc, seat repos
 	after.TotalStudySec += addedSec
 	after.DailyTotalStudySec = before.DailyTotalStudySecAt(exitDate) + addedDailySec
 	after.LastExited = exitDate
-	today := exitReplyDuration(after.DailyTotalStudySecAt(exitDate))
+	today := exitReplyDuration(after.DailyTotalStudySecAt(now))
 	total := exitReplyDuration(after.TotalStudySec)
 
-	streakDays := 0
-	if after.IsContinuousActive {
-		streakDays = utils.ContinuousActiveDayNumber(after.CurrentActivityStateStarted, exitDate, exitDate)
-	}
+	streakDays := streakDaysAt(after, false, now)
 
 	var withTotals string
 	switch {

@@ -509,7 +509,7 @@ func (app *WorkspaceApp) exitCurrentSeat(ctx context.Context, isTarget func(curr
 			return fmt.Errorf("in exitRoomAt(): %w", err)
 		}
 		if bySelf {
-			replyMessage = selfExitReply(app.ProcessedUserDisplayName, userDoc, seat, isInMemberRoom, exitDate)
+			replyMessage = selfExitReply(app.ProcessedUserDisplayName, userDoc, seat, isInMemberRoom, exitDate, app.currentTime())
 			return nil
 		}
 		seatIDStr := presenter.SeatIDStr(seat.SeatID, isInMemberRoom)
