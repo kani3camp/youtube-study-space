@@ -11,7 +11,6 @@
 
 import hashlib
 import io
-import unicodedata
 from concurrent.futures import ProcessPoolExecutor
 
 from fontTools.ttLib import TTFont
@@ -59,9 +58,9 @@ def characters(codepoints):
     return " ".join(f"{chr(c)}(U+{c:04X})" for c in sorted(codepoints)[:20])
 
 
-def check_ranges(available, manifest):
+def check_ranges(available, manifest, family_of):
     """元の書体のどの字も、ちょうど1つの組が担当すること。結合文字だけは全部の組が担当する。"""
-    marks = {c for c in available if unicodedata.category(chr(c)).startswith("M")}
+    marks = {c for c in available if fs.is_mark(c)}
     assert fs.parse_ranges(manifest["markUnicodeRange"]) == marks, "結合文字の範囲"
     seen = set(marks)
     for name, value in manifest["unicodeRanges"].items():
@@ -69,26 +68,20 @@ def check_ranges(available, manifest):
         overlap = codepoints & seen
         assert not overlap, f"{name}: 範囲の重なり {characters(overlap)}"
         seen |= codepoints
-        # 「e」と結合文字のように分けて書かれた字も、1文字の「é」と同じ形で出せること。
-        parts = codepoints | marks
-        separated = {
-            c for c in available - parts
-            if set(map(ord, unicodedata.normalize("NFD", chr(c)))) <= parts
-        }
-        assert not separated, f"{name}: 合成後の字が別の組にある {characters(separated)}"
+        separated = set().union(*(family_of[c] for c in codepoints)) - codepoints
+        assert not separated, f"{name}: 同じ組に置く字が別の組にある {characters(separated)}"
     assert seen == available, f"担当の組がない字・元の書体にない字 {characters(seen ^ available)}"
 
 
 def check_common(available, manifest):
     """決まった文だけの画面では common 以外を読まないこと。"""
-    common = fs.parse_ranges(manifest["unicodeRanges"][fs.COMMON])
-    missing = (fs.screen_text() & available) - common
+    missing = fs.missing_from_common(fs.screen_text() & available, manifest)
     assert not missing, (
         f"画面の文の字が {fs.COMMON} にない: {characters(missing)}\n"
         "python scripts/font_subsets.py を実行し、作り直されたファイルをコミットする。"
     )
     # 最初に使える書体は空白を持つ面で決まり、行の基準の高さもその面から取られる。
-    assert ord(" ") in common
+    assert ord(" ") in fs.parse_ranges(manifest["unicodeRanges"][fs.COMMON])
 
 
 def variation_glyphs(font, codepoints):
@@ -160,7 +153,8 @@ def check_fonts():
     check_sources(sources)
     with TTFont(fs.FONTS / sources["faces"][0]["woff2File"]) as font:
         available = set(font.getBestCmap())
-    check_ranges(available, manifest)
+    family_of = fs.families(fs.FONTS / face["woff2File"] for face in sources["faces"])
+    check_ranges(available, manifest, family_of)
     check_common(available, manifest)
 
     weights = [face["weight"] for face in sources["faces"]]

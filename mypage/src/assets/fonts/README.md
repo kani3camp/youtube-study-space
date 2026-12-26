@@ -20,10 +20,14 @@
 | `other`              | ギリシャ文字・キリル文字・ヘブライ文字・そのほかの記号      |
 
 - 正本: どの字をどの組が担当するかは [subsets.json](subsets.json) が持ちます。`fonts.css`・`subsets/`・`sources.json` の `subsetFiles` は [font_subsets.py](../../../scripts/font_subsets.py) が元の書体と `subsets.json` から生成するため、直接編集しません。同じ入力からは同じファイルになります。
-- 画面の文に `common` にない字を足すと `check-fonts.py` が失敗します。`python3 scripts/font_subsets.py` を実行すると、その字を `common` へ移して作り直すので、変わったファイルをコミットします。
-- 頻度の順: [googlefonts/nam-files の `japanese_default.txt`](https://github.com/googlefonts/nam-files/blob/80f8e537a43ff6754810666709740dc18de8a17f/slices/japanese_default.txt)（Apache License 2.0）の並びを使っています。
+- 画面の文に `common` にない字を足すと `check-fonts.py` が失敗します。`python3 scripts/font_subsets.py` を実行すると、その字と、一緒に置く字（「α」なら「ά」なども）を `common` へ移して作り直すので、変わったファイルをコミットします。
+- 画面の文の字は、ソースの文字列から近似して集めます。行の途中から始まる `//` コメントの字も拾うため、画面に出ない字で失敗することがあります。`\u3042` のような書き方の字は拾わないため、画面の文には字をそのまま書きます。
+- 頻度の順: [googlefonts/nam-files の `japanese_default.txt`](https://github.com/googlefonts/nam-files/blob/80f8e537a43ff6754810666709740dc18de8a17f/slices/japanese_default.txt)を加工して使っています。
+  - 元のデータ: Copyright 2017-2022 Google Inc.、[Apache License 2.0](nam-files/LICENSE)。元のリポジトリに NOTICE はありません。
+  - 加工: この書体にある字だけを残し、画面の決まった文の字と、一緒に置く字を `common` に移したうえで、120 組を漢字の 9 組などにまとめ直しました。`kanji-6`〜`kanji-9` は文字コード順に並べ替えています。
+  - 結果は `subsets.json` と `fonts.css` の範囲の指定に入ります。元のデータと頻度の順は配信しません。
 - 分けても見た目を変えないための決まり:
-  - 字形の置き換えや字間の調整で組み合わさる字（英数字どうし、かなと濁点、`fi` など）は同じ組に置きます。異体字の対応表と縦書き用の字形も残します。
+  - 字形の置き換えや字間の調整で組み合わさる字（英数字どうし、「ά」と「α」、`fi` など）は同じ組に置きます。どの字を一緒に置くかは、書体の規則から `font_subsets.py` が求めます。異体字の対応表と縦書き用の字形も残します。
   - 結合文字は全部の組に入れます。範囲が重なるのはこの字だけで、`fonts.css` の最後に書く `common` が優先されます。
   - Android や Linux のブラウザ（FreeType）は、ファイル内の決まった字の形から線をそろえる高さを決めます。その基準の字を、担当しない組のファイルにも入れます（`unicode-range` には書きません）。
 - ファイル数: 配備の検査は、配信物全体を 64 ファイルまで（HTML・JS・CSS などを含む）、フォントは独立したファイルに限っています。組を増やすときはこの上限に注意します。Vite は 4KB 未満のファイルを CSS に埋め込み、CSP の `font-src 'self'` で読めなくなるため、`check-fonts.py` が小さすぎるファイルを拒みます。
@@ -45,5 +49,6 @@ python3 scripts/font_subsets.py
 python3 scripts/check-fonts.py
 
 # ブラウザ描画検証（ローカル Vite 18081 + Chromium / Playwright 環境が必要）
+python3 -m pip install -r visual-requirements.txt
 python3 scripts/font-qa.py --output /tmp/mypage-font-qa
 ```

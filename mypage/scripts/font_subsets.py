@@ -14,6 +14,7 @@ import hashlib
 import io
 import json
 import re
+import unicodedata
 from concurrent.futures import ProcessPoolExecutor
 from functools import lru_cache
 from pathlib import Path
@@ -51,6 +52,63 @@ def format_ranges(codepoints):
         else:
             ranges.append([codepoint, codepoint])
     return ", ".join(f"U+{a:X}" if a == b else f"U+{a:X}-{b:X}" for a, b in ranges)
+
+
+def is_mark(codepoint):
+    return unicodedata.category(chr(codepoint)).startswith("M")
+
+
+def families(paths):
+    """同じ組に置く字の集まりを、書体の規則から求める。別のファイルに分かれると、字間や合成した形が変わる。
+
+    「ά」と「α」のような合成前後の字、「fi」のように1つの字形になる字、字間を調整する字どうしをまとめる。
+    結合文字は全部の組に入るので含めない。
+    """
+    links = []
+    for path in paths:
+        with TTFont(path) as font:
+            characters = {}
+            for codepoint, glyph in font.getBestCmap().items():
+                characters.setdefault(glyph, set()).add(codepoint)
+                links.append({codepoint, *map(ord, unicodedata.normalize("NFD", chr(codepoint)))})
+            for lookup in font["GSUB"].table.LookupList.Lookup:
+                for table in lookup.SubTable if lookup.LookupType == 4 else ():
+                    for first, ligatures in table.ligatures.items():
+                        for ligature in ligatures:
+                            glyphs = (first, *ligature.Component, ligature.LigGlyph)
+                            links.append(set().union(*(characters.get(g, set()) for g in glyphs)))
+            for lookup in font["GPOS"].table.LookupList.Lookup:
+                for table in lookup.SubTable if lookup.LookupType == 2 else ():
+                    assert table.Format == 1, "字ごとの字間の表だけを扱う"
+                    glyphs = set(table.Coverage.glyphs)
+                    glyphs |= {r.SecondGlyph for pairs in table.PairSet for r in pairs.PairValueRecord}
+                    links.append(set().union(*(characters.get(g, set()) for g in glyphs)))
+    family_of = {}
+    for link in links:
+        merged = {c for c in link if not is_mark(c)}
+        for codepoint in list(merged):
+            merged |= family_of.get(codepoint, set())
+        for codepoint in merged:
+            family_of[codepoint] = merged
+    return family_of
+
+
+def missing_from_common(needed, manifest):
+    marks = parse_ranges(manifest["markUnicodeRange"])
+    return needed - marks - parse_ranges(manifest["unicodeRanges"][COMMON])
+
+
+def move_to_common(needed, manifest, family_of):
+    """commonにない字を、同じ組に置く字ごとcommonへ移す。"""
+    moved = set()
+    for codepoint in missing_from_common(needed, manifest):
+        moved |= family_of[codepoint]
+    moved = missing_from_common(moved, manifest)
+    ranges = manifest["unicodeRanges"]
+    for name, value in ranges.items():
+        codepoints = parse_ranges(value)
+        ranges[name] = format_ranges(codepoints | moved if name == COMMON else codepoints - moved)
+    return moved
 
 
 def screen_text():
@@ -186,12 +244,8 @@ def main():
     with TTFont(FONTS / sources["faces"][0]["woff2File"]) as font:
         available = set(font.getBestCmap())
 
-    ranges = manifest["unicodeRanges"]
-    needed = screen_text() & available
-    moved = needed - parse_ranges(ranges[COMMON])
-    for name, value in ranges.items():
-        codepoints = parse_ranges(value)
-        ranges[name] = format_ranges(codepoints | moved if name == COMMON else codepoints - moved)
+    family_of = families(FONTS / face["woff2File"] for face in sources["faces"])
+    moved = move_to_common(screen_text() & available, manifest, family_of)
     if moved:
         print("commonへ移した字:", "".join(map(chr, sorted(moved))))
 
@@ -202,7 +256,7 @@ def main():
         for name, codepoints in file_codepoints(manifest).items()
     ]
     with ProcessPoolExecutor(max_workers=2) as executor:
-        built = dict(executor.map(_build, jobs, chunksize=len(ranges)))
+        built = dict(executor.map(_build, jobs, chunksize=len(manifest["unicodeRanges"])))
     for path in SUBSETS.iterdir():
         if path.name not in built:
             path.unlink()
