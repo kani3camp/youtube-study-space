@@ -126,7 +126,8 @@ class ProductionMockPlanTest(unittest.TestCase):
                          "retained-bigquery-dataset", "retained-order-history", "retained-user-activity-history",
                          "firestore-export-topic", "firestore-export-scheduler", "firestore-export-function",
                          "runtime-aws-wif", "owned-project-apis", "monitor-auth",
-                         "mypage-metadata-cleanup-alerts", "mypage-request-log-exclusion"):
+                         "mypage-metadata-cleanup-alerts", "mypage-outage-alerts",
+                         "mypage-request-log-exclusion"):
                 shutil.copytree(GCP / "modules" / name, Path(directory) / "modules" / name,
                                 ignore=shutil.ignore_patterns(".terraform", "node_modules", "source.zip", "*debug.log",
                                                              "*.tfstate*", "*.tfplan", "*.tfvars*"))
@@ -371,6 +372,36 @@ class ProductionMockPlanTest(unittest.TestCase):
                                  before_sensitive=channel["change"]["after_sensitive"])
         counts = ops.validate(self.native([channel, *alerts]), {}, project="youtube-study-space", project_number=number)
         self.assertEqual((counts["create"], counts["no-op"], counts["update"], counts["delete"]), (5, 1, 0, 0))
+
+    OUTAGE_ALERTS = {
+        "module.mypage_outage_alerts.google_monitoring_uptime_check_config.public[0]",
+        "module.mypage_outage_alerts.google_monitoring_alert_policy.unreachable[0]",
+        "module.mypage_outage_alerts.google_monitoring_alert_policy.api_errors[0]",
+    }
+
+    def test_outage_alerts_watch_production_and_pass_the_normal_contract(self):
+        changes = self.plans["outage_alerts_notify_the_adopted_channel"]["resource_changes"]
+        alerts = {item["address"]: item for item in changes if item["address"] != self.CHANNEL}
+        self.assertEqual(set(alerts), self.OUTAGE_ALERTS)
+        for item in alerts.values():
+            with self.subTest(address=item["address"]):
+                self.assertEqual(item["change"]["actions"], ["create"])
+                self.assertTrue(item["change"]["after"]["display_name"].startswith("[production] "))
+                if item["type"] == "google_monitoring_alert_policy":
+                    self.assertEqual(item["change"]["after"]["notification_channels"], [self.ADOPTED])
+        check, errors = (next(item["change"]["after"] for address, item in alerts.items() if address.endswith(name))
+                         for name in ("public[0]", "api_errors[0]"))
+        self.assertEqual(check["monitored_resource"][0]["labels"],
+                         {"project_id": "youtube-study-space", "host": "moku.work"})
+        self.assertIn('resource.labels.location = "asia-northeast2"',
+                      errors["conditions"][0]["condition_threshold"][0]["filter"])
+        channel = deepcopy(next(item for item in changes if item["address"] == self.CHANNEL))
+        channel["change"].pop("importing")
+        channel["change"].update(actions=["no-op"], before=channel["change"]["after"],
+                                 before_sensitive=channel["change"]["after_sensitive"])
+        counts = ops.validate(self.native([channel, *alerts.values()]), {}, project="youtube-study-space",
+                              project_number="123456789012")
+        self.assertEqual((counts["create"], counts["no-op"], counts["update"], counts["delete"]), (3, 1, 0, 0))
 
 
 from test_production_runtime_ownership import ProductionRuntimeOwnership
