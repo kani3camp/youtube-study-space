@@ -6,8 +6,9 @@
 	"scripts": {
 		"docusaurus": "docusaurus",
 		"start": "docusaurus start",
-		"build": "pnpm test && docusaurus build && node --no-warnings src/licenses/check-build.ts",
+		"build": "pnpm test && docusaurus build && node --no-warnings src/licenses/check-build.ts && node --no-warnings src/analytics/check-build.ts",
 		"test": "node --no-warnings --test \"src/**/*.test.ts\"",
+		"check:analytics": "node --no-warnings src/analytics/check-browser.ts",
 		"swizzle": "docusaurus swizzle",
 		"clear": "docusaurus clear",
 		"serve": "docusaurus serve",
@@ -21,7 +22,6 @@
 	},
 	"dependencies": {
 		"@docusaurus/core": "3.10.2",
-		"@docusaurus/plugin-google-gtag": "3.10.2",
 		"@docusaurus/preset-classic": "3.10.2",
 		"@docusaurus/theme-mermaid": "3.10.2",
 		"@mdx-js/react": "^3.0.0",

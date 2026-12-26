@@ -63,6 +63,7 @@ const config: Config = {
 
 	themes: ['@docusaurus/theme-mermaid'],
 	plugins: [thirdPartyLicenses],
+	clientModules: ['./src/analytics/client.ts'],
 
 	markdown: {
 		mermaid: true,
@@ -85,9 +86,6 @@ const config: Config = {
 				},
 				theme: {
 					customCss: './src/css/custom.css',
-				},
-				gtag: {
-					trackingID: 'G-7CHFZXDRCT',
 				},
 			} satisfies Preset.Options,
 		],
@@ -169,6 +167,10 @@ const config: Config = {
 						{
 							label: 'GitHub',
 							href: 'https://github.com/kani3camp/youtube-study-space',
+						},
+						{
+							label: 'アクセス解析について',
+							to: '/about-analytics',
 						},
 					],
 				},
