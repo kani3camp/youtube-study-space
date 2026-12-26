@@ -387,7 +387,7 @@ components:
     MyPageMonth:
       type: object
       additionalProperties: false
-      required: [generatedAt, timezone, month, currentMonth, firstMonth, availability, reasonCode, total, activeDays, workNames, days]
+      required: [generatedAt, timezone, month, currentMonth, firstMonth, availability, reasonCode, total, days]
       properties:
         generatedAt:
           type: string
@@ -407,24 +407,6 @@ components:
         total:
           description: 休憩を除く月の合計。1日でも取得できない日があれば取得不能にする。
           $ref: '#/components/schemas/Metric'
-        activeDays:
-          description: 作業か休憩の区間がある日の数。totalが取得不能ならnull。
-          type: [integer, 'null']
-          minimum: 0
-        workNames:
-          description: 作業名の完全一致でまとめた合計。長い順。書き方の違いはまとめない。totalが取得不能なら空。
-          type: array
-          items:
-            type: object
-            additionalProperties: false
-            required: [name, workSec]
-            properties:
-              name:
-                description: 作業名を付けていない作業は空文字。
-                type: string
-              workSec:
-                type: integer
-                minimum: 0
         days:
           description: 月初から集計時点の日まで。まだ来ていない日は含めない。
           type: array

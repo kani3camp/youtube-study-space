@@ -59,15 +59,9 @@ describe('month feature switch', () => {
 			rmSync(directory, { recursive: true, force: true })
 		}
 	}
-	const parts = [
-		'/api/mypage/month',
-		'月のふり返り',
-		'作業名ごとの時間',
-		PAST_MONTH_NOTICE.title,
-		PAST_MONTH_NOTICE.body,
-	]
+	const parts = ['/api/mypage/month', '月のふり返り', PAST_MONTH_NOTICE]
 
-	it('ships month requests, headings and the draft notice only when enabled', async () => {
+	it('ships month requests, headings and the past-month notice only when enabled', async () => {
 		const enabled = await scripts('true')
 		for (const part of parts) expect(enabled).toContain(part)
 		for (const value of ['', 'false', '1']) {

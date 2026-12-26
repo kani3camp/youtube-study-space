@@ -11,8 +11,6 @@
     "reasonCode": "HISTORY_LIMIT_EXCEEDED",
     "workSec": null
   },
-  "activeDays": null,
-  "workNames": [],
   "days": [
     {
       "date": "2026-10-01",

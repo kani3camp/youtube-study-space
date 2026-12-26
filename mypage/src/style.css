@@ -686,7 +686,7 @@ h2 {
 .selected-date {
 	color: var(--color-muted);
 }
-.month-card.is-wide {
+.month-card {
 	grid-column: 1 / -1;
 }
 .month-nav {
@@ -878,8 +878,7 @@ h2 {
 	font-weight: 500;
 	color: var(--color-muted);
 }
-.segment-duration,
-.names-duration {
+.segment-duration {
 	font-size: 13px;
 	font-weight: 500;
 	font-variant-numeric: tabular-nums;
@@ -892,11 +891,6 @@ h2 {
 	background: var(--color-accent-tint);
 	font-size: 14px;
 	font-weight: 500;
-}
-.month-gate-title {
-	margin-bottom: 6px;
-	font-size: 16px;
-	font-weight: 800;
 }
 .month-gate .button {
 	margin-top: 14px;
@@ -917,44 +911,6 @@ h2 {
 	flex-wrap: wrap;
 	align-items: baseline;
 	column-gap: 10px;
-}
-.names-month {
-	display: block;
-	font-size: 13px;
-	font-weight: 500;
-	color: var(--color-muted);
-}
-.names-empty {
-	margin-top: 12px;
-}
-.names-list li {
-	padding-top: 14px;
-	font-size: 14px;
-	font-weight: 700;
-}
-.names-row {
-	display: flex;
-	align-items: baseline;
-	justify-content: space-between;
-	gap: 10px;
-}
-.names-name {
-	min-width: 0;
-	overflow-wrap: anywhere;
-}
-.names-bar {
-	display: block;
-	min-width: 3px;
-	height: 10px;
-	margin-top: 5px;
-	border-radius: 0 4px 4px 0;
-	background: var(--color-shade-3);
-}
-.names-bar.is-rest {
-	background: var(--color-bar);
-}
-.names-toggle {
-	margin: 8px 0 0;
 }
 .initial-failure {
 	grid-template-columns: minmax(0, 1fr);

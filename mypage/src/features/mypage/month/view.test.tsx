@@ -106,7 +106,6 @@ describe('month calendar', () => {
 		await show(stateOf(fixture))
 		expect(text()).toContain('2026年10月')
 		expect(text()).toContain('合計3時間 15分')
-		expect(text()).toContain('来た日5日')
 		expect(text()).toContain('日本時間（JST） · 合計は休憩を除く')
 		const today = byLabel('10月6日（火・今日）: 1時間')
 		expect(today.getAttribute('aria-pressed')).toBe('true')
@@ -116,7 +115,7 @@ describe('month calendar', () => {
 		)
 	})
 
-	it('separates came-but-rested, empty, and unavailable days in words', async () => {
+	it('separates rest-only, empty, and unavailable days in words', async () => {
 		const data = structuredClone(fixture)
 		data.days[1] = {
 			date: '2026-10-02',
@@ -133,8 +132,6 @@ describe('month calendar', () => {
 				reasonCode: 'DATA_INCONSISTENT',
 				workSec: null,
 			},
-			activeDays: null,
-			workNames: [],
 		})
 		await show(stateOf(data))
 		expect(byLabel('10月5日').getAttribute('aria-label')).toContain(
@@ -143,10 +140,8 @@ describe('month calendar', () => {
 		expect(byLabel('10月2日').getAttribute('aria-label')).toContain(
 			'取得できません',
 		)
-		expect(text()).toContain('月の合計などは表示していません')
+		expect(text()).toContain('月の合計は表示していません')
 		expect(text()).toContain('取得できない日')
-		expect(text()).not.toContain('来た日')
-		expect(text()).not.toContain('作業名ごとの時間')
 		await click(byLabel('10月1日'))
 		expect(text()).toContain('09:00〜10:00読書1時間')
 	})
@@ -205,38 +200,6 @@ describe('month calendar', () => {
 			}),
 		)
 		expect(text()).toContain('2026年3月の途中から')
-		expect(text()).toContain('この月の作業の記録はありません')
-	})
-})
-
-describe('work names', () => {
-	it('keeps spellings apart and folds the tail without losing its time', async () => {
-		const names = ['math', 'Math', '数学', '', 'long '.repeat(60), 'f', 'g']
-		const data = syntheticMonth(
-			'2026-10',
-			Object.fromEntries(
-				names.map((name, index) => [
-					index + 1,
-					[['09:00', `1${Math.max(0, 6 - index)}:00`, name]],
-				]),
-			),
-			{ asOf: '2026-10-08T03:00:00Z' },
-		)
-		await show(stateOf(data))
-		const rows = () =>
-			[...(container?.querySelectorAll('.names-list li') ?? [])].map(
-				(item) => item.textContent,
-			)
-		expect(rows()).toHaveLength(6)
-		expect(rows().slice(0, 2)).toEqual(['math7時間', 'Math6時間'])
-		expect(rows()[3]).toBe('作業名は未設定4時間')
-		expect(rows()[4]).toContain('long '.repeat(60))
-		expect(rows()[5]).toBe('そのほか（2件）3時間')
-		const toggle = container?.querySelector<HTMLElement>('.names-toggle')
-		if (!toggle) throw new Error('missing toggle')
-		await click(toggle)
-		expect(rows()).toHaveLength(7)
-		expect(toggle.getAttribute('aria-expanded')).toBe('true')
 	})
 })
 
@@ -263,11 +226,10 @@ describe('month navigation and failures', () => {
 		expect(container?.innerHTML).toBe('')
 	})
 
-	it('shows the draft notice only in the refused month, without a price or a date', async () => {
+	it('says a past month cannot be opened only after it was refused', async () => {
 		const open = vi.fn()
 		await show(stateOf(fixture, { previous: '2026-09' }), { open })
-		expect(text()).not.toContain(PAST_MONTH_NOTICE.title)
-		expect(text()).not.toMatch(/有料|Premium|プレミアム/)
+		expect(text()).not.toContain(PAST_MONTH_NOTICE)
 		await click(byLabel('前の月'))
 		expect(open).toHaveBeenCalledWith('2026-09')
 		await show(
@@ -279,12 +241,8 @@ describe('month navigation and failures', () => {
 			}),
 			{ open },
 		)
-		expect(text()).toContain(PAST_MONTH_NOTICE.title)
-		expect(text()).toContain('（仮）')
-		expect(PAST_MONTH_NOTICE.title + PAST_MONTH_NOTICE.body).not.toMatch(
-			/\d|円|無料/,
-		)
-		expect(container?.querySelector('.month-calendar, .names-card')).toBeNull()
+		expect(text()).toContain(PAST_MONTH_NOTICE)
+		expect(container?.querySelector('.month-calendar')).toBeNull()
 		open.mockClear()
 		await click(byLabel('前の月'))
 		expect(open).not.toHaveBeenCalled()
@@ -407,8 +365,8 @@ describe('feature switch', () => {
 		expect(
 			on.paths.filter((path) => path === '/api/mypage/month'),
 		).toHaveLength(1)
-		const added = on.grid.querySelectorAll('.month-card, .names-card')
-		expect(added).toHaveLength(2)
+		const added = on.grid.querySelectorAll('.month-card')
+		expect(added).toHaveLength(1)
 		for (const card of added) card.remove()
 		// 足したカードを除けば、有効にしたときも既存の画面は変わらない。
 		expect(container?.innerHTML).toBe(before)
