@@ -26,6 +26,13 @@ func (r *Engine) Run(ctx context.Context, selector Selector, owner string) (Outc
 	if err != nil {
 		return blocked, fmt.Errorf("acquire deletion checkpoint: %w", err)
 	}
+	// 確認の途中で終わった実行は、対象を見つけた記録を保存できなかったかもしれない。
+	// 途中から続けず、すべての確認を1回の実行で終えたときだけ先へ進む。
+	if e.Cursor > InspectionStart() && e.Cursor < ResumeStart() {
+		if e, err = r.Store.Reinspect(ctx, e, r.Clock()); err != nil {
+			return blocked, fmt.Errorf("restart inspection: %w", err)
+		}
+	}
 	for e.Cursor < len(Steps()) {
 		if ctx.Err() != nil {
 			return blocked, fmt.Errorf("deletion interrupted: %w", ctx.Err())
@@ -40,6 +47,13 @@ func (r *Engine) Run(ctx context.Context, selector Selector, owner string) (Outc
 		op := NewOperation(e, r.Clock())
 		v, applyErr := r.Effects.Apply(ctx, op)
 		if applyErr != nil {
+			// 消去の後に書き戻された対象は、同じ確認を繰り返しても消えない。最初のステップへ戻して止まり、
+			// 次の実行で writer の停止から確かめ直す。記録に失敗しても、次の実行が確認を先頭からやり直す。
+			if op.Step.Action == "inspect" && errors.Is(applyErr, ErrRemaining) {
+				if _, err = r.Store.Restart(ctx, e, r.Clock()); err != nil {
+					return blocked, fmt.Errorf("restart deletion: %w", errors.Join(applyErr, err))
+				}
+			}
 			return blocked, fmt.Errorf("deletion effect unavailable: %w", applyErr)
 		}
 		if err = v.Validate(op, r.Clock()); err != nil {

@@ -51,10 +51,20 @@ type deletionCheckpoint struct {
 
 func readDeletionExecution(doc *firestore.DocumentSnapshot) (deletionCheckpoint, error) {
 	var e deletionCheckpoint
-	if doc == nil || len(doc.Data()) != 13 || doc.DataTo(&e) != nil || e.Validate() != nil {
+	if doc == nil || doc.DataTo(&e) != nil || e.Validate() != nil {
 		return e, supportdelete.ErrUnavailable
 	}
 	data := doc.Data()
+	fields := 13
+	if _, exists := data["remainingSince"]; exists {
+		if e.RemainingSince.IsZero() {
+			return e, supportdelete.ErrUnavailable
+		}
+		fields++
+	}
+	if len(data) != fields {
+		return e, supportdelete.ErrUnavailable
+	}
 	for _, key := range []string{"selector", "manifest", "ownerRef", "revision", "generation", "guardSince", "cutoff", "acceptedAt", "deleteBy", "updatedAt", "cursor", "evidenceDigest", "receiptBinding"} {
 		if _, ok := data[key]; !ok {
 			return e, supportdelete.ErrUnavailable
@@ -274,7 +284,7 @@ func (s *FirestoreDeletionStore) Refresh(ctx context.Context, expected supportde
 		if result.Cursor > supportdelete.InspectionStart() && result.Cursor < supportdelete.ResumeStart() {
 			result.Cursor = supportdelete.InspectionStart()
 		}
-		if tx.Set(s.Client.Collection(supportDeleteExecutions).Doc(e.Selector.ExecutionRef), result, mergeDeletionExecution()) != nil {
+		if tx.Set(s.Client.Collection(supportDeleteExecutions).Doc(e.Selector.ExecutionRef), result, mergeDeletionExecution(result)) != nil {
 			return supportdelete.ErrUnavailable
 		}
 		return nil
@@ -301,12 +311,55 @@ func (s *FirestoreDeletionStore) Commit(ctx context.Context, expected supportdel
 		result.Revision++
 		result.EvidenceDigest = supportdelete.EvidenceDigest(e.EvidenceDigest, evidence)
 		result.UpdatedAt = now.UTC().Truncate(time.Microsecond)
-		if tx.Set(s.Client.Collection(supportDeleteExecutions).Doc(e.Selector.ExecutionRef), result, mergeDeletionExecution()) != nil {
+		if tx.Set(s.Client.Collection(supportDeleteExecutions).Doc(e.Selector.ExecutionRef), result, mergeDeletionExecution(result)) != nil {
 			return supportdelete.ErrUnavailable
 		}
 		return nil
 	})
 	return result, deletionStoreError(err)
+}
+
+// Restart は進捗を最初のステップへ戻し、検出時刻を残す。受付・期限・cutoff・所有者・世代は変えない。
+// 次の消去には、検出より後の確認が要る（OwnerDeletionGates.check）。
+func (s *FirestoreDeletionStore) Restart(ctx context.Context, expected supportdelete.Execution, now time.Time) (supportdelete.Execution, error) {
+	next := expected
+	next.Cursor = 0
+	// 保存の精度に切り上げ、検出より前の確認が後に見えないようにする。
+	next.RemainingSince = now.UTC().Truncate(time.Microsecond)
+	if next.RemainingSince.Before(now) {
+		next.RemainingSince = next.RemainingSince.Add(time.Microsecond)
+	}
+	return s.rewind(ctx, expected, next, now, true)
+}
+
+// Reinspect は確認の先頭へ戻す。世代の変更は、続く Refresh が照合する。
+func (s *FirestoreDeletionStore) Reinspect(ctx context.Context, expected supportdelete.Execution, now time.Time) (supportdelete.Execution, error) {
+	next := expected
+	next.Cursor = supportdelete.InspectionStart()
+	return s.rewind(ctx, expected, next, now, false)
+}
+
+// 戻せるのは確認の段階だけとする。再開の段階以降では、正当な新規利用が始まっている。
+func (s *FirestoreDeletionStore) rewind(ctx context.Context, expected, next supportdelete.Execution, now time.Time, exactGeneration bool) (supportdelete.Execution, error) {
+	if s.check(expected.Selector) != nil || expected.Validate() != nil || now.Before(expected.UpdatedAt) || expected.Revision == math.MaxInt64 ||
+		expected.Cursor < supportdelete.InspectionStart() || expected.Cursor >= supportdelete.ResumeStart() {
+		return supportdelete.Execution{}, supportdelete.ErrInvalid
+	}
+	next.Revision++
+	next.UpdatedAt = now.UTC().Truncate(time.Microsecond)
+	err := s.Client.RunTransaction(ctx, func(_ context.Context, tx *firestore.Transaction) error {
+		if _, _, err := s.readFence(tx, expected, exactGeneration); err != nil {
+			return err
+		}
+		if tx.Set(s.Client.Collection(supportDeleteExecutions).Doc(expected.Selector.ExecutionRef), next, mergeDeletionExecution(next)) != nil {
+			return supportdelete.ErrUnavailable
+		}
+		return nil
+	})
+	if err != nil {
+		return supportdelete.Execution{}, deletionStoreError(err)
+	}
+	return next, nil
 }
 
 func (s *FirestoreDeletionStore) Recover(ctx context.Context, proof supportdelete.Recovery, now time.Time) error {
@@ -333,7 +386,7 @@ func (s *FirestoreDeletionStore) Recover(ctx context.Context, proof supportdelet
 		e.OwnerRef = proof.NewOwnerRef
 		e.Revision++
 		e.UpdatedAt = now.UTC().Truncate(time.Microsecond)
-		if tx.Set(s.Client.Collection(supportDeleteExecutions).Doc(e.Selector.ExecutionRef), e.Execution, mergeDeletionExecution()) != nil {
+		if tx.Set(s.Client.Collection(supportDeleteExecutions).Doc(e.Selector.ExecutionRef), e.Execution, mergeDeletionExecution(e.Execution)) != nil {
 			return supportdelete.ErrUnavailable
 		}
 		return nil
@@ -405,10 +458,13 @@ func completionBinding(selector supportdelete.Selector, manifest supportdelete.M
 }
 
 // 進捗・所有者の更新では、初回確保した受付の結び付けを保持する。
-func mergeDeletionExecution() firestore.SetOption {
+func mergeDeletionExecution(e supportdelete.Execution) firestore.SetOption {
 	var paths []firestore.FieldPath
 	for _, key := range []string{"selector", "manifest", "ownerRef", "revision", "generation", "guardSince", "cutoff", "acceptedAt", "deleteBy", "updatedAt", "cursor", "evidenceDigest"} {
 		paths = append(paths, firestore.FieldPath{key})
+	}
+	if !e.RemainingSince.IsZero() {
+		paths = append(paths, firestore.FieldPath{"remainingSince"})
 	}
 	return firestore.Merge(paths...)
 }
