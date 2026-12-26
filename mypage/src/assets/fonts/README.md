@@ -23,7 +23,7 @@
 - 画面の文に `common` にない字を足すと `check-fonts.py` が失敗します。`python3 scripts/font_subsets.py` を実行すると、その字と、一緒に置く字（「α」なら「ά」なども）を `common` へ移して作り直すので、変わったファイルをコミットします。
 - 画面の文の字は、ソースの文字列から近似して集めます。行の途中から始まる `//` コメントの字も拾うため、画面に出ない字で失敗することがあります。`\u3042` のような書き方の字は拾わないため、画面の文には字をそのまま書きます。
 - 頻度の順: [googlefonts/nam-files の `japanese_default.txt`](https://github.com/googlefonts/nam-files/blob/80f8e537a43ff6754810666709740dc18de8a17f/slices/japanese_default.txt)を加工して使っています。
-  - 元のデータ: Copyright 2017-2022 Google Inc.、[Apache License 2.0](nam-files/LICENSE)。元のリポジトリに NOTICE はありません。
+  - 元のデータ: Copyright 2017-2022 Google Inc.、[Apache License 2.0](../../../public/fonts/mplus-rounded-1c/OFL.txt)（本文と加工の内容は `OFL.txt` の後半にあり、ビルドにも同梱します）。元のリポジトリに NOTICE はありません。
   - 加工: この書体にある字だけを残し、画面の決まった文の字と、一緒に置く字を `common` に移したうえで、120 組を漢字の 9 組などにまとめ直しました。`kanji-6`〜`kanji-9` は文字コード順に並べ替えています。
   - 結果は `subsets.json` と `fonts.css` の範囲の指定に入ります。元のデータと頻度の順は配信しません。
 - 分けても見た目を変えないための決まり:
