@@ -656,7 +656,7 @@ export function MyPageView({
 	liveURL: string | null
 	// 更新を受け付けない429の待機の残り（ミリ秒）。待機がなければ0以下。
 	retryWait?: () => number
-	// 月の記録。機能が無効なら渡さない。
+	// 月の記録のカード。
 	months?: ReactNode
 }) {
 	const [panelOpen, setPanelOpen] = useState(false)

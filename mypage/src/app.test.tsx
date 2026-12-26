@@ -4,6 +4,7 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import fixture from '../../docs/mypage/fixtures/available.json'
+import monthFixture from '../../docs/mypage/fixtures/month/current.json'
 import { createApp } from './app'
 import { RequestError } from './features/mypage/memory'
 import {
@@ -497,6 +498,7 @@ describe('app interactive flows', () => {
 			if (path === '/api/auth/session/complete')
 				return new Response(null, { status: 204 })
 			if (path === '/api/mypage') return Response.json(fixture)
+			if (path === '/api/mypage/month') return Response.json(monthFixture)
 			throw new Error(`unexpected request: ${String(path)}`)
 		})
 		const runtime = makeRuntime(session, request)

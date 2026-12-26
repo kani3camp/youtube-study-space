@@ -2,9 +2,8 @@ import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { build, preview } from 'vite'
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { previewRewrite } from '../scripts/static-pages.ts'
-import { PAST_MONTH_NOTICE } from './features/mypage/month/plan-copy.ts'
 import { hostingCandidate, validateHostingAssets } from './hosting.ts'
 
 const root = resolve(import.meta.dirname, '..')
@@ -29,48 +28,6 @@ beforeAll(async () => {
 	})
 }, 120_000)
 afterAll(() => rmSync(out, { recursive: true, force: true }))
-
-describe('month feature switch', () => {
-	// 公開設定がないビルドはログイン後のコードを丸ごと落とすため、合成の値を入れて、切替の設定だけの差を見る。
-	const configured = {
-		VITE_FIREBASE_API_KEY: 'synthetic-key',
-		VITE_FIREBASE_AUTH_DOMAIN: 'synthetic.example.invalid',
-		VITE_FIREBASE_PROJECT_ID: 'demo-synthetic',
-		VITE_FIREBASE_APP_ID: '1:123456789:web:synthetic',
-		VITE_APP_CHECK_SITE_KEY: 'synthetic-site-key',
-	}
-	async function scripts(monthlyHistory: string) {
-		for (const [name, value] of Object.entries(configured))
-			vi.stubEnv(name, value)
-		vi.stubEnv('VITE_MYPAGE_MONTHLY_HISTORY', monthlyHistory)
-		const directory = mkdtempSync(join(tmpdir(), 'mypage-months-'))
-		try {
-			await build({
-				root,
-				logLevel: 'silent',
-				build: { outDir: directory, emptyOutDir: true },
-			})
-			return listing(directory)
-				.filter((name) => name.endsWith('.js'))
-				.map((name) => readFileSync(join(directory, name), 'utf8'))
-				.join('')
-		} finally {
-			vi.unstubAllEnvs()
-			rmSync(directory, { recursive: true, force: true })
-		}
-	}
-	const parts = ['/api/mypage/month', '月のふり返り', PAST_MONTH_NOTICE]
-
-	it('ships month requests, headings and the past-month notice only when enabled', async () => {
-		const enabled = await scripts('true')
-		for (const part of parts) expect(enabled).toContain(part)
-		for (const value of ['', 'false', '1']) {
-			const disabled = await scripts(value)
-			expect(disabled).toContain('synthetic-site-key')
-			for (const part of parts) expect(disabled).not.toContain(part)
-		}
-	}, 120_000)
-})
 
 describe('built HTML files', () => {
 	it('serves the readable top page at / and keeps every other route on an empty app shell', () => {
