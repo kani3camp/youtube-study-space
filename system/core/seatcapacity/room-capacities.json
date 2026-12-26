@@ -35,10 +35,10 @@
       ]
     },
     "member": {
-      "basicSeats": 18,
+      "basicSeats": 23,
       "temporaryRoomSeats": [
-        8,
-        7
+        7,
+        8
       ]
     }
   }
