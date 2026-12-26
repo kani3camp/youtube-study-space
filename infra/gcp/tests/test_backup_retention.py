@@ -3,6 +3,7 @@
 from copy import deepcopy
 import json
 from pathlib import Path
+import re
 import sys
 import unittest
 from unittest.mock import patch
@@ -11,8 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
 import backup_retention
 import terraform_normal_ops as ops
 
-BUCKET = 'module.backup_bucket[0].google_storage_bucket.retained'
-SCHEDULE = 'google_firestore_backup_schedule.daily[0]'
+BUCKET, SCHEDULE = backup_retention.BUCKET, backup_retention.SCHEDULE
 DAY = 86400
 PROJECT = ops.PROJECTS['prod']
 
@@ -27,7 +27,7 @@ def rule(age=14, classes=(), **extra):
 def bucket(retention=93, soft_delete=7, rules=(), **extra):
     return {'project': PROJECT, 'soft_delete_policy': [{'retention_duration_seconds': soft_delete * DAY}],
             'retention_policy': [{'retention_period': str(retention * DAY), 'is_locked': False}] if retention else [],
-            'lifecycle_rule': list(rules)} | extra
+            'lifecycle_rule': list(rules), 'labels': {}, 'public_access_prevention': 'enforced'} | extra
 
 
 def schedule(days):
@@ -46,9 +46,9 @@ def plan(*changes):
             'complete': True, 'resource_changes': list(changes)}
 
 
-OFF = bucket()
-NEW = bucket(14, rules=[rule(classes=['STANDARD'])])
-ALL = bucket(14, rules=[rule()])
+OFF = bucket(storage_class='COLDLINE')
+NEW = bucket(14, rules=[rule(classes=['STANDARD'])], storage_class='STANDARD')
+ALL = bucket(14, rules=[rule()], storage_class='STANDARD')
 APPROVE_NEW = {BUCKET: {'update': {'retention_policy_seconds': 14 * DAY,
                                    'lifecycle_delete': [{'age': 14, 'matches_storage_class': ['STANDARD']}]}}}
 APPROVE_ALL = {BUCKET: {'update': {'lifecycle_delete': [{'age': 14}]}}}
@@ -58,6 +58,12 @@ STAGES = {
     'all exports': (change(BUCKET, NEW, ALL), APPROVE_ALL),
     'native backups': (change(SCHEDULE, schedule(20), schedule(14)), APPROVE_NATIVE),
 }
+
+
+def review(target, changes):
+    raw = json.dumps({'destructive_changes': changes}).encode()
+    with patch.object(ops.selected_source, 'read_file', return_value=raw):
+        return ops.review(target)
 
 
 class BackupRetentionReview(unittest.TestCase):
@@ -105,8 +111,34 @@ class BackupRetentionReview(unittest.TestCase):
         (new, approve_new), (native, approve_native) = STAGES['new exports'], STAGES['native backups']
         self.rejected(approve_new | approve_native, new, native, reason='retention-review')
 
+    def test_shortening_cannot_change_anything_else_in_the_same_resource(self):
+        lock = {'retention_policy': [{'retention_period': str(14 * DAY), 'is_locked': True}]}
+        move = {'action': [{'type': 'SetStorageClass', 'storage_class': 'ARCHIVE'}], 'condition': [{'age': 1}]}
+        for stage, extra in (
+            ('new exports', {'public_access_prevention': 'inherited'}), ('new exports', {'labels': {'team': 'x'}}),
+            ('new exports', {'soft_delete_policy': [{'retention_duration_seconds': 30 * DAY}]}),
+            ('new exports', {'storage_class': 'ARCHIVE'}), ('new exports', lock),
+            ('new exports', {'lifecycle_rule': NEW['lifecycle_rule'] + [move]}), ('new exports', {'added': True}),
+            ('all exports', {'public_access_prevention': 'inherited'}), ('all exports', {'labels': {'team': 'x'}}),
+            ('all exports', {'storage_class': 'NEARLINE'}), ('all exports', lock),
+            ('native backups', {'database': 'other'}),
+        ):
+            item, approval = deepcopy(STAGES[stage])
+            item['change']['after'].update(extra)
+            with self.subTest(stage=stage, extra=extra):
+                self.rejected(approval, item, reason='retention-review')
+        for stage, (item, approval) in STAGES.items():
+            item = deepcopy(item)
+            item['change']['after_unknown'] = {'updated': True}
+            with self.subTest(stage=stage, unknown=True):
+                self.rejected(approval, item, reason='retention-review')
+
     def test_all_exports_cannot_start_without_the_limited_stage(self):
-        for before in (OFF, bucket(14), bucket(14, rules=[rule(30, ['STANDARD'])])):
+        standard = {'storage_class': 'STANDARD'}
+        for before in (OFF, bucket(14, **standard), bucket(14, rules=[rule(30, ['STANDARD'])], **standard),
+                       bucket(14, rules=[rule(classes=['NEARLINE'])], **standard),
+                       bucket(14, rules=[rule(classes=['STANDARD', 'COLDLINE'])], **standard),
+                       bucket(14, rules=[rule(classes=['STANDARD']), rule(classes=['NEARLINE'])], **standard)):
             item = change(BUCKET, before, ALL)
             for approval in (APPROVE_ALL, {BUCKET: {'update': {'retention_policy_seconds': 14 * DAY,
                                                                'lifecycle_delete': [{'age': 14}]}}}):
@@ -114,14 +146,15 @@ class BackupRetentionReview(unittest.TestCase):
 
     def test_every_way_to_delete_earlier_is_recognized(self):
         limited = [rule(classes=['STANDARD'])]
+        before_limited = bucket(14, rules=limited)
         for name, before, after, reduced in (
-            ('retention removed', OFF, bucket(0), {'retention_policy_seconds': 0}),
-            ('soft delete shortened', OFF, bucket(soft_delete=0), {'soft_delete_seconds': 0}),
-            ('younger age', NEW, bucket(14, rules=[rule(7, ['STANDARD'])]),
+            ('retention removed', bucket(), bucket(0), {'retention_policy_seconds': 0}),
+            ('soft delete shortened', bucket(), bucket(soft_delete=0), {'soft_delete_seconds': 0}),
+            ('younger age', before_limited, bucket(14, rules=[rule(7, ['STANDARD'])]),
              {'lifecycle_delete': [{'age': 7, 'matches_storage_class': ['STANDARD']}]}),
-            ('another class', NEW, bucket(14, rules=[rule(classes=['STANDARD', 'COLDLINE'])]),
+            ('another class', before_limited, bucket(14, rules=[rule(classes=['STANDARD', 'COLDLINE'])]),
              {'lifecycle_delete': [{'age': 14, 'matches_storage_class': ['COLDLINE', 'STANDARD']}]}),
-            ('another condition', NEW, bucket(14, rules=limited + [rule(0, ['COLDLINE'], created_before='2026-01-01')]),
+            ('another condition', before_limited, bucket(14, rules=limited + [rule(0, ['COLDLINE'], created_before='2026-01-01')]),
              {'lifecycle_delete': [{'age': 14, 'matches_storage_class': ['STANDARD']},
                                    {'matches_storage_class': ['COLDLINE'], 'created_before': '2026-01-01'}]}),
         ):
@@ -179,9 +212,7 @@ class BackupRetentionReview(unittest.TestCase):
 
     def test_review_file_accepts_only_deletes_and_named_retention_values(self):
         def read(value):
-            raw = json.dumps({'destructive_changes': {BUCKET: value}}).encode()
-            with patch.object(ops.selected_source, 'read_file', return_value=raw):
-                return ops.review('prod')
+            return review('dev', {BUCKET: value})
         for _, approval in STAGES.values():
             for value in approval.values():
                 self.assertEqual(read(value), {BUCKET: value})
@@ -190,6 +221,27 @@ class BackupRetentionReview(unittest.TestCase):
                       {'update': {'age': 14}, 'delete': {}}, 'update', None):
             with self.subTest(value=value), self.assertRaises(ValueError):
                 read(value)
+
+    def test_production_accepts_only_the_documented_stages(self):
+        for _, approval in STAGES.values():
+            self.assertEqual(review('prod', approval), approval)
+        for wrong in (
+            {BUCKET: {'update': {'foo': 'bar'}}}, {'google_storage_bucket.other': APPROVE_NEW[BUCKET]},
+            {BUCKET: {'update': {'retention_policy_seconds': '1209600', 'lifecycle_delete': [backup_retention.NEW_EXPORTS_RULE]}}},
+            {BUCKET: {'update': {'retention_policy_seconds': 14 * DAY, 'lifecycle_delete': [
+                {'age': 14, 'matches_storage_class': ['COLDLINE', 'STANDARD']}]}}},
+            {BUCKET: {'update': {'lifecycle_delete': [{'age': 7}]}}}, {SCHEDULE: {'update': {'retention_seconds': 7 * DAY}}},
+            APPROVE_NEW | APPROVE_NATIVE,
+        ):
+            with self.subTest(wrong=wrong), self.assertRaises(ValueError):
+                review('prod', wrong)
+
+    def test_runbook_shows_exactly_the_accepted_stages(self):
+        text = (ops.REPO / 'infra/gcp/docs/production-readiness.md').read_text()
+        section = text.split('### Plan が通る条件\n', 1)[1].split('\n### ', 1)[0]
+        shown = [json.loads('{' + value + '}') for value in re.findall(r'`("[^`]+": \{.*\})`', section)]
+        self.assertEqual(shown, list(backup_retention.STAGES.values()))
+        self.assertEqual(shown, [approval for _, approval in STAGES.values()])
 
 
 if __name__ == '__main__':

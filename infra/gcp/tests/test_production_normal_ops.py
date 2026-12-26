@@ -264,7 +264,7 @@ class ProductionNormalOps(unittest.TestCase):
                 ops.inputs(context())
 
     def test_prod_review_is_explicit_and_default_empty(self):
-        self.assertTrue(all(backup_retention.is_approval(value) for value in ops.review("prod").values()))
+        self.assertTrue(backup_retention.production_allows(ops.review("prod")))
         # DEVの実ファイルにはレビュー済みの一回限りの削除指定を置ける。
         # 空の既定値の読み取りはfixtureで検証し、実際のPROD指定には削除を置かない。
         with patch.object(ops.selected_source, "read_file", return_value=b'{"destructive_changes":{}}'):
@@ -344,7 +344,7 @@ class ProductionNormalOps(unittest.TestCase):
         # Only a one-time approval of shorter backup retention may be committed here.
         operations = json.loads((ops.REPO / "infra/gcp/environments/prod/normal-operations.json").read_text())
         self.assertEqual(set(operations), {"destructive_changes"})
-        self.assertTrue(all(backup_retention.is_approval(value) for value in operations["destructive_changes"].values()))
+        self.assertTrue(backup_retention.production_allows(operations["destructive_changes"]))
         # normal.tfvars.json overrides the private managed inputs, so a selection
         # or observed metadata of the adopted resources must never appear in it.
         managed_only = primary_email_adoption.PRIVATE_KEYS | {

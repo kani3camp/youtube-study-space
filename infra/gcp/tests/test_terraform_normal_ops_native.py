@@ -4,6 +4,7 @@
 No cloud credentials/backend; all non-init egress is denied by a local proxy.
 The dummy API contains only this fixture's invented Pub/Sub topic.
 """
+import itertools
 import json
 import os
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -18,6 +19,7 @@ from unittest.mock import patch
 from urllib.parse import unquote
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
+import backup_retention
 import terraform_normal_ops as ops
 import test_terraform_source as source_fixture
 
@@ -166,9 +168,14 @@ resource "google_pubsub_topic" "probe" {
         """Pinned provider against loopback Storage/Firestore APIs, starting from observed settings."""
         bucket_name = 'fixture-retained-backup'
         schedule_name = f'projects/{ops.PROJECT}/databases/(default)/backupSchedules/00000000-0000-4000-8000-000000000001'
-        bucket_address = 'module.backup_bucket[0].google_storage_bucket.retained'
-        schedule_address = 'google_firestore_backup_schedule.daily[0]'
         bucket, schedule, writes = {}, {}, []
+        clock = itertools.count(1)
+
+        def observe():
+            """The live API stamps these computed values on every write."""
+            bucket.update(timeCreated='2026-01-01T00:00:00Z', updated=f'2026-01-02T00:00:{next(clock):02}Z')
+            bucket['softDeletePolicy']['effectiveTime'] = '2026-01-01T00:00:00Z'
+            bucket['retentionPolicy']['effectiveTime'] = bucket['updated']
 
         class API(BaseHTTPRequestHandler):
             def log_message(self, *_):
@@ -196,7 +203,7 @@ resource "google_pubsub_topic" "probe" {
                     writes.append('schedule'); self.reply(schedule)
                 else:
                     bucket.update(value, id=bucket_name, projectNumber='1')
-                    writes.append('bucket'); self.reply(bucket)
+                    writes.append('bucket'); observe(); self.reply(bucket)
 
             def do_PATCH(self):
                 kind = 'schedule' if '/backupSchedules/' in unquote(self.path) else 'bucket'
@@ -206,7 +213,10 @@ resource "google_pubsub_topic" "probe" {
                         target.pop(key, None)
                     else:
                         target[key] = item
-                writes.append(kind); self.reply(target)
+                writes.append(kind)
+                if kind == 'bucket':
+                    observe()
+                self.reply(target)
 
             def do_CONNECT(self):
                 self.reply({'error': 'external egress denied'}, 403)
@@ -324,14 +334,14 @@ variable "backup_bucket_expiration" {''' + stage + '\nmodule "backup_bucket" {'
 
             skipped = saved('-var=backup_bucket_expiration=all_exports')
             with self.assertRaises(ops.PlanRejected):
-                ops.validate(skipped, {bucket_address: {'update': {
+                ops.validate(skipped, {backup_retention.BUCKET: {'update': {
                     'retention_policy_seconds': 1209600, 'lifecycle_delete': [{'age': 14}]}}})
+            stages = backup_retention.STAGES
             for name, days, approval, changed, storage_class, retention, rules, native in [
-                ('new_exports', None, {bucket_address: {'update': {'retention_policy_seconds': 1209600,
-                    'lifecycle_delete': [{'age': 14, 'matches_storage_class': ['STANDARD']}]}}}, {'bucket'}, 'STANDARD', 1209600,
+                ('new_exports', None, stages['new_exports'], {'bucket'}, 'STANDARD', 1209600,
                  delete_rule(matchesStorageClass=['STANDARD']), '1728000s'),
-                ('all_exports', None, {bucket_address: {'update': {'lifecycle_delete': [{'age': 14}]}}}, {'bucket'}, 'STANDARD', 1209600, delete_rule(), '1728000s'),
-                ('all_exports', '14', {schedule_address: {'update': {'retention_seconds': 1209600}}}, {'schedule'}, 'STANDARD', 1209600, delete_rule(), '1209600s'),
+                ('all_exports', None, stages['all_exports'], {'bucket'}, 'STANDARD', 1209600, delete_rule(), '1728000s'),
+                ('all_exports', '14', stages['native_backups'], {'schedule'}, 'STANDARD', 1209600, delete_rule(), '1209600s'),
                 ('off', None, {}, {'bucket', 'schedule'}, 'COLDLINE', 8035200, None, '1728000s')]:
                 with self.subTest(expiration=name, native_days=days):
                     writes.clear()
@@ -353,6 +363,18 @@ variable "backup_bucket_expiration" {''' + stage + '\nmodule "backup_bucket" {'
                     self.assertEqual(int(bucket['softDeletePolicy']['retentionDurationSeconds']), 604800)
                     self.assertEqual((bucket.get('lifecycle') or {}).get('rule') or None, rules)
                     self.assertEqual(schedule['retention'], native)
+                    if 'bucket' in changed:
+                        # The pinned provider leaves the old `updated` in State after a bucket update,
+                        # so every normal Plan stops until State is refreshed.
+                        command('plan', '-input=false', '-detailed-exitcode', *variable, '-out=stale.tfplan')
+                        stale = json.loads(command('show', '-json', 'stale.tfplan'))
+                        (drift,) = stale['resource_drift']
+                        old, new = drift['change']['before'], drift['change']['after']
+                        self.assertEqual({key for key in old if old[key] != new[key]}, {'updated'})
+                        with self.assertRaises(ops.PlanRejected) as rejected:
+                            ops.validate(stale, {}, post=True, state=json.loads(command('state', 'pull')))
+                        self.assertEqual(rejected.exception.reason, 'refresh-kind')
+                        command('apply', '-refresh-only', '-auto-approve', '-input=false', *variable)
                     command('plan', '-input=false', '-detailed-exitcode', *variable, '-out=post.tfplan')
                     ops.validate(json.loads(command('show', '-json', 'post.tfplan')), {}, post=True)
 

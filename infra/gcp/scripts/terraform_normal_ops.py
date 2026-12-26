@@ -185,6 +185,8 @@ def review(target='dev', env=None):
     need(type(changes) is dict and all(type(a) is str and (
         type(v) is list and tuple(v) in ACTIONS and 'delete' in v or backup_retention.is_approval(v))
         for a, v in changes.items()))
+    if target == 'prod':
+        need(backup_retention.production_allows({a: v for a, v in changes.items() if type(v) is dict}))
     return changes
 
 

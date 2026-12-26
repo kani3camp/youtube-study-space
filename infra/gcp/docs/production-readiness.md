@@ -239,7 +239,7 @@ legacy quotaの作成用opt-inはcreateを提案するため、import準備や�
 
 ### Plan が通る条件
 
-保持ポリシーか soft delete の短縮、自動削除の追加・拡大、日次バックアップの保持日数の短縮は、DEV・本番とも、同じcommitの `normal-operations.json` にアドレスと**適用後の値**が書かれ、その1件だけを変えるPlanのときだけ通ります。値が1つでも違う場合、使われない許可が残っている場合、ほかの変更が混ざる場合は停止します。クラスで絞った段階を飛ばして全オブジェクトへ広げるPlanは、許可があっても停止します。保持を延ばす変更と、自動削除をやめる変更に許可は要りません。
+保持ポリシーか soft delete の短縮、自動削除の追加・拡大、日次バックアップの保持日数の短縮は、DEV・本番とも、同じcommitの `normal-operations.json` にアドレスと**適用後の値**が書かれ、その1件だけを変えるPlanのときだけ通ります。同じ資源の中でも、段階に必要な項目のほかが変わる場合は停止します。値が1つでも違う場合、使われない許可が残っている場合、ほかの変更が混ざる場合は停止します。全オブジェクトへ広げるPlanは、適用前の自動削除が「`STANDARD` だけを14日で削除」の1件でなければ、許可があっても停止します。本番に置ける許可は、次の表の3つのどれか1つだけです。保持を延ばす変更と、自動削除をやめる変更に許可は要りません。
 
 | 段階 | `destructive_changes` に書く内容 |
 | --- | --- |
@@ -263,15 +263,17 @@ bucket='gs://<bucket>'
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 gcloud storage buckets describe "$bucket" --raw --format=json >"$work/bucket.json"
-gcloud storage ls --all-versions --json "$bucket/**" >"$work/objects.json"
-gcloud storage ls --all-versions "$bucket/**" >"$work/names.txt"
+gcloud storage ls --all-versions --exhaustive --json "$bucket/**" >"$work/objects.json"
+gcloud storage ls --all-versions --exhaustive "$bucket/**" >"$work/names.txt"
 python3 - "$work" <<'PY'
 import collections, datetime, json, pathlib, re, sys
 work = pathlib.Path(sys.argv[1])
 bucket = json.loads((work / "bucket.json").read_text())
 objects = [item.get("metadata", {}) for item in json.loads((work / "objects.json").read_text())]
 names = [line for line in (work / "names.txt").read_text().splitlines() if line.strip()]
-export = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}_\d+/")
+export = re.compile(
+    r"(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}_\d+)/(\1\.overall_export_metadata"
+    r"|all_namespaces/kind_([\w-]+)/(all_namespaces_kind_\3\.export_metadata|output-\d+))")
 stop = {
     "件数が2回の一覧で違う": len(objects) != len(names),
     "オブジェクトが0件": not objects,
@@ -296,7 +298,7 @@ now = datetime.datetime.now(datetime.timezone.utc)
 ages = [now - datetime.datetime.fromisoformat(o["timeCreated"]) for o in objects if o.get("timeCreated")]
 for days in (14, 22):
     print(f"{days}日を過ぎた件数:", sum(age > datetime.timedelta(days=days) for age in ages))
-print("書き出し以外の名前:", sum(not export.match(o.get("name", "")) for o in objects))
+print("既知の書き出しの形に合わない名前:", sum(not export.fullmatch(o.get("name", "")) for o in objects))
 found = [reason for reason, hit in stop.items() if hit]
 sys.exit("停止: " + " / ".join(found) if found else 0)
 PY
@@ -309,15 +311,41 @@ echo '確認の処理は最後まで終わりました'
 | 段階 | 進んでよい条件 |
 | --- | --- |
 | `new_exports` | 既定クラスが `COLDLINE`、`STANDARD` が0件、lifecycle が空 |
-| `all_exports` | 書き出し以外の名前が0件、lifecycle が「`STANDARD` を14日で削除」の1件だけ、14日を過ぎた件数と最古の日時が、承認を得た内容と合う（承認の後に14日を過ぎた分は増える） |
+| `all_exports` | 既知の書き出しの形に合わない名前が0件、lifecycle が「`STANDARD` を14日で削除」の1件だけ、14日を過ぎた件数と最古の日時が、承認を得た内容と合う（承認の後に14日を過ぎた分は増える） |
 
 - `off` に戻してから `new_exports` を再開するときも、同じ確認をします。前回作られた `STANDARD` の書き出しが残っていれば、再開した時点で対象になるため、進みません。残りをどう扱うかを先に決めます。
-- soft delete 中のオブジェクトは、上の一覧に出ません。[生チャットの手順](../../../docs/privacy/raw-live-chat-archive-retirement-runbook.md#gcs-の-soft-delete-中オブジェクト)と同じ方法（`gcloud storage ls --soft-deleted --exhaustive`）で別に数えます。0件のときもコマンドが失敗で終わることがあるため、失敗を0件とみなしません。
-- 生チャットを含む書き出しが見つかったときは、先に[同じ手順の対応](../../../docs/privacy/raw-live-chat-archive-retirement-runbook.md)を終えます。
+- 既知の形は、日次の書き出し（コレクション指定）が作る3種類（全体のメタデータ、コレクションごとのメタデータ、`output-*`）です。合わない名前が1件でもあれば、それが何に使われているかを確かめるまで `all_exports` へ進みません。
+- 既知の形に合う名前でも、中身が書き出しであることまでは分かりません。
+- 生チャットを含む書き出しが見つかったときは、先に[生チャットの手順](../../../docs/privacy/raw-live-chat-archive-retirement-runbook.md)を終えます。
+
+soft delete 中のオブジェクトは、上の一覧に出ません。次のコマンドで別に数えます。
+
+```sh
+(
+set -euo pipefail
+umask 077
+work="$(mktemp -d)"
+trap 'rm -rf "$work"' EXIT
+gcloud storage ls --soft-deleted --exhaustive --json 'gs://<bucket>/**' >"$work/deleted.json"
+python3 - "$work/deleted.json" <<'PY'
+import json, pathlib, sys
+objects = [item.get("metadata", {}) for item in json.loads(pathlib.Path(sys.argv[1]).read_text())]
+if not objects or any(not o.get("timeCreated") for o in objects):
+    sys.exit("停止: 0件か、作成日時が空のものがある")
+print("soft delete 中の件数:", len(objects))
+print("最古の作成日時:", min(o["timeCreated"] for o in objects))
+PY
+echo '確認の処理は最後まで終わりました'
+)
+```
+
+最後の1行が出ないときは、件数を判定しません。0件のときもコマンドが失敗で終わることがあるため、失敗を0件とみなしません。
 
 ### 切り替えの順番
 
 日数は目安です。どの段も、日数ではなく、実際に見えた結果で進みます。
+
+**始める前の条件:** 固定しているproviderは、バケットを更新しても `updated` の新しい値をStateに書きません。このため、`backup_bucket_expiration` を変えるApplyは、適用が成功しても直後の確認Planが `refresh-kind` で停止し、`off` へ戻すPlanを含む以後の通常Planも、Stateが更新されるまで停止します。この差の扱いを決め、確認Planがno-opで終わることを確かめるまで、1を始めません。
 
 1. 上の確認の後、`"new_exports"` を適用する。Planは当該バケットの `update` 1件だけであることを確かめる。
 2. 翌日の書き出しが `STANDARD` で作られたことを確かめる。
