@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"syscall"
 	"time"
 
@@ -35,21 +36,54 @@ type (
 	}
 )
 
+// checkpointFile は checkpoint の排他ロックを起動の間ずっと保持する。
+// 保存のたびに別の inode へ置き換わるため、置き換え前のロックも終了まで放さない。
+type checkpointFile struct {
+	*os.File
+	path     string
+	replaced []*os.File
+}
+
+func (f *checkpointFile) Close() error {
+	err := f.File.Close()
+	for _, old := range f.replaced {
+		old.Close() //nolint:errcheck // Read-only leftovers that only hold the lock.
+	}
+	return err //nolint:wrapcheck // Callers never report this error.
+}
+
+// ロックを取ってから中身と属性を読む。置き換え済みの inode（リンク数 0）やハードリンクでは、
+// 同じパスのロックを別の実行が持ち得るため受け付けない。
+func lockCheckpoint(f *os.File) (os.FileInfo, error) {
+	if syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) != nil {
+		return nil, errInput
+	}
+	info, err := f.Stat()
+	if err != nil || !privateRegular(info) {
+		return nil, errInput
+	}
+	if stat, ok := info.Sys().(*syscall.Stat_t); !ok || stat.Nlink != 1 {
+		return nil, errInput
+	}
+	return info, nil
+}
+
 // Lock the private checkpoint for the whole invocation. A new file gets a distinct owner.
-func openCheckpoint(path string, selector supportdelete.Selector) (*os.File, string, error) {
+func openCheckpoint(path string, selector supportdelete.Selector) (*checkpointFile, string, error) {
 	if path == "" || selector.Validate() != nil {
 		return nil, "", errInput
 	}
-	f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0o600)
+	opened, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0o600)
 	if err != nil {
 		return nil, "", errInput
 	}
-	fail := func() (*os.File, string, error) {
+	f := &checkpointFile{File: opened, path: path}
+	fail := func() (*checkpointFile, string, error) {
 		f.Close() //nolint:errcheck // Fixed private-input diagnostic only.
 		return nil, "", errInput
 	}
-	info, err := f.Stat()
-	if err != nil || !privateRegular(info) || syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) != nil {
+	info, err := lockCheckpoint(opened)
+	if err != nil {
 		return fail()
 	}
 	var stored checkpoint
@@ -65,25 +99,43 @@ func openCheckpoint(path string, selector supportdelete.Selector) (*os.File, str
 			return fail()
 		}
 		stored.Selector, stored.OwnerRef = selector, fmt.Sprintf("%x", owner)
-		if saveCheckpoint(f, stored) != nil {
+		if f.save(stored) != nil {
 			return fail()
 		}
 	}
 	return f, stored.OwnerRef, nil
 }
 
-func saveCheckpoint(f *os.File, stored checkpoint) error {
-	if _, err := f.Seek(0, io.SeekStart); err != nil {
+// save は、書き終えた別ファイルで置き換える。途中で失敗や中断があっても、
+// パスには前の内容か新しい内容のどちらかが残り、owner 識別子を失わない。
+// 新しいファイルはパスに現れる前にロックし、別の実行が入る隙を作らない。
+func (f *checkpointFile) save(stored checkpoint) error {
+	// 名前は毎回新しく作る。似た名前の別の checkpoint などを、置き換えや削除に巻き込まない。
+	next, err := os.CreateTemp(filepath.Dir(f.path), filepath.Base(f.path)+".*.tmp")
+	if err != nil {
 		return errInput
 	}
-	if f.Truncate(0) != nil || json.NewEncoder(f).Encode(stored) != nil || f.Sync() != nil {
+	if _, err := lockCheckpoint(next); err != nil || json.NewEncoder(next).Encode(stored) != nil || next.Sync() != nil || os.Rename(next.Name(), f.path) != nil {
+		next.Close()           //nolint:errcheck // The previous checkpoint is still in place.
+		os.Remove(next.Name()) //nolint:errcheck // Only the file created above; the runbook covers leftovers.
+		return errInput
+	}
+	f.replaced = append(f.replaced, f.File)
+	f.File = next
+	// 置き換え自体も、停電の後に残るようにする。
+	dir, err := os.Open(filepath.Dir(f.path))
+	if err != nil {
+		return errInput
+	}
+	defer dir.Close() //nolint:errcheck // Read-only directory handle.
+	if dir.Sync() != nil {
 		return errInput
 	}
 	return nil
 }
 
-func writeCheckpoint(f *os.File, e supportdelete.Execution) error {
-	return saveCheckpoint(f, checkpoint{Selector: e.Selector, OwnerRef: e.OwnerRef, Generation: e.Generation, Cutoff: e.Cutoff, Cursor: e.Cursor, UpdatedAt: e.UpdatedAt})
+func writeCheckpoint(f *checkpointFile, e supportdelete.Execution) error {
+	return f.save(checkpoint{Selector: e.Selector, OwnerRef: e.OwnerRef, Generation: e.Generation, Cutoff: e.Cutoff, Cursor: e.Cursor, UpdatedAt: e.UpdatedAt})
 }
 
 func readGates(path string) (mypage.OwnerDeletionGates, error) {
@@ -110,11 +162,11 @@ func executeCurrent(ctx context.Context, r request, o options) (supportdelete.Ou
 	if ctx == nil || r.Validate() != nil || expected[r.Target.Environment] != r.Target.ProjectID || o.checkpoint == "" || (r.Target.Environment == "production" && !o.allowProduction) {
 		return out, errInput
 	}
-	checkpointFile, owner, err := openCheckpoint(o.checkpoint, r)
+	checkpointLock, owner, err := openCheckpoint(o.checkpoint, r)
 	if err != nil {
 		return out, errInput
 	}
-	defer checkpointFile.Close() //nolint:errcheck // Closing releases the exclusive invocation lock.
+	defer checkpointLock.Close() //nolint:errcheck // Closing releases the exclusive invocation lock.
 	credentials, err := google.FindDefaultCredentials(ctx, "https://www.googleapis.com/auth/cloud-platform")
 	if err != nil || (credentials.ProjectID != "" && credentials.ProjectID != r.Target.ProjectID) {
 		return out, errInput
@@ -148,7 +200,7 @@ func executeCurrent(ctx context.Context, r request, o options) (supportdelete.Ou
 	if err != nil {
 		return out, fmt.Errorf("current deletion run: %w", err)
 	}
-	if writeCheckpoint(checkpointFile, e) != nil {
+	if writeCheckpoint(checkpointLock, e) != nil {
 		return out, errInput
 	}
 	gates, err := readGates(o.gates)
@@ -163,7 +215,7 @@ func executeCurrent(ctx context.Context, r request, o options) (supportdelete.Ou
 	reportCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
 	if next, loadErr := store.Acquire(reportCtx, supportdelete.Start{Selector: r, Manifest: manifest, OwnerRef: owner, Now: time.Now()}); loadErr == nil {
-		if writeCheckpoint(checkpointFile, next) != nil {
+		if writeCheckpoint(checkpointLock, next) != nil {
 			return out, errInput
 		}
 	}
