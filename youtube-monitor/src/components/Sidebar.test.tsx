@@ -1,4 +1,7 @@
 import { act, render, screen } from '@testing-library/react'
+import { expectWideGap } from '../dev/expect-wide-gap'
+import { MonitorPaletteFrame } from '../dev/monitor-palette-frame'
+import { monitorPalettes } from '../lib/monitor-palette'
 import BgmLabel from './BgmLabel'
 import { colorBarLabels } from './ColorBar'
 import Sidebar from './Sidebar'
@@ -15,7 +18,9 @@ vi.mock('next/font/google', () => ({
 const renderAt = (time: Date) => {
 	vi.setSystemTime(time)
 	return render(
-		<Sidebar menuItems={[]} bgm={<BgmLabel title="曲名" artist="作者" />} />,
+		<MonitorPaletteFrame>
+			<Sidebar menuItems={[]} bgm={<BgmLabel title="曲名" artist="作者" />} />
+		</MonitorPaletteFrame>,
 	)
 }
 
@@ -70,10 +75,7 @@ describe('Sidebar', () => {
 		expect(exampleCommand.closest('p')).toHaveTextContent(
 			/^作業名も書けます（例：!in 数学）$/,
 		)
-		expect(exampleCommand.parentElement).toHaveStyle({
-			display: 'inline-flex',
-			gap: '0.5em',
-		})
+		expectWideGap(exampleCommand.parentElement)
 		expect(screen.getByText('!out').parentElement).toHaveTextContent(
 			'退室は !out',
 		)
@@ -81,18 +83,14 @@ describe('Sidebar', () => {
 
 	test('draws the leave command as a chip in the command color', () => {
 		renderAt(new Date(2026, 11, 12, 10, 27, 20))
-		// jsdom は var() を含む枠線を読み取れないため、反映されたスタイル規則の文字列で確かめる
-		const chip = screen.getByText('!out')
-		expect(chip).toHaveStyle({ display: 'inline-block' })
-		const rules = [...document.styleSheets]
-			.flatMap((sheet) => [...sheet.cssRules])
-			.map((rule) => rule.cssText)
-			.filter((text) =>
-				[...chip.classList].some((name) => text.includes(`.${name}`)),
-			)
-			.join('')
-		expect(rules).toContain('border: 2px solid var(--monitor-command)')
-		expect(rules).toContain('background-color: var(--monitor-surface)')
+		const { inks, surfaces } = monitorPalettes.day
+		expect(screen.getByText('!out')).toHaveStyle({
+			display: 'inline-block',
+			borderTopWidth: '2px',
+			borderTopStyle: 'solid',
+			borderTopColor: inks.command,
+			backgroundColor: surfaces.surface,
+		})
 	})
 })
 

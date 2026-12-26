@@ -1,4 +1,5 @@
 import { act, render, screen } from '@testing-library/react'
+import { expectWideGap } from '../dev/expect-wide-gap'
 import type { Menu } from '../types/api'
 import MenuDisplay from './MenuDisplay'
 
@@ -98,10 +99,7 @@ describe('MenuDisplay', () => {
 			orderCommands.map((command) => command.nextElementSibling?.textContent),
 		).toEqual(['1', '2'])
 		for (const command of orderCommands) {
-			expect(command.parentElement).toHaveStyle({
-				display: 'inline-flex',
-				gap: '0.5em',
-			})
+			expectWideGap(command.parentElement)
 		}
 	})
 })

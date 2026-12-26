@@ -1,5 +1,6 @@
 import { act, fireEvent, render, screen } from '@testing-library/react'
 import { Timestamp } from 'firebase/firestore'
+import { MonitorPaletteFrame } from '../dev/monitor-palette-frame'
 import { FixedMinuteOfDayContext } from '../hooks/use-minute-of-day'
 import { LIGHT_WAIT_LIMIT_MS } from '../hooks/use-scene-images'
 import { toMinuteOfDay } from '../lib/daylight'
@@ -7,8 +8,9 @@ import {
 	IMAGE_RETRY_DELAY_MS,
 	MAX_LOCAL_IMAGE_RETRY_DELAY_MS,
 } from '../lib/image-retry'
+import { monitorPalettes } from '../lib/monitor-palette'
 import { ROOM_NIGHT_LIGHT } from '../lib/room-night-light'
-import { monitorColor } from '../styles/MonitorPalette.styles'
+import { monitorColorProperty } from '../styles/MonitorPalette.styles'
 import type { Seat } from '../types/api'
 import type { ClockTime, RoomLayout } from '../types/room-layout'
 import RoomPages from './RoomPages'
@@ -98,6 +100,9 @@ const seat = (seatId: number, state: Seat['state'] = 'work'): Seat => ({
 	user_profile_image_url: '',
 })
 
+/** 画面の配色。昼は透明な色や同じ色があり見分けられないため、時刻によらず夜の配色にする。 */
+const { surfaces } = monitorPalettes.night
+
 type ScreenOptions = {
 	/** 日本時間の「HH:MM」。now は時刻を固定せず、本番と同じ時計を使う。 */
 	time?: ClockTime | 'now'
@@ -133,13 +138,15 @@ const monitor = ({
 		<FixedMinuteOfDayContext.Provider
 			value={time === 'now' ? undefined : toMinuteOfDay(time)}
 		>
-			<RoomPages
-				pages={pages}
-				currentPageIndex={currentPageIndex}
-				seats={seats}
-				workNameTrend={{ ranking: [], ranked_at: Timestamp.fromMillis(0) }}
-				menuImageMap={new Map()}
-			/>
+			<MonitorPaletteFrame timeTheme="night" textTone="light">
+				<RoomPages
+					pages={pages}
+					currentPageIndex={currentPageIndex}
+					seats={seats}
+					workNameTrend={{ ranking: [], ranked_at: Timestamp.fromMillis(0) }}
+					menuImageMap={new Map()}
+				/>
+			</MonitorPaletteFrame>
 		</FixedMinuteOfDayContext.Provider>
 	)
 }
@@ -200,7 +207,7 @@ const visibleBackgrounds = () => {
 const countRoomShades = (container: HTMLElement) =>
 	[...container.querySelectorAll('div')].filter(
 		(element) =>
-			getComputedStyle(element).backgroundColor === monitorColor('roomShade'),
+			getComputedStyle(element).backgroundColor === surfaces.roomShade,
 	).length
 
 /** 部屋の絵と、灯りより目立たない空席の色は、必ず一緒に出す。 */
@@ -208,9 +215,9 @@ const expectRoomShown = (isShown: boolean) => {
 	expect(visibleBackgrounds().length > 0).toBe(isShown)
 	expect(
 		getComputedStyle(screen.getByTestId('scene-room')).getPropertyValue(
-			'--monitor-vacant-card',
-		) !== '',
-	).toBe(isShown)
+			monitorColorProperty('vacantCard'),
+		),
+	).toBe(isShown ? surfaces.sceneVacantCard : surfaces.vacantCard)
 }
 
 describe('seat lights and loading', () => {
@@ -814,9 +821,9 @@ describe('images through the day', () => {
 		fail(container, NIGHT_OFF, url('1815'))
 		expect(visibleBackgrounds()).toEqual([])
 		expect(images(container)).toEqual([])
-		expect(
-			getComputedStyle(screen.getByTestId('scene-room')).backgroundColor,
-		).toBe(monitorColor('tint'))
+		expect(screen.getByTestId('scene-room')).toHaveStyle({
+			backgroundColor: surfaces.tint,
+		})
 
 		await advance(IMAGE_RETRY_DELAY_MS)
 		expect(images(container).sort()).toEqual([...all].sort())
