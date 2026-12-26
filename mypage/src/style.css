@@ -845,10 +845,11 @@ h2 {
 	font-weight: 800;
 	color: var(--color-ink);
 }
+/* 文字を大きくして1行に収まらないときは、時刻と作業名を重ねずに折り返す。 */
 .segment {
-	display: grid;
-	grid-template-columns: 92px minmax(0, 1fr) auto;
-	gap: 8px;
+	display: flex;
+	flex-wrap: wrap;
+	gap: 0 8px;
 	align-items: baseline;
 	padding-block: 9px;
 	border-bottom: 1px solid var(--color-line);
@@ -863,6 +864,7 @@ h2 {
 	color: var(--color-muted);
 }
 .segment-time {
+	min-width: 92px;
 	font-size: 13px;
 	font-weight: 500;
 	color: var(--color-muted);
@@ -870,6 +872,8 @@ h2 {
 	white-space: nowrap;
 }
 .segment-name {
+	flex: 1 1 4em;
+	min-width: 0;
 	overflow-wrap: anywhere;
 }
 .segment-note {
@@ -879,6 +883,7 @@ h2 {
 	color: var(--color-muted);
 }
 .segment-duration {
+	margin-left: auto;
 	font-size: 13px;
 	font-weight: 500;
 	font-variant-numeric: tabular-nums;
