@@ -7,7 +7,7 @@ import { Calendar, Legend } from './calendar'
 import type { MonthHistory } from './contract'
 import { DayDetail } from './day-detail'
 import type { MonthMemory, MonthState } from './memory'
-import { PAST_MONTH_NOTICE } from './plan-copy'
+import { PAST_MONTH_NOTICE, SHOW_PAST_MONTHS } from './plan-copy'
 
 // 月の記録は、通信が戻っただけでは取り直さない。ホームの自動更新の文は使わず、押し直してもらう。
 const OFFLINE_NOTE =
@@ -144,6 +144,7 @@ export function MonthCards({ memory }: { memory: MonthMemory }) {
 		<MonthCardsView
 			state={state}
 			blocked={blocked}
+			pastMonths={SHOW_PAST_MONTHS}
 			open={(month) => memory.open(month)}
 			retry={() => memory.retry()}
 		/>
@@ -153,11 +154,13 @@ export function MonthCards({ memory }: { memory: MonthMemory }) {
 export function MonthCardsView({
 	state,
 	blocked,
+	pastMonths,
 	open,
 	retry,
 }: {
 	state: MonthState
 	blocked: string | null
+	pastMonths: boolean
 	open: (month: string | null) => void
 	retry: () => void
 }) {
@@ -183,23 +186,27 @@ export function MonthCardsView({
 		>
 			<h2 id="month-heading">月のふり返り</h2>
 			<div className="month-nav">
-				<MonthButton
-					label="前の月"
-					enabled={previous !== null && !busy}
-					onPress={() => open(previous)}
-				>
-					<Chevron direction="left" />
-				</MonthButton>
+				{pastMonths && (
+					<MonthButton
+						label="前の月"
+						enabled={previous !== null && !busy}
+						onPress={() => open(previous)}
+					>
+						<Chevron direction="left" />
+					</MonthButton>
+				)}
 				<p className="month-name" id={label} aria-live="polite">
 					{month === null ? '今月' : monthLabel(month)}
 				</p>
-				<MonthButton
-					label="次の月"
-					enabled={next !== null}
-					onPress={() => open(next)}
-				>
-					<Chevron direction="right" />
-				</MonthButton>
+				{pastMonths && (
+					<MonthButton
+						label="次の月"
+						enabled={next !== null}
+						onPress={() => open(next)}
+					>
+						<Chevron direction="right" />
+					</MonthButton>
+				)}
 			</div>
 			{gated ? (
 				<div className="month-gate" role="status">
