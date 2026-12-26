@@ -26,6 +26,7 @@ import {
 	SiteHeader,
 } from './components/site-header'
 import { ContactPage } from './contact'
+import { ResponseError, ResponseTimeoutError } from './features/mypage/client'
 import {
 	isTemporaryFailure,
 	LINK_REMOVED,
@@ -34,6 +35,7 @@ import {
 	restrictionFrom,
 	SESSION_UNCONFIRMED,
 } from './features/mypage/memory'
+import { MonthCards } from './features/mypage/month/view'
 import { MyPageView } from './features/mypage/view'
 import { PublicHome } from './home'
 import { isOpaqueReference } from './lib/opaque-reference'
@@ -77,7 +79,8 @@ const loginErrorMessages = new Map([
 	],
 	[
 		'oauth_state_invalid',
-		'手続きの有効期限が切れたか、別の画面でやり直されています。もう一度最初からやり直してください。',
+		// Cookieを保存できないブラウザでも、手続きを照合できずにこのコードになる。
+		'手続きの有効期限が切れたか、別の画面でやり直されています。もう一度最初からやり直してください。くり返し表示されるときは、お使いのブラウザ本体の設定でCookieを許可してください。',
 	],
 ])
 const supportOAuthErrors = new Set([
@@ -144,6 +147,21 @@ function message(error: unknown) {
 	if (code.startsWith('OAUTH_TRANSACTION_'))
 		return '確認の有効期限が切れたか、別の画面でやり直されています。ログインからもう一度お試しください。'
 	return '手続きを完了できませんでした。少し待ってから、もう一度お試しください。'
+}
+
+// 広告ブロックなどの機能がApp Checkの部品や通信を止めると、開始の要求は拒否されるか、応答が届かない。
+// サーバーが一時的な障害を返したときは、機能をオフにしても直らないため添えない。
+function startMessage(error: unknown) {
+	const code = error instanceof RequestError ? error.code : ''
+	if (error instanceof ResponseTimeoutError)
+		return '接続に時間がかかり、手続きを始められませんでした。通信状況を確認して、もう一度お試しください。続くときは、広告ブロックなどの機能をオフにするか、別のブラウザでお試しください。'
+	if (
+		navigator.onLine !== false &&
+		(code === 'APP_CHECK_REQUIRED' ||
+			(code === 'TEMPORARY_UNAVAILABLE' && !(error instanceof ResponseError)))
+	)
+		return `${message(error)}続くときは、広告ブロックなどの機能をオフにするか、別のブラウザでお試しください。`
+	return message(error)
 }
 
 // NOTE: createApp は runtime / history / privacyServices を閉包で共有するアプリ生成ファクトリで、
@@ -599,16 +617,39 @@ export function createApp(
 	function PublicHomePage() {
 		return <PublicHome liveURL={liveURL} />
 	}
+	// 同意の欄から本文を開いて戻ったときに、付けたチェックを残す。メモリだけに置き、
+	// 開いたときと同じ履歴の位置へ戻ったときだけ使う。別に開いたログイン画面へは引き継がず、
+	// ログイン画面を一度開いたら消す。
+	let keptConsent: {
+		entry: string
+		privacy: boolean
+		terms: boolean
+	} | null = null
 	function Login() {
 		const state = useMemory()
 		const maintenance = useMaintenance()
 		const search = loginRoute.useSearch()
 		const receipt = useContext(SupportReceipt)
 		const supportMode = !!search.supportChallenge || !!search.supportInvalid
-		const [privacy, setPrivacy] = useState(false)
-		const [terms, setTerms] = useState(false)
+		const entry = useRouterState({
+			select: (state) => state.location.state.__TSR_key,
+		})
+		const [restored] = useState(() =>
+			entry && keptConsent?.entry === entry ? keptConsent : null,
+		)
+		const [privacy, setPrivacy] = useState(restored?.privacy ?? false)
+		const [terms, setTerms] = useState(restored?.terms ?? false)
+		// 本文を別タブで開いた後にチェックを変えたときも、古い控えを残さない。
+		// biome-ignore lint/correctness/useExhaustiveDependencies: チェックの変更を、控えを消す合図にする
+		useEffect(() => {
+			keptConsent = null
+		}, [privacy, terms])
+		const keepConsent = () => {
+			if (entry) keptConsent = { entry, privacy, terms }
+		}
 		const [busy, setBusy] = useState(false)
 		const [error, setError] = useState<string | null>(null)
+		const [rejectedLink, setRejectedLink] = useState<string | undefined>()
 		const controller = useRef<AbortController | null>(null)
 		useEffect(() => {
 			const interrupt = () => {
@@ -663,13 +704,19 @@ export function createApp(
 					await new Promise((resolve) => setTimeout(resolve, leaveTimeout))
 				}
 			} catch (e) {
-				if (controller.current === current)
+				if (controller.current === current) {
 					// 開始前の一時的な失敗は、この画面のボタンからそのままやり直せる。
 					setError(
 						supportMode && !isTemporaryFailure(e)
 							? supportMessage(e)
-							: message(e),
+							: startMessage(e),
 					)
+					if (
+						e instanceof RequestError &&
+						e.code === 'SUPPORT_CHALLENGE_INVALID'
+					)
+						setRejectedLink(search.supportChallenge)
+				}
 			} finally {
 				if (controller.current === current) {
 					controller.current = null
@@ -779,7 +826,9 @@ export function createApp(
 											onChange={(e) => setPrivacy(e.target.checked)}
 										/>
 										<span>
-											<Link to="/privacy">プライバシーポリシー</Link>
+											<Link to="/privacy" onClick={keepConsent}>
+												プライバシーポリシー
+											</Link>
 											を確認し、同意します
 										</span>
 									</label>
@@ -790,7 +839,10 @@ export function createApp(
 											onChange={(e) => setTerms(e.target.checked)}
 										/>
 										<span>
-											<Link to="/terms">利用規約</Link>を確認し、同意します
+											<Link to="/terms" onClick={keepConsent}>
+												利用規約
+											</Link>
+											を確認し、同意します
 										</span>
 									</label>
 								</>
@@ -820,6 +872,16 @@ export function createApp(
 								</p>
 							)}
 							{error && <p role="alert">{error}</p>}
+							{!runtime.unavailable &&
+								!search.supportInvalid &&
+								(!search.supportChallenge ||
+									search.supportChallenge !== rejectedLink) && (
+									<p className="muted">
+										{supportMode
+											? 'Googleの認証画面へ進めないときは、SafariやChromeなどのブラウザで、届いた本人確認リンクを開き直してください。'
+											: 'ログインできないときは、SafariやChromeなどのブラウザで、このページを開き直してください。'}
+									</p>
+								)}
 						</>
 					)}
 				</section>
@@ -1181,11 +1243,7 @@ export function createApp(
 				cookieSettings={openCookieSettings}
 				liveURL={liveURL}
 				retryWait={() => runtime.memory.manualRetryWait}
-				months={
-					runtime.months && (
-						<runtime.months.Cards memory={runtime.months.memory} />
-					)
-				}
+				months={runtime.months && <MonthCards memory={runtime.months} />}
 			/>
 		)
 	}

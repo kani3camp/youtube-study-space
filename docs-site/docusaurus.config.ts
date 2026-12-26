@@ -1,6 +1,7 @@
 import type * as Preset from '@docusaurus/preset-classic';
 import type { Config } from '@docusaurus/types';
 import { themes as prismThemes } from 'prism-react-renderer';
+import thirdPartyLicenses from './src/licenses/plugin';
 
 // ページの <title> 末尾に付くサイト名。Docusaurus の `title` は言語別に設定できないため、
 // 処理中の言語（`docusaurus build` と `docusaurus start --locale` が設定する環境変数）で切り替える。
@@ -61,6 +62,8 @@ const config: Config = {
 	},
 
 	themes: ['@docusaurus/theme-mermaid'],
+	plugins: [thirdPartyLicenses],
+	clientModules: ['./src/analytics/client.ts'],
 
 	markdown: {
 		mermaid: true,
@@ -83,9 +86,6 @@ const config: Config = {
 				},
 				theme: {
 					customCss: './src/css/custom.css',
-				},
-				gtag: {
-					trackingID: 'G-7CHFZXDRCT',
 				},
 			} satisfies Preset.Options,
 		],
@@ -167,6 +167,10 @@ const config: Config = {
 						{
 							label: 'GitHub',
 							href: 'https://github.com/kani3camp/youtube-study-space',
+						},
+						{
+							label: 'アクセス解析について',
+							to: '/about-analytics',
 						},
 					],
 				},

@@ -31,10 +31,6 @@ describe('month response contract', () => {
 		['a broken time', (v) => (v.days[0].segments[0].startedAt = 'yesterday')],
 		['no days', (v) => (v.days = [])],
 		[
-			'a missing count of days',
-			(v) => (v.activeDays = null as unknown as number),
-		],
-		[
 			'a partial month with a total',
 			(v) => {
 				v.availability = 'partial'

@@ -1,7 +1,7 @@
 import type { MonthDay, MonthHistory, MonthSegment } from './contract'
 import { daysInMonth } from './contract'
 
-// テストと開発用の表示確認で使う、架空の月の記録。合計・来た日・作業名は区間から計算し、食い違わせない。
+// テストと開発用の表示確認で使う、架空の月の記録。合計は区間から計算し、食い違わせない。
 type Row = [start: string, end: string, name: string | null]
 
 export function syntheticMonth(
@@ -14,7 +14,6 @@ export function syntheticMonth(
 	const asOfDate = new Date(Date.parse(generatedAt) + 9 * 3_600_000)
 	const count =
 		month === currentMonth ? asOfDate.getUTCDate() : daysInMonth(month)
-	const names = new Map<string, number>()
 	const days = Array.from({ length: count }, (_, index): MonthDay => {
 		const date = `${month}-${String(index + 1).padStart(2, '0')}`
 		const at = (time: string) =>
@@ -42,7 +41,6 @@ export function syntheticMonth(
 		for (const { workName, durationSec } of segments) {
 			if (workName === null) continue
 			workSec += durationSec
-			names.set(workName, (names.get(workName) ?? 0) + durationSec)
 		}
 		return {
 			date,
@@ -63,12 +61,8 @@ export function syntheticMonth(
 		total: {
 			availability: 'available',
 			reasonCode: null,
-			workSec: [...names.values()].reduce((sum, value) => sum + value, 0),
+			workSec: days.reduce((sum, day) => sum + (day.workSec ?? 0), 0),
 		},
-		activeDays: days.filter((day) => day.segments.length > 0).length,
-		workNames: [...names]
-			.map(([name, workSec]) => ({ name, workSec }))
-			.sort((a, b) => b.workSec - a.workSec),
 		days,
 	}
 }

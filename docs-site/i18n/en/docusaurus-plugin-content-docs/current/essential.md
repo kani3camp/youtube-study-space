@@ -33,6 +33,10 @@ You can start working at a specified seat by using `!seat_number`.
 !54
 ```
 
+If you are already seated, this moves you to that seat. Your work name, order, and remaining time until automatic exit carry over unless you specify new ones. Your time in the room is counted again from the move.
+
+If you stay in the same seat for a long time, you may be moved to another seat automatically and be unable to use the old one for a while.
+
 ### Sit at the lowest-numbered available seat
 
 ```

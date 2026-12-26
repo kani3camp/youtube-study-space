@@ -197,8 +197,6 @@ describe('firestoreSeatConverter SeatAppearance V2 contract', () => {
 		['seat-id', { toString: '1' }],
 		['seat-id', 0],
 		['seat-id', -1],
-		['entered-at', 'yesterday'],
-		['until', undefined],
 	])(
 		'does not treat a seat as readable without its appearance when %s is %j',
 		(field, value) => {
@@ -208,6 +206,32 @@ describe('firestoreSeatConverter SeatAppearance V2 contract', () => {
 			})
 			expect(error).toBeInstanceOf(Error)
 			expect(error).not.toBeInstanceOf(InvalidSeatAppearanceError)
+		},
+	)
+
+	test.each([
+		['entered-at', 'entered_at', undefined],
+		['entered-at', 'entered_at', 'yesterday'],
+		['until', 'until', undefined],
+		['until', 'until', { seconds: 1, nanoseconds: 0 }],
+	])(
+		'keeps a seat whose %s is unreadable, with or without its appearance',
+		(field, property, value) => {
+			const stored = firestoreSeatWithAppearance(canonicalAppearance)
+			const seat = firestoreSeatConverter.fromFirestore(
+				snapshotWith({ ...stored, [field]: value }),
+				{} as SnapshotOptions,
+			)
+			expect(seat).toMatchObject({
+				seat_id: 1,
+				[property]: null,
+				appearance: { num_stars: 3 },
+			})
+			expect(
+				readError({ ...stored, [field]: value, appearance: undefined }),
+			).toMatchObject({
+				seat: { seat_id: 1, [property]: null, appearance: null },
+			})
 		},
 	)
 

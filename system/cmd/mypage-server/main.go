@@ -5,7 +5,6 @@ package main
 import (
 	"context"
 	"errors"
-	"io"
 	"log"
 	"net/http"
 	"os"
@@ -46,7 +45,7 @@ func configurationValuesFrom(get func(string) string) (configuration, error) {
 	if (environment != "development" || region != "asia-southeast2") && (environment != "production" || region != "asia-northeast2") {
 		return fail()
 	}
-	config := configuration{server: mypage.ServerConfig{Environment: environment, ProjectID: get("GOOGLE_CLOUD_PROJECT"), ProjectNumber: get("MYPAGE_PROJECT_NUMBER"), WebAppID: get("MYPAGE_WEB_APP_ID"), PublicOrigin: get("MYPAGE_PUBLIC_ORIGIN"), HostingBackendHost: get("MYPAGE_HOSTING_BACKEND_HOST"), Policy: mypage.CurrentPolicy(), MonthlyHistory: get("MYPAGE_MONTHLY_HISTORY_ENABLED") == "true"}, signer: get("MYPAGE_SIGNER_EMAIL"), clientID: get("MYPAGE_OAUTH_CLIENT_ID"), clientSecret: get("MYPAGE_OAUTH_CLIENT_SECRET"), metadataKey: get("MYPAGE_YOUTUBE_API_KEY"), port: get("PORT")}
+	config := configuration{server: mypage.ServerConfig{Environment: environment, ProjectID: get("GOOGLE_CLOUD_PROJECT"), ProjectNumber: get("MYPAGE_PROJECT_NUMBER"), WebAppID: get("MYPAGE_WEB_APP_ID"), PublicOrigin: get("MYPAGE_PUBLIC_ORIGIN"), HostingBackendHost: get("MYPAGE_HOSTING_BACKEND_HOST"), Policy: mypage.CurrentPolicy()}, signer: get("MYPAGE_SIGNER_EMAIL"), clientID: get("MYPAGE_OAUTH_CLIENT_ID"), clientSecret: get("MYPAGE_OAUTH_CLIENT_SECRET"), metadataKey: get("MYPAGE_YOUTUBE_API_KEY"), port: get("PORT")}
 	if config.port == "" {
 		config.port = "8080"
 	}
@@ -153,16 +152,13 @@ func runWith(ctx context.Context, get func(string) string, deps bootstrapDepende
 	}
 	diagnosticCtx, stopDiagnostics := context.WithCancel(ctx)
 	defer stopDiagnostics()
-	var oauthFailures chan<- mypage.OAuthFailureObservation
-	if config.server.Environment == "development" {
-		oauthFailures = oauthFailureDiagnostics(diagnosticCtx, log.Default())
-	}
+	oauthFailures := oauthFailureDiagnostics(diagnosticCtx, log.Default())
 	provider.ReturnGrants(mypage.FirestoreDedicatedClient(database), config.server.ProjectNumber, grantReturnDiagnostics(diagnosticCtx, log.Default()))
 	handler, err := mypage.NewMyPageServer(config.server, mypage.ServerDependencies{Firestore: database, Firebase: sdk, AppCheck: appCheck, OAuth: provider, PublicMetadata: metadata, ReadObserver: readObserver, OAuthFailures: oauthFailures})
 	if err != nil || bootstrapCtx.Err() != nil {
 		return errors.New("MyPage handler unavailable")
 	}
-	server := &http.Server{Addr: ":" + config.port, Handler: handler, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 25 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16384, ErrorLog: log.New(io.Discard, "", 0)}
+	server := &http.Server{Addr: ":" + config.port, Handler: handler, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 25 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16384, ErrorLog: log.New(newPanicDiagnosticWriter(diagnosticCtx, log.Default()), "", 0)}
 	return serve(ctx, server)
 }
 

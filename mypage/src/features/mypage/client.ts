@@ -183,6 +183,16 @@ export function parseMyPage(value: unknown): MyPage {
 	return value as MyPage
 }
 
+// サーバーが返した失敗。応答が届かなかった失敗と見分けるために使う。
+export class ResponseError extends RequestError {}
+
+// 待ち時間の上限までに応答がなかった失敗。扱いは一時的な障害と同じで、案内だけを分ける。
+export class ResponseTimeoutError extends RequestError {
+	constructor() {
+		super(503, 'TEMPORARY_UNAVAILABLE')
+	}
+}
+
 export async function checkedJSON(response: Response): Promise<unknown> {
 	if (!response.ok) {
 		let code =
@@ -203,7 +213,7 @@ export async function checkedJSON(response: Response): Promise<unknown> {
 		const retryAfter = /^\d+$/.test(rawRetry)
 			? Math.min(3600, Number(rawRetry))
 			: 0
-		throw new RequestError(response.status, code, retryAfter)
+		throw new ResponseError(response.status, code, retryAfter)
 	}
 	if (response.status === 204) return null
 	try {

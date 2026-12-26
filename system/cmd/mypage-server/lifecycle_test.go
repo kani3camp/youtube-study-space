@@ -120,7 +120,7 @@ func TestStartupAssemblesBoundedHTTPServerAndClosesDatabaseAfterServing(t *testi
 				require.Equal(t, 25*time.Second, server.WriteTimeout)
 				require.Equal(t, 60*time.Second, server.IdleTimeout)
 				require.Equal(t, 16384, server.MaxHeaderBytes)
-				require.Equal(t, io.Discard, server.ErrorLog.Writer())
+				require.IsType(t, panicDiagnosticWriter{}, server.ErrorLog.Writer())
 				handler, ok := server.Handler.(*mypage.HTTPHandler)
 				require.True(t, ok)
 				require.Equal(t, "https://example.invalid", handler.PublicOrigin)

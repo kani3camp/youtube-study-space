@@ -42,6 +42,7 @@ Phase 0A の運営者限定試験と並行して準備できますが、以下�
 | **A04** | Hosting 経由の `__session` / callback（Chrome / Safari / モバイル） | `HttpOnly` / `Secure` / `Lax` / `Path=/`、Hosting 転送、固定 Host、callback 完了 | origin / cookie tests（実 Host は別確認） |
 | **A05** | App Check 欠落 / 別アプリ / 失効、Auth 欠落 / 旧 Google provider / 別プロジェクト | データ読み取りやキャッシュより先に拒否。App Check デバッグトークン不使用 | signed synthetic RSA / Firebase boundary tests |
 | **A06** | UID 差替え / 余分なクエリ / 別 Origin / 重複 Cookie、並行 callback / confirm | IDOR・Origin を拒否し、claim / consume / mint は 1 回のみ。生の内部エラー非公開 | HTTP origin / auth atomic tests |
+| **A07** | YouTube・Discord・X のアプリ内のリンクからログイン画面を開き、そのままログイン（iOS / Android） | ログインを完了できるか、Google に断られても、ログイン画面の案内どおりに Safari / Chrome などで開き直して完了できる。OS・アプリごとの結果を記録 | 実機試験（代替不可） |
 | **L01 / Canon S04** | Hosting / API / セキュリティログの callback / query 記録 | `code` / `state` / Cookie / token / support query が不要に記録・通常表示されないこと（全層を確認） | ローカル非出力だけでは証明不可 |
 | **Canon S01** | DEV Hosting → Cloud Run で UID 単位の 429 と未認証リクエストの挙動 | UID 制限の 429 は正の `Retry-After` を返し待機後に回復、他 UID へ波及しない。未認証反復で 429 を返さない | プロセス内テストだけでは証明不可 |
 | **D01** | 登録済み / 未登録 / 正常 0 分 / 取得失敗 / データ不整合 / 部分障害 | 取得不能と 0 分・未登録を明確に分離し、snapshot / `asOf` と 1,000 件制限が正しく機能 | aggregation / BFF fixtures |
@@ -80,7 +81,7 @@ Phase 0A の運営者限定試験と並行して準備できますが、以下�
 現行仕様では `pinTag` を使わず、バックエンドを先、フロントエンドを後に配備し、戻す場合はフロントエンドを先にロールバックします（スキーマとレスポンスは前後 1 世代の互換性を維持）。承認済み環境のみで以下を実施します。
 
 1. 直前の正常な FE/BE の組、スキーマ・同意バージョン、稼働リビジョン、Hosting 書き換え先を記録します（記憶に頼らず記録から参照）。
-2. 新 Backend + 旧 Frontend の状態で、7 エンドポイント・部分障害・エラー・同意バージョンを確認します（ここで壊れる場合は新 Frontend を進めません）。
+2. 新 Backend + 旧 Frontend の状態で、8 エンドポイント・部分障害・エラー・同意バージョンを確認します（ここで壊れる場合は新 Frontend を進めません）。
 3. 新 Backend + 新 Frontend でマトリックスの必須項目を確認し、適用ポリシー版と記録された同意バージョンを照合します。
 4. Frontend を直前正常リリースへ戻し、Hosting 経由で新 Backend と通信できることを確認します（必要なら Backend も対応する直前リビジョンへ戻します）。
 5. 元の正常な組に戻った書き換え先・リビジョン・監視回復・同意移行ウィンドウを確認します。

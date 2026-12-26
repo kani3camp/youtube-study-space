@@ -308,7 +308,7 @@ paths:
         '401': *id002
         '403': *id003
         '404':
-          description: この機能が無効なサーバーの応答。未知のパスと同じ本文を返す。
+          description: 月の記録がない古いサーバーの応答。未知のパスと同じ本文を返す。画面は月のカードだけを非表示にする。
           content:
             application/json:
               schema:
@@ -331,7 +331,7 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/MyPageMonth'
-      description: サーバーの設定で有効にしたときだけ存在する。本人識別と認可は GET /api/mypage と同じで、本人や件数を指定する引数はない。今月より前の月を許可しない場合は、記録を読む前に403 PREMIUM_REQUIREDを返す。
+      description: 本人識別と認可は GET /api/mypage と同じで、本人や件数を指定する引数はない。今月より前の月を許可しない場合は、記録を読む前に403 PREMIUM_REQUIREDを返す。
 components:
   securitySchemes:
     FirebaseAuth:
@@ -406,7 +406,7 @@ components:
     MyPageMonth:
       type: object
       additionalProperties: false
-      required: [generatedAt, timezone, month, currentMonth, firstMonth, availability, reasonCode, total, activeDays, workNames, days]
+      required: [generatedAt, timezone, month, currentMonth, firstMonth, availability, reasonCode, total, days]
       properties:
         generatedAt:
           type: string
@@ -426,24 +426,6 @@ components:
         total:
           description: 休憩を除く月の合計。1日でも取得できない日があれば取得不能にする。
           $ref: '#/components/schemas/Metric'
-        activeDays:
-          description: 作業か休憩の区間がある日の数。totalが取得不能ならnull。
-          type: [integer, 'null']
-          minimum: 0
-        workNames:
-          description: 作業名の完全一致でまとめた合計。長い順。書き方の違いはまとめない。totalが取得不能なら空。
-          type: array
-          items:
-            type: object
-            additionalProperties: false
-            required: [name, workSec]
-            properties:
-              name:
-                description: 作業名を付けていない作業は空文字。
-                type: string
-              workSec:
-                type: integer
-                minimum: 0
         days:
           description: 月初から集計時点の日まで。まだ来ていない日は含めない。
           type: array

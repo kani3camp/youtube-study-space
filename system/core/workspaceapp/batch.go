@@ -447,7 +447,8 @@ func collectionHistoryRetentionCutoff(now time.Time, retentionDays int) time.Tim
 
 // BackupCollectionHistoryFromGcsToBigquery は日次バッチの履歴処理の入口。前回の転送と別の日であれば、
 // 前日分の BigQuery 転送が成功したときだけ、保持期間を過ぎた Firestore の履歴（生ライブチャットを含む）を
-// 削除し、最終転送日時を更新する。転送に失敗した日は何も削除しない。
+// 削除し、最終転送日時を更新する。転送に失敗した日は何も削除しない。前回の成功から日が空いていても、転送するのは
+// 前日分だけで、保持期間を過ぎた行の削除も続ける。抜けた日はオーナーへ知らせる。
 func (app *WorkspaceApp) BackupCollectionHistoryFromGcsToBigquery(ctx context.Context, clientOption option.ClientOption) error {
 	slog.Info(utils.NameOf(app.BackupCollectionHistoryFromGcsToBigquery))
 	// 時間がかかる処理なのでトランザクションはなし
@@ -483,7 +484,52 @@ func (app *WorkspaceApp) BackupCollectionHistoryFromGcsToBigquery(ctx context.Co
 	if err := app.Repository.UpdateLastTransferCollectionHistoryBigquery(ctx, now); err != nil {
 		return fmt.Errorf("in UpdateLastTransferCollectionHistoryBigquery(): %w", err)
 	}
+	app.notifyMissedHistoryTransfer(ctx, previousDate, now)
 	return nil
+}
+
+// missedHistoryTransferDays は、前回の成功（lastSuccess）と今回（now）の間に、転送の成功が記録されていない対象日を、
+// 最初の日の JST 0時と日数で返す。1回の処理は前日の分だけを転送するので、前回の成功した日の分から、今回の対象日の
+// 前の日の分までが抜けている。抜けがないときと、成功の記録がまだないときは 0 日を返す。
+func missedHistoryTransferDays(lastSuccess, now time.Time) (first time.Time, days int) {
+	if lastSuccess.IsZero() {
+		return time.Time{}, 0
+	}
+	first = startOfJSTDay(lastSuccess)
+	days = int(startOfJSTDay(now).Sub(first)/(24*time.Hour)) - 1
+	return first, max(days, 0)
+}
+
+func startOfJSTDay(t time.Time) time.Time {
+	jst := t.In(timeutil.JapanLocation())
+	return time.Date(jst.Year(), jst.Month(), jst.Day(), 0, 0, 0, 0, jst.Location())
+}
+
+// notifyMissedHistoryTransfer は、転送の成功が記録されていない日があればオーナーへ知らせる。抜けた日の転送も、
+// 古い履歴の削除の延期もしない。lastSuccess には、今回の更新より前に読んだ最終転送日時を渡す。
+//
+// 削除と最終転送日時の更新が終わってから呼ぶ。先に送ると、その後の失敗をやり直すたびに同じ日を知らせ、
+// 送信の待ち時間が削除と更新に使える時間を減らす。送信に失敗しても、日次の処理は成功のまま終える。
+//
+// NOTE: 定時の実行では MessageToOwner が実行ログにだけ出るため、Discord へ直接送る。
+// 転送の後の削除か記録だけが失敗した日も、成功の記録がないので含まれる。
+func (app *WorkspaceApp) notifyMissedHistoryTransfer(ctx context.Context, lastSuccess, now time.Time) {
+	first, days := missedHistoryTransferDays(lastSuccess, now)
+	if days == 0 {
+		return
+	}
+	period := first.Format(time.DateOnly)
+	if days > 1 {
+		period += "〜" + first.AddDate(0, 0, days-1).Format(time.DateOnly)
+	}
+	slog.WarnContext(ctx, "history transfer has days without a recorded success", "period", period, "days", days)
+	message := fmt.Sprintf("BigQuery への履歴の転送で、成功の記録がない対象日があります: %s（%d日分）\n"+
+		"自動では補われず、Firestore の元の行は保持期間（%d日）を過ぎたものから通常どおり消えます。\n"+
+		"確かめ方は system/README.md の「転送が抜けた日」を見てください。",
+		period, days, app.Configs.Constants.CollectionHistoryRetentionDays)
+	if err := app.MessageToOwnerOrError(ctx, message); err != nil {
+		slog.ErrorContext(ctx, "failed to notify missed history transfer", logging.ErrorClassAttrs("delivery_failed", err)...)
+	}
 }
 
 // transferYesterdayCollectionHistoryToBigquery は前日の Firestore エクスポートから

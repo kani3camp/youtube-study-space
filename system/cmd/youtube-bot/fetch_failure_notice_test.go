@@ -9,6 +9,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"google.golang.org/api/youtube/v3"
+
+	"app.modules/core/repository"
 )
 
 // 取得位置の読み取りでもチャットの取得でも、失敗が続く間の通知は2回目の初報と間隔をあけたまとめだけにし、直ったら1回知らせる。
@@ -165,5 +167,64 @@ func TestChatLoopMarksBotActiveOnlyWhileFetchFails(t *testing.T) {
 		assert.Positive(t, failures)
 		assert.Greater(t, app.lists, failures+100)
 		assert.Equal(t, failures, app.activeMarks)
+	})
+}
+
+type blockingReadChatApp struct {
+	fakeChatApp
+	unblockAt time.Time
+}
+
+func (a *blockingReadChatApp) GetLiveChatPosition(ctx context.Context) (repository.LiveChatPosition, error) {
+	a.tokenReads++
+	if wait := time.Until(a.unblockAt); wait > 0 {
+		select {
+		case <-ctx.Done():
+			return repository.LiveChatPosition{}, ctx.Err() //nolint:wrapcheck // テスト用の偽物
+		case <-time.After(wait):
+		}
+	}
+	return repository.LiveChatPosition{LiveChatID: "chat", PageToken: "token"}, nil
+}
+
+// 取得位置の読み取りが応答を返さず待ち続けても、期限切れで失敗して再試行し、2回目で初報・復旧時に1回通知する。
+func TestChatLoopTimesOutAndNotifiesWhenPositionReadBlocks(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		stopCtx, stop := context.WithCancel(t.Context())
+		defer stop()
+		const outage = 5 * time.Minute
+		app := &blockingReadChatApp{unblockAt: time.Now().Add(outage)}
+		time.AfterFunc(outage+2*time.Minute, stop)
+
+		newTestLoop(app).run(context.WithoutCancel(stopCtx), stopCtx)
+
+		if assert.Len(t, app.ownerWithErr, 1, "2回目の期限切れで初報を1回送る") {
+			assert.Contains(t, app.ownerWithErr[0], "チャットの取得位置の読み取りに2回続けて失敗しました")
+		}
+		if assert.Len(t, app.owner, 1, "復旧後に1回だけ通知する") {
+			assert.Contains(t, app.owner[0], "チャットの取得位置の読み取りが復旧しました")
+		}
+	})
+}
+
+// 取得位置の読み取りが応答しない間に停止を頼まれたら、期限を待たずに終わり、読み取りの中断を失敗として知らせない。
+func TestChatLoopStopsImmediatelyWhilePositionReadBlocks(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		stopCtx, stop := context.WithCancel(t.Context())
+		defer stop()
+		// 1回目の期限切れのあと、2回目の読み取りが期限の途中で止まっているときに停止を頼む。
+		stopAt := readPositionTimeout + 10*time.Second
+		app := &blockingReadChatApp{unblockAt: time.Now().Add(time.Hour)}
+		time.AfterFunc(stopAt, stop)
+
+		start := time.Now()
+		newTestLoop(app).run(context.WithoutCancel(stopCtx), stopCtx)
+
+		assert.Equal(t, stopAt, time.Since(start))
+		assert.Equal(t, 2, app.tokenReads)
+		assert.Zero(t, app.lists)
+		assert.Empty(t, app.ownerWithErr)
+		assert.Empty(t, app.owner)
+		assert.Empty(t, app.liveChat)
 	})
 }

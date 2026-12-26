@@ -23,8 +23,6 @@ export type MonthHistory = {
 	availability: 'available' | 'partial' | 'unavailable'
 	reasonCode: ReasonCode | null
 	total: Metric
-	activeDays: number | null
-	workNames: { name: string; workSec: number }[]
 	// 月初から集計時点の日まで。まだ来ていない日は含まない。
 	days: MonthDay[]
 }
@@ -72,11 +70,6 @@ function isDay(value: unknown, date: string) {
 		v.segments.every(isSegment)
 	)
 }
-function isNameTotal(value: unknown) {
-	const v = objectValue(value)
-	return !!v && typeof v.name === 'string' && isCount(v.workSec)
-}
-
 // 形の違う応答は、0や空の月に見せず取得不能として扱う。
 export function parseMonth(
 	value: unknown,
@@ -97,14 +90,9 @@ export function parseMonth(
 			: ['partial', 'unavailable'].includes(String(v.availability)) &&
 				hasOnlyReason(v.reasonCode)) ||
 		!isMetric(total) ||
-		// 一部の日が欠けた月で、合計や来た日数を出さない。
+		// 一部の日が欠けた月で、合計を出さない。
 		(v.availability === 'available') !==
 			(total?.availability === 'available') ||
-		(total?.availability === 'available'
-			? !isCount(v.activeDays)
-			: v.activeDays !== null) ||
-		!Array.isArray(v.workNames) ||
-		!v.workNames.every(isNameTotal) ||
 		!Array.isArray(v.days) ||
 		v.days.length < 1 ||
 		v.days.length > daysInMonth(v.month) ||

@@ -1,6 +1,6 @@
 import type { Decorator } from '@storybook/nextjs-vite'
 import { appWithTranslation, type SSRConfig } from 'next-i18next/pages'
-import type { ReactNode } from 'react'
+import type { JSX, ReactNode } from 'react'
 import en from '../public/locales/en/common.json'
 import ja from '../public/locales/ja/common.json'
 import ko from '../public/locales/ko/common.json'

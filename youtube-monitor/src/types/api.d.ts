@@ -14,8 +14,10 @@ export type Seat = {
 	user_id: string
 	user_display_name: string
 	work_name: string
-	entered_at: Timestamp
-	until: Timestamp
+	/** null は、保存された入室時刻を読めなかったことを表す。 */
+	entered_at: Timestamp | null
+	/** null は、保存された退室予定の時刻を読めなかったことを表す。 */
+	until: Timestamp | null
 	/** null は、保存された外見を読めなかったことを表す。 */
 	appearance: SeatAppearance | null
 	menu_code: string

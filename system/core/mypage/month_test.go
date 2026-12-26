@@ -5,9 +5,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -54,8 +56,6 @@ func TestMonthCutsSegmentsAtJSTMidnightAndKeepsEveryTotalEqual(t *testing.T) {
 	expectSeconds(t, r.Days[1].Metric, 4500)
 	expectSeconds(t, r.Days[2].Metric, 0)
 	expectSeconds(t, r.Total, 6300)
-	require.Equal(t, 2, *r.ActiveDays)
-	require.Equal(t, []WorkNameTotal{{"数学", 4500}, {"英語", 1800}}, r.WorkNames)
 	midnight := jst("2026-10-02 00:00:00").UTC()
 	require.Equal(t, []MonthSegment{{Type: repository.WorkState, StartedAt: jst("2026-10-01 23:30:00").UTC(), EndedAt: midnight, WorkName: ptr("数学"), DurationSec: 1800, ContinuesToNextDay: true}}, r.Days[0].Segments)
 	require.Len(t, r.Days[1].Segments, 3)
@@ -82,7 +82,6 @@ func TestMonthDaysMatchRecentDaysForFractionalSegments(t *testing.T) {
 			require.Equal(t, day.Metric, metric, day.Date)
 		}
 	}
-	require.Equal(t, *r.Total.WorkSec, r.WorkNames[0].WorkSec)
 }
 
 func TestMonthDoesNotRevealThePreviousMonth(t *testing.T) {
@@ -121,25 +120,46 @@ func TestMonthShowsOngoingSegmentUntilTheSnapshot(t *testing.T) {
 		require.True(t, segment.Ongoing)
 		require.Equal(t, s.AsOf.UTC(), segment.EndedAt)
 		require.EqualValues(t, 2700, segment.DurationSec)
-		require.Equal(t, 1, *r.ActiveDays)
 		if state == repository.WorkState {
-			require.Equal(t, []WorkNameTotal{{"", 2700}}, r.WorkNames)
+			require.Equal(t, ptr(""), segment.WorkName)
+			expectSeconds(t, r.Total, 2700)
 		} else {
-			require.Empty(t, r.WorkNames)
+			require.Nil(t, segment.WorkName)
 			expectSeconds(t, r.Total, 0)
 		}
 	}
 }
 
 func TestMonthKeepsWorkNamesExactlyAsWritten(t *testing.T) {
-	long := strings.Repeat("長い作業名", 40)
+	names := []string{"math", "Math", strings.Repeat("長い作業名", 40)}
 	r := aggregateOctober(monthFixture("2026-10-02 12:00:00",
-		monthSpan(repository.WorkState, "math", "2026-10-01 09:00:00", "2026-10-01 10:00:00"),
-		monthSpan(repository.WorkState, "Math", "2026-10-01 10:00:00", "2026-10-01 11:00:00"),
-		monthSpan(repository.WorkState, long, "2026-10-01 11:00:00", "2026-10-01 13:00:00"),
-		monthSpan(repository.WorkState, "math", "2026-10-02 09:00:00", "2026-10-02 09:30:00"),
+		monthSpan(repository.WorkState, names[0], "2026-10-01 09:00:00", "2026-10-01 10:00:00"),
+		monthSpan(repository.WorkState, names[1], "2026-10-01 10:00:00", "2026-10-01 11:00:00"),
+		monthSpan(repository.WorkState, names[2], "2026-10-01 11:00:00", "2026-10-01 13:00:00"),
 	))
-	require.Equal(t, []WorkNameTotal{{long, 7200}, {"math", 5400}, {"Math", 3600}}, r.WorkNames)
+	require.Len(t, r.Days[0].Segments, len(names))
+	for i, segment := range r.Days[0].Segments {
+		require.Equal(t, names[i], *segment.WorkName)
+	}
+}
+
+// 来た日の数と作業名ごとの時間は、画面で使わなくても応答に載せない。名前を変えて足した場合も見つけるため、項目の全体を比べる。
+func TestMonthResponseCarriesOnlyTotalAndDays(t *testing.T) {
+	h, _, _, _ := monthBoundary()
+	w := boundaryRequest(h, http.MethodGet, monthPath, "")
+	require.Equal(t, http.StatusOK, w.Code)
+	var body map[string]json.RawMessage
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &body))
+	var days []map[string]json.RawMessage
+	require.NoError(t, json.Unmarshal(body["days"], &days))
+	require.NotEmpty(t, days)
+	var total map[string]json.RawMessage
+	require.NoError(t, json.Unmarshal(body["total"], &total))
+
+	keys := func(object map[string]json.RawMessage) []string { return slices.Collect(maps.Keys(object)) }
+	require.ElementsMatch(t, []string{"generatedAt", "timezone", "month", "currentMonth", "firstMonth", "availability", "reasonCode", "total", "days"}, keys(body))
+	require.ElementsMatch(t, []string{"availability", "reasonCode", "workSec"}, keys(total))
+	require.ElementsMatch(t, []string{"date", "availability", "reasonCode", "workSec", "segments"}, keys(days[0]))
 }
 
 func TestMonthEmptyIsAvailableZeroButMissingSourcesAreNot(t *testing.T) {
@@ -147,7 +167,6 @@ func TestMonthEmptyIsAvailableZeroButMissingSourcesAreNot(t *testing.T) {
 	require.Equal(t, Available, empty.Availability)
 	require.Len(t, empty.Days, 5)
 	expectSeconds(t, empty.Total, 0)
-	require.Zero(t, *empty.ActiveDays)
 
 	for reason, change := range map[string]func(*WorkSnapshot){
 		SourceUnavailable:    func(s *WorkSnapshot) { s.HistoryUnavailable = true },
@@ -159,8 +178,6 @@ func TestMonthEmptyIsAvailableZeroButMissingSourcesAreNot(t *testing.T) {
 		r := aggregateOctober(s)
 		require.Equal(t, Unavailable, r.Availability, reason)
 		require.Equal(t, missingMetric(reason), r.Total)
-		require.Nil(t, r.ActiveDays)
-		require.Empty(t, r.WorkNames)
 		for _, day := range r.Days {
 			require.Equal(t, missingMetric(reason), day.Metric)
 			require.Empty(t, day.Segments)
@@ -177,8 +194,6 @@ func TestMonthInconsistentDayHidesTotalsButKeepsOtherDays(t *testing.T) {
 	require.Equal(t, missingMetric(DataInconsistent), r.Days[1].Metric)
 	require.Empty(t, r.Days[1].Segments)
 	require.Equal(t, missingMetric(DataInconsistent), r.Total)
-	require.Nil(t, r.ActiveDays)
-	require.Empty(t, r.WorkNames)
 }
 
 type monthReaderFunc func(context.Context, string, time.Time, time.Time) (WorkSnapshot, error)
@@ -433,5 +448,5 @@ func TestMonthRelinkedWhileReadingIsNotReturnedToTheOldLogin(t *testing.T) {
 	})
 	w := boundaryRequest(h, http.MethodGet, monthPath, "")
 	require.Equal(t, "AUTH_REQUIRED", responseCode(t, w))
-	require.NotContains(t, w.Body.String(), "workNames")
+	require.NotContains(t, w.Body.String(), "segments")
 }

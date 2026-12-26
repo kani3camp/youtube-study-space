@@ -41,7 +41,7 @@ The Bot will tell you the following information about the seat you're currently 
 
 - Current seat number
 - Time elapsed since entering the room
-- Working time (excluding break mode time)
+- Working time since entering the room (excluding break mode time)
 - Remaining time until automatic exit
 
 ### Detailed option `d`
@@ -115,6 +115,10 @@ You can change your entry time with the `min` or `m` option.
 If you've already been in the room longer than the specified time, the automatic exit time won't change.
 :::
 
+:::info
+In break mode, this changes your break time instead of your entry time. The break cannot be set to end later than your automatic exit time.
+:::
+
 ## !clear
 
 ### Remove work name
@@ -166,7 +170,7 @@ Not only `!more`, but `!okawari` can also be used as the same command. Use which
 
 ### Order menu items
 
-Choose your favorite item from the menu on screen and order it with this command.
+Choose your favorite item from the menu on screen and order it with this command. Orders are just for fun and free of charge.
 The ordered item is displayed next to your name at your seat on screen. It stays there during break mode, until you remove it or leave the room.
 
 ```text title="Example: Order item 3"

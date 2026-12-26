@@ -226,63 +226,6 @@ func (app *WorkspaceApp) GetUserRealtimeTotalStudyDurations(ctx context.Context,
 	return totalDuration, dailyTotalDuration, nil
 }
 
-// ExitAllUsersInRoom roomの全てのユーザーを退室させる。
-func (app *WorkspaceApp) ExitAllUsersInRoom(ctx context.Context, isMemberRoom bool) error {
-	for {
-		var seats []repository.SeatDoc
-		var err error
-		if isMemberRoom {
-			seats, err = app.Repository.ReadMemberSeats(ctx)
-			if err != nil {
-				return fmt.Errorf("in ReadMemberSeats: %w", err)
-			}
-		} else {
-			seats, err = app.Repository.ReadGeneralSeats(ctx)
-			if err != nil {
-				return fmt.Errorf("in ReadGeneralSeats: %w", err)
-			}
-		}
-		if len(seats) == 0 {
-			break
-		}
-		for _, seatCandidate := range seats {
-			txErr := app.RunTransaction(ctx, func(ctx context.Context, tx *firestore.Transaction) error {
-				seat, err := app.Repository.ReadSeat(ctx, tx, seatCandidate.SeatID, isMemberRoom)
-				if err != nil {
-					return fmt.Errorf("in ReadSeat: %w", err)
-				}
-				app.SetProcessedUser(seat.UserID, seat.UserDisplayName, seatCandidate.UserProfileImageURL, false, false, isMemberRoom)
-				userDoc, err := app.Repository.ReadUser(ctx, tx, app.ProcessedUserID)
-				if err != nil {
-					return fmt.Errorf("in ReadUser: %w", err)
-				}
-
-				workSegments, err := app.Repository.ReadWorkStateSegmentsBySessionID(ctx, seat.SessionID)
-				if err != nil {
-					return fmt.Errorf("in ReadWorkStateSegmentsBySessionID: %w", err)
-				}
-
-				// 退室処理
-				_, err = app.exitRoom(ctx, tx, isMemberRoom, seat, &userDoc, workSegments)
-				if err != nil {
-					return fmt.Errorf("failed to exitRoom for %s: %w", app.ProcessedUserID, err)
-				}
-				return nil
-			})
-			logSeatExitResult(ctx, txErr) // continue with the next seat after a failed transaction
-		}
-	}
-	return nil
-}
-
-func logSeatExitResult(ctx context.Context, err error) {
-	if err != nil {
-		slog.ErrorContext(ctx, "seat exit failed", logging.ErrorClassAttrs("transaction_failed", err)...)
-		return
-	}
-	slog.InfoContext(ctx, "seat exit completed")
-}
-
 func (app *WorkspaceApp) ListLiveChatMessages(ctx context.Context, position repository.LiveChatPosition) (youtubebot.LiveChatPage, error) {
 	page, err := app.LiveChatBot.ListMessages(ctx, position)
 	if err != nil {
@@ -382,15 +325,21 @@ func (app *WorkspaceApp) LogToModerators(ctx context.Context, logMessage string)
 	return nil
 }
 
+// longTimeSittingReadTimeout は、長時間の着席を確認する座席の読み取り1回の期限。応答が止まると読み取りはエラーを返さずに待ち続け、
+// 確認が止まったことに誰も気づけないため、期限切れの失敗として知らせる。Bot の停止の期限（cmd/youtube-bot の drainTimeout）にも収まる長さにする。
+const longTimeSittingReadTimeout = 20 * time.Second
+
 // CheckLongTimeSitting は、長時間座り続けている利用者の席を移動する。ctx のキャンセルの扱いは OrganizeDBForceMove と同じ。
 func (app *WorkspaceApp) CheckLongTimeSitting(ctx context.Context, isMemberRoom bool) error {
 	// 全座席のスナップショットをとる（トランザクションなし）
+	readCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), longTimeSittingReadTimeout)
+	defer cancel()
 	var seatsSnapshot []repository.SeatDoc
 	var err error
 	if isMemberRoom {
-		seatsSnapshot, err = app.Repository.ReadMemberSeats(context.WithoutCancel(ctx))
+		seatsSnapshot, err = app.Repository.ReadMemberSeats(readCtx)
 	} else {
-		seatsSnapshot, err = app.Repository.ReadGeneralSeats(context.WithoutCancel(ctx))
+		seatsSnapshot, err = app.Repository.ReadGeneralSeats(readCtx)
 	}
 	if err != nil {
 		return fmt.Errorf("failed to read seats: %w", err)

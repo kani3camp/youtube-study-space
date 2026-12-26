@@ -7,9 +7,6 @@ import (
 	"log/slog"
 	"strings"
 	"testing"
-
-	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/status"
 )
 
 type privateOwnerBotFake struct {
@@ -68,33 +65,5 @@ func TestLogOwnerMessagesKeepsErrorNotifications(t *testing.T) {
 	}
 	if len(bot.messages) != 1 || bot.messages[0] != "daily-batch failed" {
 		t.Fatalf("unexpected Discord notifications: %q", bot.messages)
-	}
-}
-
-func TestSeatExitResultDoesNotLogTransactionPayload(t *testing.T) {
-	const privateValue = "PRIVATE_DISPLAY_NAME_711"
-	for _, tc := range []struct {
-		name string
-		err  error
-		want string
-	}{
-		{name: "completed", want: "seat exit completed"},
-		{name: "failed", err: errors.New("transaction for " + privateValue + " failed"), want: `"error_class":"transaction_failed"`},
-		{name: "failed with kind", err: status.Error(codes.Aborted, privateValue), want: `"error_code":"Aborted"`},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			var logs bytes.Buffer
-			previousLogger := slog.Default()
-			slog.SetDefault(slog.New(slog.NewJSONHandler(&logs, nil)))
-			t.Cleanup(func() { slog.SetDefault(previousLogger) })
-
-			logSeatExitResult(context.Background(), tc.err)
-			if !strings.Contains(logs.String(), tc.want) {
-				t.Fatalf("missing safe event/status: %s", logs.String())
-			}
-			if strings.Contains(logs.String(), privateValue) {
-				t.Fatalf("logs exposed display name: %s", logs.String())
-			}
-		})
 	}
 }

@@ -1,6 +1,6 @@
 import { css } from '@emotion/react'
 import Head from 'next/head'
-import { type FormEvent, useEffect, useState } from 'react'
+import { type FormEvent, type JSX, useEffect, useState } from 'react'
 import {
 	monitorAccessMessages,
 	reportMonitorAccessIssue,

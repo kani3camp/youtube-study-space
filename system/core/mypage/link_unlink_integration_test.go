@@ -71,7 +71,7 @@ func TestUnlinkStopsLoginAtOnceAndKeepsWorkHistory(t *testing.T) {
 }
 
 // 席に座っている本人が解除し、途中で失敗してやり直しても、席・履歴・ほかの人は更新時刻まで変わらない。
-// newMonthFixture は、既定で無効な月の記録のAPIを、本番と同じ読み取りで有効にする。
+// newMonthFixture は、月の記録のAPIを、本番と同じ読み取りで用意する。
 // 月の記録はFirestoreの読み取り時刻と同じ月だけを返すため、試験の時計を実時刻に合わせる。
 func newMonthFixture(t *testing.T) *linkFixture {
 	t.Helper()
@@ -105,7 +105,10 @@ func TestUnlinkStopsOldLoginFromReadingMonth(t *testing.T) {
 	oldClaims := f.signIn(t, linkTarget)
 	code, before := f.month(t)
 	require.Equal(t, http.StatusOK, code)
-	require.Equal(t, []WorkNameTotal{{Name: "synthetic work", WorkSec: 1}}, before.WorkNames)
+	require.NotEmpty(t, before.Days)
+	require.Len(t, before.Days[0].Segments, 1)
+	require.Equal(t, "synthetic work", *before.Days[0].Segments[0].WorkName)
+	require.EqualValues(t, 1, before.Days[0].Segments[0].DurationSec)
 
 	f.requireStatus(t, unlinkPath, http.StatusNoContent)
 	code, _ = f.month(t)
@@ -115,7 +118,8 @@ func TestUnlinkStopsOldLoginFromReadingMonth(t *testing.T) {
 	f.signIn(t, linkTarget)
 	code, after := f.month(t)
 	require.Equal(t, http.StatusOK, code)
-	require.Equal(t, before.WorkNames, after.WorkNames)
+	require.NotEmpty(t, after.Days)
+	require.Equal(t, before.Days[0], after.Days[0])
 	f.useClaims(linkTarget, oldClaims)
 	code, _ = f.month(t)
 	require.Equal(t, http.StatusUnauthorized, code)

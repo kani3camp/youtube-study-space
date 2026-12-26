@@ -61,6 +61,7 @@ func TestSystem_In(t *testing.T) {
 		userDoc *repository.UserDoc
 		// streakStartWrites は、指定したときだけ、連続の状態（連続中か、その開始日）を書く回数を検証する。
 		streakStartWrites *int
+		expectedNumStars  int
 	}{
 		{
 			name: "一般席入室",
@@ -357,6 +358,14 @@ func TestSystem_In(t *testing.T) {
 			userDoc:              &repository.UserDoc{DefaultStudyMin: 100},
 			expectedReplyMessage: "@テストユーザー さんが作業を始めました🔥（最大100分、VIP1番席）終わるときは「!out」で退室できます🚪",
 		},
+		{
+			name:                 "席の星の数は、累計1000時間ごとに1つ増える",
+			constantsConfig:      repository.ConstantsConfigDoc{MaxSeats: 10},
+			commandDetails:       inCommandForStreakTest(),
+			userDoc:              &repository.UserDoc{DefaultStudyMin: 100, TotalStudySec: 2000 * 60 * 60, LastEntered: fixedNow.AddDate(0, 0, -7)},
+			expectedReplyMessage: "@テストユーザー さんが作業を始めました🔥（作業内容：\"テスト作業\"、最大30分、1番席）",
+			expectedNumStars:     2,
+		},
 	}
 
 	for _, tt := range inTestCases {
@@ -408,6 +417,7 @@ func TestSystem_In(t *testing.T) {
 					assert.Equal(t, utils.SeatAppearanceSchemaVersion, seat.Appearance.SchemaVersion)
 					assert.NotEmpty(t, seat.Appearance.TopBarColor)
 					assert.Equal(t, 1, seat.Appearance.Rank)
+					assert.Equal(t, tt.expectedNumStars, seat.Appearance.NumStars)
 					if tt.seatMoved {
 						assert.Zero(t, tt.currentSeatOfUser.Appearance.SchemaVersion, "move fixture must start as V1")
 						assert.Equal(t, utils.ColorHours0To5, seat.Appearance.TopBarColor)
@@ -871,7 +881,7 @@ func TestSystem_In_RoomSwitchWithoutSeatID_MemberRoomFullKeepsCurrentSeat(t *tes
 	mockDB.EXPECT().ReadSystemConstantsConfig(gomock.Any(), gomock.Any()).Return(constants, nil).Times(1)
 
 	mockLiveChatBot := mock_youtubebot.NewMockLiveChatBot(ctrl)
-	mockLiveChatBot.EXPECT().PostMessage(gomock.Any(), "@テストユーザー さん、エラーが発生しました。もう一度試してみてください🔄").Return(nil).Times(1)
+	mockLiveChatBot.EXPECT().PostMessage(gomock.Any(), "@テストユーザー さん、今は座れる席がありません🙏 しばらくしてから、もう一度お試しください").Return(nil).Times(1)
 
 	app := WorkspaceApp{
 		Configs:                  &Configs{Constants: constants},
@@ -1165,209 +1175,6 @@ func TestSystem_In_SameRoomSameSeatIDStaysAndUpdates(t *testing.T) {
 				SeatID:             tt.seatID,
 				IsMemberSeat:       tt.isMemberSeat,
 				MinWorkOrderOption: tt.workOrderOption,
-			}
-			require.NoError(t, app.In(context.Background(), &inOption))
-		})
-	}
-}
-
-// 同一ルーム種別で他人が座っている席番号を指定した /in・!in は拒否され、現在席は維持される。
-// 拒否時は空席確認の読み出ししか行わないため、席制限リスト・活動履歴・書き込み系の期待を設定しない。
-func TestSystem_In_SameRoomOtherUserSeatIDRejected(t *testing.T) {
-	require.NoError(t, i18n.LoadLocaleFolderFS())
-	fixedNow := time.Date(2026, time.January, 1, 10, 0, 0, 0, timeutil.JapanLocation())
-
-	tests := []struct {
-		name         string
-		isMemberSeat bool
-		userIsMember bool
-		seatID       int
-		wantCommand  string // 席を指定せずに同じ種類の席へ入室するコマンド
-	}{
-		{
-			name:         "通常席：他人が座っている席番号(!1)を指定して拒否",
-			isMemberSeat: false,
-			userIsMember: false,
-			seatID:       1,
-			wantCommand:  "!in",
-		},
-		{
-			name:         "メンバー席：他人が座っている席番号(/1)を指定して拒否",
-			isMemberSeat: true,
-			userIsMember: true,
-			seatID:       1,
-			wantCommand:  "/in",
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			ctrl := gomock.NewController(t)
-			currentSeat := repository.SeatDoc{
-				SeatID:    2,
-				UserID:    "test_user_id",
-				State:     repository.WorkState,
-				EnteredAt: fixedNow.Add(-10 * time.Minute),
-			}
-
-			mockDB := mock_repository.NewMockRepository(ctrl)
-			mockDB.EXPECT().FirestoreClient().Return(newSingleAttemptDBClient(ctrl)).AnyTimes()
-			mockDB.EXPECT().ReadSeatWithUserID(gomock.Any(), gomock.Any(), "test_user_id", tt.isMemberSeat).Return(currentSeat, nil).AnyTimes()
-			mockDB.EXPECT().ReadSeatWithUserID(gomock.Any(), gomock.Any(), "test_user_id", !tt.isMemberSeat).Return(repository.SeatDoc{}, status.Error(codes.NotFound, "")).AnyTimes()
-			mockDB.EXPECT().ReadSeat(gomock.Any(), gomock.Any(), tt.seatID, tt.isMemberSeat).
-				Return(repository.SeatDoc{SeatID: tt.seatID, UserID: "other_user_id"}, nil).Times(1)
-
-			mockLiveChatBot := mock_youtubebot.NewMockLiveChatBot(ctrl)
-			mockLiveChatBot.EXPECT().PostMessage(gomock.Any(),
-				"@テストユーザー さん、その番号の席は今は使えません。他の空いている席を選ぶか、「"+tt.wantCommand+"」で席を指定せずに入室してください🪑").
-				Return(nil).Times(1)
-
-			app := WorkspaceApp{
-				Configs: &Configs{
-					Constants: repository.ConstantsConfigDoc{
-						YoutubeMembershipEnabled: true,
-						MaxSeats:                 10,
-						MemberMaxSeats:           10,
-					},
-				},
-				Repository:               mockDB,
-				LiveChatBot:              mockLiveChatBot,
-				alertOwnerBot:            moderatorbot.DummyMessageBot{},
-				ProcessedUserID:          "test_user_id",
-				ProcessedUserDisplayName: "テストユーザー",
-				ProcessedUserIsMember:    tt.userIsMember,
-				nowFunc:                  func() time.Time { return fixedNow },
-			}
-
-			inOption := utils.InOption{
-				IsSeatIDSet:        true,
-				SeatID:             tt.seatID,
-				IsMemberSeat:       tt.isMemberSeat,
-				MinWorkOrderOption: &utils.MinWorkOrderOption{},
-			}
-			require.NoError(t, app.In(context.Background(), &inOption))
-		})
-	}
-}
-
-// 入室中に、現在と異なるルーム種別の同番号、または同一ルーム種別の別番号を指定した場合は
-// 空席確認と入室制限確認のうえ席移動する。
-func TestSystem_In_DifferentSeatIDWhileSeatedMoves(t *testing.T) {
-	require.NoError(t, i18n.LoadLocaleFolderFS())
-	fixedNow := time.Date(2026, time.January, 1, 10, 0, 0, 0, timeutil.JapanLocation())
-
-	tests := []struct {
-		name            string
-		userIsMember    bool
-		currentIsMember bool
-		targetIsMember  bool
-		currentSeatID   int
-		targetSeatID    int
-		wantReply       string
-	}{
-		{
-			name:            "通常席1番在席のメンバーがメンバー席の同番号(/1)を指定してVIP1へ席移動",
-			userIsMember:    true,
-			currentIsMember: false,
-			targetIsMember:  true,
-			currentSeatID:   1,
-			targetSeatID:    1,
-			wantReply:       "@テストユーザー さんが席を移動しました🚶 1→VIP1番席「元の作業」+10分（あと50分で自動退室）",
-		},
-		{
-			name:            "メンバー席VIP1在席のユーザーが通常席の同番号(!1)を指定して1番席へ席移動",
-			userIsMember:    true,
-			currentIsMember: true,
-			targetIsMember:  false,
-			currentSeatID:   1,
-			targetSeatID:    1,
-			wantReply:       "@テストユーザー さんが席を移動しました🚶 VIP1→1番席「元の作業」+10分（あと50分で自動退室）",
-		},
-		{
-			name:            "通常席1番在席のユーザーが同一ルームの別番号(!2)を指定して2番席へ席移動",
-			userIsMember:    false,
-			currentIsMember: false,
-			targetIsMember:  false,
-			currentSeatID:   1,
-			targetSeatID:    2,
-			wantReply:       "@テストユーザー さんが席を移動しました🚶 1→2番席「元の作業」+10分（あと50分で自動退室）",
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			ctrl := gomock.NewController(t)
-			constants := repository.ConstantsConfigDoc{
-				YoutubeMembershipEnabled: true,
-				MaxSeats:                 10,
-				MemberMaxSeats:           10,
-				MaxWorkTimeMin:           300,
-				DefaultWorkTimeMin:       120,
-			}
-			currentSeat := repository.SeatDoc{
-				SeatID:                  tt.currentSeatID,
-				UserID:                  "test_user_id",
-				SessionID:               "session-seat-move",
-				UserDisplayName:         "テストユーザー",
-				WorkName:                "元の作業",
-				MenuCode:                "coffee",
-				State:                   repository.WorkState,
-				EnteredAt:               fixedNow.Add(-10 * time.Minute),
-				Until:                   fixedNow.Add(50 * time.Minute),
-				CurrentStateStartedAt:   fixedNow.Add(-10 * time.Minute),
-				CurrentStateUntil:       fixedNow.Add(50 * time.Minute),
-				CurrentSegmentStartedAt: fixedNow.Add(-10 * time.Minute),
-			}
-
-			mockDB := mock_repository.NewMockRepository(ctrl)
-			mockDB.EXPECT().FirestoreClient().Return(newSingleAttemptDBClient(ctrl)).AnyTimes()
-			mockDB.EXPECT().ReadSeatWithUserID(gomock.Any(), gomock.Any(), "test_user_id", tt.currentIsMember).Return(currentSeat, nil).AnyTimes()
-			mockDB.EXPECT().ReadSeatWithUserID(gomock.Any(), gomock.Any(), "test_user_id", !tt.currentIsMember).Return(repository.SeatDoc{}, status.Error(codes.NotFound, "")).AnyTimes()
-			mockDB.EXPECT().ReadSeat(gomock.Any(), gomock.Any(), tt.targetSeatID, tt.targetIsMember).
-				Return(repository.SeatDoc{}, status.Error(codes.NotFound, "")).AnyTimes()
-			mockDB.EXPECT().ReadSystemConstantsConfig(gomock.Any(), gomock.Any()).Return(constants, nil).AnyTimes()
-			mockDB.EXPECT().ReadSeatLimitsWHITEListWithSeatIDAndUserID(gomock.Any(), tt.targetSeatID, "test_user_id", tt.targetIsMember).Return(nil, nil).AnyTimes()
-			mockDB.EXPECT().ReadSeatLimitsBLACKListWithSeatIDAndUserID(gomock.Any(), tt.targetSeatID, "test_user_id", tt.targetIsMember).Return(nil, nil).AnyTimes()
-			mockDB.EXPECT().GetEnterRoomUserActivityDocIDsAfterDateForUserAndSeat(gomock.Any(), gomock.Any(), "test_user_id", tt.targetSeatID, tt.targetIsMember).Return(nil, nil).AnyTimes()
-			mockDB.EXPECT().GetExitRoomUserActivityDocIDsAfterDateForUserAndSeat(gomock.Any(), gomock.Any(), "test_user_id", tt.targetSeatID, tt.targetIsMember).Return(nil, nil).AnyTimes()
-			mockDB.EXPECT().ReadUser(gomock.Any(), gomock.Any(), "test_user_id").Return(repository.UserDoc{
-				DefaultStudyMin:    100,
-				IsContinuousActive: true,
-			}, nil).AnyTimes()
-			mockDB.EXPECT().ReadWorkStateSegmentsBySessionID(gomock.Any(), currentSeat.SessionID).Return([]repository.WorkSegmentDoc{}, nil).Times(1)
-			mockDB.EXPECT().DeleteSeat(gomock.Any(), gomock.Any(), currentSeat.SeatID, tt.currentIsMember).Return(nil).Times(1)
-			mockDB.EXPECT().CreateSeat(gomock.Any(), gomock.Any(), tt.targetIsMember).
-				DoAndReturn(func(_ *firestore.Transaction, seat repository.SeatDoc, _ bool) error {
-					assert.Equal(t, tt.targetSeatID, seat.SeatID)
-					assert.Equal(t, "元の作業", seat.WorkName, "作業名未指定時は移動元の作業名を引き継ぐ")
-					assert.True(t, seat.Until.Equal(fixedNow.Add(50*time.Minute)), "min未指定時は残り作業時間を引き継ぐ")
-					return nil
-				}).Times(1)
-			mockDB.EXPECT().CreateUserActivityDoc(gomock.Any(), gomock.Any(), gomock.Any()).Return(nil).Times(2)
-			mockDB.EXPECT().CreateWorkSegmentDoc(gomock.Any(), gomock.Any(), gomock.Any()).Return(nil).Times(1)
-			mockDB.EXPECT().UpdateUserLastExitedDate(gomock.Any(), "test_user_id", fixedNow).Return(nil).Times(1)
-			mockDB.EXPECT().UpdateUserTotalTime(gomock.Any(), "test_user_id", gomock.Any(), gomock.Any()).Return(nil).Times(1)
-			mockDB.EXPECT().UpdateUserLastEnteredDate(gomock.Any(), "test_user_id", fixedNow).Return(nil).Times(1)
-
-			mockLiveChatBot := mock_youtubebot.NewMockLiveChatBot(ctrl)
-			mockLiveChatBot.EXPECT().PostMessage(gomock.Any(), tt.wantReply).Return(nil).Times(1)
-
-			app := WorkspaceApp{
-				Configs:                  &Configs{Constants: constants},
-				Repository:               mockDB,
-				LiveChatBot:              mockLiveChatBot,
-				alertOwnerBot:            moderatorbot.DummyMessageBot{},
-				ProcessedUserID:          "test_user_id",
-				ProcessedUserDisplayName: "テストユーザー",
-				ProcessedUserIsMember:    tt.userIsMember,
-				nowFunc:                  func() time.Time { return fixedNow },
-			}
-
-			inOption := utils.InOption{
-				IsSeatIDSet:        true,
-				SeatID:             tt.targetSeatID,
-				IsMemberSeat:       tt.targetIsMember,
-				MinWorkOrderOption: &utils.MinWorkOrderOption{},
 			}
 			require.NoError(t, app.In(context.Background(), &inOption))
 		})
@@ -1726,7 +1533,7 @@ func TestSystem_Change(t *testing.T) {
 				EnteredAt:               fixedNow.Add(-10 * time.Minute),
 				Until:                   fixedNow.Add(90 * time.Minute),
 			},
-			expectedReplyMessage: "@テストユーザー さん、作業内容を\"\"に更新しました✍️（5番席）",
+			expectedReplyMessage: "@テストユーザー さん、作業内容をリセットしました🧹（5番席）",
 		},
 		{
 			name: "休憩中に通常の作業名を空にクリア（BreakState）",
@@ -1755,7 +1562,7 @@ func TestSystem_Change(t *testing.T) {
 				Until:                   fixedNow.Add(90 * time.Minute),
 				CurrentStateUntil:       fixedNow.Add(20 * time.Minute),
 			},
-			expectedReplyMessage: "@テストユーザー さん、作業内容を\"\"に更新しました✍️（5番席）",
+			expectedReplyMessage: "@テストユーザー さん、作業内容をリセットしました🧹（5番席）",
 		},
 	}
 

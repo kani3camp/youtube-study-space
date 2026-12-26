@@ -4,6 +4,7 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import fixture from '../../docs/mypage/fixtures/available.json'
+import monthFixture from '../../docs/mypage/fixtures/month/current.json'
 import { createApp } from './app'
 import { RequestError } from './features/mypage/memory'
 import {
@@ -147,7 +148,7 @@ function status(enabled: boolean) {
 	return Response.json({ maintenanceEnabled: enabled })
 }
 
-afterEach(() => {
+function unmountApp() {
 	const root = activeRoot
 	const container = activeContainer
 	const runtime = activeRuntime
@@ -160,9 +161,88 @@ afterEach(() => {
 	activeRoot = null
 	activeContainer = null
 	activeRuntime = null
-})
+}
+
+afterEach(unmountApp)
 
 describe('app interactive flows', () => {
+	it('keeps the given consent while a policy is read', async () => {
+		const router = await renderApp({
+			entry: '/login',
+			runtime: makeRuntime(sessionFixture().session, async () => status(false)),
+			services: consentFixture().services,
+		})
+		await flush()
+		const box = () =>
+			document.querySelector<HTMLInputElement>('main input[type="checkbox"]')
+		await act(async () => box()?.click())
+		await act(async () =>
+			document.querySelector<HTMLElement>('label a[href="/terms"]')?.click(),
+		)
+		await flush()
+		expect(box()).toBeNull()
+		await act(async () => router.history.back())
+		await flush()
+		expect(box()?.checked).toBe(true)
+	})
+
+	it('does not restore a consent withdrawn after opening a policy in another tab', async () => {
+		const router = await renderApp({
+			entry: '/login',
+			runtime: makeRuntime(sessionFixture().session, async () => status(false)),
+			services: consentFixture().services,
+		})
+		await flush()
+		const box = () =>
+			document.querySelector<HTMLInputElement>('main input[type="checkbox"]')
+		await act(async () => box()?.click())
+		await act(async () => {
+			document
+				.querySelector<HTMLElement>('label a[href="/terms"]')
+				?.dispatchEvent(
+					new MouseEvent('click', {
+						bubbles: true,
+						cancelable: true,
+						ctrlKey: true,
+					}),
+				)
+		})
+		expect(router.state.location.pathname).toBe('/login')
+		if (box()?.checked) await act(async () => box()?.click())
+		expect(box()?.checked).toBe(false)
+		await act(async () => router.navigate({ to: '/contact' }))
+		await flush()
+		await act(async () => router.history.back())
+		await flush()
+		expect(box()?.checked).toBe(false)
+	})
+
+	it('does not carry the consent over to a login page opened anew', async () => {
+		const router = await renderApp({
+			entry: '/login',
+			runtime: makeRuntime(sessionFixture().session, async () => status(false)),
+			services: consentFixture().services,
+		})
+		await flush()
+		const boxes = () => [
+			...document.querySelectorAll<HTMLInputElement>(
+				'main input[type="checkbox"]',
+			),
+		]
+		for (const index of [0, 1]) await act(async () => boxes()[index]?.click())
+		expect(boxes().map((item) => item.checked)).toEqual([true, true])
+		await act(async () =>
+			document.querySelector<HTMLElement>('label a[href="/terms"]')?.click(),
+		)
+		await flush()
+		await act(async () => router.navigate({ to: '/login' }))
+		await flush()
+		expect(boxes().map((item) => item.checked)).toEqual([false, false])
+		await act(async () => router.history.go(-2))
+		await flush()
+		expect(boxes().map((item) => item.checked)).toEqual([false, false])
+	})
+
 	it('requires both policy consents before login, keeps analytics silent and retries after a failure', async () => {
 		const { session } = sessionFixture()
 		const { port, services } = consentFixture()
@@ -395,6 +475,62 @@ describe('app interactive flows', () => {
 		expect(router.state.location.pathname).toBe('/privacy')
 		expect(document.body.textContent).toContain('プライバシーポリシー')
 		expect(document.body.textContent).not.toContain('おかえりなさい')
+	})
+
+	it('shows the loading state, never a failure, when the my page opens right after login', async () => {
+		const { session } = sessionFixture()
+		const { services } = consentFixture()
+		const request = vi.fn<typeof fetch>(async (path) => {
+			if (path === '/api/public/mypage-status') return status(false)
+			if (path === '/api/auth/youtube/channel')
+				return Response.json({
+					purpose: 'login',
+					displayName: 'Synthetic channel',
+					handle: '@synthetic',
+					avatarUrl: null,
+					confirmationRef: 'a'.repeat(64),
+				})
+			if (path === '/api/auth/youtube/confirm')
+				return Response.json({
+					purpose: 'login',
+					customToken: 'synthetic-custom',
+				})
+			if (path === '/api/auth/session/complete')
+				return new Response(null, { status: 204 })
+			if (path === '/api/mypage') return Response.json(fixture)
+			if (path === '/api/mypage/month') return Response.json(monthFixture)
+			throw new Error(`unexpected request: ${String(path)}`)
+		})
+		const runtime = makeRuntime(session, request)
+		await renderApp({ entry: '/login/channel-confirm', runtime, services })
+		await flush()
+		// すぐに書き換わる文も、書き換え前の文字と追加された要素から拾う。
+		const shown: string[] = []
+		const record = (changes: MutationRecord[]) => {
+			for (const change of changes) {
+				shown.push(change.oldValue ?? '')
+				for (const node of change.addedNodes) shown.push(node.textContent ?? '')
+				for (const node of change.removedNodes)
+					shown.push(node.textContent ?? '')
+			}
+		}
+		const observer = new MutationObserver(record)
+		observer.observe(document.body, {
+			childList: true,
+			characterData: true,
+			characterDataOldValue: true,
+			subtree: true,
+		})
+		await act(async () => {
+			button('このチャンネルでログイン')?.click()
+		})
+		await flush(20)
+		record(observer.takeRecords())
+		observer.disconnect()
+		expect(document.body.textContent).toContain('読書')
+		expect(shown.join()).toContain('読み込んでいます…')
+		expect(shown.join()).not.toContain('取得できませんでした')
+		expect(shown.join()).not.toContain('取得できません')
 	})
 
 	it.each([
@@ -1009,6 +1145,215 @@ describe('app interactive flows', () => {
 		expect(button('YouTubeでログイン')).toBeTruthy()
 		expect(mainText()).not.toContain(supportRestart)
 	})
+
+	const cookieHelp =
+		'くり返し表示されるときは、お使いのブラウザ本体の設定でCookieを許可してください。'
+	const blockerHelp =
+		'続くときは、広告ブロックなどの機能をオフにするか、別のブラウザでお試しください。'
+	const browserHelp =
+		'ログインできないときは、SafariやChromeなどのブラウザで、このページを開き直してください。'
+	const supportBrowserHelp =
+		'Googleの認証画面へ進めないときは、SafariやChromeなどのブラウザで、届いた本人確認リンクを開き直してください。'
+
+	it.each([
+		['oauth_state_invalid', true],
+		['oauth_transaction_expired', false],
+		['oauth_denied', false],
+		['oauth_scope_insufficient', false],
+		['channel_unavailable', false],
+		['channel_ambiguous', false],
+		['oauth_failed', false],
+	])(
+		'suggests allowing cookies on the login page only when they may be the cause (%s)',
+		async (code, expected) => {
+			const { session } = sessionFixture()
+			const { services } = consentFixture()
+			const runtime = makeRuntime(session, async () => status(false))
+			await renderApp({ entry: `/login?error=${code}`, runtime, services })
+			await flush()
+			const alert = document.querySelector('main [role="alert"]')
+			expect(alert?.textContent).toBeTruthy()
+			expect(alert?.textContent?.includes(cookieHelp)).toBe(expected)
+			expect(mainText()).not.toContain(blockerHelp)
+			expect(mainText()).toContain(browserHelp)
+		},
+	)
+
+	it.each([
+		{ code: 'APP_CHECK_REQUIRED', http: 403, online: true, expected: true },
+		{ code: 'no response', http: 0, online: true, expected: true },
+		{ code: 'TEMPORARY_UNAVAILABLE', http: 503, online: true, expected: false },
+		{
+			code: 'no response',
+			http: 0,
+			online: false,
+			expected: false,
+		},
+		{ code: 'RATE_LIMITED', http: 429, online: true, expected: false },
+		{
+			code: 'POLICY_VERSION_OUTDATED',
+			http: 409,
+			online: true,
+			expected: false,
+		},
+		{ code: 'INTERNAL_ERROR', http: 500, online: true, expected: false },
+	])(
+		'suggests turning off blockers after a failed start only when it may help ($code, online: $online)',
+		async ({ code, http, online, expected }) => {
+			const onLine = vi
+				.spyOn(navigator, 'onLine', 'get')
+				.mockReturnValue(online)
+			try {
+				for (const entry of [
+					'/login',
+					`/login?supportChallenge=${'c'.repeat(64)}`,
+				]) {
+					const { session } = sessionFixture()
+					const { services } = consentFixture()
+					const runtime = makeRuntime(session, async (path) => {
+						if (path === '/api/public/mypage-status') return status(false)
+						// httpが0の行は、応答が届かない失敗を表す。
+						if (http === 0) throw new TypeError('Failed to fetch')
+						return failure(code, http)
+					})
+					await renderApp({ entry, runtime, services })
+					await flush()
+					expect(mainText()).not.toContain(blockerHelp)
+					for (const consent of document.querySelectorAll<HTMLInputElement>(
+						'main input[type="checkbox"]',
+					))
+						await act(async () => consent.click())
+					await act(async () =>
+						document
+							.querySelector<HTMLButtonElement>('main button.primary')
+							?.click(),
+					)
+					await flush()
+					const alert = document.querySelector('main [role="alert"]')
+					expect(alert?.textContent).toBeTruthy()
+					expect(alert?.textContent?.includes(blockerHelp)).toBe(expected)
+					unmountApp()
+				}
+			} finally {
+				onLine.mockRestore()
+			}
+		},
+	)
+
+	it('points to the connection before blockers when starting a login times out', async () => {
+		const expired = new AbortController()
+		const timeout = vi
+			.spyOn(AbortSignal, 'timeout')
+			.mockImplementation((ms) =>
+				ms === 20_000 ? expired.signal : new AbortController().signal,
+			)
+		try {
+			const { session } = sessionFixture()
+			const { services } = consentFixture()
+			const runtime = makeRuntime(session, async (path) =>
+				path === '/api/public/mypage-status'
+					? status(false)
+					: new Promise<Response>(() => {}),
+			)
+			await renderApp({ entry: '/login', runtime, services })
+			await flush()
+			for (const consent of document.querySelectorAll<HTMLInputElement>(
+				'main input[type="checkbox"]',
+			))
+				await act(async () => consent.click())
+			await act(async () => button('YouTubeでログイン')?.click())
+			await flush()
+			expect(document.querySelector('main [role="alert"]')).toBeNull()
+			await act(async () => expired.abort())
+			await flush()
+			expect(
+				document.querySelector('main [role="alert"]')?.textContent,
+			).toContain(
+				'接続に時間がかかり、手続きを始められませんでした。通信状況を確認して、もう一度お試しください。',
+			)
+			expect(button('YouTubeでログイン')?.disabled).toBe(false)
+		} finally {
+			timeout.mockRestore()
+		}
+	})
+
+	it('does not suggest turning off blockers for a support request during maintenance', async () => {
+		const { session } = sessionFixture()
+		const { services } = consentFixture()
+		const runtime = makeRuntime(session, async (path) =>
+			path === '/api/public/mypage-status'
+				? status(false)
+				: failure('MAINTENANCE_ACTIVE', 503),
+		)
+		await renderApp({
+			entry: `/login?supportChallenge=${'c'.repeat(64)}`,
+			runtime,
+			services,
+		})
+		await flush()
+		await act(async () => button('同意して本人確認を始める')?.click())
+		await flush()
+		expect(document.querySelector('main [role="alert"]')).toBeTruthy()
+		expect(mainText()).not.toContain(blockerHelp)
+	})
+
+	it('tells a support visitor to reopen the request link in a browser, unless the link is invalid', async () => {
+		const { session } = sessionFixture()
+		const { services } = consentFixture()
+		const runtime = makeRuntime(session, async () => status(false))
+		const router = await renderApp({
+			entry: `/login?supportChallenge=${'c'.repeat(64)}`,
+			runtime,
+			services,
+		})
+		await flush()
+		expect(mainText()).toContain(supportBrowserHelp)
+		expect(mainText()).not.toContain(browserHelp)
+		await act(async () => {
+			await router.navigate({ to: '/login', search: { supportInvalid: true } })
+		})
+		await flush()
+		expect(mainText()).toContain('本人確認リンクが無効です。')
+		expect(mainText()).not.toContain(supportBrowserHelp)
+	})
+
+	it('stops telling a support visitor to reopen a link that the server rejected', async () => {
+		const { session } = sessionFixture()
+		const { services } = consentFixture()
+		const runtime = makeRuntime(session, async (path) =>
+			path === '/api/public/mypage-status'
+				? status(false)
+				: failure('SUPPORT_CHALLENGE_INVALID', 400),
+		)
+		await renderApp({
+			entry: `/login?supportChallenge=${'c'.repeat(64)}`,
+			runtime,
+			services,
+		})
+		await flush()
+		expect(mainText()).toContain(supportBrowserHelp)
+		await act(async () => button('同意して本人確認を始める')?.click())
+		await flush()
+		expect(mainText()).toContain('新しいリンクをご依頼ください。')
+		expect(mainText()).not.toContain(supportBrowserHelp)
+	})
+
+	it.each(['LOGIN_UNAVAILABLE', 'SUPPORTED_BROWSER_REQUIRED'])(
+		'does not add the browser help when login cannot start at all (%s)',
+		async (unavailable) => {
+			const { services } = consentFixture()
+			activeRuntime = new BrowserRuntime(
+				null,
+				{ privacy: 'p1', terms: 't1' },
+				async () => status(false),
+				unavailable,
+			)
+			await renderApp({ entry: '/login', runtime: activeRuntime, services })
+			await flush()
+			expect(document.querySelector('main [role="alert"]')).toBeTruthy()
+			expect(mainText()).not.toContain(browserHelp)
+		},
+	)
 
 	it.each([
 		{

@@ -49,8 +49,6 @@ type ServerConfig struct {
 	Environment, ProjectID, ProjectNumber, WebAppID, PublicOrigin string
 	Policy                                                        Policy
 	HostingBackendHost                                            string
-	// 月の記録（GET /api/mypage/month）を公開するか。既定ではパスそのものがない扱いにする。
-	MonthlyHistory bool
 }
 
 // 設定できるのはCloud Runサービスのホスト名そのものだけとする。
@@ -139,9 +137,7 @@ func NewMyPageServer(config ServerConfig, deps ServerDependencies) (*HTTPHandler
 		Auth:        &AuthService{Access: access, Store: store, Maintenance: maintenance, Provider: deps.OAuth, Minter: boundary, Policy: config.Policy, Now: now, Support: &FirestoreSupportStore{Client: deps.Firestore, Environment: config.Environment}, OAuthFailures: deps.OAuthFailures},
 		BFF:         &BFF{Reader: &FirestoreSnapshotReader{Client: deps.Firestore, Observe: deps.ReadObserver}, Environment: config.Environment, Now: now, Metadata: metadata},
 		Links:       &AccountUnlinker{Store: store, Links: &FirestoreLinkRemover{Client: deps.Firestore, Users: deps.Firebase, Now: now}},
-	}
-	if config.MonthlyHistory {
-		handler.Months = newMonthlyHistory(&FirestoreSnapshotReader{Client: deps.Firestore, Observe: deps.ReadObserver}, deps.Premium)
+		Months:      newMonthlyHistory(&FirestoreSnapshotReader{Client: deps.Firestore, Observe: deps.ReadObserver}, deps.Premium),
 	}
 	return handler, nil
 }

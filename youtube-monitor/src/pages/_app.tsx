@@ -1,6 +1,7 @@
 import { Global } from '@emotion/react'
 import type { AppProps } from 'next/app'
 import { appWithTranslation } from 'next-i18next/pages'
+import type { JSX } from 'react'
 import { fontClassName } from '../lib/fonts'
 import { seatAppearanceSchemaReadCapability } from '../lib/seat-appearance-schema'
 import { globalStyle } from '../styles/global.styles'

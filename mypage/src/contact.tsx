@@ -1,4 +1,5 @@
 import { Link } from '@tanstack/react-router'
+import { useRef, useState } from 'react'
 import { ExternalLink, guideURL } from './components/links'
 import { publicPolicyConfig } from './public-policy-config'
 
@@ -10,6 +11,40 @@ function ContactDestination({ href }: { href?: string }) {
 				お問い合わせフォームを開く
 			</ExternalLink>
 		</div>
+	)
+}
+
+function ProofReference({ value }: { value: string }) {
+	const reference = useRef<HTMLParagraphElement>(null)
+	const [notice, setNotice] = useState({ text: '', count: 0 })
+	const announce = (text: string) =>
+		setNotice(({ count }) => ({ text, count: count + 1 }))
+	const copy = async () => {
+		try {
+			await navigator.clipboard.writeText(value)
+			announce('参照番号をコピーしました。')
+		} catch {
+			// コピーを使えないブラウザでも、選んだ状態から手でコピーできるようにする。
+			if (reference.current)
+				window.getSelection()?.selectAllChildren(reference.current)
+			announce(
+				'自動でコピーできませんでした。上の参照番号を選んでコピーしてください。',
+			)
+		}
+	}
+	return (
+		<>
+			<p className="proof-reference" ref={reference}>
+				{value}
+			</p>
+			<button className="button" type="button" onClick={copy}>
+				参照番号をコピー
+			</button>
+			<p role="status">
+				{/* 同じ結果が続いても読み上げるよう、押すたびに要素を作り直す。 */}
+				<span key={notice.count}>{notice.text}</span>
+			</p>
+		</>
 	)
 }
 
@@ -45,7 +80,7 @@ export function ContactPage({
 						この画面を閉じる前に、下の参照番号をコピーして、本人確認のリンクが届いた運営からのメールに返信してください。番号を確認してから対応します。データの削除やログインの解除は、この画面では実行していません。
 					</p>
 					<p>確認結果の参照番号</p>
-					<p className="proof-reference">{proofRef}</p>
+					<ProofReference value={proofRef} />
 					<p>
 						この番号は、画面を離れるか再読み込みすると表示されなくなります。控える前に消えた場合は、同じメールでお知らせください。
 					</p>

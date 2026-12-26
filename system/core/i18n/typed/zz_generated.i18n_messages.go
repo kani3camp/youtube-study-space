@@ -106,6 +106,11 @@ func CommandInNoAvailability(username string, inCommand string) string {
 	return engine.TranslateDefault("command-in:no-availability", username, inCommand)
 }
 
+// CommandInNoVacancy: key "command-in:no-vacancy"
+func CommandInNoVacancy(username string) string {
+	return engine.TranslateDefault("command-in:no-vacancy", username)
+}
+
 // CommandInAlreadySeat: key "command-in:already-seat"
 func CommandInAlreadySeat(username string, seat string) string {
 	return engine.TranslateDefault("command-in:already-seat", username, seat)
@@ -186,11 +191,6 @@ func CommandUserInfoStreak(days int) string {
 	return engine.TranslateDefault("command-user-info:streak", days)
 }
 
-// CommandUserInfoStreakNone: key "command-user-info:streak-none"
-func CommandUserInfoStreakNone() string {
-	return engine.TranslateDefault("command-user-info:streak-none")
-}
-
 // CommandUserInfoDefaultWorkOff: key "command-user-info:default-work-off"
 func CommandUserInfoDefaultWorkOff() string {
 	return engine.TranslateDefault("command-user-info:default-work-off")
@@ -266,6 +266,11 @@ func CommandBlockBlock(username string, seat string, targetUser string) string {
 	return engine.TranslateDefault("command-block:block", username, seat, targetUser)
 }
 
+// CommandMyGuide: key "command-my:guide"
+func CommandMyGuide(username string, infoCommand string, myCommand string) string {
+	return engine.TranslateDefault("command-my:guide", username, infoCommand, myCommand)
+}
+
 // CommandMyResetDefaultWork: key "command-my:reset-default-work"
 func CommandMyResetDefaultWork() string {
 	return engine.TranslateDefault("command-my:reset-default-work")
@@ -294,6 +299,11 @@ func CommandMyAlertFavoriteColor(hour int) string {
 // CommandChangeUpdateWork: key "command-change:update-work"
 func CommandChangeUpdateWork(workName string, seat string) string {
 	return engine.TranslateDefault("command-change:update-work", workName, seat)
+}
+
+// CommandChangeResetWork: key "command-change:reset-work"
+func CommandChangeResetWork(seat string) string {
+	return engine.TranslateDefault("command-change:reset-work", seat)
 }
 
 // CommandChangeWorkDurationBefore: key "command-change:work-duration-before"

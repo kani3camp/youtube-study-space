@@ -1,6 +1,7 @@
 import {
 	checkedJSON,
 	createLoader,
+	ResponseTimeoutError,
 	type TokenSource,
 } from './features/mypage/client'
 import {
@@ -10,10 +11,7 @@ import {
 	RequestError,
 	restrictionFrom,
 } from './features/mypage/memory'
-import type {
-	CreateMonthFeature,
-	MonthFeature,
-} from './features/mypage/month/feature'
+import { createMonthLoader, MonthMemory } from './features/mypage/month/memory'
 import { isOpaqueReference } from './lib/opaque-reference'
 import { MaintenanceMonitor } from './maintenance'
 
@@ -40,11 +38,13 @@ export type ChannelConfirmation = (
 // 保存済みのログインを一時的に確認できないときの、自動の再試行の間隔。使い切ったら手動だけにする。
 const SESSION_RETRY_DELAYS_MS = [10_000, 30_000, 60_000, 120_000]
 const SESSION_RETRY_MIN_INTERVAL_MS = 2_000
+// ログインの開始では、初めての訪問でApp Checkの部品の読み込みも待つため、ほかの通信より長く待つ。
+const LOGIN_START_TIMEOUT_MS = 20_000
 
 export class BrowserRuntime {
 	readonly memory: MyPageMemory
-	// 月の記録。機能が無効ならnullで、通信も表示もしない。
-	readonly months: MonthFeature | null
+	// 月の記録。ログインを扱えない（sessionがない）ときだけnull。
+	readonly months: MonthMemory | null
 	readonly maintenance: MaintenanceMonitor
 	readonly session: BrowserSession | null
 	readonly policy: { privacy: string; terms: string }
@@ -74,7 +74,9 @@ export class BrowserRuntime {
 		memory: number
 		automaticRetries: number
 		manualAt: number
-		automaticAt: number | null
+		manualMonoAt: number
+		// atは端末の時計、monoAtは端末の時計に左右されないperformance.now()基準の期限。
+		automatic: { at: number; monoAt: number } | null
 		forceAppCheck: boolean
 	} | null = null
 	private sessionRetryTimer: ReturnType<typeof setTimeout> | null = null
@@ -105,7 +107,6 @@ export class BrowserRuntime {
 		policy: { privacy: string; terms: string },
 		request: typeof fetch = fetch,
 		unavailable: string | null = null,
-		createMonths: CreateMonthFeature | null = null,
 	) {
 		this.session = session
 		this.observedUID = session?.currentUID() ?? null
@@ -132,10 +133,9 @@ export class BrowserRuntime {
 			Date.now,
 			() => this.maintenance.markActive(),
 		)
-		this.months =
-			createMonths && session
-				? createMonths(session, this.request, this.memory)
-				: null
+		this.months = session
+			? new MonthMemory(createMonthLoader(session, this.request), this.memory)
+			: null
 	}
 
 	private observeIdentity(uid: string | null) {
@@ -220,15 +220,24 @@ export class BrowserRuntime {
 	) {
 		const now = Date.now()
 		const cooldown = retryAfter * 1000
+		const manualWait = Math.max(SESSION_RETRY_MIN_INTERVAL_MS, cooldown)
 		const delay = SESSION_RETRY_DELAYS_MS[automaticRetries]
+		const automaticWait = delay === undefined ? null : Math.max(delay, cooldown)
 		this.heldSession = {
 			uid,
 			auth: this.authGeneration,
 			confirmation: this.confirmationGeneration,
 			memory: this.memory.generation,
 			automaticRetries,
-			manualAt: now + Math.max(SESSION_RETRY_MIN_INTERVAL_MS, cooldown),
-			automaticAt: delay === undefined ? null : now + Math.max(delay, cooldown),
+			manualAt: now + manualWait,
+			manualMonoAt: performance.now() + manualWait,
+			automatic:
+				automaticWait === null
+					? null
+					: {
+							at: now + automaticWait,
+							monoAt: performance.now() + automaticWait,
+						},
 			forceAppCheck,
 		}
 		this.scheduleSessionRetry()
@@ -254,7 +263,7 @@ export class BrowserRuntime {
 		const held = this.currentHeldSession()
 		if (
 			!held ||
-			held.automaticAt === null ||
+			held.automatic === null ||
 			this.restoringController ||
 			document.visibilityState !== 'visible' ||
 			navigator.onLine === false
@@ -272,7 +281,14 @@ export class BrowserRuntime {
 						current.forceAppCheck,
 					)
 			},
-			Math.max(0, held.automaticAt - Date.now()),
+			// 端末の時計を戻されても、待ち時間の長さ以上は待たせない。
+			Math.max(
+				0,
+				Math.min(
+					held.automatic.at - Date.now(),
+					held.automatic.monoAt - performance.now(),
+				),
+			),
 		)
 	}
 
@@ -285,7 +301,9 @@ export class BrowserRuntime {
 			return true
 		}
 		if (this.restoringController) return true
-		if (Date.now() < held.manualAt) return false
+		// 端末の時計を戻されても、待ち時間の長さ以上は待たせない。
+		if (Date.now() < held.manualAt && performance.now() < held.manualMonoAt)
+			return false
 		this.checkSession(held.uid, 1, held.automaticRetries, held.forceAppCheck)
 		return true
 	}
@@ -430,7 +448,17 @@ export class BrowserRuntime {
 	}
 
 	mountMaintenance() {
-		return this.maintenance.mount()
+		const unmount = this.maintenance.mount()
+		// 通信できずに状態を確認できなかった画面は、通信が戻ったら確認し直す。
+		const online = () => {
+			if (this.maintenance.getSnapshot().phase === 'unknown')
+				void this.maintenance.check()
+		}
+		window.addEventListener('online', online)
+		return () => {
+			window.removeEventListener('online', online)
+			unmount()
+		}
 	}
 
 	resumeAfterMaintenance() {
@@ -448,7 +476,7 @@ export class BrowserRuntime {
 			return () => this.memory.dispose()
 		}
 		const session = this.session
-		const detachMonths = this.months?.memory.attach()
+		const detachMonths = this.months?.attach()
 		// メンテナンスと認証初期化は独立した非同期処理である。
 		// 認証監視が初期値を返すまでページを初期化中に保ち、
 		// 保存済みセッションの遅い復元をログアウトと誤認しない。
@@ -537,13 +565,20 @@ export class BrowserRuntime {
 		signal: AbortSignal,
 		uid?: string,
 		forceAppCheck = false,
+		timeoutMs = 8000,
 	) {
 		const session = this.session
 		if (!session) throw new RequestError(503, 'TEMPORARY_UNAVAILABLE')
-		const budget = AbortSignal.any([signal, AbortSignal.timeout(8000)])
+		const timeout = AbortSignal.timeout(timeoutMs)
+		const budget = AbortSignal.any([signal, timeout])
 		let onAbort: () => void = () => {}
 		const aborted = new Promise<never>((_, reject) => {
-			onAbort = () => reject(new RequestError(503, 'TEMPORARY_UNAVAILABLE'))
+			onAbort = () =>
+				reject(
+					timeout.aborted && !signal.aborted
+						? new ResponseTimeoutError()
+						: new RequestError(503, 'TEMPORARY_UNAVAILABLE'),
+				)
 			budget.addEventListener('abort', onAbort, { once: true })
 			if (budget.aborted) onAbort()
 		})
@@ -646,6 +681,9 @@ export class BrowserRuntime {
 				termsAccepted: true,
 			},
 			signal,
+			undefined,
+			false,
+			LOGIN_START_TIMEOUT_MS,
 		)
 		if (signal.aborted) throw new RequestError(503, 'TEMPORARY_UNAVAILABLE')
 		if (

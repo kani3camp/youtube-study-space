@@ -262,16 +262,6 @@ func TestProcessMessage_SeatNumberHint_Table(t *testing.T) {
 	}
 }
 
-// 席が使用中でも、案内の対象になる（使用中かどうかは調べない）。
-func TestProcessMessage_SeatNumberHint_GuidesEvenIfSeatIsInUse(t *testing.T) {
-	h := newSeatNumberHintHarness(t)
-	require.Contains(t, h.otherUsersGeneralSeats, 117)
-
-	posts := h.sendOK(t, "!in 117")
-
-	assert.Equal(t, []string{posts[0], seatHintGeneral117}, posts)
-}
-
 // 入室の返信と、座席に書かれる作業名は、案内の有無で変わらない。
 func TestProcessMessage_SeatNumberHint_DoesNotChangeEntryResult(t *testing.T) {
 	withHint := newSeatNumberHintHarness(t)

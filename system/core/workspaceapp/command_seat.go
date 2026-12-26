@@ -316,7 +316,7 @@ func (app *WorkspaceApp) enterOrMoveSeat(ctx context.Context, inOption *utils.In
 				}
 
 				currentSeat.SetWorkName(option.MinWorkOrderOption.WorkName)
-				replyMessage += i18nmsg.CommandChangeUpdateWork(option.MinWorkOrderOption.WorkName, seatIDStr)
+				replyMessage += presenter.WorkNameChanged(option.MinWorkOrderOption.WorkName, seatIDStr)
 				currentSeat.SetCurrentSegmentStartedAt(jstNow)
 			}
 
@@ -349,8 +349,7 @@ func (app *WorkspaceApp) enterOrMoveSeat(ctx context.Context, inOption *utils.In
 
 					if requestedUntil.Before(jstNow) {
 						// もし現在時刻が指定時間を経過していたら却下
-						remainingBreakDuration := currentSeat.CurrentStateUntil.Sub(jstNow)
-						replyMessage += i18nmsg.CommandChangeBreakDurationBefore(option.MinWorkOrderOption.DurationMin, int(realtimeBreakDuration.Minutes()), int(remainingBreakDuration.Minutes()))
+						replyMessage += i18nmsg.CommandChangeBreakDurationBefore(option.MinWorkOrderOption.DurationMin, int(realtimeBreakDuration.Minutes()), currentSeat.RemainingBreakMin(jstNow))
 					} else if requestedUntil.After(currentSeat.Until) {
 						// 休憩の終了予定は自動退室予定（Until）を超えられないため、休憩時間の変更だけを見送る。
 						// !in の時間指定は作業時間の範囲で検証される。
@@ -424,6 +423,11 @@ func (app *WorkspaceApp) enterOrMoveSeat(ctx context.Context, inOption *utils.In
 			return txErr
 		}
 		replyMessage = i18nmsg.CommandError(app.ProcessedUserDisplayName)
+		// 満席は本人の打ち間違いでも故障でもないので、そう伝える。席数の不足に気づけるよう、エラーは今までどおり返す。
+		// システム都合の移動は本人が入力していないため、やり直しを頼まない。
+		if systemMove == nil && errors.Is(txErr, studyspaceerror.ErrNoSeatAvailable) {
+			replyMessage = i18nmsg.CommandInNoVacancy(app.ProcessedUserDisplayName)
+		}
 	} else {
 		message, outHint := presenter.BuildInMessage(result, app.ProcessedUserDisplayName)
 		replyMessage += message
@@ -695,11 +699,10 @@ func (app *WorkspaceApp) Change(ctx context.Context, changeOption *utils.MinWork
 
 				if requestedUntil.Before(jstNow) {
 					// もし現在時刻が指定時間を経過していたら却下
-					remainingBreakDuration := currentSeat.CurrentStateUntil.Sub(jstNow)
 					result.Add(usecase.ChangeBreakDurationRejectedBefore{
 						RequestedMin:             changeOption.DurationMin,
 						RealtimeBreakDurationMin: int(realtimeBreakDuration.Minutes()),
-						RemainingBreakMin:        int(remainingBreakDuration.Minutes()),
+						RemainingBreakMin:        currentSeat.RemainingBreakMin(jstNow),
 					})
 				} else if requestedUntil.After(currentSeat.Until) {
 					// 休憩の終了予定は自動退室予定（Until）を超えられないため、休憩時間の変更だけを見送る

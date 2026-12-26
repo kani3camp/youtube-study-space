@@ -5,35 +5,35 @@ export const scene: RoomScene = {
 	frames: [
 		{
 			at: '04:40',
-			image: '/images/rooms/member-illustrated-room1/night-off-b32e4bb5.avif',
+			image: '/images/rooms/member-illustrated-room1/night-off-1195cc77.avif',
 		},
 		{
 			at: '05:45',
-			image: '/images/rooms/member-illustrated-room1/hour-0545-82934519.avif',
+			image: '/images/rooms/member-illustrated-room1/hour-0545-82111d29.avif',
 		},
 		{
 			at: '06:50',
-			image: '/images/rooms/member-illustrated-room1/hour-0650-d5fb72ec.avif',
+			image: '/images/rooms/member-illustrated-room1/hour-0650-dc57bc17.avif',
 		},
 		{
 			at: '10:30',
-			image: '/images/rooms/member-illustrated-room1/day-cdc1b8bc.avif',
+			image: '/images/rooms/member-illustrated-room1/day-bf3d8570.avif',
 		},
 		{
 			at: '15:00',
-			image: '/images/rooms/member-illustrated-room1/hour-1500-ae639f39.avif',
+			image: '/images/rooms/member-illustrated-room1/hour-1500-fb72d43c.avif',
 		},
 		{
 			at: '17:15',
-			image: '/images/rooms/member-illustrated-room1/hour-1715-b5333c15.avif',
+			image: '/images/rooms/member-illustrated-room1/hour-1715-633654ba.avif',
 		},
 		{
 			at: '18:15',
-			image: '/images/rooms/member-illustrated-room1/hour-1815-052d999f.avif',
+			image: '/images/rooms/member-illustrated-room1/hour-1815-c7ebb010.avif',
 		},
 		{
 			at: '19:30',
-			image: '/images/rooms/member-illustrated-room1/night-off-b32e4bb5.avif',
+			image: '/images/rooms/member-illustrated-room1/night-off-1195cc77.avif',
 		},
 	],
 	lamps: { on: ['17:00', '18:30'], off: ['05:00', '06:30'] },
@@ -194,7 +194,7 @@ export const scene: RoomScene = {
 		{
 			seat_id: 9,
 			kind: 'light',
-			image: '/images/rooms/member-illustrated-room1/light-09-57e3c258.avif',
+			image: '/images/rooms/member-illustrated-room1/light-09-f1758ee3.avif',
 			x: 34,
 			y: 390,
 			width: 415,
@@ -212,7 +212,7 @@ export const scene: RoomScene = {
 		{
 			seat_id: 10,
 			kind: 'light',
-			image: '/images/rooms/member-illustrated-room1/light-10-b94ff27b.avif',
+			image: '/images/rooms/member-illustrated-room1/light-10-9ced9ece.avif',
 			x: 360,
 			y: 447,
 			width: 404,

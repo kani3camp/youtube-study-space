@@ -11,21 +11,6 @@
     "reasonCode": null,
     "workSec": 11700
   },
-  "activeDays": 5,
-  "workNames": [
-    {
-      "name": "数学",
-      "workSec": 4500
-    },
-    {
-      "name": "",
-      "workSec": 3600
-    },
-    {
-      "name": "読書",
-      "workSec": 3600
-    }
-  ],
   "days": [
     {
       "date": "2026-10-01",

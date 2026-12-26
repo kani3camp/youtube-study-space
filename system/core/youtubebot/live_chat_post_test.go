@@ -215,7 +215,7 @@ func TestPostMessageFailureLogsExcludeProviderErrorBody(t *testing.T) {
 		case "/youtube/v3/liveChat/messages":
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusForbidden)
-			writeResponseBody(t, w, `{"error":{"code":403,"message":"%s","errors":[{"reason":"quotaExceeded","message":"%s"}]}}`, privateBody, privateBody)
+			writeResponseBody(t, w, `{"error":{"code":403,"message":"%s","errors":[{"reason":"forbidden","message":"%s"}]}}`, privateBody, privateBody)
 		case "/youtube/v3/liveBroadcasts":
 			w.Header().Set("Content-Type", "application/json")
 			writeResponseBody(t, w, `{"items":[{"snippet":{"liveChatId":"live-chat-id"}}]}`)
@@ -242,7 +242,7 @@ func TestPostMessageFailureLogsExcludeProviderErrorBody(t *testing.T) {
 
 	assert.Error(t, err)
 	assert.NotContains(t, logs.String(), privateBody)
-	assert.Contains(t, logs.String(), `"error_code":"quotaExceeded"`)
+	assert.Contains(t, logs.String(), `"error_code":"forbidden"`)
 	assert.Contains(t, logs.String(), `"error_status":403`)
 }
 

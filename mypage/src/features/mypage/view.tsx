@@ -656,7 +656,7 @@ export function MyPageView({
 	liveURL: string | null
 	// 更新を受け付けない429の待機の残り（ミリ秒）。待機がなければ0以下。
 	retryWait?: () => number
-	// 月の記録。機能が無効なら渡さない。
+	// 月の記録のカード。
 	months?: ReactNode
 }) {
 	const [panelOpen, setPanelOpen] = useState(false)
@@ -668,6 +668,30 @@ export function MyPageView({
 	const statsAsOf = workStatsAsOf(data)
 	const account = data?.account.data ?? null
 	const initialFailure = !data && !state.busy && !!state.error
+	// 最初の取得は、この画面を描画した後のエフェクトで始まる。それまでは失敗ではなく読み込み中とする。
+	// 描画後も始まらないとき（前の失敗からの待機中など）は、読み込み中のまま止めずに再読み込みを出す。
+	const [mounted, setMounted] = useState(false)
+	useEffect(() => setMounted(true), [])
+	const loading = state.busy || (!mounted && !data && !state.error && !blocked)
+	// 「更新」を押した人にだけ、読み上げで経過を知らせる。定期の更新では知らせない。
+	// 失敗の知らせは、下の「更新できませんでした」の案内が受け持つ。
+	const [manual, setManual] = useState<
+		'idle' | 'requested' | 'running' | 'done'
+	>('idle')
+	useEffect(() => {
+		// 受け付けられた更新は、押した処理の中で取得中になる。ならなければ受け付けられなかった
+		// ものとして捨て、後の定期の更新と取り違えない。
+		if (manual === 'requested') setManual(state.busy ? 'running' : 'idle')
+		else if (manual === 'running' && !state.busy)
+			setManual(state.error ? 'idle' : 'done')
+		else if (manual === 'done' && state.busy) setManual('idle')
+	}, [manual, state.busy, state.error])
+	const refreshNote =
+		manual === 'running'
+			? '更新しています…'
+			: manual === 'done'
+				? '更新しました。'
+				: ''
 	const closePanel = () => {
 		setPanelOpen(false)
 		avatar.current?.focus()
@@ -685,13 +709,24 @@ export function MyPageView({
 					<button
 						className="refresh-button"
 						type="button"
-						onClick={refresh}
-						disabled={state.busy || !!blocked}
+						// 更新中もフォーカスを失わないよう、disabledではなくaria-disabledを使う。
+						onClick={() => {
+							if (state.busy) return
+							setManual('requested')
+							refresh()
+						}}
+						disabled={!!blocked}
+						aria-disabled={state.busy}
 						aria-label="最新の情報に更新"
 					>
 						<Icon name="refresh" />
 						{state.busy ? '更新中…' : '更新'}
 					</button>
+				)}
+				{privateVisible && (
+					<span className="sr-only" role="status">
+						{refreshNote}
+					</span>
 				)}
 				<button
 					type="button"
@@ -729,7 +764,7 @@ export function MyPageView({
 						>
 							<CurrentCard
 								value={data?.current}
-								busy={state.busy}
+								busy={loading}
 								retry={refresh}
 								blocked={blocked}
 								liveURL={liveURL}
@@ -738,7 +773,7 @@ export function MyPageView({
 								<>
 									<SummaryCard
 										data={data}
-										busy={state.busy}
+										busy={loading}
 										asOf={statsAsOf}
 										refresh={refresh}
 										blocked={blocked}
@@ -746,7 +781,7 @@ export function MyPageView({
 									/>
 									<RecentCard
 										data={data}
-										busy={state.busy}
+										busy={loading}
 										asOf={statsAsOf}
 										retained={retained}
 									/>

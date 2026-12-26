@@ -8,6 +8,8 @@ import SeatsPage, { type LayoutPageProps } from './SeatsPage'
 type RoomPagesProps = {
 	pages: LayoutPageProps[]
 	currentPageIndex: number
+	/** 1つの部屋に固定して表示しているか */
+	isPinned?: boolean
 	/** 一般席とメンバー席を合わせた、入室中の全席 */
 	seats: Seat[]
 	workNameTrend: WorkNameTrend
@@ -21,6 +23,7 @@ type RoomPagesProps = {
 const RoomPages: FC<RoomPagesProps> = ({
 	pages,
 	currentPageIndex,
+	isPinned = false,
 	seats,
 	workNameTrend,
 	menuImageMap,
@@ -37,13 +40,15 @@ const RoomPages: FC<RoomPagesProps> = ({
 							usedSeats={page.usedSeats}
 							display={page.display}
 							preload={index === (currentPageIndex + 1) % pages.length}
+							// 時間を表示するのはメンバー席だけ。ふだんはページの切り替えで時間も進む。
+							refreshEveryMinute={isPinned && page.display && page.memberOnly}
 							memberOnly={page.memberOnly}
 							menuImageMap={menuImageMap}
 						/>
 					</RecoveringErrorBoundary>
 				)
 			}),
-		[pages, currentPageIndex, menuImageMap],
+		[pages, currentPageIndex, isPinned, menuImageMap],
 	)
 
 	const memberOnlyPages = useMemo(

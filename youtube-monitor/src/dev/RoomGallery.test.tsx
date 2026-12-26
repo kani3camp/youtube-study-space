@@ -57,10 +57,21 @@ test('shows every applicable category and room kind on each card', () => {
 	const entries = getRoomGalleryEntries('PROD')
 	render(<RoomGallery />)
 
+	// 役割と名前での検索は全部屋の席まで調べるため遅い。部屋ごとに検索せず、1回で全ボタンの名前を集める。
+	const accessibleNames = new Map<Element, string>()
+	const buttons = screen.getAllByRole('button', {
+		name: (name, element) => {
+			accessibleNames.set(element, name)
+			return true
+		},
+	})
 	for (const entry of entries) {
-		const card = screen.getByRole('button', {
-			name: `${entry.displayName} (${entry.id})`,
-		})
+		const matches = buttons.filter(
+			(button) =>
+				accessibleNames.get(button) === `${entry.displayName} (${entry.id})`,
+		)
+		expect(matches).toHaveLength(1)
+		const [card] = matches
 		expect(card).toHaveTextContent(
 			[...entry.categories, ...entry.kinds].join(' / ') || 'Uncategorized',
 		)
