@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"strconv"
 	"time"
 
@@ -18,6 +19,7 @@ import (
 	"app.modules/core/mybigquery"
 	"app.modules/core/mystorage"
 	"app.modules/core/repository"
+	"app.modules/core/studyspaceerror"
 	"app.modules/core/timeutil"
 	"app.modules/core/utils"
 	"app.modules/core/workspaceapp/presenter"
@@ -28,8 +30,9 @@ import (
 // - 自動退室予定時刻(until)を過ぎているルーム内のユーザーを退室させる。
 // - CurrentStateUntilを過ぎている休憩中のユーザーを作業再開させる。
 //
-// 期限切れの一時着席制限の掃除は遅れても影響がないため含めない。両方のルームの OrganizeDB を終えてから
-// OrganizeDBDeleteExpiredSeatLimits を呼ぶこと。
+// 退室・再開の案内は、席を確定した順にためるだけで投稿しない。両方のルームの OrganizeDB を終えてから
+// PostOrganizeReplies を呼ぶこと。
+// 期限切れの一時着席制限の掃除は遅れても影響がないため含めない。その後に OrganizeDBDeleteExpiredSeatLimits を呼ぶこと。
 func (app *WorkspaceApp) OrganizeDB(ctx context.Context, isMemberRoom bool) error {
 	slog.Info(utils.NameOf(app.OrganizeDB), "isMemberRoom", isMemberRoom)
 
@@ -112,7 +115,7 @@ func (app *WorkspaceApp) OrganizeDBAutoExit(ctx context.Context, isMemberRoom bo
 			continue // txErr != nil でもreturnではなく次に進む
 		}
 		if liveChatMessage != "" {
-			app.MessageToLiveChat(ctx, liveChatMessage)
+			app.organizeReplies = append(app.organizeReplies, organizeReply{kind: replyKindFromContext(ctx), message: liveChatMessage})
 		}
 	}
 	return nil
@@ -199,10 +202,49 @@ func (app *WorkspaceApp) OrganizeDBResume(ctx context.Context, isMemberRoom bool
 			continue // txErr != nil でもreturnではなく次に進む
 		}
 		if liveChatMessage != "" {
-			app.MessageToLiveChat(ctx, liveChatMessage)
+			app.organizeReplies = append(app.organizeReplies, organizeReply{kind: replyKindFromContext(ctx), message: liveChatMessage})
 		}
 	}
 	return nil
+}
+
+// organizeReply は、毎分の整理で席を確定した後に投稿する案内。
+type organizeReply struct {
+	kind    string // 失敗の通知に書く返信の種類（withReplyKind を参照）
+	message string
+}
+
+// organizeReplyTimeout は、毎分の整理の案内1件（再試行を含む）の期限。
+// Bot の投稿1回の期限（youtubebot の writeTimeout）より短いのは、Lambda の1回の実行（約45秒）の中で、
+// 席の処理と、この後の掃除の時間を残すため。
+const organizeReplyTimeout = 5 * time.Second
+
+// PostOrganizeReplies は、OrganizeDB がためた案内を、席を確定した順に1回だけ投稿する。
+// 席の確定の合間に投稿すると、YouTube の応答が止まったときに残りの席が片づかず、作業時間も余分に付く。
+// 投稿の失敗や打ち切りで失うのが案内だけになるよう、両方のルームの席を確定した後に呼ぶ。
+//
+// 期限切れになったら、残りの案内も同じように待つ見込みが高いため、投稿せずに件数だけを ERROR ログに残す
+// （認証の更新が止まっているときは1件で最大30秒かかり、2件目を待つと Lambda の時間を超える）。
+// 席は確定済みで次の回の対象にならないので、投稿しなかった案内は後からも投稿しない。
+func (app *WorkspaceApp) PostOrganizeReplies(ctx context.Context) {
+	replies := app.organizeReplies
+	app.organizeReplies = nil
+	timedOut := ctx.Err() != nil
+	for i, reply := range replies {
+		if timedOut {
+			slog.ErrorContext(ctx, "organize replies skipped after timeout", "error_class", "organize_replies_skipped", "skipped_count", len(replies)-i)
+			return
+		}
+		timedOut = app.postOrganizeReply(ctx, reply)
+	}
+}
+
+// postOrganizeReply は案内を1件投稿し、投稿できないまま期限が切れたかを返す。
+func (app *WorkspaceApp) postOrganizeReply(ctx context.Context, reply organizeReply) (timedOut bool) {
+	ctx, cancel := context.WithTimeout(withReplyKind(ctx, reply.kind), organizeReplyTimeout)
+	defer cancel()
+	posted := app.sendLiveChatReply(ctx, reply.message, app.LiveChatBot.PostMessage)
+	return !posted && ctx.Err() != nil
 }
 
 // logSeatOrganizeFailure は、毎分の整理での席ごとの失敗を ERROR ログに残す。error_log_notify_discord がオーナーへ送る。
@@ -214,7 +256,7 @@ func logSeatOrganizeFailure(ctx context.Context, seatID int, isMemberRoom bool, 
 }
 
 // OrganizeDBDeleteExpiredSeatLimits は、一時着席制限ホワイトリスト・ブラックリストのuntilを過ぎているドキュメントを削除する。
-// 1回に消すのはリストごとに最大500件で、残りは次の回に消す。期限切れのドキュメントは着席制限の判定に使われないため、
+// 1回に消すのはリストごとに最大500件で、残りは次に呼ばれたときに消す。期限切れのドキュメントは着席制限の判定に使われないため、
 // 残っていても影響はない。
 func (app *WorkspaceApp) OrganizeDBDeleteExpiredSeatLimits(ctx context.Context, isMemberRoom bool) error {
 	slog.Info("一時着席制限ブラックリスト・ホワイトリストのクリーニング", "isMemberRoom", isMemberRoom)
@@ -232,13 +274,20 @@ func (app *WorkspaceApp) OrganizeDBDeleteExpiredSeatLimits(ctx context.Context, 
 }
 
 // OrganizeDBForceMove は、seatsSnapshot のうち長時間入室制限にかかる利用者の席を移動する。
-// stopCtx のキャンセルは次の席へ進まないことだけに使い、1席分の書き込みと案内は途中で切らずに nil を返す。
+// stopCtx のキャンセルは次の席へ進まないことだけに使い、1席分の書き込みと案内は途中で切らない。
+//
+// 移動に失敗しても次の席へ進み、失敗を errors.Join でまとめて返す（なければ nil）。まとめた1件が、オーナーへの通知の1通になる。
+// 空席がない失敗は、席が空くまで確認のたびに人数分起きるので、1件にまとめ、本人にも返信しない。次の確認でやり直す。
+// ほかの失敗は1人に1件とし、チャットへのエラーの返信は1回の呼び出しで最初の1人だけにする。
 func (app *WorkspaceApp) OrganizeDBForceMove(stopCtx context.Context, seatsSnapshot []repository.SeatDoc, isMemberSeat bool) error {
 	ctx := withReplyKind(context.WithoutCancel(stopCtx), "長時間入室による席移動")
 	slog.Info(utils.NameOf(app.OrganizeDBForceMove), "isMemberSeat", isMemberSeat, "len(seatsSnapshot)", len(seatsSnapshot))
+	var failures []error
+	var firstNoSeat error
+	noSeatCount := 0
 	for _, seatSnapshot := range seatsSnapshot {
 		if stopCtx.Err() != nil {
-			return nil
+			break
 		}
 		var forcedMove bool // 長時間入室制限による強制席移動
 		txErr := app.RunTransaction(ctx, func(ctx context.Context, tx *firestore.Transaction) error {
@@ -282,14 +331,30 @@ func (app *WorkspaceApp) OrganizeDBForceMove(stopCtx context.Context, seatsSnaps
 				isTarget: func(currentSeat repository.SeatDoc, isInMemberSeat bool) bool {
 					return isInMemberSeat == isMemberSeat && currentSeat.SeatID == seatSnapshot.SeatID && currentSeat.SessionID == seatSnapshot.SessionID
 				},
-				announcement: i18nmsg.OthersForceMove(app.ProcessedUserDisplayName, seatIDStr),
+				announce: func() {
+					app.MessageToLiveChat(ctx, i18nmsg.OthersForceMove(app.ProcessedUserDisplayName, seatIDStr))
+				},
+				maxSeatID:       math.MaxInt,
+				retriedIfNoSeat: true,
+				skipErrorReply:  len(failures) > 0,
 			}
 			if err := app.moveSeatBySystem(ctx, isMemberSeat, move); err != nil {
-				return fmt.Errorf("利用者（%s）の自動席移動処理中にエラーが発生しました: %w", app.ProcessedUserID, err)
+				err = fmt.Errorf("利用者（%s）の自動席移動処理中にエラーが発生しました: %w", app.ProcessedUserID, err)
+				if !errors.Is(err, studyspaceerror.ErrNoSeatAvailable) {
+					failures = append(failures, err)
+					continue
+				}
+				noSeatCount++
+				if firstNoSeat == nil {
+					firstNoSeat = err
+				}
 			}
 		}
 	}
-	return nil
+	if noSeatCount > 1 {
+		firstNoSeat = fmt.Errorf("%w（ほかに%d人も、空席がなく移動できませんでした）", firstNoSeat, noSeatCount-1)
+	}
+	return errors.Join(append(failures, firstNoSeat)...)
 }
 
 func (app *WorkspaceApp) ResetDailyTotalStudyTime(ctx context.Context) (int, error) {
@@ -382,7 +447,8 @@ func collectionHistoryRetentionCutoff(now time.Time, retentionDays int) time.Tim
 
 // BackupCollectionHistoryFromGcsToBigquery は日次バッチの履歴処理の入口。前回の転送と別の日であれば、
 // 前日分の BigQuery 転送が成功したときだけ、保持期間を過ぎた Firestore の履歴（生ライブチャットを含む）を
-// 削除し、最終転送日時を更新する。転送に失敗した日は何も削除しない。
+// 削除し、最終転送日時を更新する。転送に失敗した日は何も削除しない。前回の成功から日が空いていても、転送するのは
+// 前日分だけで、保持期間を過ぎた行の削除も続ける。抜けた日はオーナーへ知らせる。
 func (app *WorkspaceApp) BackupCollectionHistoryFromGcsToBigquery(ctx context.Context, clientOption option.ClientOption) error {
 	slog.Info(utils.NameOf(app.BackupCollectionHistoryFromGcsToBigquery))
 	// 時間がかかる処理なのでトランザクションはなし
@@ -418,7 +484,52 @@ func (app *WorkspaceApp) BackupCollectionHistoryFromGcsToBigquery(ctx context.Co
 	if err := app.Repository.UpdateLastTransferCollectionHistoryBigquery(ctx, now); err != nil {
 		return fmt.Errorf("in UpdateLastTransferCollectionHistoryBigquery(): %w", err)
 	}
+	app.notifyMissedHistoryTransfer(ctx, previousDate, now)
 	return nil
+}
+
+// missedHistoryTransferDays は、前回の成功（lastSuccess）と今回（now）の間に、転送の成功が記録されていない対象日を、
+// 最初の日の JST 0時と日数で返す。1回の処理は前日の分だけを転送するので、前回の成功した日の分から、今回の対象日の
+// 前の日の分までが抜けている。抜けがないときと、成功の記録がまだないときは 0 日を返す。
+func missedHistoryTransferDays(lastSuccess, now time.Time) (first time.Time, days int) {
+	if lastSuccess.IsZero() {
+		return time.Time{}, 0
+	}
+	first = startOfJSTDay(lastSuccess)
+	days = int(startOfJSTDay(now).Sub(first)/(24*time.Hour)) - 1
+	return first, max(days, 0)
+}
+
+func startOfJSTDay(t time.Time) time.Time {
+	jst := t.In(timeutil.JapanLocation())
+	return time.Date(jst.Year(), jst.Month(), jst.Day(), 0, 0, 0, 0, jst.Location())
+}
+
+// notifyMissedHistoryTransfer は、転送の成功が記録されていない日があればオーナーへ知らせる。抜けた日の転送も、
+// 古い履歴の削除の延期もしない。lastSuccess には、今回の更新より前に読んだ最終転送日時を渡す。
+//
+// 削除と最終転送日時の更新が終わってから呼ぶ。先に送ると、その後の失敗をやり直すたびに同じ日を知らせ、
+// 送信の待ち時間が削除と更新に使える時間を減らす。送信に失敗しても、日次の処理は成功のまま終える。
+//
+// NOTE: 定時の実行では MessageToOwner が実行ログにだけ出るため、Discord へ直接送る。
+// 転送の後の削除か記録だけが失敗した日も、成功の記録がないので含まれる。
+func (app *WorkspaceApp) notifyMissedHistoryTransfer(ctx context.Context, lastSuccess, now time.Time) {
+	first, days := missedHistoryTransferDays(lastSuccess, now)
+	if days == 0 {
+		return
+	}
+	period := first.Format(time.DateOnly)
+	if days > 1 {
+		period += "〜" + first.AddDate(0, 0, days-1).Format(time.DateOnly)
+	}
+	slog.WarnContext(ctx, "history transfer has days without a recorded success", "period", period, "days", days)
+	message := fmt.Sprintf("BigQuery への履歴の転送で、成功の記録がない対象日があります: %s（%d日分）\n"+
+		"自動では補われず、Firestore の元の行は保持期間（%d日）を過ぎたものから通常どおり消えます。\n"+
+		"確かめ方は system/README.md の「転送が抜けた日」を見てください。",
+		period, days, app.Configs.Constants.CollectionHistoryRetentionDays)
+	if err := app.MessageToOwnerOrError(ctx, message); err != nil {
+		slog.ErrorContext(ctx, "failed to notify missed history transfer", logging.ErrorClassAttrs("delivery_failed", err)...)
+	}
 }
 
 // transferYesterdayCollectionHistoryToBigquery は前日の Firestore エクスポートから
@@ -440,7 +551,8 @@ func (app *WorkspaceApp) transferYesterdayCollectionHistoryToBigquery(ctx contex
 	}
 	defer bqClient.CloseClient()
 
-	gcsTargetFolderName, err := gcsClient.GetGcsYesterdayExportFolderName(ctx, app.Configs.Constants.GcsFirestoreExportBucketName)
+	collections := []string{repository.UserActivities, repository.OrderHistory}
+	gcsTargetFolderName, err := gcsClient.GetGcsYesterdayExportFolderName(ctx, app.Configs.Constants.GcsFirestoreExportBucketName, collections)
 	if err != nil {
 		return fmt.Errorf("in GetGcsYesterdayExportFolderName(): %w", err)
 	}
@@ -450,7 +562,7 @@ func (app *WorkspaceApp) transferYesterdayCollectionHistoryToBigquery(ctx contex
 		ctx,
 		gcsTargetFolderName,
 		app.Configs.Constants.GcsFirestoreExportBucketName,
-		[]string{repository.UserActivities, repository.OrderHistory},
+		collections,
 	); err != nil {
 		return fmt.Errorf("in ReadCollectionsFromGcs(): %w", err)
 	}

@@ -41,6 +41,8 @@ type Repository interface {
 	ReadSeatsExpiredBreakUntil(ctx context.Context, thresholdTime time.Time, isMemberSeat bool) ([]SeatDoc, error)
 	ReadSeat(ctx context.Context, tx *firestore.Transaction, seatID int, isMemberSeat bool) (SeatDoc, error)
 	ReadSeatWithUserID(ctx context.Context, tx *firestore.Transaction, userID string, isMemberSeat bool) (SeatDoc, error)
+	HasSeatAbove(ctx context.Context, tx *firestore.Transaction, seatID int, isMemberSeat bool) (bool, error)
+	ReadSeatControlSettings(ctx context.Context, tx *firestore.Transaction) (SeatControlSettings, error)
 	ReadSeatControlSnapshot(ctx context.Context) (SeatControlSnapshot, error)
 	ReadActiveWorkNameSeats(ctx context.Context, isMemberSeat bool) ([]SeatDoc, error)
 	CreateSeat(tx *firestore.Transaction, seat SeatDoc, isMemberSeat bool) error
@@ -72,6 +74,7 @@ type Repository interface {
 	// Work Segment Operations
 	CreateWorkSegmentDoc(ctx context.Context, tx *firestore.Transaction, workSegment WorkSegmentDoc) error
 	ReadWorkStateSegmentsBySessionID(ctx context.Context, sessionID string) ([]WorkSegmentDoc, error)
+	ReadWorkSegmentsEndedBetween(ctx context.Context, tx *firestore.Transaction, userID string, after, notAfter time.Time, limit int) ([]WorkSegmentDoc, error)
 
 	// Seat Limit Operations
 	ReadSeatLimitsWHITEListWithSeatIDAndUserID(ctx context.Context, seatID int, userID string, isMemberSeat bool) ([]SeatLimitDoc, error)

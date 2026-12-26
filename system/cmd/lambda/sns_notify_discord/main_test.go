@@ -49,7 +49,7 @@ func TestHandlerDoesNotLogSNSPayload(t *testing.T) {
 			app := &fakeSNSNotifyApp{sendErr: tc.sendErr}
 			previousOption, previousApp := firestoreClientOptionSNS, newSNSWorkspaceApp
 			firestoreClientOptionSNS = func() (option.ClientOption, error) { return option.WithoutAuthentication(), nil }
-			newSNSWorkspaceApp = func(context.Context, bool, option.ClientOption) (snsNotifyApp, error) { return app, nil }
+			newSNSWorkspaceApp = func(context.Context, option.ClientOption) (snsNotifyApp, error) { return app, nil }
 			t.Cleanup(func() { firestoreClientOptionSNS, newSNSWorkspaceApp = previousOption, previousApp })
 
 			event := events.SNSEvent{Records: []events.SNSEventRecord{{SNS: events.SNSEntity{Subject: subject, Message: message}}}}
@@ -97,6 +97,8 @@ func TestHandlerInitializationErrorsDoNotExposeDependencyPayload(t *testing.T) {
 	}{
 		{name: "firestore option", optionErr: errors.New(privateValue), wantClass: "firestore_option_failed"},
 		{name: "workspace init", initErr: errors.New(privateValue), wantClass: "workspace_init_failed"},
+		// 準備の時間切れを成功で終えると、Lambda が再試行せず、元の知らせが届かないまま消える。
+		{name: "workspace init deadline", initErr: fmt.Errorf("%s: %w", privateValue, context.DeadlineExceeded), wantClass: "deadline_exceeded"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var logs bytes.Buffer
@@ -106,7 +108,7 @@ func TestHandlerInitializationErrorsDoNotExposeDependencyPayload(t *testing.T) {
 
 			previousOption, previousApp := firestoreClientOptionSNS, newSNSWorkspaceApp
 			firestoreClientOptionSNS = func() (option.ClientOption, error) { return option.WithoutAuthentication(), tc.optionErr }
-			newSNSWorkspaceApp = func(context.Context, bool, option.ClientOption) (snsNotifyApp, error) { return nil, tc.initErr }
+			newSNSWorkspaceApp = func(context.Context, option.ClientOption) (snsNotifyApp, error) { return nil, tc.initErr }
 			t.Cleanup(func() { firestoreClientOptionSNS, newSNSWorkspaceApp = previousOption, previousApp })
 
 			err := handler(context.Background(), events.SNSEvent{})
@@ -164,7 +166,7 @@ func TestHandlerKeepsCauseForCallersWithoutExposingIt(t *testing.T) {
 	app := &fakeSNSNotifyApp{sendErr: fmt.Errorf("%s: %w", privateValue, &googleapi.Error{Code: 429})}
 	previousOption, previousApp := firestoreClientOptionSNS, newSNSWorkspaceApp
 	firestoreClientOptionSNS = func() (option.ClientOption, error) { return option.WithoutAuthentication(), nil }
-	newSNSWorkspaceApp = func(context.Context, bool, option.ClientOption) (snsNotifyApp, error) { return app, nil }
+	newSNSWorkspaceApp = func(context.Context, option.ClientOption) (snsNotifyApp, error) { return app, nil }
 	t.Cleanup(func() { firestoreClientOptionSNS, newSNSWorkspaceApp = previousOption, previousApp })
 
 	err := handler(context.Background(), events.SNSEvent{Records: []events.SNSEventRecord{{SNS: events.SNSEntity{Message: "m"}}}})

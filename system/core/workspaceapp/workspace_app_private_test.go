@@ -83,6 +83,7 @@ func TestEnterRoom(t *testing.T) {
 			time.Time{},
 			time.Time{},
 			enteredAt,
+			"synthetic-session",
 		)
 		if err != nil {
 			return err

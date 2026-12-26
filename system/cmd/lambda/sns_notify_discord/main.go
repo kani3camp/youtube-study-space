@@ -35,8 +35,8 @@ type snsNotifyApp interface {
 
 var (
 	firestoreClientOptionSNS = awsruntime.FirestoreClientOption
-	newSNSWorkspaceApp       = func(ctx context.Context, isTest bool, clientOption option.ClientOption) (snsNotifyApp, error) {
-		return workspaceapp.NewWorkspaceApp(ctx, isTest, clientOption)
+	newSNSWorkspaceApp       = func(ctx context.Context, clientOption option.ClientOption) (snsNotifyApp, error) {
+		return workspaceapp.NewWorkspaceAppWithoutMenu(ctx, clientOption)
 	}
 )
 
@@ -51,12 +51,13 @@ func handler(ctx context.Context, evt events.SNSEvent) error {
 		return &logging.ClassifiedError{Message: "load Firestore client option failed", Cause: err}
 	}
 
-	app, err := newSNSWorkspaceApp(gracefulCtx, false, clientOption)
+	app, err := newSNSWorkspaceApp(gracefulCtx, clientOption)
 	if err != nil {
 		if errors.Is(err, context.DeadlineExceeded) {
-			// NOTE: このLambdaは通知Lambda自体なので、タイムアウト時はログに出力するのみ（自分自身への通知は循環になる）
+			// NOTE: このLambdaは通知Lambda自体なので、タイムアウトの通知は送らずログに出力するのみ（自分自身への通知は循環になる）
+			// 元の知らせはまだ送っていないため、エラーを返して再試行に任せる。
 			slog.Error("timeout warning in sns_notify_discord during initialization", logging.ErrorClassAttrs("deadline_exceeded", err)...)
-			return nil
+			return &logging.ClassifiedError{Message: "initialize workspace app: deadline_exceeded", Cause: err}
 		}
 		slog.Error("failed to init WorkspaceApp", logging.ErrorClassAttrs("workspace_init_failed", err)...)
 		return &logging.ClassifiedError{Message: "initialize workspace app failed", Cause: err}

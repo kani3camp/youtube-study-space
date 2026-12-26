@@ -49,7 +49,7 @@ func TestEnterRoom_ResetsStaleContinuousActiveStart(t *testing.T) {
 				context.Background(), &firestore.Transaction{},
 				"test_user_id", "テストユーザー", "", 1, false, "", 60,
 				repository.SeatAppearance{}, "", repository.WorkState,
-				tt.isContinuousActive, tt.lastActiveAt, time.Time{}, time.Time{}, enterAt,
+				tt.isContinuousActive, tt.lastActiveAt, time.Time{}, time.Time{}, enterAt, "synthetic-session",
 			)
 			if err != nil {
 				t.Fatal(err)

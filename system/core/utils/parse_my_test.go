@@ -6,6 +6,7 @@ import (
 	"github.com/stretchr/testify/assert"
 
 	"app.modules/core/i18n"
+	i18nmsg "app.modules/core/i18n/typed"
 )
 
 func TestParseMy(t *testing.T) {
@@ -354,4 +355,101 @@ func TestParseMy(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestParseMyResetFollowedByAnotherOption(t *testing.T) {
+	testCases := []ParseCommandTestCase{
+		{
+			Name:  "colorリセットの後ろにmin指定",
+			Input: "!my color min 60",
+			Output: &CommandDetails{
+				CommandType: My,
+				MyOptions: []MyOption{
+					{Type: DefaultStudyMin, IntValue: 60},
+					{Type: FavoriteColor, StringValue: ""},
+				},
+			},
+		},
+		{
+			Name:  "color=リセットの後ろにmin=指定",
+			Input: "!my color= min=60",
+			Output: &CommandDetails{
+				CommandType: My,
+				MyOptions: []MyOption{
+					{Type: DefaultStudyMin, IntValue: 60},
+					{Type: FavoriteColor, StringValue: ""},
+				},
+			},
+		},
+		{
+			Name:  "minリセットの後ろにcolor指定",
+			Input: "!my min color ピンク",
+			Output: &CommandDetails{
+				CommandType: My,
+				MyOptions: []MyOption{
+					{Type: DefaultStudyMin, IntValue: 0},
+					{Type: FavoriteColor, StringValue: "ピンク"},
+				},
+			},
+		},
+		{
+			Name:  "min=リセットの後ろにcolor=リセット",
+			Input: "!my min= color=",
+			Output: &CommandDetails{
+				CommandType: My,
+				MyOptions: []MyOption{
+					{Type: DefaultStudyMin, IntValue: 0},
+					{Type: FavoriteColor, StringValue: ""},
+				},
+			},
+		},
+		{
+			Name:  "colorリセットの後ろに終了したrank指定",
+			Input: "!my color rank off",
+			Output: &CommandDetails{
+				CommandType: My,
+				MyOptions: []MyOption{
+					{Type: RetiredRank},
+					{Type: FavoriteColor, StringValue: ""},
+				},
+			},
+		},
+		{
+			Name:  "値ありminの後ろにcolorリセット（比較用）",
+			Input: "!my min 60 color",
+			Output: &CommandDetails{
+				CommandType: My,
+				MyOptions: []MyOption{
+					{Type: DefaultStudyMin, IntValue: 60},
+					{Type: FavoriteColor, StringValue: ""},
+				},
+			},
+		},
+	}
+
+	if err := i18n.LoadLocaleFolderFS(); err != nil {
+		panic(err)
+	}
+
+	for _, testCase := range testCases {
+		t.Run(testCase.Name, func(t *testing.T) {
+			out, message := ParseCommand(testCase.Input, testCase.IsMember)
+			assert.Empty(t, message, "Expected no error message but got: %s", message)
+			assert.Equal(t, testCase.Output, out, "Command details do not match")
+		})
+	}
+}
+
+// 指定済みの設定の名前が値の位置にあるときは、リセットとみなさない。
+func TestParseMyDoesNotResetWhenOptionNameIsRepeated(t *testing.T) {
+	if err := i18n.LoadLocaleFolderFS(); err != nil {
+		panic(err)
+	}
+
+	_, message := ParseCommand("!my min min 60", false)
+	assert.Equal(t, i18nmsg.ParseCheckOption(TimeOptionPrefix), message)
+
+	out, message := ParseCommand("!my min 30 color min 60", false)
+	assert.Empty(t, message)
+	assert.Contains(t, out.MyOptions, MyOption{Type: FavoriteColor, StringValue: "min"}, "色の名前の誤りとして案内する")
 }

@@ -255,7 +255,7 @@ func serveBot(ctx context.Context, config bootConfig, unattended bool, app *work
 		app:                   app,
 		ngWordConfig:          words.current,
 		treatAllChatAsMembers: treatAllChatAsMembers,
-		checkMaxSeats:         func(ctx context.Context) { checkDesiredMaxSeats(ctx, app) },
+		checkMaxSeats:         newSeatCheck(app, os.Getenv),
 		maxSeatsInterval:      time.Duration(app.Configs.Constants.CheckDesiredMaxSeatsIntervalSec) * time.Second,
 		minPollingInterval:    time.Duration(app.Configs.Constants.SleepIntervalMilli) * time.Millisecond,
 	}
@@ -270,11 +270,30 @@ func serveBot(ctx context.Context, config bootConfig, unattended bool, app *work
 	return nil
 }
 
+// newSeatCheck は、席数を定期的に調整する処理を返す。環境変数で部屋構成を指定したときだけ、Bot が計算した希望席数を使う。
+func newSeatCheck(app *workspaceapp.WorkspaceApp, getenv func(string) string) func(ctx context.Context) {
+	if control := workspaceapp.NewBotSeatControl(app, getenv(workspaceapp.SeatControlRoomConfigEnv)); control != nil {
+		return control.Check
+	}
+	return func(ctx context.Context) { checkDesiredMaxSeats(ctx, app) }
+}
+
+// desiredMaxSeatsReadTimeout は、席数を変える必要があるかを調べる読み取りの期限。チャットの取得と同じループで動くため、
+// 応答が止まったときに、チャットの処理と、取得の失敗の通知を止め続けないようにする。
+const desiredMaxSeatsReadTimeout = 20 * time.Second
+
 // checkDesiredMaxSeats は、希望席数が現在の席数と違えば席数を調整する。
 func checkDesiredMaxSeats(ctx context.Context, app *workspaceapp.WorkspaceApp) {
 	slog.Info("checking desired max seats")
-	constants, err := app.Repository.ReadSystemConstantsConfig(ctx, nil)
+	readCtx, cancel := context.WithTimeout(ctx, desiredMaxSeatsReadTimeout)
+	defer cancel()
+	constants, err := app.Repository.ReadSystemConstantsConfig(readCtx, nil)
 	if err != nil {
+		if errors.Is(readCtx.Err(), context.DeadlineExceeded) {
+			// 確認のたびに通知が届かないよう、期限切れはログにだけ残す。Firestore につながらないことは、取得位置の読み取りの失敗として知らせる。
+			slog.WarnContext(ctx, "timed out reading desired max seats", logging.ErrorClassAttrs("seat_check_timeout", err)...)
+			return
+		}
 		app.MessageToOwnerWithError(ctx, "app.firestoreController.ReadSystemConstantsConfig(ctx)でエラー", err)
 		return
 	}
@@ -317,7 +336,7 @@ type chatLoop struct {
 }
 
 // run は stopCtx がキャンセルされるまでチャットの取得と処理を繰り返す。
-// stopCtx のキャンセルは、新しい取得を始めないことと、待ち時間を切り上げることだけに使う。
+// stopCtx のキャンセルは、新しい取得を始めないことと、待ち時間と取得位置の読み取りを切り上げることだけに使う。
 // 取得済みのページと、AI の答えを待っている入室は、キャンセルされない ctx で最後まで処理する。
 func (l *chatLoop) run(ctx, stopCtx context.Context) {
 	stopped := false
@@ -340,6 +359,11 @@ func (l *chatLoop) run(ctx, stopCtx context.Context) {
 	// NOTE: ここで Firestore から読み直すと、保存は済んだのに応答だけ失われていたとき、処理していないページを飛ばしてしまう。
 	var held *heldPage
 
+	// lastSaved は、最後に保存できた取得位置。
+	// unsureSaves は、保存の失敗が返ったことのある取得位置。応答だけが失われた保存は、後の保存より遅れて書き込まれることがある。
+	var lastSaved repository.LiveChatPosition
+	unsureSaves := map[repository.LiveChatPosition]bool{}
+
 	for stopCtx.Err() == nil {
 		// max_seatsを変えるか確認
 		if timeutil.JstNow().After(lastCheckedDesiredMaxSeats.Add(l.maxSeatsInterval)) {
@@ -355,14 +379,25 @@ func (l *chatLoop) run(ctx, stopCtx context.Context) {
 		} else {
 			// 取得位置の読み取り
 			var err error
-			from, err = l.app.GetLiveChatPosition(ctx)
+			from, err = readLiveChatPosition(stopCtx, l.app)
 			if err != nil {
+				// 停止の合図で中断した読み取りは、失敗として数えず、知らせない。
+				if stopCtx.Err() != nil {
+					break
+				}
 				pageTokenNotice.failed(ctx, err)
 				waitSeconds := CalculateRetryIntervalSec(RetryIntervalCalculationBase, pageTokenNotice.count)
 				l.waitOrStop(ctx, stopCtx, time.Duration(waitSeconds)*time.Second)
 				continue
 			}
 			pageTokenNotice.succeeded(ctx, time.Now())
+
+			// 遅れて書き込まれた古い位置から取得すると、処理済みの発言をもう一度処理してしまうため、最後に保存できた位置から続ける。
+			// ほかの位置（返信側が切り替えた新しい配信など）には、そのまま従う。
+			if from != lastSaved && unsureSaves[from] {
+				slog.WarnContext(ctx, "ignored a page token written late by a failed save")
+				from = lastSaved
+			}
 
 			// 席数の確認や取得位置の読み取りの間に停止の合図を受けたら、新しく取得しない。
 			if stopCtx.Err() != nil {
@@ -385,13 +420,15 @@ func (l *chatLoop) run(ctx, stopCtx context.Context) {
 
 		// 次の取得位置を保存できたときだけ、ページのメッセージを処理する。
 		var saveRetryInterval time.Duration
-		if err := l.app.SaveLiveChatPosition(ctx, page.Next); err != nil {
+		if err := saveLiveChatPosition(ctx, l.app, page.Next); err != nil {
 			saveNotice.failed(ctx, err)
+			unsureSaves[page.Next] = true
 			held = &heldPage{from: from, page: page, fetchedAt: lastChatFetched}
 			saveRetryInterval = time.Duration(CalculateRetryIntervalSec(RetryIntervalCalculationBase, saveNotice.count)) * time.Second
 		} else {
 			// 復旧の通知には、保存が成功した時刻を渡す（持っていたページの取得時刻ではない）。
 			saveNotice.succeeded(ctx, time.Now())
+			lastSaved = page.Next
 			held = nil
 			processLiveChatPage(ctx, l.app, l.ngWordConfig(), l.treatAllChatAsMembers, page)
 		}
@@ -429,6 +466,35 @@ type heldPage struct {
 	from      repository.LiveChatPosition // このページの取得元。停止のときに戻す
 	page      youtubebot.LiveChatPage
 	fetchedAt time.Time
+}
+
+// readPositionTimeout は、取得位置の読み取り1回の期限。Firestore につながらない間、読み取りはエラーを返さずに待ち続けるため、
+// 期限がないと、失敗の通知も再試行も始まらない。チャットの取得の期限（youtubebot の defaultReadTimeout）と同じ長さにする。
+const readPositionTimeout = 30 * time.Second
+
+// readLiveChatPosition は、取得位置を期限つきで読み取る。読み取りだけで何も変えないため、停止の合図ですぐ中断する。
+func readLiveChatPosition(stopCtx context.Context, app chatApp) (repository.LiveChatPosition, error) {
+	ctx, cancel := context.WithTimeout(stopCtx, readPositionTimeout)
+	defer cancel()
+	position, err := app.GetLiveChatPosition(ctx)
+	if err != nil {
+		return repository.LiveChatPosition{}, fmt.Errorf("get live chat position: %w", err)
+	}
+	return position, nil
+}
+
+// savePositionTimeout は、取得位置の保存1回の期限。応答が返らない間も、続けて失敗したことを1分以内に知らせ、
+// 停止の合図を受けたときに、取得元の位置を戻す保存（restorePositionTimeout）と合わせても強制終了の期限（drainTimeout）の半分で済む長さにする。
+const savePositionTimeout = 20 * time.Second
+
+// saveLiveChatPosition は、取得位置を期限つきで保存する。エラーが返っても、保存されていないとは限らない。
+func saveLiveChatPosition(ctx context.Context, app chatApp, position repository.LiveChatPosition) error {
+	ctx, cancel := context.WithTimeout(ctx, savePositionTimeout)
+	defer cancel()
+	if err := app.SaveLiveChatPosition(ctx, position); err != nil {
+		return fmt.Errorf("save live chat position: %w", err)
+	}
+	return nil
 }
 
 // fetchLiveChatPage は position からチャットを1ページ取得する。メッセージは処理しない。

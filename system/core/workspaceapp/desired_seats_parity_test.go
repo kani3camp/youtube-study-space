@@ -27,14 +27,16 @@ var parityTestRooms = seatcapacity.RoomConfig{
 // paritySnapshot は、一般席を9席使っていて、バックエンドの計算が一般15席・メンバー4席になる状況を返す。
 func paritySnapshot(desired, current seatcapacity.Seats) repository.SeatControlSnapshot {
 	return repository.SeatControlSnapshot{
-		MaxSeats:                 current.General,
-		MemberMaxSeats:           current.Member,
-		DesiredMaxSeats:          desired.General,
-		DesiredMemberMaxSeats:    desired.Member,
-		MinVacancyRate:           0.2,
-		YoutubeMembershipEnabled: true,
-		NumGeneralSeats:          9,
-		NumMemberSeats:           1,
+		SeatControlSettings: repository.SeatControlSettings{
+			MaxSeats:                 current.General,
+			MemberMaxSeats:           current.Member,
+			DesiredMaxSeats:          desired.General,
+			DesiredMemberMaxSeats:    desired.Member,
+			MinVacancyRate:           0.2,
+			YoutubeMembershipEnabled: true,
+		},
+		NumGeneralSeats: 9,
+		NumMemberSeats:  1,
 	}
 }
 

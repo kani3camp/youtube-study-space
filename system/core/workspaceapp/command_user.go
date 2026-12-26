@@ -134,9 +134,13 @@ func (app *WorkspaceApp) My(ctx context.Context, myOptions []utils.MyOption) err
 				if err := app.Repository.UpdateUserFavoriteColor(tx, app.ProcessedUserID, colorCode); err != nil {
 					return fmt.Errorf("in UpdateUserFavoriteColor: %w", err)
 				}
-				replyMessage += i18nmsg.CommandMySetFavoriteColor()
-				if !utils.CanUseFavoriteColor(realTimeTotalStudySec) {
-					replyMessage += i18nmsg.CommandMyAlertFavoriteColor(utils.FavoriteColorAvailableThresholdHours)
+				if myOption.StringValue == "" {
+					replyMessage += i18nmsg.CommandMyResetFavoriteColor()
+				} else {
+					replyMessage += i18nmsg.CommandMySetFavoriteColor()
+					if !utils.CanUseFavoriteColor(realTimeTotalStudySec) {
+						replyMessage += i18nmsg.CommandMyAlertFavoriteColor(utils.FavoriteColorAvailableThresholdHours)
+					}
 				}
 
 				// 入室中であれば、座席の色も変える

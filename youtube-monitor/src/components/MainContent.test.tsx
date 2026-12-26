@@ -390,4 +390,46 @@ describe('MainContent paging', () => {
 
 		expect(displayedPages()).toEqual([3])
 	})
+
+	test('advances member seat elapsed and remaining time while pinned to a single room via query page', () => {
+		const minute = 60_000
+		const now = Date.UTC(2026, 0, 1, 10, 0, 0)
+		vi.setSystemTime(now)
+		routerQuery.page = '3'
+
+		const memberSeat: Seat = {
+			...seatedUser(1),
+			entered_at: Timestamp.fromMillis(now - 65 * minute),
+			until: Timestamp.fromMillis(now + 30 * minute),
+		}
+		render(<Seats data={pagesData([memberSeat])} onReadError={vi.fn()} />)
+
+		expect(displayedPages()).toEqual([3])
+		expect(screen.getByText('1h 5m')).toBeVisible()
+		expect(screen.getByText('あと30m')).toBeVisible()
+
+		advanceMilliseconds(3 * minute)
+
+		expect(screen.getByText('1h 8m')).toBeVisible()
+		expect(screen.getByText('あと27m')).toBeVisible()
+	})
+
+	test.each([
+		['部屋を順に切り替える表示', undefined],
+		['一般の部屋に固定した表示', '1'],
+	])('does not add a minute timer: %s', (_name, page) => {
+		const setIntervalSpy = vi.spyOn(globalThis, 'setInterval')
+		routerQuery.page = page
+		render(
+			<Seats
+				data={pagesData([seatedUser(1)], [seatedUser(1)])}
+				onReadError={vi.fn()}
+			/>,
+		)
+		advanceMilliseconds(60_000)
+
+		expect(
+			setIntervalSpy.mock.calls.filter(([, delay]) => delay === 60_000),
+		).toEqual([])
+	})
 })

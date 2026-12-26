@@ -113,5 +113,6 @@ Adding an option that cannot be used with a break, such as `!break 20 work walk`
 
 Resume work from break mode.
 This can only be used when in break mode.
+You can also change your work name at the same time, as in `!resume English`.
 
 Break mode will automatically end after the specified time, but if you want to return to work earlier, you can use this command to immediately resume work.

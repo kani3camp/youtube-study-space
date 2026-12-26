@@ -106,6 +106,11 @@ func CommandInNoAvailability(username string, inCommand string) string {
 	return engine.TranslateDefault("command-in:no-availability", username, inCommand)
 }
 
+// CommandInNoVacancy: key "command-in:no-vacancy"
+func CommandInNoVacancy(username string) string {
+	return engine.TranslateDefault("command-in:no-vacancy", username)
+}
+
 // CommandInAlreadySeat: key "command-in:already-seat"
 func CommandInAlreadySeat(username string, seat string) string {
 	return engine.TranslateDefault("command-in:already-seat", username, seat)
@@ -246,6 +251,11 @@ func CommandReportAlert(username string) string {
 	return engine.TranslateDefault("command-report:alert", username)
 }
 
+// CommandReportUndelivered: key "command-report:undelivered"
+func CommandReportUndelivered(username string) string {
+	return engine.TranslateDefault("command-report:undelivered", username)
+}
+
 // CommandKickKick: key "command-kick:kick"
 func CommandKickKick(username string, seat string, targetUser string) string {
 	return engine.TranslateDefault("command-kick:kick", username, seat, targetUser)
@@ -284,6 +294,11 @@ func CommandMyAlertFavoriteColor(hour int) string {
 // CommandChangeUpdateWork: key "command-change:update-work"
 func CommandChangeUpdateWork(workName string, seat string) string {
 	return engine.TranslateDefault("command-change:update-work", workName, seat)
+}
+
+// CommandChangeResetWork: key "command-change:reset-work"
+func CommandChangeResetWork(seat string) string {
+	return engine.TranslateDefault("command-change:reset-work", seat)
 }
 
 // CommandChangeWorkDurationBefore: key "command-change:work-duration-before"
@@ -344,6 +359,11 @@ func CommandMoreReplyBreak(addedMin int, remainingBreakMin int) string {
 // CommandMoreReply: key "command-more:reply"
 func CommandMoreReply(realtimeEnteredMin int, remainingUntilExitMin int) string {
 	return engine.TranslateDefault("command-more:reply", realtimeEnteredMin, remainingUntilExitMin)
+}
+
+// CommandMoreExitDueHint: key "command-more:exit-due-hint"
+func CommandMoreExitDueHint(moreCommand string) string {
+	return engine.TranslateDefault("command-more:exit-due-hint", moreCommand)
 }
 
 // CommandBreakWorkOnly: key "command-break:work-only"

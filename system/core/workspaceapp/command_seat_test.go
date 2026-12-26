@@ -222,6 +222,7 @@ func TestSystem_In(t *testing.T) {
 				SeatID: 1,
 				UserID: "test_user_id",
 				State:  repository.WorkState,
+				Until:  fixedNow.Add(time.Hour),
 			},
 			expectedReplyMessage: "@テストユーザー さんは1番席に座っています🪑",
 		},
@@ -244,6 +245,7 @@ func TestSystem_In(t *testing.T) {
 				SeatID: 1,
 				UserID: "test_user_id",
 				State:  repository.WorkState,
+				Until:  fixedNow.Add(time.Hour),
 			},
 			expectedReplyMessage: "@テストユーザー さんはVIP1番席に座っています🪑",
 		},
@@ -272,10 +274,11 @@ func TestSystem_In(t *testing.T) {
 				EnteredAt:               fixedNow.Add(-10 * time.Minute),
 				CurrentStateStartedAt:   fixedNow.Add(-10 * time.Minute),
 				CurrentSegmentStartedAt: fixedNow.Add(-10 * time.Minute),
+				Until:                   fixedNow.Add(time.Hour),
 			},
 			currentSeatDeleted:   true,
 			seatMoved:            true,
-			expectedReplyMessage: "@テストユーザー さんが席を移動しました🚶 VIP1→1番席 +10分（あと0分で自動退室）",
+			expectedReplyMessage: "@テストユーザー さんが席を移動しました🚶 VIP1→1番席 +10分（あと60分で自動退室）",
 		},
 		{
 			name: "空の作業名で入室",
@@ -868,7 +871,7 @@ func TestSystem_In_RoomSwitchWithoutSeatID_MemberRoomFullKeepsCurrentSeat(t *tes
 	mockDB.EXPECT().ReadSystemConstantsConfig(gomock.Any(), gomock.Any()).Return(constants, nil).Times(1)
 
 	mockLiveChatBot := mock_youtubebot.NewMockLiveChatBot(ctrl)
-	mockLiveChatBot.EXPECT().PostMessage(gomock.Any(), "@テストユーザー さん、エラーが発生しました。もう一度試してみてください🔄").Return(nil).Times(1)
+	mockLiveChatBot.EXPECT().PostMessage(gomock.Any(), "@テストユーザー さん、今は座れる席がありません🙏 しばらくしてから、もう一度お試しください").Return(nil).Times(1)
 
 	app := WorkspaceApp{
 		Configs:                  &Configs{Constants: constants},
@@ -1179,18 +1182,21 @@ func TestSystem_In_SameRoomOtherUserSeatIDRejected(t *testing.T) {
 		isMemberSeat bool
 		userIsMember bool
 		seatID       int
+		wantCommand  string // 席を指定せずに同じ種類の席へ入室するコマンド
 	}{
 		{
 			name:         "通常席：他人が座っている席番号(!1)を指定して拒否",
 			isMemberSeat: false,
 			userIsMember: false,
 			seatID:       1,
+			wantCommand:  "!in",
 		},
 		{
 			name:         "メンバー席：他人が座っている席番号(/1)を指定して拒否",
 			isMemberSeat: true,
 			userIsMember: true,
 			seatID:       1,
+			wantCommand:  "/in",
 		},
 	}
 
@@ -1213,7 +1219,7 @@ func TestSystem_In_SameRoomOtherUserSeatIDRejected(t *testing.T) {
 
 			mockLiveChatBot := mock_youtubebot.NewMockLiveChatBot(ctrl)
 			mockLiveChatBot.EXPECT().PostMessage(gomock.Any(),
-				"@テストユーザー さん、その番号の席は今は使えません。他の空いている席を選ぶか、「!in」で席を指定せずに入室してください🪑").
+				"@テストユーザー さん、その番号の席は今は使えません。他の空いている席を選ぶか、「"+tt.wantCommand+"」で席を指定せずに入室してください🪑").
 				Return(nil).Times(1)
 
 			app := WorkspaceApp{
@@ -1720,7 +1726,7 @@ func TestSystem_Change(t *testing.T) {
 				EnteredAt:               fixedNow.Add(-10 * time.Minute),
 				Until:                   fixedNow.Add(90 * time.Minute),
 			},
-			expectedReplyMessage: "@テストユーザー さん、作業内容を\"\"に更新しました✍️（5番席）",
+			expectedReplyMessage: "@テストユーザー さん、作業内容をリセットしました🧹（5番席）",
 		},
 		{
 			name: "休憩中に通常の作業名を空にクリア（BreakState）",
@@ -1749,7 +1755,7 @@ func TestSystem_Change(t *testing.T) {
 				Until:                   fixedNow.Add(90 * time.Minute),
 				CurrentStateUntil:       fixedNow.Add(20 * time.Minute),
 			},
-			expectedReplyMessage: "@テストユーザー さん、作業内容を\"\"に更新しました✍️（5番席）",
+			expectedReplyMessage: "@テストユーザー さん、作業内容をリセットしました🧹（5番席）",
 		},
 	}
 

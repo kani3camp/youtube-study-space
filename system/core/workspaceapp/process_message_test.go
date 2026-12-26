@@ -1,6 +1,7 @@
 package workspaceapp
 
 import (
+	"context"
 	"errors"
 	"testing"
 
@@ -47,29 +48,49 @@ func TestProcessMessage_InvalidInputRepliesWithoutTouchingSeats(t *testing.T) {
 }
 
 // !report は全文をオーナーとモデレーターへ届ける。チャンネル ID はオーナーにだけ伝える。
-// モデレーターへ届かなくても、通報した人への返信は変わらず、オーナーが失敗に気づける。
+// どちらか一方に届けば、通報した人への返信は変わらない。だれにも届かなかったときだけ、送れなかったと返す。
+// モデレーターへ届かなかったときは、オーナーにも失敗を知らせる。
 func TestProcessMessage_Report(t *testing.T) {
+	const (
+		ownerReport     = "【!report受信】\nチャンネルID: reporter-id\nチャンネル名: テストユーザー\n\n!report 3番席の 作業名が不適切です"
+		moderatorReport = "【!report受信】\nチャンネル名: `テストユーザー`\nメッセージ: `!report 3番席の 作業名が不適切です`"
+		delivered       = "@テストユーザー さん、管理者へメッセージを送信しました⚠"
+		undelivered     = "@テストユーザー さん、メッセージを送信できませんでした🙏 時間をおいてもう一度お試しください"
+	)
+	deliverErr := errors.New("synthetic delivery failure")
 	for _, tc := range []struct {
-		name       string
-		deliverErr error
+		name                    string
+		ownerErr, moderatorsErr error
+		wantReply               string
 	}{
-		{name: "モデレーターへ届く"},
-		{name: "モデレーターへ届かない", deliverErr: errors.New("synthetic delivery failure")},
+		{name: "両方に届く", wantReply: delivered},
+		{name: "モデレーターへ届かない", moderatorsErr: deliverErr, wantReply: delivered},
+		{name: "オーナーへ届かない", ownerErr: deliverErr, wantReply: delivered},
+		{name: "だれにも届かない", ownerErr: deliverErr, moderatorsErr: deliverErr, wantReply: undelivered},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h := newMissingPrefixHintHarness(t)
-			owner := &spyMessageBot{}
-			moderators := mock_moderatorbot.NewMockMessageBot(gomock.NewController(t))
-			moderators.EXPECT().SendMessage(gomock.Any(), "【!report受信】\nチャンネル名: `テストユーザー`\nメッセージ: `!report 3番席の 作業名が不適切です`").Return(tc.deliverErr).Times(1)
+			ctrl := gomock.NewController(t)
+			owner, moderators := mock_moderatorbot.NewMockMessageBot(ctrl), mock_moderatorbot.NewMockMessageBot(ctrl)
+			var ownerMessages []string
+			owner.EXPECT().SendMessage(gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, message string) error {
+				ownerMessages = append(ownerMessages, message)
+				return tc.ownerErr
+			}).AnyTimes()
+			moderators.EXPECT().SendMessage(gomock.Any(), moderatorReport).Return(tc.moderatorsErr).Times(1)
 			h.app.alertOwnerBot, h.app.alertModeratorsBot = owner, moderators
 
 			h.send(t, "reporter-id", "!report 3番席の 作業名が不適切です")
 
-			require.NotEmpty(t, owner.messages)
-			assert.Equal(t, "【!report受信】\nチャンネルID: reporter-id\nチャンネル名: テストユーザー\n\n!report 3番席の 作業名が不適切です", owner.messages[0])
-			assert.Equal(t, []string{"@テストユーザー さん、管理者へメッセージを送信しました⚠"}, h.posts)
-			failureNotices := len(owner.messages) - 1 + len(owner.messagesWithError)
-			assert.Equal(t, tc.deliverErr != nil, failureNotices == 1, "失敗したときだけ、オーナーへ1回知らせる")
+			assert.Equal(t, []string{tc.wantReply}, h.posts)
+			require.NotEmpty(t, ownerMessages)
+			assert.Equal(t, ownerReport, ownerMessages[0])
+			if tc.moderatorsErr == nil {
+				assert.Len(t, ownerMessages, 1)
+				return
+			}
+			require.Len(t, ownerMessages, 2, "モデレーターへの失敗は、オーナーへ1回だけ知らせる")
+			assert.Contains(t, ownerMessages[1], "直前の通報をモデレーターへ送れませんでした")
 		})
 	}
 }

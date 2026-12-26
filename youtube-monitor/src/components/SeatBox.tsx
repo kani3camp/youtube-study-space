@@ -4,13 +4,13 @@ import Image from 'next/image'
 import { useTranslation } from 'next-i18next/pages'
 import {
 	type FC,
-	type SyntheticEvent,
 	useCallback,
 	useLayoutEffect,
 	useMemo,
 	useRef,
 	useState,
 } from 'react'
+import { type ImageRetry, useImageRetry } from '../hooks/use-image-retry'
 import { useMeasuredText } from '../hooks/use-measured-text'
 import { validateString } from '../lib/common'
 import {
@@ -27,6 +27,7 @@ import {
 import { generalSeatMetrics, memberSeatMetrics } from '../styles/seatBoxMetrics'
 import type { Seat } from '../types/api'
 import { LeafIcon } from './MonitorIcons'
+import RetryingImage from './RetryingImage'
 import { SeatState } from './SeatsPage'
 
 export type SeatProps = {
@@ -34,11 +35,13 @@ export type SeatProps = {
 	isUsed: boolean
 	memberOnly: boolean
 	hoursRemaining: number
-	minutesRemaining: number
+	/** 分からないときは null。時間を出さない。 */
+	minutesRemaining: number | null
 	hoursElapsed: number
-	minutesElapsed: number
-	/** 予定の時間のうち、過ぎた割合（0〜1） */
-	elapsedRatio: number
+	/** 分からないときは null。時間を出さない。 */
+	minutesElapsed: number | null
+	/** 予定の時間のうち、過ぎた割合（0〜1）。分からないときは null */
+	elapsedRatio: number | null
 	processingSeat: Seat | undefined
 	seatPosition: {
 		x: number
@@ -52,64 +55,8 @@ export type SeatProps = {
 	menuImageMap: Map<string, string>
 }
 
-/** 同一画像の読み込み失敗時に再試行する最大回数 */
+/** プロフィール画像を、間隔を空けずに読み込み直す最大回数 */
 export const MAX_IMAGE_RELOAD_ATTEMPTS = 3
-
-/**
- * 画像の読み込み失敗時に、キャッシュバスター付きで再試行するハンドラを作る。
- * 画像ごとの再試行回数が上限に達したら、それ以上は再試行しない。
- * 読み込みに成功した画像の回数は onLoad で戻し、長時間の稼働中に一時的な失敗が
- * 積み重なっても再試行できるようにする。
- */
-export function createImageReloader(
-	maxAttempts: number = MAX_IMAGE_RELOAD_ATTEMPTS,
-) {
-	const attempts = new Map<string, number>()
-	return {
-		onError: (
-			event: SyntheticEvent<HTMLImageElement, Event>,
-			imageSrc: string,
-		): void => {
-			const attempted = attempts.get(imageSrc) ?? 0
-			if (attempted >= maxAttempts) {
-				console.error(`giving up loading image: ${imageSrc}`)
-				return
-			}
-			attempts.set(imageSrc, attempted + 1)
-			console.error(`retrying to load image... ${imageSrc}`)
-			// next/image が付ける srcset が残っていると、ブラウザは src を候補にしない。
-			event.currentTarget.removeAttribute('srcset')
-			event.currentTarget.src = `${imageSrc}?${Date.now().toString()}`
-		},
-		onLoad: (imageSrc: string): void => {
-			attempts.delete(imageSrc)
-		},
-	}
-}
-
-type ProfileImageProps = {
-	src: string
-}
-
-/**
- * プロフィール画像。再試行回数はこのコンポーネントが持つため、
- * 呼び出し側は利用者と src を key に渡し、利用者の交代や退室で回数を破棄する。
- */
-const ProfileImage: FC<ProfileImageProps> = ({ src }) => {
-	const reloadImage = useMemo(() => createImageReloader(), [])
-	return (
-		<Image
-			alt="profile image"
-			css={styles.profileImage}
-			src={src}
-			width={memberSeatMetrics.avatarSize}
-			height={memberSeatMetrics.avatarSize}
-			onError={(event) => reloadImage.onError(event, src)}
-			onLoad={() => reloadImage.onLoad(src)}
-			priority={true}
-		/>
-	)
-}
 
 type FittedTextProps = {
 	text: string
@@ -141,7 +88,11 @@ const WorkName: FC<FittedTextProps> = ({ text, lineWidthPx, memberOnly }) => {
 		<div
 			ref={ref}
 			// 省略した3行目は2行目のすぐ下に隠れている。切り取る範囲を広げると、その上端が見える。
-			css={[styles.workName, !isTruncated && styles.descenderSpace]}
+			css={[
+				styles.workName,
+				!isTruncated && styles.descenderSpace,
+				isTruncated && !memberOnly && styles.ellipsisSpace,
+			]}
 			data-testid="seat-work-name"
 			style={{ fontSize: styles.seatPx(sizePx) }}
 		>
@@ -154,8 +105,7 @@ type DisplayNameProps = FittedTextProps & {
 	/** 作業名がないときは、空いた場所を使って名前を大きくする。 */
 	isAlone: boolean
 	menuImageSrc: string | undefined
-	/** 注文の絵を読み込めなかったとき。呼び出し側が絵を外し、名前の幅を戻す。 */
-	onMenuImageError: () => void
+	menuImageRetry: ImageRetry
 }
 
 const DisplayName: FC<DisplayNameProps> = ({
@@ -164,7 +114,7 @@ const DisplayName: FC<DisplayNameProps> = ({
 	memberOnly,
 	isAlone,
 	menuImageSrc,
-	onMenuImageError,
+	menuImageRetry,
 }) => {
 	const { nameSize, nameOnlySize } = memberOnly
 		? memberSeatMetrics
@@ -186,9 +136,15 @@ const DisplayName: FC<DisplayNameProps> = ({
 
 	const menuImage = menuImageSrc && (
 		<Image
-			alt="menu item"
+			key={menuImageRetry.attempt}
+			// 読み込めない間は見せずに読み込み直し、読み込めたらそのまま見せる。
+			alt={menuImageRetry.hasFailed ? '' : 'menu item'}
 			src={menuImageSrc}
-			onError={onMenuImageError}
+			onError={menuImageRetry.onError}
+			onLoad={menuImageRetry.onLoad}
+			// 見えない画像は、eager でないと読み込まれない。
+			loading={menuImageRetry.hasFailed ? 'eager' : 'lazy'}
+			style={menuImageRetry.hasFailed ? { display: 'none' } : undefined}
 			css={memberOnly ? styles.memberMenuImage : styles.generalMenuImage}
 			width={30}
 			height={30}
@@ -217,14 +173,13 @@ const SeatBox: FC<SeatProps> = (props) => {
 		seat && validateString(seat.menu_code)
 			? props.menuImageMap.get(seat.menu_code)
 			: undefined
-	// 読み込みに失敗した注文の絵（利用者, 入室時刻, 絵の URL）。同じ入室の間は、作業・休憩・再開と
-	// 更新されても外したままにする。どれかが変わった時点で忘れ、次からはまた出す。
-	const menuImageKey =
-		seat && `${seat.user_id}|${seat.entered_at.seconds}|${orderedImageSrc}`
-	const [failedMenuImage, setFailedMenuImage] = useState<string>()
-	if (failedMenuImage !== undefined && failedMenuImage !== menuImageKey) {
-		setFailedMenuImage(undefined)
-	}
+	// 読み込めなかった注文の絵は、作業・休憩・再開と更新されても、読み込み直せるまで外したままにする。
+	// 利用者・入室時刻・絵の URL のどれかが変わった時点で失敗を忘れ、また出す。
+	const menuImageRetry = useImageRetry(
+		orderedImageSrc,
+		orderedImageSrc &&
+			`${seat?.user_id}|${seat?.entered_at?.seconds}|${orderedImageSrc}`,
+	)
 	if (isUsed && seat === undefined) {
 		throw new Error(
 			`Seat ${globalSeatId.toString()} is marked used without processingSeat`,
@@ -266,9 +221,8 @@ const SeatBox: FC<SeatProps> = (props) => {
 	const numStars = appearance?.num_stars ?? 0
 	const showStars = numStars > 0
 	const hasWorkName = validateString(workName)
-	// 注文した絵は休憩中でも表示する。読み込めなかった絵は外し、名前の幅を戻す。
-	const menuImageSrc =
-		failedMenuImage === menuImageKey ? undefined : orderedImageSrc
+	// 注文した絵は休憩中でも表示する。読み込めない間は外し、名前の幅を戻す。
+	const showsMenuImage = orderedImageSrc && !menuImageRetry.hasFailed
 	const hasProfileImage =
 		memberOnly && validateString(seat.user_profile_image_url)
 
@@ -297,11 +251,11 @@ const SeatBox: FC<SeatProps> = (props) => {
 			)}
 			<DisplayName
 				text={seat.user_display_name}
-				lineWidthPx={textWidthPx - (menuImageSrc ? MENU_IMAGE_SPACE_PX : 0)}
+				lineWidthPx={textWidthPx - (showsMenuImage ? MENU_IMAGE_SPACE_PX : 0)}
 				memberOnly={memberOnly}
 				isAlone={!hasWorkName}
-				menuImageSrc={menuImageSrc}
-				onMenuImageError={() => setFailedMenuImage(menuImageKey)}
+				menuImageSrc={orderedImageSrc}
+				menuImageRetry={menuImageRetry}
 			/>
 		</>
 	)
@@ -347,34 +301,45 @@ const SeatBox: FC<SeatProps> = (props) => {
 				<>
 					<div css={styles.memberBody}>
 						{hasProfileImage && (
-							<ProfileImage
+							<RetryingImage
+								// 前の利用者の絵や失敗を、次の利用者に引き継がない。
 								key={`${seat.user_id}|${seat.user_profile_image_url}`}
+								alt="profile image"
+								css={styles.profileImage}
 								src={seat.user_profile_image_url}
+								width={memberSeatMetrics.avatarSize}
+								height={memberSeatMetrics.avatarSize}
+								numImmediateRetries={MAX_IMAGE_RELOAD_ATTEMPTS}
+								priority={true}
 							/>
 						)}
 						<div css={styles.memberText}>{texts}</div>
 					</div>
 					<div css={styles.memberTime}>
 						<div css={styles.memberTimeTrack}>
-							<div
-								css={styles.memberTimeProgress}
-								data-testid="seat-time-progress"
-								style={{
-									width: `${100 * props.elapsedRatio}%`,
-								}}
-							/>
+							{props.elapsedRatio !== null && (
+								<div
+									css={styles.memberTimeProgress}
+									data-testid="seat-time-progress"
+									style={{
+										width: `${100 * props.elapsedRatio}%`,
+									}}
+								/>
+							)}
 						</div>
 						<div css={styles.memberTimeLabels}>
 							<div>
-								{formatDuration(props.hoursElapsed, props.minutesElapsed)}
+								{props.minutesElapsed !== null &&
+									formatDuration(props.hoursElapsed, props.minutesElapsed)}
 							</div>
 							<div>
-								{t('seat.remaining', {
-									time: formatDuration(
-										props.hoursRemaining,
-										props.minutesRemaining,
-									),
-								})}
+								{props.minutesRemaining !== null &&
+									t('seat.remaining', {
+										time: formatDuration(
+											props.hoursRemaining,
+											props.minutesRemaining,
+										),
+									})}
 							</div>
 						</div>
 					</div>

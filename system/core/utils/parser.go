@@ -17,6 +17,12 @@ var (
 
 	// leadingNumberRegex は、発言の先頭の `!` / `/` と、それに続く数字。
 	leadingNumberRegex = regexp.MustCompile(commandPrefixPattern + `[0-9０-９]+`)
+
+	// hyphenOptionRegex は、`-` で値を区切った時間か注文のオプションの1語。値は、続く空白の後ろにあってもよい。
+	// `o-level` や `m-1の練習` のような作業名をオプションと読まないよう、`-` の後ろが数字か on・off だけの語に限る。
+	// 全角の数字と `分` は値として読めないが、作業名にせず、時間や番号の書き方の誤りとして案内するために含める。
+	// on と off は、`!my min-off` の取り消しとして読む。
+	hyphenOptionRegex = regexp.MustCompile(`^(min|m|order|o)-([+-]?[0-9０-９]+分?|on|off)?$`)
 )
 
 // ParseCommand コマンドを解析
@@ -27,8 +33,7 @@ func ParseCommand(fullString string, isMember bool) (*CommandDetails, string) {
 // ParseCommandWithOptions は ParseCommand に、環境によって有効にするコマンドの切り替えを加えたもの。
 // opts がゼロ値のときの結果は ParseCommand と同じ。
 func ParseCommandWithOptions(fullString string, isMember bool, opts ParseOptions) (*CommandDetails, string) {
-	// コマンド解析前に文字列を整形
-	fullString = FormatStringToParse(fullString)
+	original := strings.TrimSpace(fullString)
 
 	// メンバーの場合は絵文字コマンドを文字に置換
 	if isMember {
@@ -37,10 +42,11 @@ func ParseCommandWithOptions(fullString string, isMember bool, opts ParseOptions
 		if message != "" {
 			return nil, message
 		}
-		fullString = FormatStringToParse(fullString)
 		slog.Info("Replaced emoji command to text", "fullString", fullString)
 	}
 
+	// NOTE: 2回整形すると結果が変わるため（`w w x`）、絵文字の置換後に1回だけ行う。
+	fullString = FormatStringToParse(fullString)
 	slog.Info("formatted string", "fullString", fullString)
 
 	if strings.HasPrefix(fullString, CommandPrefix) || strings.HasPrefix(fullString, MemberCommandPrefix) {
@@ -79,7 +85,9 @@ func ParseCommandWithOptions(fullString string, isMember bool, opts ParseOptions
 			return ParseSeat(argStr)
 		case ReportCommand:
 			// NOTE: !reportの場合は全文を送信する。
-			return ParseReport(fullString)
+			// 本文をオプションとして書き換えないよう、整形前の発言から作る。
+			body := strings.TrimSpace(strings.TrimLeft(original, CommandPrefix+CommandPrefixFullWidth))[len("report"):]
+			return ParseReport(strings.Join(strings.Fields(commandToken+HalfWidthSpace+body), HalfWidthSpace))
 		case KickCommand:
 			return ParseKick(argStr, false)
 		case MemberKickCommand:
@@ -115,7 +123,10 @@ func ParseCommandWithOptions(fullString string, isMember bool, opts ParseOptions
 				CommandType: Clear,
 			}, ""
 		default: // !席番号 or 間違いコマンド
-			// "!席番号" or "/席番号" かも
+			// "!席番号" or "/席番号" かも（`!+1` と `!-0` は席番号とみなさない）
+			if number := commandToken[1:]; strings.HasPrefix(number, "+") || (strings.HasPrefix(number, "-") && strings.Trim(number, "-0") == "") {
+				return &CommandDetails{CommandType: InvalidCommand}, ""
+			}
 			if num, err := strconv.Atoi(strings.TrimPrefix(commandToken, CommandPrefix)); err == nil {
 				return ParseSeatIn(num, argStr, false)
 			} else if num, err := strconv.Atoi(strings.TrimPrefix(commandToken, MemberCommandPrefix)); err == nil {
@@ -245,6 +256,9 @@ func FormatStringToParse(fullString string) string {
 		fullString = seatCommand + HalfWidthSpace + args
 	}
 
+	// タブなどで区切ったオプションも読めるよう、先に空白をそろえる。
+	fullString = strings.Join(strings.Fields(fullString), HalfWidthSpace)
+
 	// work=やmin=のようなオプションで=を空白に変換。
 	fullString = strings.ReplaceAll(fullString, " work=", " work ")
 	fullString = strings.ReplaceAll(fullString, " min=", " min ")
@@ -254,10 +268,7 @@ func FormatStringToParse(fullString string) string {
 	fullString = strings.ReplaceAll(fullString, " o=", " o ")
 	fullString = strings.ReplaceAll(fullString, " work-", " work ")
 	fullString = strings.ReplaceAll(fullString, " w-", " work ")
-	fullString = strings.ReplaceAll(fullString, " min-", " min ")
-	fullString = strings.ReplaceAll(fullString, " m-", " min ")
-	fullString = strings.ReplaceAll(fullString, " order-", " order ")
-	fullString = strings.ReplaceAll(fullString, " o-", " order ")
+	fullString = splitHyphenOptions(fullString)
 	fullString = strings.ReplaceAll(fullString, " rank=", " rank ")
 	fullString = strings.ReplaceAll(fullString, " color=", " color ")
 
@@ -278,6 +289,18 @@ func FormatStringToParse(fullString string) string {
 	}
 
 	return fullString
+}
+
+// splitHyphenOptions は、`min-30` や `o-3` のような語の `-` を空白に変え、オプション名と値に分ける。
+// 先頭の語はコマンドなので変えない。
+func splitHyphenOptions(s string) string {
+	words := strings.Split(s, HalfWidthSpace)
+	for i, word := range words[1:] {
+		if match := hyphenOptionRegex.FindStringSubmatch(word); match != nil {
+			words[i+1] = match[1] + HalfWidthSpace + match[2]
+		}
+	}
+	return strings.Join(words, HalfWidthSpace)
 }
 
 func ParseIn(argStr string, isTargetMemberSeat bool, isSeatIDSet bool, seatID int) (*CommandDetails, string) {
@@ -352,6 +375,13 @@ func ParseMyOptions(argStr string) ([]MyOption, string) {
 	isFavoriteColorSet := false
 	var favoriteColorValue string
 
+	// NOTE: 指定済みの設定の名前は含めない。含めると、`min min 60` の 60 を捨てて、入力とは違う値で設定してしまう。
+	isUnsetOptionName := func(field string) bool {
+		return (field == RetiredRankMyOptionKey && !isRetiredRankSet) ||
+			(field == TimeOptionKey && !isDefaultStudyMinSet) ||
+			(field == FavoriteColorMyOptionKey && !isFavoriteColorSet)
+	}
+
 	for _, field := range fields {
 		switch currentMode {
 		case Rank:
@@ -366,6 +396,10 @@ func ParseMyOptions(argStr string) ([]MyOption, string) {
 			continue
 		case Min:
 			// 0もしくは空欄ならリセットとする。リセットは内部的には0で扱う。
+			if isUnsetOptionName(field) {
+				currentMode = Any
+				break
+			}
 			if field == MyOptionValueOn || field == MyOptionValueOff {
 				defaultStudyMinValue = 0
 			} else {
@@ -378,6 +412,10 @@ func ParseMyOptions(argStr string) ([]MyOption, string) {
 			currentMode = Any
 			continue
 		case Color:
+			if isUnsetOptionName(field) {
+				currentMode = Any
+				break
+			}
 			favoriteColorValue = field
 			currentMode = Any
 			continue
@@ -689,8 +727,11 @@ func ParseWorkNameOption(argText string) WorkNameOption {
 		}
 	}
 
-	workName := strings.TrimPrefix(argText, WorkNameOptionKey)
-	workName = strings.TrimSpace(workName)
+	// `workshop` のような作業名を途中で切らないよう、最初の語が work そのもののときだけオプション名として外す。
+	workName := argText
+	if fields[0] == WorkNameOptionKey {
+		workName = strings.TrimSpace(strings.TrimPrefix(argText, WorkNameOptionKey))
+	}
 
 	return WorkNameOption{
 		IsWorkNameSet: true,

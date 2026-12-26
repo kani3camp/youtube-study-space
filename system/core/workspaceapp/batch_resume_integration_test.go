@@ -121,6 +121,7 @@ func TestOrganizeDBResumeLeavesExpiredSeatToAutoExit(t *testing.T) {
 				hooked.beforeAttempt = func(int) { now = until.Add(tt.startAt) }
 				hooked.afterSeatRead = func() { now = until.Add(tt.readAt) }
 				require.NoError(t, app.OrganizeDBResume(ctx, isMemberRoom))
+				app.PostOrganizeReplies(ctx)
 				require.True(t, now.Equal(until.Add(tt.readAt)), "復帰のトランザクションで席を読んでいない")
 				assert.Empty(t, app.alerts.Alerts())
 
@@ -146,9 +147,9 @@ func TestResumeCommandLeavesExpiredSeatToAutoExit(t *testing.T) {
 	integrationtest.RequireFirestoreEmulator(t)
 	until := time.Date(2026, 10, 24, 12, 0, 0, 0, timeutil.JapanLocation())
 	ctx := context.Background()
-	const wantRejection = "@休憩ユーザー さん、自動退室の時刻を過ぎたため再開できません🙏 続ける場合は、自動退室のあとに「!in」で入り直してください"
 
-	for _, isMemberRoom := range []bool{false, true} {
+	for isMemberRoom, wantCommand := range map[bool]string{false: "!in", true: "/in"} {
+		wantRejection := "@休憩ユーザー さん、自動退室の時刻を過ぎたため再開できません🙏 続ける場合は、自動退室のあとに「" + wantCommand + "」で入り直してください"
 		for _, tt := range []struct {
 			name       string
 			startAt    time.Duration // コマンドを受け付けた時刻（Until からの差）

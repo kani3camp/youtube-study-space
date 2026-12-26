@@ -276,6 +276,25 @@ describe('createSeatsSnapshotHandler', () => {
 		expect(onReadError).not.toHaveBeenCalled()
 	})
 
+	test('reports an unreadable time once until the seat becomes readable or vacant', () => {
+		const consoleError = vi
+			.spyOn(console, 'error')
+			.mockImplementation(() => undefined)
+		const handle = createSeatsSnapshotHandler('member-seats')
+		const withoutUntil = {
+			data: () => ({ seat_id: 2, until: null }) as Seat,
+		}
+		for (let i = 0; i < 100; i++) {
+			handle({ docs: [readable(1), withoutUntil] }, vi.fn(), vi.fn())
+		}
+		expect(consoleError.mock.calls).toEqual([
+			['Showing member-seats/2 without its time (until)'],
+		])
+		handle({ docs: [readable(1)] }, vi.fn(), vi.fn())
+		handle({ docs: [withoutUntil] }, vi.fn(), vi.fn())
+		expect(consoleError).toHaveBeenCalledTimes(2)
+	})
+
 	test('reports an unreadable appearance once until the seat becomes readable or vacant', () => {
 		const consoleError = vi
 			.spyOn(console, 'error')
