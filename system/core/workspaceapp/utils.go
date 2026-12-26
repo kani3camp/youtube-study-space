@@ -927,28 +927,7 @@ func (app *WorkspaceApp) exitRoomAt(
 		return 0, fmt.Errorf("generate exit interval: %w", err)
 	}
 
-	// 作業時間を計算
-	var addedWorkedTimeSec int
-	var addedDailyWorkedTimeSec int
-	switch previousSeat.State {
-	case repository.BreakState:
-		addedWorkedTimeSec = previousSeat.CumulativeWorkSec
-		// もし直前の休憩で日付を跨いでたら
-		if timeutil.IsBeforeJSTDayOf(previousSeat.CurrentStateStartedAt, exitDate) {
-			addedDailyWorkedTimeSec = 0
-		} else {
-			addedDailyWorkedTimeSec = previousSeat.DailyCumulativeWorkSec
-		}
-	case repository.WorkState:
-		justWorkedTimeSec := int(timeutil.NoNegativeDuration(exitDate.Sub(previousSeat.CurrentStateStartedAt)).Seconds())
-		addedWorkedTimeSec = previousSeat.CumulativeWorkSec + justWorkedTimeSec
-		// もし日付変更を跨いで入室してたら、当日の累計時間は日付変更からの時間にする
-		if timeutil.IsBeforeJSTDayOf(previousSeat.CurrentStateStartedAt, exitDate) {
-			addedDailyWorkedTimeSec = timeutil.SecondsOfDay(exitDate)
-		} else {
-			addedDailyWorkedTimeSec = previousSeat.DailyCumulativeWorkSec + justWorkedTimeSec
-		}
-	}
+	addedWorkedTimeSec, addedDailyWorkedTimeSec := workedSecAtExit(previousSeat, exitDate)
 
 	// 退室処理
 	if err := app.Repository.DeleteSeat(ctx, tx, previousSeat.SeatID, isMemberSeat); err != nil {
@@ -1049,6 +1028,30 @@ func (app *WorkspaceApp) exitRoomAt(
 
 	slog.InfoContext(ctx, "room exit completed")
 	return addedWorkedTimeSec, nil
+}
+
+// workedSecAtExit は、seat から exitDate に退室したときに、累計と当日の累計に足す作業時間（秒）を返す。
+func workedSecAtExit(seat repository.SeatDoc, exitDate time.Time) (addedSec, addedDailySec int) {
+	switch seat.State {
+	case repository.BreakState:
+		addedSec = seat.CumulativeWorkSec
+		// もし直前の休憩で日付を跨いでたら
+		if timeutil.IsBeforeJSTDayOf(seat.CurrentStateStartedAt, exitDate) {
+			addedDailySec = 0
+		} else {
+			addedDailySec = seat.DailyCumulativeWorkSec
+		}
+	case repository.WorkState:
+		justWorkedTimeSec := int(timeutil.NoNegativeDuration(exitDate.Sub(seat.CurrentStateStartedAt)).Seconds())
+		addedSec = seat.CumulativeWorkSec + justWorkedTimeSec
+		// もし日付変更を跨いで入室してたら、当日の累計時間は日付変更からの時間にする
+		if timeutil.IsBeforeJSTDayOf(seat.CurrentStateStartedAt, exitDate) {
+			addedDailySec = timeutil.SecondsOfDay(exitDate)
+		} else {
+			addedDailySec = seat.DailyCumulativeWorkSec + justWorkedTimeSec
+		}
+	}
+	return addedSec, addedDailySec
 }
 
 // systemSeatMove は、長時間入室制限や座席数の削減などシステム都合の席移動の条件を表す。

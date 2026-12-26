@@ -245,7 +245,7 @@ func TestProcessMessageSessionFromEnterToExit(t *testing.T) {
 		{50, "!3", "@花 さんが席を移動しました🚶 2→3番席「国語」+40分（あと70分で自動退室）", "3番 work「国語」black-tea 入室12:50 退室14:00 状態12:50-14:00"},
 		{60, "!clear", "@花 さん、作業内容をリセットしました🧹（3番席）", "3番 work「」black-tea 入室12:50 退室14:00 状態12:50-14:00"},
 		{70, "!info", "@花 さん ［⏱️本日の作業時間：1時間0分］ ［📊累計作業時間：1時間0分］［🏃連続1日目］", "3番 work「」black-tea 入室12:50 退室14:00 状態12:50-14:00"},
-		{70, "!out", "@花 さんが退室しました🚪 （+ 20分、3番席）", ""},
+		{70, "!out", "@花 さんが退室しました🚪（+ 20分、3番席）今日の合計 1時間・累計 1時間", ""},
 		{75, "!out", "@花 さん、すでに退室しています（前回の退室時刻：13時10分）⏰", ""},
 		{80, "!more", "@花 さん、入室中のみ使えるコマンドです🚪", ""},
 	} {
@@ -648,7 +648,7 @@ func TestProcessMessageFailedCommitLeavesNothingAndCanBeRetried(t *testing.T) {
 		},
 		{
 			"!out", "DeleteSeat", chatViewer, chatViewer, viewerSeated,
-			"@花 さんが退室しました🚪 （+ 15分、2番席）",
+			"@花 さんが退室しました🚪（+ 15分、2番席）今日の合計 15分",
 			"なし | 2番 work「作業」12:00-12:15 900秒 | 2番 enter-room 12:00、2番 exit-room 12:15 | 2番 black-tea 12:00 | 累計900秒 本日900秒 既定0分 色なし 入室12:00 退室12:15",
 			nil, 0,
 		},
@@ -813,5 +813,33 @@ func TestAdjustMaxSeatsFixedShrinkExitsOnlyUsersBeyondLimit(t *testing.T) {
 	assert.Equal(t, 2, constants.MaxSeats)
 	assert.Equal(t, 4, constants.MemberMaxSeats)
 
-	assert.Equal(t, "@一般席の人 さんが退室しました🚪 （+ 15分、1番席）", r.mustSay(chatGeneral, "!out"))
+	assert.Contains(t, r.mustSay(chatGeneral, "!out"), "@一般席の人 さんが退室しました🚪（+ 15分、1番席）今日の合計")
+}
+
+// 退室の返事の今日の合計・累計・連続日数は、直後の !info と一致する。0時をまたぎ、休憩と席の移動をはさんでも変わらない。
+func TestProcessMessageExitTotalsMatchInfoRightAfter(t *testing.T) {
+	r := newChatRoom(t)
+	r.now = time.Date(2025, 10, 24, 22, 0, 0, 0, timeutil.JapanLocation())
+	for _, step := range []struct {
+		after          time.Duration
+		message, reply string
+	}{
+		{0, "!1 数学 min 300", ""},
+		{30 * time.Minute, "!out", "@花 さんが退室しました🚪（+ 30分、1番席）今日の合計 30分"},
+		{0, "!info", "@花 さん ［⏱️本日の作業時間：30分］ ［📊累計作業時間：30分］［🏃連続1日目］"},
+		{10 * time.Minute, "!1 数学 min 300", ""},
+		{20 * time.Minute, "!out", "@花 さんが退室しました🚪（+ 20分、1番席）今日の合計 50分・累計 50分"},
+		{10 * time.Minute, "!1 数学 min 300", ""}, // 23:10
+		{20 * time.Minute, "!break 15", ""},     // 23:30
+		{10 * time.Minute, "!resume", ""},       // 23:40
+		{5 * time.Minute, "!2", ""},             // 23:45
+		{40 * time.Minute, "!out", "@花 さんが退室しました🚪（+ 40分、2番席）今日の合計 25分・累計 1時間55分・連続2日目"}, // 0:25
+		{0, "!info", "@花 さん ［⏱️本日の作業時間：25分］ ［📊累計作業時間：1時間55分］［🏃連続2日目］"},
+	} {
+		r.now = r.now.Add(step.after)
+		reply := r.mustSay(chatViewer, step.message)
+		if step.reply != "" {
+			assert.Equal(t, step.reply, reply, step.message)
+		}
+	}
 }

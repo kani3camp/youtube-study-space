@@ -1392,7 +1392,7 @@ func TestSystem_Out(t *testing.T) {
 			commandDetails: utils.CommandDetails{
 				CommandType: utils.Out,
 			},
-			expectedReplyMessage: "@テストユーザー さんが退室しました🚪 （+ 0分、1番席）",
+			expectedReplyMessage: "@テストユーザー さんが退室しました🚪（+ 0分、1番席）今日の合計 0分",
 		},
 		{
 			name: "メンバー席退室",
@@ -1403,7 +1403,7 @@ func TestSystem_Out(t *testing.T) {
 				CommandType: utils.Out,
 			},
 			userIsMember:         true,
-			expectedReplyMessage: "@テストユーザー さんが退室しました🚪 （+ 0分、VIP1番席）",
+			expectedReplyMessage: "@テストユーザー さんが退室しました🚪（+ 0分、VIP1番席）今日の合計 0分",
 		},
 	}
 

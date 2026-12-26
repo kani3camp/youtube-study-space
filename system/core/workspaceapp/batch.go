@@ -100,8 +100,7 @@ func (app *WorkspaceApp) OrganizeDBAutoExit(ctx context.Context, isMemberRoom bo
 				if err != nil {
 					return fmt.Errorf("利用者（%s）の退室処理中にエラーが発生しました: %w", app.ProcessedUserID, err)
 				}
-				seatIDStr := presenter.SeatIDStr(seat.SeatID, isMemberRoom)
-				liveChatMessage = i18nmsg.CommandExit(app.ProcessedUserDisplayName, workedTimeSec/60, seatIDStr)
+				liveChatMessage = autoExitReply(seat, isMemberRoom, workedTimeSec)
 			}
 
 			return nil

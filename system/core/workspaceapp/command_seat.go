@@ -448,13 +448,14 @@ func (app *WorkspaceApp) enterOrMoveSeat(ctx context.Context, inOption *utils.In
 }
 
 func (app *WorkspaceApp) Out(ctx context.Context) error {
-	return app.exitCurrentSeat(ctx, nil)
+	return app.exitCurrentSeat(ctx, nil, true)
 }
 
 // exitCurrentSeat は、app.ProcessedUser を今の席から退室させる。
 // isTarget が nil でなければ、トランザクション内で読んだ現在席が対象のときだけ退室させる。
 // 退室済みか、対象でない席へ移っていた人には、何もせず返信もしない。
-func (app *WorkspaceApp) exitCurrentSeat(ctx context.Context, isTarget func(currentSeat repository.SeatDoc, isMemberSeat bool) bool) error {
+// bySelf は、本人のコマンドによる退室か。本人の退室にだけ、今日の合計などを添える（selfExitReply）。
+func (app *WorkspaceApp) exitCurrentSeat(ctx context.Context, isTarget func(currentSeat repository.SeatDoc, isMemberSeat bool) bool, bySelf bool) error {
 	var replyMessage string
 	skipped := false
 	txErr := app.RunTransaction(ctx, func(ctx context.Context, tx *firestore.Transaction) error {
@@ -502,9 +503,14 @@ func (app *WorkspaceApp) exitCurrentSeat(ctx context.Context, isTarget func(curr
 		}
 
 		// 退室処理
-		workedTimeSec, err := app.exitRoom(ctx, tx, isInMemberRoom, seat, &userDoc, workSegments)
+		exitDate := app.timeNotBefore(ctx, seat.CurrentSegmentStartedAt)
+		workedTimeSec, err := app.exitRoomAt(ctx, tx, isInMemberRoom, seat, &userDoc, workSegments, exitDate)
 		if err != nil {
-			return fmt.Errorf("in exitRoom(): %w", err)
+			return fmt.Errorf("in exitRoomAt(): %w", err)
+		}
+		if bySelf {
+			replyMessage = selfExitReply(app.ProcessedUserDisplayName, userDoc, seat, isInMemberRoom, exitDate)
+			return nil
 		}
 		seatIDStr := presenter.SeatIDStr(seat.SeatID, isInMemberRoom)
 		replyMessage = i18nmsg.CommandExit(app.ProcessedUserDisplayName, workedTimeSec/60, seatIDStr)
