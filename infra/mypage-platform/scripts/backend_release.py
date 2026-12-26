@@ -12,6 +12,7 @@ import json
 import os
 from pathlib import Path
 import re
+import subprocess
 import sys
 import time
 
@@ -24,6 +25,29 @@ import runtime_contract as runtime
 ROOT = Path(__file__).resolve().parents[3]
 REGISTRY = ('https://artifactregistry.googleapis.com/v1/projects/' + c.PROJECT +
             '/locations/' + c.REGION + '/repositories/mypage/packages/mypage-api')
+
+# 前の版へ戻すときに、その版のソースが持っていなければならない書式。
+# (エラー名, ファイル, コード上の目印) の組で、すべてを満たす版だけを選べる。
+# - login-format: ログイン状態を、連携ごとの世代と照合する。
+# - support-format: 依頼の本人確認の記録を、受付に保存する。
+# コミットの祖先関係では判定しない。同じ変更が dev と main に別のコミットとして入るため。
+# 目印は書式を実際に使う文を選ぶ。名前を変えると、変えた後の版への復旧が上のエラー名で止まるので、
+# ここも同じ PR で直す(変更前の版へも戻せるようにするかを、そのときに決める)。
+ROLLBACK_FLOOR = (
+    ('backend-rollback-login-format', 'system/core/mypage/firebase_boundary.go',
+     'generation, ok := token.Claims[myPageLinkGenerationClaim].(string)'),
+    ('backend-rollback-login-format', 'system/core/mypage/auth.go',
+     'if !validOpaque(generation) || account.LinkGeneration != generation {'),
+    ('backend-rollback-login-format', 'system/core/mypage/http.go',
+     'if err := checkLinkGeneration(account, binding.LinkGeneration); err != nil {'),
+    ('backend-rollback-support-format', 'system/core/mypage/support.go',
+     'DeleteVerification *supportDeleteVerification'),
+    ('backend-rollback-support-format', 'system/core/mypage/support_auth_store.go',
+     'next.DeleteVerification = verification'),
+)
+GIT_TIMEOUT_SECONDS = 60
+GO_COMMENT_OR_LITERAL = re.compile(
+    r'//[^\n]*|/\*.*?\*/|`[^`]*`|"(?:\\.|[^"\\\n])*"|\'(?:\\.|[^\'\\\n])*\'', re.DOTALL)
 
 
 CALLER = c.IMAGE_COMPONENTS['api']['caller']
@@ -85,14 +109,47 @@ def receipt(env):
     c.need(not any(key.startswith('maintenanceJob') for key in record), 'backend-receipt-scope')
 
 
+def source_git(*args):
+    """手元の履歴だけを読む。取り寄せはしない。"""
+    try:
+        result = subprocess.run(['git', *args], cwd=ROOT, stdout=subprocess.PIPE,
+                                stderr=subprocess.DEVNULL, timeout=GIT_TIMEOUT_SECONDS)
+    except (OSError, subprocess.SubprocessError):
+        raise ValueError('backend-rollback-git') from None
+    return result.returncode, result.stdout
+
+
+def go_code(data):
+    """コメントと文字列の中身を除き、空白をそろえた Go のコードを返す。"""
+    text = GO_COMMENT_OR_LITERAL.sub(
+        lambda match: ' ' if match[0].startswith('/') else '""', data.decode('utf-8', 'replace'))
+    return ' '.join(text.split())
+
+
+def verify_rollback_source(source, head):
+    """実行 ref の履歴にあり、今の記録の書式を扱える版だけを通す。確かめられなければ止める。"""
+    # 履歴が途中で切れていると祖先かどうかを判定できない。checkout の fetch-depth: 0 が前提で、
+    # ここで --depth 付きの fetch をすると、その前提を自分で壊す。
+    code, shallow = source_git('rev-parse', '--is-shallow-repository')
+    c.need(code == 0 and shallow.strip() == b'false', 'backend-rollback-history')
+    code, _ = source_git('cat-file', '-e', source + '^{commit}')
+    c.need(code == 0, 'backend-rollback-source-missing')
+    code, _ = source_git('merge-base', '--is-ancestor', source, head)
+    c.need(code in (0, 1), 'backend-rollback-history')
+    c.need(code == 0, 'backend-rollback-not-ancestor')
+    for label, path, marker in ROLLBACK_FLOOR:
+        code, data = source_git('cat-file', 'blob', source + ':' + path)
+        c.need(code == 0 and marker in go_code(data), label)
+
+
 def verify_source(env, value):
     hosting.verify_head(env)
     source = value['image_source_sha']
     if source != env['GITHUB_SHA']:
         # An operator-approved rollback must use an immutable tag from an
         # ancestor commit, never an arbitrary image from another branch.
-        hosting.command(['git', 'fetch', '--no-tags', '--depth=1', 'origin', source])
-        hosting.command(['git', 'merge-base', '--is-ancestor', source, env['GITHUB_SHA']])
+        verify_rollback_source(source, env['GITHUB_SHA'])
+
 
 def registry_tag(token, source):
     import urllib.request
