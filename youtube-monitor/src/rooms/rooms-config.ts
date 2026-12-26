@@ -58,9 +58,9 @@ export const roomConfigs = {
 		generalBasicRooms: ['cafeWinterNight', 'moonNight2', 'sailLoft'],
 		generalTemporaryRooms: ['cafeWinterNight', 'moonNight2', 'sailLoft'],
 		// DEV のテスト配信のメンバー限定ルームは、Bot を DEV_TREAT_ALL_CHAT_AS_MEMBERS=true で起動したときだけ、オーナー以外も入室できる。
-		// 起動していない間はオーナー以外が入室できないため、基本ルームは 1 部屋だけにする。
+		// 起動していない間はオーナー以外が入室できないため、いつも使う基本ルームは 1 部屋だけにする。rainStudy は、本番で使うかが決まるまでテスト配信で確かめるために足している。決まったら外す。
 		// 0 部屋にはしない: メンバーシップが有効な間、/set_desired_max_seats は 1 席以上を求める。
-		memberBasicRooms: ['bookOffice'],
+		memberBasicRooms: ['bookOffice', 'rainStudy'],
 		memberTemporaryRooms: ['bookOffice', 'bookOffice2'],
 	},
 } as const satisfies Record<RoomConfigName, RoomConfig>

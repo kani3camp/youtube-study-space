@@ -56,9 +56,12 @@ test('Christmas train stays registered but is not used by any room configuration
 	}
 })
 
-test('PROD does not use the sail loft, which is tried only in DEV', () => {
-	expect(Object.values(roomConfigs.PROD).flat()).not.toContain('sailLoft')
-})
+test.each(['sailLoft', 'rainStudy'])(
+	'PROD does not use %s, which is tried only in DEV',
+	(roomId) => {
+		expect(Object.values(roomConfigs.PROD).flat()).not.toContain(roomId)
+	},
+)
 
 describe('getAllRooms', () => {
 	afterEach(() => vi.unstubAllEnvs())

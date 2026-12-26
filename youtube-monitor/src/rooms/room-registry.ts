@@ -33,6 +33,7 @@ import { MemberSimpleRoom1 } from './layouts/member-simple-room1'
 import { MoonNightRoom1 } from './layouts/moon-night-room-1'
 import { MoonNightRoom2 } from './layouts/moon-night-room-2'
 import { oneSeatRoom } from './layouts/one-seat-room'
+import { RainStudyRoom } from './layouts/rain-study-room'
 import { ResortSeaRoom } from './layouts/resort-sea-room'
 import { SailLoftRoom } from './layouts/sail-loft-room'
 import { SeaOfSeatRoom } from './layouts/sea-of-seat-room'
@@ -107,6 +108,7 @@ export const roomRegistry = {
 		layout: MemberSimpleRoom1,
 	},
 	oneSeat: { displayName: 'One Seat', layout: oneSeatRoom },
+	rainStudy: { displayName: 'Rain Study', layout: RainStudyRoom },
 	sailLoft: { displayName: 'Sail Loft', layout: SailLoftRoom },
 	seaOfSeat: { displayName: 'Sea of Seat', layout: SeaOfSeatRoom },
 	simple: { displayName: 'Simple', layout: SimpleRoom },

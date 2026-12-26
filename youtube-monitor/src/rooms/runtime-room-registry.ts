@@ -23,6 +23,7 @@ export const runtimeRoomIds = [
 	'resortSea',
 	'memberIllustratedRoomSpring',
 	'memberIllustratedRoom1',
+	'rainStudy',
 ] as const satisfies readonly RoomId[]
 
 export type RuntimeRoomId = (typeof runtimeRoomIds)[number]
