@@ -56,7 +56,7 @@ test('Christmas train stays registered but is not used by any room configuration
 	}
 })
 
-test.each(['sailLoft', 'rainStudy', 'sculptureHall'])(
+test.each(['sailLoft', 'rainStudy', 'sculptureHall', 'forestRetreat'])(
 	'PROD does not use %s, which is tried only in DEV',
 	(roomId) => {
 		expect(Object.values(roomConfigs.PROD).flat()).not.toContain(roomId)

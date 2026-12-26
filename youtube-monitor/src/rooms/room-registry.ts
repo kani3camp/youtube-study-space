@@ -11,6 +11,7 @@ import { ChristmasTrainRoom } from './layouts/christmas-train-room'
 import { circleRoom } from './layouts/circle-room'
 import { CityNightViewRoom } from './layouts/city-night-view-room'
 import { classRoom } from './layouts/classroom'
+import { ForestRetreatRoom } from './layouts/forest-retreat-room'
 import { Freepik1Room } from './layouts/freepik1-room'
 import { Freepik2Room } from './layouts/freepik2-room'
 import { Freepik3Room } from './layouts/freepik3-room'
@@ -109,6 +110,7 @@ export const roomRegistry = {
 		layout: MemberSimpleRoom1,
 	},
 	oneSeat: { displayName: 'One Seat', layout: oneSeatRoom },
+	forestRetreat: { displayName: 'Forest Retreat', layout: ForestRetreatRoom },
 	rainStudy: { displayName: 'Rain Study', layout: RainStudyRoom },
 	sailLoft: { displayName: 'Sail Loft', layout: SailLoftRoom },
 	sculptureHall: { displayName: 'Sculpture Hall', layout: SculptureHallRoom },
