@@ -8,10 +8,12 @@ import (
 
 	"cloud.google.com/go/firestore"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
 
 	"app.modules/core/repository"
 	mock_repository "app.modules/core/repository/mocks"
+	"app.modules/core/seatcapacity"
 	"app.modules/core/workspaceapp"
 	mock_youtubebot "app.modules/core/youtubebot/mocks"
 )
@@ -34,10 +36,14 @@ func TestNewSeatCheck_DefaultUsesMonitorRequest(t *testing.T) {
 
 // 環境変数で部屋構成を指定すると、希望席数を自分で計算するための値を読む。一致していれば何も書かない。
 func TestNewSeatCheck_EnabledByRoomConfigEnv(t *testing.T) {
+	rooms, err := seatcapacity.LoadRoomConfig("DEV")
+	require.NoError(t, err)
+	basicSeats := rooms.General.BasicSeats
+
 	ctrl := gomock.NewController(t)
 	mockDB := mock_repository.NewMockRepository(ctrl)
 	mockDB.EXPECT().ReadSeatControlSnapshot(gomock.Any()).Return(repository.SeatControlSnapshot{SeatControlSettings: repository.SeatControlSettings{
-		MaxSeats: 27, DesiredMaxSeats: 27, FixedMaxSeatsEnabled: true,
+		MaxSeats: basicSeats, DesiredMaxSeats: basicSeats, FixedMaxSeatsEnabled: true,
 	}}, nil)
 
 	check := newSeatCheck(&workspaceapp.WorkspaceApp{Repository: mockDB}, func(name string) string {
