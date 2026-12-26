@@ -39,22 +39,18 @@ func TestConfigurationUsesSourcePolicyVersionsAndIgnoresRetiredEnvironment(t *te
 	require.Equal(t, mypage.Policy{Privacy: mypage.CurrentPrivacyPolicyVersion, Terms: mypage.CurrentTermsVersion}, config.server.Policy)
 }
 
-func TestProductionMonthlyHistoryIsOffUnlessExplicitlyEnabled(t *testing.T) {
-	values := syntheticConfiguration()
-	values["MYPAGE_ENVIRONMENT"], values["MYPAGE_REGION"] = "production", "asia-northeast2"
-	for value, want := range map[string]bool{"": false, "false": false, "1": false, "TRUE": false, "true": true} {
-		values["MYPAGE_MONTHLY_HISTORY_ENABLED"] = value
-		config, err := configurationFrom(func(key string) string { return values[key] })
-		require.NoError(t, err)
-		require.Equal(t, want, config.server.MonthlyHistory, value)
-	}
-}
-
-func TestDevelopmentMonthlyHistoryNeedsNoConfiguration(t *testing.T) {
+func TestMonthlyHistoryIsServedOnlyInDevelopment(t *testing.T) {
 	values := syntheticConfiguration()
 	config, err := configurationFrom(func(key string) string { return values[key] })
 	require.NoError(t, err)
 	require.True(t, config.server.MonthlyHistory)
+
+	values["MYPAGE_ENVIRONMENT"], values["MYPAGE_REGION"] = "production", "asia-northeast2"
+	// 以前の切り替え用の環境変数が本番に紛れ込んでも、有効にしない。
+	values["MYPAGE_MONTHLY_HISTORY_ENABLED"] = "true"
+	config, err = configurationFrom(func(key string) string { return values[key] })
+	require.NoError(t, err)
+	require.False(t, config.server.MonthlyHistory)
 }
 
 func syntheticConfiguration() map[string]string {

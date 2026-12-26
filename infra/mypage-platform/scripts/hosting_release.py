@@ -192,7 +192,7 @@ def configure_analytics(config):
 def monthly_history(environment):
     """月の記録を画面に含めるビルド設定。確認のため DEV だけに付け、本番のビルドには渡さない。
 
-    本番へ出すときは、サーバーの MYPAGE_MONTHLY_HISTORY_ENABLED とそろえて変える。
+    本番へ出すときは、サーバー側（system/cmd/mypage-server/main.go）と一緒に変える。
     """
     return {'VITE_MYPAGE_MONTHLY_HISTORY': 'true'} if environment == 'development' else {}
 
