@@ -13,7 +13,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-	"unicode/utf8"
 
 	"app.modules/core/repository"
 	"app.modules/core/timeutil"
@@ -64,15 +63,6 @@ func NumTrue(b ...bool) int {
 		}
 	}
 	return n
-}
-
-func DivideStringEqually(batchSize int, values []string) [][]string {
-	batchList := make([][]string, batchSize)
-	for i, value := range values {
-		index := i % batchSize
-		batchList[index] = append(batchList[index], value)
-	}
-	return batchList
 }
 
 func GetGcpProjectID(ctx context.Context, clientOption option.ClientOption) (string, error) {
@@ -242,29 +232,8 @@ func MatchEmojiCommand(text string, commandName string) bool {
 	return r.MatchString(text)
 }
 
-// MatchEmojiCommandString partial match.
-func MatchEmojiCommandString(text string) bool {
-	return emojiCommandRegex.MatchString(text)
-}
-
 func NameOf(i interface{}) string {
 	return runtime.FuncForPC(reflect.ValueOf(i).Pointer()).Name()
-}
-
-// TruncateStringUTF8 は文字列をmaxBytesバイト以内にトランケートする。
-// UTF-8のマルチバイト文字の途中で切れないよう、文字境界を考慮する。
-func TruncateStringUTF8(s string, maxBytes int) string {
-	if maxBytes <= 0 {
-		return ""
-	}
-	if len(s) <= maxBytes {
-		return s
-	}
-	// maxBytesバイト以内に収まる最後の有効なルーン境界を探す
-	for maxBytes > 0 && !utf8.RuneStart(s[maxBytes]) {
-		maxBytes--
-	}
-	return s[:maxBytes]
 }
 
 // TruncateStringRunes は文字列をmaxRunes文字以内にトランケートする。
