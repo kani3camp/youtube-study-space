@@ -16,7 +16,7 @@ We do not send your name, email address, YouTube channel, the site you came from
 
 ## When analytics does not run
 
-Analytics does not run automatically in the following cases.
+Analytics does not run automatically in the following cases:
 
 - When your browser's time zone setting suggests that you are visiting from the EU, the EEA (European Economic Area), the United Kingdom, or Switzerland
 - When your region cannot be determined from the time zone setting, or when the setting suggests that you are visiting from a region we have not confirmed as one where we run analytics
@@ -26,7 +26,7 @@ If your time zone setting does not match where you actually are, your region may
 
 ## How to stop analytics
 
-- On a computer: Install the [Google Analytics Opt-out Add-on](https://tools.google.com/dlpage/gaoptout) to stop data from being sent to GA4
+- On a computer: Install the [Google Analytics Opt-out Browser Add-on](https://tools.google.com/dlpage/gaoptout) to stop data from being sent to GA4
 - On a smartphone: Use a browser that supports Global Privacy Control, such as Firefox (Android), DuckDuckGo, or Brave, and turn that setting on
 
 You can view everything on this site even if you stop analytics.

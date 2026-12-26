@@ -26,7 +26,7 @@
 
 ## 如何停止流量分析
 
-- 電腦：安裝 [Google Analytics 不透露資訊瀏覽器外掛程式](https://tools.google.com/dlpage/gaoptout)，即可停止傳送資訊給 GA4
+- 電腦：安裝 [Google Analytics (分析) 不透露資訊瀏覽器外掛程式](https://tools.google.com/dlpage/gaoptout)，即可停止傳送資訊給 GA4
 - 智慧型手機：請使用支援 Global Privacy Control 的瀏覽器（Firefox（Android）、DuckDuckGo、Brave 等），並開啟該設定
 
 即使停止流量分析，仍可瀏覽本網站的所有內容。

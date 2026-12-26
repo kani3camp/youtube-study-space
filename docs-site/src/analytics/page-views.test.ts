@@ -204,6 +204,33 @@ describe('GA4 の停止の印', () => {
 });
 
 describe('動かさないとき', () => {
+	it('記録を渡すときに例外が起きても、停止の印を戻し、その後は送らない', () => {
+		const page = browser();
+		page.open('/docs/a');
+		page.load();
+		const layer = page.win.ossAnalyticsLayer ?? [];
+		const push = layer.push.bind(layer);
+		layer.push = () => {
+			throw new Error('gtag');
+		};
+		page.open('/docs/b');
+		assert.equal(page.win[disabledKey], true);
+		layer.push = push;
+		page.open('/');
+		assert.deepEqual(page.sent(), [`${origin}/docs/a`]);
+	});
+
+	for (const prerendering of [false, true])
+		it(`表示された時点で動かさない閲覧は、描画の前に許可へ変わっても送らない（先読み: ${prerendering}）`, () => {
+			const page = browser({ allowed: false, prerendering });
+			page.view('/docs/a');
+			page.doc.prerendering = false;
+			if (prerendering) page.emit('prerenderingchange');
+			page.state.allowed = true;
+			page.paint();
+			assert.deepEqual([page.scripts, page.commands()], [[], []]);
+		});
+
 	it('何も読み込まず、停止の印を立て、このサイトの Cookie だけを消す', () => {
 		const page = browser({ allowed: false });
 		page.open('/docs/a');
@@ -249,6 +276,10 @@ describe('動かさないとき', () => {
 			assert.deepEqual(page.win.ossAnalyticsLayer, []);
 			assert.equal(page.scripts.length, 1);
 			assert.equal(page.win[disabledKey], true);
+			assert.deepEqual(page.cookies, []);
+			page.state.allowed = false;
+			page.emit('pageshow');
+			assert.equal(page.cookies.length, 2);
 		});
 });
 

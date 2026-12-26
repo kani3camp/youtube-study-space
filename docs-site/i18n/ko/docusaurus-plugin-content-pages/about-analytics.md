@@ -26,7 +26,7 @@
 
 ## 방문 분석을 중지하려면
 
-- PC: [Google 애널리틱스 차단 브라우저 부가기능](https://tools.google.com/dlpage/gaoptout)을 설치하면 GA4로 정보가 전송되지 않게 할 수 있습니다
+- PC: [Google 애널리틱스 차단 브라우저 부가 기능](https://tools.google.com/dlpage/gaoptout)을 설치하면 GA4로 정보가 전송되지 않게 할 수 있습니다
 - 스마트폰: Global Privacy Control을 지원하는 브라우저(Firefox(Android), DuckDuckGo, Brave 등)에서 해당 설정을 켜 주세요
 
 방문 분석을 중지해도 이 사이트의 모든 내용을 볼 수 있습니다.

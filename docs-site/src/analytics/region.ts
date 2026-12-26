@@ -5,7 +5,9 @@
  * 動かしてよい時間帯。日本・韓国・台湾・香港・米国だけを指すと確かめたもの。
  * ここにない名前（知らない名前・`UTC`・`Etc/*` を含む）では動かさない。
  *
- * NOTE: tzdata の zone1970.tab で、対象外の国と同じ組になる時間帯は入れない。
+ * NOTE: tzdata の zone1970.tab で、対象外の国と同じ組になる時間帯は入れない（`region.test.ts` で照らす）。
+ * `Asia/Tokyo` だけは例外。同じ組のオーストラリア（AU）は観測所1か所（Eyre Bird Observatory）
+ * だけで、これを外すと日本の利用者を数えられないため。
  * `America/Phoenix`（とその別名の `US/Arizona`・`MST`）と `America/Puerto_Rico` は、カナダと同じ組。
  * `EST5EDT` や `HST` のような国名のない略号も、どの国の設定か分からないので入れない。
  */
@@ -78,6 +80,8 @@ export const deniedRegions: readonly string[] = [
 	...['IT', 'LV', 'LT', 'LU', 'MT', 'NL', 'PL', 'PT', 'RO', 'SK', 'SI', 'ES', 'SE'],
 	// EU の海外の地域とオーランド諸島
 	...['GP', 'MQ', 'GF', 'MF', 'RE', 'YT', 'AX'],
+	// EU に囲まれた小さな国（アンドラ・モナコ・サンマリノ・バチカン）
+	...['AD', 'MC', 'SM', 'VA'],
 	// EEA（スヴァールバルを含む）
 	...['IS', 'LI', 'NO', 'SJ'],
 	// 英国と周りの地域、スイス、カナダ

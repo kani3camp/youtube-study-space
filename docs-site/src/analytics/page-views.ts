@@ -129,13 +129,18 @@ export function createPageViews(
 			return;
 		}
 		win[DISABLE_KEY] = false;
-		gtag('event', 'page_view', {
-			send_to: MEASUREMENT_ID,
-			page_location: origin + path,
-			page_title: title,
-			page_referrer: '',
-		});
-		win[DISABLE_KEY] = true;
+		try {
+			gtag('event', 'page_view', {
+				send_to: MEASUREMENT_ID,
+				page_location: origin + path,
+				page_title: title,
+				page_referrer: '',
+			});
+		} catch {
+			stop();
+		} finally {
+			win[DISABLE_KEY] = true;
+		}
 	}
 
 	/** ページが表示されたときに呼ぶ。同じページの中の移動（# だけの変化など）では呼ばない。 */
@@ -148,13 +153,15 @@ export function createPageViews(
 					if (token === latest) send(path, doc.title);
 				})
 			);
-		if (doc.prerendering) doc.addEventListener('prerenderingchange', afterPaint, { once: true });
-		else afterPaint();
+		// 表示された時点で動かさない閲覧は、描画を待つ間に設定が変わっても送らない。
+		const shown = () => (allowed() ? afterPaint() : refuse());
+		if (doc.prerendering) doc.addEventListener('prerenderingchange', shown, { once: true });
+		else shown();
 	}
 
 	// 開いたままや「戻る」で再び表示されたときに、設定が変わっていれば止める。
 	const recheck = () => {
-		if (!doc.prerendering && state !== 'stopped' && !allowed()) refuse();
+		if (!doc.prerendering && !allowed()) refuse();
 	};
 	win.addEventListener('pageshow', recheck);
 	doc.addEventListener('visibilitychange', recheck);

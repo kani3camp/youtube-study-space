@@ -51,7 +51,7 @@ type Reply = any;
 
 /** 一時プロファイルの Chrome を1つ動かし、1つのタブを操る。 */
 class Tab {
-	readonly external: { url: string; body: string }[] = [];
+	readonly external: { url: string; body: string; referer: string }[] = [];
 	private readonly profile = mkdtempSync(join(tmpdir(), 'docs-analytics-'));
 	private readonly netLog = join(this.profile, 'net-log.json');
 	private chrome!: ChildProcess;
@@ -134,6 +134,7 @@ class Tab {
 			this.external.push({
 				url: request.url,
 				body: sent.map((bytes) => Buffer.from(bytes, 'base64').toString()).join(''),
+				referer: request.headers.Referer ?? '',
 			});
 			if (url.pathname === '/gtag/js') {
 				status = 200;
@@ -299,15 +300,16 @@ const allowed = (timeZone: string, locale: string): Scenario => ({
 			].map((path) => ['page_view', base + path])
 		);
 		for (const { title, referrer, consent } of views)
-			assert.deepEqual([title !== '', referrer, consent], [true, '', 'G101']);
+			assert.deepEqual([Boolean(title), referrer, consent], [true, '', 'G101']);
 		assert.equal(new Set(views.map(({ title }) => title)).size, 4, '題名が前のページのまま');
-		for (const { url, body } of tab.external) {
+		for (const { url, body, referer } of tab.external) {
 			const { hostname, pathname } = new URL(url);
 			assert.ok(
 				pathname === '/gtag/js' ||
 					/(^|\.)(google-analytics|analytics\.google)\.com$/.test(hostname),
 				`解析のほかの通信: ${url}`
 			);
+			assert.ok(['', `${origin}/`].includes(referer), `参照元のヘッダー: ${referer}`);
 			assert.doesNotMatch(`${url}\n${body}`, /secret|example\.com|no-such-page/);
 		}
 		assert.deepEqual(await tab.cookies(), ['_ga', COOKIE]);
