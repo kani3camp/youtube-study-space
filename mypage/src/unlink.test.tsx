@@ -265,6 +265,45 @@ describe('account unlink', () => {
 		expect(session.signOut).toHaveBeenCalledTimes(1)
 	})
 
+	it('does not read the month while waiting, so removal is reported even during a home refresh', async () => {
+		let homeReads = 0
+		let monthReads = 0
+		const { runtime, router } = await openAccountPage(
+			async () => {
+				await new Promise((resolve) => setTimeout(resolve, 20))
+				return removed()
+			},
+			(path) => {
+				if (path === '/api/mypage/month')
+					return ++monthReads === 1
+						? Response.json(monthFixture)
+						: failure('WEB_ACCOUNT_REQUIRED', 409)
+				return ++homeReads === 1
+					? Response.json(fixture)
+					: new Promise<Response>(() => {})
+			},
+		)
+		await act(async () => runtime.memory.setRouteActive(true))
+		await act(async () => {
+			await vi.waitFor(() =>
+				expect(runtime.months?.getSnapshot().data).not.toBeNull(),
+			)
+		})
+		await act(async () => {
+			void runtime.memory.refresh()
+		})
+		expect(runtime.memory.getSnapshot().busy).toBe(true)
+		await press('連携を解除する')
+		await press('解除する')
+		await act(async () => {
+			await vi.waitFor(() =>
+				expect(router.state.location.pathname).toBe('/login'),
+			)
+		})
+		expect(monthReads).toBe(1)
+		expect(text()).toContain('連携を解除しました')
+	})
+
 	it('resumes the canceled month read when the link could not be removed', async () => {
 		let monthReads = 0
 		const { runtime } = await openAccountPage(

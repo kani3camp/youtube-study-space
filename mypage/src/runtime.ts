@@ -622,7 +622,16 @@ export class BrowserRuntime {
 	async unlink() {
 		const uid = this.session?.currentUID() ?? null
 		if (!uid) return
-		// 先に始めた取得が解除後の拒否を受け取り、期限切れとして案内するのを防ぐ。
+		// 取得が解除後の拒否を受け取り、期限切れとして案内するのを防ぐ。
+		this.months?.pause()
+		try {
+			await this.unlinkAccount(uid)
+		} finally {
+			this.months?.resume()
+		}
+	}
+
+	private async unlinkAccount(uid: string) {
 		this.memory.cancelRefresh()
 		const memoryGeneration = this.memory.generation
 		const signal = new AbortController().signal
@@ -663,10 +672,7 @@ export class BrowserRuntime {
 		const restriction = restrictionFrom(failure)
 		if (restriction) this.memory.restrict(restriction, uid)
 		else if (code === 'AUTH_REQUIRED') await this.memory.logout(code)
-		else {
-			this.months?.resume()
-			throw failure
-		}
+		else throw failure
 	}
 
 	async start(signal: AbortSignal, supportChallenge?: string) {
