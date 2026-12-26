@@ -85,7 +85,8 @@ function VisualMonths({ mode }: { mode: string }) {
 				segment.workName =
 					'途中で省略せずに読めることを確かめる長い作業名'.repeat(5)
 	if (mode === 'long')
-		current.workNames[0].name = 'LongWorkNameWithoutAnySpaces'.repeat(6)
+		current.days[5].segments[0].workName =
+			'LongWorkNameWithoutAnySpaces'.repeat(6)
 	if (mode === 'partial') {
 		const missing = {
 			availability: 'unavailable',
@@ -95,8 +96,6 @@ function VisualMonths({ mode }: { mode: string }) {
 		Object.assign(current, {
 			availability: 'partial',
 			reasonCode: 'DATA_INCONSISTENT',
-			activeDays: null,
-			workNames: [],
 			total: missing,
 		})
 		current.days[2] = { ...current.days[2], ...missing, segments: [] }

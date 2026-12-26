@@ -1,7 +1,6 @@
 package mypage
 
 import (
-	"cmp"
 	"context"
 	"net/http"
 	"slices"
@@ -70,25 +69,18 @@ type MonthDay struct {
 	Segments []MonthSegment `json:"segments"`
 }
 
-type WorkNameTotal struct {
-	Name    string `json:"name"`
-	WorkSec int64  `json:"workSec"`
-}
-
 // MonthResponse のDaysは、月初から集計時点の日までだけを持つ。まだ来ていない日を0として返さない。
-// TotalとActiveDaysとWorkNamesは、全日の記録が揃ったときだけ返す。
+// Totalは、全日の記録が揃ったときだけ値を持つ。
 type MonthResponse struct {
-	GeneratedAt  time.Time       `json:"generatedAt"`
-	Timezone     string          `json:"timezone"`
-	Month        string          `json:"month"`
-	CurrentMonth string          `json:"currentMonth"`
-	FirstMonth   string          `json:"firstMonth"`
-	Availability Availability    `json:"availability"`
-	ReasonCode   *string         `json:"reasonCode"`
-	Total        Metric          `json:"total"`
-	ActiveDays   *int            `json:"activeDays"`
-	WorkNames    []WorkNameTotal `json:"workNames"`
-	Days         []MonthDay      `json:"days"`
+	GeneratedAt  time.Time    `json:"generatedAt"`
+	Timezone     string       `json:"timezone"`
+	Month        string       `json:"month"`
+	CurrentMonth string       `json:"currentMonth"`
+	FirstMonth   string       `json:"firstMonth"`
+	Availability Availability `json:"availability"`
+	ReasonCode   *string      `json:"reasonCode"`
+	Total        Metric       `json:"total"`
+	Days         []MonthDay   `json:"days"`
 }
 
 func monthOf(t time.Time) time.Time {
@@ -158,12 +150,10 @@ func aggregateMonth(s WorkSnapshot, month time.Time, currentMonth string) MonthR
 	response := MonthResponse{
 		GeneratedAt: s.AsOf.UTC(), Timezone: "Asia/Tokyo",
 		Month: month.Format(monthLayout), CurrentMonth: currentMonth, FirstMonth: firstRecordedMonth,
-		WorkNames: []WorkNameTotal{}, Days: []MonthDay{},
+		Days: []MonthDay{},
 	}
 	var metrics []Metric
 	var total int64
-	active := 0
-	names := map[string]int64{}
 	for start := month; start.Before(end); start = start.AddDate(0, 0, 1) {
 		midnight := start.AddDate(0, 0, 1)
 		dayEnd := midnight
@@ -175,14 +165,6 @@ func aggregateMonth(s WorkSnapshot, month time.Time, currentMonth string) MonthR
 		if day.Availability == Available {
 			day.Segments = daySegments(model.spans, start, midnight, dayEnd)
 			total += *day.WorkSec
-			if len(day.Segments) > 0 {
-				active++
-			}
-			for _, segment := range day.Segments {
-				if segment.WorkName != nil {
-					names[*segment.WorkName] += segment.DurationSec
-				}
-			}
 		}
 		response.Days = append(response.Days, day)
 	}
@@ -192,13 +174,6 @@ func aggregateMonth(s WorkSnapshot, month time.Time, currentMonth string) MonthR
 		return response
 	}
 	response.Total = valueMetric(total)
-	response.ActiveDays = &active
-	for name, seconds := range names {
-		response.WorkNames = append(response.WorkNames, WorkNameTotal{Name: name, WorkSec: seconds})
-	}
-	slices.SortFunc(response.WorkNames, func(a, b WorkNameTotal) int {
-		return cmp.Or(cmp.Compare(b.WorkSec, a.WorkSec), cmp.Compare(a.Name, b.Name))
-	})
 	return response
 }
 
@@ -206,7 +181,7 @@ func aggregateMonth(s WorkSnapshot, month time.Time, currentMonth string) MonthR
 func daySegments(spans []workSpan, start, midnight, dayEnd time.Time) []MonthSegment {
 	segments := []MonthSegment{}
 	for _, span := range spans {
-		// 日の合計と同じ切り捨てを使い、区間・作業名・日・月の合計を一致させる。
+		// 日の合計と同じ切り捨てを使い、区間・日・月の合計を一致させる。
 		seconds := secondsWithin(span.Interval, start, dayEnd)
 		if seconds == 0 {
 			continue

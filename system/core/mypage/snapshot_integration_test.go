@@ -318,8 +318,6 @@ func TestReadMonthReturnsOnlyTheUsersSegmentsTouchingThatMonth(t *testing.T) {
 	month := aggregateMonth(s, start, "2026-10")
 	require.Len(t, month.Days, 31)
 	expectSeconds(t, month.Total, 1800+3600)
-	require.Equal(t, 3, *month.ActiveDays)
-	require.Equal(t, []WorkNameTotal{{"out-of-month", 3600}, {"into-month", 1800}}, month.WorkNames)
 }
 
 // monthSegments は合成の区間を書き、終了時に消す。
