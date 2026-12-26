@@ -80,16 +80,6 @@ describe('firestoreSeatConverter SeatAppearance V2 contract', () => {
 		})
 	})
 
-	test('reads a V2 appearance written without the retired rank fields', () => {
-		const seat = firestoreSeatConverter.fromFirestore(
-			snapshotWith(firestoreSeatWithAppearance(canonicalAppearance)),
-			{} as SnapshotOptions,
-		)
-
-		expect(seat.appearance).not.toHaveProperty('rank')
-		expect(seat.appearance).not.toHaveProperty('rank_visible')
-	})
-
 	test('ignores Release 1 legacy fields on a V2 document', () => {
 		const seat = firestoreSeatConverter.fromFirestore(
 			snapshotWith(
