@@ -32,7 +32,7 @@ func (app *WorkspaceApp) ShowUserInfo(ctx context.Context, infoOption *utils.Inf
 			return fmt.Errorf("in app.Repository.ReadUser: %w", err)
 		}
 
-		// 連続日数は、詳細（d）の指定にかかわらず出す。連続していない利用者には「なし」と出す。
+		// 連続日数は、詳細（d）の指定にかかわらず出す。連続していない利用者には、連続日数の項目を出さない。
 		// 最後に活動した日が昨日なら昨日までを数える（今日はまだ来ていないだけで、連続は切れていない）。
 		now := app.currentTime()
 		streakDays := 0
@@ -46,8 +46,6 @@ func (app *WorkspaceApp) ShowUserInfo(ctx context.Context, infoOption *utils.Inf
 		}
 		if streakDays > 0 {
 			replyMessage += i18nmsg.CommandUserInfoStreak(streakDays)
-		} else {
-			replyMessage += i18nmsg.CommandUserInfoStreakNone()
 		}
 
 		if infoOption.ShowDetails {
