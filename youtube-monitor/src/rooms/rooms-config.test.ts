@@ -36,7 +36,7 @@ test('PROD general basic rooms keep their order and seat counts, and winter cafe
 		'camp',
 		'cafeRainy',
 		'anonymous1',
-		'christmasTrain',
+		'freepik8',
 		'moonNight1',
 		'moonNight2',
 	])
@@ -48,9 +48,20 @@ test('PROD general basic rooms keep their order and seat counts, and winter cafe
 	).toEqual([42, 9, 11, 39, 12, 12, 12, 15])
 })
 
-test('PROD does not use the sail loft, which is tried only in DEV', () => {
-	expect(Object.values(roomConfigs.PROD).flat()).not.toContain('sailLoft')
+// 季節の部屋は、定義と画像を次の季節のために残し、部屋の構成からだけ外す。
+test('Christmas train stays registered but is not used by any room configuration', () => {
+	expect(runtimeRoomIds).toContain('christmasTrain')
+	for (const config of Object.values(roomConfigs)) {
+		expect(Object.values(config).flat()).not.toContain('christmasTrain')
+	}
 })
+
+test.each(['sailLoft', 'rainStudy'])(
+	'PROD does not use %s, which is tried only in DEV',
+	(roomId) => {
+		expect(Object.values(roomConfigs.PROD).flat()).not.toContain(roomId)
+	},
+)
 
 describe('getAllRooms', () => {
 	afterEach(() => vi.unstubAllEnvs())

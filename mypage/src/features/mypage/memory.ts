@@ -210,8 +210,12 @@ export class MyPageMemory {
 	// 日付依存の集計（summary・recent）を同期済みとみなすJST日付。
 	private syncedDate: string | null = null
 	// 集計が欠けた全項目取得の記録。dateは取得を始めた時点のブラウザ時計のJST日付。
-	private dayDataMiss: { date: string; count: number; retryAt: number } | null =
-		null
+	private dayDataMiss: {
+		date: string
+		count: number
+		retryAt: number
+		retryMonoAt: number
+	} | null = null
 	private pendingManual = false
 	private ignoreAuthUntilSignedOut = false
 	private lastManual = Number.NEGATIVE_INFINITY
@@ -219,6 +223,8 @@ export class MyPageMemory {
 	// retryAtと同じ待機を、端末の時計に左右されないperformance.now()基準で持つ。
 	private retryMonoAt = 0
 	private automaticRetryAt = 0
+	// automaticRetryAtと同じ待機を、performance.now()基準で持つ。
+	private automaticRetryMonoAt = 0
 	private retryUID: string | null = null
 
 	private load: Loader
@@ -245,10 +251,10 @@ export class MyPageMemory {
 	// 429の待機の残り（ミリ秒）。端末の時計を戻されても、待機の長さ以上は待たせない。
 	// 時計を進められた場合は、壁時計の側が先に尽きる。
 	private rateWaitRemaining() {
-		return Math.min(
-			this.retryAt - this.now(),
-			this.retryMonoAt - performance.now(),
-		)
+		return this.waitRemaining(this.retryAt, this.retryMonoAt)
+	}
+	private waitRemaining(at: number, monoAt: number) {
+		return Math.min(at - this.now(), monoAt - performance.now())
 	}
 	get generation() {
 		return this.epoch
@@ -472,15 +478,18 @@ export class MyPageMemory {
 	private recordDayDataMiss(date: string) {
 		const count =
 			this.dayDataMiss?.date === date ? this.dayDataMiss.count + 1 : 1
-		const delay = Math.min(
-			DAY_DATA_RETRY_MAX_MS,
-			VISIBLE_POLL_INTERVAL_MS * 2 ** Math.max(0, count - 2),
-		)
+		// 定期取得のタイマーがわずかに早く動いても、その回で取り直せるようにする。
+		const wait =
+			Math.min(
+				DAY_DATA_RETRY_MAX_MS,
+				VISIBLE_POLL_INTERVAL_MS * 2 ** Math.max(0, count - 2),
+			) -
+			VISIBLE_POLL_INTERVAL_MS / 2
 		this.dayDataMiss = {
 			date,
 			count,
-			// 定期取得のタイマーがわずかに早く動いても、その回で取り直せるようにする。
-			retryAt: this.now() + delay - VISIBLE_POLL_INTERVAL_MS / 2,
+			retryAt: this.now() + wait,
+			retryMonoAt: performance.now() + wait,
 		}
 	}
 
@@ -500,7 +509,9 @@ export class MyPageMemory {
 		}
 		const remaining = Math.max(
 			this.rateWaitRemaining(),
-			manual ? Number.NEGATIVE_INFINITY : this.automaticRetryAt - this.now(),
+			manual
+				? Number.NEGATIVE_INFINITY
+				: this.waitRemaining(this.automaticRetryAt, this.automaticRetryMonoAt),
 		)
 		if (remaining > 0) {
 			this.schedule(remaining)
@@ -521,7 +532,10 @@ export class MyPageMemory {
 			this.state.data !== null &&
 			(this.syncedDate === requestDate ||
 				(this.dayDataMiss?.date === requestDate &&
-					this.now() < this.dayDataMiss.retryAt))
+					this.waitRemaining(
+						this.dayDataMiss.retryAt,
+						this.dayDataMiss.retryMonoAt,
+					) > 0))
 		if (this.timer !== null) clearTimeout(this.timer)
 		this.timer = null
 		const uid = this.uid
@@ -656,6 +670,7 @@ export class MyPageMemory {
 				delay = Math.max(delay, cooldown)
 			}
 			this.automaticRetryAt = this.now() + delay
+			this.automaticRetryMonoAt = performance.now() + delay
 			this.publish({
 				...this.state,
 				error:
