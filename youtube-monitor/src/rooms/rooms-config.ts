@@ -55,7 +55,13 @@ export const roomConfigs = {
 		],
 	},
 	DEV: {
-		generalBasicRooms: ['cafeWinterNight', 'moonNight2', 'sailLoft'],
+		// sculptureHall は、本番で使うかが決まるまでテスト配信で確かめるために足している。決まったら外す。
+		generalBasicRooms: [
+			'cafeWinterNight',
+			'moonNight2',
+			'sailLoft',
+			'sculptureHall',
+		],
 		generalTemporaryRooms: ['cafeWinterNight', 'moonNight2', 'sailLoft'],
 		// DEV のテスト配信のメンバー限定ルームは、Bot を DEV_TREAT_ALL_CHAT_AS_MEMBERS=true で起動したときだけ、オーナー以外も入室できる。
 		// 起動していない間はオーナー以外が入室できないため、いつも使う基本ルームは 1 部屋だけにする。rainStudy は、本番で使うかが決まるまでテスト配信で確かめるために足している。決まったら外す。

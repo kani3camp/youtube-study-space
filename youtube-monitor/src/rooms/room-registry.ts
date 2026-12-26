@@ -36,6 +36,7 @@ import { oneSeatRoom } from './layouts/one-seat-room'
 import { RainStudyRoom } from './layouts/rain-study-room'
 import { ResortSeaRoom } from './layouts/resort-sea-room'
 import { SailLoftRoom } from './layouts/sail-loft-room'
+import { SculptureHallRoom } from './layouts/sculpture-hall-room'
 import { SeaOfSeatRoom } from './layouts/sea-of-seat-room'
 import { SimpleRoom } from './layouts/simple-room'
 import { takochanRoom } from './layouts/takochan-room'
@@ -110,6 +111,7 @@ export const roomRegistry = {
 	oneSeat: { displayName: 'One Seat', layout: oneSeatRoom },
 	rainStudy: { displayName: 'Rain Study', layout: RainStudyRoom },
 	sailLoft: { displayName: 'Sail Loft', layout: SailLoftRoom },
+	sculptureHall: { displayName: 'Sculpture Hall', layout: SculptureHallRoom },
 	seaOfSeat: { displayName: 'Sea of Seat', layout: SeaOfSeatRoom },
 	simple: { displayName: 'Simple', layout: SimpleRoom },
 	takochan: { displayName: 'Takochan', layout: takochanRoom },

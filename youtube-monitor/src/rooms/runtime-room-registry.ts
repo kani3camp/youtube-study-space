@@ -12,6 +12,7 @@ export const runtimeRoomIds = [
 	'cafeWinterNight',
 	'christmasTrain',
 	'sailLoft',
+	'sculptureHall',
 	'chabio1',
 	'freepik3',
 	'freepik5',
