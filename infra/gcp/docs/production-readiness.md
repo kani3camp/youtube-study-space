@@ -266,7 +266,7 @@ gcloud storage buckets describe "$bucket" --raw --format=json >"$work/bucket.jso
 gcloud storage ls --all-versions --json "$bucket/**" >"$work/objects.json"
 gcloud storage ls --all-versions "$bucket/**" >"$work/names.txt"
 python3 - "$work" <<'PY'
-import collections, json, pathlib, re, sys
+import collections, datetime, json, pathlib, re, sys
 work = pathlib.Path(sys.argv[1])
 bucket = json.loads((work / "bucket.json").read_text())
 objects = [item.get("metadata", {}) for item in json.loads((work / "objects.json").read_text())]
@@ -292,6 +292,10 @@ print("クラスごと:", dict(collections.Counter(o.get("storageClass") for o i
 for kind in sorted({o.get("storageClass") or "不明" for o in objects}):
     created = sorted(o["timeCreated"] for o in objects if o.get("storageClass") == kind and o.get("timeCreated"))
     print(kind, "最古:", created[0] if created else "不明", "最新:", created[-1] if created else "不明")
+now = datetime.datetime.now(datetime.timezone.utc)
+ages = [now - datetime.datetime.fromisoformat(o["timeCreated"]) for o in objects if o.get("timeCreated")]
+for days in (14, 22):
+    print(f"{days}日を過ぎた件数:", sum(age > datetime.timedelta(days=days) for age in ages))
 print("書き出し以外の名前:", sum(not export.match(o.get("name", "")) for o in objects))
 found = [reason for reason, hit in stop.items() if hit]
 sys.exit("停止: " + " / ".join(found) if found else 0)
@@ -305,7 +309,7 @@ echo '確認の処理は最後まで終わりました'
 | 段階 | 進んでよい条件 |
 | --- | --- |
 | `new_exports` | 既定クラスが `COLDLINE`、`STANDARD` が0件、lifecycle が空 |
-| `all_exports` | 書き出し以外の名前が0件、lifecycle が「`STANDARD` を14日で削除」の1件だけ、承認を得た件数・最古の日時と一致 |
+| `all_exports` | 書き出し以外の名前が0件、lifecycle が「`STANDARD` を14日で削除」の1件だけ、14日を過ぎた件数と最古の日時が、承認を得た内容と合う（承認の後に14日を過ぎた分は増える） |
 
 - `off` に戻してから `new_exports` を再開するときも、同じ確認をします。前回作られた `STANDARD` の書き出しが残っていれば、再開した時点で対象になるため、進みません。残りをどう扱うかを先に決めます。
 - soft delete 中のオブジェクトは、上の一覧に出ません。[生チャットの手順](../../../docs/privacy/raw-live-chat-archive-retirement-runbook.md#gcs-の-soft-delete-中オブジェクト)と同じ方法（`gcloud storage ls --soft-deleted --exhaustive`）で別に数えます。0件のときもコマンドが失敗で終わることがあるため、失敗を0件とみなしません。
