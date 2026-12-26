@@ -191,11 +191,6 @@ func CommandUserInfoStreak(days int) string {
 	return engine.TranslateDefault("command-user-info:streak", days)
 }
 
-// CommandUserInfoStreakNone: key "command-user-info:streak-none"
-func CommandUserInfoStreakNone() string {
-	return engine.TranslateDefault("command-user-info:streak-none")
-}
-
 // CommandUserInfoDefaultWorkOff: key "command-user-info:default-work-off"
 func CommandUserInfoDefaultWorkOff() string {
 	return engine.TranslateDefault("command-user-info:default-work-off")
@@ -269,6 +264,11 @@ func CommandKickKick(username string, seat string, targetUser string) string {
 // CommandBlockBlock: key "command-block:block"
 func CommandBlockBlock(username string, seat string, targetUser string) string {
 	return engine.TranslateDefault("command-block:block", username, seat, targetUser)
+}
+
+// CommandMyGuide: key "command-my:guide"
+func CommandMyGuide(username string, infoCommand string, myCommand string) string {
+	return engine.TranslateDefault("command-my:guide", username, infoCommand, myCommand)
 }
 
 // CommandMyResetDefaultWork: key "command-my:reset-default-work"

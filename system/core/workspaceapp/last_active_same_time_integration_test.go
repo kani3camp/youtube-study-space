@@ -87,7 +87,7 @@ func TestStreakOfUserWithSameEnteredAndExitedTime(t *testing.T) {
 
 		*now = day3
 		require.NoError(t, app.ShowUserInfo(ctx, &utils.InfoOption{}))
-		assert.Contains(t, lastReply(app), "連続日数：なし")
+		assert.NotContains(t, lastReply(app), "連続")
 		require.NoError(t, app.UpdateUserRP(ctx, userID, *now))
 
 		user = readUser(t, repo)

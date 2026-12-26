@@ -42,7 +42,7 @@ func TestSystem_ShowUserInfo(t *testing.T) {
 		{
 			name:                 "連続していない利用者（退室時）",
 			infoOption:           utils.InfoOption{},
-			expectedReplyMessage: "@テストユーザー さん ［⏱️本日の作業時間：0分］ ［📊累計作業時間：0分］［🏃連続日数：なし］",
+			expectedReplyMessage: "@テストユーザー さん ［⏱️本日の作業時間：0分］ ［📊累計作業時間：0分］",
 		},
 		{
 			name:       "連続していない利用者（入室時）",
@@ -55,7 +55,7 @@ func TestSystem_ShowUserInfo(t *testing.T) {
 				CurrentStateStartedAt:   fixedNow.Add(-10 * time.Minute),
 				CurrentSegmentStartedAt: fixedNow.Add(-10 * time.Minute),
 			},
-			expectedReplyMessage: "@テストユーザー さん ［⏱️本日の作業時間：10分］ ［📊累計作業時間：10分］［🏃連続日数：なし］",
+			expectedReplyMessage: "@テストユーザー さん ［⏱️本日の作業時間：10分］ ［📊累計作業時間：10分］",
 		},
 		{
 			name:       "詳細（d）なしでも連続日数を出す",
@@ -137,7 +137,7 @@ func TestSystem_ShowUserInfo(t *testing.T) {
 			expectedReplyMessage: "@テストユーザー さん ［⏱️本日の作業時間：0分］ ［📊累計作業時間：0分］［🏃連続2日目］",
 		},
 		{
-			name:       "一昨日以前が最後なら、連続の状態が残っていても「なし」と出す",
+			name:       "一昨日以前が最後なら、連続の状態が残っていても連続日数を出さない",
 			infoOption: utils.InfoOption{},
 			userDoc: repository.UserDoc{
 				IsContinuousActive:          true,
@@ -145,7 +145,7 @@ func TestSystem_ShowUserInfo(t *testing.T) {
 				LastEntered:                 time.Date(2025, time.December, 29, 20, 0, 0, 0, jst),
 				LastExited:                  time.Date(2025, time.December, 29, 22, 0, 0, 0, jst),
 			},
-			expectedReplyMessage: "@テストユーザー さん ［⏱️本日の作業時間：0分］ ［📊累計作業時間：0分］［🏃連続日数：なし］",
+			expectedReplyMessage: "@テストユーザー さん ［⏱️本日の作業時間：0分］ ［📊累計作業時間：0分］",
 		},
 		{
 			name:       "詳細（d）には、連続日数のほかにランク表示の行を出さない",
@@ -165,12 +165,12 @@ func TestSystem_ShowUserInfo(t *testing.T) {
 				"［⏱️デフォルト作業時間：60分］［🎨お気に入りカラー：ピンク］［📅登録日：2025年12月01日］",
 		},
 		{
-			name:       "詳細（d）でも連続していない利用者には「なし」と出す",
+			name:       "詳細（d）でも連続していない利用者には連続日数を出さない",
 			infoOption: utils.InfoOption{ShowDetails: true},
 			userDoc: repository.UserDoc{
 				RegistrationDate: time.Date(2025, time.December, 1, 12, 0, 0, 0, jst),
 			},
-			expectedReplyMessage: "@テストユーザー さん ［⏱️本日の作業時間：0分］ ［📊累計作業時間：0分］［🏃連続日数：なし］" +
+			expectedReplyMessage: "@テストユーザー さん ［⏱️本日の作業時間：0分］ ［📊累計作業時間：0分］" +
 				"［⏱️デフォルト作業時間：なし］［🎨お気に入りカラー：なし］［📅登録日：2025年12月01日］",
 		},
 	}

@@ -783,6 +783,10 @@ func (app *WorkspaceApp) executeCommand(ctx context.Context, commandDetails *uti
 	case utils.Info:
 		return app.ShowUserInfo(ctx, &commandDetails.InfoOption)
 	case utils.My:
+		if commandDetails.MyHasNoArgs {
+			app.MessageToLiveChat(ctx, i18nmsg.CommandMyGuide(app.ProcessedUserDisplayName, utils.InfoCommand, utils.MyCommand))
+			return nil
+		}
 		return app.My(ctx, commandDetails.MyOptions)
 	case utils.Change:
 		return app.Change(ctx, &commandDetails.ChangeOption)

@@ -65,6 +65,7 @@ func TestParseMy(t *testing.T) {
 			Output: &CommandDetails{
 				CommandType: My,
 				MyOptions:   []MyOption{},
+				MyHasNoArgs: true,
 			},
 		},
 		{
@@ -231,6 +232,7 @@ func TestParseMy(t *testing.T) {
 			Output: &CommandDetails{
 				CommandType: My,
 				MyOptions:   []MyOption{},
+				MyHasNoArgs: true,
 			},
 		},
 		{
@@ -240,6 +242,7 @@ func TestParseMy(t *testing.T) {
 			Output: &CommandDetails{
 				CommandType: My,
 				MyOptions:   []MyOption{},
+				MyHasNoArgs: true,
 			},
 		},
 		{

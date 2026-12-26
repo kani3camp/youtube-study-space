@@ -5,6 +5,7 @@ type CommandDetails struct {
 	InOption     InOption
 	InfoOption   InfoOption
 	MyOptions    []MyOption
+	MyHasNoArgs  bool // 項目を何も付けない「!my」。知らない項目だけを付けたものは含めない
 	SeatOption   SeatOption
 	KickOption   KickOption
 	CheckOption  CheckOption

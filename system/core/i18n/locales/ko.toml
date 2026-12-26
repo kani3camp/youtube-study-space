@@ -56,7 +56,6 @@
 [command-user-info]
 "base" = "@{0} 님 ［⏱️오늘의 작업 시간: {1}] ［📊총 작업 시간: {2}]" # 0: Username, 1: Daily Total Time, 2: Total Time
 "streak" = "［🏃연속 {0}일째］" # 0: 연속 며칠째인지(일본 시간의 날짜로 센다)
-"streak-none" = "［🏃연속 일수: 없음］"
 "default-work-off" = "［⏱️기본 작업 시간: 없음］"
 "default-work" = "［⏱️기본 작업 시간: {0}분］" # 0: Value
 "favorite-color-off" = "［🎨좋아하는 색상: 없음］"
@@ -84,6 +83,8 @@
 "block" = "@{0} 님, {1}번 좌석의 {2}님을 차단합니다 🚫"  # 0: UserName, 1: seatID, 2: TargetUserName
 
 [command-my]
+# 항목 없이 보낸 「!my」에 대한 안내: 0: Username, 1: InfoCommand, 2: MyCommand
+"guide" = "@{0} 님, 기록을 볼 때는 「{1}」, 설정(평소 작업 시간 등)을 바꿀 때는 「{2} min 60」처럼 보내 주세요📊"
 "reset-default-work" = "기본 작업 시간을 리셋했습니다 🔄"
 "set-default-work" = "기본 작업 시간을 {0}분으로 설정했습니다 ⏱️" # 0: Status
 "reset-favorite-color" = "선호 색상을 리셋했습니다 🎨"
