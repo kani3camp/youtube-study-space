@@ -9,6 +9,11 @@ from pathlib import Path
 from terraform_plan_summary import build_summary
 
 ROOT = Path(__file__).resolve().parents[2]
+# Rejected-input runs also emit a (partial) plan; only the accepted ones own a bucket.
+ACCEPTED_RUNS = (
+    "development_preserves_data_boundary", "production_preserves_retention_and_region",
+    "expiration_can_spare_other_storage_classes", "expiration_accepts_a_30_day_total",
+)
 
 
 def main():
@@ -21,10 +26,10 @@ def main():
             result = subprocess.run(["terraform", f"-chdir={target}", *args], capture_output=True, text=True)
             if result.returncode:
                 raise SystemExit("Backup bucket contracts failed; raw plan suppressed.")
-        plans = [event["test_plan"] for line in result.stdout.splitlines() if (event := json.loads(line)).get("type") == "test_plan"]
-        assert len(plans) == 2
-        for plan in plans:
-            summary = build_summary(plan, environment="dev", git_sha="0" * 40, policy="import-only")
+        plans = {event["@testrun"]: event["test_plan"] for line in result.stdout.splitlines()
+                 if (event := json.loads(line)).get("type") == "test_plan"}
+        for run in ACCEPTED_RUNS:
+            summary = build_summary(plans[run], environment="dev", git_sha="0" * 40, policy="import-only")
             assert summary["counts"]["create"] == 1 and not summary["policy_passed"]
             assert len(summary["resources"]) == 1 and summary["resources"][0]["address"] == "google_storage_bucket.retained"
         # Mechanical guard: destroying retained data must never become an option.

@@ -241,6 +241,10 @@ MyPage の公開メタデータを削除する 2 つの Cloud Run Job（`mypage-
 - **足した権限を外す**: 入力が `false` で、取り込みも済んでいないことを確かめ、同じロールに `--remove-permissions=logging.exclusions.get` を実行します。取り込み後は refresh に必要なので外しません。
 - **取り込み後に除外が Terraform の外で変わった・消えた**: Plan が停止します。説明文も含めて、元の内容に手で戻します。
 
+## 本番のバックアップの保持期間
+
+書き出し先バケットの自動削除と、Firestore の日次バックアップの保持日数は、本番の `normal.tfvars.json` の値で段階的に切り替えます。既定では何も変わりません。古い書き出しの削除は別の段階で、個別の承認が要ります。確認するコマンドと順番は[手順](docs/production-readiness.md#本番のバックアップの保持期間を短くする)を参照してください。
+
 ## 完了済み移行経路の撤去
 
 既存資源の取り込みはDEV・PRODとも完了しています。[Issue #1191](https://github.com/kani3camp/youtube-study-space/issues/1191)に実行記録を残し、

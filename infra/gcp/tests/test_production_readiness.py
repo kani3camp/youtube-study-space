@@ -220,6 +220,26 @@ class ProductionMockPlanTest(unittest.TestCase):
             else:
                 self.assertFalse(any("description" in field for field in schema))
 
+    def test_bucket_expiration_covers_older_exports_only_in_its_last_stage(self):
+        address = self.EXISTING_ADDRESSES["backup_bucket"]
+        conditions = {}
+        for run in ("one_existing_backup_bucket", "backup_bucket_expiration_spares_older_exports",
+                    "backup_bucket_expiration_then_covers_older_exports"):
+            bucket = next(item["change"]["after"] for item in self.plans[run]["resource_changes"]
+                          if item["address"] == address)
+            conditions[run] = [(rule["action"][0]["type"], rule["condition"][0]["age"],
+                                rule["condition"][0]["matches_storage_class"] or [])
+                               for rule in bucket["lifecycle_rule"]]
+            if run != "one_existing_backup_bucket":
+                self.assertEqual(bucket["storage_class"], "STANDARD")
+                self.assertEqual(bucket["retention_policy"], [{"retention_period": "1209600", "is_locked": False}])
+                self.assertEqual(bucket["soft_delete_policy"][0]["retention_duration_seconds"], 604800)
+        self.assertEqual(conditions, {
+            "one_existing_backup_bucket": [],
+            "backup_bucket_expiration_spares_older_exports": [("Delete", 14, ["STANDARD"])],
+            "backup_bucket_expiration_then_covers_older_exports": [("Delete", 14, [])],
+        })
+
     def test_export_chain_uses_existing_names_and_production_runtime_settings(self):
         function = self.existing_change("export_function")["after"]
         self.assertEqual((function["name"], function["runtime"], function["entry_point"]),

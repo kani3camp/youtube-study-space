@@ -16,6 +16,36 @@ variable "retention_policy" {
   default = null
 }
 variable "soft_delete_seconds" { type = number }
+variable "expire_after_days" {
+  description = "Age in days at which exports are deleted automatically. null keeps them until deleted by hand."
+  type        = number
+  default     = null
+  validation {
+    condition     = var.expire_after_days == null ? true : var.expire_after_days >= 1 && floor(var.expire_after_days) == var.expire_after_days
+    error_message = "Expiration must be a positive whole number of days."
+  }
+  validation {
+    condition = var.expire_after_days == null || var.retention_policy == null ? true : (
+      var.retention_policy.seconds <= var.expire_after_days * 86400
+    )
+    error_message = "The retention policy must not outlast expiration; it would keep exports longer than declared."
+  }
+  # One extra day covers the asynchronous lifecycle run; soft delete starts after it.
+  validation {
+    condition     = var.expire_after_days == null ? true : (var.expire_after_days + 1) * 86400 + var.soft_delete_seconds <= 30 * 86400
+    error_message = "Expiration, one day of lifecycle delay and soft delete must total at most 30 days."
+  }
+}
+variable "expire_storage_classes" {
+  description = "Limit expiration to these storage classes. Empty means every object in the bucket."
+  type        = list(string)
+  default     = []
+  nullable    = false
+  validation {
+    condition     = length(var.expire_storage_classes) == 0 || var.expire_after_days != null
+    error_message = "Storage classes limit an expiration rule; set expire_after_days as well."
+  }
+}
 
 resource "google_storage_bucket" "retained" {
   project                     = var.project_id
@@ -36,6 +66,29 @@ resource "google_storage_bucket" "retained" {
     content {
       retention_period = retention_policy.value.seconds
       is_locked        = retention_policy.value.locked
+    }
+  }
+  dynamic "lifecycle_rule" {
+    for_each = var.expire_after_days == null ? [] : [var.expire_after_days]
+    content {
+      action { type = "Delete" }
+      condition {
+        age = lifecycle_rule.value
+        # NOTE: The provider reads every unused condition back as its zero value.
+        # Declare them all, or the refresh after an apply reports drift and the
+        # normal Plan stops.
+        with_state                              = "ANY"
+        num_newer_versions                      = 0
+        days_since_custom_time                  = 0
+        days_since_noncurrent_time              = 0
+        size_above_bytes                        = 0
+        size_below_bytes                        = 0
+        send_age_if_zero                        = false
+        send_num_newer_versions_if_zero         = false
+        send_days_since_custom_time_if_zero     = false
+        send_days_since_noncurrent_time_if_zero = false
+        matches_storage_class                   = var.expire_storage_classes
+      }
     }
   }
   lifecycle {

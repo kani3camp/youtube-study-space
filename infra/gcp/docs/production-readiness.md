@@ -225,6 +225,45 @@ legacy quotaの作成用opt-inはcreateを提案するため、import準備や�
 採用したchannelは、MyPageのメタデータ削除のアラートの通知先にもなります。このアラートの作成も採用の事後no-opの後の別の通常変更で、最初の `run` の成功の後に `mypage_metadata_cleanup_alerts_enabled=true` を記載して行います（[手順](../README.md#mypage-メタデータ削除のアラート)）。採用前に記載すると、入力の検証か、採用をほかの変更と同じPlanに混ぜない検査で停止します。
 #983/#1165/#1166は別Issue、D01のholdはこのscope外です。
 
+## 本番のバックアップの保持期間を短くする
+
+保持期間は、本番の `normal.tfvars.json` に書く、秘密ではない2つの値で切り替えます。どちらも既定では何も変えず、managed入力の観測値をそのまま使います。1つの変更（PRとApply）で動かす値は1つ、進める段階も1つにします。managed入力の `backup_bucket` と `backup_schedule` は切り替え前の観測値のまま残します。古い書き出しの見分けと、元へ戻す値に使うためです。
+
+| 値 | 変わること | 元に戻せるか |
+| --- | --- | --- |
+| `backup_bucket_expiration = "new_exports"` | 書き出し先バケットの既定クラスを `STANDARD`、保持ポリシーを14日（ロックなし）にし、`STANDARD` のオブジェクトだけを作成から14日で自動削除する。soft delete は7日 | 設定は `off` で戻せる。削除されたオブジェクトは7日以内だけ復元できる |
+| `backup_bucket_expiration = "all_exports"` | 自動削除の対象を、それより前の書き出しを含む全オブジェクトへ広げる。14日を過ぎたものは**まとめて削除される** | **7日を過ぎると戻せない** |
+| `native_backup_retention_days = 14` | Firestore の日次バックアップのうち、これから作る分の保持日数 | 設定は戻せる。期限で消えたバックアップは戻せない |
+
+書き出しは、作成から14日で削除の対象になり、その後 soft delete に7日残ります。自動削除は非同期で、遅れの上限は公開されていません。遅れを1日と見込むと最長22日です。モジュールは、この合計が30日を超える設定を拒否します。
+
+### 切り替える前の確認
+
+値を読むだけの操作です。オブジェクト名は公開の場所へ出さず、件数だけを残します。
+
+```sh
+# 保持ポリシー（ロックの有無）、既定クラス、soft delete、versioning、既存の lifecycle
+gcloud storage buckets describe gs://<bucket> --format="json(retention_policy,default_storage_class,soft_delete_policy,versioning_enabled,lifecycle_config,default_event_based_hold)"
+# クラスごとの件数。STANDARD が1件でもあれば new_exports へ進まない
+gcloud storage objects list "gs://<bucket>/**" --format="value(storage_class)" | sort | uniq -c
+# 日次バックアップの保持日数と、残っている分の期限
+gcloud firestore backups schedules list --database="(default)" --project=<project>
+gcloud firestore backups list --project=<project> --format="table(snapshotTime,expireTime,state)"
+```
+
+ロック済みの保持ポリシーは短くできません。managed入力でロック済み、または元のクラスが `STANDARD` の場合は、入力の検証で停止します。
+
+### 切り替えの順番
+
+1. `backup_bucket_expiration = "new_exports"` を適用する。Planは当該バケットの `update` 1件だけであることを確かめる。
+2. 翌日の書き出しが `STANDARD` で作られたことを確かめる。15日目以降に、最初の `STANDARD` の書き出しが消え、それより前の書き出しの件数が変わっていないことを確かめる。
+3. 古い書き出しを消してよいと、オーナーが個別に承認した後だけ、`"all_exports"` を別の変更で適用する。承認は1の承認とは別に取る。最低保存期間（COLDLINEは90日）に満たないオブジェクトには、早期削除の料金がかかる。
+4. 3の適用から9日以降に、作成から22日を超えたオブジェクトが、soft delete を含めて残っていないことを確かめる。
+
+`native_backup_retention_days` は、Apply identityに `datastore.backupSchedules.update` がある場合だけ適用できます。通常の権限カタログには含まれないので、先に独立した権限審査を通します。既存のバックアップの期限は `expireTime` で確かめます。
+
+利用者向けの文書に載せる保存日数は、4と、日次バックアップの期限の確認が済んだ後に合わせます。
+
 ## Offline backend proposal
 
 [production_backend_packet.py](../scripts/production_backend_packet.py) はcloud API/CLIを呼ばず、

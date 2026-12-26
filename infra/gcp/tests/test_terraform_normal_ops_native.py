@@ -15,6 +15,7 @@ import tempfile
 from threading import Thread
 import unittest
 from unittest.mock import patch
+from urllib.parse import unquote
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
 import terraform_normal_ops as ops
@@ -160,6 +161,144 @@ resource "google_pubsub_topic" "probe" {
             self.assertEqual(topics, {})
             self.assertEqual([m for m, _ in requests if m != 'GET'], ['PUT', 'PATCH', 'DELETE', 'PUT', 'DELETE'])
             self.assertEqual(json.loads((root / 'terraform.tfstate').read_text())['resources'], [])
+
+    def test_backup_retention_changes_update_in_place_and_reach_noop(self):
+        """Pinned provider against loopback Storage/Firestore APIs, starting from observed settings."""
+        bucket_name = 'fixture-retained-backup'
+        schedule_name = f'projects/{ops.PROJECT}/databases/(default)/backupSchedules/00000000-0000-4000-8000-000000000001'
+        bucket, schedule, writes = {}, {}, []
+
+        class API(BaseHTTPRequestHandler):
+            def log_message(self, *_):
+                pass
+
+            def reply(self, value, status=200):
+                raw = json.dumps(value).encode()
+                self.send_response(status)
+                self.send_header('Content-Type', 'application/json')
+                self.send_header('Content-Length', str(len(raw)))
+                self.end_headers(); self.wfile.write(raw)
+
+            def value(self):
+                return json.loads(self.rfile.read(int(self.headers['Content-Length'])))
+
+            def do_GET(self):
+                path = unquote(self.path.split('?', 1)[0])
+                found = bucket if path.endswith('/b/' + bucket_name) else schedule if path.endswith(schedule_name) else None
+                self.reply(found or {'error': {'code': 404}}, 200 if found else 404)
+
+            def do_POST(self):
+                value = self.value()
+                if '/backupSchedules' in unquote(self.path):
+                    schedule.update(value, name=schedule_name)
+                    writes.append('schedule'); self.reply(schedule)
+                else:
+                    bucket.update(value, id=bucket_name, projectNumber='1')
+                    writes.append('bucket'); self.reply(bucket)
+
+            def do_PATCH(self):
+                kind = 'schedule' if '/backupSchedules/' in unquote(self.path) else 'bucket'
+                target = schedule if kind == 'schedule' else bucket
+                for key, item in self.value().items():
+                    if item is None:
+                        target.pop(key, None)
+                    else:
+                        target[key] = item
+                writes.append(kind); self.reply(target)
+
+            def do_CONNECT(self):
+                self.reply({'error': 'external egress denied'}, 403)
+
+            do_DELETE = do_PUT = do_CONNECT
+
+        server = HTTPServer(('127.0.0.1', 0), API)
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        Thread(target=server.serve_forever, daemon=True).start()
+        endpoint = f'http://127.0.0.1:{server.server_port}/'
+        with tempfile.TemporaryDirectory(prefix='backup-retention-native-') as directory:
+            root = Path(directory)
+            shutil.copyfile(ops.REPO / 'infra/gcp/environments/prod/.terraform.lock.hcl', root / '.terraform.lock.hcl')
+            shutil.copytree(ops.REPO / 'infra/gcp/modules/retained-backup-bucket', root / 'bucket',
+                            ignore=shutil.ignore_patterns('.terraform', '.terraform.lock.hcl', 'tests'))
+            cli = root / 'terraform.rc'
+            cli.write_text('disable_checkpoint = true\n')
+            clean = {'PATH': os.environ.get('PATH', os.defpath), 'HOME': directory,
+                'TMPDIR': directory, 'TF_CLI_CONFIG_FILE': str(cli), 'TF_INPUT': 'false',
+                'TF_IN_AUTOMATION': 'true', 'CHECKPOINT_DISABLE': '1',
+                'NO_PROXY': '127.0.0.1,localhost', 'no_proxy': '127.0.0.1,localhost'}
+            # The production root's own stage logic, without its private inputs, imports or backend.
+            source = (ops.REPO / 'infra/gcp/environments/prod/existing-resources.tf').read_text()
+            stage = source.split('variable "backup_bucket_expiration" {', 1)[1].split('\nimport {', 1)[0]
+            module = source.split('\nmodule "backup_bucket" {', 1)[1].split('\nimport {', 1)[0]
+            (root / 'main.tf').write_text('''terraform {
+  required_version = "= ''' + ops.common.VERSION + '''"
+  required_providers { google = { source = "hashicorp/google" } }
+}
+provider "google" {
+  project = "''' + ops.PROJECT + '''"
+  access_token = "DUMMY_UNUSABLE_TOKEN"
+  storage_custom_endpoint = "''' + endpoint + '''storage/v1/"
+  firestore_custom_endpoint = "''' + endpoint + '''v1/"
+}
+variable "project_id" { default = "''' + ops.PROJECT + '''" }
+variable "region" { default = "asia-northeast2" }
+variable "existing_resources" { default = ["backup_schedule", "backup_bucket"] }
+locals {
+  existing_metadata = {
+    backup_schedule = { retention = "1728000s" }
+    backup_bucket = {
+      name = "''' + bucket_name + '''", location = "ASIA-NORTHEAST2", storage_class = "COLDLINE",
+      retention_policy = { seconds = 8035200, locked = false }, soft_delete_seconds = 604800
+    }
+  }
+}
+variable "backup_bucket_expiration" {''' + stage + '\nmodule "backup_bucket" {'
+                + module.replace('../../modules/retained-backup-bucket', './bucket'))
+
+            def command(*args, codes=(0,)):
+                environment = dict(clean)
+                if args[0] != 'init':
+                    environment.update({k: endpoint for k in ('HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY',
+                        'http_proxy', 'https_proxy', 'all_proxy')})
+                result = subprocess.run(['terraform', '-chdir=' + directory, *args],
+                    env=environment, capture_output=True, timeout=120)
+                self.assertIn(result.returncode, codes, 'native fixture failed: ' + args[0] + '\n' + result.stderr.decode())
+                return result.stdout
+
+            def delete_rule(**extra):
+                return [{'action': {'type': 'Delete'}, 'condition': {'age': 14} | extra}]
+
+            command('init', '-backend=false', '-input=false', '-lockfile=readonly')
+            for name, days, action, changed, storage_class, retention, rules, native in [
+                ('off', None, 'create', {'bucket', 'schedule'}, 'COLDLINE', 8035200, None, '1728000s'),
+                ('new_exports', None, 'update', {'bucket'}, 'STANDARD', 1209600,
+                 delete_rule(matchesStorageClass=['STANDARD']), '1728000s'),
+                ('all_exports', None, 'update', {'bucket'}, 'STANDARD', 1209600, delete_rule(), '1728000s'),
+                ('all_exports', '14', 'update', {'schedule'}, 'STANDARD', 1209600, delete_rule(), '1209600s'),
+                ('off', None, 'update', {'bucket', 'schedule'}, 'COLDLINE', 8035200, None, '1728000s')]:
+                with self.subTest(expiration=name, native_days=days, action=action):
+                    writes.clear()
+                    variable = ['-var=backup_bucket_expiration=' + name]
+                    if days:
+                        variable.append('-var=native_backup_retention_days=' + days)
+                    command('plan', '-input=false', '-detailed-exitcode', *variable, '-out=saved.tfplan', codes=(2,))
+                    plan = json.loads(command('show', '-json', 'saved.tfplan'))
+                    self.assertEqual({tuple(item['change']['actions']) for item in plan['resource_changes']} - {('no-op',)},
+                                     {(action,)})
+                    command('apply', '-input=false', 'saved.tfplan')
+                    self.assertEqual(set(writes), changed)
+                    self.assertEqual(bucket['storageClass'], storage_class)
+                    self.assertEqual(int(bucket['retentionPolicy']['retentionPeriod']), retention)
+                    self.assertFalse(bucket['retentionPolicy'].get('isLocked', False))
+                    self.assertEqual(int(bucket['softDeletePolicy']['retentionDurationSeconds']), 604800)
+                    self.assertEqual((bucket.get('lifecycle') or {}).get('rule') or None, rules)
+                    self.assertEqual(schedule['retention'], native)
+                    if action == 'create':
+                        # Production starts from imported, already refreshed State.
+                        command('apply', '-refresh-only', '-auto-approve', '-input=false', *variable)
+                    command('plan', '-input=false', '-detailed-exitcode', *variable, '-out=post.tfplan')
+                    ops.validate(json.loads(command('show', '-json', 'post.tfplan')), {}, post=True)
 
     def test_production_primary_email_adoption_preserves_values_and_reaches_noop(self):
         """Pinned provider import of the prod root against a loopback Monitoring API."""

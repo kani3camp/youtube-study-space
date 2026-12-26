@@ -128,6 +128,91 @@ run "one_existing_backup_bucket" {
   command = plan
   variables { existing_resources = ["backup_bucket"] }
 }
+run "backup_bucket_expiration_spares_older_exports" {
+  command = plan
+  variables {
+    existing_resources       = ["backup_bucket"]
+    backup_bucket_expiration = "new_exports"
+  }
+}
+run "backup_bucket_expiration_then_covers_older_exports" {
+  command = plan
+  variables {
+    existing_resources       = ["backup_bucket"]
+    backup_bucket_expiration = "all_exports"
+  }
+}
+run "unknown_backup_bucket_expiration_is_rejected" {
+  command = plan
+  variables {
+    existing_resources       = ["backup_bucket"]
+    backup_bucket_expiration = "on"
+  }
+  expect_failures = [var.backup_bucket_expiration]
+}
+run "backup_bucket_expiration_requires_the_bucket" {
+  command = plan
+  variables {
+    existing_resources       = ["backup_schedule"]
+    backup_bucket_expiration = "new_exports"
+  }
+  expect_failures = [var.backup_bucket_expiration]
+}
+run "backup_bucket_expiration_rejects_a_locked_retention_policy" {
+  command = plan
+  variables {
+    existing_resources       = ["backup_bucket"]
+    backup_bucket_expiration = "new_exports"
+    existing_resource_inputs = {
+      backup_bucket = {
+        name             = "fixture-retained-backup", location = "ASIA-NORTHEAST2", storage_class = "COLDLINE",
+        retention_policy = { seconds = 8035200, locked = true }, soft_delete_seconds = 604800
+      }
+    }
+  }
+  expect_failures = [var.backup_bucket_expiration]
+}
+run "backup_bucket_expiration_rejects_indistinguishable_older_exports" {
+  command = plan
+  variables {
+    existing_resources       = ["backup_bucket"]
+    backup_bucket_expiration = "new_exports"
+    existing_resource_inputs = {
+      backup_bucket = {
+        name             = "fixture-retained-backup", location = "ASIA-NORTHEAST2", storage_class = "STANDARD",
+        retention_policy = { seconds = 8035200, locked = false }, soft_delete_seconds = 604800
+      }
+    }
+  }
+  expect_failures = [var.backup_bucket_expiration]
+}
+run "native_backup_retention_can_be_shortened" {
+  command = plan
+  variables {
+    existing_resources           = ["backup_schedule"]
+    native_backup_retention_days = 14
+  }
+  assert {
+    condition     = google_firestore_backup_schedule.daily[0].retention == "1209600s"
+    error_message = "Native backups must be kept for the declared number of days."
+  }
+}
+run "native_backup_retention_rejects_30_days" {
+  command = plan
+  variables {
+    existing_resources           = ["backup_schedule"]
+    native_backup_retention_days = 30
+  }
+  expect_failures = [var.native_backup_retention_days]
+}
+run "native_backup_retention_requires_the_schedule" {
+  command = plan
+  variables {
+    existing_resources           = ["backup_bucket"]
+    native_backup_retention_days = 14
+  }
+  expect_failures = [var.native_backup_retention_days]
+}
 run "one_existing_dataset" {
   command = plan
   variables { existing_resources = ["dataset"] }
