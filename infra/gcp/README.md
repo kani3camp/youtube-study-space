@@ -133,7 +133,7 @@ Productionの通常Plan/Applyは既存DEVと同じ `normal-plan` / `normal-apply
 
 1. `infra/gcp/environments/prod/` のHCLをレビュー対象とし、先にDEVで相当する変更を検証します。既存PRODリソースの宣言とprivate inventoryを落としてはなりません。DEVのRoot/StateをPRODへコピーしません。
 2. 非秘密の差分だけを `normal.tfvars.json` に記載します。既存30資源の選択情報・private metadataは `terraform-prod-plan` / `terraform-prod-apply` Environmentのmanaged入力を引き続き使います。両者の入力内容はPlan/Applyで論理的に一致させます。
-3. delete/replaceはPRODの `normal-operations.json` の `destructive_changes` に正確なresource addressとnative actionsの順序を明示します。create/updateに型別allowlistはありませんが、GCP IAMの明示権限外の操作は拒否されます。
+3. delete/replaceはPRODの `normal-operations.json` の `destructive_changes` に正確なresource addressとnative actionsの順序を明示します。保持を短くする`update`も、[適用後の値の明示](docs/production-readiness.md#plan-が通る条件)が必要です。それ以外のcreate/updateに型別allowlistはありませんが、GCP IAMの明示権限外の操作は拒否されます。
 4. 保護された `main` にレビュー済みリリースを取り込んだ後、本人が初回 `workflow_dispatch` で `Terraform` を `environment=production`、`operation=plan` で実行します。実行SHAは選択refの `github.sha` をそのまま固定し、手入力させません。公開ログではresource type/操作/件数だけを確認します。
 5. Applyが必要な場合は同一main HEADから `operation=apply`、`environment=production` を新たに実行します。`terraform-prod-apply` のrequired reviewersが承認するまでApply jobは開始しません。同runの独立Plan/Apply jobのHMAC/State/SHA/期限が一致したsaved planだけを適用します。事後のfull-root no-opとlock解放を確認します。
 
@@ -243,7 +243,7 @@ MyPage の公開メタデータを削除する 2 つの Cloud Run Job（`mypage-
 
 ## 本番のバックアップの保持期間
 
-書き出し先バケットの自動削除と、Firestore の日次バックアップの保持日数は、本番の `normal.tfvars.json` の値で段階的に切り替えます。既定では何も変わりません。古い書き出しの削除は別の段階で、個別の承認が要ります。確認するコマンドと順番は[手順](docs/production-readiness.md#本番のバックアップの保持期間を短くする)を参照してください。
+書き出し先バケットの自動削除と、Firestore の日次バックアップの保持日数は、本番の `normal.tfvars.json` の値で段階的に切り替えます。既定では何も変わりません。保持を短くする変更は、適用後の値を `normal-operations.json` に書いた、単独のPlanだけが通ります。古い書き出しの削除は別の段階で、個別の承認が要ります。確認するコマンドと順番は[手順](docs/production-readiness.md#本番のバックアップの保持期間を短くする)を参照してください。
 
 ## 完了済み移行経路の撤去
 
@@ -286,6 +286,7 @@ python3 .github/scripts/test_terraform_authenticated_workflow.py
 python3 -B infra/gcp/tests/test_terraform_normal_ops.py
 python3 -B infra/gcp/tests/test_terraform_normal_ops_native.py
 python3 -B infra/gcp/tests/test_primary_email_adoption.py
+python3 -B infra/gcp/tests/test_backup_retention.py
 python3 -B infra/gcp/tests/test_mypage_metadata_cleanup_alerts.py
 python3 -B infra/gcp/tests/test_mypage_request_log_exclusion.py
 terraform fmt -check -recursive infra/gcp

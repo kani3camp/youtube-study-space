@@ -227,42 +227,109 @@ legacy quotaの作成用opt-inはcreateを提案するため、import準備や�
 
 ## 本番のバックアップの保持期間を短くする
 
-保持期間は、本番の `normal.tfvars.json` に書く、秘密ではない2つの値で切り替えます。どちらも既定では何も変えず、managed入力の観測値をそのまま使います。1つの変更（PRとApply）で動かす値は1つ、進める段階も1つにします。managed入力の `backup_bucket` と `backup_schedule` は切り替え前の観測値のまま残します。古い書き出しの見分けと、元へ戻す値に使うためです。
+保持期間は、本番の `normal.tfvars.json` に書く、秘密ではない2つの値で切り替えます。書かなければ何も変わらず、managed入力の観測値をそのまま使います。この2つをmanaged入力に置くと、実行前に停止します。managed入力の `backup_bucket` と `backup_schedule` は、切り替え前の観測値のまま残します。古い書き出しの見分けと、元へ戻す値に使うためです。
 
 | 値 | 変わること | 元に戻せるか |
 | --- | --- | --- |
-| `backup_bucket_expiration = "new_exports"` | 書き出し先バケットの既定クラスを `STANDARD`、保持ポリシーを14日（ロックなし）にし、`STANDARD` のオブジェクトだけを作成から14日で自動削除する。soft delete は7日 | 設定は `off` で戻せる。削除されたオブジェクトは7日以内だけ復元できる |
-| `backup_bucket_expiration = "all_exports"` | 自動削除の対象を、それより前の書き出しを含む全オブジェクトへ広げる。14日を過ぎたものは**まとめて削除される** | **7日を過ぎると戻せない** |
-| `native_backup_retention_days = 14` | Firestore の日次バックアップのうち、これから作る分の保持日数 | 設定は戻せる。期限で消えたバックアップは戻せない |
+| `backup_bucket_expiration = "new_exports"` | 書き出し先バケットの既定クラスを `STANDARD`、保持ポリシーを14日（ロックなし）にし、`STANDARD` のオブジェクトだけを作成から14日で自動削除する。soft delete は7日。古い書き出しは自動では消えないが、保持ポリシーが14日に縮むので、14日を過ぎた分は手で消せるようになる | キーを外すと設定は戻る。削除されたオブジェクトは7日以内だけ復元できる |
+| `backup_bucket_expiration = "all_exports"` | 自動削除の対象を、バケットの中の全オブジェクトへ広げる。書き出し以外のものも、今後作るものも対象になる。14日を過ぎたものは**まとめて削除される** | **削除から7日を過ぎると戻せない** |
+| `native_backup_retention_days = 14` | Firestore の日次バックアップのうち、設定の後に作る分の保持日数。既存の分の期限は `expireTime` で確かめる | キーを外すと設定は戻る。期限で消えたバックアップは戻せない |
 
-書き出しは、作成から14日で削除の対象になり、その後 soft delete に7日残ります。自動削除は非同期で、遅れの上限は公開されていません。遅れを1日と見込むと最長22日です。モジュールは、この合計が30日を超える設定を拒否します。
+書き出しは、作成から14日で削除の対象になり、その後 soft delete に7日残ります。自動削除は非同期で、遅れの上限は公開されていません。**22日は、遅れを1日と見込んだ見積もりで、保証ではありません。** モジュールが拒否する「合計30日を超える設定」も、この見積もりの検査です。設定の変更が効くまで最大24時間かかり、その間は前の決まりで削除されることがあります。`off` に戻したときも同じです。
 
-### 切り替える前の確認
+### Plan が通る条件
 
-値を読むだけの操作です。オブジェクト名は公開の場所へ出さず、件数だけを残します。
+保持ポリシーか soft delete の短縮、自動削除の追加・拡大、日次バックアップの保持日数の短縮は、DEV・本番とも、同じcommitの `normal-operations.json` にアドレスと**適用後の値**が書かれ、その1件だけを変えるPlanのときだけ通ります。値が1つでも違う場合、使われない許可が残っている場合、ほかの変更が混ざる場合は停止します。クラスで絞った段階を飛ばして全オブジェクトへ広げるPlanは、許可があっても停止します。保持を延ばす変更と、自動削除をやめる変更に許可は要りません。
+
+| 段階 | `destructive_changes` に書く内容 |
+| --- | --- |
+| `new_exports` | `"module.backup_bucket[0].google_storage_bucket.retained": {"update": {"retention_policy_seconds": 1209600, "lifecycle_delete": [{"age": 14, "matches_storage_class": ["STANDARD"]}]}}` |
+| `all_exports` | `"module.backup_bucket[0].google_storage_bucket.retained": {"update": {"lifecycle_delete": [{"age": 14}]}}` |
+| 日次バックアップ14日 | `"google_firestore_backup_schedule.daily[0]": {"update": {"retention_seconds": 1209600}}` |
+
+適用が済んだら、許可を消すPRを続けて取り込みます。適用しないと決めたときは、値と許可の両方を戻します。
+
+入力の検証は、保持ポリシーがロックされていないことと、元のクラスが `COLDLINE` であることを、managed入力の観測値で確かめます。値が不明でも停止します。
+
+### 段階の直前に毎回する確認
+
+値を読むだけの操作です。日次の書き出し（JST 0時に開始）が動いていない時刻に、適用の直前に行います。前回の結果は使い回しません。オブジェクトの一覧は手元の一時ファイルだけに置き、終わったら消えます。出るのは件数と日時だけです。
 
 ```sh
-# 保持ポリシー（ロックの有無）、既定クラス、soft delete、versioning、既存の lifecycle
-gcloud storage buckets describe gs://<bucket> --format="json(retention_policy,default_storage_class,soft_delete_policy,versioning_enabled,lifecycle_config,default_event_based_hold)"
-# クラスごとの件数。STANDARD が1件でもあれば new_exports へ進まない
-gcloud storage objects list "gs://<bucket>/**" --format="value(storage_class)" | sort | uniq -c
-# 日次バックアップの保持日数と、残っている分の期限
+(
+set -euo pipefail
+umask 077
+bucket='gs://<bucket>'
+work="$(mktemp -d)"
+trap 'rm -rf "$work"' EXIT
+gcloud storage buckets describe "$bucket" --raw --format=json >"$work/bucket.json"
+gcloud storage ls --all-versions --json "$bucket/**" >"$work/objects.json"
+gcloud storage ls --all-versions "$bucket/**" >"$work/names.txt"
+python3 - "$work" <<'PY'
+import collections, json, pathlib, re, sys
+work = pathlib.Path(sys.argv[1])
+bucket = json.loads((work / "bucket.json").read_text())
+objects = [item.get("metadata", {}) for item in json.loads((work / "objects.json").read_text())]
+names = [line for line in (work / "names.txt").read_text().splitlines() if line.strip()]
+export = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}_\d+/")
+stop = {
+    "件数が2回の一覧で違う": len(objects) != len(names),
+    "オブジェクトが0件": not objects,
+    "クラスか作成日時が空": any(not o.get("storageClass") or not o.get("timeCreated") for o in objects),
+    "古い世代がある": any(o.get("timeDeleted") for o in objects),
+    "hold がある": any(o.get("temporaryHold") or o.get("eventBasedHold") for o in objects),
+    "バケットの既定の hold が有効": bool(bucket.get("defaultEventBasedHold")),
+    "versioning が有効": bool(bucket.get("versioning", {}).get("enabled")),
+    "Autoclass が有効": bool(bucket.get("autoclass", {}).get("enabled")),
+    "保持ポリシーがないかロック済み": not bucket.get("retentionPolicy") or bool(bucket["retentionPolicy"].get("isLocked")),
+    "soft delete が7日でない": str(bucket.get("softDeletePolicy", {}).get("retentionDurationSeconds")) != "604800",
+}
+print("既定クラス:", bucket.get("storageClass"))
+print("保持ポリシー（秒）:", bucket.get("retentionPolicy", {}).get("retentionPeriod"))
+print("lifecycle:", json.dumps(bucket.get("lifecycle", {}).get("rule", [])))
+print("合計:", len(objects))
+print("クラスごと:", dict(collections.Counter(o.get("storageClass") for o in objects)))
+for kind in sorted({o.get("storageClass") or "不明" for o in objects}):
+    created = sorted(o["timeCreated"] for o in objects if o.get("storageClass") == kind and o.get("timeCreated"))
+    print(kind, "最古:", created[0] if created else "不明", "最新:", created[-1] if created else "不明")
+print("書き出し以外の名前:", sum(not export.match(o.get("name", "")) for o in objects))
+found = [reason for reason, hit in stop.items() if hit]
+sys.exit("停止: " + " / ".join(found) if found else 0)
+PY
+echo '確認の処理は最後まで終わりました'
+)
+```
+
+最後の1行が出ないとき、または「停止」が出たときは進みません。加えて、段階ごとに次を確かめます。
+
+| 段階 | 進んでよい条件 |
+| --- | --- |
+| `new_exports` | 既定クラスが `COLDLINE`、`STANDARD` が0件、lifecycle が空 |
+| `all_exports` | 書き出し以外の名前が0件、lifecycle が「`STANDARD` を14日で削除」の1件だけ、承認を得た件数・最古の日時と一致 |
+
+- `off` に戻してから `new_exports` を再開するときも、同じ確認をします。前回作られた `STANDARD` の書き出しが残っていれば、再開した時点で対象になるため、進みません。残りをどう扱うかを先に決めます。
+- soft delete 中のオブジェクトは、上の一覧に出ません。[生チャットの手順](../../../docs/privacy/raw-live-chat-archive-retirement-runbook.md#gcs-の-soft-delete-中オブジェクト)と同じ方法（`gcloud storage ls --soft-deleted --exhaustive`）で別に数えます。0件のときもコマンドが失敗で終わることがあるため、失敗を0件とみなしません。
+- 生チャットを含む書き出しが見つかったときは、先に[同じ手順の対応](../../../docs/privacy/raw-live-chat-archive-retirement-runbook.md)を終えます。
+
+### 切り替えの順番
+
+日数は目安です。どの段も、日数ではなく、実際に見えた結果で進みます。
+
+1. 上の確認の後、`"new_exports"` を適用する。Planは当該バケットの `update` 1件だけであることを確かめる。
+2. 翌日の書き出しが `STANDARD` で作られたことを確かめる。
+3. 最初の `STANDARD` の書き出しが**実際に消えた**ことと、`COLDLINE` の件数と最古の日時が1の前と変わらないことを確かめる。消えるのは、作成から14日を過ぎた後（目安は15日目）。
+4. 古い書き出しを消してよいと、オーナーが1とは別に承認した後だけ、直前の確認をやり直して `"all_exports"` を適用する。最低保存期間（COLDLINEは90日）に満たないオブジェクトには、早期削除の料金がかかる。取り消すなら、最初の1件が消えてから7日になる前に、必要な全ファイルを復元する。
+5. 作成から22日を超えたオブジェクトが、通常の一覧と soft delete の一覧の両方から**実際に消えた**ことを確かめる（目安は4の適用から9日後）。残っていれば、消えるまで終わりにしない。
+6. その後は月1回、いちばん古い1件の作成日時を両方の一覧で確かめる。22日を超えていたら、lifecycle・hold・保持ポリシーを調べる。
+
+`native_backup_retention_days` は、Apply identityに `datastore.backupSchedules.update` がある場合だけ適用できます。通常の権限カタログには含まれないので、先に独立した権限審査を通します。適用の前後で、残っているバックアップの期限を確かめます。
+
+```sh
 gcloud firestore backups schedules list --database="(default)" --project=<project>
 gcloud firestore backups list --project=<project> --format="table(snapshotTime,expireTime,state)"
 ```
 
-ロック済みの保持ポリシーは短くできません。managed入力でロック済み、または元のクラスが `STANDARD` の場合は、入力の検証で停止します。
-
-### 切り替えの順番
-
-1. `backup_bucket_expiration = "new_exports"` を適用する。Planは当該バケットの `update` 1件だけであることを確かめる。
-2. 翌日の書き出しが `STANDARD` で作られたことを確かめる。15日目以降に、最初の `STANDARD` の書き出しが消え、それより前の書き出しの件数が変わっていないことを確かめる。
-3. 古い書き出しを消してよいと、オーナーが個別に承認した後だけ、`"all_exports"` を別の変更で適用する。承認は1の承認とは別に取る。最低保存期間（COLDLINEは90日）に満たないオブジェクトには、早期削除の料金がかかる。
-4. 3の適用から9日以降に、作成から22日を超えたオブジェクトが、soft delete を含めて残っていないことを確かめる。
-
-`native_backup_retention_days` は、Apply identityに `datastore.backupSchedules.update` がある場合だけ適用できます。通常の権限カタログには含まれないので、先に独立した権限審査を通します。既存のバックアップの期限は `expireTime` で確かめます。
-
-利用者向けの文書に載せる保存日数は、4と、日次バックアップの期限の確認が済んだ後に合わせます。
+利用者向けの文書に載せる保存日数は、5と、日次バックアップの期限の確認が済んだ後に合わせます。
 
 ## Offline backend proposal
 

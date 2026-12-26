@@ -93,6 +93,8 @@ assert_exact_groups gcp_terraform infra/gcp/modules/monitor-auth/main.tf
 assert_exact_groups gcp_terraform infra/gcp/scripts/monitor_auth.py
 assert_exact_groups gcp_terraform infra/gcp/scripts/primary_email_adoption.py
 assert_exact_groups gcp_terraform infra/gcp/tests/test_primary_email_adoption.py
+assert_exact_groups gcp_terraform infra/gcp/scripts/backup_retention.py
+assert_exact_groups gcp_terraform infra/gcp/tests/test_backup_retention.py
 assert_exact_groups gcp_terraform infra/gcp/tests/test_mypage_metadata_cleanup_alerts.py
 assert_exact_groups gcp_terraform infra/gcp/scripts/mypage_request_log_exclusion.py
 assert_exact_groups gcp_terraform infra/gcp/tests/test_mypage_request_log_exclusion.py

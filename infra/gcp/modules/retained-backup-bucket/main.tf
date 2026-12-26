@@ -30,10 +30,11 @@ variable "expire_after_days" {
     )
     error_message = "The retention policy must not outlast expiration; it would keep exports longer than declared."
   }
-  # One extra day covers the asynchronous lifecycle run; soft delete starts after it.
+  # An estimate, not a guarantee: one assumed day for the asynchronous lifecycle
+  # run, whose delay has no published bound; soft delete starts after it.
   validation {
     condition     = var.expire_after_days == null ? true : (var.expire_after_days + 1) * 86400 + var.soft_delete_seconds <= 30 * 86400
-    error_message = "Expiration, one day of lifecycle delay and soft delete must total at most 30 days."
+    error_message = "Expiration, one assumed day of lifecycle delay and soft delete must total at most 30 days."
   }
 }
 variable "expire_storage_classes" {

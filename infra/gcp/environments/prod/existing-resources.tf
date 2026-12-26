@@ -107,14 +107,15 @@ variable "backup_bucket_expiration" {
     condition     = var.backup_bucket_expiration == "off" || contains(var.existing_resources, "backup_bucket")
     error_message = "Backup bucket expiration requires the existing backup bucket."
   }
+  # Unknown or missing observed values must stop the change, so compare them exactly.
   validation {
-    condition     = var.backup_bucket_expiration == "off" || try(!local.existing_metadata.backup_bucket.retention_policy.locked, true)
-    error_message = "A locked retention policy cannot be shortened; expiration cannot be enabled."
+    condition     = var.backup_bucket_expiration == "off" || try(local.existing_metadata.backup_bucket.retention_policy.locked == false, false)
+    error_message = "Expiration requires an observed retention policy that is confirmed as not locked."
   }
   # New exports are told apart from older ones only by their storage class.
   validation {
-    condition     = var.backup_bucket_expiration != "new_exports" || try(local.existing_metadata.backup_bucket.storage_class, "STANDARD") != "STANDARD"
-    error_message = "Older exports must use a storage class other than STANDARD, or the new rule would delete them too."
+    condition     = var.backup_bucket_expiration == "off" || try(local.existing_metadata.backup_bucket.storage_class == "COLDLINE", false)
+    error_message = "Expiration requires the observed storage class of older exports to be COLDLINE."
   }
 }
 

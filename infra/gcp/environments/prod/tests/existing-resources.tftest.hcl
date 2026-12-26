@@ -172,6 +172,34 @@ run "backup_bucket_expiration_rejects_a_locked_retention_policy" {
   }
   expect_failures = [var.backup_bucket_expiration]
 }
+run "backup_bucket_expiration_rejects_an_unknown_lock" {
+  command = plan
+  variables {
+    existing_resources       = ["backup_bucket"]
+    backup_bucket_expiration = "new_exports"
+    existing_resource_inputs = {
+      backup_bucket = {
+        name             = "fixture-retained-backup", location = "ASIA-NORTHEAST2", storage_class = "COLDLINE",
+        retention_policy = { seconds = 8035200, locked = null }, soft_delete_seconds = 604800
+      }
+    }
+  }
+  expect_failures = [var.backup_bucket_expiration]
+}
+run "backup_bucket_expiration_rejects_a_missing_retention_policy" {
+  command = plan
+  variables {
+    existing_resources       = ["backup_bucket"]
+    backup_bucket_expiration = "new_exports"
+    existing_resource_inputs = {
+      backup_bucket = {
+        name             = "fixture-retained-backup", location = "ASIA-NORTHEAST2", storage_class = "COLDLINE",
+        retention_policy = null, soft_delete_seconds = 604800
+      }
+    }
+  }
+  expect_failures = [var.backup_bucket_expiration]
+}
 run "backup_bucket_expiration_rejects_indistinguishable_older_exports" {
   command = plan
   variables {
@@ -180,6 +208,34 @@ run "backup_bucket_expiration_rejects_indistinguishable_older_exports" {
     existing_resource_inputs = {
       backup_bucket = {
         name             = "fixture-retained-backup", location = "ASIA-NORTHEAST2", storage_class = "STANDARD",
+        retention_policy = { seconds = 8035200, locked = false }, soft_delete_seconds = 604800
+      }
+    }
+  }
+  expect_failures = [var.backup_bucket_expiration]
+}
+run "backup_bucket_expiration_rejects_an_unknown_storage_class" {
+  command = plan
+  variables {
+    existing_resources       = ["backup_bucket"]
+    backup_bucket_expiration = "new_exports"
+    existing_resource_inputs = {
+      backup_bucket = {
+        name             = "fixture-retained-backup", location = "ASIA-NORTHEAST2", storage_class = null,
+        retention_policy = { seconds = 8035200, locked = false }, soft_delete_seconds = 604800
+      }
+    }
+  }
+  expect_failures = [var.backup_bucket_expiration]
+}
+run "backup_bucket_expiration_rejects_unknown_values_in_the_last_stage" {
+  command = plan
+  variables {
+    existing_resources       = ["backup_bucket"]
+    backup_bucket_expiration = "all_exports"
+    existing_resource_inputs = {
+      backup_bucket = {
+        name             = "fixture-retained-backup", location = "ASIA-NORTHEAST2", storage_class = null,
         retention_policy = { seconds = 8035200, locked = false }, soft_delete_seconds = 604800
       }
     }

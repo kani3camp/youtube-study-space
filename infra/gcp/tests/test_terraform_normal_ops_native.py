@@ -166,6 +166,8 @@ resource "google_pubsub_topic" "probe" {
         """Pinned provider against loopback Storage/Firestore APIs, starting from observed settings."""
         bucket_name = 'fixture-retained-backup'
         schedule_name = f'projects/{ops.PROJECT}/databases/(default)/backupSchedules/00000000-0000-4000-8000-000000000001'
+        bucket_address = 'module.backup_bucket[0].google_storage_bucket.retained'
+        schedule_address = 'google_firestore_backup_schedule.daily[0]'
         bucket, schedule, writes = {}, {}, []
 
         class API(BaseHTTPRequestHandler):
@@ -231,7 +233,7 @@ resource "google_pubsub_topic" "probe" {
             source = (ops.REPO / 'infra/gcp/environments/prod/existing-resources.tf').read_text()
             stage = source.split('variable "backup_bucket_expiration" {', 1)[1].split('\nimport {', 1)[0]
             module = source.split('\nmodule "backup_bucket" {', 1)[1].split('\nimport {', 1)[0]
-            (root / 'main.tf').write_text('''terraform {
+            provider = '''terraform {
   required_version = "= ''' + ops.common.VERSION + '''"
   required_providers { google = { source = "hashicorp/google" } }
 }
@@ -241,7 +243,41 @@ provider "google" {
   storage_custom_endpoint = "''' + endpoint + '''storage/v1/"
   firestore_custom_endpoint = "''' + endpoint + '''v1/"
 }
-variable "project_id" { default = "''' + ops.PROJECT + '''" }
+'''
+            # State written by a root and module that do not know these settings.
+            (root / 'observed').mkdir()
+            (root / 'observed/main.tf').write_text('''resource "google_storage_bucket" "retained" {
+  project                     = "''' + ops.PROJECT + '''"
+  name                        = "''' + bucket_name + '''"
+  location                    = "ASIA-NORTHEAST2"
+  storage_class               = "COLDLINE"
+  force_destroy               = false
+  uniform_bucket_level_access = true
+  public_access_prevention    = "enforced"
+  default_event_based_hold    = false
+  requester_pays              = false
+  soft_delete_policy { retention_duration_seconds = 604800 }
+  retention_policy {
+    retention_period = 8035200
+    is_locked        = false
+  }
+  lifecycle { prevent_destroy = true }
+}
+''')
+            observed = provider + '''resource "google_firestore_backup_schedule" "daily" {
+  count     = 1
+  project   = "''' + ops.PROJECT + '''"
+  database  = "(default)"
+  retention = "1728000s"
+  daily_recurrence {}
+  lifecycle { prevent_destroy = true }
+}
+module "backup_bucket" {
+  count  = 1
+  source = "./observed"
+}
+'''
+            current = (provider + '''variable "project_id" { default = "''' + ops.PROJECT + '''" }
 variable "region" { default = "asia-northeast2" }
 variable "existing_resources" { default = ["backup_schedule", "backup_bucket"] }
 locals {
@@ -269,23 +305,46 @@ variable "backup_bucket_expiration" {''' + stage + '\nmodule "backup_bucket" {'
             def delete_rule(**extra):
                 return [{'action': {'type': 'Delete'}, 'condition': {'age': 14} | extra}]
 
+            (root / 'main.tf').write_text(observed)
             command('init', '-backend=false', '-input=false', '-lockfile=readonly')
-            for name, days, action, changed, storage_class, retention, rules, native in [
-                ('off', None, 'create', {'bucket', 'schedule'}, 'COLDLINE', 8035200, None, '1728000s'),
-                ('new_exports', None, 'update', {'bucket'}, 'STANDARD', 1209600,
+            command('apply', '-auto-approve', '-input=false')
+            command('apply', '-refresh-only', '-auto-approve', '-input=false')
+            (root / 'main.tf').write_text(current)
+            command('init', '-backend=false', '-input=false', '-lockfile=readonly')
+            writes.clear()
+            # Neither setting is given: the new source must not change anything.
+            command('plan', '-input=false', '-detailed-exitcode', '-out=unset.tfplan')
+            ops.validate(json.loads(command('show', '-json', 'unset.tfplan')), {}, post=True)
+            command('apply', '-input=false', 'unset.tfplan')
+            self.assertEqual(writes, [])
+
+            def saved(*variables):
+                command('plan', '-input=false', '-detailed-exitcode', *variables, '-out=saved.tfplan', codes=(2,))
+                return json.loads(command('show', '-json', 'saved.tfplan'))
+
+            skipped = saved('-var=backup_bucket_expiration=all_exports')
+            with self.assertRaises(ops.PlanRejected):
+                ops.validate(skipped, {bucket_address: {'update': {
+                    'retention_policy_seconds': 1209600, 'lifecycle_delete': [{'age': 14}]}}})
+            for name, days, approval, changed, storage_class, retention, rules, native in [
+                ('new_exports', None, {bucket_address: {'update': {'retention_policy_seconds': 1209600,
+                    'lifecycle_delete': [{'age': 14, 'matches_storage_class': ['STANDARD']}]}}}, {'bucket'}, 'STANDARD', 1209600,
                  delete_rule(matchesStorageClass=['STANDARD']), '1728000s'),
-                ('all_exports', None, 'update', {'bucket'}, 'STANDARD', 1209600, delete_rule(), '1728000s'),
-                ('all_exports', '14', 'update', {'schedule'}, 'STANDARD', 1209600, delete_rule(), '1209600s'),
-                ('off', None, 'update', {'bucket', 'schedule'}, 'COLDLINE', 8035200, None, '1728000s')]:
-                with self.subTest(expiration=name, native_days=days, action=action):
+                ('all_exports', None, {bucket_address: {'update': {'lifecycle_delete': [{'age': 14}]}}}, {'bucket'}, 'STANDARD', 1209600, delete_rule(), '1728000s'),
+                ('all_exports', '14', {schedule_address: {'update': {'retention_seconds': 1209600}}}, {'schedule'}, 'STANDARD', 1209600, delete_rule(), '1209600s'),
+                ('off', None, {}, {'bucket', 'schedule'}, 'COLDLINE', 8035200, None, '1728000s')]:
+                with self.subTest(expiration=name, native_days=days):
                     writes.clear()
                     variable = ['-var=backup_bucket_expiration=' + name]
                     if days:
                         variable.append('-var=native_backup_retention_days=' + days)
-                    command('plan', '-input=false', '-detailed-exitcode', *variable, '-out=saved.tfplan', codes=(2,))
-                    plan = json.loads(command('show', '-json', 'saved.tfplan'))
+                    plan = saved(*variable)
                     self.assertEqual({tuple(item['change']['actions']) for item in plan['resource_changes']} - {('no-op',)},
-                                     {(action,)})
+                                     {('update',)})
+                    if approval:
+                        with self.assertRaises(ops.PlanRejected):
+                            ops.validate(plan, {})
+                    ops.validate(plan, approval)
                     command('apply', '-input=false', 'saved.tfplan')
                     self.assertEqual(set(writes), changed)
                     self.assertEqual(bucket['storageClass'], storage_class)
@@ -294,9 +353,6 @@ variable "backup_bucket_expiration" {''' + stage + '\nmodule "backup_bucket" {'
                     self.assertEqual(int(bucket['softDeletePolicy']['retentionDurationSeconds']), 604800)
                     self.assertEqual((bucket.get('lifecycle') or {}).get('rule') or None, rules)
                     self.assertEqual(schedule['retention'], native)
-                    if action == 'create':
-                        # Production starts from imported, already refreshed State.
-                        command('apply', '-refresh-only', '-auto-approve', '-input=false', *variable)
                     command('plan', '-input=false', '-detailed-exitcode', *variable, '-out=post.tfplan')
                     ops.validate(json.loads(command('show', '-json', 'post.tfplan')), {}, post=True)
 

@@ -29,6 +29,7 @@ controllerは `infra/gcp/scripts/terraform_normal_ops.py`、運用入口と設�
 | 入力 | private baselineへ選択source SHAの`normal.tfvars.json`を重ね、レビュー指定も同じsource SHAから取得。projectはDEV固定 |
 | Plan | refresh付きfull-root native saved plan。Coreのcomplete/errored/checksとdriftを検査。create/updateのcomputed unknownはTerraformに委ねる |
 | delete/replace | commit内`normal-operations.json`のaddress/actions完全一致が必須。未使用指定も拒否。忘却操作は通常経路では拒否。importも、型と条件を限定した例外（メール認証設定、[本番の主要メール通知先](production-readiness.md#本番の主要メール通知先の採用と通知の修復)、[MyPage リクエスト URL のログ除外](../README.md#mypage-リクエスト-url-のログ除外s04)）以外は拒否 |
+| バックアップの保持の短縮 | 保持ポリシー・soft delete・日次バックアップの保持日数の短縮と、自動削除の追加・拡大は、`normal-operations.json` の適用後の値と完全一致し、その1件だけのPlanが必須（DEV・本番共通、[条件](production-readiness.md#plan-が通る条件)）。段階を選ぶ値は公開の `normal.tfvars.json` だけから受け取る |
 | Apply binding | 同runの独立Apply identityで再Plan。全Plan JSON、control SHA、source repository/branch/SHA、run ID、mode、入力、レビュー指定、State本文/HEADをprivate keyのHMACで照合。timestampと順序のない配列だけを正規化。GitHub式で一致を評価し値をstep環境・ログに展開しない。30分の期限、未来時刻・欠落も拒否 |
 | saved plan | 新しく生成した一致Planだけを適用。公開artifactへの生Plan転送はしない。Apply直前にState/保存Planを再確認し、native S3 lockとCoreのstale-plan検査を使う |
 | State | DEV固定key、account制限、AES256、VersionId、lineage/serial、lock/workspace不在。State欠損時は停止し、自動初期化しない |

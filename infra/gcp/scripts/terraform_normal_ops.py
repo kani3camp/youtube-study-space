@@ -41,7 +41,8 @@ PHASES = frozenset({'identity', 'initial-state', 'source-copy', 'terraform-init'
 PLAN_REJECTIONS = frozenset({'format', 'incomplete', 'deferred', 'refresh-drift',
                             'checks', 'resource-contract', 'refresh-kind', 'refresh-actions',
                             'refresh-fields', 'refresh-state-before', 'refresh-plan-before',
-                            'refresh-unknowns', 'refresh-masks', 'refresh-identity'})
+                            'refresh-unknowns', 'refresh-masks', 'refresh-identity',
+                            'retention-review'})
 NORMAL_OBSERVATIONS = frozenset({'etag', 'last_modified_time', 'num_bytes',
                                 'num_long_term_bytes', 'num_rows'})
 PRIVATE = 'gcp-normal-private'
@@ -165,6 +166,9 @@ def inputs(env):
     need(type(additions) is dict)
     import primary_email_adoption
     need(not set(additions) & primary_email_adoption.PRIVATE_KEYS)
+    # Backup retention is selected only by the reviewed, committed inputs.
+    import backup_retention
+    need(not set(value['tfvars']) & backup_retention.PUBLIC_KEYS)
     tfvars = value['tfvars'] | additions
     need(tfvars.get('project_id') == project)
     return tfvars, bytes.fromhex(value['plan_integrity_key'])
@@ -177,8 +181,10 @@ def review(target='dev', env=None):
     value = common.decode(raw)
     need(type(value) is dict and set(value) == {'destructive_changes'})
     changes = value['destructive_changes']
-    need(type(changes) is dict and all(type(a) is str and type(v) is list
-         and tuple(v) in ACTIONS and 'delete' in v for a, v in changes.items()))
+    import backup_retention
+    need(type(changes) is dict and all(type(a) is str and (
+        type(v) is list and tuple(v) in ACTIONS and 'delete' in v or backup_retention.is_approval(v))
+        for a, v in changes.items()))
     return changes
 
 
@@ -350,6 +356,7 @@ def validate(plan, approved, *, post=False, project=PROJECT, project_number=None
     need(type(changes) is list)
     destructive, seen, counts = {}, set(), {k: 0 for k in ('create', 'update', 'delete', 'replace', 'no-op', 'read')}
     adopted = others_changed = False
+    shortened = []
     for item in changes:
         address, change = item['address'], item['change']
         need(type(address) is str and address not in seen)
@@ -380,7 +387,18 @@ def validate(plan, approved, *, post=False, project=PROJECT, project_number=None
             need(action == ('no-op',))
         if 'delete' in action:
             destructive[address] = list(action)
+        import backup_retention
+        try:
+            reduced = backup_retention.reductions(item)
+        except Exception:
+            raise PlanRejected('retention-review') from None
+        if reduced:
+            shortened.append(address)
+            destructive[address] = {'update': reduced}
         counts['replace' if len(action) == 2 else action[0]] += 1
+    # Shorter backup retention needs its exact resulting values approved, alone in a Plan.
+    if shortened:
+        plan_need(destructive == approved and counts['no-op'] == len(changes) - 1, 'retention-review')
     if not post:
         need(destructive == approved)
     # Each adoption is applied alone; writes and other imports are separate changes.
