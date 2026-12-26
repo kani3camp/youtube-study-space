@@ -27,10 +27,11 @@
   },
   "DEV": {
     "general": {
-      "basicSeats": 27,
+      "basicSeats": 41,
       "temporaryRoomSeats": [
         15,
-        12
+        12,
+        14
       ]
     },
     "member": {

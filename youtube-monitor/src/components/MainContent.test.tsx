@@ -23,6 +23,19 @@ vi.mock('./RoomPages', async (importOriginal) => {
 	}
 })
 
+// ページ送りを確かめる部屋の並び。一般2部屋・メンバー1部屋に固定し、DEV に部屋を足しても結果を変えない。
+vi.mock('../rooms/rooms-config', async (importOriginal) => {
+	const original =
+		await importOriginal<typeof import('../rooms/rooms-config')>()
+	const rooms = original.resolveRoomConfig({
+		generalBasicRooms: ['cafeWinterNight', 'christmasTrain'],
+		generalTemporaryRooms: ['cafeWinterNight', 'christmasTrain'],
+		memberBasicRooms: ['bookOffice'],
+		memberTemporaryRooms: ['bookOffice', 'bookOffice2'],
+	})
+	return { ...original, getAllRooms: () => rooms }
+})
+
 const routerQuery = vi.hoisted((): { page?: string } => ({}))
 
 vi.mock('next/router', () => ({
@@ -326,7 +339,7 @@ describe('MainContent paging', () => {
 		expect(displayedPages()).toEqual([2])
 	})
 
-	/** 臨時の部屋を加えた席数を指定する。DEV の基本の部屋は一般2部屋・メンバー1部屋。 */
+	/** 臨時の部屋を加えた席数を指定する。基本の部屋は一般2部屋・メンバー1部屋。 */
 	const pagesDataWithTemporaryRoom = (kind: 'general' | 'member') => {
 		const data = pagesData()
 		if (data.constants) {
