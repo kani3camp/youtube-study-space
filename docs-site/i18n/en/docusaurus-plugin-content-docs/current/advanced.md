@@ -1,7 +1,7 @@
 ---
 
 title: Advanced Commands
-description: "Take a break (!break), get back to work (!resume), and set your favorite work time or color (!my)."
+description: "Take a break (!break), get back to work (!resume), set your favorite work time or color (!my), and contact the admin (!report)."
 sidebar_position: 3
 ---
 
@@ -116,3 +116,18 @@ This can only be used when in break mode.
 You can also change your work name at the same time, as in `!resume English`.
 
 Break mode will automatically end after the specified time, but if you want to return to work earlier, you can use this command to immediately resume work.
+
+## !report
+
+### Contact the admin and moderators
+
+```text title="Example: Report spam in the chat."
+!report Someone keeps spamming the chat
+```
+
+If something is wrong, you can send a message to the admin and moderators. You can use this even if you have not entered the room.
+Put a space after `!report`, then write what you want to tell them.
+
+:::warning
+Your message also appears in the live chat as you typed it, so everyone can see it. Do not include personal information or anything you want to keep private.
+:::
