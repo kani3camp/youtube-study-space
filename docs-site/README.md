@@ -25,6 +25,18 @@ pnpm build
 
 Inspect [`package.json`](./package.json) before assuming whether a command modifies files. The current `lint` and `check` scripts are non-writing; `format` and `check:fix` include `--write` and modify the working tree.
 
+## 依存の上書き（`pnpm.overrides`）
+
+`package.json`の`pnpm.overrides`のうち、`"パッケージ@<修正版"`の形のものは、Docusaurusなどの親が脆弱性のある古い版を指しているあいだだけ、修正版に差し替えます。親が指定する版の範囲に修正版より古い版が含まれなくなると、効かなくなります。Docusaurusを上げたら、上書きを外して`pnpm install`し、`pnpm why <パッケージ>`で古い版に戻らないものを消します。
+
+`domutils`の4系には、ブログのフィードを作る`cheerio-select@2.1.0`が使う関数（`isTag`）がありません。このサイトは`docusaurus.config.ts`で`blog: false`にしているので、この処理は動きません。ブログを使うときは、先に`cheerio-select`を4系に対応した版へ上げるか、`isTag`を補ってください。
+
+`tinypool`（ページ生成のワーカースレッド）と`sockjs`の下の`uuid`・`websocket-driver`（開発サーバーのSockJS）は、今の設定の`pnpm build`と`pnpm start`では動きません。版を変えるときは、その機能を有効にして確かめます。
+
+## 同梱する部品の条文（`third-party-licenses.txt`）
+
+`pnpm build`は、ブラウザへ配るJavaScriptとCSSに入ったパッケージを調べ、著作権表示と条文を言語ごとの出力の`third-party-licenses.txt`にまとめます（`src/licenses/`）。条文は、各パッケージの`LICENSE`などのファイル、なければREADMEから取ります。どちらにもないパッケージが入ると、ビルドは名前を示して止まります。配布元の条文を`src/licenses/`に置き、`src/licenses/plugin.ts`の`supplements`に、名前と版の組で足してください。部品のコードの中にある別の作者の著作権表示も、縮小のときに抜き出されたもの（`*.LICENSE.txt`）から末尾にまとめます。`pnpm build`は最後に、この表示が全部入ったかを確かめます。
+
 ## トップページ（`/`）
 
 初めて来た人に、どんな場所かと入り方を見せるページです。本体は`src/pages/index.tsx`と`src/home/`にあります。
