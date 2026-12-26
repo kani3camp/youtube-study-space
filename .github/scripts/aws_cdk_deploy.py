@@ -13,7 +13,8 @@
 公開ログには固定のコードだけを出す（PUBLISHED_LINES）。CDK の出力（差分本文・失敗理由・スタック出力・エラー本文・
 docker build の出力）は stdout / stderr ごと捨て、ファイルにも残さない。ランナーは変更の有無・権限の拡大・失敗の種類を
 toolkit-lib の構造化された値と例外の型から決め、固定コードだけを一時ディレクトリの結果ファイルに書く。ここではその行を
-許可リストで確かめてから出力する。件数と詳細は AWS 側（CloudFormation の変更セットとイベント）で確認する。
+許可リストで確かめてから出力する。Job Summary には、同じ行と固定の説明（SUMMARY_DESCRIPTIONS）だけを書く。
+件数と詳細は AWS 側（CloudFormation の変更セットとイベント）で確認する。
 """
 from __future__ import annotations
 
@@ -264,6 +265,40 @@ PUBLISHED_LINES = frozenset(
 CHANGE_STATES = frozenset(['NO_CHANGES', 'CHANGES_PRESENT', 'CHANGES UNKNOWN'])
 FAILED = ['FAILURE unclassified', 'RESULT failed']
 RESULT_LIMIT = 4096
+# Job Summary に添える固定の説明。行の意味の正本は aws-cdk/README.md「公開ログに出すもの」の表。
+SUMMARY_DESCRIPTIONS = {
+    'NO_CHANGES': '変更なし',
+    'CHANGES_PRESENT': '変更あり',
+    'CHANGES UNKNOWN': '変更の有無を確定できない（「変更なし」ではない）',
+    'SECURITY_CHANGES': 'IAM・セキュリティグループの権限を広げる変更を含む（種類が分からない権限の変更も含む）',
+    'FAILURE security-approval-required': '権限を広げる変更（種類が分からないものも含む）が承認されていないため、止めた',
+    'FAILURE disallowed-production-change': '本番で許可した範囲の変更だと確かめられなかったため、止めた',
+    'FAILURE execution-role-unverified': '本番の実行ロールの権限が正しいと確かめられなかったため、止めた',
+    'FAILURE unexpected-prompt': 'CDK が想定外の確認を求めたため、拒否した',
+    'FAILURE prompt-declined': 'CDK の確認が承認されず、中止した',
+    'FAILURE synth-failed': 'CDK のテンプレートの合成に失敗した',
+    'FAILURE authentication-failed': 'AWS の認証に失敗した',
+    'FAILURE bootstrap-required': 'CDK bootstrap が済んでいないか、版が古い',
+    'FAILURE change-set-creation-failed': 'CloudFormation の変更セットを正しく作れなかった',
+    'FAILURE asset-build-failed': 'コンテナイメージなどのアセットのビルドに失敗した',
+    'FAILURE asset-publish-failed': 'コンテナイメージなどのアセットの公開に失敗した',
+    'FAILURE stack-deployment-failed': 'CloudFormation のスタックの配備に失敗した',
+    'FAILURE access-denied': 'AWS の権限が足りず、操作を拒否された',
+    'FAILURE cloudformation-validation-error': 'CloudFormation が検証エラーを返した',
+    'FAILURE throttled': 'AWS の API の呼び出しが多すぎて制限された',
+    'FAILURE unclassified': '失敗の種類を分類できない（実行結果を確認できなかったときも含む）',
+}
+# 終了状態の説明は、diff の成功を配備の成功と読み違えないようにモードごとに分ける。
+SUMMARY_RESULTS = {
+    'diff': {
+        'RESULT ok': '成功。差分を確かめただけで、配備はしていない',
+        'RESULT failed': '失敗。差分を確かめる実行が正常に終わらなかった（配備はしていない）',
+    },
+    'deploy': {
+        'RESULT ok': '配備に成功',
+        'RESULT failed': '配備に失敗。途中まで反映されたものがないかは AWS 側で確かめる',
+    },
+}
 # ランナーに渡さない GitHub Actions のファイルコマンド。CDK やアプリのコードが Job Summary・出力・環境変数・PATH・
 # 状態に書き込めないようにする（書き込むと、捨てた stdout / stderr を経ずに公開されうる）。
 RUNNER_DROPPED_ENV = ('GITHUB_STEP_SUMMARY', 'GITHUB_OUTPUT', 'GITHUB_ENV', 'GITHUB_PATH', 'GITHUB_STATE')
@@ -321,6 +356,26 @@ def read_result(result_file: Path, returncode: int) -> list[str]:
     return lines
 
 
+def summary_text(lines: list[str], mode: str) -> str:
+    """許可リストで確かめた行と、その固定の説明だけからなる Job Summary の本文。"""
+    descriptions = {**SUMMARY_DESCRIPTIONS, **SUMMARY_RESULTS[mode]}
+    rows = [f'| `{line}` | {descriptions[line]} |' for line in lines]
+    return '\n'.join([f'### AWS CDK {mode} の結果', '', '| 行 | 説明 |', '| --- | --- |', *rows]) + '\n\n'
+
+
+def write_summary(lines: list[str], mode: str) -> None:
+    """read_result が返した行を Job Summary に追記する。手元の実行など、書き込み先がないときは何もしない。"""
+    path = os.environ.get('GITHUB_STEP_SUMMARY')
+    if not path:
+        return
+    try:
+        with open(path, 'a', encoding='utf-8') as summary:
+            summary.write(summary_text(lines, mode))
+    except OSError:
+        # NOTE: 同じ行はログに出ている。Job Summary に書けなくても、配備の成否の判定は変えない。
+        pass
+
+
 def runner_env(target: dict, environ: dict | None = None) -> dict:
     env = {name: value for name, value in (os.environ if environ is None else environ).items()
            if name not in RUNNER_DROPPED_ENV}
@@ -336,13 +391,14 @@ def run(target_name: str, target: dict, mode: str, command=runner_command) -> in
         result_file = Path(work) / 'result'
         outdir = Path(work) / 'cdk.out'
         # CDK の出力は toolkit-lib の IoHost を通らないもの（docker build など）も含めてすべて捨てる。
-        # 公開ログに書くのは、結果ファイルの固定コードを許可リストで確かめたものだけ。
+        # 公開ログと Job Summary に書くのは、結果ファイルの固定コードを許可リストで確かめたものだけ。
         process = subprocess.run(command(target_name, mode, result_file, outdir), cwd=CDK_DIR, env=env,
                                  stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                                  stderr=subprocess.DEVNULL, check=False)
         lines = read_result(result_file, process.returncode)
     for line in lines:
         print(line, flush=True)
+    write_summary(lines, mode)
     return 0 if lines[-1] == 'RESULT ok' else 1
 
 
