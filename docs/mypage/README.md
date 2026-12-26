@@ -16,6 +16,7 @@
 | 利用制御（ServiceAccessControl） | [ServiceAccessControl](service-access-control.md) |
 | 有人窓口でのプライバシー運用 | [運用手順](support-operator.md) |
 | 個人データの横断削除と調査対象 | [削除手順書](support-delete.md) / [対象一覧](support-delete-inventory.md) |
+| バックアップ（控え）からの復元 | [Firestore をバックアップ（控え）から復元する手順](../privacy/firestore-restore-runbook.md) |
 | 検証の責任分担・整理方針 | [検証の責任分担](lean-cleanup.md) |
 
 ## 設計の基本原則
