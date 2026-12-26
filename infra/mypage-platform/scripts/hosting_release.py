@@ -189,14 +189,6 @@ def configure_analytics(config):
         inventory[key] = list(dict.fromkeys(inventory[key] + sorted(sources)))
 
 
-def monthly_history(environment):
-    """月の記録を画面に含めるビルド設定。確認のため DEV だけに付け、本番のビルドには渡さない。
-
-    本番へ出すときは、サーバー側（system/cmd/mypage-server/main.go）と一緒に変える。
-    """
-    return {'VITE_MYPAGE_MONTHLY_HISTORY': 'true'} if environment == 'development' else {}
-
-
 def build(env):
     context(env)
     package = directory(env)
@@ -217,7 +209,7 @@ def build(env):
     build_env = {k: v for k, v in env.items() if not k.startswith('VITE_') and
                  k not in {'MYPAGE_HOSTING_PUBLIC_CONFIG_JSON', 'GITHUB_TOKEN',
                            'GH_TOKEN', 'GOOGLE_APPLICATION_CREDENTIALS'}}
-    build_env.update(config['frontend'] | monthly_history(ENVIRONMENT))
+    build_env.update(config['frontend'])
     need(not list((ROOT / 'mypage').glob('.env*')), 'ambient-vite-config')
     command(['pnpm', 'build'], cwd=ROOT / 'mypage', env=build_env)
     shutil.copytree(ROOT / 'mypage/dist', package / 'dist', dirs_exist_ok=True)

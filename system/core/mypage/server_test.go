@@ -126,17 +126,17 @@ func TestMyPageServerValidatesConfigurationAndConstructsWithoutBootstrapIO(t *te
 	require.Error(t, err)
 }
 
-func TestMyPageServerKeepsMonthlyHistoryOffAndPremiumClosedByDefault(t *testing.T) {
-	config := ServerConfig{Environment: "development", ProjectID: "demo-mypage", ProjectNumber: "123456789", WebAppID: "1:123456789:web:synthetic", PublicOrigin: "https://example.invalid", Policy: Policy{Privacy: "synthetic-p", Terms: "synthetic-t"}}
-	deps := ServerDependencies{Firestore: &firestore.Client{}, Firebase: &fakeFirebaseClient{}, OAuth: serverTestOAuth{}, AppCheck: rejectingAppCheck{}}
-	server, err := NewMyPageServer(config, deps)
-	require.NoError(t, err)
-	require.Nil(t, server.Months)
-
-	config.MonthlyHistory = true
-	server, err = NewMyPageServer(config, deps)
-	require.NoError(t, err)
-	allowed, err := server.Months.Premium.AllowsPastMonths(context.Background(), "UCsynthetic0000000000001")
-	require.NoError(t, err)
-	require.False(t, allowed)
+func TestMyPageServerAlwaysServesMonthsAndKeepsPremiumClosedByDefault(t *testing.T) {
+	for _, environment := range []string{"development", "production"} {
+		t.Run(environment, func(t *testing.T) {
+			config := ServerConfig{Environment: environment, ProjectID: "demo-mypage", ProjectNumber: "123456789", WebAppID: "1:123456789:web:synthetic", PublicOrigin: "https://example.invalid", Policy: Policy{Privacy: "synthetic-p", Terms: "synthetic-t"}}
+			deps := ServerDependencies{Firestore: &firestore.Client{}, Firebase: &fakeFirebaseClient{}, OAuth: serverTestOAuth{}, AppCheck: rejectingAppCheck{}}
+			server, err := NewMyPageServer(config, deps)
+			require.NoError(t, err)
+			require.NotNil(t, server.Months)
+			allowed, err := server.Months.Premium.AllowsPastMonths(context.Background(), "UCsynthetic0000000000001")
+			require.NoError(t, err)
+			require.False(t, allowed)
+		})
+	}
 }

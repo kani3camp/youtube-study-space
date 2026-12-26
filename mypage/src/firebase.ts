@@ -12,7 +12,6 @@ import {
 	signOut,
 } from 'firebase/auth'
 import { RequestError } from './features/mypage/memory'
-import { createMonthFeature } from './features/mypage/month/feature'
 import { sessionToken } from './lib/auth-error'
 import { POLICY_VERSIONS } from './public-policy-config'
 import { BrowserRuntime, type BrowserSession } from './runtime'
@@ -67,16 +66,7 @@ export function initializeRuntime() {
 				(await signInWithCustomToken(auth, token)).user.uid,
 			signOut: () => signOut(auth),
 		}
-		return new BrowserRuntime(
-			session,
-			policy,
-			fetch,
-			null,
-			// ビルド時に値へ置き換わる形で直接書き、無効なら月の記録のコードを丸ごと落とす。
-			import.meta.env.VITE_MYPAGE_MONTHLY_HISTORY === 'true'
-				? createMonthFeature
-				: null,
-		)
+		return new BrowserRuntime(session, policy, fetch)
 	} catch {
 		return new BrowserRuntime(null, policy, fetch, 'SUPPORTED_BROWSER_REQUIRED')
 	}

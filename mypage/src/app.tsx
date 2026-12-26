@@ -34,6 +34,7 @@ import {
 	restrictionFrom,
 	SESSION_UNCONFIRMED,
 } from './features/mypage/memory'
+import { MonthCards } from './features/mypage/month/view'
 import { MyPageView } from './features/mypage/view'
 import { PublicHome } from './home'
 import { isOpaqueReference } from './lib/opaque-reference'
@@ -1233,11 +1234,7 @@ export function createApp(
 				cookieSettings={openCookieSettings}
 				liveURL={liveURL}
 				retryWait={() => runtime.memory.manualRetryWait}
-				months={
-					runtime.months && (
-						<runtime.months.Cards memory={runtime.months.memory} />
-					)
-				}
+				months={runtime.months && <MonthCards memory={runtime.months} />}
 			/>
 		)
 	}

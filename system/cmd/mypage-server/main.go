@@ -45,9 +45,7 @@ func configurationValuesFrom(get func(string) string) (configuration, error) {
 	if (environment != "development" || region != "asia-southeast2") && (environment != "production" || region != "asia-northeast2") {
 		return fail()
 	}
-	// 月の記録は DEV だけで出す。環境変数では切り替えないので、本番は同じイメージを配備しても、設定が紛れ込んでも出ない。
-	// 本番で出すときは、画面側（infra/mypage-platform/scripts/hosting_release.py の monthly_history）と一緒に変える。
-	config := configuration{server: mypage.ServerConfig{Environment: environment, ProjectID: get("GOOGLE_CLOUD_PROJECT"), ProjectNumber: get("MYPAGE_PROJECT_NUMBER"), WebAppID: get("MYPAGE_WEB_APP_ID"), PublicOrigin: get("MYPAGE_PUBLIC_ORIGIN"), HostingBackendHost: get("MYPAGE_HOSTING_BACKEND_HOST"), Policy: mypage.CurrentPolicy(), MonthlyHistory: environment == "development"}, signer: get("MYPAGE_SIGNER_EMAIL"), clientID: get("MYPAGE_OAUTH_CLIENT_ID"), clientSecret: get("MYPAGE_OAUTH_CLIENT_SECRET"), metadataKey: get("MYPAGE_YOUTUBE_API_KEY"), port: get("PORT")}
+	config := configuration{server: mypage.ServerConfig{Environment: environment, ProjectID: get("GOOGLE_CLOUD_PROJECT"), ProjectNumber: get("MYPAGE_PROJECT_NUMBER"), WebAppID: get("MYPAGE_WEB_APP_ID"), PublicOrigin: get("MYPAGE_PUBLIC_ORIGIN"), HostingBackendHost: get("MYPAGE_HOSTING_BACKEND_HOST"), Policy: mypage.CurrentPolicy()}, signer: get("MYPAGE_SIGNER_EMAIL"), clientID: get("MYPAGE_OAUTH_CLIENT_ID"), clientSecret: get("MYPAGE_OAUTH_CLIENT_SECRET"), metadataKey: get("MYPAGE_YOUTUBE_API_KEY"), port: get("PORT")}
 	if config.port == "" {
 		config.port = "8080"
 	}
