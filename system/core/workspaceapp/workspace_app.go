@@ -65,6 +65,9 @@ type WorkspaceApp struct {
 	// recentBlocks は、少し前にブロックの対象にした人を覚える（メモリ上のみ）。
 	recentBlocks recentBlocks
 
+	// unreadCommands は、まだ一度も座ったことがない人の、読み取れない「!」の発言の件数（メモリ上のみ）。
+	unreadCommands unreadCommandCount
+
 	// chatHintJudge は、案内が必要な発言かを判定して件数だけを数える試験機能。nil のときは無効（既定）。
 	// StartChatHintJudge がチャット処理の開始前に 1 度だけ設定する。
 	chatHintJudge *hintjudge.Judge
@@ -601,6 +604,7 @@ func (app *WorkspaceApp) ProcessMessage(
 	if userID == app.Configs.LiveChatBotChannelID {
 		return nil
 	}
+	app.reportUnreadCommandsOfPastDay(ctx)
 	// この発言の処理中に届く答えは、この発言の後で済ませる。先に届いていた分だけを数えておく。
 	arrivedResults := len(app.EntryTimeResults())
 	if !app.Configs.Constants.YoutubeMembershipEnabled {
@@ -704,7 +708,9 @@ func (app *WorkspaceApp) ProcessMessage(
 		return nil
 	}
 
-	if commandDetails.CommandType != utils.InvalidCommand {
+	if commandDetails.CommandType == utils.InvalidCommand {
+		app.countUnreadCommand(commandString, user)
+	} else {
 		// 本人の前の入室が AI の答えを待っていれば、発言の順番を守るため先に済ませる。
 		app.enterWaitingOf(ctx, userID)
 	}
