@@ -49,11 +49,13 @@ with sync_playwright() as p:
             page.route('**/*', guard)
             page.goto(base + 'visual.html?state=work')
             page.get_by_role('heading', name='マイページ', exact=True).wait_for()
+            page.evaluate('document.fonts.ready')
+            screen_requests = list(font_requests)
             page.evaluate('''() => {
                 const probes = document.createElement('div');
                 probes.id = 'font-qa'; probes.setAttribute('aria-hidden', 'true');
                 for (const weight of [400, 500, 600, 700, 800]) {
-                    for (const [lang, text] of [['latin', 'MyPage 0123456789'], ['ja', 'オンライン作業部屋 今日 累計 読書']]) {
+                    for (const [lang, text] of [['latin', 'MyPage 0123456789'], ['ja', 'オンライン作業部屋 今日 累計 読書'], ['rare', '憂鬱 薔薇 齷齪 髙﨑 𠮷野家']]) {
                         const span = document.createElement('span');
                         span.id = `font-${lang}-${weight}`;
                         span.style.cssText = `font-size:24px;font-weight:${weight};display:block;`;
@@ -69,7 +71,7 @@ with sync_playwright() as p:
             doc = session.send('DOM.getDocument')['root']['nodeId']
             probes = []
             for weight, suffix in faces.items():
-                for lang in ['latin', 'ja']:
+                for lang in ['latin', 'ja', 'rare']:
                     selector = f'#font-{lang}-{weight}'
                     node = session.send('DOM.querySelector', {'nodeId': doc, 'selector': selector})['nodeId']
                     rendered = session.send('CSS.getPlatformFontsForNode', {'nodeId': node})['fonts']
@@ -80,8 +82,14 @@ with sync_playwright() as p:
                         assert all(not font['isCustomFont'] for font in rendered), (width, lang, weight, rendered)
                     probes.append({'language': lang, 'weight': weight, 'renderedFonts': rendered})
             font_faces = page.evaluate('Array.from(document.fonts).map(f => ({family:f.family,weight:f.weight,status:f.status}))')
-            assert len(font_requests) == 4, (width, mode, font_requests)
-            assert all(face['status'] == ('loaded' if mode == 'loaded' else 'error') for face in font_faces), (mode, font_faces)
+            common = {f'm-plus-rounded-1c-{weight}-common.woff2' for weight in [400, 500, 700, 800]}
+            assert len(font_requests) == len(set(font_requests)) and common <= set(font_requests), (width, mode, font_requests)
+            # 決まった文とよく使う字だけの画面では、よく使う文字のファイルだけを読む。
+            if mode == 'loaded':
+                assert set(screen_requests) <= common, (width, screen_requests)
+            # めずらしい字を足した後は、その字を担当するファイルも読む。担当しないファイルは読まない。
+            assert common < set(font_requests), (width, mode, font_requests)
+            assert {face['status'] for face in font_faces} == {'unloaded', 'loaded' if mode == 'loaded' else 'error'}, (mode, font_faces)
             page.evaluate('document.querySelector("#font-qa").remove()')
             assert not page.evaluate('document.documentElement.scrollWidth > innerWidth'), (width, mode, 'overflow')
             assert not errors and not external, (width, mode, errors, external)
@@ -91,9 +99,9 @@ with sync_playwright() as p:
             page.keyboard.press('Escape')
             assert avatar.evaluate('(el) => el === document.activeElement')
             page.screenshot(path=str(out / f'{mode}-{width}.png'), full_page=True)
-            results.append({'width': width, 'mode': mode, 'faces': font_faces, 'probes': probes, 'fontRequests': font_requests, 'pageErrors': errors, 'externalRequests': external})
+            results.append({'width': width, 'mode': mode, 'faces': font_faces, 'probes': probes, 'screenFontRequests': screen_requests, 'fontRequests': font_requests, 'pageErrors': errors, 'externalRequests': external})
             context.close()
     browser.close()
 
 (out / 'report.json').write_text(json.dumps(results, ensure_ascii=False, indent=2))
-print('PASS: real Latin/Japanese Regular/Medium/Bold/ExtraBold, 320/390/1440, offline load/failure, overflow and account keyboard access.')
+print('PASS: real Latin/Japanese/rare kanji Regular/Medium/Bold/ExtraBold, 320/390/1440, offline load/failure, overflow and account keyboard access.')

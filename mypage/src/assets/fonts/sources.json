@@ -83,5 +83,183 @@
 		"fontTools": "4.61.1",
 		"brotli": "1.2.0",
 		"selection": "2026-10-21 user comparison, column 2 (symmetric smoothing without added hinting)"
+	},
+	"subsetFiles": {
+		"m-plus-rounded-1c-400-common.woff2": {
+			"bytes": 172136,
+			"sha256": "b6764b2b8e2077a01206416d64357c5723d5b9e07b3ff84f49402488ea3795a4"
+		},
+		"m-plus-rounded-1c-400-kanji-1.woff2": {
+			"bytes": 46216,
+			"sha256": "5ee09c0cbfc79be00feda8134b1b0b39fed93012de88f9148f0d3367db804782"
+		},
+		"m-plus-rounded-1c-400-kanji-2.woff2": {
+			"bytes": 55960,
+			"sha256": "9d38b4facd420220cb6a63834b98ab044afc4dd5695347971305f2958f2d49b3"
+		},
+		"m-plus-rounded-1c-400-kanji-3.woff2": {
+			"bytes": 68360,
+			"sha256": "5a1920154740c9166b513862e3adb77ca0dd653d57614526924dbe66e52927a8"
+		},
+		"m-plus-rounded-1c-400-kanji-4.woff2": {
+			"bytes": 89904,
+			"sha256": "c79ba71c3b6d09de43a6fe9dcda9ad1745f06c064483c4e443895bd3ae25fe86"
+		},
+		"m-plus-rounded-1c-400-kanji-5.woff2": {
+			"bytes": 114804,
+			"sha256": "8ae907cb1d9764aa52091b62dbace4e8042fcb78b04a246ff59091848980fcd0"
+		},
+		"m-plus-rounded-1c-400-kanji-6.woff2": {
+			"bytes": 150348,
+			"sha256": "82a6753bfa0eeb561c796cb1fa1be88cc7876ba0ec38025296e2dfeab02b6d5d"
+		},
+		"m-plus-rounded-1c-400-kanji-7.woff2": {
+			"bytes": 176012,
+			"sha256": "02a7e3e9a2a1b3da1e5c4daee5f171dfd1038e55ea87b85dfb88361da5b33262"
+		},
+		"m-plus-rounded-1c-400-kanji-8.woff2": {
+			"bytes": 179756,
+			"sha256": "62f5e50e63fdaa45d3cbccb60353088eac92dd2271085e0ad3515ed9048911e9"
+		},
+		"m-plus-rounded-1c-400-kanji-9.woff2": {
+			"bytes": 187592,
+			"sha256": "9cbb458c6005ce46ee4deaf67b9ed9c6435823b2a78008ca8bc91170fb6ad7fb"
+		},
+		"m-plus-rounded-1c-400-other.woff2": {
+			"bytes": 129476,
+			"sha256": "d9c9c0e56fe11d9f6b0228667948fe16195a3a40d8a31e780d9ef0df627b1a99"
+		},
+		"m-plus-rounded-1c-500-common.woff2": {
+			"bytes": 173672,
+			"sha256": "daefee58c550b959afd78c52c399170988e6184baf7c41a2231e0169e7fb877e"
+		},
+		"m-plus-rounded-1c-500-kanji-1.woff2": {
+			"bytes": 47104,
+			"sha256": "45ebe6e2250a8ee47ce673ce3c5988d6e3da146cbe8aa1a9356ccdeb7ab03149"
+		},
+		"m-plus-rounded-1c-500-kanji-2.woff2": {
+			"bytes": 57088,
+			"sha256": "6eaa554fb08339ebf07e8e5e7f80bac5dce11f41d37143b51fe026e95e453880"
+		},
+		"m-plus-rounded-1c-500-kanji-3.woff2": {
+			"bytes": 69732,
+			"sha256": "f2a8c4145a050b7d71d51412dbe82fb879ec1ae8ff66cfaaa3831bf1c6cb1a3f"
+		},
+		"m-plus-rounded-1c-500-kanji-4.woff2": {
+			"bytes": 91636,
+			"sha256": "5fd69b63a7d5c41f949d6c2e7349d7f77d98b88911a5b770b9162a9be52e17b7"
+		},
+		"m-plus-rounded-1c-500-kanji-5.woff2": {
+			"bytes": 117452,
+			"sha256": "cb60686a5427ec848d8ac1e3fa15612fd21719417aea36d11100634cfa78e480"
+		},
+		"m-plus-rounded-1c-500-kanji-6.woff2": {
+			"bytes": 152224,
+			"sha256": "ac16f63b16e85206c4015a2b5bd93d7a3dc0efe9cc3d75324d9069a785aecc71"
+		},
+		"m-plus-rounded-1c-500-kanji-7.woff2": {
+			"bytes": 178548,
+			"sha256": "c2d47a8ad20bac10ebe934f1808d90b805913925df2121448ca454280f36cdd6"
+		},
+		"m-plus-rounded-1c-500-kanji-8.woff2": {
+			"bytes": 183028,
+			"sha256": "030efd9dd8bec2b67a6c84f5bc70cca2c8d77427cfec2295ddfa85137192a2ac"
+		},
+		"m-plus-rounded-1c-500-kanji-9.woff2": {
+			"bytes": 189780,
+			"sha256": "5334b136b5fa928488a7beeac08a30d769c958aeb1e326e7af45a7b385f80a6b"
+		},
+		"m-plus-rounded-1c-500-other.woff2": {
+			"bytes": 130144,
+			"sha256": "b4bd2548b0d25d887d40dc56e47f140bc6889b0bcd24cb0e92e09dcd04578d9d"
+		},
+		"m-plus-rounded-1c-700-common.woff2": {
+			"bytes": 182404,
+			"sha256": "fa94a2473c0808ab794f231862b50f0acc8d140867766d56f1837a9d8b0a2148"
+		},
+		"m-plus-rounded-1c-700-kanji-1.woff2": {
+			"bytes": 49440,
+			"sha256": "d139df49b427f4564c282be6a58ed7b54f50832276ae3c7daa9a46c7dbad6365"
+		},
+		"m-plus-rounded-1c-700-kanji-2.woff2": {
+			"bytes": 60092,
+			"sha256": "37cfc7fd22c3da982121d6c885152bc8f0af7443881d773b8e31e00de160bd72"
+		},
+		"m-plus-rounded-1c-700-kanji-3.woff2": {
+			"bytes": 73112,
+			"sha256": "6d6bc1dc43f8061a3925af7d1f8b171d32f44d08a8174d8eb1cbd224cda4af0f"
+		},
+		"m-plus-rounded-1c-700-kanji-4.woff2": {
+			"bytes": 96856,
+			"sha256": "9742b3d39ebecac02e091758e6a4daf38543514f4ed9c7fa85cbad2231dfee7c"
+		},
+		"m-plus-rounded-1c-700-kanji-5.woff2": {
+			"bytes": 124088,
+			"sha256": "03c5a68d2747e1d47ba52a99db956b162fe595ed37fc20bc4afb7ed8680d5f57"
+		},
+		"m-plus-rounded-1c-700-kanji-6.woff2": {
+			"bytes": 161432,
+			"sha256": "d7f4ab10080ff99ac5d2fe120a07b7da7afaca31eafd82204327adceb2a16dd5"
+		},
+		"m-plus-rounded-1c-700-kanji-7.woff2": {
+			"bytes": 192268,
+			"sha256": "841aeb203a4d24212533517277cfac9c025271a6197ed07166b1b818ad38bfc4"
+		},
+		"m-plus-rounded-1c-700-kanji-8.woff2": {
+			"bytes": 193992,
+			"sha256": "7e9ddf696f12771e4f6c067ee5faf8896e12cf8c191630bb1d212fde72a3f2bd"
+		},
+		"m-plus-rounded-1c-700-kanji-9.woff2": {
+			"bytes": 202180,
+			"sha256": "025082dc7f73fd66ad80c718d44abbafe9e5260469bbdb28155892a7f4b71ae5"
+		},
+		"m-plus-rounded-1c-700-other.woff2": {
+			"bytes": 133240,
+			"sha256": "c0866b5b5c9e88e203726f5793db8b69af925e15185e427f0ea41b5946a6a4c3"
+		},
+		"m-plus-rounded-1c-800-common.woff2": {
+			"bytes": 185016,
+			"sha256": "d016616ecc712fd5ce68909d215958812bcd59745810c3ffec3296adf77863ca"
+		},
+		"m-plus-rounded-1c-800-kanji-1.woff2": {
+			"bytes": 50252,
+			"sha256": "2b55d7a7467cc39c77b1196b622998589a7059e7bd1f9a55a3ac4c8a0a27bed7"
+		},
+		"m-plus-rounded-1c-800-kanji-2.woff2": {
+			"bytes": 61420,
+			"sha256": "1b5dba4869eb90228e0350ca4c3f7d94fb73ca3fb7d5a4026f6f56c68b3ebb84"
+		},
+		"m-plus-rounded-1c-800-kanji-3.woff2": {
+			"bytes": 74840,
+			"sha256": "bf59ec0255d0bdf4246be564b557f677ef2af3fdc9dbbdf89dbe514b59660118"
+		},
+		"m-plus-rounded-1c-800-kanji-4.woff2": {
+			"bytes": 98412,
+			"sha256": "8fe4ca8fa896be757556a930c62f61cedb9181c439024e1c5ebb44ab68e1bb10"
+		},
+		"m-plus-rounded-1c-800-kanji-5.woff2": {
+			"bytes": 126964,
+			"sha256": "4f31b91e3956d4fefdf9de4448373ab8457b2613df214a6563df5e67e48a8a1e"
+		},
+		"m-plus-rounded-1c-800-kanji-6.woff2": {
+			"bytes": 163888,
+			"sha256": "a7508ce9e512db72204529d63e09bbfce549c6afbc21c3607a964429239d7b08"
+		},
+		"m-plus-rounded-1c-800-kanji-7.woff2": {
+			"bytes": 196096,
+			"sha256": "c59e3d44c8df0bd44f3f34b17f32e7cf7f28de1752c3328554b9b82a20c0f5be"
+		},
+		"m-plus-rounded-1c-800-kanji-8.woff2": {
+			"bytes": 198140,
+			"sha256": "67d719efa58a21fdf7cf84778333f4e4b73b3b7b5f72b16ae4286a3a708c5919"
+		},
+		"m-plus-rounded-1c-800-kanji-9.woff2": {
+			"bytes": 206368,
+			"sha256": "dc9f9f4414f94ce2588cbc04c7d69d6b8d34b83e334cff719ba5ccc18e76e4e8"
+		},
+		"m-plus-rounded-1c-800-other.woff2": {
+			"bytes": 135056,
+			"sha256": "55799d025dc13fb99ad5091173cd98e5c43ea65bef3382313097a584b23da9f9"
+		}
 	}
 }
