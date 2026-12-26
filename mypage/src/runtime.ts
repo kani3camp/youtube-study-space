@@ -77,7 +77,8 @@ export class BrowserRuntime {
 		automaticRetries: number
 		manualAt: number
 		manualMonoAt: number
-		automaticAt: number | null
+		// atは端末の時計、monoAtは端末の時計に左右されないperformance.now()基準の期限。
+		automatic: { at: number; monoAt: number } | null
 		forceAppCheck: boolean
 	} | null = null
 	private sessionRetryTimer: ReturnType<typeof setTimeout> | null = null
@@ -225,6 +226,7 @@ export class BrowserRuntime {
 		const cooldown = retryAfter * 1000
 		const manualWait = Math.max(SESSION_RETRY_MIN_INTERVAL_MS, cooldown)
 		const delay = SESSION_RETRY_DELAYS_MS[automaticRetries]
+		const automaticWait = delay === undefined ? null : Math.max(delay, cooldown)
 		this.heldSession = {
 			uid,
 			auth: this.authGeneration,
@@ -233,7 +235,13 @@ export class BrowserRuntime {
 			automaticRetries,
 			manualAt: now + manualWait,
 			manualMonoAt: performance.now() + manualWait,
-			automaticAt: delay === undefined ? null : now + Math.max(delay, cooldown),
+			automatic:
+				automaticWait === null
+					? null
+					: {
+							at: now + automaticWait,
+							monoAt: performance.now() + automaticWait,
+						},
 			forceAppCheck,
 		}
 		this.scheduleSessionRetry()
@@ -259,7 +267,7 @@ export class BrowserRuntime {
 		const held = this.currentHeldSession()
 		if (
 			!held ||
-			held.automaticAt === null ||
+			held.automatic === null ||
 			this.restoringController ||
 			document.visibilityState !== 'visible' ||
 			navigator.onLine === false
@@ -277,7 +285,14 @@ export class BrowserRuntime {
 						current.forceAppCheck,
 					)
 			},
-			Math.max(0, held.automaticAt - Date.now()),
+			// 端末の時計を戻されても、待ち時間の長さ以上は待たせない。
+			Math.max(
+				0,
+				Math.min(
+					held.automatic.at - Date.now(),
+					held.automatic.monoAt - performance.now(),
+				),
+			),
 		)
 	}
 
