@@ -1137,6 +1137,30 @@ h2 {
 	width: 100%;
 	margin-top: 22px;
 }
+.unlink-section {
+	margin-top: 24px;
+	padding-block: 20px 24px;
+	border-top: 1px solid var(--color-line);
+}
+.unlink-section ul {
+	margin-bottom: 18px;
+	padding-left: 1.4em;
+	list-style: disc;
+}
+.unlink-section li + li {
+	margin-top: 6px;
+}
+.unlink-confirmation {
+	background: var(--color-notice-bg);
+	border: 1px solid var(--color-notice-line);
+	border-radius: 16px;
+	padding: 14px 16px;
+}
+.unlink-actions {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 12px;
+}
 .manage-link {
 	display: flex;
 	min-height: 44px;

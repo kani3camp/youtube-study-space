@@ -463,6 +463,11 @@ func (f syntheticFirebase) CustomTokenWithClaims(context.Context, string, map[st
 	return "", errors.New("synthetic-only")
 }
 
+func (f syntheticFirebase) DeleteUser(context.Context, string) error {
+	f.t.Fatal("bootstrap attempted user deletion")
+	return errors.New("synthetic-only")
+}
+
 type syntheticAppCheckClient struct{}
 
 func (syntheticAppCheckClient) VerifyToken(string) (*appcheck.DecodedAppCheckToken, error) {

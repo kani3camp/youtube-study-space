@@ -1357,7 +1357,8 @@ describe('app interactive flows', () => {
 		{
 			code: 'SERVICE_ACCESS_RESTRICTED',
 			heading: 'サービスの利用を制限しています',
-			guidance: '利用制限については、お問い合わせからご連絡ください。',
+			guidance:
+				'利用制限や連携の解除については、お問い合わせからご連絡ください。',
 		},
 		{
 			code: 'DATA_DELETION_IN_PROGRESS',

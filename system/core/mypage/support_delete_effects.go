@@ -37,7 +37,7 @@ func sourceDeletionLookups(op supportdelete.Operation) ([]deletionLookup, bool) 
 		}
 		return append(lookups, deletionLookup{repository.LiveChatHistory, "author-channel-id", channel, ""}), true
 	case "firestore-web":
-		return []deletionLookup{{"web-accounts", "", channel, ""}}, true
+		return []deletionLookup{{"web-accounts", "", channel, ""}, {linkRemovals, "", channel, ""}}, true
 	case "firestore-oauth":
 		return oauthDeletionLookups(op.Execution.Selector), true
 	case "firestore-support-relations":

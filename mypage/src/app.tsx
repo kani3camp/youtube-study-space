@@ -29,6 +29,7 @@ import { ContactPage } from './contact'
 import { ResponseError, ResponseTimeoutError } from './features/mypage/client'
 import {
 	isTemporaryFailure,
+	LINK_REMOVED,
 	RequestError,
 	type RestrictionCode,
 	restrictionFrom,
@@ -43,6 +44,7 @@ import { PrivacyPolicy, TermsOfUse } from './policies'
 import { consentKey, createPrivacy } from './privacy'
 import { focusRouteStart } from './route-focus'
 import type { BrowserRuntime, ChannelConfirmation } from './runtime'
+import { UnlinkSection } from './unlink'
 import { liveURLForProject } from './youtube-channel'
 
 type LoginSearch = {
@@ -230,8 +232,8 @@ export function createApp(
 				</h1>
 				<p role="alert">
 					{code === 'DATA_DELETION_IN_PROGRESS'
-						? '削除手続きが進行しているため、マイページを利用できません。手続きについては、お問い合わせからご連絡ください。'
-						: 'このチャンネルではマイページを利用できません。利用制限については、お問い合わせからご連絡ください。'}
+						? '削除手続きが進行しているため、マイページの利用や連携の解除はできません。手続きについては、お問い合わせからご連絡ください。'
+						: 'このチャンネルでは、マイページの利用や連携の解除はできません。利用制限や連携の解除については、お問い合わせからご連絡ください。'}
 				</p>
 				<div className="hero-links">
 					<Link className="button" to="/">
@@ -761,6 +763,13 @@ export function createApp(
 							)}
 							{!search.error &&
 								!supportMode &&
+								state.error === LINK_REMOVED && (
+									<p className="notice" role="status">
+										連携を解除しました。作業履歴は残っています。もう一度ログインすると、これまでどおり見られます。
+									</p>
+								)}
+							{!search.error &&
+								!supportMode &&
 								(state.error === 'AUTH_REQUIRED' ||
 									state.error === 'WEB_ACCOUNT_REQUIRED') && (
 									<p className="notice" role="alert">
@@ -1267,7 +1276,7 @@ export function createApp(
 				<section className="card">
 					<h1>アカウント管理</h1>
 					<p>
-						ログアウト、Google側のアクセス許可の取り消し、保存データの削除は、それぞれ別の操作です。
+						ログアウト、連携の解除、Google側のアクセス許可の取り消し、保存データの削除は、それぞれ別の操作です。
 					</p>
 					<button
 						className="button"
@@ -1276,14 +1285,11 @@ export function createApp(
 					>
 						ログアウト
 					</button>
+					<UnlinkSection unlink={() => runtime.unlink()} />
 					<details>
 						<summary>Google側のアクセス許可</summary>
 						<p>
-							Googleの許可を取り消しても、マイページのログイン状態は自動では終了しません。この端末は上の「ログアウト」で終了できます。
-						</p>
-						<p>
-							ほかの端末のログインの解除や保存データの削除は、
-							<Link to="/contact">お問い合わせ</Link>からご連絡ください。
+							Googleの許可を取り消しても、マイページのログイン状態は自動では終了しません。この端末は上の「ログアウト」で、ほかの端末も含めたすべてのログインは「連携を解除する」で終了できます。
 						</p>
 						<ExternalLink href="https://myaccount.google.com/connections">
 							Googleアカウントの接続設定
@@ -1292,7 +1298,7 @@ export function createApp(
 					<details>
 						<summary>保存データについて</summary>
 						<p>
-							ログアウトやGoogle側の許可の取り消しだけでは、保存済みの作業記録は削除されません。削除をご希望の場合は、まずお問い合わせからご連絡ください。
+							ログアウト、連携の解除、Google側の許可の取り消しだけでは、保存済みの作業履歴は削除されません。削除をご希望の場合は、まずお問い合わせからご連絡ください。
 						</p>
 						<p>
 							ご依頼を受け付けた後、原則として、通常のログインとは別にGoogleの認証手続きで対象のYouTubeチャンネルを確認します。認証手続きを利用できない場合は、個別の確認方法をご案内します。

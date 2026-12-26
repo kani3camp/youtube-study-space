@@ -19,6 +19,7 @@ type fakeFirebaseClient struct {
 	mintCalls    int
 	mintedUID    string
 	mintedClaims map[string]interface{}
+	deletedUIDs  []string
 }
 
 func (f *fakeFirebaseClient) VerifyIDToken(context.Context, string) (*auth.Token, error) {
@@ -33,6 +34,11 @@ func (f *fakeFirebaseClient) CustomTokenWithClaims(_ context.Context, uid string
 		return "", f.err
 	}
 	return "synthetic-custom-token", nil
+}
+
+func (f *fakeFirebaseClient) DeleteUser(_ context.Context, uid string) error {
+	f.deletedUIDs = append(f.deletedUIDs, uid)
+	return f.err
 }
 
 func TestFirebaseBoundaryAcceptsOnlyCurrentProjectCustomChannelIdentity(t *testing.T) {

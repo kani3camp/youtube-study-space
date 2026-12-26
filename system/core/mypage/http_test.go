@@ -16,11 +16,22 @@ type boundaryStore struct {
 	account WebAccount
 	err     error
 	reads   int
+	uses    int
+	useErr  error
 }
 
 func (s *boundaryStore) ReadAccount(context.Context, string) (WebAccount, error) {
 	s.reads++
 	return s.account, s.err
+}
+
+func (s *boundaryStore) RecordUse(_ context.Context, _ LoginBinding, _ string, _ Policy, now time.Time) (WebAccount, error) {
+	s.uses++
+	if s.useErr != nil {
+		return WebAccount{}, s.useErr
+	}
+	s.account.LastUsedAt = now
+	return s.account, nil
 }
 
 type boundaryVerifier struct {

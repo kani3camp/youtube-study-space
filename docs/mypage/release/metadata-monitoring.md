@@ -1,6 +1,6 @@
 # メタデータ削除の監視実装と接続手順
 
-29 日経過した公開メタデータを削除する定期ジョブの呼び出しと、再起動を跨いで監視状態を保持する仕組みを実装しています。
+29 日経過した公開メタデータと、使われなくなった連携（[仕様](../README.md#使われなくなった連携の消去)）を削除する定期ジョブの呼び出しと、再起動を跨いで監視状態を保持する仕組みを実装しています。
 
 > [!NOTE]
 > 本ドキュメントはソースコード上の仕様・実行コマンドと、それを起動する Cloud Run Job・Cloud Scheduler の宣言を説明しています。宣言は Terraform の Apply と Operator の配備を経て実環境に反映されます（[実行基盤の宣言と配備手順](#実行基盤の宣言inframypage-platform)）。アラートと通知先は `infra/gcp` の管轄で、ここでは扱いません。
@@ -10,10 +10,10 @@
 [`system/cmd/mypage-metadata-cleanup`](../../../system/cmd/mypage-metadata-cleanup/main.go) が `MetadataCleanupRunner` を Firestore クライアントと Cloud Logging の健全性シグナル出力先に接続します。バイナリは Maintenance Operator と同じイメージ（[`system/Dockerfile.mypage-maintenance-operator`](../../../system/Dockerfile.mypage-maintenance-operator)）の `/app/mypage-metadata-cleanup` に含め、Cloud Run Job から command 指定で起動します（イメージの ENTRYPOINT は Maintenance Operator のままです）。Cloud Run Job・Cloud Scheduler・IAM は [下記](#実行基盤の宣言inframypage-platform) のとおり `infra/mypage-platform` で宣言します。
 
 - 実行モード: 引数は `-mode=run`（削除処理 `Run`）か `-mode=health`（独立監視 `CheckHealth`）のどちらか 1 つだけです。引数なし・未知の値・重複指定・余分な引数は、認証情報の探索や Firestore 接続より前に終了コード 1 で拒否します。
-- 実行先の固定: `MYPAGE_ENVIRONMENT` は `development`（`test-youtube-study-space`、`asia-southeast2`）か `production`（`youtube-study-space`、`asia-northeast2`）のどちらかで、`GOOGLE_CLOUD_PROJECT` と一致する必要があります。ログのリソースラベルには Cloud Run Job が設定する `CLOUD_RUN_JOB` を使い、未設定や不正な名前の場合もクライアント作成前に終了します。Firestore と Cloud Logging の接続先が食い違わないよう、`FIRESTORE_EMULATOR_HOST` や `GOOGLE_APPLICATION_CREDENTIALS` が設定されている場合も拒否し、実行環境のデフォルト認証情報だけを使います。
-- 処理量と制限時間: 1 回の `Run` は 100 件 × 最大 100 ページを処理し、残件があれば成功扱いにしません（[上限に達したとき](#失敗が続くときの確認)）。プロセス全体の制限時間は `run` が 11 分（削除処理本体の 10 分 + 後処理の余裕）、`health` が 30 秒です。SIGTERM / SIGINT はキャンセルとして扱い、ランナーが失敗観測の保存と失敗シグナルの送信を試みてから終了します。
-- 必要な権限: 実行サービスアカウントには、Firestore の `web-accounts` と `mypage-maintenance/metadata-cleanup` の読み書きと、健全性シグナル用の `logging.logEntries.create` が必要です。宣言しているカスタムロールの内容は [下記](#実行基盤の宣言inframypage-platform) を参照してください。
-- 出力: 標準出力には固定形の JSON を 1 行だけ書きます。`run` は `mode` と匿名の観測結果（開始・完了時刻、結果、固定段階名、件数）、`health` は `mode`・`checkedAt`・`alert`・`reason` です。失敗時は標準エラーへ固定の状態文字列だけを書いて終了コード 1 で終了し、依存先の生エラーは公開ログに出しません。
+- 実行先の固定: `MYPAGE_ENVIRONMENT` は `development`（`test-youtube-study-space`、`asia-southeast2`）か `production`（`youtube-study-space`、`asia-northeast2`）のどちらかで、`GOOGLE_CLOUD_PROJECT` と一致する必要があります。ログのリソースラベルには Cloud Run Job が設定する `CLOUD_RUN_JOB` を使い、未設定や不正な名前の場合もクライアント作成前に終了します。Firestore・Firebase Authentication・Cloud Logging の接続先が食い違わないよう、`FIRESTORE_EMULATOR_HOST`・`FIREBASE_AUTH_EMULATOR_HOST` や `GOOGLE_APPLICATION_CREDENTIALS` が設定されている場合も拒否し、実行環境のデフォルト認証情報だけを使います。
+- 処理量と制限時間: 1 回の `Run` は 100 件 × 最大 100 ページを処理し、残件があれば成功扱いにしません（[上限に達したとき](#失敗が続くときの確認)）。続けて同じ 10 分の枠の中で、使われなくなった連携の消去と後始末を進めます（[有効にした](#使われなくなった連携の消去の有効化と停止オーナー作業)ときだけ。使った時刻の項目だけを 300 件 × 最大 300 ページ読み、見切れなければ失敗とします）。公開メタデータの処理に失敗しても連携の処理は行い、どちらかに失敗があれば実行全体を失敗とします。1 人分の失敗ではほかの人の処理を止めません。プロセス全体の制限時間は `run` が 11 分（削除処理本体の 10 分 + 後処理の余裕）、`health` が 30 秒です。SIGTERM / SIGINT はキャンセルとして扱い、ランナーが失敗観測の保存と失敗シグナルの送信を試みてから終了します。
+- 必要な権限: 実行サービスアカウントには、Firestore の `web-accounts`・`web-account-unlinks`・`mypage-maintenance/metadata-cleanup` の読み書き、`mypage-maintenance/link-cleanup` と `service-access-controls` の読み取り、連携を消すための `web-accounts`・`web-account-unlinks` の削除と `firebaseauth.users.delete`、健全性シグナル用の `logging.logEntries.create` が必要です。宣言しているカスタムロールの内容は [下記](#実行基盤の宣言inframypage-platform) を参照してください。
+- 出力: 標準出力には固定形の JSON を 1 行だけ書きます。`run` は `mode` と匿名の観測結果（開始・完了時刻、結果、固定段階名、件数。連携の消去が有効なときだけ、件数を `links` に、見た数 `scanned`・消した数 `removed`・直前に状態が変わった数 `changed`・全データ削除中・消去の停止・取得日時がゼロ値のために飛ばした数 `held`・後始末した数 `swept`・失敗した数 `failed`、有効にする記録か対象の一覧を最後まで読めなかったことを表す `incomplete` を入れます）、`health` は `mode`・`checkedAt`・`alert`・`reason` です。失敗時は標準エラーへ固定の状態文字列だけを書いて終了コード 1 で終了し、依存先の生エラーは公開ログに出しません。
 
 ### 健全性シグナルの出力先（Cloud Logging）
 
@@ -51,6 +51,7 @@
 | --- | --- |
 | 実行 SA `mypage-metadata-cleanup` | 2 つの Job の実行 ID。maintenance Job の SA とは別にし、maintenance SA に `web-accounts` の書き込みを持たせません |
 | カスタムロール `mypageMetadataCleanup` | `datastore.databases.get`・`datastore.entities.{create,get,list,update}`・`logging.logEntries.create`（`delete` は含めません）。実行 SA にプロジェクト単位で付与します（Firestore IAM はコレクション単位に絞れないため、触る文書はコードとテストで固定します） |
+| カスタムロール `mypageLinkRemoval` | `datastore.entities.delete`・`firebaseauth.users.delete` だけです。この実行 SA と API の実行 SA（`mypage-api`）の 2 つに付与し、マイページの連携（`web-accounts` と後始末の印、同じ ID の Firebase の利用者）を消すためだけに使います |
 | Cloud Run Job `mypage-metadata-cleanup` | `/app/mypage-metadata-cleanup -mode=run`、timeout 720 秒、`max_retries=0` |
 | Cloud Run Job `mypage-metadata-health` | `/app/mypage-metadata-cleanup -mode=health`、timeout 60 秒、`max_retries=0` |
 | 起動用 SA `mypage-metadata-scheduler` とカスタムロール `mypageMetadataCleanupInvoker` | `run.jobs.run` だけを 2 つの Job それぞれに付与します（引数を上書きする `runWithOverrides` は付与しません） |
@@ -67,10 +68,44 @@
 1. 作成用の一時権限を MyPage Apply SA（`mypage-foundation-apply`）へ付与します。期限付き（例: 2 時間で失効する IAM 条件）のプロジェクト単位のカスタムロールとし、`iam.serviceAccounts.create`・`iam.roles.create`・`resourcemanager.projects.setIamPolicy`・`run.jobs.create`・`run.jobs.setIamPolicy`・`iam.serviceAccounts.setIamPolicy`・`iam.serviceAccounts.actAs`（Job を実行 SA で、Scheduler を起動用 SA で作るため）・`cloudscheduler.jobs.create`・`cloudscheduler.jobs.enable` を含めます。固定している google provider は、`paused = false` でも Scheduler を作成した直後に `resume` を呼ぶため、`cloudscheduler.jobs.enable` がないと初回の Apply が 403 で止まります。`enable` は作成時だけに使う権限なので、手順 2 の恒久的な権限には含めません。
 2. 恒久的な読み取り権限として、`cloudscheduler.jobs.get` だけを既存の読み取り用カスタムロール `mypageRuntimeRead` に追加し、ロールの権限一覧を読み戻して確認します（Terraform の refresh と、作成前の所有権検査が Scheduler を読むため）。このロールは Plan SA（`mypage-foundation-plan`）・Apply SA（`mypage-foundation-apply`）・PR Plan SA（`mypage-foundation-pr-plan`）にプロジェクト単位で付与されているため、バインディングは変えません（`run.jobs.*` を追加したときと同じ方法です。[Development Foundation](../../../infra/mypage-platform/docs/development-foundation.md)）。本番は、本番プロジェクトに同じ形で作った読み取りロール（`mypageRuntimeRead`。[本番の手順 2・5](../../../infra/mypage-platform/README.md)）に同じ権限を追加します。本番のロール名とバインディングはリポジトリに記録がないため、追加の前に実 IAM で確認します。Plan SA は読み取り専用のままとし、`cloudscheduler.jobs.enable` などの変更権限は付与しません。
 3. Cloud Scheduler のサービスエージェント（`service-<プロジェクト番号>@gcp-sa-cloudscheduler.iam.gserviceaccount.com`）が `roles/cloudscheduler.serviceAgent` を持つことを確認します（起動用 SA のトークン発行に必要です）。
-4. `Terraform` を `component=mypage`・`operation=plan` で実行し、Job Summary の作成件数が 14、既存資源が no-op であることを確認してから `operation=apply` を実行します。
+4. `Terraform` を `component=mypage`・`operation=plan` で実行し、Job Summary の作成件数が 14（[連携を消す権限](#連携を消す権限の追加オーナー作業)もまだなければ、同時に作るため 17）、既存資源が no-op であることを確認してから `operation=apply` を実行します。
 5. 直後に `Deploy Maintenance Operator`（`mode=build-and-deploy`、または maintenance Job が使っている digest を指定した `mode=deploy-existing`。どちらも `/app/mypage-metadata-cleanup` を含むソースから作ったイメージであること）を実行し、受領記録で 3 つの Job が `confirmed` か `unchanged` であることを確認します。
 6. 手順 1 の一時権限を解除し、Apply SA のバインディングとロールが残っていないことを読み戻します。
 7. 次の Scheduler の時刻の後に、2 つの Job の実行が成功し、`mypage-metadata-cleanup-health` のログに `alert=false` の `healthy` が記録されることを確認します（初回の `run` が成功するまで、`health` は `never_succeeded` を報告します）。
+
+#### 連携を消す権限の追加（オーナー作業）
+
+`mypageLinkRemoval` のロール 1 つと付与 2 つは、連携を消す処理を含む API と Operator イメージを配備する前に Apply します。順番が逆になると、連携を消す処理だけが権限不足で失敗します（API の連携の解除は Firebase の利用者が残り、消去を有効にした Job は失敗として警告します。作業履歴やほかの人の連携には影響しません）。
+
+1. 作成用の一時権限として、`iam.roles.create` と `resourcemanager.projects.setIamPolicy` を MyPage Apply SA（`mypage-foundation-apply`）へ期限付きで付与します。
+2. `Terraform` を `component=mypage`・`operation=plan` で実行し、作成が 3 件（ロール 1・付与 2）、ほかの資源が no-op であることを確かめてから、`operation=apply` を実行します。
+3. 手順 1 の一時権限を外し、残っていないことを読み戻します。
+
+#### 使われなくなった連携の消去の有効化と停止（オーナー作業）
+
+[使われなくなった連携の消去](../README.md#使われなくなった連携の消去)は、Firestore の文書 `mypage-maintenance/link-cleanup` に `useRecordedSince`（Timestamp）があるときだけ動きます。Operator イメージを配備しても、この文書を書くまでは動きません。公開メタデータの消去は、この文書に関係なく動きます。
+
+**有効にしてよい条件**（すべて満たすこと）
+
+- 連携を消す権限を Apply 済みで、消去の説明を含むプライバシーポリシーを公開済みである。
+- `mypage-api` のトラフィックが 100%、使った時刻（`lastUsedAt`）を記録し、後始末の印（`web-account-unlinks`）を確かめてからログインを確定するリビジョンに向いている。
+- 古いリビジョンの処理が終わっている（切り替えから 1 分以上たっている）。
+
+**有効にする**: 条件を確かめた後の現在時刻を `useRecordedSince` に書きます。Job は、この値と、Firestore がこの文書に付けた更新時刻の遅いほうから全員を数え始めます。古い値を書いても、使われていない連携が書いた直後に消えることはなく、その最初の消去は 28 日と 18 時間より後です。未来の値を書くと、使われていない連携の消去は、その時刻から 28 日と 18 時間より後まで始まりません。解除した人の後始末は、この値を待たず、解除から 65 分たっていれば最初の Job から進みます。形の違う値を書くと、Job は消去をせずに失敗として警告します。
+
+**連携の解除（`POST /api/auth/unlink`）を配備したら、放置せず有効にする**: 解除した人の後始末（Firebase の利用者の消し直しと、印の片付け）も、この Job が行うためです。解除を含む API と画面、Operator イメージを配備し、上の条件を確かめたら、続けてこの文書を書きます。後始末だけを先に動かすことはできません。印を確かめない版が動いている間に後始末が動くと、ログインし直した直後の人の Firebase の利用者を消すことがあるためです。
+
+**API を、使った時刻を記録しない版や、印を確かめない版へ戻すとき**: 必ず消去を先に止めます。
+
+1. 文書 `mypage-maintenance/link-cleanup` を消す。実行中の Job も、次の人から消さなくなります。
+2. 実行中の `mypage-metadata-cleanup` が終わるのを待つ（最長 12 分）。
+3. API を戻す。
+
+印を確かめない版が動いている間に消去が動くと、ログインし直した直後の人の Firebase の利用者を消すことがあり、使った時刻を記録しない版が動いている間は、使っている人を未使用と誤るためです。
+
+**もう一度有効にする**: 上の条件を確かめ直し、文書を作り直して `useRecordedSince` に新しい現在時刻を書きます。記録が抜けていた期間があるため、全員をその時刻から数え直します。文書を消さずに同じ値を書き直しても、更新時刻は変わらず、数え直しになりません。止めていた間に期限を過ぎた人が消えるのは、その分だけ遅くなります。
+
+止めている間は、連携を消した後の後始末も止まります。作り直された Firebase の利用者は残りますが、連携の文書がないため、マイページの個人の API は使えません。
 
 ---
 
@@ -113,7 +148,8 @@
 - 新しい失敗の見落とし防止: 警告が続いている間も、`run` の標準出力の JSON で、実行ごとの `stage`・`scanned`・`cleared`・`failed`・`retentionViolations` を確かめます。あわせて、取得から 29 日以上で残っている形式の違う文書の件数を Firestore で数え、`failed` と比べます。
   - `failed` のほうが多い、または `stage` が `backlog` 以外なら、別の失敗が起きている可能性があります。走査の後に文書へ対処した場合や、数えた時点・範囲が違う場合にも件数はずれるので、次の `run` の後に数え直して確かめます。
   - 前回と同じ `failed` でも、形式の違う文書が減っていれば、別の文書の削除が失敗している可能性があります。前回の件数とだけ比べず、毎回残っている件数と比べます。
-- 走査の上限: 1 回の走査は古い順に最大 1 万件（100 件 × 100 ページ）です。超えると `stage` は `budget`、`scanned` は 10000 になり、残りはその回では処理しません。`budget` で `scanned` が 10000 未満なら、10 分の制限時間を超えています。削除できた分は次の回の対象から外れるので、続きへ進みます。形式の違う文書など、削除できない文書が先頭に 1 万件以上残ると、後ろの対象へ進めません。その場合は、取得日時の古いものから対処して、次の `run` で `scanned` と `stage` を確かめます。
+- 連携の消去の失敗の見分け方: 上の `scanned`・`failed` などは公開メタデータだけの件数で、連携の消去の結果は `links` にあります。公開メタデータの失敗が続いている間も、毎回 `links` を確かめます。`links` がなければ[消去が有効になっていない](#使われなくなった連携の消去の有効化と停止オーナー作業)、`links.failed` が 1 以上なら一部の人の失敗、`links.incomplete` が `true` なら消去の処理が途中で止まっています。有効にしたはずなのに `links` がないときと、`links.incomplete` が `true` のときは、文書 `mypage-maintenance/link-cleanup` の `useRecordedSince` の有無と型から確かめます。
+- 走査の上限: 1 回の走査は古い順に最大 1 万件（100 件 × 100 ページ）です。超えると `stage` は `budget`、`scanned` は 10000 になり、残りはその回では処理しません。`budget` で `scanned` が 10000 未満なら、連携の消去と合わせた 10 分の制限時間を超えています。削除できた分は次の回の対象から外れるので、続きへ進みます。形式の違う文書など、削除できない文書が先頭に 1 万件以上残ると、後ろの対象へ進めません。その場合は、取得日時の古いものから対処して、次の `run` で `scanned` と `stage` を確かめます。
 - 前の版へ戻すとき: 削除できずに残った文書を違反に数えない版のイメージは、`retentionViolations` が `cleared` より多い記録を不正な状態として拒否します。`run` の最新の結果がそうなっている間は戻さず、文書に対処して、`retentionViolations` が `cleared` 以下の実行を 1 回記録してから戻します。
 
 ---

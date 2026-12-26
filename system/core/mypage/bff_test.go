@@ -13,7 +13,7 @@ type readerFunc func(context.Context, string) (WorkSnapshot, error)
 func (f readerFunc) Read(ctx context.Context, uid string) (WorkSnapshot, error) { return f(ctx, uid) }
 
 func healthyAccount(now time.Time) WebAccount {
-	return WebAccount{PrivacyPolicyVersion: "p1", TermsVersion: "t1", DisplayName: "Sample", MetadataFetchedAt: now}
+	return WebAccount{PrivacyPolicyVersion: "p1", TermsVersion: "t1", DisplayName: "Sample", MetadataFetchedAt: now, LastUsedAt: now}
 }
 
 func testAuthorizedWebAccount(uid string, account WebAccount) authorizedWebAccount {

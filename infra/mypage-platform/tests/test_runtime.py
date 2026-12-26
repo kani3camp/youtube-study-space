@@ -78,14 +78,14 @@ def fixture(public=False, *, missing_maintenance=False, missing_metadata=False):
             return ["create"] if address in maintenance else ["no-op"]
         if missing_metadata:
             return ["create"] if address in metadata else ["no-op"]
-        return ["no-op"] if address in maintenance | metadata else ["create"]
+        return ["no-op"] if address in maintenance | metadata | set(r.link_removal_resource_contract()) else ["create"]
 
     result = {"format_version": "1.2", "complete": True, "errored": False,
             "variables": {"runtime_settings": {"value": value}, "public_invoker": {"value": public}},
             "resource_changes": [{"address": address, "mode": "managed", "provider_name": "registry.terraform.io/hashicorp/google",
                                   "change": {"actions": action(address), "after": values, "after_unknown": {}}} for address, values in after.items()]}
     for item in result["resource_changes"]:
-        if item["address"] in {r.MAINTENANCE_ROLE, r.METADATA_ROLE} and item["change"]["actions"] == ["no-op"]:
+        if item["address"] in {r.MAINTENANCE_ROLE, r.METADATA_ROLE, r.LINK_REMOVAL_ROLE} and item["change"]["actions"] == ["no-op"]:
             item["change"]["after"]["deleted"] = False
         if item["address"] in r.METADATA_SCHEDULE.values():
             # backoffの各値はproviderの計算値。作成時はunknown、既存ならAPIの既定値になる。
@@ -961,6 +961,49 @@ class RuntimeTest(unittest.TestCase):
             with self.subTest(missing=address), self.assertRaisesRegex(c.ContractError, "^runtime-resource-set$"):
                 r.validate_plan(rejected)
             for actions in (["update"], ["delete", "create"]):
+                rejected = deepcopy(plan)
+                self.metadata_item(rejected, address)["change"]["actions"] = actions
+                with self.subTest(address=address, actions=actions), \
+                     self.assertRaisesRegex(c.ContractError, "^runtime-resource-action$"):
+                    r.validate_plan(rejected)
+
+    def link_removal_plan(self):
+        """既存のruntimeに、連携を消す権限だけを足すPlan。"""
+        plan = fixture(public=True)
+        added = set(r.link_removal_resource_contract())
+        for item in plan["resource_changes"]:
+            if item["address"] in added:
+                item["change"]["actions"] = ["create"]
+                item["change"]["after"].pop("deleted", None)
+            else:
+                item["change"]["actions"] = ["no-op"]
+        return plan
+
+    def test_existing_runtime_can_add_only_the_link_removal_permissions(self):
+        plan = self.link_removal_plan()
+        self.assertEqual(r.validate_plan(plan)["creates"], 3)
+        contract = r.link_removal_resource_contract()
+        self.assertEqual(contract[r.LINK_REMOVAL_ROLE]["permissions"], ["datastore.entities.delete", "firebaseauth.users.delete"])
+        self.assertEqual({values["member"] for address, values in contract.items() if address != r.LINK_REMOVAL_ROLE}, {
+            "serviceAccount:" + c.EMAIL, "serviceAccount:mypage-metadata-cleanup@" + c.PROJECT + ".iam.gserviceaccount.com"})
+        api, cleanup = r.LINK_REMOVAL_MEMBERS
+        maintenance_sa = "serviceAccount:mypage-maintenance-job@" + c.PROJECT + ".iam.gserviceaccount.com"
+        for address, change in (
+            (r.LINK_REMOVAL_ROLE, {"permissions": ["datastore.entities.delete", "firebaseauth.users.delete", "firebaseauth.users.update"]}),
+            (r.LINK_REMOVAL_ROLE, {"permissions": ["datastore.entities.delete"]}),
+            (r.LINK_REMOVAL_ROLE, {"deletion_policy": "DELETE"}),
+            (r.LINK_REMOVAL_ROLE, {"deleted": True}),
+            (api, {"role": "roles/firebaseauth.admin"}),
+            (api, {"member": maintenance_sa}),
+            (cleanup, {"member": "allUsers"}),
+            (cleanup, {"condition": [{"expression": "true"}]}),
+        ):
+            rejected = deepcopy(plan)
+            self.metadata_item(rejected, address)["change"]["after"].update(change)
+            with self.subTest(address=address, change=change), self.assertRaises(c.ContractError):
+                r.validate_plan(rejected)
+        for address in contract:
+            for actions in (["update"], ["delete"], ["delete", "create"]):
                 rejected = deepcopy(plan)
                 self.metadata_item(rejected, address)["change"]["actions"] = actions
                 with self.subTest(address=address, actions=actions), \

@@ -693,8 +693,8 @@ resource "google_service_account" "metadata_scheduler" {
 }
 
 # Firestore IAMはコレクション単位に絞れないため、触る文書（web-accountsと
-# mypage-maintenance/metadata-cleanup）はコードとテストで固定する。ロールではdeleteを渡さない
-# （公開メタデータはフィールドの削除で消す）。databases.getはトランザクションに、
+# mypage-maintenance/metadata-cleanup）はコードとテストで固定する。このロールではdeleteを渡さない
+# （公開メタデータはフィールドの削除で消す。連携を消す権限はlink_removalだけが持つ）。databases.getはトランザクションに、
 # logEntries.createはCloud Loggingへの健全性シグナルに必要。
 resource "google_project_iam_custom_role" "metadata_cleanup" {
   count           = local.deploy_api ? 1 : 0
@@ -725,6 +725,50 @@ resource "google_project_iam_member" "metadata_cleanup" {
 
   depends_on = [
     google_project_iam_custom_role.metadata_cleanup,
+    google_service_account.metadata_cleanup,
+  ]
+}
+
+# マイページの連携を消すための権限。連携の文書（web-accountsと後始末の印）と、同じIDの
+# Firebaseの利用者を消す。使わない人の分はJobが、本人が解除した分はAPIが消す。
+# どのコレクションを消すかはIAMでは絞れないため、コードとEmulatorのテストで固定する。
+# 利用者の一覧・作成・更新と、文書の読み書きの権限は含めない（読み書きは既存のロールにある）。
+resource "google_project_iam_custom_role" "link_removal" {
+  count           = local.deploy_api ? 1 : 0
+  project         = var.project_id
+  role_id         = "mypageLinkRemoval"
+  title           = "MyPage link removal"
+  description     = "Deletes MyPage account link documents and their Firebase Authentication users."
+  deletion_policy = "PREVENT"
+  permissions = [
+    "datastore.entities.delete",
+    "firebaseauth.users.delete",
+  ]
+  stage = "GA"
+  lifecycle {
+    prevent_destroy = true
+  }
+}
+
+resource "google_project_iam_member" "link_removal_api" {
+  count   = local.deploy_api ? 1 : 0
+  project = var.project_id
+  role    = "projects/${var.project_id}/roles/mypageLinkRemoval"
+  member  = local.runtime_principal
+
+  depends_on = [
+    google_project_iam_custom_role.link_removal,
+  ]
+}
+
+resource "google_project_iam_member" "link_removal_cleanup" {
+  count   = local.deploy_api ? 1 : 0
+  project = var.project_id
+  role    = "projects/${var.project_id}/roles/mypageLinkRemoval"
+  member  = "serviceAccount:${local.metadata_cleanup_email}"
+
+  depends_on = [
+    google_project_iam_custom_role.link_removal,
     google_service_account.metadata_cleanup,
   ]
 }
