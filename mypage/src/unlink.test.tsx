@@ -4,6 +4,7 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import fixture from '../../docs/mypage/fixtures/available.json'
+import monthFixture from '../../docs/mypage/fixtures/month/current.json'
 import { createApp } from './app'
 import { RequestError } from './features/mypage/memory'
 import { ConsentStore, createPrivacy } from './privacy'
@@ -67,7 +68,8 @@ async function flush(rounds = 20) {
 
 async function openAccountPage(
 	unlink: (init: RequestInit | undefined) => Response | Promise<Response>,
-	page: () => Response | Promise<Response> = () => Response.json(fixture),
+	page: (path: string) => Response | Promise<Response> = () =>
+		Response.json(fixture),
 ) {
 	const { session, setUID, appCheck } = sessionFixture()
 	const request = vi.fn<typeof fetch>(async (path, init) => {
@@ -75,7 +77,7 @@ async function openAccountPage(
 			return Response.json({ maintenanceEnabled: false })
 		if (path === '/api/auth/session/complete') return removed()
 		if (path === '/api/auth/unlink') return unlink(init)
-		if (String(path).startsWith('/api/mypage')) return page()
+		if (String(path).startsWith('/api/mypage')) return page(String(path))
 		throw new Error(`unexpected request: ${String(path)}`)
 	})
 	const services = createPrivacy(
@@ -261,5 +263,34 @@ describe('account unlink', () => {
 		expect(router.state.location.pathname).toBe('/login')
 		expect(text()).toContain('連携を解除しました')
 		expect(session.signOut).toHaveBeenCalledTimes(1)
+	})
+
+	it('resumes the canceled month read when the link could not be removed', async () => {
+		let monthReads = 0
+		const { runtime } = await openAccountPage(
+			() => failure('TEMPORARY_UNAVAILABLE', 503),
+			(path) => {
+				if (path !== '/api/mypage/month') return Response.json(fixture)
+				monthReads++
+				return monthReads === 1
+					? new Promise<Response>(() => {})
+					: Response.json(monthFixture)
+			},
+		)
+		await act(async () => runtime.memory.setRouteActive(true))
+		await flush()
+		await press('連携を解除する')
+		await press('解除する')
+		await act(async () => {
+			await vi.waitFor(() =>
+				expect(runtime.months?.getSnapshot().busy).toBe(false),
+			)
+		})
+		expect(monthReads).toBe(2)
+		expect(runtime.months?.getSnapshot()).toMatchObject({
+			busy: false,
+			error: null,
+			data: { month: monthFixture.month },
+		})
 	})
 })

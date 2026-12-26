@@ -193,6 +193,11 @@ export class MonthMemory {
 		else void this.fetch()
 	}
 
+	// ホームの取得が取り消された後もログインを続けるときに、捨てた取得をやり直す。
+	resume() {
+		this.sync()
+	}
+
 	retry() {
 		void this.fetch()
 	}

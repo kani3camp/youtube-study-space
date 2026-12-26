@@ -663,7 +663,10 @@ export class BrowserRuntime {
 		const restriction = restrictionFrom(failure)
 		if (restriction) this.memory.restrict(restriction, uid)
 		else if (code === 'AUTH_REQUIRED') await this.memory.logout(code)
-		else throw failure
+		else {
+			this.months?.resume()
+			throw failure
+		}
 	}
 
 	async start(signal: AbortSignal, supportChallenge?: string) {
