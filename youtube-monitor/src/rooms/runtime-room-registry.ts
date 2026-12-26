@@ -26,6 +26,7 @@ export const runtimeRoomIds = [
 	'memberIllustratedRoom1',
 	'rainStudy',
 	'forestRetreat',
+	'snowLodge',
 ] as const satisfies readonly RoomId[]
 
 export type RuntimeRoomId = (typeof runtimeRoomIds)[number]

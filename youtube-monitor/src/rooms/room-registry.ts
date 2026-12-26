@@ -40,6 +40,7 @@ import { SailLoftRoom } from './layouts/sail-loft-room'
 import { SculptureHallRoom } from './layouts/sculpture-hall-room'
 import { SeaOfSeatRoom } from './layouts/sea-of-seat-room'
 import { SimpleRoom } from './layouts/simple-room'
+import { SnowLodgeRoom } from './layouts/snow-lodge-room'
 import { takochanRoom } from './layouts/takochan-room'
 import { LayoutName } from './layouts/template'
 import { ver2Room } from './layouts/ver2'
@@ -116,6 +117,7 @@ export const roomRegistry = {
 	sculptureHall: { displayName: 'Sculpture Hall', layout: SculptureHallRoom },
 	seaOfSeat: { displayName: 'Sea of Seat', layout: SeaOfSeatRoom },
 	simple: { displayName: 'Simple', layout: SimpleRoom },
+	snowLodge: { displayName: 'Snow Lodge', layout: SnowLodgeRoom },
 	takochan: { displayName: 'Takochan', layout: takochanRoom },
 	template: { displayName: 'Template', layout: LayoutName },
 	ver2: { displayName: 'Ver. 2', layout: ver2Room },
