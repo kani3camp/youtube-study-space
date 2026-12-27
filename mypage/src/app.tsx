@@ -165,9 +165,13 @@ function startMessage(error: unknown) {
 const outdatedPageGuidance =
 	'このページを開いた後に、プライバシーポリシーまたは利用規約が更新されました。ページを再読み込みして、新しい内容をご確認ください。'
 const updatePendingGuidance =
-	'ただいま画面の更新を反映しています。少し時間をおいてから、ページを開き直してお試しください。'
+	'プライバシーポリシーまたは利用規約が更新されました。少し時間をおいてから、ページを開き直してお試しください。'
+const outdatedLoginGuidance =
+	'ログインの途中で、プライバシーポリシーまたは利用規約が更新されました。新しい内容を確認して、もう一度ログインしてください。'
 // 再読み込みのボタンを押したときの、画面の版だけを保存する。
 const reloadedPolicyKey = 'oss.reloaded-policy.v1'
+// 画面を新しく読み込んで、ログインを始め直すときの行き先。
+const freshLoginURL = '/login?logout=true'
 
 // APIだけが先に新しくなった間は、再読み込みしても同じ版の画面が開く。同じ版で再読み込み済みのときと、
 // 再読み込みしたことを保存できないときは、案内が繰り返されないよう再読み込みを勧めない。
@@ -180,6 +184,14 @@ function canReloadOutdatedPage(version: string) {
 	} catch {
 		return false
 	}
+}
+
+function isPolicyOutdated(error: unknown) {
+	return (
+		error instanceof RequestError &&
+		error.status === 409 &&
+		error.code === 'POLICY_VERSION_OUTDATED'
+	)
 }
 
 function forgetReloadedPolicy() {
@@ -216,17 +228,8 @@ export function createApp(
 		)
 	}
 	const policyVersion = `${runtime.policy.privacy}:${runtime.policy.terms}`
-	// 通常のログインの失敗の文面。画面の版が古いと、この画面で同意し直しても必ず断られる。
-	function loginMessage(
-		error: unknown,
-		fallback: (error: unknown) => string = message,
-	) {
-		if (
-			!(error instanceof RequestError) ||
-			error.status !== 409 ||
-			error.code !== 'POLICY_VERSION_OUTDATED'
-		)
-			return fallback(error)
+	// 画面の版が古いと、この画面で同意し直しても必ず断られる。
+	function outdatedPageMessage() {
 		return canReloadOutdatedPage(policyVersion)
 			? outdatedPageGuidance
 			: updatePendingGuidance
@@ -242,9 +245,7 @@ export function createApp(
 					} catch {
 						/* 案内を出した後に保存できなくなっても、押した操作は行う。 */
 					}
-					// 確認の途中の手続きには古い版の同意が残り、その画面を読み込み直しても断られる。
-					// どちらの画面からも、新しい版のログイン画面から始め直す。
-					location.replace('/login?logout=true')
+					location.replace(freshLoginURL)
 				}}
 			>
 				ページを再読み込み
@@ -771,7 +772,9 @@ export function createApp(
 					setError(
 						supportMode && !isTemporaryFailure(e)
 							? supportMessage(e)
-							: loginMessage(e, startMessage),
+							: isPolicyOutdated(e)
+								? outdatedPageMessage()
+								: startMessage(e),
 					)
 					if (
 						e instanceof RequestError &&
@@ -786,6 +789,9 @@ export function createApp(
 				}
 			}
 		}
+		// 案内が出ている間は、この画面から始め直しても断られるため、ログインのボタンを押せないようにする。
+		const outdated =
+			error === outdatedPageGuidance || error === updatePendingGuidance
 		return (
 			<main className="main-content public-page">
 				<section className="card login-card">
@@ -909,6 +915,7 @@ export function createApp(
 								disabled={
 									!consented ||
 									busy ||
+									outdated ||
 									!!runtime.unavailable ||
 									!!search.supportInvalid
 								}
@@ -1168,7 +1175,9 @@ export function createApp(
 						setError(
 							channel.purpose === 'support'
 								? supportMessage(e)
-								: loginMessage(e),
+								: isPolicyOutdated(e)
+									? outdatedLoginGuidance
+									: message(e),
 						)
 					setBusy(false)
 					confirming.current = false
@@ -1253,7 +1262,17 @@ export function createApp(
 										{retry === 'checking' ? '確認しています…' : '再試行'}
 									</button>
 								)}
-								{error === outdatedPageGuidance && <ReloadOutdatedPage />}
+								{/* 断られたのは、始めたときに同意した版が古いため。この画面の版は新しいこともあるので、
+								再読み込みの記録は使わない。古い画面が残らないよう、ログイン画面は新しく読み込む。 */}
+								{error === outdatedLoginGuidance && (
+									<button
+										className="button primary full-width"
+										type="button"
+										onClick={() => location.replace(freshLoginURL)}
+									>
+										ログインからやり直す
+									</button>
+								)}
 							</>
 						)}
 						{flow === 'unknown' && error && (
@@ -1266,13 +1285,15 @@ export function createApp(
 								お問い合わせへ戻る
 							</Link>
 						) : (
-							<Link
-								className="manage-link"
-								to="/login"
-								search={{ logout: true }}
-							>
-								ログインからやり直す
-							</Link>
+							error !== outdatedLoginGuidance && (
+								<Link
+									className="manage-link"
+									to="/login"
+									search={{ logout: true }}
+								>
+									ログインからやり直す
+								</Link>
+							)
 						)}
 					</section>
 				)}
