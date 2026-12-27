@@ -1,3 +1,4 @@
+import { linkSignals } from '../../lib/abort-signal'
 import type { MyPage } from './contract'
 import { type Loader, RequestError } from './memory'
 
@@ -240,16 +241,21 @@ export async function authorizedGet(
 		])
 		if (signal.aborted || tokens.currentUID() !== uid)
 			throw new RequestError(401, 'AUTH_REQUIRED')
-		const response = await request(path, {
-			headers: {
-				Authorization: `Bearer ${idToken}`,
-				'X-Firebase-AppCheck': appCheck,
-			},
-			signal: AbortSignal.any([signal, AbortSignal.timeout(10000)]),
-			credentials: 'same-origin',
-			cache: 'no-store',
-		})
-		return await checkedJSON(response)
+		const budget = linkSignals([signal, AbortSignal.timeout(10000)])
+		try {
+			const response = await request(path, {
+				headers: {
+					Authorization: `Bearer ${idToken}`,
+					'X-Firebase-AppCheck': appCheck,
+				},
+				signal: budget.signal,
+				credentials: 'same-origin',
+				cache: 'no-store',
+			})
+			return await checkedJSON(response)
+		} finally {
+			budget.release()
+		}
 	} catch (error) {
 		if (error instanceof RequestError) throw error
 		throw new RequestError(503, 'TEMPORARY_UNAVAILABLE')
