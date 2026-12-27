@@ -176,3 +176,105 @@ func TestFailedBuildSaysMenuJSONWasNotWritten(t *testing.T) {
 	assert.Contains(t, build(t, dir, "--initial").stderr, notWritten)
 	assert.NotContains(t, check(t, dir, "--initial").stderr, notWritten)
 }
+
+// ---- main に入れたが、公開していない品 ----
+
+func newItem(code string, number int, onSale bool) testItem {
+	return testItem{
+		code: code, number: number, onSale: onSale, image: "images/" + code + ".svg",
+		ja: "見本 " + code, en: "en " + code, ko: "ko " + code, zh: "zh " + code,
+	}
+}
+
+func TestVerifyPublic_ItemMissingFromThePublishedListMustBeOnSale(t *testing.T) {
+	withNew := func(onSale bool) []testItem { return append(baseItems(), newItem("sample-new", 4, onSale)) }
+	const want = `品 "sample-new"（4番）: 公開中の一覧にない品が on_sale = false です`
+
+	for _, tt := range []struct {
+		name            string
+		published, next []testItem
+		reject          bool
+	}{
+		{"公開していない品の終了は落ちる", baseItems(), withNew(false), true},
+		{"公開していない品の発売は通る", baseItems(), withNew(true), false},
+		{"公開した品の終了は通る", withNew(true), withNew(false), false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			f := newFakePublic(t)
+			f.serve("/menu/menu.json", "application/json", publishedBody(t, tt.published))
+			// 前の版（main）には販売中として入っているので、build は通る。
+			dir := newRepo(t, tt.next)
+			require.Equal(t, exitOK, build(t, dir, "--prev", newRepo(t, withNew(true))).code)
+
+			got := f.verify(t, dir)
+
+			if !tt.reject {
+				assert.Equal(t, exitOK, got.code, got.stderr)
+				return
+			}
+			require.Equal(t, exitCheckNG, got.code, got.stderr)
+			assert.Contains(t, got.stderr, want)
+			assert.Contains(t, got.stderr, "公開中の版のコミットを --prev に指定して")
+			assert.Contains(t, got.stderr, "（1 件）", "公開済みの終了した品は落とさない")
+		})
+	}
+}
+
+// README の「公開しなかった品を取りやめる」の手順が、build と verify-public の両方を通る。
+func TestWithdrawingAnUnpublishedItem(t *testing.T) {
+	setup := func(t *testing.T, published string) *fakePublic {
+		f := newFakePublic(t)
+		f.serve("/menu/menu.json", "application/json", published)
+		return f
+	}
+
+	t.Run("公開中の版と比べれば、消して公開できる", func(t *testing.T) {
+		f := setup(t, publishedBody(t, baseItems()))
+		main := newRepo(t, append(baseItems(), newItem("sample-new", 4, true)))
+		dir := newRepo(t, baseItems())
+
+		got := build(t, dir, "--prev", main)
+		require.Equal(t, exitCheckNG, got.code, "main と比べると落ちる")
+		assert.Contains(t, got.stderr, "消えています")
+
+		got = build(t, dir, "--prev", newRepo(t, baseItems()))
+		require.Equal(t, exitOK, got.code, got.stderr)
+		got = f.verify(t, dir)
+		assert.Equal(t, exitOK, got.code, got.stderr)
+	})
+	t.Run("後ろの品も公開していなければ、番号を詰めて公開できる", func(t *testing.T) {
+		f := setup(t, publishedBody(t, baseItems()))
+		dir := newRepo(t, append(baseItems(), newItem("sample-later", 4, true))) // main では5番。4番の sample-new を消して詰めた
+
+		got := build(t, dir, "--prev", newRepo(t, baseItems()))
+		require.Equal(t, exitOK, got.code, got.stderr)
+		got = f.verify(t, dir)
+		assert.Equal(t, exitOK, got.code, got.stderr)
+	})
+	t.Run("後ろの品が公開済みなら、消すことも詰めることもできず、販売中として出せば通る", func(t *testing.T) {
+		main := append(baseItems(), newItem("sample-new", 4, true), newItem("sample-later", 5, true))
+		// 番号に抜けのある一覧は build では作れないので、main の一覧から4番を手で除いたものを公開中とする。
+		var published catalogFile
+		require.NoError(t, json.Unmarshal([]byte(publishedBody(t, main)), &published))
+		published.Items = append(published.Items[:3:3], published.Items[4])
+		raw, err := json.Marshal(published)
+		require.NoError(t, err)
+		f := setup(t, string(raw))
+		prev := newRepo(t, main)
+
+		removed := build(t, newRepo(t, append(baseItems(), newItem("sample-later", 5, true))), "--prev", prev)
+		require.Equal(t, exitCheckNG, removed.code)
+		assert.Contains(t, removed.stderr, "番号が続いていません")
+
+		renumbered := newRepo(t, append(baseItems(), newItem("sample-later", 4, true)))
+		require.Equal(t, exitOK, build(t, renumbered, "--prev", newRepo(t, baseItems())).code)
+		got := f.verify(t, renumbered)
+		require.Equal(t, exitCheckNG, got.code)
+		assert.Contains(t, got.stderr, "公開中の一覧では 5 番だった品の番号が")
+
+		onSale := newRepo(t, main)
+		require.Equal(t, exitOK, build(t, onSale, "--prev", prev).code)
+		got = f.verify(t, onSale)
+		assert.Equal(t, exitOK, got.code, got.stderr)
+	})
+}

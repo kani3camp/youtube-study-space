@@ -15,8 +15,8 @@ MENU_IMAGE_BASE_URL=... go run ./cmd/menu-master build --dir "$MENU_REPO" --prev
 MENU_IMAGE_BASE_URL=... go run ./cmd/menu-master check --dir "$MENU_REPO" --prev "$MENU_REPO_MAIN"
 
 # 公開中の一覧・画像との照合（読むだけ）。URL は実行時に渡す
-MENU_CATALOG_URL=... go run ./cmd/menu-master verify-public --dir "$MENU_REPO"           # 番号と code の組
-MENU_CATALOG_URL=... go run ./cmd/menu-master verify-public --dir "$MENU_REPO" --images  # 反映の前: 画像も全部
+MENU_CATALOG_URL=... go run ./cmd/menu-master verify-public --dir "$MENU_REPO"           # 反映の前: 番号と code の組、公開したことのない品
+MENU_CATALOG_URL=... go run ./cmd/menu-master verify-public --dir "$MENU_REPO" --images  # 反映の前: 上に加えて画像も全部
 MENU_CATALOG_URL=... go run ./cmd/menu-master verify-public --dir "$MENU_REPO" --exact   # 反映の後: 一覧が同じ内容か
 ```
 
@@ -52,12 +52,26 @@ ja = "見本のハーブ茶"                  # ほかに en / ko / zh-Hant。4�
 - **番号と `code` の組**: `--prev` の版にある組が、変わった・消えた・別の品に使われた。`verify-public` は、同じ規則を公開中の一覧にもあてる。
 - **最初の一覧（`--initial`）**: 番号が `code` の昇順の位置と違う。販売中でない品がある。
 - **発売前の品**: `--prev` の版にない品が `on_sale = false`。`menu.json` には販売していない品の名前と画像も入るので、発売するときまで `menu.toml` に足さない。前の版からある品は、`on_sale = false` にして残せる。
+- **公開したことのない品の終了**: `verify-public` で、公開中の一覧にない品が `on_sale = false`。販売中として `main` に入れたまま公開しなかった品は、`--prev` との比較では見つからない。**反映の前に必ず `verify-public` を通す**（反映の後に使う `--exact` は、この検査をしない）。落ちたときは「公開しなかった品を取りやめる」の手順を使う。
 - 番号が1から始まらない・抜ける・重複する。`code` の重複・使えない文字。
 - 名前: 4言語のどれかが空、前後に空白・改行、制御文字。同じ言語の名前が、ほかの品（終了した品も）と同じ。日本語名が20文字超（9文字超は警告）。
 - 画像: `images/` の新しい画像がない、前の版の `images/` の画像の中身が変わった・消えた、シンボリックリンク、300KB 超、SVG として読めない。
 - SVG は XML として読み、許した要素・属性・`style` の項目と、同じファイル内の参照（`#id`）だけを通す。`script` / `style` / `image` / `foreignObject` / `a` / `filter` などの要素、`on*` の属性、外部を指す `href` と `url()`、`DOCTYPE` / `ENTITY`、`viewBox` のない `<svg>` は落とす。許可の一覧は `svg.go` の `svgElements` / `svgAttributes` / `svgStyleProperties`。
 - SVG の値は、参照を持てるもの（`fill` `stroke` `stop-color` は `none`・色・`url(#id)`、`clip-path` `mask` は `none` か `url(#id)`、`transform` `gradientTransform` は変換の関数と数字）を許した書式だけにし、それ以外の関数・引用符・`url()`（`image-set()` など）は属性でも `style` でも落とす。いちばん外側は `<svg>` 1つだけで、前後に要素や文字があれば落とす。
 - `publish/menu.json` があるときは、`menu.toml` から作り直した結果と同じか（`check` に画像の URL が要る）。
+
+## 公開しなかった品を取りやめる
+
+販売中として `main` に入れた品を、公開しないまま取りやめる（延期する）ときは、`on_sale = false` にせず、その品を `menu.toml` から消します。公開していない番号は視聴者に見えていないので、消しても、別の品に使ってもかまいません。
+
+1. その品を足した変更を `main` から戻す。後ろの番号の品もまだ公開していなければ、番号を詰める。
+2. その PR の `check` と `build` では、`--prev` に `main` ではなく、**公開中の版のコミット**を展開したフォルダを指定する（`main` と比べると「品が消えています」で落ちる）。
+3. いつもどおり、反映の前に `verify-public` を通す。
+
+次のときは消さずに、**その品を `on_sale = true` で公開できるまで、次の版の公開を待ちます**。公開した後なら終了にできます。
+
+- 後ろの番号の品が、すでに公開されている。消すと番号に穴が空いて `build` が落ち、詰めると公開済みの番号が変わる。この道具で作った一覧は番号に抜けがないので、手で直した一覧を公開したときにしか起きない。
+- 前に公開したことがある（公開中の一覧を古い版に戻した）。番号を見た人がいるので、別の品に使えない。
 
 ## 生成物
 

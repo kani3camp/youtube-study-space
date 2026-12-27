@@ -102,18 +102,36 @@ func checkAddedItemsOnSale(prevMenu, curMenu *menuFile) []string {
 	return problems
 }
 
-// initialItem は、最初の一覧の検査（checkInitial）に使う、品の番号・code・販売状況。
-type initialItem struct {
+// checkUnpublishedItemsOnSale は、公開中の一覧にない品が on_sale = false なら落とす。
+// 販売中として main に入れたまま公開しなかった品は、前の版にあるので checkAddedItemsOnSale を通る。
+// その品を終了に変えて出すと、一度も売っていない品の名前と画像が公開されるので、公開中の一覧と比べて止める。
+func checkUnpublishedItemsOnSale(released []pair, next []listedItem) []string {
+	published := make(map[string]bool, len(released))
+	for _, p := range released {
+		published[p.Code] = true
+	}
+	var problems []string
+	for _, item := range next {
+		if published[item.Code] || item.OnSale {
+			continue
+		}
+		problems = append(problems, fmt.Sprintf("品 %q（%d番）: 公開中の一覧にない品が on_sale = false です。このまま出すと、公開したことのない品の名前と画像も公開されます。公開を取りやめるなら、この品を menu.toml から消し、公開中の版のコミットを --prev に指定して build し直してください。いま発売するなら on_sale = true にしてください。手順は README の「公開しなかった品を取りやめる」にあります", item.Code, item.Number))
+	}
+	return problems
+}
+
+// listedItem は、番号と code の組に、販売状況を合わせたもの。
+type listedItem struct {
 	pair
 	OnSale bool
 }
 
-// initialItemsOf は menu.toml の品を返す。on_sale がない品は checkMenu が落とすので、
+// listedItemsOf は menu.toml の品を返す。on_sale がない品は checkMenu が落とすので、
 // 「販売中ではない」とは重ねて報告しない。
-func initialItemsOf(menu *menuFile) []initialItem {
-	items := make([]initialItem, 0, len(menu.Items))
+func listedItemsOf(menu *menuFile) []listedItem {
+	items := make([]listedItem, 0, len(menu.Items))
 	for _, item := range menu.Items {
-		items = append(items, initialItem{
+		items = append(items, listedItem{
 			pair:   pair{Number: item.num(), Code: item.Code},
 			OnSale: item.OnSale == nil || *item.OnSale,
 		})
@@ -128,8 +146,8 @@ func initialItemsOf(menu *menuFile) []initialItem {
 //   - 全品が販売中。Firestore の menu には販売状況がなく、載っている品はすべて注文できる。
 //
 // Firestore の文字列は UTF-8 のバイト順に並ぶ。Go の文字列の比較も同じ順になる。
-func checkInitial(items []initialItem) []string {
-	sorted := append([]initialItem(nil), items...)
+func checkInitial(items []listedItem) []string {
+	sorted := append([]listedItem(nil), items...)
 	sort.SliceStable(sorted, func(i, j int) bool { return sorted[i].Code < sorted[j].Code })
 
 	var problems []string

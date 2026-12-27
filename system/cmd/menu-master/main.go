@@ -135,7 +135,7 @@ func (a *app) runCheck(args []string, write bool) int {
 	result := checkMenu(cur, menu)
 
 	if *initial {
-		result.Errors = append(result.Errors, checkInitial(initialItemsOf(menu))...)
+		result.Errors = append(result.Errors, checkInitial(listedItemsOf(menu))...)
 	}
 	if *prevDir != "" {
 		same, err := sameFolder(*dir, *prevDir)

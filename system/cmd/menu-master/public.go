@@ -130,6 +130,7 @@ func loadLocalImages(r *repo, menu *menuFile) localImages {
 //   - generated が、Bot が受け入れる形であること（通信の前に確かめる）
 //   - Initial のとき、generated の番号が code の昇順の位置と同じで、全品が販売中（通信の前に確かめる）
 //   - 公開中の一覧の、番号と code の組が、変わっていない・消えていない
+//   - Initial でも Exact でもないとき、公開中の一覧にない品が、終了（onSale = false）になっていない
 //   - Exact のとき、公開中の一覧が generated とバイト単位で同じ
 //   - Images のとき、一覧が指す画像をすべて取得し、種類と中身を確かめる。
 //     images/ で管理している画像は、公開側が正本とバイト単位で同じことまで確かめる
@@ -176,12 +177,9 @@ func verifyPublicRaw(ctx context.Context, reader *publicReader, catalogURL strin
 		report.Problems = append(report.Problems, "publish/menu.json が、Bot が受け入れない形になっています。menu-master build で作り直してください: "+err.Error())
 		return report
 	}
-	var nextPairs []pair
-	var nextItems []initialItem
+	var nextItems []listedItem
 	for _, item := range nextCatalog.Items() {
-		p := pair{Number: item.Number, Code: item.Code}
-		nextPairs = append(nextPairs, p)
-		nextItems = append(nextItems, initialItem{pair: p, OnSale: item.OnSale})
+		nextItems = append(nextItems, listedItem{pair: pair{Number: item.Number, Code: item.Code}, OnSale: item.OnSale})
 	}
 	if options.Initial {
 		// 最初の反映には、比べる相手（公開中の一覧）がない。番号と販売状況は、ここでしか止められない。
@@ -209,7 +207,7 @@ func verifyPublicRaw(ctx context.Context, reader *publicReader, catalogURL strin
 	case tooLarge:
 		report.Problems = append(report.Problems, fmt.Sprintf("公開中の一覧が %d バイトを超えています。Bot は読めません", menucatalog.MaxBodyBytes))
 	default:
-		report.Problems = append(report.Problems, comparePublished(published.Body, nextPairs)...)
+		report.Problems = append(report.Problems, comparePublished(published.Body, nextItems, options.Exact)...)
 		switch {
 		case bytes.Equal(published.Body, generated):
 			report.Notes = append(report.Notes, "公開中の一覧は、publish/menu.json とバイト単位で同じ内容です")
@@ -232,7 +230,9 @@ func verifyPublicRaw(ctx context.Context, reader *publicReader, catalogURL strin
 	return report
 }
 
-func comparePublished(body []byte, next []pair) []string {
+// comparePublished は、公開中の一覧の本文（body）と、これから出す一覧（next）を比べる。
+// exact（反映の後の確認）では、公開中の一覧にない終了品は調べない。もう公開した後なので、同じ内容かどうかだけを見る。
+func comparePublished(body []byte, next []listedItem, exact bool) []string {
 	// 公開中の一覧を読む判定は、Bot と同じ menucatalog をそのまま使う。
 	catalog, err := menucatalog.Parse(body)
 	if err != nil {
@@ -242,7 +242,15 @@ func comparePublished(body []byte, next []pair) []string {
 	for _, item := range catalog.Items() {
 		released = append(released, pair{Number: item.Number, Code: item.Code})
 	}
-	return compareKeys("公開中の一覧", released, next)
+	nextPairs := make([]pair, 0, len(next))
+	for _, item := range next {
+		nextPairs = append(nextPairs, item.pair)
+	}
+	problems := compareKeys("公開中の一覧", released, nextPairs)
+	if !exact {
+		problems = append(problems, checkUnpublishedItemsOnSale(released, next)...)
+	}
+	return problems
 }
 
 // imageResult は、画像1つ（URL ごと）の取得と形式の検査の結果。同じ URL の品が複数あっても1回だけ取得する。

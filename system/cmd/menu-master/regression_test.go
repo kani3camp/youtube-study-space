@@ -234,7 +234,9 @@ func TestVerifyPublic_ExactRequiresIdenticalBytes(t *testing.T) {
 		assert.Contains(t, got.stderr, "publish/menu.json と同じ内容ではありません")
 	})
 	t.Run("--exact なしなら違っても通る", func(t *testing.T) {
-		f.serve("/menu/menu.json", "application/json", publishedBody(t, baseItems()[:2]))
+		old := baseItems()
+		old[1].onSale = false
+		f.serve("/menu/menu.json", "application/json", publishedBody(t, old))
 
 		assert.Equal(t, exitOK, f.verify(t, dir).code)
 	})

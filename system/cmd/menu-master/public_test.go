@@ -79,7 +79,7 @@ func newBuiltRepo(t *testing.T, f *fakePublic, items []testItem) string {
 
 func TestVerifyPublic_AcceptsListThatKeepsPublishedPairs(t *testing.T) {
 	f := newFakePublic(t)
-	old := baseItems()[:2]
+	old := baseItems()
 	f.serve("/menu/menu.json", "application/json", publishedBody(t, old))
 	f.serveImages()
 	next := append(baseItems(), testItem{code: "sample-herb-tea", number: 4, onSale: true, image: "sample-herb-tea.svg", ja: "見本のハーブ茶", en: "Sample Herb Tea", ko: "샘플 허브티", zh: "範例花草茶"})
