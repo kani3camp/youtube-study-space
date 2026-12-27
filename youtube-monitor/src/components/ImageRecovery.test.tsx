@@ -270,6 +270,31 @@ describe('images after a temporary outage', () => {
 		expect(vi.getTimerCount()).toBe(0)
 	})
 
+	// 一覧（menu.json）の絵は絶対 URL で、変換を通さずに出す。読み込み直しても同じ URL のままにする。
+	test.each<[string, (url: string) => ReactElement]>([
+		['menu card', (url) => menuCard(url)],
+		['seat', (url) => seatBox(seat({ menu_code: 'coffee' }), url)],
+	])(
+		'a remote menu image on a %s is retried with the same URL',
+		async (_name, ui) => {
+			const url = 'https://images.example.com/sample%2Esvg#top'
+			const { container } = render(ui(url))
+			const current = () => container.querySelector('img')
+			for (const delay of [FIRST_DELAY_MS, 2 * FIRST_DELAY_MS]) {
+				const failed = current() as HTMLImageElement
+				fireEvent.error(failed)
+				await advance(delay)
+				expect(current()).not.toBe(failed)
+				expect(current()).toHaveAttribute('src', url)
+				expect(current()).not.toHaveAttribute('srcset')
+			}
+			fireEvent.load(current() as HTMLImageElement)
+			await advance(0)
+			expect(image('menu item')).toBeVisible()
+			expect(vi.getTimerCount()).toBe(0)
+		},
+	)
+
 	describe('ordered menu image on a seat', () => {
 		const ordered = seat({ menu_code: 'coffee' })
 		const shown = () => screen.queryByAltText('menu item')

@@ -161,6 +161,7 @@ func Bot(config bootConfig, unattended bool) error {
 		closeApp: func(app *workspaceapp.WorkspaceApp) { app.CloseFirestoreClient() },
 		prepare: func(ctx context.Context, app *workspaceapp.WorkspaceApp) {
 			app.ConfigureMyPageEntryURL(ctx, os.Getenv(utils.MyPageEntryURLEnv))
+			app.ConfigureMenuCatalog(ctx, os.Getenv(workspaceapp.MenuCatalogURLEnv))
 			utils.LogSeatAppearanceWriterCapability(ctx)
 		},
 		loadNGWords: func(ctx context.Context, app *workspaceapp.WorkspaceApp) (*ngWords, error) {
@@ -256,6 +257,7 @@ func serveBot(ctx context.Context, config bootConfig, unattended bool, app *work
 		ngWordConfig:          words.current,
 		treatAllChatAsMembers: treatAllChatAsMembers,
 		checkMaxSeats:         newSeatCheck(app, os.Getenv),
+		refreshMenuCatalog:    app.RefreshMenuCatalog,
 		maxSeatsInterval:      time.Duration(app.Configs.Constants.CheckDesiredMaxSeatsIntervalSec) * time.Second,
 		minPollingInterval:    time.Duration(app.Configs.Constants.SleepIntervalMilli) * time.Millisecond,
 	}
@@ -328,8 +330,10 @@ type chatLoop struct {
 	// treatAllChatAsMembers が true のとき、発言者を YouTube API の値にかかわらずメンバーとして ProcessMessage へ渡す。
 	treatAllChatAsMembers bool
 	checkMaxSeats         func(ctx context.Context)
-	maxSeatsInterval      time.Duration
-	minPollingInterval    time.Duration
+	// refreshMenuCatalog は、注文メニューの一覧を必要なら読み直す。取得先が未設定なら何もしない。nil なら呼ばない。
+	refreshMenuCatalog func(ctx context.Context)
+	maxSeatsInterval   time.Duration
+	minPollingInterval time.Duration
 
 	// deferredResults は、停止の合図と同時に受け取った AI の答え。取得元の位置を戻した後に入室を済ませる。
 	deferredResults []workspaceapp.EntryTimeResult
@@ -365,6 +369,15 @@ func (l *chatLoop) run(ctx, stopCtx context.Context) {
 	unsureSaves := map[repository.LiveChatPosition]bool{}
 
 	for stopCtx.Err() == nil {
+		// 注文メニューの一覧を読み直す。読み直すのは前回から60秒たったときだけで、1回の取得は2秒で打ち切られる。
+		if l.refreshMenuCatalog != nil {
+			l.refreshMenuCatalog(ctx)
+			// 読み直しと、替わったことの通知の間に停止の合図を受けたら、席数の確認も保存の再試行も始めない。
+			if stopCtx.Err() != nil {
+				break
+			}
+		}
+
 		// max_seatsを変えるか確認
 		if timeutil.JstNow().After(lastCheckedDesiredMaxSeats.Add(l.maxSeatsInterval)) {
 			l.checkMaxSeats(ctx)

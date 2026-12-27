@@ -13,6 +13,7 @@ import {
 import { type ImageRetry, useImageRetry } from '../hooks/use-image-retry'
 import { useMeasuredText } from '../hooks/use-measured-text'
 import { validateString } from '../lib/common'
+import { isRemoteMenuImage } from '../lib/menu-image'
 import {
 	fitSingleLineSize,
 	fitWorkNameSize,
@@ -145,6 +146,7 @@ const DisplayName: FC<DisplayNameProps> = ({
 			// 見えない画像は、eager でないと読み込まれない。
 			loading={menuImageRetry.hasFailed ? 'eager' : 'lazy'}
 			style={menuImageRetry.hasFailed ? { display: 'none' } : undefined}
+			unoptimized={isRemoteMenuImage(menuImageSrc)}
 			css={memberOnly ? styles.memberMenuImage : styles.generalMenuImage}
 			width={30}
 			height={30}
