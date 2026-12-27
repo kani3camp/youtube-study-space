@@ -54,6 +54,7 @@ func TestProcessMessage_ReplyText(t *testing.T) {
 		{msg: "!change work=", seat: work(60), want: "作業内容をリセットしました🧹（3番席）"},
 		{msg: "!in work=", seat: work(60), want: "@A さんは3番席に座っています🪑作業内容をリセットしました🧹（3番席）"},
 		{msg: "!5", want: "その番号の席は長時間入室制限のためしばらく使えません。他の空いている席を選ぶか、「!in」で席を指定せずに入室してください⏳"},
+		{msg: "!5", seat: work(60), want: "その番号の席は今は使えません。他の空いている席の番号を選ぶか、「!0」で空いている席に移ってください🪑"},
 		{msg: "/in", want: "現在メンバーシップ機能は利用できません"},
 		{msg: "!out", want: "すでに退室しています🚶"},
 		{msg: "!out", want: "すでに退室しています（前回の退室時刻：9時5分）⏰", setup: func(_ *WorkspaceApp, u *repository.UserDoc) { u.LastExited = at(-55) }},

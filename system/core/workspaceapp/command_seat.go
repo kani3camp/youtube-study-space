@@ -137,7 +137,7 @@ func (app *WorkspaceApp) enterOrMoveSeat(ctx context.Context, inOption *utils.In
 							return fmt.Errorf("in app.IfSeatVacant(): %w", err)
 						}
 						if !isVacant {
-							replyMessage = i18nmsg.CommandInNoSeat(app.ProcessedUserDisplayName, presenter.InCommandFor(isTargetMemberSeat))
+							replyMessage = presenter.SeatUnavailable(app.ProcessedUserDisplayName, isTargetMemberSeat, isInRoom)
 							return nil
 						}
 					}
@@ -148,7 +148,7 @@ func (app *WorkspaceApp) enterOrMoveSeat(ctx context.Context, inOption *utils.In
 							return fmt.Errorf("in app.CheckIfUserSittingTooMuchForSeat(): %w", err)
 						}
 						if isTooMuch {
-							replyMessage = i18nmsg.CommandInNoAvailability(app.ProcessedUserDisplayName, presenter.InCommandFor(isTargetMemberSeat))
+							replyMessage = presenter.SeatLimited(app.ProcessedUserDisplayName, isTargetMemberSeat, isInRoom)
 							return nil
 						}
 					}
