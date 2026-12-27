@@ -65,10 +65,10 @@ export const roomConfigs = {
 		],
 		generalTemporaryRooms: ['cafeWinterNight', 'moonNight2', 'sailLoft'],
 		// DEV のテスト配信のメンバー限定ルームは、Bot を DEV_TREAT_ALL_CHAT_AS_MEMBERS=true で起動したときだけ、オーナー以外も入室できる。
-		// 起動していない間はオーナー以外が入室できないため、いつも使う基本ルームは 1 部屋だけにする。rainStudy・forestRetreat は、本番で使うかが決まるまでテスト配信で確かめるために足している。決まったら外す。snowLodge は、本番と同じ部屋をテスト配信でも確かめるために置く。
+		// bookOffice と snowLodge は、本番と同じ部屋をテスト配信でも確かめるために置く。rainStudy・forestRetreat は、本番で使うかが決まるまでテスト配信で確かめるために足している。決まったら外す。
 		// 0 部屋にはしない: メンバーシップが有効な間、/set_desired_max_seats は 1 席以上を求める。
 		memberBasicRooms: ['bookOffice', 'rainStudy', 'forestRetreat', 'snowLodge'],
-		// NOTE: この順番は、PROD の基本の席数（一般152・メンバー51）を DEV の構成から作れないようにするためのもの。
+		// NOTE: 臨時の部屋は、PROD の基本の席数の組（一般152・メンバー51）を DEV の構成から作れないように選ぶ。
 		// 作れてしまうと、Bot の SEAT_CONTROL_ROOM_CONFIG の環境の取り違えを、席数から見つけられない。
 		memberTemporaryRooms: ['bookOffice2', 'bookOffice'],
 	},
