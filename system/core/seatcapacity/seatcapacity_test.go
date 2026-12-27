@@ -83,6 +83,21 @@ func TestCanProduce(t *testing.T) {
 	}
 }
 
+// Bot に別の環境の部屋構成を指定した取り違えは、モニターが送った席数がその構成から作れないことで見つける。
+// そのため、どちらの環境の基本の席数も、もう一方の部屋構成から作れない値に保つ。
+func TestBasicSeatsCannotBeProducedByTheOtherRoomConfig(t *testing.T) {
+	for name, other := range map[string]string{"PROD": "DEV", "DEV": "PROD"} {
+		t.Run(name, func(t *testing.T) {
+			rooms, err := LoadRoomConfig(name)
+			require.NoError(t, err)
+			otherRooms, err := LoadRoomConfig(other)
+			require.NoError(t, err)
+
+			assert.False(t, otherRooms.CanProduce(Seats{General: rooms.General.BasicSeats, Member: rooms.Member.BasicSeats}))
+		})
+	}
+}
+
 // 席数の上限は、通常の運用で計算される希望席数では届かない大きさに保つ。
 // 基本の部屋と臨時の部屋を全部使う席数の2倍の人が座っても、空席率 0.3 で上限を超えない。
 func TestMaxSeatsHasHeadroomForEveryRoomConfig(t *testing.T) {
