@@ -127,6 +127,7 @@ Break mode will automatically end after the specified time, but if you want to r
 
 If something is wrong, you can send a message to the admin and moderators. You can use this even if you have not entered the room.
 Put a space after `!report`, then write what you want to tell them.
+When you report someone's chat message or work name, please don't repeat what they wrote. Just tell us what happened and, if you know it, their seat number.
 
 :::warning
 Your message also appears in the live chat as you typed it, so everyone can see it. Do not include personal information or anything you want to keep private.
