@@ -14,7 +14,7 @@ export type ImageFailures = Map<
 >
 
 /**
- * 着席している席の灯りを待つ上限。過ぎたら、読み込めた分だけで部屋を出す。
+ * ともす席の灯りを待つ上限。過ぎたら、読み込めた分だけで部屋を出す。
  * 部屋の表示時間（最短5秒）より短くし、次のページは表示する前に待ち終わるようにする。
  */
 export const LIGHT_WAIT_LIMIT_MS = 4_000
@@ -49,15 +49,15 @@ const initialState = (key: string): ImagesState => ({
 /**
  * 3Dで描いた部屋の絵の準備状態を決める。背景・灯り・空席の色は、どれもこの値に従う。
  *
- * 背景の絵と、着席している席の灯りがそろってから準備完了とし、部屋を一度に出す。
+ * 背景の絵と、ともす席（litSeatIds）の灯りがそろってから準備完了とし、部屋を一度に出す。
  * 読み込めなかった灯りと、上限を過ぎても届かない灯りは待たない。読み込みは続け、
- * 届いた灯りは後からつける。画面に出した後に入室した席の灯りも待たない。
+ * 届いた灯りは後からつける。画面に出した後にともす席が増えても、その灯りは待たない。
  */
 export const useSceneImages = (
 	/** 使わない間は undefined */
 	scene: SceneImages | undefined,
 	display: boolean,
-	occupiedSeatIds: ReadonlySet<number>,
+	litSeatIds: ReadonlySet<number>,
 ) => {
 	const key = scene?.key ?? ''
 	const [storedState, setState] = useState(() => initialState(key))
@@ -86,7 +86,7 @@ export const useSceneImages = (
 		state.isWaitOver ||
 		!scene?.seatLights.some(
 			({ seat_id, image }) =>
-				occupiedSeatIds.has(seat_id) && !state.results.has(image),
+				litSeatIds.has(seat_id) && !state.results.has(image),
 		)
 	const isReady =
 		isLightWaitOver &&
