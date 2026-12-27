@@ -60,6 +60,9 @@ test.each([
 	'sailLoft',
 	'rainStudy',
 	'sculptureHall',
+	'flowerMarket',
+	'pinkCourtyard',
+	'airportLounge',
 	'forestRetreat',
 	'snowLodge',
 ])('PROD does not use %s, which is tried only in DEV', (roomId) => {

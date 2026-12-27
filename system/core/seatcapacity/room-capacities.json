@@ -27,7 +27,7 @@
   },
   "DEV": {
     "general": {
-      "basicSeats": 55,
+      "basicSeats": 101,
       "temporaryRoomSeats": [
         15,
         12,

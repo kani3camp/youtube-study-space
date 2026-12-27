@@ -1,4 +1,5 @@
 import type { RoomLayout } from '../types/room-layout'
+import { AirportLoungeRoom } from './layouts/airport-lounge-room'
 import { Anonymous1Room } from './layouts/anonymous1'
 import { BookOfficeRoom } from './layouts/book-office-room'
 import { BookOfficeRoom2 } from './layouts/book-office-room-2'
@@ -11,6 +12,7 @@ import { ChristmasTrainRoom } from './layouts/christmas-train-room'
 import { circleRoom } from './layouts/circle-room'
 import { CityNightViewRoom } from './layouts/city-night-view-room'
 import { classRoom } from './layouts/classroom'
+import { FlowerMarketRoom } from './layouts/flower-market-room'
 import { ForestRetreatRoom } from './layouts/forest-retreat-room'
 import { Freepik1Room } from './layouts/freepik1-room'
 import { Freepik2Room } from './layouts/freepik2-room'
@@ -34,6 +36,7 @@ import { MemberSimpleRoom1 } from './layouts/member-simple-room1'
 import { MoonNightRoom1 } from './layouts/moon-night-room-1'
 import { MoonNightRoom2 } from './layouts/moon-night-room-2'
 import { oneSeatRoom } from './layouts/one-seat-room'
+import { PinkCourtyardRoom } from './layouts/pink-courtyard-room'
 import { RainStudyRoom } from './layouts/rain-study-room'
 import { ResortSeaRoom } from './layouts/resort-sea-room'
 import { SailLoftRoom } from './layouts/sail-loft-room'
@@ -114,6 +117,9 @@ export const roomRegistry = {
 	forestRetreat: { displayName: 'Forest Retreat', layout: ForestRetreatRoom },
 	rainStudy: { displayName: 'Rain Study', layout: RainStudyRoom },
 	sailLoft: { displayName: 'Sail Loft', layout: SailLoftRoom },
+	flowerMarket: { displayName: 'Flower Market', layout: FlowerMarketRoom },
+	pinkCourtyard: { displayName: 'Pink Courtyard', layout: PinkCourtyardRoom },
+	airportLounge: { displayName: 'Airport Lounge', layout: AirportLoungeRoom },
 	sculptureHall: { displayName: 'Sculpture Hall', layout: SculptureHallRoom },
 	seaOfSeat: { displayName: 'Sea of Seat', layout: SeaOfSeatRoom },
 	simple: { displayName: 'Simple', layout: SimpleRoom },
