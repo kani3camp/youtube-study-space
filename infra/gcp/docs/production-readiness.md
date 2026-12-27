@@ -255,27 +255,47 @@ legacy quotaの作成用opt-inはcreateを提案するため、import準備や�
 
 値を読むだけの操作です。日次の書き出し（JST 0時に開始）が動いていない時刻に、適用の直前に行います。前回の結果は使い回しません。オブジェクトの一覧は手元の一時ファイルだけに置き、終わったら消えます。出るのは件数と日時だけです。
 
+本番は件数が多く、置き場全体を1回の `gcloud storage ls` で読むと20分でも終わりません。いちばん上のフォルダごとに分けて、8つずつ並べて読みます。時間の上限は付けず、最後の行が出るまで待ちます。前後で比べるのはフォルダの並びだけなので、書き出しや手作業のない時間に行います。
+
 ```sh
 (
 set -euo pipefail
 umask 077
 bucket='gs://<bucket>'
 work="$(mktemp -d)"
-trap 'rm -rf "$work"' EXIT
+trap 'code=$?; rm -rf "$work"; [ "$code" = 0 ] || echo "停止: 途中で失敗しました（終了コード $code）"' EXIT
+# エラー文には、オブジェクトの名前やアカウントが入ることがあるので、画面に出さない。
+exec 2>"$work/errors.txt"
 gcloud storage buckets describe "$bucket" --raw --format=json >"$work/bucket.json"
-gcloud storage ls --all-versions --exhaustive --json "$bucket/**" >"$work/objects.json"
-gcloud storage ls --all-versions --exhaustive "$bucket/**" >"$work/names.txt"
+tops() { gcloud storage ls --all-versions --exhaustive "$bucket/" | LC_ALL=C sort; }
+tops >"$work/tops.txt"
+mkdir "$work/objects" "$work/names"
+# いちばん上のフォルダを1つずつ、2通りの一覧で読む。1つでも失敗したら止まる。
+read_top() {
+  local target
+  target="$(sed -n "$2p" "$1/tops.txt")"
+  case "$target" in */) target="$target**" ;; esac
+  gcloud storage ls --all-versions --exhaustive --json "$target" >"$1/objects/$2.json"
+  gcloud storage ls --all-versions --exhaustive "$target" >"$1/names/$2.txt"
+}
+export -f read_top
+seq "$(wc -l <"$work/tops.txt")" | xargs -P 8 -I '{}' bash -euo pipefail -c 'read_top "$1" "$2"' _ "$work" '{}'
+tops | cmp - "$work/tops.txt"
 python3 - "$work" <<'PY'
 import collections, datetime, json, pathlib, re, sys
 work = pathlib.Path(sys.argv[1])
 bucket = json.loads((work / "bucket.json").read_text())
-objects = [item.get("metadata", {}) for item in json.loads((work / "objects.json").read_text())]
-names = [line for line in (work / "names.txt").read_text().splitlines() if line.strip()]
+tops = (work / "tops.txt").read_text().splitlines()
+read = lambda n: [item.get("metadata", {}) for item in json.loads((work / f"objects/{n}.json").read_text())]
+listed = [read(n) for n in range(1, len(tops) + 1)]
+named = [(work / f"names/{n}.txt").read_text().split("\n") for n in range(1, len(tops) + 1)]
+objects = [o for part in listed for o in part]
 export = re.compile(
     r"(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}_\d+)/(\1\.overall_export_metadata"
     r"|all_namespaces/kind_([\w-]+)/(all_namespaces_kind_\3\.export_metadata|output-\d+))")
 stop = {
-    "件数が2回の一覧で違う": len(objects) != len(names),
+    "件数が2回の一覧で違う": any(len(part) != sum(bool(n.strip()) for n in names) for part, names in zip(listed, named)),
+    "読めていないフォルダがある": not all(listed),
     "オブジェクトが0件": not objects,
     "クラスか作成日時が空": any(not o.get("storageClass") or not o.get("timeCreated") for o in objects),
     "古い世代がある": any(o.get("timeDeleted") for o in objects),
@@ -288,7 +308,9 @@ stop = {
 }
 print("既定クラス:", bucket.get("storageClass"))
 print("保持ポリシー（秒）:", bucket.get("retentionPolicy", {}).get("retentionPeriod"))
-print("lifecycle:", json.dumps(bucket.get("lifecycle", {}).get("rule", [])))
+rules = bucket.get("lifecycle", {}).get("rule", [])
+stage1 = [{"action": {"type": "Delete"}, "condition": {"age": 14, "matchesStorageClass": ["STANDARD"]}}]
+print("lifecycle:", "空" if not rules else "STANDARD を14日で削除の1件だけ" if rules == stage1 else f"それ以外（{len(rules)}件）")
 print("合計:", len(objects))
 print("クラスごと:", dict(collections.Counter(o.get("storageClass") for o in objects)))
 for kind in sorted({o.get("storageClass") or "不明" for o in objects}):
@@ -300,7 +322,9 @@ for days in (14, 22):
     print(f"{days}日を過ぎた件数:", sum(age > datetime.timedelta(days=days) for age in ages))
 print("既知の書き出しの形に合わない名前:", sum(not export.fullmatch(o.get("name", "")) for o in objects))
 found = [reason for reason, hit in stop.items() if hit]
-sys.exit("停止: " + " / ".join(found) if found else 0)
+if found:
+    print("停止: " + " / ".join(found))
+sys.exit(bool(found))
 PY
 echo '確認の処理は最後まで終わりました'
 )
