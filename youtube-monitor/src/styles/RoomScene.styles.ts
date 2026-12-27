@@ -78,7 +78,7 @@ const lightTransition = (
  * 付けなければ、変化が終わるたびに1枚の絵へまとまる。
  *
  * 部屋の絵を出す前と、灯りの画像を読み込む前は transition を付けない（data-animated）。
- * 部屋を出した時点で着席している席の灯りが、つく途中から見えることを防ぐ。
+ * 部屋を出した時点でともす席の灯りが、つく途中から見えることを防ぐ。
  * ページが表示に変わるときも、display: none から戻るため transition は始まらない。
  */
 export const seatLight = css`

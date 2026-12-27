@@ -16,15 +16,15 @@ type SceneRoomProps = {
 	display: boolean
 	/** 次に表示するページの場合はtrue。絵を先に読み込む。 */
 	preload: boolean
-	/** 人がいる席の、部屋の定義での id */
-	occupiedSeatIds: ReadonlySet<number>
+	/** 灯りをともす席の、部屋の定義での id */
+	litSeatIds: ReadonlySet<number>
 	style: CSSProperties
 	/** 座席と仕切り。画像の読み込みが進んでも、座席は描画し直さない。 */
 	children: ReactNode
 }
 
 /**
- * 3Dで描いた部屋。時刻の前後2枚を混ぜた絵に、人のいる席の灯りを重ね、その上に座席を置く。
+ * 3Dで描いた部屋。時刻の前後2枚を混ぜた絵に、席の灯りを重ね、その上に座席を置く。
  * nightLight の部屋は、夜に部屋全体の弱い明かりも足す。
  * 混ぜる濃さは1分ごとに変え、その間は描き直さない。
  */
@@ -34,7 +34,7 @@ const SceneRoom: FC<SceneRoomProps> = ({
 	roomShape,
 	display,
 	preload,
-	occupiedSeatIds,
+	litSeatIds,
 	style,
 	children,
 }) => {
@@ -44,7 +44,7 @@ const SceneRoom: FC<SceneRoomProps> = ({
 		isUsed ? scene : undefined,
 		useMinuteOfDay(isUsed),
 		display,
-		occupiedSeatIds,
+		litSeatIds,
 	)
 	const lampLevel = view?.lampLevel ?? 0
 	const opacityOf = (image: string): number => {
@@ -103,7 +103,7 @@ const SceneRoom: FC<SceneRoomProps> = ({
 					<SeatLights
 						seatLights={seatLights}
 						roomShape={roomShape}
-						occupiedSeatIds={occupiedSeatIds}
+						litSeatIds={litSeatIds}
 						images={images}
 					/>
 				</div>
