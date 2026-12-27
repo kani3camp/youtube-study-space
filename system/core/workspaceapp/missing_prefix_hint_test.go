@@ -25,6 +25,7 @@ const testBotChannelID = "bot_channel_id"
 // 座席・ユーザーの書き込みなどそれ以外の呼び出しは gomock が失敗として検出する。
 type missingPrefixHintHarness struct {
 	app   *WorkspaceApp
+	db    *mock_repository.MockRepository
 	now   time.Time
 	posts []string
 	ctx   context.Context
@@ -38,9 +39,10 @@ func newMissingPrefixHintHarness(t *testing.T) *missingPrefixHintHarness {
 	h := &missingPrefixHintHarness{
 		now: time.Date(2026, time.January, 1, 10, 0, 0, 0, timeutil.JapanLocation()),
 		ctx: context.Background(),
+		db:  mock_repository.NewMockRepository(ctrl),
 	}
 
-	mockDB := mock_repository.NewMockRepository(ctrl)
+	mockDB := h.db
 	mockDB.EXPECT().FirestoreClient().Return(retryingDBClient(ctrl, 1, nil)).AnyTimes()
 	mockDB.EXPECT().ReadUser(gomock.Any(), gomock.Any(), gomock.Any()).Return(repository.UserDoc{}, nil).AnyTimes()
 
@@ -199,6 +201,7 @@ func TestProcessMessage_MissingPrefixHint_NGWordCheckRunsFirst(t *testing.T) {
 	ctrl := gomock.NewController(t)
 	mockLiveChatBot := mock_youtubebot.NewMockLiveChatBot(ctrl)
 	mockLiveChatBot.EXPECT().BanUser(gomock.Any(), "user_a").Return(nil).Times(1)
+	expectNotSeated(h.db, "user_a")
 	logBot := &spyMessageBot{}
 	originalLiveChatBot := h.app.LiveChatBot
 	h.app.LiveChatBot = mockLiveChatBot // PostMessage が呼ばれたら gomock が失敗する

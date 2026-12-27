@@ -81,6 +81,8 @@ type chatRoom struct {
 	chat *failingChatBot
 	logs *failingLogBot
 	now  time.Time
+	// ngWords は、say で送る発言を確認する NG ワード。
+	ngWords NGWordConfig
 }
 
 func newChatRoom(t *testing.T) *chatRoom {
@@ -109,7 +111,7 @@ func newChatRoom(t *testing.T) *chatRoom {
 func (r *chatRoom) say(user chatUser, message string) ([]string, error) {
 	before := len(r.chat.Messages())
 	ctx := WithSourceLiveChatID(context.Background(), firstChatLiveChatID)
-	err := r.app.ProcessMessage(ctx, NGWordConfig{}, message, user.id, user.name, "https://example.com/"+user.id, user.isModerator, false, user.member)
+	err := r.app.ProcessMessage(ctx, r.ngWords, message, user.id, user.name, "https://example.com/"+user.id, user.isModerator, false, user.member)
 	return r.chat.Messages()[before:], err
 }
 

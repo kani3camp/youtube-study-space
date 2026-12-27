@@ -584,7 +584,8 @@ func TestEntryTimeAI_EveryOrderOfAnswerMessagesAndStop(t *testing.T) {
 			h.say(t, viewerA, "ふつうの会話に禁止語")
 		}
 	}
-	ban := func(m *waitingEntryModel) { m.waiting, m.blocked = false, true }
+	// ブロックの対象になった人は、座っていれば席からも外れる。
+	ban := func(m *waitingEntryModel) { m.waiting, m.blocked, m.seat = false, true, "" }
 	// fromA は、本人の発言の効果。ブロックの対象になった後は何も起きない。
 	fromA := func(effect func(m *waitingEntryModel)) func(*waitingEntryModel) {
 		return func(m *waitingEntryModel) {
