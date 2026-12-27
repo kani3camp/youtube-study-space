@@ -453,7 +453,8 @@ func (app *WorkspaceApp) Out(ctx context.Context) error {
 
 // exitCurrentSeat は、app.ProcessedUser を今の席から退室させる。
 // isTarget が nil でなければ、トランザクション内で読んだ現在席が対象のときだけ退室させる。
-// 退室済みか、対象でない席へ移っていた人には、何もせず返信もしない。
+// 対象でない席へ移っていた人には、何もせず返信もしない。
+// 退室済みの人にはその旨を返信する。ただし、Bot が計算した希望席数で席数を調整しているときは返信しない。
 func (app *WorkspaceApp) exitCurrentSeat(ctx context.Context, isTarget func(currentSeat repository.SeatDoc, isMemberSeat bool) bool) error {
 	var replyMessage string
 	skipped := false
@@ -473,7 +474,7 @@ func (app *WorkspaceApp) exitCurrentSeat(ctx context.Context, isTarget func(curr
 		}
 		isInRoom := isInMemberRoom || isInGeneralRoom
 		if !isInRoom {
-			if isTarget != nil {
+			if usesBotSeatControl(ctx) {
 				skipped = true
 				return nil
 			}
