@@ -2,9 +2,11 @@ package workspaceapp
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strconv"
+	"time"
 	"unicode/utf8"
 
 	"cloud.google.com/go/firestore"
@@ -81,6 +83,20 @@ func moderationCommandName(generalName, memberName string, isTargetMemberSeat bo
 	return generalName
 }
 
+// exitSeatOccupant は、tx の中で読んだ席の利用者を、本人の操作によらず退室させ、作業時間（秒）を返す。
+// 対象は席の利用者で、app.ProcessedUser とは限らない。
+func (app *WorkspaceApp) exitSeatOccupant(ctx context.Context, tx *firestore.Transaction, seat repository.SeatDoc, isMemberSeat bool) (int, error) {
+	userDoc, err := app.Repository.ReadUser(ctx, tx, seat.UserID)
+	if err != nil {
+		return 0, fmt.Errorf("in ReadUser: %w", err)
+	}
+	workSegments, err := app.Repository.ReadWorkStateSegmentsBySessionID(ctx, seat.SessionID)
+	if err != nil {
+		return 0, fmt.Errorf("in ReadWorkStateSegmentsBySessionID: %w", err)
+	}
+	return app.exitRoom(ctx, tx, isMemberSeat, seat, &userDoc, workSegments)
+}
+
 func (app *WorkspaceApp) Kick(ctx context.Context, kickOption *utils.KickOption) error {
 	targetSeatID := kickOption.SeatID
 	isTargetMemberSeat := kickOption.IsTargetMemberSeat
@@ -121,20 +137,9 @@ func (app *WorkspaceApp) Kick(ctx context.Context, kickOption *utils.KickOption)
 			return nil
 		}
 
-		workSegments, err := app.Repository.ReadWorkStateSegmentsBySessionID(ctx, targetSeat.SessionID)
-		if err != nil {
-			return fmt.Errorf("in ReadWorkStateSegmentsBySessionID: %w", err)
-		}
-
 		replyMessage = i18nmsg.CommandKickKick(app.ProcessedUserDisplayName, seatIDStr, targetSeat.UserDisplayName)
 
-		// app.ProcessedUserが処理の対象ではないことに注意。
-		userDoc, err := app.Repository.ReadUser(ctx, tx, targetSeat.UserID)
-		if err != nil {
-			return fmt.Errorf("in ReadUser: %w", err)
-		}
-
-		workedTimeSec, exitErr := app.exitRoom(ctx, tx, isTargetMemberSeat, targetSeat, &userDoc, workSegments)
+		workedTimeSec, exitErr := app.exitSeatOccupant(ctx, tx, targetSeat, isTargetMemberSeat)
 		if exitErr != nil {
 			return fmt.Errorf("対象の利用者（%s）のkick退室処理中にエラーが発生しました: %w", targetSeat.UserID, exitErr)
 		}
@@ -270,18 +275,7 @@ func (app *WorkspaceApp) Block(ctx context.Context, blockOption *utils.BlockOpti
 		}
 		replyMessage = i18nmsg.CommandBlockBlock(app.ProcessedUserDisplayName, seatIDStr, targetSeat.UserDisplayName)
 
-		// app.ProcessedUserが処理の対象ではないことに注意。
-		userDoc, err := app.Repository.ReadUser(ctx, tx, targetSeat.UserID)
-		if err != nil {
-			return fmt.Errorf("in ReadUser: %w", err)
-		}
-
-		workSegments, err := app.Repository.ReadWorkStateSegmentsBySessionID(ctx, targetSeat.SessionID)
-		if err != nil {
-			return fmt.Errorf("in ReadWorkStateSegmentsBySessionID: %w", err)
-		}
-
-		workedTimeSec, exitErr := app.exitRoom(ctx, tx, isTargetMemberSeat, targetSeat, &userDoc, workSegments)
+		workedTimeSec, exitErr := app.exitSeatOccupant(ctx, tx, targetSeat, isTargetMemberSeat)
 		if exitErr != nil {
 			return fmt.Errorf("対象の利用者（%s）の強制退室処理中にエラーが発生しました: %w", targetSeat.UserID, exitErr)
 		}
@@ -317,4 +311,59 @@ func (app *WorkspaceApp) Block(ctx context.Context, blockOption *utils.BlockOpti
 	}
 	app.MessageToLiveChat(ctx, replyMessage)
 	return logErr
+}
+
+// blockedUserExitTimeout は、NG ワードに一致した人を席から外す処理の期限。Firestore の応答が止まっても、
+// 続くブロックとほかの人の発言の処理を長く止めず、Bot の停止の期限（cmd/youtube-bot の drainTimeout）にも収まる長さにする。
+const blockedUserExitTimeout = 10 * time.Second
+
+// blockForUnwantedWord は、NG ワードに一致した人を、席に座っていれば退室させてからブロックし、moderatorLog をモデレーターへ記録する。
+//
+// 順番は !block と同じ。ただし、!block のように打ち直す人がいないので、退室に失敗してもブロックは行う。
+// ライブチャットには何も投稿しない。表示名が NG ワードに一致することがあり、退室の案内に書くと Bot がその言葉を流してしまう。
+// 退室の失敗は、ブロックの失敗と一緒に、オーナーへ知らせるエラーとして返す。
+func (app *WorkspaceApp) blockForUnwantedWord(ctx context.Context, userID, moderatorLog string) error {
+	exited, exitErr := app.exitBlockedUser(ctx, userID)
+	if exitErr != nil {
+		exitErr = fmt.Errorf("禁止ワードに一致した利用者（%s）を席から外せませんでした: %w", userID, exitErr)
+	}
+	if err := app.BanUser(ctx, userID); err != nil {
+		exitedNote := ""
+		if exited {
+			exitedNote = "席からは外しました。"
+		}
+		return errors.Join(exitErr, fmt.Errorf("禁止ワードに一致した利用者（%s）を YouTube でブロックできませんでした。%sこの発言と、この後%d分間の発言は処理しません: %w",
+			userID, exitedNote, int(recentBlockDuration.Minutes()), err))
+	}
+	return errors.Join(exitErr, app.LogToModerators(ctx, moderatorLog))
+}
+
+// exitBlockedUser は、userID が席に座っていれば退室させ、退室させたかを返す。ライブチャットには何も投稿しない。
+func (app *WorkspaceApp) exitBlockedUser(ctx context.Context, userID string) (bool, error) {
+	ctx, cancel := context.WithTimeout(ctx, blockedUserExitTimeout)
+	defer cancel()
+	exited := false
+	err := app.RunTransaction(ctx, func(ctx context.Context, tx *firestore.Transaction) error {
+		exited = false // リトライされても前の試行の結果を持ち越さない
+		isInMemberRoom, isInGeneralRoom, err := app.IsUserInRoom(ctx, tx, userID)
+		if err != nil {
+			return fmt.Errorf("in IsUserInRoom: %w", err)
+		}
+		if !isInMemberRoom && !isInGeneralRoom {
+			return nil
+		}
+		seat, err := app.CurrentSeat(ctx, tx, userID, isInMemberRoom)
+		if err != nil {
+			return fmt.Errorf("in CurrentSeat: %w", err)
+		}
+		if _, err := app.exitSeatOccupant(ctx, tx, seat, isInMemberRoom); err != nil {
+			return err
+		}
+		exited = true
+		return nil
+	})
+	if err != nil {
+		return false, err
+	}
+	return exited, nil
 }

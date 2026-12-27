@@ -38,11 +38,12 @@ func TestProcessMessage_IgnoresRemainingMessagesOfBlockedUser(t *testing.T) {
 			bot := &banningChatBot{banErr: banErr}
 			h.app.LiveChatBot = bot
 			h.app.logModeratorsBot = h.moderators
-			// handled は、発言を処理して Bot が返信したかを返す。処理しなかったときは、Firestore も読まない。
+			// handled は、発言を処理して Bot が返信したかを返す。
+			// 処理しなかったときは、ブロックを試みて席を調べた発言を除き、Firestore も読まない。
 			handled := func(userID, message string, isModerator bool) bool {
-				posts, reads := bot.posts, h.reads
+				posts, reads, bans := bot.posts, h.reads, bot.bans
 				require.NoError(t, h.app.ProcessMessage(t.Context(), config, message, userID, "テストユーザー", "", isModerator, false, false))
-				if bot.posts == posts {
+				if bot.posts == posts && bot.bans == bans {
 					assert.Equal(t, reads, h.reads)
 				}
 				return bot.posts > posts

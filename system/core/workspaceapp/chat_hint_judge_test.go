@@ -259,6 +259,7 @@ func TestProcessMessage_ChatHintJudgeCountMode_NGWordBlockedMessagesAreNeverSent
 	ctrl := gomock.NewController(t)
 	mockLiveChatBot := mock_youtubebot.NewMockLiveChatBot(ctrl)
 	mockLiveChatBot.EXPECT().BanUser(gomock.Any(), hintJudgeTestUserA).Return(nil).Times(1)
+	expectNotSeated(h.db, hintJudgeTestUserA)
 	h.app.LiveChatBot = mockLiveChatBot
 	h.app.logModeratorsBot = &spyMessageBot{}
 
@@ -302,6 +303,7 @@ func TestProcessMessage_ChatHintJudgeCountMode_NGWordFlaggedMessagesAreNeverSent
 			ctrl := gomock.NewController(t)
 			mockLiveChatBot := mock_youtubebot.NewMockLiveChatBot(ctrl)
 			mockLiveChatBot.EXPECT().BanUser(gomock.Any(), gomock.Any()).Return(tt.banErr).AnyTimes()
+			expectNotSeated(h.db, hintJudgeTestUserA)
 			h.app.LiveChatBot = mockLiveChatBot
 
 			// NG ワードの確認に引っかかった発言（判定へは送らない）。そのあと、問題のない発言（送る）。
