@@ -162,6 +162,34 @@ function startMessage(error: unknown) {
 	return message(error)
 }
 
+const outdatedPageGuidance =
+	'このページを開いた後に、プライバシーポリシーまたは利用規約が更新されました。ページを再読み込みして、新しい内容をご確認ください。'
+const updatePendingGuidance =
+	'ただいま画面の更新を反映しています。少し時間をおいてから、ページを開き直してお試しください。'
+// 再読み込みのボタンを押したときの、画面の版だけを保存する。
+const reloadedPolicyKey = 'oss.reloaded-policy.v1'
+
+// APIだけが先に新しくなった間は、再読み込みしても同じ版の画面が開く。同じ版で再読み込み済みのときと、
+// 再読み込みしたことを保存できないときは、案内が繰り返されないよう再読み込みを勧めない。
+function canReloadOutdatedPage(version: string) {
+	try {
+		if (sessionStorage.getItem(reloadedPolicyKey) === version) return false
+		sessionStorage.setItem(reloadedPolicyKey, version)
+		sessionStorage.removeItem(reloadedPolicyKey)
+		return true
+	} catch {
+		return false
+	}
+}
+
+function forgetReloadedPolicy() {
+	try {
+		sessionStorage.removeItem(reloadedPolicyKey)
+	} catch {
+		/* 保存できない環境では、消す記録もない。 */
+	}
+}
+
 // NOTE: createApp は runtime / history / privacyServices を閉包で共有するアプリ生成ファクトリで、
 // 内部のコンポーネントとフックはその閉包に依存する。1 回の呼び出しで 1 つのアプリを構築し、
 // 各コンポーネントの同一性はその中で安定するため、biome.json で noComponentHookFactories を
@@ -185,6 +213,42 @@ export function createApp(
 		return useSyncExternalStore(
 			runtime.maintenance.subscribe,
 			runtime.maintenance.getSnapshot,
+		)
+	}
+	const policyVersion = `${runtime.policy.privacy}:${runtime.policy.terms}`
+	// 通常のログインの失敗の文面。画面の版が古いと、この画面で同意し直しても必ず断られる。
+	function loginMessage(
+		error: unknown,
+		fallback: (error: unknown) => string = message,
+	) {
+		if (
+			!(error instanceof RequestError) ||
+			error.status !== 409 ||
+			error.code !== 'POLICY_VERSION_OUTDATED'
+		)
+			return fallback(error)
+		return canReloadOutdatedPage(policyVersion)
+			? outdatedPageGuidance
+			: updatePendingGuidance
+	}
+	function ReloadOutdatedPage() {
+		return (
+			<button
+				className="button primary full-width"
+				type="button"
+				onClick={() => {
+					try {
+						sessionStorage.setItem(reloadedPolicyKey, policyVersion)
+					} catch {
+						/* 案内を出した後に保存できなくなっても、押した操作は行う。 */
+					}
+					// 確認の途中の手続きには古い版の同意が残り、その画面を読み込み直しても断られる。
+					// どちらの画面からも、新しい版のログイン画面から始め直す。
+					location.replace('/login?logout=true')
+				}}
+			>
+				ページを再読み込み
+			</button>
 		)
 	}
 	function MaintenanceGatePending() {
@@ -707,7 +771,7 @@ export function createApp(
 					setError(
 						supportMode && !isTemporaryFailure(e)
 							? supportMessage(e)
-							: startMessage(e),
+							: loginMessage(e, startMessage),
 					)
 					if (
 						e instanceof RequestError &&
@@ -863,6 +927,7 @@ export function createApp(
 								</p>
 							)}
 							{error && <p role="alert">{error}</p>}
+							{error === outdatedPageGuidance && <ReloadOutdatedPage />}
 							{!runtime.unavailable &&
 								!search.supportInvalid &&
 								(!search.supportChallenge ||
@@ -1077,6 +1142,7 @@ export function createApp(
 						receipt.set(result.requestRef, result.supportRequestRef)
 						await router.navigate({ to: '/contact' })
 					} else {
+						forgetReloadedPolicy()
 						privacyServices.analytics.event('login')
 						// 使い終わった確認の画面を履歴に残すと、「戻る」で期限切れの案内が出る。
 						await router.navigate({ to: '/mypage', replace: true })
@@ -1100,7 +1166,9 @@ export function createApp(
 					if (restriction) setRestriction(restriction)
 					else
 						setError(
-							channel.purpose === 'support' ? supportMessage(e) : message(e),
+							channel.purpose === 'support'
+								? supportMessage(e)
+								: loginMessage(e),
 						)
 					setBusy(false)
 					confirming.current = false
@@ -1185,6 +1253,7 @@ export function createApp(
 										{retry === 'checking' ? '確認しています…' : '再試行'}
 									</button>
 								)}
+								{error === outdatedPageGuidance && <ReloadOutdatedPage />}
 							</>
 						)}
 						{flow === 'unknown' && error && (
