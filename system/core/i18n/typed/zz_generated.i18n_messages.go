@@ -106,6 +106,16 @@ func CommandInNoAvailability(username string, inCommand string) string {
 	return engine.TranslateDefault("command-in:no-availability", username, inCommand)
 }
 
+// CommandInMoveNoSeat: key "command-in:move-no-seat"
+func CommandInMoveNoSeat(username string, inZeroCommand string) string {
+	return engine.TranslateDefault("command-in:move-no-seat", username, inZeroCommand)
+}
+
+// CommandInMoveNoAvailability: key "command-in:move-no-availability"
+func CommandInMoveNoAvailability(username string, inZeroCommand string) string {
+	return engine.TranslateDefault("command-in:move-no-availability", username, inZeroCommand)
+}
+
 // CommandInNoVacancy: key "command-in:no-vacancy"
 func CommandInNoVacancy(username string) string {
 	return engine.TranslateDefault("command-in:no-vacancy", username)
