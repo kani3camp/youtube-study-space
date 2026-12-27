@@ -1232,5 +1232,176 @@
         "name": "見本の紅茶"
       }
     ]
+  },
+  {
+    "name": "受け入れる: 画像の URL のパスに、%20 と表した空白がある",
+    "body": {
+      "schemaVersion": 1,
+      "items": [
+        {
+          "number": 1,
+          "code": "sample-tea",
+          "names": {
+            "ja": "見本の紅茶"
+          },
+          "image": "https://example.com/menu/images/sample%20tea.svg",
+          "onSale": true
+        }
+      ]
+    },
+    "accepted": true,
+    "onSaleCount": 1,
+    "lookups": [
+      {
+        "number": 1,
+        "want": "onSale",
+        "code": "sample-tea",
+        "name": "見本の紅茶"
+      }
+    ]
+  },
+  {
+    "name": "拒否: 画像の URL のパスに生の空白がある",
+    "body": {
+      "schemaVersion": 1,
+      "items": [
+        {
+          "number": 1,
+          "code": "sample-tea",
+          "names": {
+            "ja": "見本の紅茶"
+          },
+          "image": "https://example.com/menu/images/sample tea.svg",
+          "onSale": true
+        }
+      ]
+    },
+    "accepted": false
+  },
+  {
+    "name": "拒否: 画像の URL の問い合わせ文字列に生の空白がある",
+    "body": {
+      "schemaVersion": 1,
+      "items": [
+        {
+          "number": 1,
+          "code": "sample-tea",
+          "names": {
+            "ja": "見本の紅茶"
+          },
+          "image": "https://example.com/menu/images/sample-tea.svg?v=1 2",
+          "onSale": true
+        }
+      ]
+    },
+    "accepted": false
+  },
+  {
+    "name": "拒否: 画像の URL の前に空白がある",
+    "body": {
+      "schemaVersion": 1,
+      "items": [
+        {
+          "number": 1,
+          "code": "sample-tea",
+          "names": {
+            "ja": "見本の紅茶"
+          },
+          "image": " https://example.com/menu/images/sample-tea.svg",
+          "onSale": true
+        }
+      ]
+    },
+    "accepted": false
+  },
+  {
+    "name": "拒否: 画像の URL の後ろに空白がある",
+    "body": {
+      "schemaVersion": 1,
+      "items": [
+        {
+          "number": 1,
+          "code": "sample-tea",
+          "names": {
+            "ja": "見本の紅茶"
+          },
+          "image": "https://example.com/menu/images/sample-tea.svg ",
+          "onSale": true
+        }
+      ]
+    },
+    "accepted": false
+  },
+  {
+    "name": "拒否: 画像の URL のパスにタブがある",
+    "body": {
+      "schemaVersion": 1,
+      "items": [
+        {
+          "number": 1,
+          "code": "sample-tea",
+          "names": {
+            "ja": "見本の紅茶"
+          },
+          "image": "https://example.com/menu/images/sample\ttea.svg",
+          "onSale": true
+        }
+      ]
+    },
+    "accepted": false
+  },
+  {
+    "name": "拒否: 画像の URL のパスに改行がある",
+    "body": {
+      "schemaVersion": 1,
+      "items": [
+        {
+          "number": 1,
+          "code": "sample-tea",
+          "names": {
+            "ja": "見本の紅茶"
+          },
+          "image": "https://example.com/menu/images/sample\ntea.svg",
+          "onSale": true
+        }
+      ]
+    },
+    "accepted": false
+  },
+  {
+    "name": "拒否: 画像の URL のパスに制御文字（U+007F）がある",
+    "body": {
+      "schemaVersion": 1,
+      "items": [
+        {
+          "number": 1,
+          "code": "sample-tea",
+          "names": {
+            "ja": "見本の紅茶"
+          },
+          "image": "https://example.com/menu/images/sample\u007ftea.svg",
+          "onSale": true
+        }
+      ]
+    },
+    "accepted": false
+  },
+  {
+    "name": "拒否: 画像の URL のパスにバックスラッシュがある",
+    "body": {
+      "schemaVersion": 1,
+      "items": [
+        {
+          "number": 1,
+          "code": "sample-tea",
+          "names": {
+            "ja": "見本の紅茶"
+          },
+          "image": "https://example.com/menu\\images\\sample-tea.svg",
+          "onSale": true
+        }
+      ]
+    },
+    "accepted": false
   }
 ]

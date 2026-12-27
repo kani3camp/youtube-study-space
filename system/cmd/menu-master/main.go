@@ -134,6 +134,9 @@ func (a *app) runCheck(args []string, write bool) int {
 	}
 	result := checkMenu(cur, menu)
 
+	if *initial {
+		result.Errors = append(result.Errors, checkInitial(initialItemsOf(menu))...)
+	}
 	if *prevDir != "" {
 		same, err := sameFolder(*dir, *prevDir)
 		if err != nil {
@@ -184,7 +187,11 @@ func (a *app) runCheck(args []string, write bool) int {
 
 	a.printLines(a.stderr, "警告: ", result.Warnings)
 	if len(result.Errors) > 0 {
-		a.say(a.stderr, "検査に落ちました（%d 件）。menu.json は書いていません。\n", len(result.Errors))
+		notWritten := ""
+		if write {
+			notWritten = "menu.json は書いていません。"
+		}
+		a.say(a.stderr, "検査に落ちました（%d 件）。%s\n", len(result.Errors), notWritten)
 		a.printLines(a.stderr, "  - ", result.Errors)
 		return exitCheckNG
 	}

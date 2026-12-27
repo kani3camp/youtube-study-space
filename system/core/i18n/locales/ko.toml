@@ -49,7 +49,7 @@
 "too-many-orders" = "오늘의 주문 횟수가 상한({0}회)에 도달했습니다😔" # 0: maxOrderCount
 "menu-ended" = "{0}번 『{1}』은(는) 판매가 종료되었습니다🍽" # 0: number, 1: menuName
 "menu-not-found" = "{0}번 메뉴를 찾을 수 없습니다📋" # 0: number
-"menu-not-loaded" = "메뉴를 불러오지 못했습니다. 잠시 후 다시 시도해 주세요"
+"menu-not-loaded" = "메뉴를 불러오지 못했습니다. 주문은 잠시 후 다시 시도해 주세요"
 "time-read" = "「{0}」을(를) 작업 시간으로 인식했습니다⏱️ 의도와 다르면 「{1}」 명령어를 입력해주세요" # 0: 작업 이름에 적힌 시간, 1: 원래 시간으로 되돌리는 명령어
 
 [command-out]

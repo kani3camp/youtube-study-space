@@ -35,7 +35,7 @@ func TestBuild_WritesCatalogTheBotAccepts(t *testing.T) {
 func TestBuild_OutputFormatIsFixed(t *testing.T) {
 	dir := newRepo(t, baseItems()[:2])
 
-	require.Equal(t, exitOK, build(t, dir).code)
+	require.Equal(t, exitOK, build(t, dir, "--prev", newRepo(t, baseItems()[:2])).code)
 
 	want := `{
   "schemaVersion": 1,
@@ -124,7 +124,7 @@ func TestBuild_RequiresValidImageBaseURL(t *testing.T) {
 	}
 	for name, base := range tests {
 		t.Run(name, func(t *testing.T) {
-			dir := newRepo(t, baseItems())
+			dir := newRepo(t, initialItems())
 
 			got := runApp(t, nil, nil, "build", "--dir", dir, "--initial", "--image-base-url", base)
 
@@ -137,7 +137,7 @@ func TestBuild_RequiresValidImageBaseURL(t *testing.T) {
 }
 
 func TestBuild_ReadsImageBaseURLFromEnvironment(t *testing.T) {
-	dir := newRepo(t, baseItems())
+	dir := newRepo(t, initialItems())
 
 	got := runApp(t, map[string]string{envImageBaseURL: testImageBase + "/"}, nil, "build", "--dir", dir, "--initial")
 

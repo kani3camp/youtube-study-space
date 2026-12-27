@@ -128,6 +128,7 @@ func loadLocalImages(r *repo, menu *menuFile) localImages {
 
 // verifyPublic は、これから出す一覧（generated = publish/menu.json の本文）を、公開中のものと照らす。読むだけ。
 //   - generated が、Bot が受け入れる形であること（通信の前に確かめる）
+//   - Initial のとき、generated の番号が code の昇順の位置と同じで、全品が販売中（通信の前に確かめる）
 //   - 公開中の一覧の、番号と code の組が、変わっていない・消えていない
 //   - Exact のとき、公開中の一覧が generated とバイト単位で同じ
 //   - Images のとき、一覧が指す画像をすべて取得し、種類と中身を確かめる。
@@ -176,8 +177,18 @@ func verifyPublicRaw(ctx context.Context, reader *publicReader, catalogURL strin
 		return report
 	}
 	var nextPairs []pair
+	var nextItems []initialItem
 	for _, item := range nextCatalog.Items() {
-		nextPairs = append(nextPairs, pair{Number: item.Number, Code: item.Code})
+		p := pair{Number: item.Number, Code: item.Code}
+		nextPairs = append(nextPairs, p)
+		nextItems = append(nextItems, initialItem{pair: p, OnSale: item.OnSale})
+	}
+	if options.Initial {
+		// 最初の反映には、比べる相手（公開中の一覧）がない。番号と販売状況は、ここでしか止められない。
+		if problems := checkInitial(nextItems); len(problems) > 0 {
+			report.Problems = append(report.Problems, problems...)
+			return report
+		}
 	}
 	var next catalogFile
 	if err := json.Unmarshal(generated, &next); err != nil {
@@ -203,7 +214,7 @@ func verifyPublicRaw(ctx context.Context, reader *publicReader, catalogURL strin
 		case bytes.Equal(published.Body, generated):
 			report.Notes = append(report.Notes, "公開中の一覧は、publish/menu.json とバイト単位で同じ内容です")
 		case options.Exact:
-			report.Problems = append(report.Problems, "公開中の一覧が、publish/menu.json と同じ内容ではありません。置き換えができていないか、別の版が置かれています。取り直して確かめてください")
+			report.Problems = append(report.Problems, "公開中の一覧が、publish/menu.json と同じ内容ではありません。置き換えができていないか、別の版が置かれています。反映し直すか、少し待ってからもう一度確かめてください")
 		default:
 			report.Notes = append(report.Notes, "公開中の一覧は、publish/menu.json と内容が違います（反映の前なら正常です）")
 		}
@@ -225,7 +236,7 @@ func comparePublished(body []byte, next []pair) []string {
 	// 公開中の一覧を読む判定は、Bot と同じ menucatalog をそのまま使う。
 	catalog, err := menucatalog.Parse(body)
 	if err != nil {
-		return []string{"公開中の一覧を、Bot が受け入れない形になっています。反映をやり直す前に、原因を確かめてください: " + err.Error()}
+		return []string{"公開中の一覧が、Bot が受け入れない形になっています。反映をやり直す前に、原因を確かめてください: " + err.Error()}
 	}
 	var released []pair
 	for _, item := range catalog.Items() {

@@ -76,10 +76,73 @@ func checkPrevious(prev *menuFile) []string {
 
 // compareWithPrevious は、前の版（main の menu.toml と images/）との比較で落とすものを返す。
 //   - 番号と code の組の、変更・削除・使い回し
+//   - 前の版にない品の、発売前（on_sale = false）のままの追加
 //   - 前の版の images/ の画像の、中身の変更と削除
 func compareWithPrevious(prev *repo, prevMenu *menuFile, cur *repo, curMenu *menuFile) []string {
 	problems := compareKeys("前の版", pairsOf(prevMenu), pairsOf(curMenu))
+	problems = append(problems, checkAddedItemsOnSale(prevMenu, curMenu)...)
 	return append(problems, compareImages(prev, cur)...)
+}
+
+// checkAddedItemsOnSale は、前の版にない品が on_sale = false なら落とす。
+// menu.json は販売していない品の名前と画像も公開するので、発売前の品を足すと、発売より先に見えてしまう。
+// 前の版にある品は、すでに公開したものとして、終了しても残せる。
+func checkAddedItemsOnSale(prevMenu, curMenu *menuFile) []string {
+	released := make(map[string]bool, len(prevMenu.Items))
+	for _, item := range prevMenu.Items {
+		released[item.Code] = true
+	}
+	var problems []string
+	for index, item := range curMenu.Items {
+		if released[item.Code] || item.OnSale == nil || *item.OnSale {
+			continue
+		}
+		problems = append(problems, fmt.Sprintf("%s: 前の版にない新しい品が on_sale = false です。このまま出すと、販売していない品の名前と画像も公開されます。発売するときまで menu.toml に足さないか、いま発売するなら on_sale = true にしてください", item.label(index)))
+	}
+	return problems
+}
+
+// initialItem は、最初の一覧の検査（checkInitial）に使う、品の番号・code・販売状況。
+type initialItem struct {
+	pair
+	OnSale bool
+}
+
+// initialItemsOf は menu.toml の品を返す。on_sale がない品は checkMenu が落とすので、
+// 「販売中ではない」とは重ねて報告しない。
+func initialItemsOf(menu *menuFile) []initialItem {
+	items := make([]initialItem, 0, len(menu.Items))
+	for _, item := range menu.Items {
+		items = append(items, initialItem{
+			pair:   pair{Number: item.num(), Code: item.Code},
+			OnSale: item.OnSale == nil || *item.OnSale,
+		})
+	}
+	return items
+}
+
+// checkInitial は、最初の一覧だけの検査。前の版と比べられないので、今の Bot と配信画面の番号に合わせる。
+//   - 番号が、code の昇順の位置と同じ。Bot と配信画面は、一覧の取得先が未設定の間、Firestore の menu を
+//     code の昇順に並べた位置を番号にする。違う番号で出すと、片方だけが一覧に切り替わっている間に、
+//     画面に出た番号で別の品が届く。
+//   - 全品が販売中。Firestore の menu には販売状況がなく、載っている品はすべて注文できる。
+//
+// Firestore の文字列は UTF-8 のバイト順に並ぶ。Go の文字列の比較も同じ順になる。
+func checkInitial(items []initialItem) []string {
+	sorted := append([]initialItem(nil), items...)
+	sort.SliceStable(sorted, func(i, j int) bool { return sorted[i].Code < sorted[j].Code })
+
+	var problems []string
+	for i, item := range sorted {
+		who := fmt.Sprintf("品 %q（%d番）", item.Code, item.Number)
+		if want := i + 1; item.Number != want {
+			problems = append(problems, fmt.Sprintf("%s: 最初の一覧では %d 番のはずです。今の Bot と配信画面は、code の昇順の位置を番号にしています。menu.toml の number を %d にしてください", who, want, want))
+		}
+		if !item.OnSale {
+			problems = append(problems, fmt.Sprintf("%s: 販売中ではありません。最初の一覧には、今の販売中の品だけを on_sale = true で入れてください", who))
+		}
+	}
+	return problems
 }
 
 func compareImages(prev, cur *repo) []string {

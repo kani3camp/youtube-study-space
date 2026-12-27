@@ -332,7 +332,7 @@ func (c *svgCheck) value(name, value string) {
 		}
 	default:
 		if !plainValuePattern.MatchString(value) {
-			c.add("属性 " + name + " の値 " + quote(value) + " に、使えない文字があります（括弧・引用符・: ; ! \\ など）。関数や url() が書けるのは、fill・stroke・stop-color・clip-path・mask・transform だけです")
+			c.add("属性 " + name + " の値 " + quote(value) + " に、使えない文字があります（括弧・引用符・: ; ! \\ など）。関数や url() が書けるのは、fill・stroke・stop-color・clip-path・mask・transform・gradientTransform だけです")
 		}
 	}
 }

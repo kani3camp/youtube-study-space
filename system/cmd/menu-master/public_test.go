@@ -64,14 +64,15 @@ func (f *fakePublic) verify(t *testing.T, dir string, extra ...string) runResult
 func publishedBody(t *testing.T, items []testItem) string {
 	t.Helper()
 	dir := newRepo(t, items)
-	require.Equal(t, exitOK, build(t, dir).code)
+	require.Equal(t, exitOK, build(t, dir, "--prev", newRepo(t, items)).code)
 	return string(readPublish(t, dir))
 }
 
+// newBuiltRepo は、与えた品の publish/menu.json まで作ったフォルダを返す。前の版には、同じ品がある版を渡す。
 func newBuiltRepo(t *testing.T, f *fakePublic, items []testItem) string {
 	t.Helper()
 	dir := newRepo(t, items)
-	got := runApp(t, nil, nil, "build", "--dir", dir, "--initial", "--image-base-url", f.base())
+	got := runApp(t, nil, nil, "build", "--dir", dir, "--prev", newRepo(t, items), "--image-base-url", f.base())
 	require.Equal(t, exitOK, got.code, got.stderr)
 	return dir
 }

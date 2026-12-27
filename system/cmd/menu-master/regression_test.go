@@ -39,7 +39,7 @@ func TestCheck_RequiresExactlyOneOfPrevAndInitial(t *testing.T) {
 		})
 	}
 	t.Run("--initial だけ", func(t *testing.T) {
-		assert.Equal(t, exitOK, check(t, dir, "--initial").code)
+		assert.Equal(t, exitOK, check(t, newRepo(t, initialItems()), "--initial").code)
 	})
 }
 
@@ -245,7 +245,7 @@ func TestVerifyPublic_ExactRequiresIdenticalBytes(t *testing.T) {
 
 func TestVerifyPublic_InitialMeansNoPublishedListYet(t *testing.T) {
 	f := newFakePublic(t)
-	dir := newBuiltRepo(t, f, baseItems())
+	dir := newBuiltRepo(t, f, initialItems())
 
 	t.Run("公開中の一覧が無ければ、最初の反映として通る", func(t *testing.T) {
 		got := f.verify(t, dir, "--initial")
@@ -259,7 +259,7 @@ func TestVerifyPublic_InitialMeansNoPublishedListYet(t *testing.T) {
 		assert.Equal(t, exitCheckNG, f.verify(t, dir).code)
 	})
 	t.Run("一覧がすでにあれば、--initial は落ちる", func(t *testing.T) {
-		f.serve("/menu/menu.json", "application/json", publishedBody(t, baseItems()))
+		f.serve("/menu/menu.json", "application/json", publishedBody(t, initialItems()))
 
 		got := f.verify(t, dir, "--initial")
 
@@ -328,8 +328,9 @@ func TestVerifyPublic_ByteComparisonRunsForEveryItemSharingAnImageURL(t *testing
 	items := baseItems()
 	items[1].image = items[0].image // 2品が同じ images/ の画像を指す
 	dir := newRepo(t, items)
-	got := runApp(t, nil, nil, "build", "--dir", dir, "--initial", "--image-base-url", f.base())
+	got := runApp(t, nil, nil, "build", "--dir", dir, "--prev", newRepo(t, items), "--image-base-url", f.base())
 	require.Equal(t, exitOK, got.code, got.stderr)
+	f.serve("/menu/menu.json", "application/json", string(readPublish(t, dir)))
 	f.handler["/menu/images/sample-tea.svg"] = func(w http.ResponseWriter) {
 		fetches.Add(1)
 		w.Header().Set("Content-Type", "image/svg+xml")
@@ -338,7 +339,7 @@ func TestVerifyPublic_ByteComparisonRunsForEveryItemSharingAnImageURL(t *testing
 	f.serve("/menu/sample-soup.svg", "image/svg+xml", validSVG)
 
 	t.Run("同じ内容なら通り、2品とも照合する", func(t *testing.T) {
-		got := f.verify(t, dir, "--initial", "--images")
+		got := f.verify(t, dir, "--images")
 
 		require.Equal(t, exitOK, got.code, got.stderr)
 		assert.Contains(t, got.stdout, "正本とバイト単位で一致を確かめた画像: 2 枚")
@@ -349,7 +350,7 @@ func TestVerifyPublic_ByteComparisonRunsForEveryItemSharingAnImageURL(t *testing
 		// 2品目は同じファイルを指すので、正本を別の中身にはできない。代わりに公開側を替える。
 		f.serve("/menu/images/sample-tea.svg", "image/svg+xml", strings.Replace(validSVG, `r="40"`, `r="41"`, 1))
 
-		got := f.verify(t, dir, "--initial", "--images")
+		got := f.verify(t, dir, "--images")
 
 		require.Equal(t, exitCheckNG, got.code, got.stderr)
 		assert.Contains(t, got.stderr, `品 "sample-tea"（1番）`)
@@ -375,7 +376,7 @@ func TestVerifyPublic_ExactRequiresPublishToMatchCurrentMenuToml(t *testing.T) {
 	assert.Contains(t, got.stderr, "先に menu-master build")
 	assert.NotContains(t, got.stdout, "照合に通りました")
 
-	require.Equal(t, exitOK, runApp(t, nil, nil, "build", "--dir", dir, "--initial", "--image-base-url", f.base()).code)
+	require.Equal(t, exitOK, runApp(t, nil, nil, "build", "--dir", dir, "--prev", newRepo(t, baseItems()), "--image-base-url", f.base()).code)
 	f.serve("/menu/menu.json", "application/json", string(readPublish(t, dir)))
 	assert.Equal(t, exitOK, f.verify(t, dir, "--exact").code, "build し直して置けば通る")
 }

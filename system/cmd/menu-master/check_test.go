@@ -230,7 +230,8 @@ func TestCheck_ShowsAllProblemsAtOnce(t *testing.T) {
 	require.Equal(t, exitCheckNG, got.code)
 	assert.Contains(t, got.stderr, "names.ko")
 	assert.Contains(t, got.stderr, `品 "Bad"`)
-	assert.Contains(t, got.stderr, "（3 件）")
+	assert.Contains(t, got.stderr, "前の版では 2 番だった品が消え")
+	assert.Contains(t, got.stderr, "（4 件）")
 }
 
 // 前の版（正本の main）にある番号と code の組は、変更・削除・使い回しのどれでも落ちる。

@@ -174,7 +174,13 @@ func checkKeys(object jsonObject, known []string, where string) error {
 	return nil
 }
 
+// isHTTPSSVG は、https の URL で、パスが .svg で終わるかを返す。
+// 生の空白・制御文字・バックスラッシュは、Go の url.Parse と WHATWG の URL（配信画面）で読み方が分かれるので、
+// どこにあっても拒否する。% 記号で表した空白（%20）は受け入れる。
 func isHTTPSSVG(raw string) bool {
+	if strings.ContainsFunc(raw, func(r rune) bool { return r <= 0x20 || r == 0x7f || r == '\\' }) {
+		return false
+	}
 	u, err := url.Parse(raw)
 	if err != nil {
 		return false

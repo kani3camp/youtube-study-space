@@ -2,6 +2,9 @@ package workspaceapp
 
 import (
 	"context"
+	"encoding/json"
+	"os"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -131,6 +134,67 @@ func TestResolveMenuOrder(t *testing.T) {
 		require.NoError(t, err)
 		require.NotNil(t, unavailable, "number=%d", number)
 		assert.Empty(t, item.Code, "届けられない番号では品を返さない number=%d", number)
+	}
+}
+
+// 切り替えの途中や、片方だけ設定を戻した間は、Bot と配信画面の一方が公開された一覧、もう一方が
+// Firestore の menu の位置で番号を決める。どちらの向きでも、画面に出た番号で頼むと、同じ品が届くか、注文にならない。
+// 一覧は、最初の一覧（番号が code の昇順の位置）と、その番号を変えずに品を足し、1品を終了した次の版。
+// Firestore の menu は、最初の取り込みのときのまま変えない（品を足したり消したりすると位置がずれ、この条件は成り立たない）。
+func TestResolveMenuOrder_MatchesTheScreenWhileOnlyOneSideUsesTheCatalog(t *testing.T) {
+	raw, err := os.ReadFile("../menucatalog/testdata/menu-first-import-golden.json")
+	require.NoError(t, err)
+	var golden struct {
+		MenuDocs []struct {
+			Code string `json:"code"`
+			Name string `json:"name"`
+		} `json:"menuDocs"`
+		Catalogs []struct {
+			Name string          `json:"name"`
+			Body json.RawMessage `json:"body"`
+		} `json:"catalogs"`
+	}
+	require.NoError(t, json.Unmarshal(raw, &golden))
+	require.NotEmpty(t, golden.Catalogs)
+	var docs []repository.MenuDoc
+	for _, doc := range golden.MenuDocs {
+		docs = append(docs, repository.MenuDoc{Code: doc.Code, Name: doc.Name})
+	}
+	require.True(t, slices.IsSortedFunc(docs, func(a, b repository.MenuDoc) int { return strings.Compare(a.Code, b.Code) }), "Firestore が返す順（code の昇順）")
+
+	for _, tc := range golden.Catalogs {
+		catalog, err := menucatalog.Parse(tc.Body)
+		require.NoError(t, err)
+
+		t.Run(tc.Name+": Bot だけが一覧", func(t *testing.T) {
+			app := &WorkspaceApp{SortedMenuItems: docs, menuCatalog: &fakeMenuCatalogSource{catalog: catalog}}
+			delivered := 0
+			for i, shown := range docs { // 画面は Firestore の並び順を番号にする
+				item, unavailable, err := app.resolveMenuOrder(i + 1)
+				require.NoError(t, err)
+				if unavailable != nil {
+					continue
+				}
+				delivered++
+				assert.Equal(t, shown.Code, item.Code, "number=%d", i+1)
+			}
+			assert.GreaterOrEqual(t, delivered, len(docs)-1, "断るのは終了した品だけ")
+		})
+		t.Run(tc.Name+": 画面だけが一覧", func(t *testing.T) {
+			app := &WorkspaceApp{SortedMenuItems: docs}
+			delivered := 0
+			for _, shown := range catalog.Items() { // 画面は一覧に明記された番号を、販売中の品にだけ出す
+				if !shown.OnSale || app.validateMenuNumber(shown.Number) != "" {
+					continue
+				}
+				item, unavailable, err := app.resolveMenuOrder(shown.Number)
+				require.NoError(t, err)
+				require.Nil(t, unavailable)
+				delivered++
+				assert.Equal(t, shown.Code, item.Code, "number=%d", shown.Number)
+			}
+			assert.GreaterOrEqual(t, delivered, len(docs)-1, "断るのは、Firestore にない新しい品だけ")
+		})
 	}
 }
 
@@ -272,7 +336,7 @@ func TestIn_WithMenuCatalog_EntersAndOnlyGuidesTheOrder(t *testing.T) {
 		},
 		{
 			name: "一覧を読めていなくても入室は成功し、注文だけ案内する", source: &fakeMenuCatalogSource{}, number: 1,
-			wantReply: entered + "メニューを読み込めていません。少し待ってからもう一度お願いします",
+			wantReply: entered + "メニューを読み込めていません。注文は少し待ってからもう一度お願いします",
 		},
 	}
 	for _, tt := range tests {
@@ -379,24 +443,33 @@ func TestRefreshMenuCatalog(t *testing.T) {
 		assert.Equal(t, []string{"メニューの一覧を読み込みました（販売中31品）"}, bot.messages)
 	})
 
-	t.Run("連続の失敗が10回に達したときだけ知らせ、取得先の URL を含めない", func(t *testing.T) {
-		var results []menucatalog.RefreshResult
-		for i := 1; i <= menucatalog.FailureNotifyThreshold+3; i++ {
-			results = append(results, menucatalog.RefreshResult{
-				Attempted:           true,
-				Err:                 &menucatalog.FetchError{Kind: "status", Status: 403},
-				ConsecutiveFailures: i,
-				NotifyFailure:       i == menucatalog.FailureNotifyThreshold,
-			})
-		}
-		app, bot := newApp(&fakeMenuCatalogSource{results: results})
-		for range results {
-			app.RefreshMenuCatalog(context.Background())
-		}
-		require.Len(t, bot.messages, 1)
-		assert.True(t, strings.HasPrefix(bot.messages[0], "メニューの一覧を10回続けて読み込めていません"), bot.messages[0])
-		assert.NotContains(t, bot.messages[0], "http")
-	})
+	const failed = "メニューの一覧を10回続けて読み込めていません（menu catalog fetch failed: status 403）。"
+	for _, tt := range []struct {
+		name    string
+		catalog *menucatalog.Catalog // 最後に読めた一覧
+		want    string
+	}{
+		{"前に読めた一覧で続けている", mustParseCatalog(t), failed + "最後に読めた一覧で続けています。"},
+		{"まだ一度も読めていない", nil, failed + "まだ一度も読み込めていないため、注文を受け付けられていません。"},
+	} {
+		t.Run("連続の失敗が10回に達したときだけ、注文の状態を添えて知らせる: "+tt.name, func(t *testing.T) {
+			var results []menucatalog.RefreshResult
+			for i := 1; i <= menucatalog.FailureNotifyThreshold+3; i++ {
+				results = append(results, menucatalog.RefreshResult{
+					Attempted:           true,
+					Err:                 &menucatalog.FetchError{Kind: "status", Status: 403},
+					ConsecutiveFailures: i,
+					NotifyFailure:       i == menucatalog.FailureNotifyThreshold,
+				})
+			}
+			app, bot := newApp(&fakeMenuCatalogSource{catalog: tt.catalog, results: results})
+			for range results {
+				app.RefreshMenuCatalog(context.Background())
+			}
+			// 全文を比べ、取得先の URL が入らないことも合わせて確かめる。
+			assert.Equal(t, []string{tt.want}, bot.messages)
+		})
+	}
 }
 
 func TestConfigureMenuCatalog(t *testing.T) {

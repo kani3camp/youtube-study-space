@@ -54,12 +54,23 @@ func (it testItem) toml() string {
 	return b.String()
 }
 
+// baseItems は、公開が始まったあとの一覧の見本。番号は code の順と関係なく、終了した品もある。
+// 最初の取り込み（--initial）には使えないので、そちらは initialItems を使う。
 func baseItems() []testItem {
 	return []testItem{
 		{code: "sample-tea", number: 1, onSale: true, image: "images/sample-tea.svg", ja: "見本の紅茶", en: "Sample Tea", ko: "샘플 홍차", zh: "範例紅茶"},
 		{code: "sample-cake", number: 2, onSale: true, image: "images/sample-cake.svg", ja: "見本のケーキ", en: "Sample Cake", ko: "샘플 케이크", zh: "範例蛋糕"},
 		{code: "sample-soup", number: 3, onSale: false, image: "sample-soup.svg", ja: "見本のスープ", en: "Sample Soup", ko: "샘플 수프", zh: "範例湯"},
 	}
+}
+
+// initialItems は、最初の取り込みの見本。番号は code の昇順の位置で、全品が販売中。
+func initialItems() []testItem {
+	items := baseItems()
+	tea, cake, soup := items[0], items[1], items[2]
+	cake.number, soup.number, tea.number = 1, 2, 3
+	soup.onSale = true
+	return []testItem{cake, soup, tea}
 }
 
 func tomlOf(items []testItem) string {
@@ -113,24 +124,25 @@ func runApp(t *testing.T, env map[string]string, client *http.Client, args ...st
 	return runResult{code: code, stdout: stdout.String(), stderr: stderr.String(), combined: combined.String()}
 }
 
-// withInitial は、--prev も --initial も無い呼び出しに --initial を足す（前の版の指定は必須のため）。
-func withInitial(extra []string) []string {
+// withPrevious は、--prev も --initial も無い呼び出しに、baseItems を前の版として足す（前の版の指定は必須のため）。
+func withPrevious(t *testing.T, extra []string) []string {
+	t.Helper()
 	for _, arg := range extra {
 		if arg == "--prev" || arg == "--initial" {
 			return extra
 		}
 	}
-	return append([]string{"--initial"}, extra...)
+	return append([]string{"--prev", newRepo(t, baseItems())}, extra...)
 }
 
 func check(t *testing.T, dir string, extra ...string) runResult {
 	t.Helper()
-	return runApp(t, nil, nil, append([]string{"check", "--dir", dir}, withInitial(extra)...)...)
+	return runApp(t, nil, nil, append([]string{"check", "--dir", dir}, withPrevious(t, extra)...)...)
 }
 
 func build(t *testing.T, dir string, extra ...string) runResult {
 	t.Helper()
-	return runApp(t, nil, nil, append([]string{"build", "--dir", dir, "--image-base-url", testImageBase}, withInitial(extra)...)...)
+	return runApp(t, nil, nil, append([]string{"build", "--dir", dir, "--image-base-url", testImageBase}, withPrevious(t, extra)...)...)
 }
 
 func readPublish(t *testing.T, dir string) []byte {

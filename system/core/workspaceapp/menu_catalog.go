@@ -55,8 +55,12 @@ func (app *WorkspaceApp) RefreshMenuCatalog(ctx context.Context) {
 		slog.WarnContext(ctx, "failed to refresh the menu catalog",
 			"error", result.Err.Error(), "consecutive_failures", result.ConsecutiveFailures)
 		if result.NotifyFailure {
-			app.MessageToOwner(ctx, fmt.Sprintf("メニューの一覧を%d回続けて読み込めていません（%s）。最後に読めた一覧で続けています。",
-				result.ConsecutiveFailures, result.Err.Error()))
+			state := "最後に読めた一覧で続けています。"
+			if app.menuCatalog.Current() == nil {
+				state = "まだ一度も読み込めていないため、注文を受け付けられていません。"
+			}
+			app.MessageToOwner(ctx, fmt.Sprintf("メニューの一覧を%d回続けて読み込めていません（%s）。%s",
+				result.ConsecutiveFailures, result.Err.Error(), state))
 		}
 		return
 	}

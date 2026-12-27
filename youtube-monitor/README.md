@@ -54,7 +54,7 @@ pnpm start
 - 未設定なら、画面は最初から Firestore の `menu` を使い、`/api/menu-catalog` を呼びません。この API の状態には左右されません。設定ありのときだけ、一覧が読めるまでメニュー欄と席の絵が空になります。
 
 - 配信画面のブラウザは一覧の取得先を知りません。自分のサーバーの `GET /api/menu-catalog`（`src/pages/api/menu-catalog.ts`）だけを60秒ごとに呼びます。この API は環境変数で決めた URL だけを取りに行き、リクエストのクエリ・ヘッダー・本文は使いません。1回の取得は5秒、受け入れる大きさは1MiBまでで、リダイレクトは辿りません。取得の間隔は10秒以上空け、同時に1つだけ実行します（`src/server/menu-catalog-source.ts`）。取得先のバケットは CORS を返さないため、ブラウザから直接は読みません。画像はこれまでと同じく `https` の `.svg` の URL をブラウザが直接表示します（`a%2Esvg` や `a.svg#top` のように検査を通る形も描けるよう、絶対 URL の画像は `next/image` の変換を通しません）。
-- 一覧の読み方は Bot（`system/core/menucatalog`）と同じです。**全体を受け入れるか、全体を捨てるか**のどちらかで、`items` が空、`schemaVersion` の違い、番号・`code` の重複、日本語名が空、`https` の `.svg` でない画像、`onSale` の欠落、1MiB 超はすべて捨てます。受け入れ条件は `system/core/menucatalog/testdata/menu-catalog-golden.json` に事例として固定し、両方のテスト（`src/lib/menu-catalog.test.ts`）が同じファイルを読みます。読み方を変えるときは、Go と TypeScript の両方の実装とこのファイルを一緒に変えます。
+- 一覧の読み方は Bot（`system/core/menucatalog`）と同じです。**全体を受け入れるか、全体を捨てるか**のどちらかで、`items` が空、`schemaVersion` の違い、番号・`code` の重複、日本語名が空、`https` の `.svg` でない画像、生の空白・制御文字・バックスラッシュがある画像の URL（`%20` は可）、`onSale` の欠落、1MiB 超はすべて捨てます。受け入れ条件は `system/core/menucatalog/testdata/menu-catalog-golden.json` に事例として固定し、両方のテスト（`src/lib/menu-catalog.test.ts`）が同じファイルを読みます。読み方を変えるときは、Go と TypeScript の両方の実装とこのファイルを一緒に変えます。
 - メニュー欄には、販売中（`onSale: true`）の品だけを、一覧に明記された `number` で出します。並び順から番号を計算しません。販売中が0件のときはメニュー欄が空になります。終了した品も席の絵には使うので、座っている席のアイコンは消えません。メニュー欄は今までどおり2品ずつ5秒で切り替わります。
 - 取得や検査に失敗しても、サーバー・画面とも最後に読めた一覧で続けます。起動時にまだ一度も読めていない間は、メニュー欄と席の絵だけが空で、部屋・席・時計・席数制御は止まりません。一覧を使う設定のときは、読み込み中も Firestore の番号（並び順）を表示しません。
 - Firestore の5つの購読（`menu` を含む）のまとまりと席数制御は変えていません。`menu` の購読は一覧を使う設定でも残り、使われないだけです。
