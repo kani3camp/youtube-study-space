@@ -11,6 +11,7 @@ import {
 	restrictionFrom,
 } from './features/mypage/memory'
 import { createMonthLoader, MonthMemory } from './features/mypage/month/memory'
+import { linkSignals } from './lib/abort-signal'
 import { isOpaqueReference } from './lib/opaque-reference'
 import { MaintenanceMonitor } from './maintenance'
 
@@ -569,7 +570,7 @@ export class BrowserRuntime {
 		const session = this.session
 		if (!session) throw new RequestError(503, 'TEMPORARY_UNAVAILABLE')
 		const timeout = AbortSignal.timeout(timeoutMs)
-		const budget = AbortSignal.any([signal, timeout])
+		const { signal: budget, release } = linkSignals([signal, timeout])
 		let onAbort: () => void = () => {}
 		const aborted = new Promise<never>((_, reject) => {
 			onAbort = () =>
@@ -614,6 +615,7 @@ export class BrowserRuntime {
 			throw new RequestError(503, 'TEMPORARY_UNAVAILABLE')
 		} finally {
 			budget.removeEventListener('abort', onAbort)
+			release()
 		}
 	}
 
@@ -763,15 +765,6 @@ export class BrowserRuntime {
 		const memoryGeneration = this.memory.generation
 		const normalOAuthGeneration = this.normalOAuthGeneration
 		const uidAtStart = this.session?.currentUID()
-		const supportSignal = supportController
-			? AbortSignal.any([signal, supportController.signal])
-			: signal
-		const ownsSupport = () =>
-			!supportSignal.aborted &&
-			this.supportController === supportController &&
-			identityGenerationAtStart === this.authGeneration &&
-			lifecycleGeneration === this.lifecycleGeneration &&
-			this.session?.currentUID() === uidAtStart
 		const operation =
 			purpose === 'login'
 				? ++this.confirmationGeneration
@@ -779,6 +772,16 @@ export class BrowserRuntime {
 		if (purpose === 'login') this.restoringController?.abort()
 		if (!isOpaqueReference(confirmationRef))
 			throw new RequestError(400, 'INVALID_REQUEST')
+		const support = supportController
+			? linkSignals([signal, supportController.signal])
+			: null
+		const supportSignal = support?.signal ?? signal
+		const ownsSupport = () =>
+			!supportSignal.aborted &&
+			this.supportController === supportController &&
+			identityGenerationAtStart === this.authGeneration &&
+			lifecycleGeneration === this.lifecycleGeneration &&
+			this.session?.currentUID() === uidAtStart
 		const ownsConfirmation = () =>
 			!signal.aborted &&
 			operation === this.confirmationGeneration &&
@@ -809,6 +812,8 @@ export class BrowserRuntime {
 			if (purpose === 'login' && restriction && ownsConfirmation())
 				this.memory.restrict(restriction, uidAtStart ?? null)
 			throw error
+		} finally {
+			support?.release()
 		}
 		if (signal.aborted) throw new RequestError(400, 'INVALID_REQUEST')
 		if (purpose === 'support') {
