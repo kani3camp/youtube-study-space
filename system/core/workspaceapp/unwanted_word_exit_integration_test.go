@@ -20,15 +20,24 @@ import (
 	"app.modules/internal/integrationtest"
 )
 
-// requireModeratorLog は、モデレーターへの記録が1件で、日時で終わり、席から外したかどうかを書いていないことを確かめる。
-func requireModeratorLog(t *testing.T, logs []string, detected, message string, at time.Time) {
+// requireModeratorLog は、モデレーターへの記録が1件で、全文が決まった項目だけであることを確かめる。
+// 席番号・作業名や、席から外したかどうかは、プライバシーポリシーの一覧にない項目なので書かない。
+func requireModeratorLog(t *testing.T, logs []string, detected, word, userID, displayName, message string, at time.Time) {
 	t.Helper()
-	require.Len(t, logs, 1)
-	assert.True(t, strings.HasPrefix(logs[0], detected+"禁止ワードを検出、ユーザーをブロックしました。\n禁止ワード: "), logs[0])
-	assert.True(t, strings.HasSuffix(logs[0], "\nチャット内容: `"+message+"`\n日時: "+at.String()), logs[0])
+	assert.Equal(t, []string{detected + "禁止ワードを検出、ユーザーをブロックしました。" +
+		"\n禁止ワード: `" + word + "`" +
+		"\nチャンネル名: `" + displayName + "`" +
+		"\nチャンネルURL: https://youtube.com/channel/" + userID +
+		"\nチャット内容: `" + message + "`" +
+		"\n日時: " + at.String()}, logs)
 }
 
-var unwantedWords = NewNGWordConfig([]string{"荒らし"}, []string{"一般席|メンバー席"}, nil, nil)
+const (
+	unwantedInChat = "荒らし"
+	unwantedInName = "一般席|メンバー席"
+)
+
+var unwantedWords = NewNGWordConfig([]string{unwantedInChat}, []string{unwantedInName}, nil, nil)
 
 // seatedRoom は、一般席とメンバー席に1人ずつ、一般席3番に司会が座って10分たった部屋を作る。
 // 入室の後に NG ワードを効かせるので、表示名が NG ワードに当たる人も座っている。
@@ -44,21 +53,21 @@ func seatedRoom(t *testing.T, ngWords NGWordConfig) *chatRoom {
 // ライブチャットには何も投稿しない。ほかの人の席と記録は変えない。
 func TestProcessMessageUnwantedWordExitsSeatWithSameRecordsAsOut(t *testing.T) {
 	integrationtest.RequireFirestoreEmulator(t)
-	onlyChat := NewNGWordConfig([]string{"荒らし"}, nil, nil, nil)
-	onlyName := NewNGWordConfig(nil, []string{"一般席|メンバー席"}, nil, nil)
+	onlyChat := NewNGWordConfig([]string{unwantedInChat}, nil, nil, nil)
+	onlyName := NewNGWordConfig(nil, []string{unwantedInName}, nil, nil)
 	for _, tc := range []struct {
-		name, message, detected string
-		ngWords                 NGWordConfig
-		target, other           chatUser
-		onBreak                 bool
+		name, message, detected, word string
+		ngWords                       NGWordConfig
+		target, other                 chatUser
+		onBreak                       bool
 	}{
-		{"発言/一般席", "荒らしの発言", "発言から", onlyChat, chatGeneral, chatMember, false},
-		{"発言/メンバー席", "荒らしの発言", "発言から", onlyChat, chatMember, chatGeneral, false},
-		{"発言/休憩中", "荒らしの発言", "発言から", onlyChat, chatGeneral, chatMember, true},
-		{"チャンネル名/一般席", "こんにちは", "チャンネル名から", onlyName, chatGeneral, chatMember, false},
-		{"チャンネル名/メンバー席", "こんにちは", "チャンネル名から", onlyName, chatMember, chatGeneral, false},
-		{"通報に書き写した人", "!report 荒らしがいます", "発言から", onlyChat, chatGeneral, chatMember, false},
-		{"退室のコマンド", "!out 荒らし", "発言から", onlyChat, chatGeneral, chatMember, false},
+		{"発言/一般席", "荒らしの発言", "発言から", unwantedInChat, onlyChat, chatGeneral, chatMember, false},
+		{"発言/メンバー席", "荒らしの発言", "発言から", unwantedInChat, onlyChat, chatMember, chatGeneral, false},
+		{"発言/休憩中", "荒らしの発言", "発言から", unwantedInChat, onlyChat, chatGeneral, chatMember, true},
+		{"チャンネル名/一般席", "こんにちは", "チャンネル名から", unwantedInName, onlyName, chatGeneral, chatMember, false},
+		{"チャンネル名/メンバー席", "こんにちは", "チャンネル名から", unwantedInName, onlyName, chatMember, chatGeneral, false},
+		{"通報に書き写した人", "!report 荒らしがいます", "発言から", unwantedInChat, onlyChat, chatGeneral, chatMember, false},
+		{"退室のコマンド", "!out 荒らし", "発言から", unwantedInChat, onlyChat, chatGeneral, chatMember, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			prepare := func() *chatRoom {
@@ -86,7 +95,7 @@ func TestProcessMessageUnwantedWordExitsSeatWithSameRecordsAsOut(t *testing.T) {
 			assert.Equal(t, []string{tc.target.id}, r.chat.banned)
 			assert.Equal(t, moderatorSaved, r.savedOf(chatModerator))
 			assert.Equal(t, otherSaved, r.savedOf(tc.other))
-			requireModeratorLog(t, r.logs.Alerts(), tc.detected, tc.message, r.now)
+			requireModeratorLog(t, r.logs.Alerts(), tc.detected, tc.word, tc.target.id, tc.target.name, tc.message, r.now)
 			assert.Empty(t, r.app.alertOwnerBot.(*recordingAlertBot).Alerts())
 		})
 	}
@@ -104,7 +113,7 @@ func TestProcessMessageUnwantedWordFromUnseatedUserOnlyBans(t *testing.T) {
 	assert.Empty(t, replies)
 	assert.Equal(t, before, r.snapshot())
 	assert.Equal(t, []string{chatViewer.id}, r.chat.banned)
-	requireModeratorLog(t, r.logs.Alerts(), "発言から", "荒らしの発言", r.now)
+	requireModeratorLog(t, r.logs.Alerts(), "発言から", unwantedInChat, chatViewer.id, chatViewer.name, "荒らしの発言", r.now)
 	assert.Empty(t, r.app.alertOwnerBot.(*recordingAlertBot).Alerts())
 }
 
@@ -120,9 +129,9 @@ func TestProcessMessageUnwantedWordPartialFailures(t *testing.T) {
 		owner           []string
 		notOwner        []string
 	}{
-		{name: "退室だけ失敗", exitErr: errExit, owner: []string{errExit.Error(), "席から外せませんでした"}, notOwner: []string{"ブロックできませんでした"}},
-		{name: "ブロックだけ失敗", banErr: errBan, owner: []string{errBan.Error(), "ブロックできませんでした", "席からは外しました"}, notOwner: []string{"席から外せませんでした"}},
-		{name: "両方失敗", exitErr: errExit, banErr: errBan, owner: []string{errExit.Error(), errBan.Error(), "席から外せませんでした", "ブロックできませんでした"}, notOwner: []string{"席からは外しました"}},
+		{name: "退室だけ失敗", exitErr: errExit, owner: []string{errExit.Error(), "席から外せなかった可能性があります"}, notOwner: []string{"ブロックできませんでした"}},
+		{name: "ブロックだけ失敗", banErr: errBan, owner: []string{errBan.Error(), "ブロックできませんでした", "席からは外しました"}, notOwner: []string{"席から外せなかった可能性があります"}},
+		{name: "両方失敗", exitErr: errExit, banErr: errBan, owner: []string{errExit.Error(), errBan.Error(), "席から外せなかった可能性があります", "ブロックできませんでした"}, notOwner: []string{"席からは外しました"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := seatedRoom(t, unwantedWords)
@@ -145,7 +154,7 @@ func TestProcessMessageUnwantedWordPartialFailures(t *testing.T) {
 			if tc.banErr != nil {
 				assert.Empty(t, r.logs.Alerts(), "ブロックしたという記録は残さない")
 			} else {
-				requireModeratorLog(t, r.logs.Alerts(), "発言から", "荒らしの発言", r.now)
+				requireModeratorLog(t, r.logs.Alerts(), "発言から", unwantedInChat, chatGeneral.id, chatGeneral.name, "荒らしの発言", r.now)
 			}
 			notices := r.app.alertOwnerBot.(*recordingAlertBot).Alerts()
 			require.Len(t, notices, 1)
@@ -270,7 +279,7 @@ func TestUnwantedWordExitRaces(t *testing.T) {
 				assert.Empty(t, chat.Messages())
 				assert.Empty(t, blockApp.alerts.Alerts())
 				assert.Empty(t, otherApp.alerts.Alerts())
-				requireModeratorLog(t, logs.Alerts(), "発言から", "荒らしの発言", now)
+				requireModeratorLog(t, logs.Alerts(), "発言から", unwantedInChat, seat.UserID, seat.UserDisplayName, "荒らしの発言", now)
 			})
 		}
 	}

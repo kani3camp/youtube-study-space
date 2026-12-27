@@ -325,7 +325,8 @@ const blockedUserExitTimeout = 10 * time.Second
 func (app *WorkspaceApp) blockForUnwantedWord(ctx context.Context, userID, moderatorLog string) error {
 	exited, exitErr := app.exitBlockedUser(ctx, userID)
 	if exitErr != nil {
-		exitErr = fmt.Errorf("禁止ワードに一致した利用者（%s）を席から外せませんでした: %w", userID, exitErr)
+		// 期限切れでは、応答が届かなかっただけで、退室が確定していることがある。
+		exitErr = fmt.Errorf("禁止ワードに一致した利用者（%s）を席から外せなかった可能性があります。画面で席を確認してください: %w", userID, exitErr)
 	}
 	if err := app.BanUser(ctx, userID); err != nil {
 		exitedNote := ""
