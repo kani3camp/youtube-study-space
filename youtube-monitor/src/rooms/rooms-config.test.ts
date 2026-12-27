@@ -48,6 +48,23 @@ test('PROD general basic rooms keep their order and seat counts, and winter cafe
 	).toEqual([42, 9, 11, 39, 12, 12, 12, 15])
 })
 
+test('PROD member basic rooms keep their order and seat counts, and snow lodge is appended last', () => {
+	const rooms = roomConfigs.PROD.memberBasicRooms
+	expect(rooms.slice(0, 5)).toEqual([
+		'bookOffice',
+		'bookOffice2',
+		'memberBoxRooms2',
+		'memberBoxRooms3',
+		'memberIllustratedRoom1',
+	])
+	expect(rooms.slice(5)).toEqual(['snowLodge'])
+	expect(
+		resolveRoomConfig(roomConfigs.PROD).memberBasicRooms.map(
+			(room) => room.seats.length,
+		),
+	).toEqual([8, 7, 10, 9, 12, 5])
+})
+
 // 季節の部屋は、定義と画像を次の季節のために残し、部屋の構成からだけ外す。
 test('Christmas train stays registered but is not used by any room configuration', () => {
 	expect(runtimeRoomIds).toContain('christmasTrain')
@@ -56,15 +73,12 @@ test('Christmas train stays registered but is not used by any room configuration
 	}
 })
 
-test.each([
-	'sailLoft',
-	'rainStudy',
-	'sculptureHall',
-	'forestRetreat',
-	'snowLodge',
-])('PROD does not use %s, which is tried only in DEV', (roomId) => {
-	expect(Object.values(roomConfigs.PROD).flat()).not.toContain(roomId)
-})
+test.each(['sailLoft', 'rainStudy', 'sculptureHall', 'forestRetreat'])(
+	'PROD does not use %s, which is tried only in DEV',
+	(roomId) => {
+		expect(Object.values(roomConfigs.PROD).flat()).not.toContain(roomId)
+	},
+)
 
 describe('getAllRooms', () => {
 	afterEach(() => vi.unstubAllEnvs())
