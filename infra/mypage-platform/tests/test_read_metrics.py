@@ -60,7 +60,8 @@ def plan_fixture(enabled, public=False, action="no-op"):
             }],
         }],
     )
-    existing = set(r.maintenance_resource_contract()) | set(r.metadata_cleanup_resource_contract())
+    existing = (set(r.maintenance_resource_contract()) | set(r.metadata_cleanup_resource_contract()) |
+                set(r.link_removal_resource_contract()))
     for address in r.METADATA_SCHEDULE.values():
         resources[address].update(retry_config=[dict(METADATA_RETRY)], state="ENABLED")
     return {

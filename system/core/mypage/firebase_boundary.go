@@ -13,6 +13,7 @@ import (
 type FirebaseAuthClient interface {
 	VerifyIDToken(context.Context, string) (*auth.Token, error)
 	CustomTokenWithClaims(context.Context, string, map[string]interface{}) (string, error)
+	FirebaseUserDeleter
 }
 
 type FirebaseBoundary struct {

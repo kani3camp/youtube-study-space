@@ -158,6 +158,7 @@ func TestTwoBFFProcessesDropPurgedMetadataBeforeCacheTTL(t *testing.T) {
 	account := healthyAccount(now.Add(-25 * time.Hour))
 	account.LinkGeneration = testLinkGeneration
 	account.CreatedAt = now.Add(-time.Hour)
+	account.LastUsedAt = now
 	_, err = ref.Set(ctx, account)
 	require.NoError(t, err)
 	t.Cleanup(func() { _, err := ref.Delete(ctx); require.NoError(t, err) })

@@ -73,8 +73,12 @@ type WebAccount struct {
 	Handle               *string    `firestore:"handle"`
 	AvatarURL            *string    `firestore:"avatarUrl"`
 	MetadataFetchedAt    time.Time  `firestore:"metadataFetchedAt"`
-	CreatedAt            time.Time  `firestore:"createdAt"`
-	UpdatedAt            time.Time  `firestore:"updatedAt"`
+	// LastUsedAtはマイページを使った時刻、ChannelVerifiedAtは最後にGoogleで本人のチャンネルを確かめた時刻。
+	// 使い続けてもChannelVerifiedAtは進まない。LastUsedAtの意味はlastUseで決める。
+	LastUsedAt        time.Time `firestore:"lastUsedAt,omitempty"`
+	ChannelVerifiedAt time.Time `firestore:"channelVerifiedAt,omitempty"`
+	CreatedAt         time.Time `firestore:"createdAt"`
+	UpdatedAt         time.Time `firestore:"updatedAt"`
 }
 
 type LoginBinding struct {
@@ -92,6 +96,7 @@ type AuthStore interface {
 	Consume(context.Context, string, string, string, Policy, time.Time) (LoginBinding, error)
 	ReadAccount(context.Context, string) (WebAccount, error)
 	CompleteSession(context.Context, LoginBinding, string, Policy, time.Time) error
+	RecordUse(context.Context, LoginBinding, string, Policy, time.Time) (WebAccount, error)
 }
 
 // プロバイダー実装は確認済みチャンネルを返す前に交換した OAuth トークンを破棄する。

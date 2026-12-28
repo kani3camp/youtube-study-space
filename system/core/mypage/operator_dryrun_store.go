@@ -20,6 +20,7 @@ type dryRunLookup struct {
 
 var dryRunLookups = map[string]dryRunLookup{
 	"web-accounts":                  {"web-accounts", "", "channel", true},
+	"web-account-unlinks":           {linkRemovals, "", "channel", true},
 	"users":                         {repository.USERS, "", "channel", true},
 	"seats":                         {repository.SEATS, repository.UserIDDocProperty, "channel", false},
 	"member-seats":                  {repository.MemberSeats, repository.UserIDDocProperty, "channel", false},

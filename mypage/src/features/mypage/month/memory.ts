@@ -69,6 +69,7 @@ export class MonthMemory {
 	// 表示中の過去の月。nullは今月で、月が替わればサーバーの今月に付いていく。
 	private selected: string | null = null
 	private missing = false
+	private paused = false
 	private busy = false
 	private error: string | null = null
 	private generation = -1
@@ -149,6 +150,7 @@ export class MonthMemory {
 		this.gated.clear()
 		this.selected = null
 		this.missing = false
+		this.paused = false
 		this.error = null
 		this.homeGeneratedAt = null
 		this.currentOutdated = true
@@ -160,6 +162,7 @@ export class MonthMemory {
 
 	private sync = () => {
 		const { phase, data } = this.home.getSnapshot()
+		if (this.paused && data !== null) return
 		if (this.home.generation !== this.generation || data === null) {
 			this.generation = this.home.generation
 			this.reset()
@@ -191,6 +194,18 @@ export class MonthMemory {
 				: this.past.has(this.selected) || this.gated.has(this.selected)
 		if (ready) this.publish()
 		else void this.fetch()
+	}
+
+	// 連携の解除を待つ間は、ホームの通知があっても取得しない。ログアウトや本人の切替では自動で戻る。
+	pause() {
+		this.paused = true
+		this.stop()
+	}
+
+	// 止めている間に捨てた取得は、ログインを続けている場合だけやり直す。
+	resume() {
+		this.paused = false
+		this.sync()
 	}
 
 	retry() {

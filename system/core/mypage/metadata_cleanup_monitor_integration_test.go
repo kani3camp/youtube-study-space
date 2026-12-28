@@ -93,7 +93,7 @@ func TestCleanupMonitorEmulatorRejectsMalformedStateAndWrongProjectWithoutReset(
 	require.ErrorIs(t, wrong.Record(ctx, o), ErrMetadataCleanupIncomplete)
 	_, err = wrong.Load(ctx)
 	require.ErrorIs(t, err, ErrMetadataCleanupIncomplete)
-	_, err = NewFirestoreMetadataCleanupRunner(client, "demo-other", &JSONMetadataCleanupHealthRecorder{Writer: &cleanupBufferWriter{}}, time.Now, 10, 10)
+	_, err = NewFirestoreMetadataCleanupRunner(client, "demo-other", &fakeUserDeleter{}, &JSONMetadataCleanupHealthRecorder{Writer: &cleanupBufferWriter{}}, time.Now, 10, 10)
 	require.ErrorIs(t, err, ErrMetadataCleanupIncomplete)
 	after, err := monitor.ref().Get(ctx)
 	require.NoError(t, err)
@@ -118,7 +118,7 @@ func TestCleanupRunnerEmulatorClearsOnlyMetadataAndWatchdogObservesRetentionAndS
 	_, err := ref.Set(ctx, WebAccount{DisplayName: "Synthetic private display", MetadataFetchedAt: now.Add(-MetadataRetentionLimit), PrivacyPolicyVersion: "synthetic-p", TermsVersion: "synthetic-t", AccessBlocked: true})
 	require.NoError(t, err)
 	var signals cleanupBufferWriter
-	runner, err := NewFirestoreMetadataCleanupRunner(client, "demo-youtube-study-space-ci", &JSONMetadataCleanupHealthRecorder{Writer: &signals}, func() time.Time { return now }, 10, 10)
+	runner, err := NewFirestoreMetadataCleanupRunner(client, "demo-youtube-study-space-ci", &fakeUserDeleter{}, &JSONMetadataCleanupHealthRecorder{Writer: &signals}, func() time.Time { return now }, 10, 10)
 	require.NoError(t, err)
 	o, err := runner.Run(ctx)
 	require.NoError(t, err)

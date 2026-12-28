@@ -38,7 +38,7 @@ Terraform が作れない前提（番号固定の Secret 値、環境別 Registr
 | 宣言の条件 | Terraform が管理する範囲 | 判定と停止条件 |
 | --- | --- | --- |
 | 常に | 専用 SA、3 つの Secret の器と Accessor IAM、SA 自身の Custom Token 用 signer IAM、専用 Docker リポジトリ `mypage`（不変タグ、cleanup dry-run、`prevent_destroy`）の 9 資源 | Secret 値・`google_secret_manager_secret_version` は作らない |
-| GitHub Environment の `MYPAGE_RUNTIME_SETTINGS_JSON` がある | 上記 + `roles/datastore.user` メンバー、Cloud Run v2 API（`mypage-api`）、maintenance Job（`mypage-maintenance-operator`）と専用 runtime/invoker SA・Firestore カスタムロール・環境別 WIF・Job IAM・Operator deployer 用の Job IAM、公開メタデータ削除の 2 つの Job（`mypage-metadata-cleanup` / `mypage-metadata-health`）と専用の実行 SA・起動用 SA・カスタムロール 2 つ・Cloud Scheduler 2 つ・Job IAM・Operator deployer 用の Job IAM と `actAs`（14 資源。[メタデータ削除の実行基盤](../../docs/mypage/release/metadata-monitoring.md#実行基盤の宣言inframypage-platform)）。本番はさらに Backend / Operator / Hosting の配備者 SA・WIF pool/provider・権限（21 資源。DEV の同じ本人情報はオーナーのスクリプトが作成済みで State 外） | Plan 前に image の不変タグと 3 つの Secret 版が `ENABLED` であることを確認する。固定名の API が既に実在するのに設定が無い場合は `runtime-settings-required` で停止し、実行系を消す Plan は作らない |
+| GitHub Environment の `MYPAGE_RUNTIME_SETTINGS_JSON` がある | 上記 + `roles/datastore.user` メンバー、Cloud Run v2 API（`mypage-api`）、maintenance Job（`mypage-maintenance-operator`）と専用 runtime/invoker SA・Firestore カスタムロール・環境別 WIF・Job IAM・Operator deployer 用の Job IAM、公開メタデータ削除の 2 つの Job（`mypage-metadata-cleanup` / `mypage-metadata-health`）と専用の実行 SA・起動用 SA・カスタムロール 2 つ・Cloud Scheduler 2 つ・Job IAM・Operator deployer 用の Job IAM と `actAs`（14 資源。[メタデータ削除の実行基盤](../../docs/mypage/release/metadata-monitoring.md#実行基盤の宣言inframypage-platform)）、マイページの連携を消すカスタムロール 1 つと、API・削除 Job の実行 SA への付与 2 つ（3 資源。[連携を消す権限の追加](../../docs/mypage/release/metadata-monitoring.md#連携を消す権限の追加オーナー作業)）。本番はさらに Backend / Operator / Hosting の配備者 SA・WIF pool/provider・権限（21 資源。DEV の同じ本人情報はオーナーのスクリプトが作成済みで State 外） | Plan 前に image の不変タグと 3 つの Secret 版が `ENABLED` であることを確認する。固定名の API が既に実在するのに設定が無い場合は `runtime-settings-required` で停止し、実行系を消す Plan は作らない |
 | 固定名の API が実在する | 上記 + 当該 Cloud Run サービスのみへの `roles/run.invoker`（`allUsers`）を固定 ID の `import` で State へ取り込む | オーナーの付与が無い・条件付き・`allAuthenticatedUsers` を含む場合は `runtime-owner-public-invoker` で停止する。Terraform がこのメンバーを新規作成する経路は無い |
 
 - 実行系を宣言済みの環境（DEV・本番）にメタデータ削除の 14 資源を加えるときは、作成用の一時権限が必要です。Apply の前後の手順は [メタデータ削除の初回の配備手順](../../docs/mypage/release/metadata-monitoring.md#初回の配備手順オーナー作業) に従います（Plan 契約は、この 14 資源の作成と既存資源の no-op だけを受け入れます）。
@@ -200,7 +200,7 @@ Cloud Run `mypage-api` は、3 つの Secret（`mypage-oauth-client-id` / `mypag
 
 1. 移行先の「Google Auth Platform」→「クライアント」で、マイページ用のクライアントだけがあることを確かめる。Bot など、ほかの用途のクライアントが 1 つでもあるプロジェクトでは有効にしない。以後も、移行先にほかの用途のクライアントを作らない。
 2. 本番の Firestore で、文書 `mypage-maintenance/oauth-grant-return` に、文字列のフィールド `dedicatedClientId` として移行先のクライアント ID を書く。
-3. ログアウトした状態から 1 回ログインし、Cloud Run `mypage-api` のログに `mypage_oauth_grant_return enabled=true` が出て、`mypage_oauth_grant_return_failed` が出ないことを確かめる。
+3. ログアウトした状態から 1 回ログインし、Cloud Run `mypage-api` のログに `mypage_oauth_grant_return enabled=true` が出て、`mypage_oauth_grant_return_failed` が出ないことを確かめる。`enabled=true` の行は、インスタンスごとに、起動後に初めて返却の可否を判定したときと、有効・無効が変わったときだけ出る。見つからないときは、手順 2 で文書を書いた時刻まで検索の期間を広げる。
 
 止めるときは、この文書を消します。元のクライアントへ戻したときも、クライアント ID が一致しなくなるため止まりますが、文書も消しておきます。
 

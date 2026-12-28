@@ -55,6 +55,8 @@ type MetadataCleanupObservation struct {
 	Missing             int       `json:"missing"`
 	Failed              int       `json:"failed"`
 	RetentionViolations int       `json:"retentionViolations"`
+	// Linksは使われなくなった連携の処理件数。定期の消去が有効でない実行ではnil。
+	Links *LinkCleanupCounts `json:"links,omitempty" firestore:"links,omitempty"`
 }
 type MetadataCleanupRecorder interface {
 	Record(context.Context, MetadataCleanupObservation) error
@@ -62,6 +64,7 @@ type MetadataCleanupRecorder interface {
 type MetadataCleanupJob struct {
 	Store               MetadataCleanupStore
 	Recorder            MetadataCleanupRecorder
+	Links               LinkCleanup
 	Now                 func() time.Time
 	BatchSize, MaxPages int
 }
@@ -79,13 +82,13 @@ func (j *MetadataCleanupJob) Run(ctx context.Context) (MetadataCleanupObservatio
 		return observation, ErrMetadataCleanupIncomplete
 	}
 	observation.StartedAt = j.Now().UTC()
+	work, cancelWork := context.WithTimeout(ctx, MetadataCleanupBudget)
+	defer cancelWork()
 	operation := func() error {
 		if j.Store == nil || observation.StartedAt.IsZero() || j.BatchSize < 1 || j.BatchSize > 1000 || j.MaxPages < 1 || j.MaxPages > 1000 {
 			return ErrMetadataCleanupIncomplete
 		}
 		cutoff := observation.StartedAt.Add(-MetadataCleanupAge)
-		work, cancel := context.WithTimeout(ctx, MetadataCleanupBudget)
-		defer cancel()
 		var cursor *MetadataCleanupCursor
 		var failures error
 		complete := false
@@ -166,6 +169,22 @@ func (j *MetadataCleanupJob) Run(ctx context.Context) (MetadataCleanupObservatio
 		return nil
 	}
 	err := operation()
+	// 公開メタデータの処理に失敗しても、連携の処理は別に進める。どちらかの失敗で実行全体を失敗にする。
+	if j.Links != nil && observation.Stage != "configuration" {
+		links, linkErr := j.Links.Run(work)
+		if linkErr != nil {
+			// 件数を返せない失敗を、有効でない実行（nil）と同じに見せない。
+			if links == nil {
+				links = &LinkCleanupCounts{Incomplete: true}
+			}
+			if observation.Succeeded {
+				observation.Succeeded = false
+				observation.Stage = "backlog"
+			}
+			err = errors.Join(err, fmt.Errorf("clean up unused links: %w", linkErr))
+		}
+		observation.Links = links
+	}
 	observation.CompletedAt = j.Now().UTC()
 	if observation.CompletedAt.Before(observation.StartedAt) || observation.CompletedAt.Sub(observation.StartedAt) > MetadataCleanupBudget {
 		observation.Succeeded = false
@@ -196,7 +215,7 @@ func (r *JSONMetadataCleanupRecorder) Record(ctx context.Context, value Metadata
 	if err := ctx.Err(); err != nil {
 		return fmt.Errorf("cleanup observation canceled: %w", err)
 	}
-	if r.Writer == nil || value.Scanned < 0 || value.Cleared < 0 || value.Changed < 0 || value.Missing < 0 || value.Failed < 0 || value.RetentionViolations < 0 {
+	if r.Writer == nil || value.Scanned < 0 || value.Cleared < 0 || value.Changed < 0 || value.Missing < 0 || value.Failed < 0 || value.RetentionViolations < 0 || (value.Links != nil && !value.Links.valid()) {
 		return ErrMetadataCleanupIncomplete
 	}
 	switch value.Stage {

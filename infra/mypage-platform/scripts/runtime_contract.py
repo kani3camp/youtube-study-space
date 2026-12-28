@@ -70,6 +70,10 @@ METADATA_IMAGE_BINDING = {mode: c.MODULE + ".google_cloud_run_v2_job_iam_member.
                           for mode, spec in METADATA_JOBS.items()}
 METADATA_IMAGE_ACT_AS = c.MODULE + ".google_service_account_iam_member.operator_metadata_cleanup_act_as[0]"
 METADATA_FIXED_IAM_MEMBERS = {METADATA_FIRESTORE, METADATA_IMAGE_ACT_AS, *METADATA_JOB_INVOKER.values(), *METADATA_IMAGE_BINDING.values()}
+# 連携を消す権限。APIと削除Jobの2つのSAだけに付ける。
+LINK_REMOVAL_ROLE = c.MODULE + ".google_project_iam_custom_role.link_removal[0]"
+LINK_REMOVAL_MEMBERS = {c.MODULE + ".google_project_iam_member.link_removal_api[0]": c.EMAIL,
+                        c.MODULE + ".google_project_iam_member.link_removal_cleanup[0]": METADATA_RUNTIME_EMAIL}
 METADATA_JOB_FULL_NAMES = {mode: "projects/" + c.PROJECT + "/locations/" + c.REGION + "/jobs/" + spec["name"]
                            for mode, spec in METADATA_JOBS.items()}
 # Job IAM member（Scheduler起動・Operator配備）が指すJob。readの後は完全パスで記録される。
@@ -364,6 +368,27 @@ def metadata_cleanup_resource_contract(value=None):
     return resources
 
 
+def link_removal_resource_contract():
+    """連携を消す権限の期待資源。文書の読み書きと、利用者の一覧・作成・更新は含めない。"""
+    role = "projects/" + c.PROJECT + "/roles/mypageLinkRemoval"
+    return {
+        LINK_REMOVAL_ROLE: {"project": c.PROJECT, "role_id": "mypageLinkRemoval", "title": "MyPage link removal",
+                            "description": "Deletes MyPage account link documents and their Firebase Authentication users.",
+                            "stage": "GA", "deletion_policy": "PREVENT",
+                            "permissions": ["datastore.entities.delete", "firebaseauth.users.delete"]},
+    } | {address: {"project": c.PROJECT, "role": role, "member": "serviceAccount:" + email}
+         for address, email in LINK_REMOVAL_MEMBERS.items()}
+
+
+def validate_link_removal_resource(address, after, unknown, actions):
+    if address == LINK_REMOVAL_ROLE:
+        c.need(after.get("deletion_policy") == "PREVENT" and
+               (after.get("deleted") is None if actions == ["create"] else after.get("deleted") in {None, False}),
+               "link-removal-role-deleted")
+    else:
+        c.need(not c.has_unknown(unknown.get("condition")), "link-removal-iam-unknown")
+
+
 def metadata_job_mode(job):
     """Job設定の名前から run / health を求める（他の名前は拒否）。"""
     c.need(type(job) is dict, "metadata-job-shape")
@@ -563,6 +588,7 @@ def resource_contract(*, runtime=True, public=True, value=None):
         return resources
     resources |= maintenance_resource_contract(value)
     resources |= metadata_cleanup_resource_contract(value)
+    resources |= link_removal_resource_contract()
     resources |= release_resource_contract()
     resources |= {
         FIRESTORE: {"project": c.PROJECT, "role": "roles/datastore.user", "member": "serviceAccount:" + c.EMAIL},
@@ -1181,6 +1207,8 @@ def validate_initial_plan(plan):
             validate_maintenance_resource(address, after, unknown, value, change.get("actions"))
         elif address in metadata_cleanup_resource_contract():
             validate_metadata_resource(address, after, unknown, value, change.get("actions"))
+        elif address in link_removal_resource_contract():
+            validate_link_removal_resource(address, after, unknown, change.get("actions"))
         elif address in release_resource_contract():
             validate_release_resource(address, after, unknown, change.get("actions"))
         elif address == SERVICE:

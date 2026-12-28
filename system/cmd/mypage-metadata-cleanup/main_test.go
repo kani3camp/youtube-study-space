@@ -57,6 +57,7 @@ func TestResolveTargetPinsEnvironmentProjectAndRegion(t *testing.T) {
 		{"MYPAGE_ENVIRONMENT": "production", "GOOGLE_CLOUD_PROJECT": "test-youtube-study-space", "CLOUD_RUN_JOB": "job"},
 		{"MYPAGE_ENVIRONMENT": "production", "GOOGLE_CLOUD_PROJECT": "youtube-study-space"},
 		{"MYPAGE_ENVIRONMENT": "production", "GOOGLE_CLOUD_PROJECT": "youtube-study-space", "CLOUD_RUN_JOB": "job", "FIRESTORE_EMULATOR_HOST": "localhost:8080"},
+		{"MYPAGE_ENVIRONMENT": "production", "GOOGLE_CLOUD_PROJECT": "youtube-study-space", "CLOUD_RUN_JOB": "job", "FIREBASE_AUTH_EMULATOR_HOST": "localhost:9099"},
 		{"MYPAGE_ENVIRONMENT": "production", "GOOGLE_CLOUD_PROJECT": "youtube-study-space", "CLOUD_RUN_JOB": "job", "GOOGLE_APPLICATION_CREDENTIALS": "/tmp/key.json"},
 	} {
 		_, err := resolveTarget(envFrom(values))

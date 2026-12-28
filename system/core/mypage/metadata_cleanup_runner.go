@@ -38,6 +38,7 @@ type MetadataCleanupRunner struct {
 	Store               MetadataCleanupStore
 	Monitor             MetadataCleanupMonitor
 	Signals             MetadataCleanupHealthRecorder
+	Links               LinkCleanup
 	Now                 func() time.Time
 	BatchSize, MaxPages int
 }
@@ -47,7 +48,7 @@ func (r *MetadataCleanupRunner) Run(ctx context.Context) (MetadataCleanupObserva
 	if r.Store == nil || r.Monitor == nil || r.Signals == nil || r.Now == nil {
 		return MetadataCleanupObservation{Stage: "configuration"}, ErrMetadataCleanupIncomplete
 	}
-	job := MetadataCleanupJob{Store: r.Store, Recorder: r.Monitor, Now: r.Now, BatchSize: r.BatchSize, MaxPages: r.MaxPages}
+	job := MetadataCleanupJob{Store: r.Store, Recorder: r.Monitor, Links: r.Links, Now: r.Now, BatchSize: r.BatchSize, MaxPages: r.MaxPages}
 	observation, runErr := job.Run(ctx)
 	// キャンセルや失敗したジョブでも、匿名の失敗シグナルを送るよう試みる。
 	// 監視書き込みの拒否を、古い正常スナップショットで隠さない。
@@ -127,6 +128,7 @@ func (r *MetadataCleanupRunner) checkHealth(ctx context.Context, current *Metada
 func validMetadataCleanupMonitoringObservation(o MetadataCleanupObservation) bool {
 	if o.StartedAt.IsZero() || o.CompletedAt.IsZero() || o.CompletedAt.Before(o.StartedAt) ||
 		o.Scanned < 0 || o.Cleared < 0 || o.Changed < 0 || o.Missing < 0 || o.Failed < 0 || o.RetentionViolations < 0 ||
+		(o.Links != nil && (!o.Links.valid() || (o.Succeeded && (o.Links.Failed != 0 || o.Links.Incomplete)))) ||
 		o.RetentionViolations > o.Cleared+o.Failed || o.Scanned != o.Cleared+o.Changed+o.Missing+o.Failed {
 		return false
 	}

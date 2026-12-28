@@ -70,14 +70,16 @@ func (s *FirestoreMetadataCleanupMonitor) Record(ctx context.Context, next Metad
 }
 
 // NewFirestoreMetadataCleanupRunner は削除処理と監視状態ストアを、指定された同一プロジェクト・クライアントに紐づける。
+// 使われなくなった連携の処理も同じプロジェクトのクライアントで行い、usersには同じプロジェクトのFirebase Authを渡す。
 // 構築時には処理を開始せず、スケジューラーや期限対応の出力先は呼び出し元が管理する。
-func NewFirestoreMetadataCleanupRunner(client *firestore.Client, projectID string, signals MetadataCleanupHealthRecorder, now func() time.Time, batchSize, maxPages int) (*MetadataCleanupRunner, error) {
+func NewFirestoreMetadataCleanupRunner(client *firestore.Client, projectID string, users FirebaseUserDeleter, signals MetadataCleanupHealthRecorder, now func() time.Time, batchSize, maxPages int) (*MetadataCleanupRunner, error) {
 	store := &FirestoreMetadataCleanupStore{Client: client, ProjectID: projectID}
-	if !store.valid() || signals == nil || now == nil || batchSize < 1 || batchSize > 1000 || maxPages < 1 || maxPages > 1000 {
+	if !store.valid() || users == nil || signals == nil || now == nil || batchSize < 1 || batchSize > 1000 || maxPages < 1 || maxPages > 1000 {
 		return nil, ErrMetadataCleanupIncomplete
 	}
 	return &MetadataCleanupRunner{
 		Store: store, Monitor: &FirestoreMetadataCleanupMonitor{Client: client, ProjectID: projectID},
+		Links:   &FirestoreLinkRemover{Client: client, Users: users, Now: now},
 		Signals: signals, Now: now, BatchSize: batchSize, MaxPages: maxPages,
 	}, nil
 }

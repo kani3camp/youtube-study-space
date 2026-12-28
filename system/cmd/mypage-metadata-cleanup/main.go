@@ -1,4 +1,4 @@
-// このCloud Run JobはMyPageの公開メタデータ削除（-mode=run）と独立監視（-mode=health）を実行する。
+// このCloud Run JobはMyPageの公開メタデータと使われなくなった連携の削除（-mode=run）、独立監視（-mode=health）を実行する。
 // 削除と監視は別々に起動する前提で、起動間隔・再試行・失敗通知は呼び出し側（スケジューラー等）で設定する。
 package main
 
@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"cloud.google.com/go/firestore"
+	firebase "firebase.google.com/go/v4"
 	"golang.org/x/oauth2/google"
 
 	"app.modules/core/mypage"
@@ -61,8 +62,8 @@ func parseMode(args []string) (string, error) {
 }
 
 func resolveTarget(getenv func(string) string) (target, error) {
-	// エミュレーターやローカル鍵へ向けると、Firestore と Cloud Logging の接続先が食い違う。実行環境の ADC だけを使う。
-	if getenv("FIRESTORE_EMULATOR_HOST") != "" || getenv("GOOGLE_APPLICATION_CREDENTIALS") != "" {
+	// エミュレーターやローカル鍵へ向けると、Firestore・Firebase Auth・Cloud Logging の接続先が食い違う。実行環境の ADC だけを使う。
+	if getenv("FIRESTORE_EMULATOR_HOST") != "" || getenv("FIREBASE_AUTH_EMULATOR_HOST") != "" || getenv("GOOGLE_APPLICATION_CREDENTIALS") != "" {
 		return target{}, errors.New("emulator or local credentials are not allowed")
 	}
 	fixed, ok := targets[getenv("MYPAGE_ENVIRONMENT")]
@@ -82,6 +83,19 @@ func timeoutFor(mode string) time.Duration {
 		return runTimeout
 	}
 	return healthTimeout
+}
+
+// firebaseUsers は、固定した実行先プロジェクトのFirebaseの利用者だけを操作する。
+func firebaseUsers(ctx context.Context, project string) (mypage.FirebaseUserDeleter, error) {
+	app, err := firebase.NewApp(ctx, &firebase.Config{ProjectID: project})
+	if err != nil {
+		return nil, fmt.Errorf("create Firebase app: %w", err)
+	}
+	users, err := app.Auth(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("create Firebase Auth client: %w", err)
+	}
+	return users, nil
 }
 
 type cleanupRunner interface {
@@ -157,7 +171,12 @@ func runMain(args []string, getenv func(string) string, output io.Writer) string
 	if err != nil {
 		return "metadata cleanup: connect Firestore failed"
 	}
-	runner, err := mypage.NewFirestoreMetadataCleanupRunner(client, selected.project, signals, time.Now, cleanupBatchSize, cleanupMaxPages)
+	users, err := firebaseUsers(ctx, selected.project)
+	if err != nil {
+		client.Close() //nolint:errcheck // 固定の状態文字列だけを返し、依存先の詳細は出さない。
+		return "metadata cleanup: connect Firebase Auth failed"
+	}
+	runner, err := mypage.NewFirestoreMetadataCleanupRunner(client, selected.project, users, signals, time.Now, cleanupBatchSize, cleanupMaxPages)
 	if err == nil {
 		err = execute(ctx, mode, runner, output)
 	}

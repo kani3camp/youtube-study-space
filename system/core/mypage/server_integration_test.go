@@ -98,6 +98,9 @@ func TestConstructedServerOAuthConfirmAndSessionCompleteWithSignedAppCheckAndEmu
 	require.Contains(t, page.Body.String(), "Synthetic server channel")
 	_, err = client.Collection("users").Doc(uid).Get(ctx)
 	require.Equal(t, codes.NotFound, status.Code(err))
+	require.Equal(t, 204, call("POST", "/api/auth/unlink", "", nil, true).Code)
+	require.Equal(t, []string{uid}, sdk.deletedUIDs)
+	require.Equal(t, 409, call("GET", "/api/mypage", "", nil, true).Code)
 	sdk.token.Firebase.SignInProvider = "google.com"
 	require.Equal(t, 401, call("GET", "/api/mypage", "", nil, true).Code)
 }
