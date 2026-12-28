@@ -36,7 +36,7 @@ func TestOperatorDryRunUsesCurrentProofSchemaWithoutMutations(t *testing.T) {
 	auth := &FirestoreAuthStore{Client: client}
 	require.NoError(t, auth.CreateSupport(ctx, txid, "", transaction, "development", now))
 	require.NoError(t, auth.ConsumeSupport(ctx, txid, transaction.ConfirmationRef, policy, "development", proof, now.Add(2*time.Minute)))
-	refs := []*firestore.DocumentRef{client.Collection("support-requests").Doc(ref), client.Collection("support-request-ids").Doc(digest("development:" + requestID)), client.Collection("oauth-transactions").Doc(txid), client.Collection("web-accounts").Doc(uid), client.Collection("users").Doc(uid), client.Collection("seats").Doc("synthetic-dryrun-seat")}
+	refs := []*firestore.DocumentRef{client.Collection("support-requests").Doc(ref), client.Collection("support-request-ids").Doc(digest("development:" + requestID)), client.Collection("oauth-transactions").Doc(txid), client.Collection("web-accounts").Doc(uid), client.Collection(linkRemovals).Doc(uid), client.Collection("users").Doc(uid), client.Collection("seats").Doc("synthetic-dryrun-seat")}
 	for _, r := range refs[3:] {
 		_, err := r.Set(ctx, map[string]any{"user-id": uid, "displayName": "Synthetic private name", "work-name": "Synthetic private work"})
 		require.NoError(t, err)
@@ -59,7 +59,7 @@ func TestOperatorDryRunUsesCurrentProofSchemaWithoutMutations(t *testing.T) {
 	require.True(t, report.Overdue)
 	require.False(t, report.ExecutionAuthorized)
 	require.False(t, report.InventoryComplete)
-	for _, name := range []string{"web-accounts", "users", "seats", "channel-support-requests", "receipt-oauth-transactions", "receipt-request-indexes"} {
+	for _, name := range []string{"web-accounts", "web-account-unlinks", "users", "seats", "channel-support-requests", "receipt-oauth-transactions", "receipt-request-indexes"} {
 		require.Equal(t, "known", report.Counts[name].State)
 		require.NotNil(t, report.Counts[name].Count)
 		require.Equal(t, 1, *report.Counts[name].Count)
