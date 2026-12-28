@@ -37,6 +37,8 @@ type WorkspaceApp struct {
 	replyFailures replyFailureNotice
 	// logReplyFailures が true なら、返信の失敗をオーナーへ直接知らせず、ERROR ログだけに残す（LogReplyFailures を参照）。
 	logReplyFailures bool
+	// logReplyText が true なら、チャットへの返信の全文をログに出す（LogReplyText を参照）。
+	logReplyText bool
 	// organizeReplies は、OrganizeDB が席を確定した順にためた案内。PostOrganizeReplies が投稿する。
 	organizeReplies []organizeReply
 

@@ -416,3 +416,38 @@ func TestPostMessageOnceChecksLengthAndRecordsEndedChat(t *testing.T) {
 	assert.True(t, recorder.Skipped())
 	assert.Equal(t, int32(1), posts.Load())
 }
+
+// 返信の全文は、WithReplyTextLog を通した ctx のときだけ、投稿ごとに1件のログに出る。
+func TestPostLogsReplyTextOnlyWhenEnabled(t *testing.T) {
+	const reply = "@PRIVATE_DISPLAY_NAME さんが作業を始めました（PRIVATE_WORK_NAME）"
+	posts := map[string]func(ctx context.Context, bot *YoutubeLiveChatBot, message string) error{
+		"PostMessage": func(ctx context.Context, bot *YoutubeLiveChatBot, message string) error {
+			return bot.PostMessage(ctx, message)
+		},
+		"PostMessageOnce": func(ctx context.Context, bot *YoutubeLiveChatBot, message string) error {
+			return bot.PostMessageOnce(ctx, "live-chat-id", message)
+		},
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		writeResponseBody(t, w, `{"id":"posted-message-id"}`)
+	}))
+	defer server.Close()
+	for name, post := range posts {
+		t.Run(name, func(t *testing.T) {
+			bot := &YoutubeLiveChatBot{LiveChatID: "live-chat-id", BotYoutubeService: newTestYouTubeService(t, server)}
+			logs := captureSlog(t)
+
+			assert.NoError(t, post(t.Context(), bot, reply))
+			assert.NotContains(t, logs.String(), "PRIVATE_")
+
+			logs.Reset()
+			assert.NoError(t, post(WithReplyTextLog(t.Context()), bot, reply))
+			entries := readLogEntries(t, logs)
+			if assert.Len(t, entries, 1) {
+				delete(entries[0], "time")
+				assert.Equal(t, map[string]any{"level": "INFO", "msg": "sending a message to Youtube Live.", "message": reply}, entries[0])
+			}
+		})
+	}
+}
