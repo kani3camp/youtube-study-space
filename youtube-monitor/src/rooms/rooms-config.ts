@@ -55,7 +55,7 @@ export const roomConfigs = {
 		],
 	},
 	DEV: {
-		// sculptureHall・flowerMarket・pinkCourtyard・airportLounge は、本番で使うかが決まるまでテスト配信で確かめるために足している。決まったら外す。
+		// sculptureHall・flowerMarket・pinkCourtyard・airportLounge・grandLibrary は、本番で使うかが決まるまでテスト配信で確かめるために足している。決まったら外す。
 		generalBasicRooms: [
 			'cafeWinterNight',
 			'moonNight2',
@@ -64,6 +64,7 @@ export const roomConfigs = {
 			'flowerMarket',
 			'pinkCourtyard',
 			'airportLounge',
+			'grandLibrary',
 		],
 		generalTemporaryRooms: ['cafeWinterNight', 'moonNight2', 'sailLoft'],
 		// DEV のテスト配信のメンバー限定ルームは、Bot を DEV_TREAT_ALL_CHAT_AS_MEMBERS=true で起動したときだけ、オーナー以外も入室できる。
