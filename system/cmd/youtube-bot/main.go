@@ -147,16 +147,38 @@ type botSteps struct {
 	serve func(ctx context.Context, app *workspaceapp.WorkspaceApp, words *ngWords) error
 }
 
+// newChatApp は、チャットを処理する WorkspaceApp を作る。
+func newChatApp(ctx context.Context, config bootConfig, unattended bool) (*workspaceapp.WorkspaceApp, error) {
+	if unattended {
+		return withTerminalReplyLog(workspaceapp.NewWorkspaceAppUnattended(ctx, config.projectID, config.clientOption))
+	}
+	return withTerminalReplyLog(workspaceapp.NewWorkspaceApp(ctx, true, config.clientOption))
+}
+
+// newSittingApp は、居座り防止の WorkspaceApp を作る。
+func newSittingApp(ctx context.Context, config bootConfig, unattended bool) (*workspaceapp.WorkspaceApp, error) {
+	if unattended {
+		return withTerminalReplyLog(workspaceapp.NewWorkspaceAppForProject(ctx, config.projectID, config.clientOption))
+	}
+	return withTerminalReplyLog(workspaceapp.NewWorkspaceApp(ctx, false, config.clientOption))
+}
+
+// withTerminalReplyLog は、返信の全文をログに出すようにする。Bot のログは配信用 PC の端末にだけ出る。
+func withTerminalReplyLog(app *workspaceapp.WorkspaceApp, err error) (*workspaceapp.WorkspaceApp, error) {
+	if err != nil {
+		return nil, err
+	}
+	app.LogReplyText()
+	return app, nil
+}
+
 // Bot は、初期化から停止までを行う。初期化に失敗したときや、起動後に居座り防止を始められなかったときは、終了コードを伴うエラーを返す。
 // 停止の合図による正常な終了では nil を返す。
 func Bot(config bootConfig, unattended bool) error {
 	ctx, clientOption := config.ctx, config.clientOption
 	return runBot(ctx, botSteps{
 		newApp: func(ctx context.Context) (*workspaceapp.WorkspaceApp, error) {
-			if unattended {
-				return workspaceapp.NewWorkspaceAppUnattended(ctx, config.projectID, clientOption)
-			}
-			return workspaceapp.NewWorkspaceApp(ctx, true, clientOption)
+			return newChatApp(ctx, config, unattended)
 		},
 		closeApp: func(app *workspaceapp.WorkspaceApp) { app.CloseFirestoreClient() },
 		prepare: func(ctx context.Context, app *workspaceapp.WorkspaceApp) {
@@ -217,14 +239,9 @@ func serveBot(ctx context.Context, config bootConfig, unattended bool, app *work
 	// 入力なしの起動では、監督役の再起動に任せるため、失敗したら Bot ごと、停止の合図と同じ期限つきの経路で止める。
 	var sittingErr error // background.Wait のあとで読む
 	background.Go(func() {
-		newSittingApp := func(ctx context.Context) (sittingApp, error) {
-			if unattended {
-				return workspaceapp.NewWorkspaceAppForProject(ctx, config.projectID, config.clientOption)
-			}
-			return workspaceapp.NewWorkspaceApp(ctx, false, config.clientOption)
-		}
+		newApp := func(ctx context.Context) (sittingApp, error) { return newSittingApp(ctx, config, unattended) }
 		options := sittingOptions{keepRetrying: !unattended, owner: app, retryWait: sittingInitRetryWait}
-		if err := CheckLongTimeSitting(stopCtx, newSittingApp, options); err != nil {
+		if err := CheckLongTimeSitting(stopCtx, newApp, options); err != nil {
 			sittingErr = err
 			stopOnSittingFailure(func() { requestStopByFailure(signals, "居座り防止を起動できなかった") }, func() {
 				noticeCtx, cancelNotice := startupNoticeContext(ctx)

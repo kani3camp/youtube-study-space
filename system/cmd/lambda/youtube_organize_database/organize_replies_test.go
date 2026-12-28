@@ -10,9 +10,11 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
+	"unicode/utf8"
 
 	"cloud.google.com/go/firestore"
 	"github.com/stretchr/testify/assert"
@@ -45,6 +47,7 @@ type organizeWorld struct {
 	segments map[string]int // 確定した作業区間の数（セッションごと）
 	workSec  map[string]int // 確定した累計の作業時間（利用者ごと）
 	posts    []string       // YouTube が受け取った投稿
+	postsMu  sync.Mutex     // 応答しない投稿では、受け取る側と実行する側の間に順序が付かないため、posts を守る
 
 	// 以下は失敗のさせ方。番号はどれも、実行をまたいだ通し番号で1から。
 	commit   func(ctx context.Context, attempt int) error // 席の書き込みの後、確定の直前に呼ぶ。エラーなら書き込みを取り消す
@@ -61,6 +64,9 @@ const (
 	normalExit   = "@一般退室 さんが退室しました🚪 （+ 60分、1番席）"
 	normalResume = "@一般再開 さんが作業を再開します🔥（2番席、自動退室まで60分）"
 )
+
+// privateWorkName は、席に入れておく作業名の目印。
+const privateWorkName = "の作業名の目印"
 
 // minuteLater は、1分後の実行で確定したときの案内を返す。
 func minuteLater(reply string) string {
@@ -85,11 +91,11 @@ func newOrganizeWorld(t *testing.T) *organizeWorld {
 	expired := now.Add(-time.Second)
 	for isMember, room := range map[bool]string{true: "メンバー", false: "一般"} {
 		world.seats[seatKey{isMember, 1}] = repository.SeatDoc{
-			SeatID: 1, UserID: room + "退室", SessionID: room + "退室", UserDisplayName: room + "退室", State: repository.WorkState,
+			SeatID: 1, UserID: room + "退室", SessionID: room + "退室", UserDisplayName: room + "退室", WorkName: room + privateWorkName, State: repository.WorkState,
 			EnteredAt: enteredAt, CurrentStateStartedAt: enteredAt, CurrentSegmentStartedAt: enteredAt, CurrentStateUntil: expired, Until: expired,
 		}
 		world.seats[seatKey{isMember, 2}] = repository.SeatDoc{
-			SeatID: 2, UserID: room + "再開", SessionID: room + "再開", UserDisplayName: room + "再開", State: repository.BreakState,
+			SeatID: 2, UserID: room + "再開", SessionID: room + "再開", UserDisplayName: room + "再開", WorkName: room + privateWorkName, State: repository.BreakState,
 			EnteredAt: enteredAt, CurrentStateStartedAt: enteredAt, CurrentSegmentStartedAt: enteredAt, CurrentStateUntil: expired, Until: now.Add(time.Hour + 30*time.Second),
 		}
 	}
@@ -106,9 +112,19 @@ func (w *organizeWorld) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 	}
 	var message youtube.LiveChatMessage
 	assert.NoError(w.t, json.NewDecoder(r.Body).Decode(&message))
+	w.postsMu.Lock()
 	w.posts = append(w.posts, message.Snippet.TextMessageDetails.MessageText)
+	post := len(w.posts)
+	w.postsMu.Unlock()
 	rw.Header().Set("Content-Type", "application/json")
-	w.respond(len(w.posts), rw, r)
+	w.respond(post, rw, r)
+}
+
+// receivedPosts は、YouTube がこれまでに受け取った投稿を返す。
+func (w *organizeWorld) receivedPosts() []string {
+	w.postsMu.Lock()
+	defer w.postsMu.Unlock()
+	return append([]string(nil), w.posts...)
 }
 
 func hang(_ http.ResponseWriter, r *http.Request) { <-r.Context().Done() }
@@ -191,6 +207,7 @@ func (w *organizeWorld) repository() repository.Repository {
 	store.EXPECT().ReadWorkStateSegmentsBySessionID(gomock.Any(), gomock.Any()).Return(nil, nil).AnyTimes()
 	store.EXPECT().CreateUserActivityDoc(gomock.Any(), gomock.Any(), gomock.Any()).Return(nil).AnyTimes()
 	store.EXPECT().UpdateUserLastExitedDate(gomock.Any(), gomock.Any(), gomock.Any()).Return(nil).AnyTimes()
+	store.EXPECT().ReadLiveChatPosition(gomock.Any()).Return(repository.LiveChatPosition{LiveChatID: "live-chat-id"}, nil).AnyTimes()
 	return store
 }
 
@@ -210,6 +227,7 @@ type organizeRun struct {
 	posts   []string // この実行で YouTube が受け取った投稿
 	elapsed time.Duration
 	logs    string // ERROR ログ
+	allLogs string // 全レベルのログ
 }
 
 // run は、Lambda を1回実行する。WorkspaceApp は本番と同じく毎回作り直す。
@@ -233,15 +251,35 @@ func (w *organizeWorld) run() organizeRun {
 	defer stubOrganizeDatabaseDeps(w.t, organizeApp{app}, nil, nil)()
 	var logs bytes.Buffer
 	previousLogger := slog.Default()
-	slog.SetDefault(slog.New(slog.NewJSONHandler(&logs, &slog.HandlerOptions{Level: slog.LevelError})))
+	slog.SetDefault(slog.New(slog.NewJSONHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug})))
 	defer slog.SetDefault(previousLogger)
 
 	ctx, cancel := context.WithTimeout(w.t.Context(), lambdaTimeout)
 	defer cancel()
-	started, postsBefore := time.Now(), len(w.posts)
-	_, err = OrganizeDatabase(ctx)
+	started, postsBefore := time.Now(), len(w.receivedPosts())
+	response, err := OrganizeDatabase(ctx)
 	require.NoError(w.t, err)
-	return organizeRun{posts: append([]string(nil), w.posts[postsBefore:]...), elapsed: time.Since(started), logs: logs.String()}
+	assert.Equal(w.t, okResponse(), response)
+	return organizeRun{
+		posts: append([]string(nil), w.receivedPosts()[postsBefore:]...), elapsed: time.Since(started),
+		logs: errorLogLines(w.t, logs.String()), allLogs: logs.String(),
+	}
+}
+
+// errorLogLines は、ERROR ログの行だけを返す。
+func errorLogLines(t *testing.T, logs string) string {
+	t.Helper()
+	var lines strings.Builder
+	for line := range strings.Lines(logs) {
+		var entry struct {
+			Level string `json:"level"`
+		}
+		require.NoError(t, json.Unmarshal([]byte(line), &entry))
+		if entry.Level == slog.LevelError.String() {
+			lines.WriteString(line)
+		}
+	}
+	return lines.String()
 }
 
 // requireOrganizedOnce は、全員の退室・再開が1回ずつ記録されていることを確かめる。
@@ -423,4 +461,118 @@ func TestOrganizeDatabaseRunTwiceInSameMinuteDoesNotRepeat(t *testing.T) {
 
 		world.requireOrganizedOnce()
 	})
+}
+
+// 自動退室・作業再開の案内は、どう終わっても、返信の種類・文字数・結果だけがログに残る。
+// 表示名・作業名・返信の文と、それらを含む YouTube や Firestore のエラー文は、どのレベルのログにも出ない。
+func TestOrganizeDatabaseLogsRepliesWithoutTheirText(t *testing.T) {
+	require.NoError(t, i18n.LoadLocaleFolderFS())
+	replyError := func(w http.ResponseWriter, code int, reason, reply string) {
+		w.WriteHeader(code)
+		detail := reply + " メンバー" + privateWorkName
+		assert.NoError(t, json.NewEncoder(w).Encode(map[string]any{"error": map[string]any{
+			"code": code, "message": detail, "errors": []map[string]any{{"reason": reason, "message": detail}},
+		}}))
+	}
+	const (
+		posting = "posting a live chat reply"
+		posted  = "live chat reply posted"
+		skipped = "live chat reply skipped because live chat ended"
+		failed  = "live chat reply failed"
+	)
+	type replyLog struct {
+		Msg         string `json:"msg"`
+		ReplyKind   string `json:"reply_kind"`
+		ReplyLength int    `json:"reply_length"`
+		ErrorKind   string `json:"error_kind"`
+		ErrorCode   string `json:"error_code"`
+	}
+	// repliesLogs は、案内1件ごとの、投稿の前と結果のログを返す。
+	repliesLogs := func(replies []string, result, errorKind, errorCode string) []replyLog {
+		var logs []replyLog
+		for i, reply := range replies {
+			kind, length := []string{"自動退室", "作業再開"}[i%2], utf8.RuneCountInString(reply)
+			logs = append(logs, replyLog{posting, kind, length, "", ""}, replyLog{result, kind, length, errorKind, errorCode})
+		}
+		return logs
+	}
+	for _, tt := range []struct {
+		name  string
+		setUp func(world *organizeWorld)
+		want  []replyLog
+	}{
+		{name: "成功", setUp: func(*organizeWorld) {}, want: repliesLogs(allReplies, posted, "", "")},
+		{
+			name: "投稿の失敗",
+			setUp: func(world *organizeWorld) {
+				world.respond = func(post int, w http.ResponseWriter, _ *http.Request) {
+					replyError(w, http.StatusForbidden, "quotaExceeded", world.receivedPosts()[post-1])
+				}
+			},
+			want: repliesLogs(allReplies, failed, "http", "quotaExceeded"),
+		},
+		{
+			name: "再試行しても失敗",
+			setUp: func(world *organizeWorld) {
+				world.respond = func(post int, w http.ResponseWriter, _ *http.Request) {
+					replyError(w, http.StatusInternalServerError, "backendError", world.receivedPosts()[post-1])
+				}
+			},
+			want: repliesLogs(allReplies, failed, "http", ""),
+		},
+		{
+			name: "配信の終了",
+			setUp: func(world *organizeWorld) {
+				world.respond = func(post int, w http.ResponseWriter, _ *http.Request) {
+					replyError(w, http.StatusForbidden, "liveChatEnded", world.receivedPosts()[post-1])
+				}
+			},
+			want: repliesLogs(allReplies, skipped, "", ""),
+		},
+		{
+			name: "応答がなく、残りを打ち切り",
+			setUp: func(world *organizeWorld) {
+				world.respond = func(_ int, w http.ResponseWriter, r *http.Request) { hang(w, r) }
+			},
+			want: repliesLogs(allReplies[:1], failed, "timeout", ""),
+		},
+		{
+			name: "席の確定の失敗",
+			setUp: func(world *organizeWorld) {
+				world.commit = func(context.Context, int) error {
+					return status.Error(codes.Unavailable, strings.Join(allReplies, " ")+privateWorkName)
+				}
+			},
+		},
+		{
+			name: "席の読み取りの失敗",
+			setUp: func(world *organizeWorld) {
+				world.listing = func(bool) error {
+					return status.Error(codes.Unavailable, strings.Join(allReplies, " ")+privateWorkName)
+				}
+			},
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				world := newOrganizeWorld(t)
+				tt.setUp(world)
+
+				logs := world.run().allLogs
+
+				var got []replyLog
+				for line := range strings.Lines(logs) {
+					var entry replyLog
+					require.NoError(t, json.Unmarshal([]byte(line), &entry))
+					if entry.ReplyKind != "" {
+						got = append(got, entry)
+					}
+				}
+				assert.Equal(t, tt.want, got)
+				for _, private := range append([]string{"メンバー退室", "メンバー再開", "一般退室", "一般再開", privateWorkName, "さん", "番席"}, allReplies...) {
+					assert.NotContains(t, logs, private)
+				}
+			})
+		})
+	}
 }

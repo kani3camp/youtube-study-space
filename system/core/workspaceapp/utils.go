@@ -244,20 +244,27 @@ func (app *WorkspaceApp) MessageToLiveChat(ctx context.Context, message string) 
 
 // sendLiveChatReply は返信を投稿し、投稿できたかを返す。失敗は通知かログに残し、呼び出し元の処理は止めない。
 func (app *WorkspaceApp) sendLiveChatReply(ctx context.Context, message string, post func(context.Context, string) error) (posted bool) {
+	kind := replyKindFromContext(ctx)
+	replyLength := utf8.RuneCountInString(message)
 	ctx, skipRecorder := youtubebot.WithPostSkipRecorder(ctx)
+	if app.logReplyText {
+		ctx = youtubebot.WithReplyTextLog(ctx)
+	}
+	// 途中で実行が打ち切られても、どの返信を投稿している間だったかが分かるよう、投稿の前にも残す。
+	app.logReplyProgress(ctx, "posting a live chat reply", kind, replyLength)
 	err := post(ctx, message)
 	if err == nil {
 		// 配信が終わっていて投稿しなかったときも PostMessage は nil を返す。投稿できていないため、復旧とは数えない。
 		if skipRecorder.Skipped() {
+			app.logReplyProgress(ctx, "live chat reply skipped because live chat ended", kind, replyLength)
 			return false
 		}
+		app.logReplyProgress(ctx, "live chat reply posted", kind, replyLength)
 		if notice := app.replyFailures.succeeded(); notice != "" {
 			app.MessageToOwner(ctx, notice)
 		}
 		return true
 	}
-	kind := replyKindFromContext(ctx)
-	replyLength := utf8.RuneCountInString(message)
 	level := slog.LevelWarn
 	if app.logReplyFailures {
 		level = slog.LevelError
@@ -271,6 +278,20 @@ func (app *WorkspaceApp) sendLiveChatReply(ctx context.Context, message string, 
 		app.MessageToOwner(ctx, notice)
 	}
 	return false
+}
+
+// logReplyProgress は、返信の投稿の経過を、返信の文を書かずに種類と文字数で残す。全文をログに出すときは出さない。
+func (app *WorkspaceApp) logReplyProgress(ctx context.Context, message, kind string, replyLength int) {
+	if app.logReplyText {
+		return
+	}
+	slog.InfoContext(ctx, message, "reply_kind", kind, "reply_length", replyLength)
+}
+
+// LogReplyText は、チャットへの返信の全文（視聴者の表示名や作業名を含む）をログに出す。
+// ログが配信用 PC の端末にだけ出る Bot が、処理の前に呼ぶ。呼ばなければ、返信の種類・文字数・結果だけをログに残す。
+func (app *WorkspaceApp) LogReplyText() {
+	app.logReplyText = true
 }
 
 // LogReplyFailures は、返信の失敗の知らせを ERROR ログだけにする。1回の実行ごとに WorkspaceApp を作り直す Lambda が、処理の前に呼ぶ。

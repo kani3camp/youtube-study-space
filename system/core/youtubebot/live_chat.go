@@ -48,6 +48,23 @@ func RecordPostSkipped(ctx context.Context) {
 // Skipped は、投稿を1つでも見送ったかを返す。
 func (r *PostSkipRecorder) Skipped() bool { return r.skipped.Load() }
 
+type replyTextLogKey struct{}
+
+// WithReplyTextLog は、この ctx で呼ぶ PostMessage と PostMessageOnce に、返信の全文を INFO ログへ出させる。
+//
+// NOTE: 返信の文には視聴者の表示名や作業名が入る。CloudWatch Logs のように残り続ける所へ流れないよう、
+// 付けなければ全文は出ない。ログが配信用 PC の端末にだけ出る Bot が使う。
+func WithReplyTextLog(ctx context.Context) context.Context {
+	return context.WithValue(ctx, replyTextLogKey{}, true)
+}
+
+// logReplyText は、ctx が WithReplyTextLog を通っているときだけ、返信の全文をログへ出す。
+func logReplyText(ctx context.Context, message string) {
+	if enabled, ok := ctx.Value(replyTextLogKey{}).(bool); ok && enabled {
+		slog.InfoContext(ctx, "sending a message to Youtube Live.", "message", message)
+	}
+}
+
 // defaultReadTimeout は、チャットの取得と配信の一覧取得 1 回あたりの期限。
 // どちらも通常は数秒以内に返るため、応答が止まったときに取得のループが黙って止まり続けない長さにする。
 // 期限切れは通信エラーと同じく呼び出し元へ返り、同じ取得位置からの再試行と失敗の通知に乗る。
@@ -238,7 +255,7 @@ func (b *YoutubeLiveChatBot) tryListMessages(ctx context.Context, nextPageToken 
 }
 
 func (b *YoutubeLiveChatBot) PostMessage(ctx context.Context, message string) error {
-	slog.Info("sending a message to Youtube Live.", "message", message)
+	logReplyText(ctx, message)
 
 	if utf8.RuneCountInString(message) <= MaxLiveChatMessageLength {
 		return b.postMessage(ctx, message)
@@ -274,7 +291,7 @@ func (b *YoutubeLiveChatBot) PostMessageOnce(ctx context.Context, liveChatID, me
 	if message == "" || utf8.RuneCountInString(message) > MaxLiveChatMessageLength {
 		return errors.New("invalid single live chat message length")
 	}
-	slog.InfoContext(ctx, "sending a message to Youtube Live.", "message", message)
+	logReplyText(ctx, message)
 	err := b.tryPostMessage(ctx, message, liveChatID)
 	if handleLiveChatEndedPostFailure(ctx, err) {
 		return nil
