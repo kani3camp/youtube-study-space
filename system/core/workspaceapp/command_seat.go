@@ -137,7 +137,7 @@ func (app *WorkspaceApp) enterOrMoveSeat(ctx context.Context, inOption *utils.In
 							return fmt.Errorf("in app.IfSeatVacant(): %w", err)
 						}
 						if !isVacant {
-							replyMessage = i18nmsg.CommandInNoSeat(app.ProcessedUserDisplayName, presenter.InCommandFor(isTargetMemberSeat))
+							replyMessage = presenter.SeatUnavailable(app.ProcessedUserDisplayName, isTargetMemberSeat, isInRoom)
 							return nil
 						}
 					}
@@ -148,7 +148,7 @@ func (app *WorkspaceApp) enterOrMoveSeat(ctx context.Context, inOption *utils.In
 							return fmt.Errorf("in app.CheckIfUserSittingTooMuchForSeat(): %w", err)
 						}
 						if isTooMuch {
-							replyMessage = i18nmsg.CommandInNoAvailability(app.ProcessedUserDisplayName, presenter.InCommandFor(isTargetMemberSeat))
+							replyMessage = presenter.SeatLimited(app.ProcessedUserDisplayName, isTargetMemberSeat, isInRoom)
 							return nil
 						}
 					}
@@ -453,7 +453,8 @@ func (app *WorkspaceApp) Out(ctx context.Context) error {
 
 // exitCurrentSeat は、app.ProcessedUser を今の席から退室させる。
 // isTarget が nil でなければ、トランザクション内で読んだ現在席が対象のときだけ退室させる。
-// 退室済みか、対象でない席へ移っていた人には、何もせず返信もしない。
+// 対象でない席へ移っていた人には、何もせず返信もしない。
+// 退室済みの人にはその旨を返信する。ただし、Bot が計算した希望席数で席数を調整しているときは返信しない。
 // bySelf は、本人のコマンドによる退室か。本人の退室にだけ、今日の合計などを添える（selfExitReply）。
 func (app *WorkspaceApp) exitCurrentSeat(ctx context.Context, isTarget func(currentSeat repository.SeatDoc, isMemberSeat bool) bool, bySelf bool) error {
 	var replyMessage string
@@ -474,7 +475,7 @@ func (app *WorkspaceApp) exitCurrentSeat(ctx context.Context, isTarget func(curr
 		}
 		isInRoom := isInMemberRoom || isInGeneralRoom
 		if !isInRoom {
-			if isTarget != nil {
+			if usesBotSeatControl(ctx) {
 				skipped = true
 				return nil
 			}

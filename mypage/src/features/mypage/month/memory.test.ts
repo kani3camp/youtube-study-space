@@ -260,6 +260,24 @@ describe('private month memory', () => {
 		expect(months.getSnapshot()).toMatchObject({ data: october, error: null })
 	})
 
+	it('does not carry the wait of one account over to another', async () => {
+		const { home, months, load } = fixture(async (uid) => {
+			if (uid === 'limited') throw new RequestError(429, 'RATE_LIMITED', 600)
+			return structuredClone(october)
+		})
+		home.setIdentity('limited')
+		await settle()
+		expect(months.getSnapshot().error).toBe('RATE_LIMITED')
+		home.setIdentity('other')
+		await settle()
+		expect(months.getSnapshot()).toMatchObject({ data: october, error: null })
+		const calls = load.mock.calls.length
+		home.setIdentity('limited')
+		await settle()
+		expect(months.getSnapshot().error).toBe('RATE_LIMITED')
+		expect(load).toHaveBeenCalledTimes(calls)
+	})
+
 	it('disappears when the server does not have the feature', async () => {
 		const { home, months } = fixture(async () => {
 			throw new RequestError(404, 'INVALID_REQUEST')

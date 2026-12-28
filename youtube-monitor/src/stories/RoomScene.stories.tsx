@@ -76,14 +76,24 @@ type RoomSceneStoryProps = {
 	/** 定義のファイル名。sample は架空の見本 */
 	room: string
 	people: number
+	/**
+	 * メンバー席として出すか。夜の灯りは、一般席では全席、メンバー席では人のいる席だけにつく。
+	 * 選ばなければ、本番の構成での出し方に合わせる。
+	 */
+	memberOnly?: boolean
 }
 
-const RoomSceneStory: FC<RoomSceneStoryProps> = ({ time, room, people }) => {
+const RoomSceneStory: FC<RoomSceneStoryProps> = ({
+	time,
+	room,
+	people,
+	memberOnly,
+}) => {
 	const date = new Date(`2026-12-12T${time}:00+09:00`)
 	const roomPages = useMemo(() => {
-		const { roomLayout, memberOnly } = rooms.get(room) ?? sampleRoom
-		return createOccupancyPages(roomLayout, memberOnly, people)
-	}, [room, people])
+		const { roomLayout, memberOnly: isMember } = rooms.get(room) ?? sampleRoom
+		return createOccupancyPages(roomLayout, memberOnly ?? isMember, people)
+	}, [room, people, memberOnly])
 	return (
 		<MonitorScreen
 			presentation={{
@@ -114,6 +124,7 @@ const meta = {
 		time: { control: 'select', options: times },
 		room: { control: 'select', options: [...rooms.keys()] },
 		people: { control: { type: 'number', min: 0, max: maxPeople, step: 1 } },
+		memberOnly: { control: 'boolean' },
 	},
 	beforeEach: ({ args }) => startStoryClock(`2026-12-12T${args.time}:20`),
 } satisfies Meta<typeof RoomSceneStory>
@@ -125,4 +136,11 @@ export const Dawn: Story = { name: '明け方 5:45', args: { time: '05:45' } }
 export const Day: Story = { name: '昼 10:30' }
 export const Sunset: Story = { name: '夕方 17:15', args: { time: '17:15' } }
 export const Dusk: Story = { name: '日没後 18:15', args: { time: '18:15' } }
-export const Night: Story = { name: '夜 22:00', args: { time: '22:00' } }
+export const NightGeneral: Story = {
+	name: '夜 22:00 一般席',
+	args: { time: '22:00', memberOnly: false },
+}
+export const NightMember: Story = {
+	name: '夜 22:00 メンバー席',
+	args: { time: '22:00', memberOnly: true },
+}

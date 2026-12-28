@@ -16,7 +16,6 @@ import { ConsentStore, createPrivacy } from '../../../privacy'
 import { POLICY_VERSIONS } from '../../../public-policy-config'
 import { BrowserRuntime, type BrowserSession } from '../../../runtime'
 import type { MonthHistory } from './contract'
-import { createMonthFeature } from './feature'
 import { syntheticMonth } from './fixture'
 import type { MonthMemory, MonthState } from './memory'
 import { PAST_MONTH_NOTICE } from './plan-copy'
@@ -302,8 +301,8 @@ describe('month navigation and failures', () => {
 	)
 })
 
-describe('feature switch', () => {
-	async function openHome(monthlyHistory: boolean) {
+describe('home page', () => {
+	async function openHome(serverHasMonths: boolean) {
 		const paths: string[] = []
 		const request = vi.fn(async (input: RequestInfo | URL) => {
 			const path = String(input)
@@ -312,7 +311,13 @@ describe('feature switch', () => {
 				return Response.json({ maintenanceEnabled: false })
 			if (path === '/api/auth/session/complete')
 				return new Response(null, { status: 204 })
-			if (path === '/api/mypage/month') return Response.json(current)
+			if (path === '/api/mypage/month')
+				return serverHasMonths
+					? Response.json(current)
+					: Response.json(
+							{ error: { code: 'INVALID_REQUEST' } },
+							{ status: 404 },
+						)
 			if (path.startsWith('/api/mypage')) return Response.json(home)
 			throw new Error(`unexpected ${path}`)
 		})
@@ -332,8 +337,6 @@ describe('feature switch', () => {
 			session,
 			{ ...POLICY_VERSIONS },
 			request as typeof fetch,
-			null,
-			monthlyHistory ? createMonthFeature : null,
 		)
 		const values = new Map<string, string>()
 		const router = createApp(
@@ -358,19 +361,20 @@ describe('feature switch', () => {
 		return { paths, grid }
 	}
 
-	it('makes no request and leaves the page exactly as it was when off', async () => {
-		const off = await openHome(false)
-		expect(off.paths.some((path) => path.includes('month'))).toBe(false)
+	// 配備はAPIが先だが、APIだけを前の版へ戻したときも、月のカードのほかは使えるままにする。
+	it('only loses the month card when the server is older than the page', async () => {
+		const older = await openHome(false)
+		expect(
+			older.paths.filter((path) => path === '/api/mypage/month'),
+		).toHaveLength(1)
+		expect(older.grid.querySelector('.month-card')).toBeNull()
 		const before = container?.innerHTML
 		await act(async () => root?.unmount())
 		container?.remove()
 		root = null
 
-		const on = await openHome(true)
-		expect(
-			on.paths.filter((path) => path === '/api/mypage/month'),
-		).toHaveLength(1)
-		const added = on.grid.querySelectorAll('.month-card')
+		const newer = await openHome(true)
+		const added = newer.grid.querySelectorAll('.month-card')
 		expect(added).toHaveLength(1)
 		// サーバーが誰にも今月より前の月を許可しない間は、移動のボタンを出さない。
 		expect(added[0].querySelector('.month-name')?.textContent).toBe(
@@ -378,7 +382,6 @@ describe('feature switch', () => {
 		)
 		expect(added[0].querySelector('.month-button')).toBeNull()
 		for (const card of added) card.remove()
-		// 足したカードを除けば、有効にしたときも既存の画面は変わらない。
 		expect(container?.innerHTML).toBe(before)
 	})
 })

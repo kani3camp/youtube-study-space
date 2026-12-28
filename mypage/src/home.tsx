@@ -19,7 +19,7 @@ export function PublicHome({ liveURL }: { liveURL: string | null }) {
 				オンライン作業部屋は、YouTubeライブチャットで入室・休憩・退室しながら、いっしょに作業する場所です。
 			</p>
 			<p>
-				マイページでは、現在の作業と、今日・今週・累計・直近7日の作業時間を確認できます。
+				マイページでは、現在の作業と、今日・今週・累計・直近7日の作業時間、今月のふり返り（カレンダーと日ごとの記録）を確認できます。
 			</p>
 			<div className="hero-links">
 				<Link className="button primary" to="/login">

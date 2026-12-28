@@ -64,6 +64,56 @@ func TestProcessMessageRejectedSeatSuggestsSameRoomCommand(t *testing.T) {
 	}
 }
 
+// 座っている人が席を移れなかったときの返信は、そのとおりに打つと席が変わるコマンドを案内する。
+func TestProcessMessageRejectedSeatMoveSuggestsCommandThatMoves(t *testing.T) {
+	const (
+		occupied = "さん、その番号の席は今は使えません。他の空いている席の番号を選ぶか、「%s」で空いている席に移ってください🪑"
+		limited  = "さん、その番号の席は長時間入室制限のためしばらく使えません。他の空いている席の番号を選ぶか、「%s」で空いている席に移ってください⏳"
+	)
+	for _, tc := range []struct {
+		name          string
+		user          chatUser
+		enter         string // 先に座る席
+		message, want string
+		suggested     string // 案内するコマンド
+		fromMember    bool   // 先に座る席がメンバー限定席か
+		isLimited     bool   // 席が空いていて、長時間入室の制限で断られる
+	}{
+		{name: "一般席から使用中の一般席", user: chatViewer, enter: "!2", message: "!3", want: occupied, suggested: "!0"},
+		{name: "一般席から存在しない番号", user: chatViewer, enter: "!2", message: "!99", want: occupied, suggested: "!0"},
+		{name: "一般席から長時間の制限の一般席", user: chatViewer, enter: "!2", message: "!3", want: limited, suggested: "!0", isLimited: true},
+		{name: "メンバー席から使用中のメンバー席", user: chatMember, enter: "/2", message: "/3", want: occupied, suggested: "/0", fromMember: true},
+		{name: "メンバー席から長時間の制限のメンバー席", user: chatMember, enter: "/2", message: "/3", want: limited, suggested: "/0", fromMember: true, isLimited: true},
+		{name: "一般席から使用中のメンバー席", user: chatMember, enter: "!2", message: "/3", want: occupied, suggested: "/0"},
+		{name: "メンバー席から使用中の一般席", user: chatMember, enter: "/2", message: "!3", want: occupied, suggested: "!0", fromMember: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newChatRoom(t)
+			ctx := context.Background()
+			targetMember := strings.HasPrefix(tc.message, "/")
+			r.mustSay(tc.user, tc.enter)
+			if tc.isLimited {
+				require.NoError(t, r.repo.CreateSeatLimitInBLACKList(ctx, 3, tc.user.id, r.now, r.now.Add(time.Hour), targetMember))
+			} else {
+				other := chatUser{id: "UCsyntheticChatOther00001", name: "先に座った人", member: true}
+				r.mustSay(other, tc.message[:1]+"3")
+			}
+
+			reply := r.mustSay(tc.user, tc.message)
+
+			assert.Equal(t, "@"+tc.user.name+" "+strings.ReplaceAll(tc.want, "%s", tc.suggested), reply)
+			kept, err := r.repo.ReadSeatWithUserID(ctx, nil, tc.user.id, tc.fromMember)
+			require.NoError(t, err)
+			assert.Equal(t, 2, kept.SeatID, "断られた人は、元の席に座ったまま")
+
+			r.mustSay(tc.user, tc.suggested)
+			moved, err := r.repo.ReadSeatWithUserID(ctx, nil, tc.user.id, targetMember)
+			require.NoError(t, err, "案内に従うと、指定した席と同じ種類の席に移る")
+			assert.Equal(t, 1, moved.SeatID, "空いている一番小さい番号の席に移る")
+		})
+	}
+}
+
 // 退室の時刻を過ぎた !resume への返信は、座っていた席と同じ種類の席に入り直すコマンドを案内する。
 // 着席した後にメンバーの資格を失った人には、メンバー限定席に入れないため、一般席に入るコマンドを案内する。
 func TestProcessMessageResumeAfterExitTimeSuggestsUsableCommand(t *testing.T) {

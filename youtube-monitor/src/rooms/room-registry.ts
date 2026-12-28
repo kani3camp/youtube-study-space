@@ -1,4 +1,5 @@
 import type { RoomLayout } from '../types/room-layout'
+import { AirportLoungeRoom } from './layouts/airport-lounge-room'
 import { Anonymous1Room } from './layouts/anonymous1'
 import { BookOfficeRoom } from './layouts/book-office-room'
 import { BookOfficeRoom2 } from './layouts/book-office-room-2'
@@ -11,6 +12,8 @@ import { ChristmasTrainRoom } from './layouts/christmas-train-room'
 import { circleRoom } from './layouts/circle-room'
 import { CityNightViewRoom } from './layouts/city-night-view-room'
 import { classRoom } from './layouts/classroom'
+import { FlowerMarketRoom } from './layouts/flower-market-room'
+import { ForestRetreatRoom } from './layouts/forest-retreat-room'
 import { Freepik1Room } from './layouts/freepik1-room'
 import { Freepik2Room } from './layouts/freepik2-room'
 import { Freepik3Room } from './layouts/freepik3-room'
@@ -33,12 +36,14 @@ import { MemberSimpleRoom1 } from './layouts/member-simple-room1'
 import { MoonNightRoom1 } from './layouts/moon-night-room-1'
 import { MoonNightRoom2 } from './layouts/moon-night-room-2'
 import { oneSeatRoom } from './layouts/one-seat-room'
+import { PinkCourtyardRoom } from './layouts/pink-courtyard-room'
 import { RainStudyRoom } from './layouts/rain-study-room'
 import { ResortSeaRoom } from './layouts/resort-sea-room'
 import { SailLoftRoom } from './layouts/sail-loft-room'
 import { SculptureHallRoom } from './layouts/sculpture-hall-room'
 import { SeaOfSeatRoom } from './layouts/sea-of-seat-room'
 import { SimpleRoom } from './layouts/simple-room'
+import { SnowLodgeRoom } from './layouts/snow-lodge-room'
 import { takochanRoom } from './layouts/takochan-room'
 import { LayoutName } from './layouts/template'
 import { ver2Room } from './layouts/ver2'
@@ -109,11 +114,16 @@ export const roomRegistry = {
 		layout: MemberSimpleRoom1,
 	},
 	oneSeat: { displayName: 'One Seat', layout: oneSeatRoom },
+	forestRetreat: { displayName: 'Forest Retreat', layout: ForestRetreatRoom },
 	rainStudy: { displayName: 'Rain Study', layout: RainStudyRoom },
 	sailLoft: { displayName: 'Sail Loft', layout: SailLoftRoom },
+	flowerMarket: { displayName: 'Flower Market', layout: FlowerMarketRoom },
+	pinkCourtyard: { displayName: 'Pink Courtyard', layout: PinkCourtyardRoom },
+	airportLounge: { displayName: 'Airport Lounge', layout: AirportLoungeRoom },
 	sculptureHall: { displayName: 'Sculpture Hall', layout: SculptureHallRoom },
 	seaOfSeat: { displayName: 'Sea of Seat', layout: SeaOfSeatRoom },
 	simple: { displayName: 'Simple', layout: SimpleRoom },
+	snowLodge: { displayName: 'Snow Lodge', layout: SnowLodgeRoom },
 	takochan: { displayName: 'Takochan', layout: takochanRoom },
 	template: { displayName: 'Template', layout: LayoutName },
 	ver2: { displayName: 'Ver. 2', layout: ver2Room },

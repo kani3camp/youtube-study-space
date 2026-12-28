@@ -515,7 +515,7 @@ const (
 	unwantedWordNone unwantedWordCheck = iota
 	// unwantedWordNotified は、モデレーターへの通知だけの NG ワードに一致した。発言の処理は続く。
 	unwantedWordNotified
-	// unwantedWordBlocked は、ブロック対象の NG ワードに一致した。YouTube でのブロックに失敗しても、発言の処理は止まる。
+	// unwantedWordBlocked は、ブロック対象の NG ワードに一致した。席から外す処理や YouTube でのブロックに失敗しても、発言の処理は止まる。
 	unwantedWordBlocked
 )
 
@@ -526,7 +526,7 @@ func (app *WorkspaceApp) CheckIfUnwantedWordIncluded(ctx context.Context, ngWord
 	return result == unwantedWordBlocked, err
 }
 
-// checkUnwantedWords は NG ワードを確認し、ブロックまたは通知を行う。
+// checkUnwantedWords は NG ワードを確認し、ブロック（座っていれば退室も）または通知を行う。
 // 一致の種別と、確認の途中で起きたエラー（ブロック・通知の実行の失敗を含む）を返す。
 // エラーがあっても一致の種別は正しい。使えない正規表現は飛ばして残りを確認し、ブロックの API に失敗しても
 // unwantedWordBlocked を返すため、呼び出し側はエラーの有無にかかわらず種別に従う。
@@ -534,10 +534,7 @@ func (app *WorkspaceApp) checkUnwantedWords(ctx context.Context, ngWordConfig NG
 	// ブロック対象チェック
 	found, index, regexErr := utils.ContainsRegexWithIndex(ngWordConfig.blockRegexesForChatMessage, message)
 	if found {
-		if err := app.BanUser(ctx, userID); err != nil {
-			return unwantedWordBlocked, errors.Join(regexErr, fmt.Errorf("禁止ワードに一致した利用者（%s）を YouTube でブロックできませんでした。この発言と、この後%d分間の発言は処理しません: %w", userID, int(recentBlockDuration.Minutes()), err))
-		}
-		return unwantedWordBlocked, errors.Join(regexErr, app.LogToModerators(ctx, "発言から禁止ワードを検出、ユーザーをブロックしました。"+
+		return unwantedWordBlocked, errors.Join(regexErr, app.blockForUnwantedWord(ctx, userID, "発言から禁止ワードを検出、ユーザーをブロックしました。"+
 			"\n禁止ワード: `"+ngWordConfig.blockRegexesForChatMessage[index]+"`"+
 			"\nチャンネル名: `"+channelName+"`"+
 			"\nチャンネルURL: https://youtube.com/channel/"+userID+
@@ -547,10 +544,7 @@ func (app *WorkspaceApp) checkUnwantedWords(ctx context.Context, ngWordConfig NG
 	found, index, err := utils.ContainsRegexWithIndex(ngWordConfig.blockRegexesForChannelName, channelName)
 	regexErr = errors.Join(regexErr, err)
 	if found {
-		if err := app.BanUser(ctx, userID); err != nil {
-			return unwantedWordBlocked, errors.Join(regexErr, fmt.Errorf("禁止ワードに一致した利用者（%s）を YouTube でブロックできませんでした。この発言と、この後%d分間の発言は処理しません: %w", userID, int(recentBlockDuration.Minutes()), err))
-		}
-		return unwantedWordBlocked, errors.Join(regexErr, app.LogToModerators(ctx, "チャンネル名から禁止ワードを検出、ユーザーをブロックしました。"+
+		return unwantedWordBlocked, errors.Join(regexErr, app.blockForUnwantedWord(ctx, userID, "チャンネル名から禁止ワードを検出、ユーザーをブロックしました。"+
 			"\n禁止ワード: `"+ngWordConfig.blockRegexesForChannelName[index]+"`"+
 			"\nチャンネル名: `"+channelName+"`"+
 			"\nチャンネルURL: https://youtube.com/channel/"+userID+
@@ -783,6 +777,10 @@ func (app *WorkspaceApp) executeCommand(ctx context.Context, commandDetails *uti
 	case utils.Info:
 		return app.ShowUserInfo(ctx, &commandDetails.InfoOption)
 	case utils.My:
+		if commandDetails.MyHasNoArgs {
+			app.MessageToLiveChat(ctx, i18nmsg.CommandMyGuide(app.ProcessedUserDisplayName, utils.InfoCommand, utils.MyCommand))
+			return nil
+		}
 		return app.My(ctx, commandDetails.MyOptions)
 	case utils.Change:
 		return app.Change(ctx, &commandDetails.ChangeOption)

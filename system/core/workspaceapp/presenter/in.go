@@ -42,3 +42,20 @@ func BuildInMessage(res usecase.Result, displayName string) (message, outHint st
 	builder.WriteString(order.String())
 	return builder.String(), outHint
 }
+
+// SeatUnavailable は、指定した番号の席が使用中か存在しないときの返信を返す。
+// isMemberSeat は指定した席の種類、isInRoom は本人がすでに席に座っているか。
+func SeatUnavailable(userDisplayName string, isMemberSeat, isInRoom bool) string {
+	if isInRoom {
+		return i18nmsg.CommandInMoveNoSeat(userDisplayName, inZeroCommandFor(isMemberSeat))
+	}
+	return i18nmsg.CommandInNoSeat(userDisplayName, InCommandFor(isMemberSeat))
+}
+
+// SeatLimited は、指定した番号の席が長時間入室制限で使えないときの返信を返す。引数は SeatUnavailable と同じ。
+func SeatLimited(userDisplayName string, isMemberSeat, isInRoom bool) string {
+	if isInRoom {
+		return i18nmsg.CommandInMoveNoAvailability(userDisplayName, inZeroCommandFor(isMemberSeat))
+	}
+	return i18nmsg.CommandInNoAvailability(userDisplayName, InCommandFor(isMemberSeat))
+}

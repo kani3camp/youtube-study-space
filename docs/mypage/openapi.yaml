@@ -289,7 +289,7 @@ paths:
         '401': *id002
         '403': *id003
         '404':
-          description: この機能が無効なサーバーの応答。未知のパスと同じ本文を返す。
+          description: 月の記録がない古いサーバーの応答。未知のパスと同じ本文を返す。画面は月のカードだけを非表示にする。
           content:
             application/json:
               schema:

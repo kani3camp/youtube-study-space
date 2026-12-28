@@ -226,63 +226,6 @@ func (app *WorkspaceApp) GetUserRealtimeTotalStudyDurations(ctx context.Context,
 	return totalDuration, dailyTotalDuration, nil
 }
 
-// ExitAllUsersInRoom roomの全てのユーザーを退室させる。
-func (app *WorkspaceApp) ExitAllUsersInRoom(ctx context.Context, isMemberRoom bool) error {
-	for {
-		var seats []repository.SeatDoc
-		var err error
-		if isMemberRoom {
-			seats, err = app.Repository.ReadMemberSeats(ctx)
-			if err != nil {
-				return fmt.Errorf("in ReadMemberSeats: %w", err)
-			}
-		} else {
-			seats, err = app.Repository.ReadGeneralSeats(ctx)
-			if err != nil {
-				return fmt.Errorf("in ReadGeneralSeats: %w", err)
-			}
-		}
-		if len(seats) == 0 {
-			break
-		}
-		for _, seatCandidate := range seats {
-			txErr := app.RunTransaction(ctx, func(ctx context.Context, tx *firestore.Transaction) error {
-				seat, err := app.Repository.ReadSeat(ctx, tx, seatCandidate.SeatID, isMemberRoom)
-				if err != nil {
-					return fmt.Errorf("in ReadSeat: %w", err)
-				}
-				app.SetProcessedUser(seat.UserID, seat.UserDisplayName, seatCandidate.UserProfileImageURL, false, false, isMemberRoom)
-				userDoc, err := app.Repository.ReadUser(ctx, tx, app.ProcessedUserID)
-				if err != nil {
-					return fmt.Errorf("in ReadUser: %w", err)
-				}
-
-				workSegments, err := app.Repository.ReadWorkStateSegmentsBySessionID(ctx, seat.SessionID)
-				if err != nil {
-					return fmt.Errorf("in ReadWorkStateSegmentsBySessionID: %w", err)
-				}
-
-				// 退室処理
-				_, err = app.exitRoom(ctx, tx, isMemberRoom, seat, &userDoc, workSegments)
-				if err != nil {
-					return fmt.Errorf("failed to exitRoom for %s: %w", app.ProcessedUserID, err)
-				}
-				return nil
-			})
-			logSeatExitResult(ctx, txErr) // continue with the next seat after a failed transaction
-		}
-	}
-	return nil
-}
-
-func logSeatExitResult(ctx context.Context, err error) {
-	if err != nil {
-		slog.ErrorContext(ctx, "seat exit failed", logging.ErrorClassAttrs("transaction_failed", err)...)
-		return
-	}
-	slog.InfoContext(ctx, "seat exit completed")
-}
-
 func (app *WorkspaceApp) ListLiveChatMessages(ctx context.Context, position repository.LiveChatPosition) (youtubebot.LiveChatPage, error) {
 	page, err := app.LiveChatBot.ListMessages(ctx, position)
 	if err != nil {

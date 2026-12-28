@@ -149,6 +149,15 @@ const SeatsPage: FC<SeatsPageProps> = ({
 			}
 
 	if (roomLayout.scene) {
+		// 同じ部屋を一般席にもメンバー席にも使えるため、部屋の定義ではなく出し方で分ける。
+		// 一般席は入退室によらず全席をともし、メンバー席は人のいる席だけをともす。
+		const litSeatIds = new Set(
+			memberOnly
+				? usedSeats.map(
+						({ seat_id }) => roomLayout.seats[seat_id - firstSeatId]?.id,
+					)
+				: roomLayout.seats.map(({ id }) => id),
+		)
 		return (
 			<SceneRoom
 				scene={roomLayout.scene}
@@ -156,13 +165,7 @@ const SeatsPage: FC<SeatsPageProps> = ({
 				roomShape={roomLayout.room_shape}
 				display={display}
 				preload={preload}
-				occupiedSeatIds={
-					new Set(
-						usedSeats.map(
-							({ seat_id }) => roomLayout.seats[seat_id - firstSeatId]?.id,
-						),
-					)
-				}
+				litSeatIds={litSeatIds}
 				style={roomStyle}
 			>
 				{seatList}

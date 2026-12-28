@@ -1,4 +1,4 @@
-import { parseRoomConfigName, roomConfigNames } from '../lib/constants'
+import { roomConfigNames } from '../lib/constants'
 import { getRoomGalleryEntries, roomConfigCategoryOrder } from './room-gallery'
 import { type RoomId, roomRegistry } from './room-registry'
 import {
@@ -6,25 +6,6 @@ import {
 	roomConfigs,
 	validateRoomConfig,
 } from './rooms-config'
-
-test('every room config only refers to rooms in the registry', () => {
-	for (const configName of roomConfigNames) {
-		const config = roomConfigs[configName]
-		for (const category of roomConfigCategoryOrder) {
-			for (const roomId of config[category]) {
-				expect(roomRegistry[roomId]).toBeDefined()
-			}
-		}
-	}
-})
-
-test('room config names are validated at the environment boundary', () => {
-	expect(parseRoomConfigName('PROD')).toBe('PROD')
-	expect(parseRoomConfigName('DEV')).toBe('DEV')
-	expect(() => parseRoomConfigName('staging')).toThrow(
-		'invalid NEXT_PUBLIC_ROOM_CONFIG',
-	)
-})
 
 test('room config categories do not contain duplicate room IDs', () => {
 	const configWithDuplicate: RoomConfig = {

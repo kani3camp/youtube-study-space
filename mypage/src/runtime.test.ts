@@ -176,16 +176,17 @@ describe('browser authentication runtime', () => {
 		expect(request.mock.calls.map(([path]) => path)).toEqual([
 			'/api/auth/session/complete',
 			'/api/mypage',
+			'/api/mypage/month',
 		])
 		vi.stubGlobal('navigator', { onLine: false })
 		windowTarget.dispatchEvent(new Event('offline'))
 		await vi.advanceTimersByTimeAsync(600_000)
-		expect(request).toHaveBeenCalledTimes(2)
+		expect(request).toHaveBeenCalledTimes(3)
 		dispose()
 		vi.stubGlobal('navigator', { onLine: true })
 		windowTarget.dispatchEvent(new Event('online'))
 		await vi.advanceTimersByTimeAsync(600_000)
-		expect(request).toHaveBeenCalledTimes(2)
+		expect(request).toHaveBeenCalledTimes(3)
 	})
 
 	it.each([false, true])(
@@ -427,6 +428,7 @@ describe('browser authentication runtime', () => {
 			'/api/auth/youtube/confirm',
 			'/api/auth/session/complete',
 			'/api/mypage',
+			'/api/mypage/month',
 		])
 		dispose()
 	})

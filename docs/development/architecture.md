@@ -44,7 +44,7 @@ flowchart TD
 
 When `fixed_max_seats_enabled` is true, the monitor uses the total seats in the **basic room definitions** as the desired general capacity, and the corresponding fixed-member logic for member seats. Temporary rooms are not the mechanism for expanding fixed capacity.
 
-On the backend, shrinking a fixed capacity is operationally significant: `max_seats_adjustment.go` can make users whose seat IDs are above the new limit exit. Therefore changing the number of seats in a basic layout can change system behavior even if the diff appears to be visual-only.
+On the backend, shrinking a fixed capacity is operationally significant: `max_seats_adjustment.go` can make users whose seat IDs are above the new limit exit. A user who has moved to a remaining seat (including one of the other seat type) before the exit commits stays there, with no extra write or reply. Therefore changing the number of seats in a basic layout can change system behavior even if the diff appears to be visual-only.
 
 ### Variable-seat mode
 
@@ -125,7 +125,7 @@ Firestore の設定ではなく環境変数にしているのは、Firestore を
 
 - **Bot の計算だけを正とします。** モニターは希望席数を送り続けますが、席数を決める材料にはしません。Bot は確認のたびに `desired_max_seats` / `desired_member_max_seats` を自分の計算結果に書き換えますが、モニターもその後に書き込めるため、保存された希望席数が Bot の計算と同じとは限りません。
 - 計算の後に、固定・可変、メンバー機能、空席率、現在の席数のどれかが変わったら、古い計算を捨てます。希望席数の保存・席の移動・退室・席数の更新のそれぞれを確定するトランザクションの中で確かめ、変わっていればそこで止めて、次の確認で計算し直します。それまでに済んだ移動や退室は戻しません。
-- 席の移動・退室、空席率による却下、上限（1000席）、固定・可変の規則は、無効のときと同じです。固定席で席が減ると、なくなる席の人は退室します（退室の直前に残る席へ移っていた人は退室させません）。却下したときは、希望席数を現在の席数へ書き戻しません。
+- 席の移動・退室、空席率による却下、上限（1000席）、固定・可変の規則は、無効のときと同じです。固定席で席が減ると、なくなる席の人は退室します。退室が確定する前に残る席へ移っていた人は、どちらの場合も退室させません。自分で退室していた人には、無効のときは退室済みと返信し、有効のときは返信しません。空席率で却下したときは、希望席数を現在の席数へ書き戻しません。
 - 次のどれかに当たる間は、席数も希望席数も変えません。席が足りなくなっても増やしません。
   - 席数の設定か席の利用状況を読めない、または席数の設定が欠けているか型が合わない、空席率が有限の数でない（調整の途中で欠けたときも、そこで止める）
   - `SEAT_CONTROL_ROOM_CONFIG` の値が `PROD` でも `DEV` でもない
@@ -208,7 +208,8 @@ See [`../../firebase/README.md`](../../firebase/README.md).
 - `timeNotBefore` で合わせた時刻は、席・区間・入退室の記録と、そこから求める作業時間・連続日数だけに使います。注文の回数の上限と注文の日時のように、席や区間と別に「今日」を決めるものは `currentTime` を使います。合わせた時刻は翌日になり得るためです。
 - 退室と次の入室は、同じ時刻で記録されることがあります。入退室の履歴を順に読むときは、時刻だけで並べず `OrderEnterExitActivities` を使います。
 - 作業・休憩の区間は `createWorkSegment` で記録します。終わりが始まりより後でない区間（同じ時刻の操作など）は記録しません。
-- 長時間入室制限や席数の削減による席移動は `moveSeatBySystem` を使います。移動の条件は、席移動のトランザクション内で読んだ現在席に対して判定し直します。退室済みの利用者や、条件を満たさなくなった利用者には、入室・移動・返信のいずれも行いません。
+- 長時間入室制限や可変席の削減による席移動は `moveSeatBySystem` を使います。移動の条件は、席移動のトランザクション内で読んだ現在席に対して判定し直します。退室済みの利用者や、条件を満たさなくなった利用者には、入室・移動・返信のいずれも行いません。
+- 固定席の削減による退室も、退室のトランザクション内で読んだ現在席に対して、なくなる席かを判定し直します。残る席へ移っていた利用者には、書き込みも返信も行いません。
 - 居座りチェックは、1人の移動に失敗しても残りの人の確認を続けます。移動先の空席がないときは本人へ返信せず、次の確認でやり直します。オーナーへは、空席がない失敗を確認1回・ルームごとに1通にまとめ、ほかの失敗は1人に1通ずつ知らせます。座席の一覧の読み取りには1回20秒の期限があり、応答が返らないときは、確認1回・ルームごとに1通知らせて、次の確認でやり直します。
 - 可変席を減らすときの移動先は、減らした後の定員以内の席だけです。次の場合は、その種別（一般席かメンバー席）の席をその回は減らしません。人を退室させることも、なくなる席へ移すこともしません。希望席数は残るので、確認のたびにやり直します。
   - 残る席の空席がどれも着席制限にかかる人がいる。制限が切れるか、その人が退室すると減ります。

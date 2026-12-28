@@ -97,6 +97,7 @@ You can also use `!work` instead of `!change`.
 
 :::info
 `!work` is a command with the same meaning as `!in`.
+If you use it while in a members-only seat, you will be moved to a general seat. To change your work name without moving, use `!change` or `/work` instead.
 :::
 
 ### Change entry time
@@ -151,6 +152,10 @@ For example, if the scheduled automatic exit time was 30 minutes from now when y
 
 :::warning
 This doesn't mean "automatically exit after ~ minutes from now," but rather "extend the scheduled automatic exit time by ~ minutes."
+:::
+
+:::info
+During break mode, this extends your break time instead of your scheduled automatic exit time. The automatic exit time is extended only if the break would end after it, and only until the end of the break.
 :::
 
 :::tip

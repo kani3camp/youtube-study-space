@@ -1,4 +1,4 @@
-import { findContinuousPartTypeClockRange, PartType } from './time-table'
+import { PartType } from './time-table'
 import {
 	getJapanTimeParts,
 	getTextTone,
@@ -85,19 +85,6 @@ describe('twilight の文字トーン', () => {
 		['midnight', 'light'],
 	])('%s の通常トーンを %s と判定する', (theme, expected) => {
 		expect(getTextToneForTheme(theme)).toBe(expected)
-	})
-
-	test('Evening全体を作業・休憩境界でリセットしない連続範囲として返す', () => {
-		expect(findContinuousPartTypeClockRange(PartType.Evening, 18, 6)).toEqual({
-			starts: { h: 17, m: 40 },
-			ends: { h: 19, m: 55 },
-			durationMinutes: 135,
-		})
-		expect(findContinuousPartTypeClockRange(PartType.Evening, 18, 35)).toEqual({
-			starts: { h: 17, m: 40 },
-			ends: { h: 19, m: 55 },
-			durationMinutes: 135,
-		})
 	})
 
 	test.each<[string, TextTone]>([

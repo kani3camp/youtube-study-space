@@ -355,6 +355,7 @@ func ParseMy(argText string) (*CommandDetails, string) {
 	return &CommandDetails{
 		CommandType: My,
 		MyOptions:   options,
+		MyHasNoArgs: strings.TrimSpace(argText) == "",
 	}, ""
 }
 

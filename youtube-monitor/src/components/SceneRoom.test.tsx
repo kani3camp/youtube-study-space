@@ -10,6 +10,7 @@ import {
 } from '../lib/image-retry'
 import { monitorPalettes } from '../lib/monitor-palette'
 import { ROOM_NIGHT_LIGHT } from '../lib/room-night-light'
+import { roomRegistry } from '../rooms/room-registry'
 import { monitorColorProperty } from '../styles/MonitorPalette.styles'
 import type { Seat } from '../types/api'
 import type { ClockTime, RoomLayout } from '../types/room-layout'
@@ -109,6 +110,8 @@ type ScreenOptions = {
 	rooms?: RoomLayout[]
 	currentPageIndex?: number
 	seats?: Seat[]
+	/** メンバー席として出すか。灯りが人に合わせて変わるのはメンバー席だけなので、既定は true。 */
+	memberOnly?: boolean
 }
 
 /** 部屋を並べた画面。席の番号は部屋をまたいで続く。 */
@@ -117,6 +120,7 @@ const monitor = ({
 	rooms = [createRoom('a')],
 	currentPageIndex = 0,
 	seats = [],
+	memberOnly = true,
 }: ScreenOptions) => {
 	let firstSeatId = 1
 	const pages = rooms.map((roomLayout, index): LayoutPageProps => {
@@ -130,7 +134,7 @@ const monitor = ({
 				({ seat_id }) => first <= seat_id && seat_id < next,
 			),
 			display: index === currentPageIndex,
-			memberOnly: false,
+			memberOnly,
 			menuImageMap: new Map(),
 		}
 	})
@@ -230,7 +234,7 @@ describe('seat lights and loading', () => {
 		vi.useRealTimers()
 	})
 
-	test('lights only occupied seats and puts the light out when the person leaves', () => {
+	test('lights only occupied member seats and puts the light out when the person leaves', () => {
 		const view = render(monitor({ seats: [seat(2)] }))
 		expect(litKinds(1)).toEqual([])
 		expect(litKinds(2)).toEqual(['warm', 'light'])
@@ -273,6 +277,89 @@ describe('seat lights and loading', () => {
 			['warm', 1],
 			['light', 1],
 		])
+	})
+
+	test('keeps every general seat lit at night, whether or not people are there', async () => {
+		const general = (seats: Seat[]) => monitor({ memberOnly: false, seats })
+		const { container, rerender } = render(general([]))
+		await load(container, NIGHT_OFF, LIGHT_1, url('warm-2'), url('light-2'))
+		const lights = [LIGHT_1, url('warm-2'), url('light-2')].map((src) =>
+			image(container, src),
+		)
+		const htmlOf = () => lights.map(({ outerHTML }) => outerHTML)
+		const before = htmlOf()
+		for (const light of lights) {
+			expect(getComputedStyle(light).opacity).toBe('1')
+		}
+
+		// 入室・休憩・席の入れ替わり・退室のどれでも、灯りの要素は何も変わらない。
+		for (const seats of [[seat(1)], [seat(1, 'break')], [seat(2)], []]) {
+			rerender(general(seats))
+			expect(htmlOf()).toEqual(before)
+		}
+	})
+
+	test('keeps every seat lit in general rooms whose seat numbers do not start at 1', () => {
+		render(
+			monitor({
+				rooms: [createPlainRoom('a'), createRoom('b')],
+				currentPageIndex: 1,
+				seats: [seat(4)],
+				memberOnly: false,
+			}),
+		)
+		expect(litKinds(1)).toEqual(['light'])
+		expect(litKinds(2)).toEqual(['warm', 'light'])
+	})
+
+	test('waits for the lights of vacant general seats, and loads them first', async () => {
+		const { container } = render(monitor({ memberOnly: false }))
+		for (const src of [LIGHT_1, url('warm-2'), url('light-2')]) {
+			expect(image(container, src)).toHaveAttribute('fetchpriority', 'high')
+		}
+		await load(container, NIGHT_OFF, LIGHT_1, url('warm-2'))
+		expectRoomShown(false)
+
+		await load(container, url('light-2'))
+		expectRoomShown(true)
+	})
+
+	test('shows a general room at the limit without the lights that are late or broken', async () => {
+		vi.useFakeTimers()
+		const { container } = render(monitor({ memberOnly: false }))
+		await load(container, NIGHT_OFF, url('warm-2'))
+		fireEvent.error(image(container, LIGHT_1))
+		await advance(LIGHT_WAIT_LIMIT_MS - 1)
+		expectRoomShown(false)
+
+		await advance(1)
+		expectRoomShown(true)
+		expect(litKinds(1)).toEqual([])
+		expect(litKinds(2)).toEqual(['warm'])
+
+		await advance(IMAGE_RETRY_DELAY_MS)
+		await load(container, LIGHT_1, url('light-2'))
+		expect(litKinds(1)).toEqual(['light'])
+		expect(litKinds(2)).toEqual(['warm', 'light'])
+	})
+
+	describe.each(
+		Object.entries(roomRegistry).flatMap(([id, { layout }]) =>
+			'scene' in layout ? [{ id, layout: layout as RoomLayout }] : [],
+		),
+	)('$id with one person', ({ layout }) => {
+		const occupied = layout.seats[1].id
+		test.each([
+			{ name: 'general', memberOnly: false, lit: layout.seats },
+			{ name: 'member', memberOnly: true, lit: [{ id: occupied }] },
+		])('lights the seats of a $name room', ({ memberOnly, lit }) => {
+			render(monitor({ rooms: [layout], memberOnly, seats: [seat(occupied)] }))
+			expect(
+				layout.seats
+					.filter(({ id }) => litKinds(id).length > 0)
+					.map(({ id }) => id),
+			).toEqual(lit.map(({ id }) => id))
+		})
 	})
 
 	test('matches people to lights in rooms whose seat numbers do not start at 1', () => {
@@ -685,6 +772,15 @@ describe('images through the day', () => {
 		rerender(monitor({ seats, time: '16:56' }))
 		expect(images(container)).toContain(LIGHT_1)
 		expect(image(container, LIGHT_1)).not.toBeVisible()
+	})
+
+	test('neither shows nor loads the lights of general seats by day', async () => {
+		const { container } = render(
+			monitor({ time: '12:00', seats: [seat(1)], memberOnly: false }),
+		)
+		await load(container, url('day'), url('1715'))
+		expectRoomShown(true)
+		expect(images(container)).toEqual([url('day'), url('1715')])
 	})
 
 	test('dims all lights together, without touching the light of each seat', async () => {

@@ -1,4 +1,5 @@
 import { checkedJSON, objectValue } from './features/mypage/client'
+import { linkSignals } from './lib/abort-signal'
 
 export type PublicMaintenanceStatus = {
 	maintenanceEnabled: boolean
@@ -104,14 +105,14 @@ export class MaintenanceMonitor {
 		this.controller?.abort()
 		const controller = new AbortController()
 		this.controller = controller
+		let release = () => {}
 		try {
+			const budget = linkSignals([controller.signal, AbortSignal.timeout(8000)])
+			release = budget.release
 			const value = await checkedJSON(
 				await this.request('/api/public/mypage-status', {
 					method: 'GET',
-					signal: AbortSignal.any([
-						controller.signal,
-						AbortSignal.timeout(8000),
-					]),
+					signal: budget.signal,
 					credentials: 'same-origin',
 					cache: 'no-store',
 				}),
@@ -126,6 +127,7 @@ export class MaintenanceMonitor {
 			if (controller.signal.aborted || this.controller !== controller) return
 			this.publish({ phase: 'unknown', status: null })
 		} finally {
+			release()
 			if (this.controller === controller) this.controller = null
 		}
 	}

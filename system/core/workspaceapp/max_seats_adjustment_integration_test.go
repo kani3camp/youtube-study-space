@@ -4,6 +4,7 @@ package workspaceapp
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"testing"
 	"time"
@@ -97,40 +98,185 @@ func TestAdjustMaxSeatsRevertsOnlyDesiredSeatsStillOverLimit(t *testing.T) {
 	}
 }
 
-// モニターの希望席数で固定席を減らす途中に、対象の人が残る席へ移っていれば退室させ、退室済みならその旨を返信する。
-func TestAdjustMaxSeatsMonitorPathExitsUserWhoLeftRemovedSeat(t *testing.T) {
-	for message, wantReply := range map[string]string{
-		"!2":   "@司会 さんが退室しました🚪 （+ 0分、2番席）",
-		"!out": "@司会 さん、すでに退室しています（前回の退室時刻：12時10分）⏰",
+// fixedShrinkUser は、固定席の削減でなくなる席に座る人。一般席とメンバー席のどちらにも移れる。
+var fixedShrinkUser = chatUser{id: "UCsyntheticFixedShrink01", name: "移る人", member: true}
+
+// newFixedShrinkRoom は、fixedShrinkUser が enter で入室してから10分後に、固定席を desired まで減らす直前の部屋を作る。
+// どちらの種別も今は4席で、減席はモニターの希望席数で行う。
+func newFixedShrinkRoom(t *testing.T, enter string, desired seatcapacity.Seats) *chatRoom {
+	t.Helper()
+	r := newChatRoom(t)
+	r.mustSay(fixedShrinkUser, enter)
+	r.now = r.now.Add(10 * time.Minute)
+	require.NoError(t, r.repo.UpdateDesiredSeats(context.Background(), nil, desired.General, desired.Member))
+	_, err := r.repo.FirestoreClient().Collection(repository.CONFIG).Doc(repository.SystemConstantsConfigDocName).Update(context.Background(),
+		[]firestore.Update{{Path: "fixed-max-seats-enabled", Value: true}})
+	require.NoError(t, err)
+	return r
+}
+
+// userSays は、fixedShrinkUser の発言を、減席とは別のプロセスが repo で処理したときの結果を返す。その返信は r.chat に残らない。
+func (r *chatRoom) userSays(repo repository.Repository, message string) error {
+	user := newRaceApp(repo, r.app.Configs.Constants, func() time.Time { return r.now })
+	return user.ProcessMessage(context.Background(), NGWordConfig{}, message, fixedShrinkUser.id, fixedShrinkUser.name, "https://example.com/"+fixedShrinkUser.id, false, false, true)
+}
+
+const (
+	generalFixedShrinkNotice = "座席数を2に固定します↘ 必要な場合は退出してもらうことがあります。"
+	memberFixedShrinkNotice  = "メンバー限定の座席数を2に固定します↘ 必要な場合は退出してもらうことがあります。"
+)
+
+// モニターの希望席数で固定席を減らす途中に残る席へ移っていた人は、移った席でそのまま続ける。書き込みも返信もしない。
+// もう一方の種別の席は、番号が減らした後の席数より大きくても残る席である。
+func TestAdjustMaxSeatsMonitorPathKeepsUserWhoMovedToRemainingSeat(t *testing.T) {
+	shrinkGeneral, shrinkMember := seatcapacity.Seats{General: 2, Member: 4}, seatcapacity.Seats{General: 4, Member: 2}
+	for _, tc := range []struct {
+		name, enter, move, notice string
+		desired                   seatcapacity.Seats
+	}{
+		{"一般席の中", "!3 読書", "!2", generalFixedShrinkNotice, shrinkGeneral},
+		{"一般席からメンバー席", "!3 読書", "/4", generalFixedShrinkNotice, shrinkGeneral},
+		{"メンバー席の中", "/3 読書", "/2", memberFixedShrinkNotice, shrinkMember},
+		{"メンバー席から一般席", "/3 読書", "!4", memberFixedShrinkNotice, shrinkMember},
 	} {
-		t.Run(message, func(t *testing.T) {
-			r := newChatRoom(t)
-			r.enterTargets()
-			require.NoError(t, r.repo.UpdateDesiredSeats(context.Background(), nil, 2, 4))
-			_, err := r.repo.FirestoreClient().Collection(repository.CONFIG).Doc(repository.SystemConstantsConfigDocName).Update(context.Background(),
-				[]firestore.Update{{Path: "fixed-max-seats-enabled", Value: true}})
-			require.NoError(t, err)
-			transactions := 0
-			r.repo.beforeAttempt = func(attempt int) {
-				if attempt != 1 {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newFixedShrinkRoom(t, tc.enter, tc.desired)
+			posted := len(r.chat.Messages())
+			var moved map[string]map[string]any
+			r.repo.beforeAttempt = func(int) {
+				if moved != nil {
 					return
 				}
-				if transactions++; transactions != 1 {
-					return
-				}
-				user := newRaceApp(r.repo.FirestoreControllerImplements, r.app.Configs.Constants, func() time.Time { return r.now })
-				assert.NoError(t, user.ProcessMessage(context.Background(), NGWordConfig{}, message, chatModerator.id, chatModerator.name, "https://example.com/"+chatModerator.id, true, false, false))
+				require.NoError(t, r.userSays(r.repo.FirestoreControllerImplements, tc.move))
+				moved = r.snapshot()
+				r.now = r.now.Add(5 * time.Minute)
 			}
 
 			require.NoError(t, r.app.AdjustMaxSeats(context.Background()))
 
-			assert.Equal(t, 1, transactions, "退室のほかにトランザクションを使わない")
-			assert.Empty(t, r.seatOf(chatModerator))
-			messages := r.chat.Messages()
-			assert.Contains(t, messages[len(messages)-1], wantReply)
-			constants, err := r.repo.ReadSystemConstantsConfig(context.Background(), nil)
-			require.NoError(t, err)
-			assert.Equal(t, 2, constants.MaxSeats)
+			require.NotNil(t, moved, "退室の直前に割り込めていない")
+			require.NotEmpty(t, r.seatOf(fixedShrinkUser))
+			r.requireSeatCounts(tc.desired, tc.desired)
+			after := r.snapshot()
+			// 席数の更新だけは減席の結果なので、ここでは比べない。
+			constantsKey := repository.CONFIG + "/" + repository.SystemConstantsConfigDocName
+			delete(moved, constantsKey)
+			delete(after, constantsKey)
+			assert.Equal(t, moved, after, "席・区間・履歴・利用者は、移動した直後のまま")
+			assert.Equal(t, []string{tc.notice}, r.chat.Messages()[posted:])
+		})
+	}
+}
+
+// モニターの希望席数で固定席を減らす途中に退室していた人には、退室済みと返信する。
+func TestAdjustMaxSeatsMonitorPathRepliesToUserWhoAlreadyExited(t *testing.T) {
+	r := newFixedShrinkRoom(t, "!3 読書", seatcapacity.Seats{General: 2, Member: 4})
+	posted := len(r.chat.Messages())
+	transactions := 0
+	r.repo.beforeAttempt = func(attempt int) {
+		if attempt != 1 {
+			return
+		}
+		if transactions++; transactions == 1 {
+			require.NoError(t, r.userSays(r.repo.FirestoreControllerImplements, "!out"))
+		}
+	}
+
+	require.NoError(t, r.app.AdjustMaxSeats(context.Background()))
+
+	assert.Equal(t, 1, transactions, "退室のほかにトランザクションを使わない")
+	assert.Empty(t, r.seatOf(fixedShrinkUser))
+	assert.Equal(t, []string{generalFixedShrinkNotice, "@移る人 さん、すでに退室しています（前回の退室時刻：12時10分）⏰"}, r.chat.Messages()[posted:])
+	r.requireSeatCounts(seatcapacity.Seats{General: 2, Member: 4}, seatcapacity.Seats{General: 2, Member: 4})
+}
+
+// 退室のトランザクションが再試行されたら、1回目の判定を持ち越さず、2回目に読んだ席で退室させるかを決める。
+func TestAdjustMaxSeatsMonitorPathJudgesSeatAgainOnRetry(t *testing.T) {
+	for _, room := range []struct {
+		name, prefix, seatPrefix, notice string
+		desired                          seatcapacity.Seats
+	}{
+		{"一般席", "!", "", generalFixedShrinkNotice, seatcapacity.Seats{General: 2, Member: 4}},
+		{"メンバー席", "/", "VIP", memberFixedShrinkNotice, seatcapacity.Seats{General: 4, Member: 2}},
+	} {
+		for _, tc := range []struct {
+			name                    string
+			beforeFirst, afterFirst string // 1回目の判定の前と後に移る席
+			wantSaved, wantReply    string
+		}{
+			{
+				"残る席へ移った", "", "2",
+				"2番 work「読書」 入室12:10 退室14:00 状態12:10-14:00 | 3番 work「読書」12:00-12:10 600秒 | " +
+					"2番 enter-room 12:10、3番 enter-room 12:00、3番 exit-room 12:10 | なし | 累計600秒 本日600秒 既定0分 色なし 入室12:10 退室12:10",
+				"",
+			},
+			{
+				"残る席からなくなる席へ移った", "2", "4",
+				"なし | 3番 work「読書」12:00-12:10 600秒 | " +
+					"2番 enter-room 12:10、2番 exit-room 12:10、3番 enter-room 12:00、3番 exit-room 12:10、4番 enter-room 12:10、4番 exit-room 12:10 | なし | " +
+					"累計600秒 本日600秒 既定0分 色なし 入室12:10 退室12:10",
+				"@移る人 さんが退室しました🚪 （+ 0分、%s4番席）",
+			},
+		} {
+			t.Run(room.name+"・"+tc.name, func(t *testing.T) {
+				r := newFixedShrinkRoom(t, room.prefix+"3 読書", room.desired)
+				posted := len(r.chat.Messages())
+
+				runSeatRace(t, r.repo.FirestoreControllerImplements, interruptFirst, func(repo repository.Repository) error {
+					if tc.beforeFirst != "" {
+						hooked, ok := repo.(*hookedRepository)
+						require.True(t, ok)
+						hooked.afterSeatsRead = func() {
+							hooked.afterSeatsRead = nil
+							require.NoError(t, r.userSays(r.repo.FirestoreControllerImplements, room.prefix+tc.beforeFirst))
+						}
+					}
+					r.app.Repository = repo
+					return r.app.AdjustMaxSeats(context.Background())
+				}, func(repo repository.Repository) error {
+					return r.userSays(repo, room.prefix+tc.afterFirst)
+				})
+
+				assert.Equal(t, tc.wantSaved, r.savedOf(fixedShrinkUser))
+				want := []string{room.notice}
+				if tc.wantReply != "" {
+					want = append(want, fmt.Sprintf(tc.wantReply, room.seatPrefix))
+				}
+				assert.Equal(t, want, r.chat.Messages()[posted:])
+				r.requireSeatCounts(room.desired, room.desired)
+			})
+		}
+	}
+}
+
+// failingExitDateRepository は、退室の書き込みのうち、席の削除・履歴・区間の後に行う退室時刻の記録を失敗させる。
+type failingExitDateRepository struct {
+	*hookedRepository
+	err error
+}
+
+func (r *failingExitDateRepository) UpdateUserLastExitedDate(*firestore.Transaction, string, time.Time) error {
+	return r.err
+}
+
+// 固定席を減らすときに、なくなる席の人の退室が書き込みの途中で失敗したら、退室も席数の更新も残さない。
+func TestAdjustMaxSeatsKeepsSeatsWhenExitFailsPartway(t *testing.T) {
+	errWrite := errors.New("synthetic write failure")
+	for _, room := range []struct {
+		name, enter string
+		desired     seatcapacity.Seats
+	}{
+		{"一般席", "!3 読書", seatcapacity.Seats{General: 2, Member: 4}},
+		{"メンバー席", "/3 読書", seatcapacity.Seats{General: 4, Member: 2}},
+	} {
+		t.Run(room.name, func(t *testing.T) {
+			r := newFixedShrinkRoom(t, room.enter, room.desired)
+			before := r.snapshot()
+			r.app.Repository = &failingExitDateRepository{hookedRepository: r.repo, err: errWrite}
+
+			require.ErrorIs(t, r.app.AdjustMaxSeats(context.Background()), errWrite)
+
+			assert.Equal(t, before, r.snapshot())
 		})
 	}
 }

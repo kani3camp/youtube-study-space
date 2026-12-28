@@ -35,7 +35,7 @@ export const useRoomScene = (
 	scene: RoomScene | undefined,
 	minuteOfDay: number | undefined,
 	display: boolean,
-	occupiedSeatIds: ReadonlySet<number>,
+	litSeatIds: ReadonlySet<number>,
 ) => {
 	const isUsed = scene !== undefined && minuteOfDay !== undefined
 	const target = isUsed ? getDaylightView(scene, minuteOfDay) : undefined
@@ -78,7 +78,7 @@ export const useRoomScene = (
 				}
 			: undefined,
 		display,
-		occupiedSeatIds,
+		litSeatIds,
 	)
 
 	const getView = (): DaylightView | undefined => {
@@ -130,7 +130,7 @@ export const useRoomScene = (
 			),
 		],
 		seatLights,
-		// 代わりの絵を出している間も、席の灯りは入退室に合わせてつく・消える。
+		// 代わりの絵を出している間も、席の灯りは litSeatIds に合わせてつく・消える。
 		images: { ...images, isReady: view !== undefined },
 	}
 }

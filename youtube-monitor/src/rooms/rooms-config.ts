@@ -55,19 +55,24 @@ export const roomConfigs = {
 		],
 	},
 	DEV: {
-		// sculptureHall は、本番で使うかが決まるまでテスト配信で確かめるために足している。決まったら外す。
+		// sculptureHall・flowerMarket・pinkCourtyard・airportLounge は、本番で使うかが決まるまでテスト配信で確かめるために足している。決まったら外す。
 		generalBasicRooms: [
 			'cafeWinterNight',
 			'moonNight2',
 			'sailLoft',
 			'sculptureHall',
+			'flowerMarket',
+			'pinkCourtyard',
+			'airportLounge',
 		],
 		generalTemporaryRooms: ['cafeWinterNight', 'moonNight2', 'sailLoft'],
 		// DEV のテスト配信のメンバー限定ルームは、Bot を DEV_TREAT_ALL_CHAT_AS_MEMBERS=true で起動したときだけ、オーナー以外も入室できる。
-		// 起動していない間はオーナー以外が入室できないため、いつも使う基本ルームは 1 部屋だけにする。rainStudy は、本番で使うかが決まるまでテスト配信で確かめるために足している。決まったら外す。
+		// 起動していない間はオーナー以外が入室できないため、いつも使う基本ルームは 1 部屋だけにする。rainStudy・forestRetreat・snowLodge は、本番で使うかが決まるまでテスト配信で確かめるために足している。決まったら外す。
 		// 0 部屋にはしない: メンバーシップが有効な間、/set_desired_max_seats は 1 席以上を求める。
-		memberBasicRooms: ['bookOffice', 'rainStudy'],
-		memberTemporaryRooms: ['bookOffice', 'bookOffice2'],
+		memberBasicRooms: ['bookOffice', 'rainStudy', 'forestRetreat', 'snowLodge'],
+		// NOTE: この順番は、PROD の基本の席数（一般152・メンバー46）を DEV の構成から作れないようにするためのもの。
+		// 作れてしまうと、Bot の SEAT_CONTROL_ROOM_CONFIG の環境の取り違えを、席数から見つけられない。
+		memberTemporaryRooms: ['bookOffice2', 'bookOffice'],
 	},
 } as const satisfies Record<RoomConfigName, RoomConfig>
 
