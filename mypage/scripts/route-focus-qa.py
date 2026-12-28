@@ -19,11 +19,12 @@ base = 'http://127.0.0.1:18081'
 results = []
 
 
-def check_heading(page, path, title):
+def check_heading(page, path, title, scroll_y=0):
     expect(page).to_have_url(base + path)
     heading = page.locator('main').get_by_role('heading', level=1, name=title)
     expect(heading).to_be_focused()
-    assert page.evaluate('scrollY') == 0, (path, 'page must start at the top')
+    # リンクでの移動は先頭から始まる。戻る・進むでは、ブラウザが離れたときの位置へ戻す（反映が遅れることがあるので待つ）。
+    page.wait_for_function('expected => Math.abs(scrollY - expected) <= 1', arg=scroll_y, timeout=5000)
 
 
 with sync_playwright() as p:
@@ -53,17 +54,23 @@ with sync_playwright() as p:
         ]:
             link = page.locator('footer').get_by_role('link', name=label, exact=True)
             link.focus()
+            left_at = page.evaluate('scrollY')
             page.keyboard.press('Enter')
             check_heading(page, path, title)
             page.keyboard.press('Tab')
-            first_link = page.locator('main a[href]').first
-            expect(first_link).to_be_focused()
+            # 見出しから始まるので、見出しより前のリンク（お問い合わせの「トップへ戻る」）は次のTabの行き先にならない。
+            next_link = page.locator('main h1').locator('xpath=following::a[@href][ancestor::main][1]')
+            expect(next_link).to_be_focused()
             results.append({'width': width, 'path': path, 'tabScrollY': page.evaluate('scrollY'), 'tabTargetInMain': True})
 
+        # left_at は最後の移動（利用規約 → お問い合わせ）で離れた位置。どちらも先頭のままでは復元を確かめられない。
+        page.evaluate('scrollTo(0, 200)')
+        contact_left_at = page.evaluate('scrollY')
+        assert left_at > 1 and contact_left_at > 1, ('pages must be scrolled before leaving', left_at, contact_left_at)
         page.go_back()
-        check_heading(page, '/terms', '利用規約')
+        check_heading(page, '/terms', '利用規約', left_at)
         page.go_forward()
-        check_heading(page, '/contact', 'お問い合わせ')
+        check_heading(page, '/contact', 'お問い合わせ', contact_left_at)
 
         # 同一ルートのクエリ（search）変更やダイアログの開閉で、本文へフォーカスを奪い返さない。
         cookie = page.get_by_role('button', name='Cookie設定', exact=True)
