@@ -16,6 +16,7 @@ export const runtimeRoomIds = [
 	'flowerMarket',
 	'pinkCourtyard',
 	'airportLounge',
+	'grandLibrary',
 	'chabio1',
 	'freepik3',
 	'freepik5',

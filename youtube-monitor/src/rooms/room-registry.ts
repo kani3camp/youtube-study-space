@@ -22,6 +22,7 @@ import { Freepik5Room } from './layouts/freepik5-room'
 import { Freepik6Room } from './layouts/freepik6-room'
 import { Freepik7Room } from './layouts/freepik7-room'
 import { Freepik8Room } from './layouts/freepik8-room'
+import { GrandLibraryRoom } from './layouts/grand-library-room'
 import { HimajinRoom } from './layouts/himajin-room'
 import { iLineRoom } from './layouts/iline-room'
 import { mazeRoom } from './layouts/maze-room'
@@ -120,6 +121,7 @@ export const roomRegistry = {
 	flowerMarket: { displayName: 'Flower Market', layout: FlowerMarketRoom },
 	pinkCourtyard: { displayName: 'Pink Courtyard', layout: PinkCourtyardRoom },
 	airportLounge: { displayName: 'Airport Lounge', layout: AirportLoungeRoom },
+	grandLibrary: { displayName: 'Grand Library', layout: GrandLibraryRoom },
 	sculptureHall: { displayName: 'Sculpture Hall', layout: SculptureHallRoom },
 	seaOfSeat: { displayName: 'Sea of Seat', layout: SeaOfSeatRoom },
 	simple: { displayName: 'Simple', layout: SimpleRoom },
