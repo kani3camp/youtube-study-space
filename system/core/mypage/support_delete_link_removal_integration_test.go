@@ -53,5 +53,5 @@ func TestDeletionErasesLinkRemovalMarkOfTargetOnly(t *testing.T) {
 	require.NoError(t, err)
 	mark(start.Selector.Target.ChannelID)
 	_, err = adapter.Apply(ctx, op)
-	require.Error(t, err, "印が残っていれば検査を通さない")
+	require.ErrorIs(t, err, supportdelete.ErrEvidence, "印が残っていれば検査を通さない")
 }
