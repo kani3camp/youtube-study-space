@@ -23,9 +23,8 @@ def check_heading(page, path, title, scroll_y=0):
     expect(page).to_have_url(base + path)
     heading = page.locator('main').get_by_role('heading', level=1, name=title)
     expect(heading).to_be_focused()
-    # リンクでの移動は先頭から始まる。戻る・進むでは、ブラウザが離れたときの位置へ戻す。
-    actual = page.evaluate('scrollY')
-    assert abs(actual - scroll_y) <= 1, (path, 'unexpected scroll position', actual, scroll_y)
+    # リンクでの移動は先頭から始まる。戻る・進むでは、ブラウザが離れたときの位置へ戻す（反映が遅れることがあるので待つ）。
+    page.wait_for_function('expected => Math.abs(scrollY - expected) <= 1', arg=scroll_y, timeout=5000)
 
 
 with sync_playwright() as p:
@@ -64,9 +63,10 @@ with sync_playwright() as p:
             expect(next_link).to_be_focused()
             results.append({'width': width, 'path': path, 'tabScrollY': page.evaluate('scrollY'), 'tabTargetInMain': True})
 
-        # left_at は最後の移動（利用規約 → お問い合わせ）で離れた位置。0 では復元を確かめられない。
-        assert left_at > 0, 'terms page must be scrolled before leaving'
+        # left_at は最後の移動（利用規約 → お問い合わせ）で離れた位置。どちらも先頭のままでは復元を確かめられない。
+        page.evaluate('scrollTo(0, 200)')
         contact_left_at = page.evaluate('scrollY')
+        assert left_at > 1 and contact_left_at > 1, ('pages must be scrolled before leaving', left_at, contact_left_at)
         page.go_back()
         check_heading(page, '/terms', '利用規約', left_at)
         page.go_forward()
