@@ -66,7 +66,7 @@ func (app *WorkspaceApp) writeSeatCount(ctx context.Context, write func(context.
 // exitBeyondLimit は、座席数の削減でなくなる席に座っている app.ProcessedUser を退室させる。
 // 席の一覧を読んだ後に残る席へ移っていた人は退室させない。
 func (app *WorkspaceApp) exitBeyondLimit(ctx context.Context, maxSeats int, isMemberSeat bool) error {
-	return app.exitCurrentSeat(ctx, seatBeyondLimitMove(maxSeats, isMemberSeat).isTarget)
+	return app.exitCurrentSeat(ctx, seatBeyondLimitMove(maxSeats, isMemberSeat).isTarget, false)
 }
 
 // seatBeyondLimitMove は、座席数の削減でなくなる席（番号が maxSeats を超える席）に座っている利用者だけを、残る席へ移す席移動を返す。

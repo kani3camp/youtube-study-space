@@ -76,6 +76,26 @@ func CommandExit(username string, workedMin int, seat string) string {
 	return engine.TranslateDefault("command:exit", username, workedMin, seat)
 }
 
+// CommandExitAuto: key "command:exit-auto"
+func CommandExitAuto(username string, workedMin int, seat string, inCommand string) string {
+	return engine.TranslateDefault("command:exit-auto", username, workedMin, seat, inCommand)
+}
+
+// CommandExitToday: key "command:exit-today"
+func CommandExitToday(username string, workedMin int, seat string, todayTime string) string {
+	return engine.TranslateDefault("command:exit-today", username, workedMin, seat, todayTime)
+}
+
+// CommandExitTotal: key "command:exit-total"
+func CommandExitTotal(username string, workedMin int, seat string, todayTime string, totalTime string) string {
+	return engine.TranslateDefault("command:exit-total", username, workedMin, seat, todayTime, totalTime)
+}
+
+// CommandExitStreak: key "command:exit-streak"
+func CommandExitStreak(username string, workedMin int, seat string, todayTime string, totalTime string, streakDays int) string {
+	return engine.TranslateDefault("command:exit-streak", username, workedMin, seat, todayTime, totalTime, streakDays)
+}
+
 // CommandUnused: key "command:unused"
 func CommandUnused(username string) string {
 	return engine.TranslateDefault("command:unused", username)

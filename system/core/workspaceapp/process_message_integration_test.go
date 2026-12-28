@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -16,6 +17,8 @@ import (
 	"cloud.google.com/go/firestore"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 
 	"app.modules/core/i18n"
 	"app.modules/core/repository"
@@ -247,7 +250,7 @@ func TestProcessMessageSessionFromEnterToExit(t *testing.T) {
 		{50, "!3", "@花 さんが席を移動しました🚶 2→3番席「国語」+40分（あと70分で自動退室）", "3番 work「国語」black-tea 入室12:50 退室14:00 状態12:50-14:00"},
 		{60, "!clear", "@花 さん、作業内容をリセットしました🧹（3番席）", "3番 work「」black-tea 入室12:50 退室14:00 状態12:50-14:00"},
 		{70, "!info", "@花 さん ［⏱️本日の作業時間：1時間0分］ ［📊累計作業時間：1時間0分］［🏃連続1日目］", "3番 work「」black-tea 入室12:50 退室14:00 状態12:50-14:00"},
-		{70, "!out", "@花 さんが退室しました🚪 （+ 20分、3番席）", ""},
+		{70, "!out", "@花 さんが退室しました🚪（+ 20分、3番席）今日の合計 1時間・累計 1時間", ""},
 		{75, "!out", "@花 さん、すでに退室しています（前回の退室時刻：13時10分）⏰", ""},
 		{80, "!more", "@花 さん、入室中のみ使えるコマンドです🚪", ""},
 	} {
@@ -650,7 +653,7 @@ func TestProcessMessageFailedCommitLeavesNothingAndCanBeRetried(t *testing.T) {
 		},
 		{
 			"!out", "DeleteSeat", chatViewer, chatViewer, viewerSeated,
-			"@花 さんが退室しました🚪 （+ 15分、2番席）",
+			"@花 さんが退室しました🚪（+ 15分、2番席）今日の合計 15分",
 			"なし | 2番 work「作業」12:00-12:15 900秒 | 2番 enter-room 12:00、2番 exit-room 12:15 | 2番 black-tea 12:00 | 累計900秒 本日900秒 既定0分 色なし 入室12:00 退室12:15",
 			nil, 0,
 		},
@@ -815,5 +818,140 @@ func TestAdjustMaxSeatsFixedShrinkExitsOnlyUsersBeyondLimit(t *testing.T) {
 	assert.Equal(t, 2, constants.MaxSeats)
 	assert.Equal(t, 4, constants.MemberMaxSeats)
 
-	assert.Equal(t, "@一般席の人 さんが退室しました🚪 （+ 15分、1番席）", r.mustSay(chatGeneral, "!out"))
+	assert.Contains(t, r.mustSay(chatGeneral, "!out"), "@一般席の人 さんが退室しました🚪（+ 15分、1番席）今日の合計")
+}
+
+// 退室の返事の今日の合計・累計・連続日数は、直後の !info と一致する。0時をまたぎ、休憩と席の移動をはさんでも変わらない。
+func TestProcessMessageExitTotalsMatchInfoRightAfter(t *testing.T) {
+	r := newChatRoom(t)
+	r.now = time.Date(2025, 10, 24, 22, 0, 0, 0, timeutil.JapanLocation())
+	for _, step := range []struct {
+		after          time.Duration
+		message, reply string
+	}{
+		{0, "!1 数学 min 300", ""},
+		{30 * time.Minute, "!out", "@花 さんが退室しました🚪（+ 30分、1番席）今日の合計 30分"},
+		{0, "!info", "@花 さん ［⏱️本日の作業時間：30分］ ［📊累計作業時間：30分］［🏃連続1日目］"},
+		{10 * time.Minute, "!1 数学 min 300", ""},
+		{20 * time.Minute, "!out", "@花 さんが退室しました🚪（+ 20分、1番席）今日の合計 50分・累計 50分"},
+		{10 * time.Minute, "!1 数学 min 300", ""}, // 23:10
+		{20 * time.Minute, "!break 15", ""},     // 23:30
+		{10 * time.Minute, "!resume", ""},       // 23:40
+		{5 * time.Minute, "!2", ""},             // 23:45
+		{40 * time.Minute, "!out", "@花 さんが退室しました🚪（+ 40分、2番席）今日の合計 25分・累計 1時間55分・連続2日目"}, // 0:25
+		{0, "!info", "@花 さん ［⏱️本日の作業時間：25分］ ［📊累計作業時間：1時間55分］［🏃連続2日目］"},
+	} {
+		r.now = r.now.Add(step.after)
+		reply := r.mustSay(chatViewer, step.message)
+		if step.reply != "" {
+			assert.Equal(t, step.reply, reply, step.message)
+		}
+	}
+}
+
+// exitTotalsFromInfo は、!info の返信に出た値から、退室の返事に添えるはずの文を作る。
+func exitTotalsFromInfo(t *testing.T, info string) string {
+	t.Helper()
+	m := regexp.MustCompile(`本日の作業時間：([^］]+)］ ［📊累計作業時間：([^］]+)］［🏃連続(\d+)日目］`).FindStringSubmatch(info)
+	require.NotNil(t, m, info)
+	short := func(s string) string { return strings.Replace(s, "時間0分", "時間", 1) }
+	totals := "今日の合計 " + short(m[1]) + "・累計 " + short(m[2])
+	if m[3] != "1" {
+		totals += "・連続" + m[3] + "日目"
+	}
+	return totals
+}
+
+// 日付の境目・日次処理・再試行のどれをはさんでも、退室の返事の値は直後の !info と一致する。
+func TestProcessMessageExitTotalsMatchInfoAroundMidnightAndRetry(t *testing.T) {
+	midnight := time.Date(2025, 10, 25, 0, 0, 0, 0, timeutil.JapanLocation())
+	at := func(r *chatRoom, now time.Time, message string) {
+		r.now = now
+		r.mustSay(chatViewer, message)
+	}
+	// 前の日に30分の記録がある人にする。
+	workedYesterday := func(r *chatRoom) {
+		at(r, midnight.Add(-3*time.Hour), "!1 min 300")
+		at(r, midnight.Add(-150*time.Minute), "!out")
+	}
+	reset := func(r *chatRoom) {
+		_, err := newDailyResetApp(r.repo, func() time.Time { return r.now }).ResetDailyTotalStudyTime(context.Background())
+		require.NoError(r.t, err)
+	}
+	for _, tt := range []struct {
+		name    string
+		prepare func(r *chatRoom) // 最後に r.now を、退室する時刻にする
+		want    string
+	}{
+		{"休憩のまま0時をまたぐ", func(r *chatRoom) {
+			workedYesterday(r)
+			at(r, midnight.Add(-40*time.Minute), "!1 min 300")
+			at(r, midnight.Add(-10*time.Minute), "!break 30")
+			r.now = midnight.Add(10 * time.Minute)
+		}, "今日の合計 0分・累計 1時間・連続2日目"},
+		{"日次処理の前", func(r *chatRoom) {
+			workedYesterday(r)
+			at(r, midnight.Add(time.Minute), "!1 min 300")
+			r.now = midnight.Add(21 * time.Minute)
+		}, "今日の合計 20分・累計 50分・連続2日目"},
+		{"日次処理の後", func(r *chatRoom) {
+			workedYesterday(r)
+			at(r, midnight.Add(time.Minute), "!1 min 300")
+			r.now = midnight.Add(2 * time.Minute)
+			reset(r)
+			r.now = midnight.Add(21 * time.Minute)
+		}, "今日の合計 20分・累計 50分・連続2日目"},
+		{"時計のずれで、記録する退室の時刻だけが翌日になる", func(r *chatRoom) {
+			workedYesterday(r)
+			at(r, midnight.Add(30*time.Second), "!1 min 300")
+			r.now = midnight.Add(-10 * time.Second)
+		}, "今日の合計 0分・累計 30分"},
+		{"再試行で、読んだ値が変わる", func(r *chatRoom) {
+			workedYesterday(r)
+			at(r, midnight.Add(time.Hour), "!1 min 300")
+			r.now = midnight.Add(80 * time.Minute)
+			attempts := 0
+			seatDeletingAttempt := false
+			repo := r.repo
+			repo.afterSeatFound = func() { seatDeletingAttempt = true }
+			repo.beforeAttempt = func(attempt int) {
+				if attempts == 1 && attempt == 2 {
+					_, err := repo.FirestoreControllerImplements.FirestoreClient().Collection(repository.USERS).Doc(chatViewer.id).
+						Update(context.Background(), []firestore.Update{{Path: "total-study-sec", Value: 7200}})
+					assert.NoError(r.t, err)
+				}
+			}
+			repo.afterAttempt = func(err error) error {
+				if err == nil && seatDeletingAttempt && attempts == 0 {
+					attempts++
+					return status.Error(codes.Aborted, "synthetic contention")
+				}
+				return err
+			}
+			r.t.Cleanup(func() { assert.Equal(r.t, 1, attempts, "退室が再試行されている") })
+		}, "今日の合計 20分・累計 2時間20分・連続2日目"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			r := newChatRoom(t)
+			r.t = t
+			tt.prepare(r)
+
+			exit := r.mustSay(chatViewer, "!out")
+			info := r.mustSay(chatViewer, "!info")
+
+			assert.True(t, strings.HasSuffix(exit, tt.want), exit)
+			assert.True(t, strings.HasSuffix(exit, "）"+exitTotalsFromInfo(t, info)), "%s / %s", exit, info)
+		})
+	}
+}
+
+// 席の移動も退室として記録するので、初めての入室で席を移った人には、最初の !out でも累計を添える。
+func TestProcessMessageFirstOutAfterSeatMoveShowsTotal(t *testing.T) {
+	r := newChatRoom(t)
+	r.mustSay(chatViewer, "!1 min 300")
+	r.now = r.now.Add(10 * time.Minute)
+	r.mustSay(chatViewer, "!2")
+	r.now = r.now.Add(20 * time.Minute)
+
+	assert.Equal(t, "@花 さんが退室しました🚪（+ 20分、2番席）今日の合計 30分・累計 30分", r.mustSay(chatViewer, "!out"))
 }
