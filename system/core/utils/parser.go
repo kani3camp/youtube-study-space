@@ -25,7 +25,7 @@ var (
 	hyphenOptionRegex = regexp.MustCompile(`^(min|m|order|o)-([+-]?[0-9０-９]+分?|on|off)?$`)
 
 	// orderCommandEqualRegex は、`!order=3` のように番号を `=` でつないだ注文の先頭。
-	orderCommandEqualRegex = regexp.MustCompile(`(?i)^` + OrderCommand + HalfWidthEqualSign)
+	orderCommandEqualRegex = regexp.MustCompile(`^! ?(?i:order)=`)
 
 	// workNameCommandRegex は、作業名を `work` なしで書けるコマンドの先頭。
 	workNameCommandRegex = regexp.MustCompile(`^[!/] ?(?i:in|work|w|change|[0-9]+) `)
@@ -63,7 +63,7 @@ func ParseCommandWithOptions(fullString string, isMember bool, opts ParseOptions
 
 	// NOTE: 2回整形すると結果が変わるため（`w w x`）、絵文字の置換後に1回だけ行う。
 	fullString = FormatStringToParse(fullString)
-	slog.Info("formatted string", "fullString", fullString)
+	slog.Info("formatted string", "fullString", strings.ReplaceAll(fullString, workNameWordMark, ""))
 
 	if strings.HasPrefix(fullString, CommandPrefix) || strings.HasPrefix(fullString, MemberCommandPrefix) {
 		slice := strings.Split(fullString, HalfWidthSpace)
@@ -312,14 +312,14 @@ func FormatStringToParse(fullString string) string {
 
 // markWorkNameWords は、`study in order to pass` の order のように後ろが数字でない時間・注文の語に、
 // オプションではなく作業名の語として読むための印を付ける。印は ParseMinWorkOrderOptions が外す。
-// `order=abc` のように `=` でつないだ語と、最後の語には付けない。
+// 最後の語にも付ける。`order=` や `order=abc` のように `=` か `-` を付けた語には付けない。
 func markWorkNameWords(s string) string {
 	if !workNameCommandRegex.MatchString(s) {
 		return s
 	}
 	words := strings.Split(s, HalfWidthSpace)
-	for i, word := range words[:len(words)-1] {
-		if !numberOptionValueRegex.MatchString(words[i+1]) {
+	for i, word := range words {
+		if i == len(words)-1 || !numberOptionValueRegex.MatchString(words[i+1]) {
 			words[i] = numberOptionNameRegex.ReplaceAllString(word, "${1}"+workNameWordMark+"${2}")
 		}
 	}

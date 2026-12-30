@@ -481,7 +481,7 @@ func TestProcessMessage_SeatNumberHint_NoGuidanceDoesNotConsumeLimit(t *testing.
 func TestProcessMessage_SeatNumberHint_NotForMinWithoutValue(t *testing.T) {
 	h := newSeatNumberHintHarness(t)
 
-	posts := h.sendOK(t, "!in 30 min")
+	posts := h.sendOK(t, "!in 30 min=")
 
 	require.Len(t, posts, 1, "入室の返信だけを返す: %q", posts)
 	assert.Contains(t, posts[0], "作業を始めました")

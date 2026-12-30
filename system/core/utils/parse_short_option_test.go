@@ -1,6 +1,8 @@
 package utils
 
 import (
+	"bytes"
+	"log/slog"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -41,6 +43,9 @@ func TestParseCommand_ShortFormIsSameAsLongForm(t *testing.T) {
 		"!in 数学 o=3":      "!in 数学 order 3",
 		"!in 数学 m +30":    "!in 数学 min 30",
 		"!in study o 3 m": "!in study order 3 min",
+		"！　ORDER＝3":       "!order 3",
+		"! order=3":       "!order 3",
+		"! Order=3":       "!order 3",
 	} {
 		assertSameCommand(t, want, input)
 	}
@@ -71,7 +76,7 @@ func TestParseCommand_OptionNameWithoutNumberIsWorkName(t *testing.T) {
 		"work=数学 min 30":              {IsWorkNameSet: true, WorkName: "数学", IsDurationMinSet: true, DurationMin: 30},
 		"work-m to n":                 {IsWorkNameSet: true, WorkName: "m to n"},
 		"work=order 3":                {IsWorkNameSet: true, IsOrderSet: true, OrderNum: 3},
-		"work=数学 order":               {IsWorkNameSet: true, WorkName: "数学"},
+		"work=数学 order":               {IsWorkNameSet: true, WorkName: "数学 order"},
 		"team work in order to win":   {IsWorkNameSet: true, WorkName: "team work in order to win"},
 		"m m 30":                      {IsWorkNameSet: true, WorkName: "m", IsDurationMinSet: true, DurationMin: 30},
 		"min order 3":                 {IsWorkNameSet: true, WorkName: "min", IsOrderSet: true, OrderNum: 3},
@@ -79,8 +84,16 @@ func TestParseCommand_OptionNameWithoutNumberIsWorkName(t *testing.T) {
 		"order 3 in order to pass":    {IsWorkNameSet: true, WorkName: "in order to pass", IsOrderSet: true, OrderNum: 3},
 		"study order 3 in the order":  {IsWorkNameSet: true, WorkName: "study", IsOrderSet: true, OrderNum: 3},
 		"order　of　magnitude　min＝30":   {IsWorkNameSet: true, WorkName: "order of magnitude", IsDurationMinSet: true, DurationMin: 30},
-		"数学 order":                    {IsWorkNameSet: true, WorkName: "数学"},
-		"数学 min":                      {IsWorkNameSet: true, WorkName: "数学"},
+		"数学 order":                    {IsWorkNameSet: true, WorkName: "数学 order"},
+		"order":                       {IsWorkNameSet: true, WorkName: "order"},
+		"min":                         {IsWorkNameSet: true, WorkName: "min"},
+		"o":                           {IsWorkNameSet: true, WorkName: "o"},
+		"w=min":                       {IsWorkNameSet: true, WorkName: "min"},
+		"30 min":                      {IsWorkNameSet: true, WorkName: "30 min"},
+		"数学 order=":                   {IsWorkNameSet: true, WorkName: "数学"},
+		"数学 min=":                     {IsWorkNameSet: true, WorkName: "数学"},
+		"数学 o-":                       {IsWorkNameSet: true, WorkName: "数学"},
+		"数学 min":                      {IsWorkNameSet: true, WorkName: "数学 min"},
 		"数学 o":                        {IsWorkNameSet: true, WorkName: "数学 o"},
 		"m":                           {IsWorkNameSet: true, WorkName: "m"},
 		"数学 w":                        {IsWorkNameSet: true, WorkName: "数学 w"},
@@ -158,4 +171,16 @@ func TestParseCommand_ShortFormDoesNotChangeOtherCommands(t *testing.T) {
 	}
 	got, _ := ParseCommand("!report o 3 in order to w", false)
 	assert.Equal(t, "!report o 3 in order to w", got.ReportOption.Message)
+}
+
+// 内部の印は、整形した発言のログに出さない。
+func TestParseCommand_LogDoesNotContainWorkNameMark(t *testing.T) {
+	var logs bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+
+	_, message := ParseCommand("!in study in order to pass", false)
+	assert.Empty(t, message)
+	assert.Contains(t, logs.String(), `fullString="!in study in order to pass"`)
 }
