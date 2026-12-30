@@ -115,7 +115,7 @@ func TestLiveStreamNoticesStartWithEnvironmentLabel(t *testing.T) {
 			run(healthy, 1)
 
 			for i, kind := range []string{
-				"配信中の枠がありません。異常が5分", "配信中の枠がありません。異常が35分", "正常に戻りました",
+				"配信中のライブ配信が見つかりません。異常が5分", "配信中のライブ配信が見つかりません。異常が35分", "正常に戻りました",
 				"監視ができていません", "監視を再開しました", "Bot が止まっているようです", "Bot がまた動き始めました",
 			} {
 				require.Greater(t, len(sent), i)

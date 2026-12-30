@@ -283,8 +283,8 @@ func TestReportBacksOffDuringLongOutage(t *testing.T) {
 	sent := w.run(noBroadcast, 5*24*60)
 
 	require.Len(t, sent, 10)
-	assert.Equal(t, "10:05 配信監視: 配信中の枠がありません。異常が5分続いています（12/17 10:00から）。続く間は間隔を空けて（次は約30分後）、直ったら1回知らせます。", sent[0])
-	assert.Equal(t, "10:35 配信監視: 配信中の枠がありません。異常が35分続いています（12/17 10:00から）。続く場合、次は約1時間後に知らせます。", sent[1])
+	assert.Equal(t, "10:05 配信監視: 配信中のライブ配信が見つかりません。異常が5分続いています（12/17 10:00から）。続く間は間隔を空けて（次は約30分後）、直ったら1回知らせます。", sent[0])
+	assert.Equal(t, "10:35 配信監視: 配信中のライブ配信が見つかりません。異常が35分続いています（12/17 10:00から）。続く場合、次は約1時間後に知らせます。", sent[1])
 	var times []string
 	for _, message := range sent {
 		times = append(times, message[:5])
@@ -323,7 +323,7 @@ func TestReportProblemChange(t *testing.T) {
 
 	require.Len(t, sent, 2)
 	assert.True(t, strings.HasPrefix(sent[0], "15:00 "), sent[0])
-	assert.Contains(t, sent[0], "配信中の枠がありません。異常が5時間0分続いています（12/17 10:00から）。続く場合、次は約30分後")
+	assert.Contains(t, sent[0], "配信中のライブ配信が見つかりません。異常が5時間0分続いています（12/17 10:00から）。続く場合、次は約30分後")
 	assert.True(t, strings.HasPrefix(sent[1], "15:30 "), sent[1])
 }
 
@@ -386,7 +386,7 @@ func TestReportCheckFailureDuringLongOutage(t *testing.T) {
 	t.Run("異常が続いていた", func(t *testing.T) {
 		sent := newOutage(t).run(noBroadcast, 60)
 		require.Len(t, sent, 1)
-		assert.Contains(t, sent[0], "監視を再開しました。配信中の枠がありません。")
+		assert.Contains(t, sent[0], "監視を再開しました。配信中のライブ配信が見つかりません。")
 	})
 	t.Run("直っていた", func(t *testing.T) {
 		sent := newOutage(t).run(healthy, 60)
@@ -423,7 +423,7 @@ func TestReportRetriesUndeliveredNotices(t *testing.T) {
 	w.sendErr = nil
 	sent := w.run(noBroadcast, 10)
 	require.Len(t, sent, 1)
-	assert.Contains(t, sent[0], "10:10 配信監視: 配信中の枠がありません。異常が10分続いています（12/17 10:00から）")
+	assert.Contains(t, sent[0], "10:10 配信監視: 配信中のライブ配信が見つかりません。異常が10分続いています（12/17 10:00から）")
 
 	w.sendErr = errSynthetic
 	w.run(healthy, 3)
@@ -440,7 +440,7 @@ func TestReportWhenStateCannotBeSaved(t *testing.T) {
 	assert.Empty(t, w.run(healthy, 5))
 	sent := w.run(noBroadcast, 3)
 	require.Len(t, sent, 3)
-	assert.Equal(t, "10:05 配信監視: 配信中の枠がありません。監視の記録を使えないため、続いた時間を確かめずに知らせています。記録できるまで、確認のたびに届くことがあります。", sent[0])
+	assert.Equal(t, "10:05 配信監視: 配信中のライブ配信が見つかりません。監視の記録を使えないため、続いた時間を確かめずに知らせています。記録できるまで、確認のたびに届くことがあります。", sent[0])
 
 	w.saveErr = nil
 	sent = w.run(noBroadcast, 30) // 保存できるようになったら、通常の間隔に戻る
@@ -455,7 +455,7 @@ func TestReportWhenStateCannotBeRead(t *testing.T) {
 	assert.Empty(t, w.run(healthy, 5))
 	sent := w.run(noBroadcast, 1)
 	require.Len(t, sent, 1)
-	assert.Contains(t, sent[0], "配信中の枠がありません。監視の記録を使えないため")
+	assert.Contains(t, sent[0], "配信中のライブ配信が見つかりません。監視の記録を使えないため")
 	assert.Zero(t, w.saves, "読めない回は記録を書き換えない")
 
 	w.readErr = nil
@@ -492,7 +492,7 @@ func TestReportDoesNotDuplicateNoticesWhenRunsOverlap(t *testing.T) {
 		w.afterNextRead = func() { w.check() }
 		sent := w.run(noBroadcast, 1)
 		require.Len(t, sent, 1)
-		assert.Contains(t, sent[0], "10:05 配信監視: 配信中の枠がありません。異常が5分続いています")
+		assert.Contains(t, sent[0], "10:05 配信監視: 配信中のライブ配信が見つかりません。異常が5分続いています")
 		assert.Equal(t, 1, w.state.Problem.Count, "遅れた回は、知らせた記録を上書きしない")
 
 		assert.Empty(t, w.run(noBroadcast, 20), "次のまとめまで、どちらの回からも届かない")
@@ -517,7 +517,7 @@ func TestReportDoesNotDuplicateNoticesWhenRunsOverlap(t *testing.T) {
 		}
 		checker := &LiveStreamChecker{repository: w, alertOwnerBot: w, now: func() time.Time { return w.now }}
 		before := len(w.sent)
-		checker.Report(t.Context(), CheckResult{problem: problemNoBroadcast, description: "配信中の枠がありません"})
+		checker.Report(t.Context(), CheckResult{problem: problemNoBroadcast, description: "配信中のライブ配信が見つかりません"})
 		sent := w.sent[before:]
 		require.Len(t, sent, 1)
 		assert.Contains(t, sent[0], "正常に戻りました")
@@ -545,7 +545,7 @@ func TestReportRetriesUndeliveredNoticeWhenAnotherRunUpdatesAnotherField(t *test
 	w.now = w.now.Add(time.Minute)
 	sent := w.run(noBroadcast, 1)
 	require.Len(t, sent, 1, "次の回に初報を送り直す")
-	assert.Contains(t, sent[0], "10:06 配信監視: 配信中の枠がありません。異常が6分続いています")
+	assert.Contains(t, sent[0], "10:06 配信監視: 配信中のライブ配信が見つかりません。異常が6分続いています")
 }
 
 // 記録が矛盾していたときの知らせを送れなかったら、送っている間にほかの回が別の欄を書き換えても、その知らせを送り直す。
@@ -568,7 +568,7 @@ func TestReportWithBrokenRecordRetriesUndeliveredNoticeWhenAnotherRunUpdatesAnot
 	w.now = w.now.Add(time.Minute)
 	sent := w.run(noBroadcast, 6)
 	require.Len(t, sent, 1, "知らせを送り直す")
-	assert.Contains(t, sent[0], "配信中の枠がありません")
+	assert.Contains(t, sent[0], "配信中のライブ配信が見つかりません")
 }
 
 // 送れなかった通知の記録を戻すとき、送っている間にほかの回が後の時刻で保存していたら、保存の時刻を前に戻さない。
@@ -618,7 +618,7 @@ func TestReportDiscardsInconsistentState(t *testing.T) {
 			w.state = state
 			sent := w.run(noBroadcast, 20)
 			require.Len(t, sent, 1)
-			assert.Contains(t, sent[0], "10:00 配信監視: 配信中の枠がありません。監視の記録を使えないため")
+			assert.Contains(t, sent[0], "10:00 配信監視: 配信中のライブ配信が見つかりません。監視の記録を使えないため")
 
 			w = newWatch(t)
 			w.state = state
@@ -667,7 +667,7 @@ func TestReportLeavesTimeToSendAndSaveWhenStateReadHangs(t *testing.T) {
 		defer cancel()
 		checker := &LiveStreamChecker{repository: w, alertOwnerBot: w, now: func() time.Time { return w.now }}
 
-		checker.Report(ctx, CheckResult{problem: problemNoBroadcast, description: "配信中の枠がありません"})
+		checker.Report(ctx, CheckResult{problem: problemNoBroadcast, description: "配信中のライブ配信が見つかりません"})
 
 		require.Len(t, w.sent, 1)
 		assert.Equal(t, 5*time.Second-stateTimeout-stateSaveReserve, w.sendTimeLeft)
