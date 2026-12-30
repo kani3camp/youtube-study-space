@@ -67,6 +67,7 @@ func (app *WorkspaceApp) enterOrMoveSeat(ctx context.Context, inOption *utils.In
 	var timeReadingNotice string // 時間を読み取って入室したことと、直し方
 	var memberRoomHint string    // メンバー限定ルームの案内
 	var exitDueNotice string     // 退室の時刻に達した席での、続ける方法の案内
+	var firstEntryCounts firstChatWelcomeCounts
 	result := usecase.Result{}
 	systemMoveSkipped := false
 	isTargetMemberSeat := inOption.IsMemberSeat
@@ -85,6 +86,7 @@ func (app *WorkspaceApp) enterOrMoveSeat(ctx context.Context, inOption *utils.In
 		replyMessage = ""
 		timeReadingNotice = ""
 		exitDueNotice = ""
+		firstEntryCounts = nil
 		result = usecase.Result{}
 		systemMoveSkipped = false
 		option := copyInOption(inOption)
@@ -395,6 +397,7 @@ func (app *WorkspaceApp) enterOrMoveSeat(ctx context.Context, inOption *utils.In
 			if err != nil {
 				return fmt.Errorf("in enterRoom(): %w", err)
 			}
+			firstEntryCounts = app.firstEntryCounts(userDoc, jstNow)
 			result.Add(usecase.SeatEntered{
 				SeatID:       option.SeatID,
 				IsMemberSeat: isTargetMemberSeat,
@@ -443,6 +446,9 @@ func (app *WorkspaceApp) enterOrMoveSeat(ctx context.Context, inOption *utils.In
 	posted := app.sendLiveChatReply(ctx, replyMessage, app.LiveChatBot.PostMessage)
 	if posted && memberRoomHint != "" {
 		app.memberRoomHints.recordPosted(ctx)
+	}
+	if txErr == nil {
+		app.recordFirstChatWelcomeCounts(ctx, firstEntryCounts)
 	}
 	return txErr
 }

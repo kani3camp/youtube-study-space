@@ -101,12 +101,12 @@ func (app *WorkspaceApp) IsUserInRoom(ctx context.Context, tx *firestore.Transac
 	return isInMemberRoom, isInGeneralRoom, nil
 }
 
-func (app *WorkspaceApp) CreateUser(ctx context.Context, tx *firestore.Transaction) error {
+func (app *WorkspaceApp) CreateUser(ctx context.Context, tx *firestore.Transaction, registeredAt time.Time) error {
 	slog.Info(utils.NameOf(app.CreateUser))
 	userData := repository.UserDoc{
 		DailyTotalStudySec: 0,
 		TotalStudySec:      0,
-		RegistrationDate:   app.currentTime(),
+		RegistrationDate:   registeredAt,
 	}
 	if err := app.Repository.CreateUser(ctx, tx, app.ProcessedUserID, userData); err != nil {
 		return fmt.Errorf("create user: %w", err)

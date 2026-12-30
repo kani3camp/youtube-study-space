@@ -20,6 +20,17 @@ const ( // TODO: ~~CollectionName, DocProperty~~に変更
 	SystemConstantsConfigDocName = "constants"
 	LiveStreamWatchStateDocName  = "live-stream-watch-state"
 	WorkNameTrendDocName         = "work-name-trend"
+	// FirstChatWelcomeCountsDocName は、初めての発言への案内と初めての入室の、日ごとの合計だけを持つ文書。
+	FirstChatWelcomeCountsDocName = "first-chat-welcome-counts"
+
+	// FirstChatWelcomeCountsDocName の文書の項目。日付ごとに、下の件数を持つ。
+	FirstChatWelcomeDaysDocProperty = "days"
+	WelcomeTargetCount              = "welcome-target"          // 案内の対象のうち、出す組
+	WelcomeHoldoutCount             = "welcome-holdout"         // 案内の対象のうち、出さない組
+	WelcomePostedCount              = "welcome-posted"          // 案内を投稿できた数
+	WelcomeTargetEnteredCount       = "welcome-target-entered"  // 出す組の、登録から24時間以内の初めての入室
+	WelcomeHoldoutEnteredCount      = "welcome-holdout-entered" // 出さない組の、登録から24時間以内の初めての入室
+	FirstEntriesCount               = "first-entries"           // 初めての入室の合計
 
 	PublishedAtDocProperty = "published-at"
 	TakenAtDocProperty     = "taken-at"

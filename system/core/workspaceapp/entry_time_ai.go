@@ -64,6 +64,8 @@ type EntryTimeResult struct {
 type processedUser struct {
 	id, displayName, profileImageURL string
 	isModeratorOrOwner, isMember     bool
+	// justRegistered は、その発言で本人を新規登録したか。答えを待った入室も、済ませる場面の発言ではなく、入室を頼んだ発言のものを使う。
+	justRegistered bool
 }
 
 func (app *WorkspaceApp) processedUser() processedUser {
@@ -73,6 +75,7 @@ func (app *WorkspaceApp) processedUser() processedUser {
 		profileImageURL:    app.ProcessedUserProfileImageURL,
 		isModeratorOrOwner: app.ProcessedUserIsModeratorOrOwner,
 		isMember:           app.ProcessedUserIsMember,
+		justRegistered:     app.processedUserJustRegistered,
 	}
 }
 
@@ -82,6 +85,7 @@ func (app *WorkspaceApp) setProcessedUser(user processedUser) {
 	app.ProcessedUserProfileImageURL = user.profileImageURL
 	app.ProcessedUserIsModeratorOrOwner = user.isModeratorOrOwner
 	app.ProcessedUserIsMember = user.isMember
+	app.processedUserJustRegistered = user.justRegistered
 }
 
 // StartEntryTimeAI は、環境変数が on のときだけ、作業名に書かれた時間を AI に読ませる機能を有効にする。

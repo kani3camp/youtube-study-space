@@ -8,6 +8,7 @@
 | CI / Terraform / Deploy / Operation workflow の構成と移行 | [workflow設計](development/ci-cd-workflows.md) |
 | 座席外観 V2 の互換移行 | [導入手順](development/seat-appearance-v2-rollout.md) |
 | 退室の返事の文を半分の人で比べる試し | [分け方・集計・終わらせる条件](development/exit-reply-comparison.md) |
+| 初めての発言への案内の件数の記録 | [数えるもの・読み方・消す条件](development/first-chat-welcome-counts.md) |
 | 広報・SNS・サムネイル制作 | [デザイン指針](design/DESIGN.md) |
 | MyPage の API・集計・認証の仕様 | [MyPage](mypage/README.md) |
 | MyPage の配備・公開条件・復旧 | [配備手順](mypage/release/README.md) |
