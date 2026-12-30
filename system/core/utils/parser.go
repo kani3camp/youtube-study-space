@@ -28,23 +28,18 @@ var (
 	orderCommandEqualRegex = regexp.MustCompile(`(?i)^` + OrderCommand + HalfWidthEqualSign)
 
 	// workNameCommandRegex は、作業名を `work` なしで書けるコマンドの先頭。
-	workNameCommandRegex = regexp.MustCompile(workNameCommandPattern)
+	workNameCommandRegex = regexp.MustCompile(`^[!/] ?(?i:in|work|w|change|[0-9]+) `)
 
-	// workOptionFirstRegex は、作業名を `work=` などで明示した発言の先頭。前に時間と注文があってもよい。
-	workOptionFirstRegex = regexp.MustCompile(
-		workNameCommandPattern + `(?:(?:min|m|order|o)[ =-] ?[+-]?[0-9０-９][^ ]* )*(?:work|w)(?:[ =-]|$)`)
+	// numberOptionNameRegex は、時間か注文のオプション名だけの語。`w=order to pass` のように、作業名のオプションにつながっていてもよい。
+	numberOptionNameRegex = regexp.MustCompile(`^((?:work|w)[=-])?(min|m|order|o)$`)
 
 	// numberOptionValueRegex は、時間か注文の値として読む語の先頭。
 	// `３`・`30分`・`=3`・`-` は値として読めないが、作業名にせず、書き方の誤りとして案内するために含める。
 	numberOptionValueRegex = regexp.MustCompile(`^(?:=|[+-]?[0-9０-９]|-$)`)
 )
 
-const (
-	workNameCommandPattern = `^[!/] ?(?i:in|work|w|change|[0-9]+) `
-
-	// workNameWordMark は、オプション名と同じつづりの、作業名の語の先頭に付ける印。発言には現れない制御文字を使う。
-	workNameWordMark = "\x00"
-)
+// workNameWordMark は、オプション名と同じつづりの、作業名の語の先頭に付ける印。発言には現れない制御文字を使う。
+const workNameWordMark = "\x00"
 
 // ParseCommand コマンドを解析
 func ParseCommand(fullString string, isMember bool) (*CommandDetails, string) {
@@ -317,18 +312,15 @@ func FormatStringToParse(fullString string) string {
 
 // markWorkNameWords は、`study in order to pass` の order のように後ろが数字でない時間・注文の語に、
 // オプションではなく作業名の語として読むための印を付ける。印は ParseMinWorkOrderOptions が外す。
-// `order=abc` のように `=` でつないだ語と、最後の語、`work=` などで明示した作業名の中の語には付けない。
+// `order=abc` のように `=` でつないだ語と、最後の語には付けない。
 func markWorkNameWords(s string) string {
-	if !workNameCommandRegex.MatchString(s) || workOptionFirstRegex.MatchString(s) {
+	if !workNameCommandRegex.MatchString(s) {
 		return s
 	}
 	words := strings.Split(s, HalfWidthSpace)
 	for i, word := range words[:len(words)-1] {
-		switch word {
-		case TimeOptionKey, "m", OrderOptionKey, "o":
-			if !numberOptionValueRegex.MatchString(words[i+1]) {
-				words[i] = workNameWordMark + word
-			}
+		if !numberOptionValueRegex.MatchString(words[i+1]) {
+			words[i] = numberOptionNameRegex.ReplaceAllString(word, "${1}"+workNameWordMark+"${2}")
 		}
 	}
 	return strings.Join(words, HalfWidthSpace)
