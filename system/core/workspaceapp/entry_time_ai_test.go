@@ -598,7 +598,7 @@ func TestEntryTimeAI_EveryOrderOfAnswerMessagesAndStop(t *testing.T) {
 		{"会話", say("よろしくお願いします"), fromA((*waitingEntryModel).settleIfAnswered)},
 		{"会話(失敗)", sayFailing("よろしくお願いします"), nothing},
 		{"知らないコマンド", say("!よろしく"), fromA((*waitingEntryModel).settleIfAnswered)},
-		{"誤った入室", say("!in min abc"), fromA((*waitingEntryModel).settleIfAnswered)},
+		{"誤った入室", say("!in min=abc"), fromA((*waitingEntryModel).settleIfAnswered)},
 		{"退室", say("!out"), fromA(func(m *waitingEntryModel) { m.settle(); m.seat = "" })},
 		{"退室(失敗)", sayFailing("!out"), fromA(func(m *waitingEntryModel) { m.waiting = false })},
 		{"別の入室", say("!in 簿記"), fromA(func(m *waitingEntryModel) {
@@ -694,7 +694,7 @@ func TestEntryTimeAI_BlockedEntryIsIgnoredEvenIfBanFails(t *testing.T) {
 func TestEntryTimeAI_RateLimitedEntryIsNotAsked(t *testing.T) {
 	runEntryTimeTest(t, func(t *testing.T, h *entryTimeHarness) {
 		for range generalCommandRate.burst - 1 {
-			h.say(t, viewerA, "!in min abc")
+			h.say(t, viewerA, "!in min=abc")
 		}
 		h.say(t, viewerA, "!in 漢検 35分")
 		h.posts = nil

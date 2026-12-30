@@ -26,6 +26,7 @@ const (
 	OrderCommand      = "!order"
 	OrderClearCommand = "!order -"
 	WorkCommand       = "!work"
+	WorkShortCommand  = "!w"
 	ClearCommand      = "!clear"
 	ClearShortCommand = "!clr"
 
@@ -33,9 +34,10 @@ const (
 	CheckCommand = "!check"
 	BlockCommand = "!block"
 
-	MemberInCommand     = "/in"
-	MemberInZeroCommand = "/0"
-	MemberWorkCommand   = "/work"
+	MemberInCommand        = "/in"
+	MemberInZeroCommand    = "/0"
+	MemberWorkCommand      = "/work"
+	MemberWorkShortCommand = "/w"
 
 	MemberKickCommand  = "/kick"
 	MemberCheckCommand = "/check"
@@ -66,7 +68,8 @@ const (
 	OrderString        = "Order"
 	OrderClearString   = "OrderClr"
 
-	WorkNameOptionKey = "work"
+	WorkNameOptionKey      = "work"
+	WorkNameShortOptionKey = "w"
 
 	TimeOptionPrefix = "min="
 	TimeOptionKey    = "min"

@@ -52,7 +52,7 @@ func TestProcessMessage_IgnoresRemainingMessagesOfBlockedUser(t *testing.T) {
 			assert.False(t, handled("user_a", "荒らしの発言", false))
 			assert.False(t, handled("user_a", "!kick 1", false))
 			assert.True(t, handled("user_b", "!kick 1", false), "ほかの人の発言は処理する")
-			assert.True(t, handled("user_a", "!in min abc", true), "モデレーターの発言は処理する")
+			assert.True(t, handled("user_a", "!in min=abc", true), "モデレーターの発言は処理する")
 
 			// 対象になったままの人がもう一度一致したら、ブロックを試み直し、その時点から数え直す。
 			h.now = h.now.Add(recentBlockDuration - time.Second)

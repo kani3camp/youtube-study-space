@@ -23,7 +23,7 @@ func FuzzParseCommand(f *testing.F) {
 	f.Cleanup(func() { slog.SetDefault(previous) })
 	for _, seed := range []string{
 		"", "!", "おはよう! in", "in 117", "!in 数学 min=60 order=3", "！in　w＝英語　m＝30", "!54数学", "／３ w-공부", "!-5", "!out",
-		"!in min 99999999999999999999", "!break 10 20", "!my color=白 m", "!report め w せ", "!in \u202eשלום\u200b👨‍👩‍👧‍👦 か\u3099", "!in\tm=5\nw=a",
+		"!in min 99999999999999999999", "!break 10 20", "!my color=白 m", "!report め w せ", "!in study in order to m w", "!order=3", "!in \u202eשלום\u200b👨‍👩‍👧‍👦 か\u3099", "!in\tm=5\nw=a",
 		TestEmojiIn0 + TestEmoji360Min0, "やあ" + TestEmojiOut0, ":_name:", "!in \xff\x00",
 	} {
 		f.Add(seed)

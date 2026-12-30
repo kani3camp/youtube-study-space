@@ -89,10 +89,10 @@ func TestProcessMessage_CommandRateLimit_IgnoresOnlyTheExcess(t *testing.T) {
 
 	for i := range generalCommandRate.burst {
 		// 書き方を誤ったコマンドも、案内を返信するため同じ枠で数える。
-		h.assertAccepted(t, "user_a", []string{rateTestCommand, "!in min abc"}[i%2])
+		h.assertAccepted(t, "user_a", []string{rateTestCommand, "!in min=abc"}[i%2])
 	}
 	h.assertIgnored(t, "user_a", rateTestCommand)
-	h.assertIgnored(t, "user_a", "!in min abc")
+	h.assertIgnored(t, "user_a", "!in min=abc")
 	h.assertAccepted(t, "user_b", rateTestCommand)
 
 	// 1分に1回ずつ戻る。無視した分は、戻りを遅らせない。

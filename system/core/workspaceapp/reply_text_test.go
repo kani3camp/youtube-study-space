@@ -64,7 +64,7 @@ func TestProcessMessage_ReplyText(t *testing.T) {
 		{msg: "!my foo", want: "オプションが正しく指定されているか確認してください🙏"},
 		{msg: "!my min=", want: "デフォルト作業時間をリセットしました🔄"},
 		{msg: "!my color=虹", want: "color=には設定したい色の名前を指定してください（リセット時は空欄）。設定できる色の名前は https://youtube-study-space.notion.site/f4366038a5de4fe1957bfbfa93fd1ebb?v=4dcfe9a135d54615a84083b9dd3d7f5f をご覧ください🎨"},
-		{msg: "!change min", seat: work(60), want: "オプションを指定してください✏️"},
+		{msg: "!change min=", seat: work(60), want: "オプションを指定してください✏️"},
 		{msg: "!change min=20", seat: work(60), want: "すでに20分以上入室しているため変更できません。現在の入室時間（30分）より長い時間を指定してください（自動退室まで残り60分）⏱️"},
 		{msg: "!change min=5", seat: rest(60), want: "すでに5分以上休憩しているため変更できません。現在の休憩時間（10分）より長い時間を指定してください（作業再開まで残り10分）☕"},
 		{msg: "!change 数学", seat: work(0), want: "作業内容を\"数学\"に更新しました✍️（3番席）まもなく自動で退室します。続けるなら !more"},
