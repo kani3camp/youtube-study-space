@@ -48,7 +48,7 @@ func TestDetectSeatNumberHint(t *testing.T) {
 		{name: "in_number_then_min_equals_without_value", message: "!in 30 min="},
 		{name: "in_number_then_order_and_min_without_value", message: "!in 30 order 3 min"},
 		{name: "member_in_number_then_min_without_value", message: "/in 3 min"},
-		{name: "in_invalid_min", message: "!in 117 min abc"},
+		{name: "in_invalid_min", message: "!in 117 min=abc"},
 		{name: "seat_number_command", message: "!117"},
 		{name: "member_seat_number_command", message: "/3"},
 		{name: "other_command", message: "!change 117"},

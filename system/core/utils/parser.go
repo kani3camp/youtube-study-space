@@ -23,6 +23,27 @@ var (
 	// 全角の数字と `分` は値として読めないが、作業名にせず、時間や番号の書き方の誤りとして案内するために含める。
 	// on と off は、`!my min-off` の取り消しとして読む。
 	hyphenOptionRegex = regexp.MustCompile(`^(min|m|order|o)-([+-]?[0-9０-９]+分?|on|off)?$`)
+
+	// orderCommandEqualRegex は、`!order=3` のように番号を `=` でつないだ注文の先頭。
+	orderCommandEqualRegex = regexp.MustCompile(`(?i)^` + OrderCommand + HalfWidthEqualSign)
+
+	// workNameCommandRegex は、作業名を `work` なしで書けるコマンドの先頭。
+	workNameCommandRegex = regexp.MustCompile(workNameCommandPattern)
+
+	// workOptionFirstRegex は、作業名を `work=` などで明示した発言の先頭。前に時間と注文があってもよい。
+	workOptionFirstRegex = regexp.MustCompile(
+		workNameCommandPattern + `(?:(?:min|m|order|o)[ =-] ?[+-]?[0-9０-９][^ ]* )*(?:work|w)(?:[ =-]|$)`)
+
+	// numberOptionValueRegex は、時間か注文の値として読む語の先頭。
+	// `３`・`30分`・`=3`・`-` は値として読めないが、作業名にせず、書き方の誤りとして案内するために含める。
+	numberOptionValueRegex = regexp.MustCompile(`^(?:=|[+-]?[0-9０-９]|-$)`)
+)
+
+const (
+	workNameCommandPattern = `^[!/] ?(?i:in|work|w|change|[0-9]+) `
+
+	// workNameWordMark は、オプション名と同じつづりの、作業名の語の先頭に付ける印。発言には現れない制御文字を使う。
+	workNameWordMark = "\x00"
 )
 
 // ParseCommand コマンドを解析
@@ -64,9 +85,9 @@ func ParseCommandWithOptions(fullString string, isMember bool, opts ParseOptions
 			return ParseIn(argStr, true, false, 0)
 		case InCommand:
 			return ParseIn(argStr, false, false, 0)
-		case MemberWorkCommand:
+		case MemberWorkCommand, MemberWorkShortCommand:
 			return ParseIn(argStr, true, false, 0)
-		case WorkCommand:
+		case WorkCommand, WorkShortCommand:
 			return ParseIn(argStr, false, false, 0)
 		case OutCommand:
 			return &CommandDetails{
@@ -259,6 +280,9 @@ func FormatStringToParse(fullString string) string {
 	// タブなどで区切ったオプションも読めるよう、先に空白をそろえる。
 	fullString = strings.Join(strings.Fields(fullString), HalfWidthSpace)
 
+	fullString = orderCommandEqualRegex.ReplaceAllString(fullString, OrderCommand+HalfWidthSpace)
+	fullString = markWorkNameWords(fullString)
+
 	// work=やmin=のようなオプションで=を空白に変換。
 	fullString = strings.ReplaceAll(fullString, " work=", " work ")
 	fullString = strings.ReplaceAll(fullString, " min=", " min ")
@@ -289,6 +313,25 @@ func FormatStringToParse(fullString string) string {
 	}
 
 	return fullString
+}
+
+// markWorkNameWords は、`study in order to pass` の order のように後ろが数字でない時間・注文の語に、
+// オプションではなく作業名の語として読むための印を付ける。印は ParseMinWorkOrderOptions が外す。
+// `order=abc` のように `=` でつないだ語と、最後の語、`work=` などで明示した作業名の中の語には付けない。
+func markWorkNameWords(s string) string {
+	if !workNameCommandRegex.MatchString(s) || workOptionFirstRegex.MatchString(s) {
+		return s
+	}
+	words := strings.Split(s, HalfWidthSpace)
+	for i, word := range words[:len(words)-1] {
+		switch word {
+		case TimeOptionKey, "m", OrderOptionKey, "o":
+			if !numberOptionValueRegex.MatchString(words[i+1]) {
+				words[i] = workNameWordMark + word
+			}
+		}
+	}
+	return strings.Join(words, HalfWidthSpace)
 }
 
 // splitHyphenOptions は、`min-30` や `o-3` のような語の `-` を空白に変え、オプション名と値に分ける。
@@ -728,16 +771,22 @@ func ParseWorkNameOption(argText string) WorkNameOption {
 		}
 	}
 
-	// `workshop` のような作業名を途中で切らないよう、最初の語が work そのもののときだけオプション名として外す。
+	// `workshop` のような作業名を途中で切らないよう、最初の語が work か w そのもののときだけオプション名として外す。
 	workName := argText
-	if fields[0] == WorkNameOptionKey {
-		workName = strings.TrimSpace(strings.TrimPrefix(argText, WorkNameOptionKey))
+	if isWorkNameOptionKey(fields[0]) {
+		workName = strings.TrimSpace(strings.TrimPrefix(argText, fields[0]))
 	}
 
 	return WorkNameOption{
 		IsWorkNameSet: true,
 		WorkName:      workName,
 	}
+}
+
+// isWorkNameOptionKey は、作業名のオプション名かを返す。
+// NOTE: 後ろに語が続く w は整形で work に変わるため、w のまま届くのは最後の語（`!change w`）か、`w w` の2つ目。
+func isWorkNameOptionKey(field string) bool {
+	return field == WorkNameOptionKey || field == WorkNameShortOptionKey
 }
 
 func ParseMinWorkOrderOptions(argStr string) (*MinWorkOrderOption, string) {
@@ -786,7 +835,7 @@ func ParseMinWorkOrderOptions(argStr string) (*MinWorkOrderOption, string) {
 			currentMode = Min
 		} else if field == OrderOptionKey && !options.IsOrderSet {
 			currentMode = Order
-		} else if field == WorkNameOptionKey && !options.IsWorkNameSet {
+		} else if isWorkNameOptionKey(field) && !options.IsWorkNameSet {
 			currentMode = Work
 			options.IsWorkNameSet = true // リセット（空文字）の場合もあるので、ここでセット
 		} else if !options.IsWorkNameSet {
@@ -796,7 +845,7 @@ func ParseMinWorkOrderOptions(argStr string) (*MinWorkOrderOption, string) {
 		}
 	}
 
-	options.WorkName = strings.TrimSpace(options.WorkName)
+	options.WorkName = strings.TrimSpace(strings.ReplaceAll(options.WorkName, workNameWordMark, ""))
 
 	return &options, ""
 }
