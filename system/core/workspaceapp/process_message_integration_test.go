@@ -345,6 +345,43 @@ func TestProcessMessageSuggestsOutOnlyOnFirstEntry(t *testing.T) {
 	}
 }
 
+// 登録から24時間以内の初めての入室は、保存された登録の時刻から判定し、日ごとの合計だけを残す。利用者の文書の項目は増やさない。
+func TestProcessMessageRecordsFirstChatWelcomeCounts(t *testing.T) {
+	r := newChatRoom(t)
+	written := make(chan error, 1)
+	r.app.addFirstChatWelcomeCounts = func(ctx context.Context, itemsByDay map[string][]string) error {
+		err := r.repo.AddFirstChatWelcomeCounts(ctx, itemsByDay)
+		written <- err
+		return err //nolint:wrapcheck // 結果をそのまま返す。
+	}
+	recorded := func(user chatUser, message string) {
+		t.Helper()
+		_, err := r.say(user, message)
+		require.NoError(t, err)
+		require.NoError(t, <-written)
+	}
+	target := chatUser{id: firstChatTargetUserA, name: "出す組の人"}
+	holdout := chatUser{id: firstChatHoldoutUser, name: "出さない組の人"}
+	ref := r.repo.FirestoreClient().Collection(repository.CONFIG).Doc(repository.FirstChatWelcomeCountsDocName)
+
+	r.now = time.Date(2025, 10, 24, 23, 0, 0, 123456789, timeutil.JapanLocation())
+	recorded(target, "こんにちは")
+	r.now = r.now.Add(time.Minute)
+	recorded(holdout, "こんにちは")
+	r.now = r.now.Add(2 * time.Hour)
+	recorded(target, "!1")
+	r.now = r.now.Add(24 * time.Hour)
+	recorded(holdout, "!2")
+
+	doc, err := ref.Get(context.Background())
+	require.NoError(t, err)
+	assert.Equal(t, map[string]any{"days": map[string]any{
+		"2025-10-24": map[string]any{"welcome-target": int64(1), "welcome-posted": int64(1), "welcome-holdout": int64(1), "welcome-target-entered": int64(1)},
+		"2025-10-25": map[string]any{"first-entries": int64(1)},
+		"2025-10-26": map[string]any{"first-entries": int64(1)},
+	}}, doc.Data())
+}
+
 // メンバー限定ルームの案内は、メンバーが一般席へ新しく入室したときだけ、30日に1回まで足す。
 // 初めての入室では退室の方法を優先し、席の移動とメンバー席への入室では出さない。
 func TestProcessMessageSuggestsMemberRoomToMemberInGeneralSeat(t *testing.T) {

@@ -47,6 +47,8 @@ type WorkspaceApp struct {
 	ProcessedUserProfileImageURL    string
 	ProcessedUserIsModeratorOrOwner bool
 	ProcessedUserIsMember           bool
+	// processedUserJustRegistered は、処理中の発言で本人を新規登録したか。
+	processedUserJustRegistered bool
 
 	SortedMenuItems []repository.MenuDoc // メニューコードで昇順ソートして格納
 	// menuNotLoaded は、メニューを読まずに作った（NewWorkspaceAppWithoutMenu）ことを表す。メニューが0件であることと区別する。
@@ -58,6 +60,8 @@ type WorkspaceApp struct {
 	missingPrefixHints replylimit.Limiter
 	// firstChatWelcomes は、初めての発言への案内の返信頻度を制限する（メモリ上のみ）。付け忘れの案内とは枠を分ける。
 	firstChatWelcomes replylimit.Limiter
+	// addFirstChatWelcomeCounts は、初めての発言への案内と初めての入室の件数を、日ごとの合計に足す。nil のときは記録しない。
+	addFirstChatWelcomeCounts func(ctx context.Context, itemsByDay map[string][]string) error
 	// memberRoomHints は、一般席に入室したメンバーへの、メンバー限定ルームの案内の頻度を制限し、回数を数える（メモリ上のみ）。
 	memberRoomHints memberRoomHints
 
@@ -317,6 +321,8 @@ func buildWorkspaceApp(ctx context.Context, check constantsCheck, menu menuRequi
 		menuNotLoaded:      menu == menuNotRequired,
 		nowFunc:            nil,
 
+		addFirstChatWelcomeCounts: firestoreController.AddFirstChatWelcomeCounts,
+
 		transferCollectionHistoryFunc: nil,
 	}, nil
 }
@@ -436,6 +442,7 @@ func (app *WorkspaceApp) SetProcessedUser(userID string, userDisplayName string,
 	app.ProcessedUserProfileImageURL = userProfileImageURL
 	app.ProcessedUserIsModeratorOrOwner = isChatModerator || isChatOwner
 	app.ProcessedUserIsMember = isChatMember
+	app.processedUserJustRegistered = false
 }
 
 func (app *WorkspaceApp) CloseFirestoreClient() {
@@ -650,10 +657,11 @@ func (app *WorkspaceApp) ProcessMessage(
 
 	// 初回の利用の場合はユーザーデータを初期化
 	var user repository.UserDoc
+	// registeredAt は、この発言で登録した時刻。登録していなければゼロ値。
 	// トランザクションが再試行されたときは、最後に成功した試行の登録結果だけを使う。
-	userCreated := false
+	var registeredAt time.Time
 	txErr := app.RunTransaction(ctx, func(ctx context.Context, tx *firestore.Transaction) error {
-		userCreated = false
+		registeredAt = time.Time{}
 		var isRegistered bool
 		var err error
 		user, isRegistered, err = app.readUserIfRegistered(ctx, tx)
@@ -661,10 +669,11 @@ func (app *WorkspaceApp) ProcessMessage(
 			return fmt.Errorf("in readUserIfRegistered(): %w", err)
 		}
 		if !isRegistered {
-			if err := app.CreateUser(ctx, tx); err != nil {
+			now := app.currentTime()
+			if err := app.CreateUser(ctx, tx, now); err != nil {
 				return fmt.Errorf("in CreateUser(): %w", err)
 			}
-			userCreated = true
+			registeredAt = now
 		}
 		return nil
 	})
@@ -673,6 +682,7 @@ func (app *WorkspaceApp) ProcessMessage(
 		app.MessageToLiveChat(ctx, i18nmsg.CommandError(app.ProcessedUserDisplayName))
 		return fmt.Errorf("in RunTransaction(): %w", txErr)
 	}
+	app.processedUserJustRegistered = !registeredAt.IsZero()
 
 	// この発言より先に答えが届いていた入室を済ませる。
 	// NOTE: この発言で待ちを取りやめる処理（ブロック・退室の失敗）より後に置く。先に済ませると、取りやめるはずの人が入室する。
@@ -688,8 +698,8 @@ func (app *WorkspaceApp) ProcessMessage(
 	// 初めての人の発言には、書き間違いの案内の対象でなければ、入室の仕方を 1 回だけ返す。
 	if commandDetails.CommandType == utils.NotCommand {
 		matchedRule := app.replyMissingPrefixHint(ctx, commandString)
-		if userCreated && !matchedRule && !ngWordFlagged {
-			app.replyFirstChatWelcome(ctx)
+		if app.processedUserJustRegistered && !matchedRule && !ngWordFlagged {
+			app.replyFirstChatWelcome(ctx, registeredAt)
 		}
 		app.submitChatHintJudge(commandString, matchedRule, ngWordFlagged)
 		return nil

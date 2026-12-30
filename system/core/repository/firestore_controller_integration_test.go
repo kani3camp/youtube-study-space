@@ -875,3 +875,35 @@ func TestFirestoreRepository_BotActiveAtAdvancesOnlyWithPolling(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, repository.LiveChatPosition{LiveChatID: "new-chat", PageToken: ""}, got)
 }
+
+// 初めての発言への案内の件数は、日付と項目ごとに積み上がり、ほかの日と項目の値を変えない。
+func TestFirestoreRepository_AddFirstChatWelcomeCounts(t *testing.T) {
+	integrationtest.RequireFirestoreEmulator(t)
+	integrationtest.ResetFirestore(t)
+	controller := newTestRepository(t)
+	ctx := context.Background()
+	add := func(itemsByDay map[string][]string) {
+		t.Helper()
+		require.NoError(t, controller.AddFirstChatWelcomeCounts(ctx, itemsByDay))
+	}
+	assertStored := func(want map[string]any) {
+		t.Helper()
+		doc, err := controller.FirestoreClient().Collection(repository.CONFIG).Doc(repository.FirstChatWelcomeCountsDocName).Get(ctx)
+		require.NoError(t, err)
+		assert.Equal(t, map[string]any{"days": want}, doc.Data())
+	}
+
+	add(map[string][]string{"2026-12-20": {repository.WelcomeTargetCount, repository.WelcomePostedCount}})
+	assertStored(map[string]any{"2026-12-20": map[string]any{"welcome-target": int64(1), "welcome-posted": int64(1)}})
+
+	add(map[string][]string{"2026-12-20": {repository.WelcomeTargetCount}})
+	add(map[string][]string{"2026-12-20": {repository.WelcomeHoldoutCount}})
+	add(map[string][]string{"2026-12-20": {repository.WelcomeTargetEnteredCount}, "2026-12-21": {repository.FirstEntriesCount}})
+	add(map[string][]string{"2026-12-21": {repository.WelcomeHoldoutEnteredCount, repository.FirstEntriesCount}})
+	assertStored(map[string]any{
+		"2026-12-20": map[string]any{
+			"welcome-target": int64(2), "welcome-posted": int64(1), "welcome-holdout": int64(1), "welcome-target-entered": int64(1),
+		},
+		"2026-12-21": map[string]any{"welcome-holdout-entered": int64(1), "first-entries": int64(2)},
+	})
+}

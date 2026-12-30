@@ -284,6 +284,21 @@ func (c *FirestoreControllerImplements) MarkBotActive(ctx context.Context) error
 	return c.update(ctx, nil, ref, []firestore.Update{{Path: BotActiveAtDocProperty, Value: firestore.ServerTimestamp}})
 }
 
+// AddFirstChatWelcomeCounts は、日付（2006-01-02）ごとに、並べた項目の件数を1ずつ足す。ほかの日と項目の値は変えない。
+// 個人の情報を持たない合計だけを置く文書なので、日付と項目名のほかは渡さない。
+func (c *FirestoreControllerImplements) AddFirstChatWelcomeCounts(ctx context.Context, itemsByDay map[string][]string) error {
+	days := make(map[string]any, len(itemsByDay))
+	for day, items := range itemsByDay {
+		counts := make(map[string]any, len(items))
+		for _, item := range items {
+			counts[item] = firestore.Increment(1)
+		}
+		days[day] = counts
+	}
+	ref := c.configCollection().Doc(FirstChatWelcomeCountsDocName)
+	return c.set(ctx, nil, ref, map[string]any{FirstChatWelcomeDaysDocProperty: days}, firestore.MergeAll)
+}
+
 // SwitchLiveChat は、ライブチャット ID の変更と、前のチャットの取得位置の破棄を1回の更新で行う。
 // すでに同じ ID なら何も書かず、取得位置を保つ。
 func (c *FirestoreControllerImplements) SwitchLiveChat(ctx context.Context, liveChatID string) error {

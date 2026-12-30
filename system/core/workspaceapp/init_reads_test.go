@@ -22,6 +22,8 @@ type readRecordingFirestore struct {
 	firestorepb.UnimplementedFirestoreServer
 	mu    sync.Mutex
 	reads []string // 文書は名前、検索は「query コレクション名」
+	// commits は、届いた書き込み。受け取らなくても、入る分だけ残して応答は続ける。
+	commits chan *firestorepb.CommitRequest
 }
 
 func (f *readRecordingFirestore) record(read string) {
@@ -34,7 +36,11 @@ func (f *readRecordingFirestore) BeginTransaction(context.Context, *firestorepb.
 	return &firestorepb.BeginTransactionResponse{Transaction: []byte("transaction")}, nil
 }
 
-func (f *readRecordingFirestore) Commit(context.Context, *firestorepb.CommitRequest) (*firestorepb.CommitResponse, error) {
+func (f *readRecordingFirestore) Commit(_ context.Context, request *firestorepb.CommitRequest) (*firestorepb.CommitResponse, error) {
+	select {
+	case f.commits <- request:
+	default:
+	}
 	return &firestorepb.CommitResponse{}, nil
 }
 
@@ -65,7 +71,7 @@ func startReadRecordingFirestore(t *testing.T) *readRecordingFirestore {
 	t.Helper()
 	listener, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
 	require.NoError(t, err)
-	fake := &readRecordingFirestore{}
+	fake := &readRecordingFirestore{commits: make(chan *firestorepb.CommitRequest, 8)}
 	server := grpc.NewServer()
 	firestorepb.RegisterFirestoreServer(server, fake)
 	served := make(chan error, 1)
