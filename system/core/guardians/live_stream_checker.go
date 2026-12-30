@@ -137,7 +137,7 @@ func (checker *LiveStreamChecker) check(ctx context.Context) (CheckResult, error
 		return CheckResult{}, &logging.ClassifiedError{Message: "broadcasts.List", Cause: err}
 	}
 	if len(broadcasts.Items) == 0 {
-		return CheckResult{problem: problemNoBroadcast, description: "配信中の枠がありません"}, nil
+		return CheckResult{problem: problemNoBroadcast, description: "配信中のライブ配信が見つかりません"}, nil
 	}
 
 	var boundStreamIDs []string
@@ -176,7 +176,7 @@ func (checker *LiveStreamChecker) check(ctx context.Context) (CheckResult, error
 
 func evaluateStream(stream *youtube.LiveStream) CheckResult {
 	if stream == nil {
-		return CheckResult{problem: problemStreamNotFound, description: "配信中の枠に対応するストリームが見つかりません"}
+		return CheckResult{problem: problemStreamNotFound, description: "ライブ配信に映像を送るストリームが見つかりません"}
 	}
 	streamStatus, healthStatus := "不明", "不明"
 	if stream.Status != nil {
