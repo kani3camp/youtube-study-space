@@ -5,7 +5,7 @@ import {
 	RouterContextProvider,
 } from '@tanstack/react-router'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import fixture from '../../../../docs/mypage/fixtures/available.json'
 import { youtubeChannelURLsForProject } from '../../youtube-channel'
 import type { MyPage } from './contract'
@@ -43,6 +43,12 @@ function state(overrides: Partial<MemoryState> = {}): MemoryState {
 }
 
 describe('MyPage observable display', () => {
+	beforeEach(() => {
+		// 合成データのgeneratedAtと同じJST日に固定する。
+		vi.useFakeTimers({ toFake: ['Date'] })
+		vi.setSystemTime(new Date('2026-10-06T03:00:00Z'))
+	})
+	afterEach(() => vi.useRealTimers())
 	it.each([
 		['test-youtube-study-space', 'UChBj4xZePvWyGmTKct5FBcg'],
 		['youtube-study-space', 'UCXuD2XmPTdpVy7zmwbFVZWg'],
@@ -158,26 +164,29 @@ describe('MyPage observable display', () => {
 		expect(buttons[6]).toContain('class="unknown-mark"')
 		expect(buttons[6]).not.toContain('class="bar"')
 	})
-	it('shows the time once in the last note and names the statistics time only when it lags behind', () => {
+	it('shows the last update once above the cards and names the statistics time only when it lags behind', () => {
 		const s = state()
 		if (!s.data) throw new Error('synthetic data missing')
 		const same = markup(s)
-		expect(same).toContain('休憩を除く・日本時間・12:00時点</span>')
-		expect(same.match(/時点/g)).toHaveLength(1)
+		expect(same).toContain('<p class="updated-at">最終更新 12:00</p>')
+		expect(same.match(/12:00/g)).toHaveLength(1)
+		expect(same.indexOf('最終更新')).toBeLessThan(same.indexOf('mypage-grid'))
+		expect(same).toContain('休憩を除く・日本時間</span>')
+		expect(same).not.toContain('時点')
 		expect(same).not.toContain('最新にする')
 		s.data.current.asOf = '2026-10-06T03:05:00Z'
 		const html = markup(s)
-		expect(html).toContain('休憩を除く・日本時間・12:05時点</span>')
+		expect(html).toContain('最終更新 12:05</p>')
 		expect(html).toContain('集計は10/6 12:00時点')
 		expect(html).toContain('最新にする')
 	})
-	it('leaves the time out of the last note when the shown current work is not the latest', () => {
+	it('does not call the time a last update when the shown current work is not the latest', () => {
 		const failed = state({ error: 'TEMPORARY_UNAVAILABLE' })
-		expect(markup(failed)).toMatch(/休憩を除く・日本時間<\/span>/)
+		expect(markup(failed)).not.toContain('最終更新')
 		const old = state()
 		if (!old.data) throw new Error('synthetic data missing')
 		old.data.current.stale = true
-		expect(markup(old)).toMatch(/休憩を除く・日本時間<\/span>/)
+		expect(markup(old)).not.toContain('最終更新')
 		expect(markup(old)).toContain('更新できませんでした · 10/6 12:00時点')
 		const missing = state()
 		if (!missing.data) throw new Error('synthetic data missing')
@@ -187,9 +196,13 @@ describe('MyPage observable display', () => {
 			stale: true,
 			reason: 'SOURCE_UNAVAILABLE',
 		}
-		expect(markup(missing)).toMatch(/休憩を除く・日本時間<\/span>/)
+		expect(markup(missing)).not.toContain('最終更新')
 		// 入室状況の時刻を示せないときは、集計の時刻を集計側に示す。
 		expect(markup(missing)).toContain('集計は10/6 12:00時点')
+	})
+	it('adds the date to a last update that is not from today', () => {
+		vi.setSystemTime(new Date('2026-10-06T15:01:00Z'))
+		expect(markup(state())).toContain('最終更新 10/6 12:00</p>')
 	})
 	it('says once in the notice how old the shown information is when an update failed', () => {
 		const s = state({ error: 'TEMPORARY_UNAVAILABLE' })
@@ -430,9 +443,11 @@ describe('MyPage observable display', () => {
 		expect(html).toContain('10/6の作業時間')
 		expect(html).toContain('10/5（月）からの週')
 		expect(html).not.toMatch(/今日|今週/)
-		expect(html).toContain('休憩を除く・日本時間</span>')
+		expect(html).not.toContain('最終更新')
 		// 失敗の後でない取り直しの間は、いつもの呼び方のまま。
-		expect(markup({ ...state(), busy: true })).toContain('・今日')
+		const usual = markup({ ...state(), busy: true })
+		expect(usual).toContain('・今日')
+		expect(usual).toContain('最終更新 12:00</p>')
 	})
 	it('says in words that the start and end are unknown', () => {
 		const s = state()

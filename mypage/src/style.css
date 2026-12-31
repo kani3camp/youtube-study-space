@@ -537,6 +537,15 @@ h2 {
 	font-weight: 500;
 	color: var(--color-muted);
 }
+/* ヘッダーの更新ボタンのすぐ下に見えるよう、本文のいちばん上の右に置く。 */
+.updated-at {
+	margin: 0 4px 8px;
+	font-size: 13px;
+	line-height: 1.5;
+	text-align: right;
+	color: var(--color-muted);
+	font-variant-numeric: tabular-nums;
+}
 .notice-as-of {
 	display: block;
 }
