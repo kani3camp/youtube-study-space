@@ -1,5 +1,6 @@
 import { type FC, useCallback } from 'react'
 import { useMeasuredText } from '../hooks/use-measured-text'
+import { isRemoteMenuImage } from '../lib/menu-image'
 import { fitSingleLineSize, type MeasureEm } from '../lib/seat-text-fit'
 import * as styles from '../styles/Menu.styles'
 import * as sidebarStyles from '../styles/Sidebar.styles'
@@ -31,6 +32,7 @@ const MenuCard: FC<MenuCardProps> = ({
 		<div css={styles.card}>
 			<RetryingImage
 				src={imageUrl}
+				unoptimized={isRemoteMenuImage(imageUrl)}
 				alt="menu item"
 				width={76}
 				height={76}

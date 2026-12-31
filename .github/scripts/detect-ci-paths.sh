@@ -111,6 +111,10 @@ classify_path() {
 				system/cmd/mypage-metadata-cleanup/main.go|system/core/mypage/metadata_cleanup.go|system/Dockerfile.mypage-maintenance-operator)
 					gcp_terraform=true
 					;;
+				# The YouTube monitor tests read the shared menu catalog golden cases.
+				system/core/menucatalog/*.json)
+					youtube_monitor=true
+					;;
 			esac
 			matched=true
 			;;

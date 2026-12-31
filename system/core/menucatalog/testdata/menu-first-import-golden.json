@@ -1,0 +1,169 @@
+{
+  "menuDocs": [
+    {
+      "code": "sample-cake",
+      "name": "見本のケーキ",
+      "image": "https://example.com/menu/sample-cake.svg"
+    },
+    {
+      "code": "sample-soup",
+      "name": "見本のスープ",
+      "image": "https://example.com/menu/sample-soup.svg"
+    },
+    {
+      "code": "sample-tea",
+      "name": "見本の紅茶",
+      "image": "https://example.com/menu/sample-tea.svg"
+    },
+    {
+      "code": "sample-tea-2",
+      "name": "見本の紅茶2",
+      "image": "https://example.com/menu/sample-tea-2.svg"
+    },
+    {
+      "code": "sample-tea2",
+      "name": "見本の緑茶",
+      "image": "https://example.com/menu/sample-tea2.svg"
+    },
+    {
+      "code": "sample-teapot",
+      "name": "見本の急須",
+      "image": "https://example.com/menu/sample-teapot.svg"
+    }
+  ],
+  "catalogs": [
+    {
+      "name": "最初の一覧",
+      "body": {
+        "schemaVersion": 1,
+        "items": [
+          {
+            "number": 1,
+            "code": "sample-cake",
+            "names": {
+              "ja": "見本のケーキ"
+            },
+            "image": "https://example.com/menu/sample-cake.svg",
+            "onSale": true
+          },
+          {
+            "number": 2,
+            "code": "sample-soup",
+            "names": {
+              "ja": "見本のスープ"
+            },
+            "image": "https://example.com/menu/sample-soup.svg",
+            "onSale": true
+          },
+          {
+            "number": 3,
+            "code": "sample-tea",
+            "names": {
+              "ja": "見本の紅茶"
+            },
+            "image": "https://example.com/menu/sample-tea.svg",
+            "onSale": true
+          },
+          {
+            "number": 4,
+            "code": "sample-tea-2",
+            "names": {
+              "ja": "見本の紅茶2"
+            },
+            "image": "https://example.com/menu/sample-tea-2.svg",
+            "onSale": true
+          },
+          {
+            "number": 5,
+            "code": "sample-tea2",
+            "names": {
+              "ja": "見本の緑茶"
+            },
+            "image": "https://example.com/menu/sample-tea2.svg",
+            "onSale": true
+          },
+          {
+            "number": 6,
+            "code": "sample-teapot",
+            "names": {
+              "ja": "見本の急須"
+            },
+            "image": "https://example.com/menu/sample-teapot.svg",
+            "onSale": true
+          }
+        ]
+      }
+    },
+    {
+      "name": "品を足し、1品を終了した次の版",
+      "body": {
+        "schemaVersion": 1,
+        "items": [
+          {
+            "number": 1,
+            "code": "sample-cake",
+            "names": {
+              "ja": "見本のケーキ"
+            },
+            "image": "https://example.com/menu/sample-cake.svg",
+            "onSale": true
+          },
+          {
+            "number": 2,
+            "code": "sample-soup",
+            "names": {
+              "ja": "見本のスープ"
+            },
+            "image": "https://example.com/menu/sample-soup.svg",
+            "onSale": false
+          },
+          {
+            "number": 3,
+            "code": "sample-tea",
+            "names": {
+              "ja": "見本の紅茶"
+            },
+            "image": "https://example.com/menu/sample-tea.svg",
+            "onSale": true
+          },
+          {
+            "number": 4,
+            "code": "sample-tea-2",
+            "names": {
+              "ja": "見本の紅茶2"
+            },
+            "image": "https://example.com/menu/sample-tea-2.svg",
+            "onSale": true
+          },
+          {
+            "number": 5,
+            "code": "sample-tea2",
+            "names": {
+              "ja": "見本の緑茶"
+            },
+            "image": "https://example.com/menu/sample-tea2.svg",
+            "onSale": true
+          },
+          {
+            "number": 6,
+            "code": "sample-teapot",
+            "names": {
+              "ja": "見本の急須"
+            },
+            "image": "https://example.com/menu/sample-teapot.svg",
+            "onSale": true
+          },
+          {
+            "number": 7,
+            "code": "sample-bread",
+            "names": {
+              "ja": "見本のパン"
+            },
+            "image": "https://example.com/menu/sample-bread.svg",
+            "onSale": true
+          }
+        ]
+      }
+    }
+  ]
+}

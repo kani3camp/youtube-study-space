@@ -29,6 +29,28 @@ export const longNameMenuItems: Menu[] = [
 	{ code: 'tea', name: 'アールグレイミルクティー', image: teaImage },
 ]
 
+/** 一覧（menu.json）に明記された3桁の番号。架空の品。 */
+export const threeDigitMenuItems: Menu[] = [
+	{ code: 'sample-coffee', name: 'コーヒー', image: coffeeImage, number: 116 },
+	{ code: 'sample-tea', name: '紅茶', image: teaImage, number: 117 },
+]
+
+/** 16pxまで縮めても全角9文字を超える名前（「…」で省略される）。架空の品。 */
+export const overlongNameMenuItems: Menu[] = [
+	{
+		code: 'sample-coffee',
+		name: '見本のとても長い名前のコーヒー',
+		image: coffeeImage,
+		number: 100,
+	},
+	{
+		code: 'sample-tea',
+		name: '見本のとても長い名前の紅茶ラテ',
+		image: teaImage,
+		number: 101,
+	},
+]
+
 export const fixtureMenuImageMap: Map<string, string> = new Map(
 	fixtureMenuItems.map(({ code, image }) => [code, image]),
 )
