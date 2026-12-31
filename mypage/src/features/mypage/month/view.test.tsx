@@ -161,6 +161,10 @@ describe('month calendar', () => {
 		)
 		expect(text()).toContain('月の合計は表示していません')
 		expect(text()).toContain('取得できない日')
+		// 色の説明は読み上げない。取得できないことは、上の各日の名前が伝える。
+		expect(
+			container?.querySelector('.month-legend')?.getAttribute('aria-hidden'),
+		).toBe('true')
 		await click(byLabel('10月1日'))
 		expect(text()).toContain('09:00〜10:00読書1時間')
 	})
