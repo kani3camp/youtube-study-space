@@ -194,6 +194,8 @@ if (import.meta.env.DEV) {
 		error: null,
 		receivedAt: Date.parse(sample.generatedAt),
 	}
+	if (mode === 'lagging' && state.data)
+		state.data.current.asOf = '2026-10-06T03:05:00Z'
 	if (mode === 'metadata-expired') {
 		sample.account = {
 			availability: 'unavailable',

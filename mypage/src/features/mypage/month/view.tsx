@@ -15,6 +15,12 @@ const OFFLINE_NOTE =
 function monthLabel(month: string) {
 	return `${Number(month.slice(0, 4))}年${Number(month.slice(5))}月`
 }
+// 年が今月と同じなら年を省く。今月が分からなければ省かない。
+function monthName(month: string, currentMonth: string | null) {
+	return month.slice(0, 4) === currentMonth?.slice(0, 4)
+		? `${Number(month.slice(5))}月`
+		: monthLabel(month)
+}
 // 開いたときに選んでおく日。今月は今日、終わった月は最後に記録がある日。
 function initialDate(data: MonthHistory) {
 	const last = data.days[data.days.length - 1]
@@ -105,7 +111,7 @@ function MonthBody({
 			) : (
 				<dl className="month-total">
 					<div className="month-total-item">
-						<dt className="month-total-label">合計</dt>
+						<dt className="sr-only">合計</dt>
 						<dd className="month-total-value">
 							{formatShortDuration(data.total.workSec)}
 						</dd>
@@ -126,7 +132,6 @@ function MonthBody({
 				</div>
 				<DayDetail day={day} today={today} />
 			</div>
-			<p className="jst-note">日本時間（JST） · 合計は休憩を除く</p>
 			{data.month === data.firstMonth && (
 				<p className="jst-note">
 					くわしい記録は{monthLabel(data.firstMonth)}
@@ -166,6 +171,7 @@ export function MonthCardsView({
 }) {
 	const { data, month, busy, error, gated, previous, next } = state
 	const label = useId()
+	const currentMonth = state.isCurrent ? month : (data?.currentMonth ?? null)
 	if (state.missing) return null
 	// 更新できていない間は、残した記録の「今日」が古いかもしれないので示さない。
 	const today =
@@ -184,7 +190,9 @@ export function MonthCardsView({
 			aria-labelledby="month-heading"
 			aria-busy={busy}
 		>
-			<h2 id="month-heading">月のふり返り</h2>
+			<h2 id="month-heading" className="sr-only">
+				月のふり返り
+			</h2>
 			<div className="month-nav">
 				{pastMonths && (
 					<MonthButton
@@ -196,7 +204,14 @@ export function MonthCardsView({
 					</MonthButton>
 				)}
 				<p className="month-name" id={label} aria-live="polite">
-					{month === null ? '今月' : monthLabel(month)}
+					{month === null ? (
+						'今月'
+					) : (
+						<>
+							<span aria-hidden="true">{monthName(month, currentMonth)}</span>
+							<span className="sr-only">{monthLabel(month)}</span>
+						</>
+					)}
 				</p>
 				{pastMonths && (
 					<MonthButton

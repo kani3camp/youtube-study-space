@@ -97,6 +97,7 @@ export function SiteHeader({
 	serviceOnly = false,
 	children,
 }: {
+	// マイページ本体。ページ名は見出しとして読み上げだけに残す。
 	main?: boolean
 	// サービス名だけを出し、トップへのリンクと「マイページ」の表示を出さない。
 	serviceOnly?: boolean
@@ -126,7 +127,7 @@ export function SiteHeader({
 				<div>
 					<p className="brand-name">オンライン作業部屋</p>
 					{main ? (
-						<h1 className="brand-page">マイページ</h1>
+						<h1 className="sr-only">マイページ</h1>
 					) : (
 						<p className="brand-page">マイページ</p>
 					)}

@@ -15,8 +15,6 @@
 :root {
 	--color-ink-soft: oklch(38% 0.02 305);
 	--color-stale-ink: oklch(38% 0.04 305);
-	--color-chip: oklch(94% 0.01 305);
-	--color-badge-bg: oklch(99.2% 0.004 305 / 0.8);
 	--color-accent-ink: oklch(39% 0.11 305);
 	--color-accent-ink-deep: oklch(30% 0.07 305);
 	--color-accent-soft: oklch(90% 0.035 305);
@@ -224,6 +222,7 @@ h2 {
 	font-size: 14px;
 	font-weight: 500;
 	white-space: nowrap;
+	font-variant-numeric: tabular-nums;
 	color: var(--color-muted);
 }
 .main-content {
@@ -231,12 +230,6 @@ h2 {
 	padding-top: 8px;
 	padding-bottom: 40px;
 	outline: none;
-}
-.greeting {
-	color: var(--color-muted);
-	font-size: 14px;
-	font-weight: 500;
-	margin-bottom: 18px;
 }
 .mypage-grid {
 	display: grid;
@@ -290,16 +283,13 @@ h2 {
 	align-items: center;
 	justify-content: space-between;
 	gap: 10px;
-	margin-bottom: 18px;
+	margin-bottom: 12px;
 }
 .state-badge {
 	display: inline-flex;
 	align-items: center;
 	gap: 8px;
-	background: var(--color-badge-bg);
 	color: var(--state);
-	border-radius: 999px;
-	padding: 6px 12px;
 	font-size: 14px;
 	font-weight: 800;
 }
@@ -312,15 +302,6 @@ h2 {
 .resting .state-dot {
 	border-radius: 3px;
 }
-.empty-badge {
-	--state: var(--color-muted);
-	--state-dot: transparent;
-	background: var(--color-chip);
-	margin-bottom: 14px;
-}
-.empty-badge .state-dot {
-	border: 2px solid currentColor;
-}
 .seat-location {
 	font-size: 14px;
 	font-weight: 700;
@@ -329,35 +310,23 @@ h2 {
 	text-align: right;
 	white-space: nowrap;
 }
-.seat-location strong {
-	font-size: 17px;
-}
-.task-label {
-	font-size: 13px;
-	color: var(--color-muted);
-	font-weight: 700;
-}
 .task-name {
 	font-size: 30px;
 	line-height: 1.4;
 	font-weight: 800;
 	overflow-wrap: anywhere;
-	margin-top: 4px;
 	margin-bottom: 22px;
-}
-.time-panel {
-	border-radius: 18px;
-	padding: 12px 16px;
-	background: oklch(99.2% 0.004 305 / 0.72);
 }
 .time-row {
 	display: flex;
 	flex-wrap: wrap;
+	align-items: baseline;
 	justify-content: space-between;
-	gap: 6px 12px;
+	gap: 0 12px;
+	margin-top: 6px;
 }
-.time-row > div:last-child {
-	/* 折り返して1行に1つになっても、右端にそろえて見出しと時刻の右端も合わせる。 */
+.time-end {
+	/* 折り返して1行に1つになっても、右端にそろえる。 */
 	margin-left: auto;
 	text-align: right;
 }
@@ -367,7 +336,9 @@ h2 {
 	color: var(--color-muted);
 }
 .time-row strong {
-	font-size: 22px;
+	margin-right: 2px;
+	color: var(--color-ink);
+	font-size: 18px;
 	font-weight: 800;
 	font-variant-numeric: tabular-nums;
 	line-height: 1.3;
@@ -375,32 +346,21 @@ h2 {
 .timeline {
 	position: relative;
 	height: 16px;
-	margin-top: 10px;
+}
+.timeline-track,
+.timeline-past {
+	position: absolute;
+	left: 0;
+	top: 6px;
+	height: 4px;
+	border-radius: 2px;
 }
 .timeline-track {
-	position: absolute;
-	left: 6px;
-	right: 6px;
-	top: 7px;
-	height: 2px;
+	right: 0;
 	background: var(--state-track);
 }
-.timeline-start,
-.timeline-end {
-	position: absolute;
-	top: 2px;
-	width: 12px;
-	height: 12px;
-	border: 2px solid var(--state-dot);
-	border-radius: 50%;
-	background: var(--color-surface);
-}
-.timeline-start {
-	left: 0;
-}
-.timeline-end {
-	right: 0;
-	border-color: var(--state-track);
+.timeline-past {
+	background: var(--state-dot);
 }
 .timeline-now {
 	position: absolute;
@@ -411,12 +371,7 @@ h2 {
 	background: var(--state-dot);
 	border: 3px solid var(--color-surface);
 	border-radius: 50%;
-}
-.overdue-note {
-	font-size: 13px;
-	font-weight: 500;
-	text-align: right;
-	color: var(--color-muted);
+	box-shadow: 0 0 0 1px var(--state-track);
 }
 .hero-links {
 	display: flex;
@@ -474,14 +429,11 @@ h2 {
 	font-size: 26px;
 	font-weight: 800;
 	line-height: 1.5;
-	margin-bottom: 12px;
+	margin-bottom: 4px;
 	overflow-wrap: anywhere;
 }
 .summary-card {
 	grid-area: summary;
-}
-.summary-card h2 {
-	margin-bottom: 16px;
 }
 .summary-card dl {
 	display: grid;
@@ -564,22 +516,29 @@ h2 {
 	font-weight: 500;
 	color: var(--color-muted);
 }
-.current-card .jst-note {
-	margin-top: 8px;
-}
 .stale-note {
 	font-size: 14px;
 	font-weight: 500;
 	color: var(--color-stale-ink);
 	margin-top: 12px;
 }
-.summary-timezone {
-	display: flex;
-	align-items: center;
-	gap: 6px;
-}
 .stats-as-of {
-	margin-top: 4px;
+	margin-top: 12px;
+	font-size: 13px;
+	font-weight: 500;
+	color: var(--color-muted);
+}
+.record-note {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 0 12px;
+	margin: 16px 4px 0;
+	font-size: 12px;
+	font-weight: 500;
+	color: var(--color-muted);
+}
+.notice-as-of {
+	display: block;
 }
 .recent-card {
 	grid-area: recent;
@@ -590,11 +549,7 @@ h2 {
 	justify-content: space-between;
 	flex-wrap: wrap;
 	gap: 4px 12px;
-}
-.chart-range {
-	color: var(--color-muted);
-	font-size: 12px;
-	font-weight: 500;
+	margin-bottom: 12px;
 }
 .bar-chart {
 	border: 0;
@@ -633,6 +588,9 @@ h2 {
 .is-today .bar {
 	background: var(--color-bar-today);
 }
+.chat-command {
+	color: var(--color-ink);
+}
 .current-card .muted + .muted {
 	margin-top: 8px;
 }
@@ -670,11 +628,14 @@ h2 {
 .selected-day {
 	display: flex;
 	flex-wrap: wrap;
+	align-items: baseline;
 	gap: 0 10px;
 	font-size: 14px;
 	font-weight: 500;
-	margin-block: 6px 10px;
 	font-variant-numeric: tabular-nums;
+}
+.selected-time {
+	font-size: 17px;
 }
 .selected-date {
 	color: var(--color-muted);
@@ -721,11 +682,6 @@ h2 {
 	display: flex;
 	align-items: baseline;
 	gap: 6px;
-}
-.month-total-label {
-	font-size: 14px;
-	font-weight: 500;
-	color: var(--color-muted);
 }
 .month-total-value {
 	font-size: 20px;
@@ -1186,10 +1142,6 @@ h2 {
 	.mypage-grid {
 		gap: 14px;
 	}
-	.seat-row {
-		align-items: flex-start;
-		margin-bottom: 12px;
-	}
 	.task-name {
 		font-size: 22px;
 		margin-bottom: 14px;
@@ -1217,9 +1169,6 @@ h2 {
 	}
 	.header-actions {
 		gap: 7px;
-	}
-	.time-panel {
-		padding: 9px 14px;
 	}
 	.initial-failure .current-card {
 		padding: 18px;

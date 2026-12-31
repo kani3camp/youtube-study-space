@@ -41,6 +41,10 @@ function weekdayLabel(date: string) {
 export function dateLabel(date: string, today?: string | null) {
 	return `${Number(date.slice(5, 7))}月${Number(date.slice(8))}日（${weekdayLabel(date)}${date === today ? '・今日' : ''}）`
 }
+// 数字に添える日付。今日なら日付を省く。
+export function dayHeading(date: string, today?: string | null) {
+	return date === today ? '今日' : dateLabel(date)
+}
 function shortDate(date: string) {
 	return `${Number(date.slice(5, 7))}/${Number(date.slice(8))}`
 }
@@ -91,23 +95,25 @@ export function timestamp(value: string | null) {
 		? dateTime.format(new Date(value))
 		: '時刻不明'
 }
-function time(value: string | null) {
+function time(value: string | null | undefined) {
 	return value && Number.isFinite(Date.parse(value))
 		? clock.format(new Date(value))
-		: '—'
+		: null
 }
 
 function DurationValue({ seconds }: { seconds: number | null }) {
 	const text = formatWorkSeconds(seconds)
-	const parts = /^(\d+)時間 (\d+)分$/.exec(text)
+	const parts = /^(?:(\d+)時間)?(\d+)分$/.exec(text)
 	if (!parts) return <span className="duration-unavailable">{text}</span>
 	return (
 		<span className="duration-value">
 			<span className="sr-only">{text}</span>
-			<span className="duration-part" aria-hidden="true">
-				<span className="duration-number">{parts[1]}</span>
-				<span className="duration-unit">時間</span>
-			</span>
+			{parts[1] && (
+				<span className="duration-part" aria-hidden="true">
+					<span className="duration-number">{parts[1]}</span>
+					<span className="duration-unit">時間</span>
+				</span>
+			)}
 			<span className="duration-part" aria-hidden="true">
 				<span className="duration-number">{parts[2]}</span>
 				<span className="duration-unit">分</span>
@@ -173,12 +179,15 @@ function CurrentCard({
 	retry,
 	blocked,
 	liveURL,
+	noticed,
 }: {
 	value?: Retained<Current>
 	busy: boolean
 	retry: () => void
 	blocked: string | null
 	liveURL: string | null
+	// 画面の上の案内が、この情報の時刻を示しているか。
+	noticed: boolean
 }) {
 	const current = value?.data
 	if (!current)
@@ -230,10 +239,18 @@ function CurrentCard({
 	const progress = timeline
 		? Math.min(100, Math.max(0, ((asOf - start) / (end - start)) * 100))
 		: 0
-	const timelinePosition = `calc(6px + (100% - 12px) * ${progress / 100})`
-	const currentAsOf = value?.asOf && (
-		<p className="jst-note">{timestamp(value.asOf)}時点</p>
-	)
+	// 点の中心。両端でも点がはみ出さないよう、点の半径の分だけ内側を動かす。
+	const timelinePosition = `calc(8px + (100% - 16px) * ${progress / 100})`
+	const startTime = time(current.stateStartedAt)
+	const endTime = time(current.expectedEndAt)
+	const overdue = Number.isFinite(asOf) && Number.isFinite(end) && asOf > end
+	const endText = resting
+		? overdue
+			? 'の休憩終了予定を過ぎています'
+			: 'まで休憩'
+		: overdue
+			? 'の退室予定を過ぎています'
+			: 'に自動退室'
 	return (
 		<section
 			className={`card current-card ${active ? (resting ? 'resting' : 'working') : 'empty'}`}
@@ -255,83 +272,84 @@ function CurrentCard({
 							<strong>{current.seatNumber ?? '—'}</strong>番席
 						</span>
 					</div>
-					<p className="task-label">いまの作業</p>
 					<p className="task-name">
+						<span className="sr-only">いまの作業 </span>
 						{current.workName?.trim() ? current.workName : '作業名は未設定'}
 					</p>
-					<div className="time-panel">
-						<div className="time-row">
-							<div>
-								<p>{resting ? '休憩開始' : '開始時刻'}</p>
-								<strong>{time(current.stateStartedAt)}</strong>
-							</div>
-							<div>
-								<p>{resting ? '休憩終了予定' : '自動退室予定'}</p>
-								<strong>{time(current.expectedEndAt)}</strong>
-							</div>
+					{timeline && (
+						<div className="timeline" aria-hidden="true">
+							<span className="timeline-track" />
+							<span
+								className="timeline-past"
+								style={{ width: timelinePosition }}
+							/>
+							<span
+								className="timeline-now"
+								style={{ left: timelinePosition }}
+							/>
 						</div>
-						{timeline && (
-							<>
-								<div className="timeline" aria-hidden="true">
-									<span className="timeline-track" />
-									<span className="timeline-start" />
-									<span className="timeline-end" />
-									<span
-										className="timeline-now"
-										style={{ left: timelinePosition }}
-									/>
-								</div>
-								{asOf > end && (
-									<p className="overdue-note">
-										{resting
-											? '休憩の終了予定を過ぎています'
-											: '自動退室予定を過ぎています'}
-									</p>
-								)}
-							</>
-						)}
-						{currentAsOf}
+					)}
+					<div className="time-row">
+						<p>
+							<span className="sr-only">
+								{resting ? '休憩開始 ' : '開始時刻 '}
+							</span>
+							{startTime ? (
+								<>
+									<strong>{startTime}</strong>から
+								</>
+							) : (
+								'開始時刻は不明'
+							)}
+						</p>
+						<p className="time-end">
+							{endTime ? (
+								<>
+									<strong>{endTime}</strong>
+									{endText}
+								</>
+							) : resting ? (
+								'休憩の終了予定は不明'
+							) : (
+								'自動退室の予定は不明'
+							)}
+						</p>
 					</div>
+				</>
+			) : current.state === 'unregistered' ? (
+				<>
+					<p className="empty-title">まだ作業記録がありません</p>
+					<p className="muted">
+						ライブのチャットに <strong className="chat-command">!in</strong>{' '}
+						と書いて入室すると、ここに作業時間がたまります。
+					</p>
+					<p className="muted">
+						使っているのに表示されないときは、右上のアイコンから、ログイン中のチャンネルを確認してください。
+					</p>
 				</>
 			) : (
 				<>
-					<p className="state-badge empty-badge">
-						<span className="state-dot" aria-hidden="true" />
-						{current.state === 'unregistered' ? '記録なし' : '未入室'}
-					</p>
-					<p className="empty-title">
-						{current.state === 'unregistered'
-							? 'まだ作業記録がありません'
-							: '現在は入室していません'}
-					</p>
+					<p className="empty-title">入室していません</p>
 					<p className="muted">
-						入室・休憩・退室は、YouTubeライブチャットで操作します。
-						{current.state === 'unregistered'
-							? '「!in」で入室すると、作業時間がここに記録されます。'
-							: '入室すると、ここに現在の作業が表示されます。'}
+						ライブのチャットに <strong className="chat-command">!in</strong>{' '}
+						と書くと入室できます。
 					</p>
-					{current.state === 'unregistered' && (
-						<p className="muted">
-							使っているのに表示されないときは、右上のアイコンから、ログイン中のチャンネルを確認してください。
-						</p>
-					)}
-					{currentAsOf}
 				</>
 			)}
-			{value && <StaleNote value={value} sharedAsOf={value.asOf} />}
-			<div className="hero-links current-links">
-				{active && (
-					<ExternalLink href={guideURL}>使い方・コマンド</ExternalLink>
-				)}
-				{liveURL && (
-					<ExternalLink href={liveURL} primary={!active}>
-						YouTubeライブを開く
-					</ExternalLink>
-				)}
-				{!active && (
-					<ExternalLink href={guideURL}>使い方・コマンド</ExternalLink>
-				)}
-			</div>
+			{value && (
+				<StaleNote value={value} sharedAsOf={noticed ? value.asOf : null} />
+			)}
+			{(liveURL || !active) && (
+				<div className="hero-links current-links">
+					{liveURL && (
+						<ExternalLink href={liveURL} primary={!active}>
+							{active ? <span className="sr-only">YouTube</span> : 'YouTube'}
+							ライブを開く
+						</ExternalLink>
+					)}
+					{!active && <ExternalLink href={guideURL}>使い方</ExternalLink>}
+				</div>
+			)}
 		</section>
 	)
 }
@@ -377,23 +395,28 @@ function SummaryCard({
 	retained: boolean
 }) {
 	const labels = { today: '今日', week: '今週', lifetime: '累計' }
-	// 入室状況だけが5分ごとに進むため、集計の時刻がずれたときだけ集計側に示す。
+	// 入室状況の時刻は、ページの最後の注記か、更新できなかったときの案内が示している。
+	// 入室状況だけが5分ごとに進むため、集計の時刻がずれたときだけ集計側にも示す。
 	const statsTime = asOf ? timestamp(asOf) : null
+	const apart =
+		statsTime !== null &&
+		statsTime !== (data?.current.data ? timestamp(data.current.asOf) : null)
 	// 集計が入室状況より古いときだけ。集計のほうが新しいときは更新で改善しない。
 	const currentMs = Date.parse(data?.current.asOf ?? '')
 	const lagging =
-		statsTime !== null &&
+		apart &&
 		asOf !== null &&
 		Number.isFinite(currentMs) &&
-		Date.parse(asOf) < currentMs &&
-		statsTime !== timestamp(data?.current.asOf ?? null)
+		Date.parse(asOf) < currentMs
 	return (
 		<section
 			className="card summary-card"
 			aria-labelledby="summary-heading"
 			aria-busy={busy}
 		>
-			<h2 id="summary-heading">作業サマリー</h2>
+			<h2 id="summary-heading" className="sr-only">
+				作業サマリー
+			</h2>
 			{busy && !data ? (
 				<Skeleton area="summary" />
 			) : (
@@ -415,7 +438,9 @@ function SummaryCard({
 										: key === 'week' && originalDate && dated
 											? `${shortDate(mondayOf(originalDate))}（月）からの週`
 											: labels[key]}
-									{key === 'week' && !dated && <span>（月曜から）</span>}
+									{key === 'week' && !dated && (
+										<span className="sr-only">（月曜から）</span>
+									)}
 								</dt>
 								<dd>
 									<DurationValue seconds={value?.data ?? null} />
@@ -426,13 +451,9 @@ function SummaryCard({
 					})}
 				</dl>
 			)}
-			<p className="jst-note summary-timezone">
-				<Icon name="clock" />
-				日本時間（JST） · 休憩を除く
-			</p>
-			{statsTime && (
-				<p className="jst-note stats-as-of">
-					{lagging ? `集計は${statsTime}時点` : `${statsTime}時点`}
+			{apart && (
+				<p className="stats-as-of">
+					集計は{statsTime}時点
 					{lagging && (
 						<button
 							className="text-button"
@@ -480,24 +501,19 @@ function RecentCard({
 				<h2 id="recent-heading" aria-label="直近7日の作業時間">
 					直近7日
 				</h2>
-				{days.length > 0 && (
-					<p className="chart-range">
-						{shortDate(days[0].date)}〜{shortDate(days[days.length - 1].date)}
+				{selected && (
+					<p className="selected-day" aria-live="polite">
+						<span className="selected-date">
+							{dayHeading(selected.date, today)}
+						</span>
+						<strong className="selected-time">
+							{formatWorkSeconds(selected.data)}
+						</strong>
 					</p>
 				)}
 			</div>
 			{days.length > 0 ? (
 				<>
-					<p className="selected-day" aria-live="polite">
-						{selected && (
-							<>
-								<span className="selected-date">
-									{dateLabel(selected.date, today)}
-								</span>
-								<strong>{formatWorkSeconds(selected.data)}</strong>
-							</>
-						)}
-					</p>
 					<fieldset className="bar-chart" aria-label="日別の作業時間">
 						{days.map((item) => (
 							<button
@@ -530,7 +546,7 @@ function RecentCard({
 									>
 										{item.date === today ? '今日' : weekdayLabel(item.date)}
 									</span>
-									<span>{Number(item.date.slice(8))}日</span>
+									<span>{Number(item.date.slice(8))}</span>
 								</span>
 							</button>
 						))}
@@ -666,6 +682,11 @@ export function MyPageView({
 	const privateVisible = state.phase === 'authenticated'
 	const data = privateVisible ? state.data : null
 	const statsAsOf = workStatsAsOf(data)
+	// 画面に出している入室状況の時刻。取れていなければ示さない。
+	const shownAsOf = data?.current.data ? data.current.asOf : null
+	const noticed = !!data && retained
+	// 最後の注記に時刻を出すのは、更新できているときに限る。できていなければ、その知らせが時刻を示す。
+	const noteTime = retained || data?.current.stale ? null : time(shownAsOf)
 	const account = data?.account.data ?? null
 	const initialFailure = !data && !state.busy && !!state.error
 	// 最初の取得は、この画面を描画した後のエフェクトで始まる。それまでは失敗ではなく読み込み中とする。
@@ -743,10 +764,16 @@ export function MyPageView({
 			<main id="main-content" className="main-content" tabIndex={-1}>
 				{privateVisible ? (
 					<>
-						<p className="greeting">おかえりなさい。</p>
-						{data && (state.error || blocked) && (
+						{noticed && (
 							<div className="notice" role="status">
-								<p>{blocked ?? '最新の情報に更新できませんでした。'}</p>
+								<p>
+									{blocked ?? '最新の情報に更新できませんでした。'}
+									{time(shownAsOf) && (
+										<span className="notice-as-of">
+											{timestamp(shownAsOf)}時点の情報を表示しています。
+										</span>
+									)}
+								</p>
 								{state.error && (
 									<button
 										className="button"
@@ -768,6 +795,7 @@ export function MyPageView({
 								retry={refresh}
 								blocked={blocked}
 								liveURL={liveURL}
+								noticed={noticed}
 							/>
 							{!initialFailure && (
 								<>
@@ -789,6 +817,14 @@ export function MyPageView({
 								</>
 							)}
 						</div>
+						{data && !initialFailure && (
+							<p className="record-note">
+								<span>作業部屋の記録（YouTubeの数字ではありません）</span>
+								<span>
+									休憩を除く・日本時間{noteTime && `・${noteTime}時点`}
+								</span>
+							</p>
+						)}
 					</>
 				) : (
 					<div className="card">

@@ -130,11 +130,11 @@ export function Legend({ unknown }: { unknown: boolean }) {
 			</li>
 			<li>
 				<span className="legend-mark shade-2" aria-hidden="true" />
-				1〜3時間
+				1時間〜
 			</li>
 			<li>
 				<span className="legend-mark shade-3" aria-hidden="true" />
-				3時間以上
+				3時間〜
 			</li>
 			{unknown && (
 				<li>
