@@ -193,6 +193,7 @@ if (import.meta.env.DEV) {
 		data: mergeResponse(null, sample),
 		busy: false,
 		error: null,
+		held: false,
 		receivedAt: Date.parse(sample.generatedAt),
 	}
 	if (mode === 'lagging' && state.data)
@@ -214,7 +215,10 @@ if (import.meta.env.DEV) {
 		state.data = null
 		state.receivedAt = null
 	}
-	if (mode === 'refresh-failure') state.error = 'TEMPORARY_UNAVAILABLE'
+	if (mode === 'refresh-failure') {
+		state.error = 'TEMPORARY_UNAVAILABLE'
+		state.held = true
+	}
 	if (mode === 'metadata-failure' && state.data)
 		state.data.account = {
 			data: null,

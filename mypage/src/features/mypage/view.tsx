@@ -430,8 +430,7 @@ function SummaryCard({
 						// 残した値は、画面の基準日が端末の時計や最後の成功で止まっていても
 						// 間違えないよう、値自身の日付で呼ぶ。
 						const dated =
-							!!originalDate &&
-							(retained || !!value?.stale || originalDate !== currentDate)
+							!!originalDate && (retained || originalDate !== currentDate)
 						return (
 							<div className={`metric metric-${key}`} key={key}>
 								<dt>
@@ -489,12 +488,11 @@ function RecentCard({
 		...item,
 		minutes: item.data === null ? null : Math.floor(item.data / 60),
 	}))
-	const last = days.at(-1)
-	const selected = days.find((item) => item.date === selectedDate) ?? last
+	const selected =
+		days.find((item) => item.date === selectedDate) ?? days.at(-1)
 	const maxMinutes = Math.max(1, ...days.map((item) => item.minutes ?? 0))
 	// 残した値の間は、画面の基準日が古いかもしれないので「今日」を示さない。
-	const today =
-		retained || (last?.stale && last.data !== null) ? null : viewDate(data)
+	const today = retained ? null : viewDate(data)
 	return (
 		<section
 			className="card recent-card"
@@ -693,12 +691,11 @@ export function MyPageView({
 	const statsAsOf = workStatsAsOf(data)
 	// 画面に出している入室状況の時刻。取れていなければ示さない。
 	const shownAsOf = data?.current.data ? data.current.asOf : null
-	// 取り直しを始めるとerrorは先に消える。入室状況だけの更新が失敗したときは集計の側に印が付かないため、
-	// 入室状況の印も見て、応答が届くまでは残した値を「今日」と呼ばない。
-	const datesHeld = retained || (state.busy && !!data?.current.stale)
+	// 取り直しを始めるとerrorは先に消えるため、応答が届くまではheldで残した値を「今日」と呼ばない。
+	const datesHeld = retained || state.held
 	const noticed = !!data && retained
 	// 最後の注記に時刻を出すのは、更新できているときに限る。できていなければ、その知らせが時刻を示す。
-	const noteTime = retained || data?.current.stale ? null : time(shownAsOf)
+	const noteTime = datesHeld || data?.current.stale ? null : time(shownAsOf)
 	const account = data?.account.data ?? null
 	const initialFailure = !data && !state.busy && !!state.error
 	// 最初の取得は、この画面を描画した後のエフェクトで始まる。それまでは失敗ではなく読み込み中とする。

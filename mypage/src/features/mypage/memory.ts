@@ -31,6 +31,8 @@ export type MemoryState = {
 	data: ViewData | null
 	busy: boolean
 	error: string | null
+	// 更新に失敗し、前に取得した値を残している。取り直しの応答が届くまで外さない。
+	held: boolean
 	receivedAt: number | null
 }
 
@@ -199,6 +201,7 @@ export class MyPageMemory {
 		data: null,
 		busy: false,
 		error: null,
+		held: false,
 		receivedAt: null,
 	}
 	private uid: string | null = null
@@ -292,6 +295,7 @@ export class MyPageMemory {
 			data: null,
 			busy: false,
 			error,
+			held: false,
 			receivedAt: null,
 		})
 	}
@@ -578,7 +582,12 @@ export class MyPageMemory {
 						!forceToken
 					) {
 						// トークンを強制更新する前に値を消去する。
-						this.publish({ ...this.state, data: null, receivedAt: null })
+						this.publish({
+							...this.state,
+							data: null,
+							held: false,
+							receivedAt: null,
+						})
 						currentOnly = false
 						forceToken = true
 						continue
@@ -633,6 +642,7 @@ export class MyPageMemory {
 								),
 							}
 						: mergeResponse(this.state.data, response),
+				held: false,
 				receivedAt: this.now(),
 			})
 		} catch (error) {
@@ -684,6 +694,7 @@ export class MyPageMemory {
 			this.automaticRetryMonoAt = performance.now() + delay
 			this.publish({
 				...this.state,
+				held: this.state.data !== null,
 				error:
 					error instanceof RequestError ? error.code : 'TEMPORARY_UNAVAILABLE',
 			})

@@ -37,6 +37,7 @@ function state(overrides: Partial<MemoryState> = {}): MemoryState {
 		data: mergeResponse(null, structuredClone(fixture) as MyPage),
 		busy: false,
 		error: overrides.error ?? null,
+		held: false,
 		receivedAt: null,
 	}
 }
@@ -423,28 +424,15 @@ describe('MyPage observable display', () => {
 		expect(html).toContain('まで休憩')
 		expect(html).not.toContain('に自動退室')
 	})
-	it('keeps the own date of retained values while it retries, after the error is cleared', () => {
-		const s = { ...state(), busy: true }
-		if (!s.data) throw new Error('synthetic data missing')
-		s.data.current.stale = true
-		for (const key of ['today', 'week', 'lifetime'] as const)
-			s.data.summary[key].stale = true
-		for (const day of s.data.recent) day.stale = true
+	it('keeps the own date of held values while it retries, after the error is cleared', () => {
+		const s = { ...state(), busy: true, held: true }
 		const html = markup(s)
 		expect(html).toContain('10/6の作業時間')
 		expect(html).toContain('10/5（月）からの週')
 		expect(html).not.toMatch(/今日|今週/)
-	})
-	it('keeps the own date of the statistics while it retries after only the current work failed', () => {
-		const s = { ...state(), busy: true }
-		if (!s.data) throw new Error('synthetic data missing')
-		s.data.current.stale = true
-		const html = markup(s)
-		expect(html).toContain('10/6の作業時間')
-		expect(html).toContain('10/5（月）からの週')
-		expect(html).not.toMatch(/今日|今週/)
-		// 応答が届いて印が外れれば、いつもの呼び方に戻る。
-		expect(markup(state())).toContain('・今日')
+		expect(html).toContain('休憩を除く・日本時間</span>')
+		// 失敗の後でない取り直しの間は、いつもの呼び方のまま。
+		expect(markup({ ...state(), busy: true })).toContain('・今日')
 	})
 	it('says in words that the start and end are unknown', () => {
 		const s = state()
