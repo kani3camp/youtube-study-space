@@ -463,7 +463,7 @@ describe('app interactive flows', () => {
 		})
 		await flush(20)
 		expect(session.signIn).toHaveBeenCalledExactlyOnceWith('synthetic-custom')
-		expect(document.body.textContent).toContain('おかえりなさい。')
+		expect(document.body.textContent).toContain('作業サマリー')
 		expect(document.body.textContent).toContain('読書')
 		expect(port.send).not.toHaveBeenCalled()
 		const privacy = link('プライバシー')
@@ -474,7 +474,7 @@ describe('app interactive flows', () => {
 		await flush()
 		expect(router.state.location.pathname).toBe('/privacy')
 		expect(document.body.textContent).toContain('プライバシーポリシー')
-		expect(document.body.textContent).not.toContain('おかえりなさい')
+		expect(document.body.textContent).not.toContain('作業サマリー')
 	})
 
 	it('shows the loading state, never a failure, when the my page opens right after login', async () => {
@@ -591,13 +591,13 @@ describe('app interactive flows', () => {
 			})
 			await flush()
 			expect(router.state.location.pathname).toBe(path)
-			expect(document.body.textContent).not.toContain('おかえりなさい')
+			expect(document.body.textContent).not.toContain('作業サマリー')
 			await act(async () => {
 				router.history.back()
 			})
 			await flush(20)
 			expect(router.state.location.pathname).toBe('/mypage')
-			expect(document.body.textContent).toContain('おかえりなさい。')
+			expect(document.body.textContent).toContain('作業サマリー')
 			expect(document.body.textContent).toContain('読書')
 			// 保護ルートの内側（アカウント管理）の往復では、取得済みの値を再取得せず表示する。
 			// 公開ページから戻るときは、メンテナンス状態の再確認で個人データを一度閉じる。
@@ -1683,7 +1683,7 @@ describe('app interactive flows', () => {
 			await flush(20)
 			// 旧版の同意では個人データを出さず、ログアウトして再同意の画面へ戻す。
 			expect(session.signOut).toHaveBeenCalledTimes(1)
-			expect(document.body.textContent).not.toContain('おかえりなさい')
+			expect(document.body.textContent).not.toContain('作業サマリー')
 			expect(document.body.textContent).not.toContain('読書')
 			expect(document.body.textContent).toContain(
 				'プライバシーポリシーまたは利用規約が更新されています。',
@@ -1725,7 +1725,7 @@ describe('app interactive flows', () => {
 			})
 			await flush(20)
 			expect(router.state.location.pathname).toBe('/mypage')
-			expect(document.body.textContent).toContain('おかえりなさい。')
+			expect(document.body.textContent).toContain('作業サマリー')
 			expect(document.body.textContent).toContain('読書')
 		},
 	)
@@ -1733,8 +1733,8 @@ describe('app interactive flows', () => {
 	it.each([
 		{ entry: '/login/', text: 'マイページへログイン', uid: null },
 		{ entry: '/Login', text: 'マイページへログイン', uid: null },
-		{ entry: '/mypage/', text: 'おかえりなさい。', uid: 'synthetic' },
-		{ entry: '/MyPage', text: 'おかえりなさい。', uid: 'synthetic' },
+		{ entry: '/mypage/', text: '作業サマリー', uid: 'synthetic' },
+		{ entry: '/MyPage', text: '作業サマリー', uid: 'synthetic' },
 		{ entry: '/Mypage/Account/', text: 'アカウント管理', uid: 'synthetic' },
 		{ entry: '/MyPage//Account', text: 'アカウント管理', uid: 'synthetic' },
 	])(
@@ -2062,7 +2062,7 @@ describe('app interactive flows', () => {
 		const router = await renderApp({ entry: '/mypage', runtime, services })
 		await flush()
 		expect(document.body.textContent).toContain('ただいまメンテナンス中です')
-		expect(document.body.textContent).not.toContain('おかえりなさい')
+		expect(document.body.textContent).not.toContain('作業サマリー')
 		expect(document.body.textContent).not.toContain('読書')
 		expect(
 			request.mock.calls.every(

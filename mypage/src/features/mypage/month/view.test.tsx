@@ -50,6 +50,8 @@ const byLabel = (label: string) => {
 	if (!found) throw new Error(`missing ${label}`)
 	return found
 }
+const shownMonth = () =>
+	container?.querySelector('.month-name [aria-hidden]')?.textContent
 const click = (target: HTMLElement) => act(async () => target.click())
 const press = (key: string) =>
 	act(async () => {
@@ -68,6 +70,7 @@ function stateOf(
 		data,
 		busy: false,
 		error: null,
+		held: false,
 		gated: false,
 		previous: null,
 		next: null,
@@ -105,15 +108,30 @@ const fixture = current as MonthHistory
 describe('month calendar', () => {
 	it('opens on today with that day’s records and the month totals', async () => {
 		await show(stateOf(fixture))
+		expect(shownMonth()).toBe('10月')
 		expect(text()).toContain('2026年10月')
-		expect(text()).toContain('合計3時間 15分')
-		expect(text()).toContain('日本時間（JST） · 合計は休憩を除く')
+		expect(text()).toContain('合計3時間15分')
+		expect(container?.querySelector('.month-detail-heading')?.textContent).toBe(
+			'今日 1時間',
+		)
 		const today = byLabel('10月6日（火・今日）: 1時間')
 		expect(today.getAttribute('aria-pressed')).toBe('true')
 		expect(today.getAttribute('aria-current')).toBe('date')
 		expect(container?.querySelector('.segment')?.textContent).toBe(
-			'11:00〜作業名は未設定作業中1時間',
+			'11:00〜作業名は未設定（作業中）1時間',
 		)
+	})
+
+	it('shows the year only when the month is not in the current year', async () => {
+		const past = (month: string, currentMonth: string) =>
+			stateOf(
+				{ ...structuredClone(fixture), month, currentMonth },
+				{ isCurrent: false, month },
+			)
+		await show(past('2026-09', '2026-10'))
+		expect(shownMonth()).toBe('9月')
+		await show(past('2026-12', '2027-01'))
+		expect(shownMonth()).toBe('2026年12月')
 	})
 
 	it('separates rest-only, empty, and unavailable days in words', async () => {
@@ -267,6 +285,13 @@ describe('month navigation and failures', () => {
 		expect(retry).toHaveBeenCalledTimes(1)
 	})
 
+	it('does not call the old month today while it retries after a failure', async () => {
+		await show(stateOf(fixture, { busy: true, held: true }))
+		expect(text()).not.toContain('今日')
+		await show(stateOf(fixture, { busy: true }))
+		expect(text()).toContain('今日')
+	})
+
 	it('does not present a first failure as an empty month', async () => {
 		await show(stateOf(null, { error: 'TEMPORARY_UNAVAILABLE' }))
 		expect(text()).toContain('月の記録を取得できませんでした')
@@ -377,7 +402,7 @@ describe('home page', () => {
 		const added = newer.grid.querySelectorAll('.month-card')
 		expect(added).toHaveLength(1)
 		// サーバーが誰にも今月より前の月を許可しない間は、移動のボタンを出さない。
-		expect(added[0].querySelector('.month-name')?.textContent).toBe(
+		expect(added[0].querySelector('.month-name .sr-only')?.textContent).toBe(
 			'2026年10月',
 		)
 		expect(added[0].querySelector('.month-button')).toBeNull()

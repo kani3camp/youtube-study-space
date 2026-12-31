@@ -1,6 +1,6 @@
 import { useId } from 'react'
 import { formatShortDuration } from '../../../lib/format'
-import { dateLabel } from '../view'
+import { dayHeading } from '../view'
 import type { MonthDay, MonthSegment } from './contract'
 
 const clock = new Intl.DateTimeFormat('ja-JP', {
@@ -22,7 +22,6 @@ function SegmentItem({ segment }: { segment: MonthSegment }) {
 	const notes = [
 		segment.continuesFromPreviousDay && '前日から',
 		segment.continuesToNextDay && '翌日へ',
-		segment.ongoing && (rest ? '休憩中' : '作業中'),
 	].filter((note): note is string => !!note)
 	return (
 		<li className={rest ? 'segment is-rest' : 'segment'}>
@@ -33,6 +32,9 @@ function SegmentItem({ segment }: { segment: MonthSegment }) {
 				{rest ? '休憩' : workNameLabel(segment.workName ?? '')}
 				{notes.length > 0 && (
 					<span className="segment-note">{notes.join('・')}</span>
+				)}
+				{segment.ongoing && (
+					<span className="sr-only">（{rest ? '休憩中' : '作業中'}）</span>
 				)}
 			</span>
 			<span className="segment-duration">
@@ -53,7 +55,7 @@ export function DayDetail({
 	return (
 		<section className="month-detail" aria-labelledby={heading}>
 			<h3 className="month-detail-heading" id={heading}>
-				<span>{dateLabel(day.date, today)}</span>{' '}
+				<span>{dayHeading(day.date, today)}</span>{' '}
 				<strong>
 					{day.workSec === null ? '' : formatShortDuration(day.workSec)}
 				</strong>

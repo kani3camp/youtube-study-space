@@ -36,6 +36,7 @@ function loaded(error: string | null = null): MemoryState {
 		data: mergeResponse(null, structuredClone(fixture) as MyPage),
 		busy: false,
 		error,
+		held: error !== null,
 		receivedAt: null,
 	}
 }

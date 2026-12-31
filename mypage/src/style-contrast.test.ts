@@ -58,17 +58,6 @@ function oklchToSRGB(value: string): RGBA {
 	}
 }
 
-// ブラウザと同じく、ガンマ補正済みの sRGB 上で半透明色を下地へ合成する。
-function over(top: RGBA, bottom: RGBA): RGBA {
-	const mix = (t: number, b: number) => t * top.a + b * (1 - top.a)
-	return {
-		r: mix(top.r, bottom.r),
-		g: mix(top.g, bottom.g),
-		b: mix(top.b, bottom.b),
-		a: 1,
-	}
-}
-
 function luminance({ r, g, b }: RGBA): number {
 	return 0.2126 * decode(r) + 0.7152 * decode(g) + 0.0722 * decode(b)
 }
@@ -79,8 +68,6 @@ function contrast(fg: RGBA, bg: RGBA): number {
 }
 
 const color = (token: string) => oklchToSRGB(tokenValue(token))
-const badgeOn = (cardBg: string) =>
-	over(color('--color-badge-bg'), color(cardBg))
 
 describe('配色トークンのコントラスト', () => {
 	const textPairs: Array<[string, string, string]> = [
@@ -97,7 +84,6 @@ describe('配色トークンのコントラスト', () => {
 		['補足文字 / 休憩中カード', '--color-muted', '--color-break-bg'],
 		['補足文字 / お知らせ帯', '--color-muted', '--color-notice-bg'],
 		['補足文字 / メンテナンスカード', '--color-muted', '--color-accent-tint'],
-		['補足文字 / 未入室・未登録バッジ', '--color-muted', '--color-chip'],
 		['時間単位 / カード', '--color-ink-soft', '--color-surface'],
 		['古い値の注記 / カード', '--color-stale-ink', '--color-surface'],
 		['古い値の注記 / 作業中カード', '--color-stale-ink', '--color-working-bg'],
@@ -110,8 +96,8 @@ describe('配色トークンのコントラスト', () => {
 			'--color-bar-selected-col',
 		],
 		['1時間未満の日の数字', '--color-ink', '--color-shade-1'],
-		['1〜3時間の日の数字', '--color-ink', '--color-shade-2'],
-		['3時間以上の日の数字', '--color-surface', '--color-shade-3'],
+		['1時間〜の日の数字', '--color-ink', '--color-shade-2'],
+		['3時間〜の日の数字', '--color-surface', '--color-shade-3'],
 		['今日の合計 / カード', '--color-accent-ink-deep', '--color-surface'],
 		['アバター文字', '--color-accent-ink', '--color-accent-soft'],
 		['リンク / ページ背景', '--color-link', '--color-page'],
@@ -139,16 +125,6 @@ describe('配色トークンのコントラスト', () => {
 	it.each(textPairs)('%s は 4.5:1 以上', (_label, fg, bg) => {
 		expect(contrast(color(fg), color(bg))).toBeGreaterThanOrEqual(4.5)
 	})
-
-	it.each([
-		['--color-working-ink', '--color-working-bg'],
-		['--color-break-ink', '--color-break-bg'],
-	])(
-		'状態バッジの文字 %s は半透明の下地を %s に合成しても 4.5:1 以上',
-		(fg, cardBg) => {
-			expect(contrast(color(fg), badgeOn(cardBg))).toBeGreaterThanOrEqual(4.5)
-		},
-	)
 
 	it.each([
 		'--color-page',

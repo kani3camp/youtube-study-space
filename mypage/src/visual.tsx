@@ -113,6 +113,7 @@ function VisualMonths({ mode }: { mode: string }) {
 			mode === 'failure' || mode === 'stale' || pastFailure
 				? 'TEMPORARY_UNAVAILABLE'
 				: null,
+		held: mode === 'stale',
 		gated: month !== null && !premium && !pastFailure,
 		previous: month === null && !waiting ? '2026-09' : null,
 		next: month === null || pastFailure ? null : shiftMonth(month, 1),
@@ -192,8 +193,11 @@ if (import.meta.env.DEV) {
 		data: mergeResponse(null, sample),
 		busy: false,
 		error: null,
+		held: false,
 		receivedAt: Date.parse(sample.generatedAt),
 	}
+	if (mode === 'lagging' && state.data)
+		state.data.current.asOf = '2026-10-06T03:05:00Z'
 	if (mode === 'metadata-expired') {
 		sample.account = {
 			availability: 'unavailable',
@@ -211,7 +215,10 @@ if (import.meta.env.DEV) {
 		state.data = null
 		state.receivedAt = null
 	}
-	if (mode === 'refresh-failure') state.error = 'TEMPORARY_UNAVAILABLE'
+	if (mode === 'refresh-failure') {
+		state.error = 'TEMPORARY_UNAVAILABLE'
+		state.held = true
+	}
 	if (mode === 'metadata-failure' && state.data)
 		state.data.account = {
 			data: null,

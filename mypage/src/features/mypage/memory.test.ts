@@ -95,6 +95,43 @@ describe('private MyPage memory', () => {
 		memory.dispose()
 	})
 
+	it.each([true, false])(
+		'marks kept statistics from a current-only failure until the retry answers (current work known: %s)',
+		async (known) => {
+			const first = sample()
+			if (!known)
+				Object.assign(first.current, {
+					availability: 'unavailable',
+					reasonCode: 'DATA_INCONSISTENT',
+					data: null,
+				})
+			const retry = deferred<MyPage>()
+			const load = vi
+				.fn()
+				.mockResolvedValueOnce(first)
+				.mockRejectedValueOnce(new RequestError(503, 'TEMPORARY_UNAVAILABLE'))
+				.mockReturnValueOnce(retry.promise)
+			const memory = new MyPageMemory(load, async () => {})
+			memory.setIdentity('synthetic')
+			await settle()
+			expect(memory.getSnapshot().held).toBe(false)
+			await vi.advanceTimersByTimeAsync(5 * 60_000)
+			expect(load.mock.calls[1]?.[4]).toBe(true)
+			expect(memory.getSnapshot().held).toBe(true)
+			void memory.refresh(true)
+			await settle()
+			expect(memory.getSnapshot()).toMatchObject({
+				busy: true,
+				error: null,
+				held: true,
+			})
+			retry.resolve(sample())
+			await settle()
+			expect(memory.getSnapshot()).toMatchObject({ busy: false, held: false })
+			memory.dispose()
+		},
+	)
+
 	it('accepts a manual refresh after the device clock moves back, but still ignores rapid presses', async () => {
 		const load = vi.fn().mockImplementation(async () => sample())
 		const memory = new MyPageMemory(load, async () => {})
@@ -510,6 +547,7 @@ describe('private MyPage memory', () => {
 			data: null,
 			busy: false,
 			error: 'MAINTENANCE_ACTIVE',
+			held: false,
 			receivedAt: null,
 		})
 		expect(onMaintenance).toHaveBeenCalledTimes(1)
@@ -538,6 +576,7 @@ describe('private MyPage memory', () => {
 				data: null,
 				busy: false,
 				error: code,
+				held: false,
 				receivedAt: null,
 			})
 			expect(load.mock.calls[1]?.[1].aborted).toBe(true)

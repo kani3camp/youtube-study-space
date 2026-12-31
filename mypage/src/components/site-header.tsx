@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react'
 
 type IconName =
-	'refresh' | 'info' | 'calendar' | 'history' | 'clock' | 'logout' | 'settings'
+	'refresh' | 'info' | 'calendar' | 'history' | 'logout' | 'settings'
 
 export function Icon({ name }: { name: IconName }) {
 	const paths: Record<IconName, ReactNode> = {
@@ -27,12 +27,6 @@ export function Icon({ name }: { name: IconName }) {
 			<>
 				<path d="M3 4v5h5M3 9a9 9 0 1 1 0 7" />
 				<path d="M12 7v5l3 2" />
-			</>
-		),
-		clock: (
-			<>
-				<circle cx="12" cy="12" r="9" />
-				<path d="M12 6v6l4 2" />
 			</>
 		),
 		logout: (
@@ -97,6 +91,7 @@ export function SiteHeader({
 	serviceOnly = false,
 	children,
 }: {
+	// マイページ本体。ページ名は見出しとして読み上げだけに残す。
 	main?: boolean
 	// サービス名だけを出し、トップへのリンクと「マイページ」の表示を出さない。
 	serviceOnly?: boolean
@@ -126,7 +121,7 @@ export function SiteHeader({
 				<div>
 					<p className="brand-name">オンライン作業部屋</p>
 					{main ? (
-						<h1 className="brand-page">マイページ</h1>
+						<h1 className="sr-only">マイページ</h1>
 					) : (
 						<p className="brand-page">マイページ</p>
 					)}
