@@ -393,7 +393,7 @@ function SummaryCard({
 	asOf: string | null
 	refresh: () => void
 	blocked: string | null
-	// 更新の失敗やオフラインで、前回の値を残している間。
+	// 更新の失敗やオフラインで、前回の値を残している間。取り直しの応答を待つ間も含む。
 	retained: boolean
 }) {
 	const labels = { today: '今日', week: '今週', lifetime: '累計' }
@@ -428,8 +428,7 @@ function SummaryCard({
 						const originalDate = value?.asOf ? jstDate(value.asOf) : null
 						const currentDate = viewDate(data)
 						// 残した値は、画面の基準日が端末の時計や最後の成功で止まっていても
-						// 間違えないよう、値自身の日付で呼ぶ。取り直しを始めるとretainedは先に
-						// 外れるため、値の側の印も見る。
+						// 間違えないよう、値自身の日付で呼ぶ。
 						const dated =
 							!!originalDate &&
 							(retained || !!value?.stale || originalDate !== currentDate)
@@ -694,6 +693,9 @@ export function MyPageView({
 	const statsAsOf = workStatsAsOf(data)
 	// 画面に出している入室状況の時刻。取れていなければ示さない。
 	const shownAsOf = data?.current.data ? data.current.asOf : null
+	// 取り直しを始めるとerrorは先に消える。入室状況だけの更新が失敗したときは集計の側に印が付かないため、
+	// 入室状況の印も見て、応答が届くまでは残した値を「今日」と呼ばない。
+	const datesHeld = retained || (state.busy && !!data?.current.stale)
 	const noticed = !!data && retained
 	// 最後の注記に時刻を出すのは、更新できているときに限る。できていなければ、その知らせが時刻を示す。
 	const noteTime = retained || data?.current.stale ? null : time(shownAsOf)
@@ -815,13 +817,13 @@ export function MyPageView({
 										asOf={statsAsOf}
 										refresh={refresh}
 										blocked={blocked}
-										retained={retained}
+										retained={datesHeld}
 									/>
 									<RecentCard
 										data={data}
 										busy={loading}
 										asOf={statsAsOf}
-										retained={retained}
+										retained={datesHeld}
 									/>
 									{data && months}
 								</>

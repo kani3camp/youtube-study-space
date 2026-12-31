@@ -70,6 +70,7 @@ function stateOf(
 		data,
 		busy: false,
 		error: null,
+		held: false,
 		gated: false,
 		previous: null,
 		next: null,
@@ -282,6 +283,13 @@ describe('month navigation and failures', () => {
 		if (!button) throw new Error('missing retry')
 		await click(button)
 		expect(retry).toHaveBeenCalledTimes(1)
+	})
+
+	it('does not call the old month today while it retries after a failure', async () => {
+		await show(stateOf(fixture, { busy: true, held: true }))
+		expect(text()).not.toContain('今日')
+		await show(stateOf(fixture, { busy: true }))
+		expect(text()).toContain('今日')
 	})
 
 	it('does not present a first failure as an empty month', async () => {

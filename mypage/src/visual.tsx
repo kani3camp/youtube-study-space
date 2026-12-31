@@ -113,6 +113,7 @@ function VisualMonths({ mode }: { mode: string }) {
 			mode === 'failure' || mode === 'stale' || pastFailure
 				? 'TEMPORARY_UNAVAILABLE'
 				: null,
+		held: mode === 'stale',
 		gated: month !== null && !premium && !pastFailure,
 		previous: month === null && !waiting ? '2026-09' : null,
 		next: month === null || pastFailure ? null : shiftMonth(month, 1),

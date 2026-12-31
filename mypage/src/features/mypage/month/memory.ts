@@ -38,6 +38,8 @@ export type MonthState = {
 	data: MonthHistory | null
 	busy: boolean
 	error: string | null
+	// 今月の更新に失敗し、前に取得した記録を残している。取り直しの応答が届くまで外さない。
+	held: boolean
 	// サーバーが、この月を見せないと答えた。
 	gated: boolean
 	previous: string | null
@@ -52,6 +54,7 @@ const EMPTY: MonthState = {
 	data: null,
 	busy: false,
 	error: null,
+	held: false,
 	gated: false,
 	previous: null,
 	next: null,
@@ -72,6 +75,7 @@ export class MonthMemory {
 	private paused = false
 	private busy = false
 	private error: string | null = null
+	private held = false
 	private generation = -1
 	private homeGeneratedAt: string | null = null
 	private currentOutdated = true
@@ -123,6 +127,7 @@ export class MonthMemory {
 			data,
 			busy: this.busy,
 			error: this.error,
+			held: this.held && this.selected === null,
 			gated,
 			previous:
 				month !== null && first !== null && month > first && !gated
@@ -152,6 +157,7 @@ export class MonthMemory {
 		this.missing = false
 		this.paused = false
 		this.error = null
+		this.held = false
 		this.homeGeneratedAt = null
 		this.currentOutdated = true
 		if (this.state !== EMPTY) {
@@ -218,6 +224,7 @@ export class MonthMemory {
 		this.stop()
 		if (this.retryWait > 0) {
 			this.error = 'RATE_LIMITED'
+			if (this.selected === null) this.held = true
 			this.publish()
 			return
 		}
@@ -246,6 +253,7 @@ export class MonthMemory {
 					if (target === null) {
 						this.current = data
 						this.currentOutdated = false
+						this.held = false
 					} else this.past.set(target, data)
 					return
 				} catch (error) {
@@ -282,6 +290,7 @@ export class MonthMemory {
 			}
 			this.missing = failure.status === 404
 			this.error = failure.code
+			if (target === null) this.held = true
 			if (failure.status === 429) {
 				this.retryUID = uid
 				this.retryAt =

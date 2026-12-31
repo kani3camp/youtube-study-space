@@ -260,6 +260,30 @@ describe('private month memory', () => {
 		expect(months.getSnapshot()).toMatchObject({ data: october, error: null })
 	})
 
+	it('marks the kept month from a failure until an answer arrives', async () => {
+		let fail = false
+		const { home, months } = fixture(async (uid, month, ...rest) => {
+			if (fail) throw new RequestError(503, 'TEMPORARY_UNAVAILABLE')
+			return serve(uid, month, ...rest)
+		})
+		home.setIdentity('synthetic')
+		await settle()
+		expect(months.getSnapshot().held).toBe(false)
+		fail = true
+		months.retry()
+		await settle()
+		expect(months.getSnapshot()).toMatchObject({ held: true, data: october })
+		fail = false
+		months.retry()
+		expect(months.getSnapshot()).toMatchObject({
+			busy: true,
+			error: null,
+			held: true,
+		})
+		await settle()
+		expect(months.getSnapshot()).toMatchObject({ busy: false, held: false })
+	})
+
 	it('does not carry the wait of one account over to another', async () => {
 		const { home, months, load } = fixture(async (uid) => {
 			if (uid === 'limited') throw new RequestError(429, 'RATE_LIMITED', 600)

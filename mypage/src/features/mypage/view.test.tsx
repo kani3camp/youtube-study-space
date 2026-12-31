@@ -435,6 +435,17 @@ describe('MyPage observable display', () => {
 		expect(html).toContain('10/5（月）からの週')
 		expect(html).not.toMatch(/今日|今週/)
 	})
+	it('keeps the own date of the statistics while it retries after only the current work failed', () => {
+		const s = { ...state(), busy: true }
+		if (!s.data) throw new Error('synthetic data missing')
+		s.data.current.stale = true
+		const html = markup(s)
+		expect(html).toContain('10/6の作業時間')
+		expect(html).toContain('10/5（月）からの週')
+		expect(html).not.toMatch(/今日|今週/)
+		// 応答が届いて印が外れれば、いつもの呼び方に戻る。
+		expect(markup(state())).toContain('・今日')
+	})
 	it('says in words that the start and end are unknown', () => {
 		const s = state()
 		if (!s.data?.current.data) throw new Error('synthetic current missing')

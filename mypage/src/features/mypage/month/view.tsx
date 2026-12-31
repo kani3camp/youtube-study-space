@@ -173,9 +173,9 @@ export function MonthCardsView({
 	const label = useId()
 	const currentMonth = state.isCurrent ? month : (data?.currentMonth ?? null)
 	if (state.missing) return null
-	// 更新できていない間は、残した記録の「今日」が古いかもしれないので示さない。
+	// 更新できていない間と、失敗の後に取り直している間は、残した記録の「今日」が古いかもしれないので示さない。
 	const today =
-		data && state.isCurrent && !error && !blocked
+		data && state.isCurrent && !error && !state.held && !blocked
 			? data.days[data.days.length - 1].date
 			: null
 	// 今月より前の月を開けなかったときは、次の月が分からず移動ボタンが使えないことがあるため、必ず戻る手段を置く。
