@@ -291,13 +291,15 @@ function CurrentCard({
 					)}
 					<div className="time-row">
 						<p>
-							<span className="sr-only">
-								{resting ? '休憩開始 ' : '開始時刻 '}
-							</span>
 							{startTime ? (
 								<>
+									<span className="sr-only">
+										{resting ? '休憩開始 ' : '開始時刻 '}
+									</span>
 									<strong>{startTime}</strong>から
 								</>
+							) : resting ? (
+								'休憩の開始時刻は不明'
 							) : (
 								'開始時刻は不明'
 							)}
@@ -426,9 +428,11 @@ function SummaryCard({
 						const originalDate = value?.asOf ? jstDate(value.asOf) : null
 						const currentDate = viewDate(data)
 						// 残した値は、画面の基準日が端末の時計や最後の成功で止まっていても
-						// 間違えないよう、値自身の日付で呼ぶ。
+						// 間違えないよう、値自身の日付で呼ぶ。取り直しを始めるとretainedは先に
+						// 外れるため、値の側の印も見る。
 						const dated =
-							!!originalDate && (retained || originalDate !== currentDate)
+							!!originalDate &&
+							(retained || !!value?.stale || originalDate !== currentDate)
 						return (
 							<div className={`metric metric-${key}`} key={key}>
 								<dt>
@@ -486,11 +490,12 @@ function RecentCard({
 		...item,
 		minutes: item.data === null ? null : Math.floor(item.data / 60),
 	}))
-	const selected =
-		days.find((item) => item.date === selectedDate) ?? days.at(-1)
+	const last = days.at(-1)
+	const selected = days.find((item) => item.date === selectedDate) ?? last
 	const maxMinutes = Math.max(1, ...days.map((item) => item.minutes ?? 0))
 	// 残した値の間は、画面の基準日が古いかもしれないので「今日」を示さない。
-	const today = retained ? null : viewDate(data)
+	const today =
+		retained || (last?.stale && last.data !== null) ? null : viewDate(data)
 	return (
 		<section
 			className="card recent-card"
@@ -501,11 +506,16 @@ function RecentCard({
 				<h2 id="recent-heading" aria-label="直近7日の作業時間">
 					直近7日
 				</h2>
+				{days.length > 0 && (
+					<p className="sr-only">
+						{shortDate(days[0].date)}〜{shortDate(days[days.length - 1].date)}
+					</p>
+				)}
 				{selected && (
 					<p className="selected-day" aria-live="polite">
 						<span className="selected-date">
 							{dayHeading(selected.date, today)}
-						</span>
+						</span>{' '}
 						<strong className="selected-time">
 							{formatWorkSeconds(selected.data)}
 						</strong>

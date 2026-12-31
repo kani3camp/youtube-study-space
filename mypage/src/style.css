@@ -1200,6 +1200,7 @@ h2 {
 	justify-content: flex-start;
 	gap: 6px 18px;
 	margin-top: 18px;
+	margin-bottom: 8px;
 }
 
 .public-page {

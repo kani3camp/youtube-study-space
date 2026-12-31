@@ -299,6 +299,7 @@ describe('MyPage observable display', () => {
 			date: dates[index],
 		}))
 		const html = markup(s)
+		expect(html).toContain('<p class="sr-only">12/26〜1/1</p>')
 		expect(html).toContain('1月1日（金・今日）')
 		expect(html).toContain('12月31日（木）')
 	})
@@ -421,6 +422,28 @@ describe('MyPage observable display', () => {
 		const html = markup(s)
 		expect(html).toContain('まで休憩')
 		expect(html).not.toContain('に自動退室')
+	})
+	it('keeps the own date of retained values while it retries, after the error is cleared', () => {
+		const s = { ...state(), busy: true }
+		if (!s.data) throw new Error('synthetic data missing')
+		s.data.current.stale = true
+		for (const key of ['today', 'week', 'lifetime'] as const)
+			s.data.summary[key].stale = true
+		for (const day of s.data.recent) day.stale = true
+		const html = markup(s)
+		expect(html).toContain('10/6の作業時間')
+		expect(html).toContain('10/5（月）からの週')
+		expect(html).not.toMatch(/今日|今週/)
+	})
+	it('says in words that the start and end are unknown', () => {
+		const s = state()
+		if (!s.data?.current.data) throw new Error('synthetic current missing')
+		s.data.current.data.stateStartedAt = null
+		s.data.current.data.expectedEndAt = null
+		const html = markup(s)
+		expect(html).toContain('<p>開始時刻は不明</p>')
+		expect(html).toContain('自動退室の予定は不明')
+		expect(html).not.toContain('class="timeline"')
 	})
 	it('does not offer a refresh for statistics that are newer than current work', () => {
 		const s = state()

@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react'
 
 type IconName =
-	'refresh' | 'info' | 'calendar' | 'history' | 'clock' | 'logout' | 'settings'
+	'refresh' | 'info' | 'calendar' | 'history' | 'logout' | 'settings'
 
 export function Icon({ name }: { name: IconName }) {
 	const paths: Record<IconName, ReactNode> = {
@@ -27,12 +27,6 @@ export function Icon({ name }: { name: IconName }) {
 			<>
 				<path d="M3 4v5h5M3 9a9 9 0 1 1 0 7" />
 				<path d="M12 7v5l3 2" />
-			</>
-		),
-		clock: (
-			<>
-				<circle cx="12" cy="12" r="9" />
-				<path d="M12 6v6l4 2" />
 			</>
 		),
 		logout: (
