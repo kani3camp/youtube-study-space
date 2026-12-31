@@ -101,6 +101,12 @@ function time(value: string | null | undefined) {
 		: null
 }
 
+// 端末の今日と違う日の時刻には、日付も付ける。
+function updatedTime(value: string | null) {
+	if (time(value) === null || value === null) return null
+	return jstDate(value) === jstDate(Date.now()) ? time(value) : timestamp(value)
+}
+
 function DurationValue({ seconds }: { seconds: number | null }) {
 	const text = formatWorkSeconds(seconds)
 	const parts = /^(?:(\d+)時間)?(\d+)分$/.exec(text)
@@ -397,7 +403,7 @@ function SummaryCard({
 	retained: boolean
 }) {
 	const labels = { today: '今日', week: '今週', lifetime: '累計' }
-	// 入室状況の時刻は、ページの最後の注記か、更新できなかったときの案内が示している。
+	// 入室状況の時刻は、本文のいちばん上の最終更新か、更新できなかったときの案内が示している。
 	// 入室状況だけが5分ごとに進むため、集計の時刻がずれたときだけ集計側にも示す。
 	const statsTime = asOf ? timestamp(asOf) : null
 	const apart =
@@ -694,8 +700,9 @@ export function MyPageView({
 	// 取り直しを始めるとerrorは先に消えるため、応答が届くまではheldで残した値を「今日」と呼ばない。
 	const datesHeld = retained || state.held
 	const noticed = !!data && retained
-	// 最後の注記に時刻を出すのは、更新できているときに限る。できていなければ、その知らせが時刻を示す。
-	const noteTime = datesHeld || data?.current.stale ? null : time(shownAsOf)
+	// 最終更新を出すのは、更新できているときに限る。できていなければ、その知らせが時刻を示す。
+	const updatedAt =
+		datesHeld || data?.current.stale ? null : updatedTime(shownAsOf)
 	const account = data?.account.data ?? null
 	const initialFailure = !data && !state.busy && !!state.error
 	// 最初の取得は、この画面を描画した後のエフェクトで始まる。それまでは失敗ではなく読み込み中とする。
@@ -773,6 +780,7 @@ export function MyPageView({
 			<main id="main-content" className="main-content" tabIndex={-1}>
 				{privateVisible ? (
 					<>
+						{updatedAt && <p className="updated-at">最終更新 {updatedAt}</p>}
 						{noticed && (
 							<div className="notice" role="status">
 								<p>
@@ -829,9 +837,7 @@ export function MyPageView({
 						{data && !initialFailure && (
 							<p className="record-note">
 								<span>作業部屋の記録（YouTubeの数字ではありません）</span>
-								<span>
-									休憩を除く・日本時間{noteTime && `・${noteTime}時点`}
-								</span>
+								<span>休憩を除く・日本時間</span>
 							</p>
 						)}
 					</>
