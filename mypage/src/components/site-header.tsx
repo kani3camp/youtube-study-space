@@ -72,6 +72,26 @@ export function Icon({ name }: { name: IconName }) {
 // app.test.tsx のログイン画面から開く場合・大文字のパス）も、入口があることを確かめる形に直す。
 export const POLICY_PAGES_SHOW_MYPAGE_ENTRY = false
 
+// YouTubeチャンネルのアイコン（「！」と目を閉じた雲）と同じ絵柄。public/favicon.pngも同じ形で、変えるときはそろえる。
+function BrandMark() {
+	return (
+		<svg className="brand-mark" viewBox="0 0 800 800" aria-hidden="true">
+			<rect width="800" height="800" fill="#8f53cb" />
+			<g fill="#fff">
+				<path d="M95 194h100l-12 259h-76z" />
+				<circle cx="144" cy="560" r="54" />
+				<rect x="232" y="352" width="550" height="214" rx="107" />
+				<circle cx="547" cy="343" r="128" />
+				<circle cx="391" cy="333" r="64" />
+			</g>
+			<g fill="none" stroke="#5a504b" strokeWidth="20" strokeLinecap="round">
+				<path d="M303 415q67 30 134 0" />
+				<path d="M538 415q67 30 134 0" />
+			</g>
+		</svg>
+	)
+}
+
 export function SiteHeader({
 	main = false,
 	serviceOnly = false,
@@ -86,9 +106,7 @@ export function SiteHeader({
 		return (
 			<header className="site-header">
 				<div className="brand-lockup">
-					<span className="brand-mark" aria-hidden="true">
-						作
-					</span>
+					<BrandMark />
 					<div>
 						<p className="brand-name">オンライン作業部屋</p>
 					</div>
@@ -104,9 +122,7 @@ export function SiteHeader({
 				// 音声操作で見えている文字（ロゴの文言）を呼べるよう、表示と同じ並びを名前の先頭に含める。
 				aria-label="オンライン作業部屋 マイページ トップへ"
 			>
-				<span className="brand-mark" aria-hidden="true">
-					作
-				</span>
+				<BrandMark />
 				<div>
 					<p className="brand-name">オンライン作業部屋</p>
 					{main ? (
