@@ -171,7 +171,7 @@ describe('MyPage observable display', () => {
 		expect(same).toContain('<p class="updated-at">最終更新 12:00</p>')
 		expect(same.match(/12:00/g)).toHaveLength(1)
 		expect(same.indexOf('最終更新')).toBeLessThan(same.indexOf('mypage-grid'))
-		expect(same).toContain('休憩を除く・日本時間</span>')
+		expect(same).toContain('合計は休憩を除く・日本時間</span>')
 		expect(same).not.toContain('時点')
 		expect(same).not.toContain('最新にする')
 		s.data.current.asOf = '2026-10-06T03:05:00Z'
@@ -213,16 +213,28 @@ describe('MyPage observable display', () => {
 		expect(html).toContain('10/6 12:00時点の情報を表示しています。')
 		expect(html.match(/時点/g)).toHaveLength(1)
 	})
+	it('reads every guide link by the same full name and says that it opens another tab', () => {
+		const s = state()
+		if (!s.data?.current.data) throw new Error('synthetic current missing')
+		s.data.current.data.state = 'not_seated'
+		const links =
+			markup(s).match(/<a [^>]*docs\/essential"[^>]*>.*?<\/a>/g) ?? []
+		expect(links).toHaveLength(2)
+		for (const link of links)
+			expect(link).toContain(
+				'>使い方<span class="sr-only">・コマンド</span><span aria-hidden="true"> ↗</span><span class="sr-only">（別タブで開く）</span></a>',
+			)
+	})
 	it('says where the numbers come from once, after the last card', () => {
 		const html = markup(state())
-		expect(html.match(/YouTubeの数字ではありません/g)).toHaveLength(1)
+		expect(html.match(/YouTubeの公式データではありません/g)).toHaveLength(1)
 		expect(html.match(/休憩を除く・日本時間/g)).toHaveLength(1)
-		expect(html.indexOf('YouTubeの数字ではありません')).toBeGreaterThan(
+		expect(html.indexOf('YouTubeの公式データではありません')).toBeGreaterThan(
 			html.indexOf('</fieldset>'),
 		)
 		const s = state({ error: 'TEMPORARY_UNAVAILABLE' })
 		s.data = null
-		expect(markup(s)).not.toContain('YouTubeの数字ではありません')
+		expect(markup(s)).not.toContain('YouTubeの公式データではありません')
 	})
 	it('keeps headings that are not drawn as names for assistive technology', () => {
 		const html = markup(state())
@@ -419,7 +431,7 @@ describe('MyPage observable display', () => {
 			'ライブのチャットに <strong class="chat-command">!in</strong> と書いて入室すると、ここに作業時間がたまります。',
 		)
 		expect(html).toContain(
-			'右上のアイコンから、ログイン中のチャンネルを確認してください。',
+			'入室したのに表示されないときは、右上のアカウントのアイコンからチャンネルを確認してください。',
 		)
 	})
 	it('names the auto-exit time for work and the break end for a break', () => {

@@ -122,23 +122,24 @@ export function Calendar({
 }
 
 export function Legend({ unknown }: { unknown: boolean }) {
+	// 色の説明なので読み上げない。時間と「取得できません」は、各日のボタンの名前が伝える。
 	return (
-		<ul className="month-legend" aria-label="色の濃さが表す作業時間">
+		<ul className="month-legend" aria-hidden="true">
 			<li>
-				<span className="legend-mark shade-1" aria-hidden="true" />
+				<span className="legend-mark shade-1" />
 				1時間未満
 			</li>
 			<li>
-				<span className="legend-mark shade-2" aria-hidden="true" />
+				<span className="legend-mark shade-2" />
 				1時間〜
 			</li>
 			<li>
-				<span className="legend-mark shade-3" aria-hidden="true" />
+				<span className="legend-mark shade-3" />
 				3時間〜
 			</li>
 			{unknown && (
 				<li>
-					<span className="legend-mark shade-unknown" aria-hidden="true" />
+					<span className="legend-mark shade-unknown" />
 					取得できない日
 				</li>
 			)}

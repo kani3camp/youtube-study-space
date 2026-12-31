@@ -6,6 +6,15 @@ import type { ReactNode } from 'react'
 export const guideURL =
 	'https://kani3camp.github.io/youtube-study-space/docs/essential'
 
+// 画面では「使い方」と短く出し、読み上げはほかのページの「使い方・コマンド」とそろえる。
+export function GuideLink() {
+	return (
+		<ExternalLink href={guideURL}>
+			使い方<span className="sr-only">・コマンド</span>
+		</ExternalLink>
+	)
+}
+
 export function ExternalLink({
 	href,
 	children,

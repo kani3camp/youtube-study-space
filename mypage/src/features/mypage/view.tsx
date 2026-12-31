@@ -7,7 +7,7 @@ import {
 	useSyncExternalStore,
 } from 'react'
 import { AccountAvatar } from '../../components/avatar'
-import { ExternalLink, guideURL } from '../../components/links'
+import { ExternalLink, GuideLink } from '../../components/links'
 import { Icon, SiteHeader } from '../../components/site-header'
 import { formatWorkSeconds } from '../../lib/format'
 import type { Account, Current, ReasonCode } from './contract'
@@ -332,7 +332,7 @@ function CurrentCard({
 						と書いて入室すると、ここに作業時間がたまります。
 					</p>
 					<p className="muted">
-						使っているのに表示されないときは、右上のアイコンから、ログイン中のチャンネルを確認してください。
+						入室したのに表示されないときは、右上のアカウントのアイコンからチャンネルを確認してください。
 					</p>
 				</>
 			) : (
@@ -355,7 +355,7 @@ function CurrentCard({
 							ライブを開く
 						</ExternalLink>
 					)}
-					{!active && <ExternalLink href={guideURL}>使い方</ExternalLink>}
+					{!active && <GuideLink />}
 				</div>
 			)}
 		</section>
@@ -836,8 +836,8 @@ export function MyPageView({
 						</div>
 						{data && !initialFailure && (
 							<p className="record-note">
-								<span>作業部屋の記録（YouTubeの数字ではありません）</span>
-								<span>休憩を除く・日本時間</span>
+								<span>作業部屋の記録（YouTubeの公式データではありません）</span>
+								<span>合計は休憩を除く・日本時間</span>
 							</p>
 						)}
 					</>
@@ -864,7 +864,7 @@ export function MyPageView({
 				)}
 			</main>
 			<footer className="site-footer">
-				<ExternalLink href={guideURL}>使い方</ExternalLink>
+				<GuideLink />
 				<Link to="/privacy">プライバシー</Link>
 				<Link to="/terms">利用規約</Link>
 				<button type="button" onClick={cookieSettings}>
