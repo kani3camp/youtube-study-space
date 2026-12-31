@@ -443,9 +443,11 @@ describe('MyPage observable display', () => {
 		expect(html).toContain('10/6の作業時間')
 		expect(html).toContain('10/5（月）からの週')
 		expect(html).not.toMatch(/今日|今週/)
-		expect(html).toContain('休憩を除く・日本時間</span>')
+		expect(html).not.toContain('最終更新')
 		// 失敗の後でない取り直しの間は、いつもの呼び方のまま。
-		expect(markup({ ...state(), busy: true })).toContain('・今日')
+		const usual = markup({ ...state(), busy: true })
+		expect(usual).toContain('・今日')
+		expect(usual).toContain('最終更新 12:00</p>')
 	})
 	it('says in words that the start and end are unknown', () => {
 		const s = state()
