@@ -11,12 +11,12 @@
 
 [command]
 "option-warn" = "@{0} 님, 옵션이 올바르게 설정되어 있는지 확인해주세요🙏" # 0: Username
-"error" = "@{0} 님, 오류가 발생하였습니다. 다시 시도해주세요🔄" # 0: Username
+"error" = "@{0} 님, 오류가 발생했습니다. 다시 시도해 주세요🔄" # 0: Username
 "not-enter" = "@{0} 님은 아직 입장하지 않으셨습니다. 「{1}」 명령어로 입장해주세요!📝" # 0: Username, 1: InCommand
 "enter-only" = "입장 중에만 사용할 수 있는 명령어입니다🚪"
 "permission" = "@{0} 님은 「{1}」 명령어를 사용할 수 없습니다🔒" # 0: Username, 1: Command
 "delayed-target" = "@{0} 님, 처리가 늦어져 좌석 이용자가 바뀌었을 수 있어 「{1}」 명령어를 실행하지 않았습니다. 대상 좌석을 확인한 뒤 다시 보내 주세요🙏" # 0: Username, 1: Command
-"exit"= "@{0} 님이 퇴장하셨습니다🚪 （+ {1}분, {2}번 좌석）" # 0: Username, 1: WorkedTime, 2: Seat
+"exit"= "@{0} 님이 퇴장했습니다🚪 (+{1}분, {2}번 좌석)" # 0: Username, 1: WorkedTime, 2: Seat
 "unused" = "@{0} 님, 해당 번호의 좌석은 아무도 사용하고 있지 않습니다🪑" # 0: UserName
 "seat-changed" = "@{0} 님, {1}번 좌석의 이용자가 바뀌어 {2}은(는) 실행하지 않았습니다. 좌석을 확인한 뒤 다시 입력해 주세요🪑" # 0: UserName, 1: Seat, 2: Command
 "sent" = "@{0} 님, 정보를 전송하였습니다📨" # 0: UserName
@@ -25,31 +25,31 @@
 "rank-ended" = "랭크 기능은 종료되었습니다. 좌석 색상은 누적 작업 시간에 따라 바뀌며, 1000시간마다 ★가 늘어납니다⭐"
 
 [command-in]
-# 0: Username, 1: Seat
-"no-seat" = "@{0} 님, 해당 번호의 좌석은 현재 사용 불가합니다. 다른 빈 좌석을 선택하거나 「{1}」 명령어로 좌석을 지정하지 않고 입장해주세요🪑"
-"no-availability" = "@{0} 님, 해당 번호의 좌석은 장시간 이용 제한으로 인해 당분간 사용할 수 없습니다. 다른 빈 좌석을 선택하거나 「{1}」 명령어로 좌석을 지정하지 않고 입장해주세요⏳"
+# 0: Username, 1: InCommand
+"no-seat" = "@{0} 님, 해당 번호의 좌석은 현재 사용할 수 없습니다. 다른 빈 좌석을 선택하거나 「{1}」 명령어로 좌석을 지정하지 않고 입장해 주세요🪑"
+"no-availability" = "@{0} 님, 해당 번호의 좌석은 장시간 이용 제한으로 당분간 사용할 수 없습니다. 다른 빈 좌석을 선택하거나 「{1}」 명령어로 좌석을 지정하지 않고 입장해 주세요⏳"
 # no-vacancy: 席をおまかせにした入室・移動で、座れる席が1つもないとき。入力は !in・!0 などさまざまなので、コマンド名は出さない。0: Username
-"no-vacancy" = "@{0} 님, 지금은 앉을 수 있는 좌석이 없습니다🙏 잠시 후 다시 시도해주세요"
+"no-vacancy" = "@{0} 님, 지금은 앉을 수 있는 좌석이 없습니다🙏 잠시 후 다시 시도해 주세요"
 "already-seat" = "@{0} 님은 {1}번 좌석에 앉아 있습니다🪑"
 # seat-move: 0: Username, 1: workName, 2: CurrentSeat, 3: NewSeat, 4: time, 5: Until Exit
 # seat-move-no-work（작업 이름 없음）: 0: Username, 1: CurrentSeat, 2: NewSeat, 3: time, 4: Until Exit
-"seat-move" = "@{0} 님이 좌석을 이동하였습니다🚶 {2}→{3}번 좌석 \"{1}\" +{4}분（{5}분 후 자동 퇴장）"
-"seat-move-no-work" = "@{0} 님이 좌석을 이동하였습니다🚶 {1}→{2}번 좌석 +{3}분（{4}분 후 자동 퇴장）"
+"seat-move" = "@{0} 님이 좌석을 옮겼습니다🚶 {2}→{3}번 좌석 \"{1}\" +{4}분 ({5}분 후 자동 퇴장)"
+"seat-move-no-work" = "@{0} 님이 좌석을 옮겼습니다🚶 {1}→{2}번 좌석 +{3}분 ({4}분 후 자동 퇴장)"
 # start: 0: Username, 1: workName, 2: Until Exit, 3: Seat
 # start-no-work（작업 이름 없음）: 0: Username, 1: Until Exit, 2: Seat
-"start" = "@{0} 님이 작업을 시작했습니다🔥（작업 내용: \"{1}\"、최대 {2}분, {3}번 좌석）"
-"start-no-work" = "@{0} 님이 작업을 시작했습니다🔥（최대 {1}분, {2}번 좌석）"
+"start" = "@{0} 님이 작업을 시작했습니다🔥 (작업 내용: \"{1}\", 최대 {2}분, {3}번 좌석)"
+"start-no-work" = "@{0} 님이 작업을 시작했습니다🔥 (최대 {1}분, {2}번 좌석)"
 # 처음 입장한 사람의 답장 끝에만 덧붙인다: 0: OutCommand
-"first-entry-out-hint" = "작업을 마칠 때는 「{0}」 명령어로 퇴장할 수 있습니다🚪"
-"member-seat-forbidden" = "@{0} 님, 멤버 전용 좌석에 앉으려면 멤버 등록이 필요합니다🍀"
+"first-entry-out-hint" = "마칠 때는 「{0}」 명령어로 퇴장할 수 있습니다🚪"
+"member-seat-forbidden" = "@{0} 님, 멤버 전용 좌석에 앉으려면 멤버십 가입이 필요합니다🍀"
 "membership-disabled" = "@{0} 님, 현재 멤버십 기능은 사용할 수 없습니다"
-"ordered" = "{0}의 주문을 접수했습니다🍽（오늘 {1}회째）" # 0: menuName, 1: orderNum
-"too-many-orders" = "오늘의 주문 횟수가 상한({0}회)에 도달했습니다😔" # 0: maxOrderCount
-"time-read" = "「{0}」을(를) 작업 시간으로 인식했습니다⏱️ 의도와 다르면 「{1}」 명령어를 입력해주세요" # 0: 작업 이름에 적힌 시간, 1: 원래 시간으로 되돌리는 명령어
+"ordered" = "{0} 주문을 접수했습니다🍽 (오늘 {1}번째)" # 0: menuName, 1: orderNum
+"too-many-orders" = "오늘 주문 횟수가 상한({0}회)에 도달했습니다😔" # 0: maxOrderCount
+"time-read" = "「{0}」 부분을 작업 시간으로 인식했습니다⏱️ 의도와 다르면 「{1}」 명령어를 입력해 주세요" # 0: 작업 이름에 적힌 시간, 1: 원래 시간으로 되돌리는 명령어
 
 [command-out]
-"already-exit" = "@{0} 님, 이미 퇴장하셨습니다 🚶" # 0: Username
-"already-exit-with-last-exit-time" = "@{0} 님, 이미 퇴장하셨습니다（마지막 퇴장 시간：{1}시 {2}분）⏰" # 0: Username, 1: Last Exit Time Hour, 2: Last Exit Time Minute
+"already-exit" = "@{0} 님, 이미 퇴장한 상태입니다🚶" # 0: Username
+"already-exit-with-last-exit-time" = "@{0} 님, 이미 퇴장한 상태입니다 (마지막 퇴장 시각: {1}시 {2}분)⏰" # 0: Username, 1: Last Exit Time Hour, 2: Last Exit Time Minute
 
 [command-user-info]
 "base" = "@{0} 님 ［⏱️오늘의 작업 시간: {1}] ［📊총 작업 시간: {2}]" # 0: Username, 1: Daily Total Time, 2: Total Time
@@ -89,11 +89,11 @@
 "alert-favorite-color" = "（총 작업 시간이 {0}시간을 초과하면 선호 색상을 사용할 수 있습니다）" # 0: Hour
 
 [command-change]
-"update-work" = "작업 내용을 \"{0}\"(으)로 업데이트했습니다✍️（{1}번 좌석）"
-"reset-work" = "작업 내용을 리셋했습니다🧹（{0}번 좌석）"
-"work-duration-before" = "이미 {0}분 이상 입장 중이므로 변경할 수 없습니다. 현재 입장 시간({1}분)보다 긴 시간을 지정해주세요. 자동 퇴장까지 {2}분 남았습니다⏱️"
-"work-duration-after" = "자동 퇴장 시간은 현재 시점에서 {0}분 후까지 설정할 수 있습니다. 현재 {1}분 입장 중, 자동 퇴장까지 {2}분 남았습니다⏱️"
-"work-duration" = "입장 시간을 {0}분으로 변경했습니다. 현재 {1}분 입장 중, 자동 퇴장까지 {2}분 남았습니다⏱️"
+"update-work" = "작업 내용을 변경했습니다✍️ (\"{0}\", {1}번 좌석)"
+"reset-work" = "작업 내용을 리셋했습니다🧹 ({0}번 좌석)"
+"work-duration-before" = "이미 입장한 지 {0}분 이상 지나 변경할 수 없습니다. 입장 후 경과한 시간({1}분)보다 길게 설정해 주세요 (자동 퇴장까지 {2}분)⏱️"
+"work-duration-after" = "자동 퇴장 시각은 지금부터 {0}분 후까지만 설정할 수 있습니다. 입장한 지 {1}분 지났고, 자동 퇴장까지 {2}분 남았습니다⏱️"
+"work-duration" = "이용 시간을 {0}분으로 변경했습니다. 입장한 지 {1}분 지났고, 자동 퇴장까지 {2}분 남았습니다⏱️"
 "break-duration-before" = "이미 {0}분 이상 휴식 중이므로 변경할 수 없습니다. 현재 휴식 시간({1}분)보다 긴 시간을 지정해주세요. 작업 재개까지 {2}분 남았습니다☕"
 "break-duration-after" = "휴식 종료 예정 시각이 자동 퇴장 예정 시각을 넘어서 변경할 수 없습니다. 이번 휴식은 최대 {0}분까지 지정할 수 있습니다. 자동 퇴장까지 {1}분 남았습니다☕"
 "break-duration-exit-near" = "자동 퇴장 예정 시각이 가까워 휴식 시간을 변경할 수 없습니다. 자동 퇴장까지 {0}분 남았습니다☕"
@@ -106,7 +106,7 @@
 "reply-break" = "휴식 시간을 {0}분 연장했습니다. 작업 시작까지 {1}분 남았습니다☕"
 "reply" = "현재 {0}분째 입실 중이며, 자동 퇴실까지 {1}분 남았습니다⏳"
 # 퇴장 시각이 지난 작업 중인 좌석에 대한 !in・!change 답장 끝에만 덧붙인다: 0: MoreCommand
-"exit-due-hint" = "곧 자동 퇴장됩니다. 계속하려면 「{0}」를 입력해 주세요"
+"exit-due-hint" = "곧 자동으로 퇴장합니다. 계속하려면 「{0}」 명령어를 입력해 주세요"
 
 [command-break]
 "work-only" = "@{0} 님, 작업 중에만 사용할 수 있는 명령어입니다🙏"
@@ -136,7 +136,7 @@
 "add-prefix" = "「{0}」처럼 「!」로 시작해서 입력해주세요✍️" # 0: Example
 "in-seat-number" = "좌석을 직접 고르려면 「{0}」, 좌석을 자동으로 배정받으려면 「{1}」를 입력해주세요🪑" # 0: SeatCommand, 1: InCommand
 "seat-number" = "{0}번 좌석에 앉으려면 「{1}」 명령어를 입력해주세요🪑 (작업명은 「{2}」로 지울 수 있습니다)" # 0: SeatLabel, 1: SeatCommand, 2: ClearCommand
-"first-chat-welcome" = "어서 오세요👋 자리에 앉으려면 「{0}」이나 「{0} 수학」을 보내 주세요. 빈 좌석에 이름이 표시됩니다. 끝나면 「{1}」을 입력해주세요" # 0: InCommand, 1: OutCommand
+"first-chat-welcome" = "어서 오세요👋 「{0}」 또는 「{0} 수학」을 보내면 빈 좌석에 이름이 표시됩니다. 끝나면 「{1}」 명령어를 입력해 주세요" # 0: InCommand, 1: OutCommand
 
 [parse]
 "isolated-!" = "느낌표는 옆 문자와 붙여서 사용하세요 ✍️"
@@ -145,17 +145,17 @@
 "missing-seat-id" = "좌석 번호를 입력하세요 🪑"
 "missing-message" = "{0} 오른쪽에 공백을 두고 메시지를 입력하세요📝" # 0: command
 "missing-more-option" = "옵션에 연장 시간(분)을 입력하세요 ⏰"
-"check-option" = "{0}의 값을 확인하세요 🔍"   # 0: optionName
+"check-option" = "「{0}」 값을 확인해 주세요🔍"   # 0: optionName
 "non-half-width-digit-option" = "{0}의 값은 반각 숫자여야 합니다 🔢"    # 0: optionPrefix
 "invalid-option" = "옵션이 올바르게 설정되어 있는지 확인하세요🙏"
 "missing-time-option" = "{0}에서 시간을(분) 지정하세요 ⏰"    # 0: timeOptionPrefix
 
 [validate]
-"invalid-work-time-range" = "작업 시간(분)은 {0}에서 {1} 사이여야 합니다 ⏱️" # 0: minMin, 1: maxMin
-"negative-seat-id" = "좌석 번호는 0 이상의 값이어야 합니다 🪑"
+"invalid-work-time-range" = "작업 시간(분)은 {0}~{1} 사이로 입력해 주세요⏱️" # 0: minMin, 1: maxMin
+"negative-seat-id" = "좌석 번호는 0 이상으로 입력해 주세요🪑"
 "invalid-favorite-color-option" = "{0}의 값은 설정할 색상의 이름이어야 합니다. 리셋하려면 공란으로 남겨주세요. 설정 가능한 색상 이름은 https://youtube-study-space.notion.site/f4366038a5de4fe1957bfbfa93fd1ebb?v=4dcfe9a135d54615a84083b9dd3d7f5f 에서 확인하세요 🎨" # 0: favoriteColorOptionPrefix
 "non-one-or-more-seat-id" = "좌석 번호는 1 이상이어야 합니다 🪑"
 "missing-option" = "옵션을 지정하세요 ✏️"
 "invalid-break-time-range" = "휴식 시간(분)은 {0}에서 {1} 사이여야 합니다 ⏰"    # 0: minMin, 1: maxMin
 "non-one-or-more-extended-time" = "연장 시간(분)은 1 이상이어야 합니다 ⏱️"
-"invalid-menu-number-range" = "메뉴 번호는 1~{0} 사이의 값이어야 합니다 📋"    # 0: maxMenuNumber
+"invalid-menu-number-range" = "메뉴 번호는 1~{0} 사이로 입력해 주세요📋"    # 0: maxMenuNumber
