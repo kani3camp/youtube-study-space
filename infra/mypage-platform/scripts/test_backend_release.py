@@ -8,6 +8,7 @@
 from copy import deepcopy
 import json
 from pathlib import Path
+import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -135,9 +136,6 @@ class BackendReleaseTest(unittest.TestCase):
         rollback = given | {'MYPAGE_BACKEND_IMAGE_SOURCE_SHA': 'f' * 40,
                             'MYPAGE_BACKEND_IMAGE_DIGEST': release()['image_digest']}
         b.context(rollback)
-        with patch.object(b.hosting, 'verify_head'), patch.object(b.hosting, 'command') as command:
-            b.verify_source(rollback, b.declaration(rollback))
-            self.assertIn('merge-base', command.call_args.args[0])
 
     def test_only_image_changes_and_original_resource_version_is_preserved(self):
         original = v1service()
@@ -248,6 +246,133 @@ class BackendReleaseTest(unittest.TestCase):
                 self.assertEqual(len(calls), 1)
                 self.assertEqual(record['publicReadback'], 'pending')
                 self.assertNotIn('stateReadback', record)
+
+
+class RollbackSourceTest(unittest.TestCase):
+    """実際の git リポジトリで、deploy-existing が選べる版の条件を確かめる。"""
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.directory = Path(directory.name)
+        self.repo = self.directory / 'repo'
+        self.repo.mkdir()
+        self.git('init', '-q', '-b', 'dev')
+        # 現行ソースを使い、目印と実装のずれもここで検出する。
+        self.files = {path: (b.ROOT / path).read_text(encoding='utf-8')
+                      for _, path, _ in b.ROLLBACK_FLOOR}
+
+    def git(self, *args, cwd=None):
+        identity_args = ('-c', 'user.name=test', '-c', 'user.email=test@example.invalid',
+                         '-c', 'commit.gpgsign=false', '-c', 'core.hooksPath=/dev/null')
+        return subprocess.run(['git', *identity_args, *args], cwd=cwd or self.repo, check=True,
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE).stdout.decode().strip()
+
+    def commit(self, *labels, note='', omit=None):
+        """labels の条件だけを満たす版を作る。満たさない条件の目印は、コメントと文字列にだけ残す。"""
+        for label, path, marker in b.ROLLBACK_FLOOR:
+            target = self.repo / path
+            target.parent.mkdir(parents=True, exist_ok=True)
+            text = self.files[path]
+            self.assertIn(marker, text)
+            if label not in labels:
+                text = text.replace(marker, '_ = 0')
+                text += '\n// ' + marker + '\n/*\n' + marker + '\n*/\nvar _ = `' + marker + '`\nvar _ = "' + marker + '"\n'
+            target.write_text(text, encoding='utf-8')
+            if path == omit:
+                target.unlink()
+        (self.repo / 'note').write_text(note, encoding='utf-8')
+        self.git('add', '-A')
+        self.git('commit', '-q', '--allow-empty', '-m', 'synthetic')
+        return self.git('rev-parse', 'HEAD')
+
+    def verify(self, source, head, *, repo=None):
+        env = environment() | {'GITHUB_SHA': head}
+        with patch.object(b, 'ROOT', repo or self.repo), patch.object(b.hosting, 'verify_head') as verify_head:
+            b.verify_source(env, release() | {'image_source_sha': source})
+        verify_head.assert_called_once_with(env)
+
+    def refused(self, label, source, head, **options):
+        with self.assertRaisesRegex(ValueError, '^' + label + '$'):
+            self.verify(source, head, **options)
+
+    def test_rollback_requires_both_formats_in_the_source_itself(self):
+        login, support = 'backend-rollback-login-format', 'backend-rollback-support-format'
+        self.assertEqual({label for label, _, _ in b.ROLLBACK_FLOOR}, {login, support})
+        neither = self.commit()
+        login_only = self.commit(login)
+        both = self.commit(login, support)
+        support_only = self.commit(support)
+        head = self.commit(login, support, note='head')
+        self.verify(both, head)
+        self.refused(login, neither, head)
+        self.refused(support, login_only, head)
+        self.refused(login, support_only, head)
+
+    def test_every_floor_marker_is_required(self):
+        labels = {label for label, _, _ in b.ROLLBACK_FLOOR}
+        for label, path, marker in b.ROLLBACK_FLOOR:
+            with self.subTest(path=path):
+                missing_file = self.commit(*labels, note=path, omit=path)
+                self.commit(*labels)
+                (self.repo / path).write_text(self.files[path].replace(marker, '_ = 0'), encoding='utf-8')
+                self.git('commit', '-q', '-am', 'synthetic')
+                missing_marker = self.git('rev-parse', 'HEAD')
+                head = self.commit(*labels, note='head ' + path)
+                self.refused(label, missing_file, head)
+                self.refused(label, missing_marker, head)
+
+    def test_formats_picked_into_another_branch_are_accepted_without_the_original_commits(self):
+        labels = {label for label, _, _ in b.ROLLBACK_FLOOR}
+        base = self.commit()
+        original = self.commit(*labels)
+        self.git('switch', '-q', '-c', 'main', base)
+        unrelated = self.commit(note='main')
+        self.git('cherry-pick', '--strategy-option=theirs', original)
+        picked = self.git('rev-parse', 'HEAD')
+        head = self.commit(*labels, note='head')
+        self.assertNotEqual(picked, original)
+        self.verify(picked, head)
+        self.refused('backend-rollback-login-format', unrelated, head)
+        # 両方の書式があっても、実行 ref の履歴にない版は選べない。
+        self.refused('backend-rollback-not-ancestor', original, head)
+
+    def test_incomplete_or_unreadable_history_is_refused_without_fetching(self):
+        labels = {label for label, _, _ in b.ROLLBACK_FLOOR}
+        source = self.commit(*labels)
+        head = self.commit(*labels, note='head')
+        url = self.repo.as_uri()
+        shallow = self.directory / 'shallow'
+        self.git('clone', '-q', '--depth=2', '--branch=dev', url, str(shallow))
+        # depth=2 なので両方の版が手元にあり、祖先の判定だけなら通ってしまう。
+        (shallow / '.git/shallow').write_text(source + '\n', encoding='utf-8')
+        self.refused('backend-rollback-history', source, head, repo=shallow)
+
+        full = self.directory / 'full'
+        self.git('clone', '-q', '--branch=dev', url, str(full))
+        self.verify(source, head, repo=full)
+        self.assertFalse((full / '.git/shallow').exists())
+        # 取り寄せ元にしかない版は、取り寄せずに断る。
+        self.git('switch', '-q', '-c', 'later')
+        later = self.commit(*labels, note='later')
+        self.refused('backend-rollback-source-missing', later, head, repo=full)
+        self.refused('backend-rollback-source-missing', 'f' * 40, head, repo=full)
+        self.refused('backend-rollback-history', source, 'f' * 40, repo=full)
+        # 取り寄せ元へつながらなくても、手元の履歴だけで判定できる。
+        self.git('remote', 'set-url', 'origin', (self.directory / 'gone').as_uri(), cwd=full)
+        self.verify(source, head, repo=full)
+
+        outside = self.directory / 'outside'
+        outside.mkdir()
+        with patch.dict('os.environ', {'GIT_CEILING_DIRECTORIES': str(self.directory)}):
+            self.refused('backend-rollback-history', source, head, repo=outside)
+        for error in (subprocess.TimeoutExpired('git', 1), FileNotFoundError('git')):
+            with self.subTest(error=error), patch.object(b.subprocess, 'run', side_effect=error):
+                self.refused('backend-rollback-git', source, head)
+
+    def test_deploying_the_branch_head_does_not_inspect_history(self):
+        with patch.object(b.subprocess, 'run', side_effect=AssertionError('unexpected git')):
+            self.verify('a' * 40, 'a' * 40)
 
 
 if __name__ == '__main__':

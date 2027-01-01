@@ -199,6 +199,13 @@ class DeployWorkflowTest(unittest.TestCase):
         self.assertLess(checkout, context)
         self.assertIs(steps[checkout]['with']['persist-credentials'], False)
 
+    def test_backend_release_checks_out_full_history_for_rollback_verification(self):
+        # The rollback check reads only local history and refuses a shallow repository.
+        steps = load(WORKFLOWS / 'mypage-backend-authenticated.yml')['jobs']['deploy']['steps']
+        checkouts = [step for step in steps if step.get('uses', '').startswith('actions/checkout@')]
+        self.assertEqual([step['with'] for step in checkouts],
+                         [{'ref': '${{ github.sha }}', 'fetch-depth': 0, 'persist-credentials': False}])
+
     def test_every_cloud_run_writer_shares_one_lock_per_environment_and_hosting_stays_separate(self):
         for name in ('mypage-backend-authenticated.yml', 'mypage-operator-authenticated.yml'):
             with self.subTest(workflow=name):
