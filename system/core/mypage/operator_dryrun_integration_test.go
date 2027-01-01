@@ -75,6 +75,18 @@ func TestOperatorDryRunUsesCurrentProofSchemaWithoutMutations(t *testing.T) {
 		require.NoError(t, err)
 		require.True(t, before[r.Path].Equal(doc.UpdateTime), "read-only report changed a synthetic document")
 	}
+	// 連携の文書があるだけでは、後始末の印を数えない。
+	require.Equal(t, "known", report.Counts["web-account-unlinks"].State)
+	require.Equal(t, 0, *report.Counts["web-account-unlinks"].Count)
+	mark := client.Collection(linkRemovals).Doc(uid)
+	_, err = mark.Set(ctx, linkRemoval{RemovedAt: now})
+	require.NoError(t, err)
+	t.Cleanup(func() { _, err := mark.Delete(ctx); require.NoError(t, err) })
+	selector.Now = time.Now().UTC()
+	report, err = BuildDryRun(ctx, selector, &FirestoreDryRunReader{Client: client})
+	require.NoError(t, err)
+	require.Equal(t, "known", report.Counts["web-account-unlinks"].State)
+	require.Equal(t, 1, *report.Counts["web-account-unlinks"].Count)
 	// 打ち切り後の件数は下限値であり、正確な件数ではない。
 	workRefs := make([]*firestore.DocumentRef, 0, 1002)
 	for i := 0; i < 1002; i++ {
