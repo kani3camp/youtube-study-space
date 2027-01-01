@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/BurntSushi/toml"
@@ -116,6 +117,11 @@ func main() {
 	if len(locales) == 0 {
 		panic("no locales found")
 	}
+	for lang, ld := range locales {
+		if err := checkUnknownKeys(meta, lang, ld); err != nil {
+			panic(err)
+		}
+	}
 
 	// Generate
 	var out bytes.Buffer
@@ -160,18 +166,8 @@ func main() {
 			if lang == baselineLang {
 				continue
 			}
-			msg := ld[ok.namespace][ok.key]
-			if msg == "" && partialLocales[lang] {
-				continue
-			}
-			if msg == "" {
-				panic(fmt.Errorf("missing translation for locale %s: %s.%s", lang, ok.namespace, ok.key))
-			}
-			if countPlaceholders(msg) != expected {
-				panic(fmt.Errorf("placeholder mismatch in %s for %s.%s (expected %d)", lang, ok.namespace, ok.key, expected))
-			}
-			if err := validateSequentialPlaceholders(msg, expected); err != nil {
-				panic(fmt.Errorf("invalid placeholder sequence in %s for %s.%s: %w", lang, ok.namespace, ok.key, err))
+			if err := checkTranslation(lang, ok, ld[ok.namespace][ok.key], expected); err != nil {
+				panic(err)
 			}
 		}
 
@@ -209,6 +205,45 @@ func main() {
 	if err := os.WriteFile(outPath, content, 0o644); err != nil {
 		panic(err)
 	}
+}
+
+// checkUnknownKeys は、訳のファイルにあるキーが、すべて meta にあるかを調べる。
+// meta にないキーは生成に使われず、書き間違えると訳がないのと同じになるため、訳が一部だけでよい言語でも許さない。
+func checkUnknownKeys(meta metaDataType, lang string, ld localeData) error {
+	var unknown []string
+	for ns, messages := range ld {
+		if _, ok := meta[ns]; !ok {
+			unknown = append(unknown, "["+ns+"]")
+			continue
+		}
+		for key := range messages {
+			if _, ok := meta[ns][key]; !ok {
+				unknown = append(unknown, ns+"."+key)
+			}
+		}
+	}
+	if len(unknown) == 0 {
+		return nil
+	}
+	slices.Sort(unknown)
+	return fmt.Errorf("unknown keys in locale %s (not in meta): %s", lang, strings.Join(unknown, ", "))
+}
+
+// checkTranslation は、基準以外の言語の1つの訳（なければ空文字）を調べる。expected は差し込みの数。
+func checkTranslation(lang string, k orderedKey, msg string, expected int) error {
+	if msg == "" {
+		if partialLocales[lang] {
+			return nil
+		}
+		return fmt.Errorf("missing translation for locale %s: %s.%s", lang, k.namespace, k.key)
+	}
+	if countPlaceholders(msg) != expected {
+		return fmt.Errorf("placeholder mismatch in %s for %s.%s (expected %d)", lang, k.namespace, k.key, expected)
+	}
+	if err := validateSequentialPlaceholders(msg, expected); err != nil {
+		return fmt.Errorf("invalid placeholder sequence in %s for %s.%s: %w", lang, k.namespace, k.key, err)
+	}
+	return nil
 }
 
 func findModuleRoot(start string) (string, error) {
