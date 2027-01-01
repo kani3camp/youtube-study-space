@@ -282,9 +282,11 @@ func serveBot(ctx context.Context, config bootConfig, unattended bool, app *work
 		minPollingInterval:    time.Duration(app.Configs.Constants.SleepIntervalMilli) * time.Millisecond,
 	}
 	loop.run(ctx, stopCtx)
+	app.ReportUnreadCommands(ctx)
 
 	// 居座り防止処理が席を移動している途中なら、その席の案内まで終わるのを待つ。
 	background.Wait()
+	app.WaitUnreadCommandReports()
 	if sittingErr != nil {
 		return sittingErr
 	}
