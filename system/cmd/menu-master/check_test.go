@@ -234,7 +234,7 @@ func TestCheck_ShowsAllProblemsAtOnce(t *testing.T) {
 	assert.Contains(t, got.stderr, "（4 件）")
 }
 
-// 前の版（正本の main）にある番号と code の組は、変更・削除・使い回しのどれでも落ちる。
+// 前の版（正本のブランチ）にある番号と code の組は、変更・削除・使い回しのどれでも落ちる。
 func TestCheck_RejectsChangedReleasedPairs(t *testing.T) {
 	tests := []struct {
 		name   string

@@ -1,23 +1,23 @@
 # menu-master
 
-注文メニューの正本（`menu.toml` と画像）を検査し、公開する `menu.json` を作る道具です。正本は、メニュー専用の非公開リポジトリに置きます。この道具は **S3 にも Firestore にも書きません**（`verify-public` は公開 URL を GET で読むだけです）。
+注文メニューの正本（`menu.toml` と画像）を検査し、公開する `menu.json` を作る道具です。正本は非公開の場所に置き、Git で版を管理します。以下で「正本のブランチ」と呼ぶのは、公開する版を入れるブランチのことです。この道具は **S3 にも Firestore にも書きません**（`verify-public` は公開 URL を GET で読むだけです）。
 
 ```sh
 cd system
 
 # menu.toml を直したら、まず build。検査（番号と code の組・名前・画像）に通ったときだけ publish/menu.json を書く。
-# --prev は前の版（正本の main）を別のフォルダに展開したもの。git の操作はこの道具に入れない。
+# --prev は前の版（正本のブランチ）を別のフォルダに展開したもの。git の操作はこの道具に入れない。
 # 画像のフォルダの URL は実行時に渡す
-MENU_IMAGE_BASE_URL=... go run ./cmd/menu-master build --dir "$MENU_REPO" --prev "$MENU_REPO_MAIN"
+MENU_IMAGE_BASE_URL=... go run ./cmd/menu-master build --dir "$MENU_DIR" --prev "$MENU_PREV"
 
 # check は、書かずに検査だけする（PR の CI 向け）。
 # コミット済みの publish/menu.json があれば、menu.toml と合っているかも見るので、画像の URL が要る
-MENU_IMAGE_BASE_URL=... go run ./cmd/menu-master check --dir "$MENU_REPO" --prev "$MENU_REPO_MAIN"
+MENU_IMAGE_BASE_URL=... go run ./cmd/menu-master check --dir "$MENU_DIR" --prev "$MENU_PREV"
 
 # 公開中の一覧・画像との照合（読むだけ）。URL は実行時に渡す
-MENU_CATALOG_URL=... go run ./cmd/menu-master verify-public --dir "$MENU_REPO"           # 反映の前: 番号と code の組、公開したことのない品
-MENU_CATALOG_URL=... go run ./cmd/menu-master verify-public --dir "$MENU_REPO" --images  # 反映の前: 上に加えて画像も全部
-MENU_CATALOG_URL=... go run ./cmd/menu-master verify-public --dir "$MENU_REPO" --exact   # 反映の後: 一覧が同じ内容か
+MENU_CATALOG_URL=... go run ./cmd/menu-master verify-public --dir "$MENU_DIR"           # 反映の前: 番号と code の組、公開したことのない品
+MENU_CATALOG_URL=... go run ./cmd/menu-master verify-public --dir "$MENU_DIR" --images  # 反映の前: 上に加えて画像も全部
+MENU_CATALOG_URL=... go run ./cmd/menu-master verify-public --dir "$MENU_DIR" --exact   # 反映の後: 一覧が同じ内容か
 ```
 
 - **普段の手順は `build` から**です。`menu.toml` を直した直後は、古い `publish/menu.json` が残っているので、`check` は「menu.toml の検査には通りました。ただし publish/menu.json が古い（build がまだ）」と、menu.toml の誤りとは別の文で伝えて失敗します（終了コード1）。
@@ -52,7 +52,7 @@ ja = "見本のハーブ茶"                  # ほかに en / ko / zh-Hant。4�
 - **番号と `code` の組**: `--prev` の版にある組が、変わった・消えた・別の品に使われた。`verify-public` は、同じ規則を公開中の一覧にもあてる。
 - **最初の一覧（`--initial`）**: 番号が `code` の昇順の位置と違う。販売中でない品がある。
 - **発売前の品**: `--prev` の版にない品が `on_sale = false`。`menu.json` には販売していない品の名前と画像も入るので、発売するときまで `menu.toml` に足さない。前の版からある品は、`on_sale = false` にして残せる。
-- **公開したことのない品の終了**: `verify-public` で、公開中の一覧にない品が `on_sale = false`。販売中として `main` に入れたまま公開しなかった品は、`--prev` との比較では見つからない。**反映の前に必ず `verify-public` を通す**（反映の後に使う `--exact` は、この検査をしない）。落ちたときは「公開しなかった品を取りやめる」の手順を使う。
+- **公開したことのない品の終了**: `verify-public` で、公開中の一覧にない品が `on_sale = false`。販売中として正本のブランチに入れたまま公開しなかった品は、`--prev` との比較では見つからない。**反映の前に必ず `verify-public` を通す**（反映の後に使う `--exact` は、この検査をしない）。落ちたときは「公開しなかった品を取りやめる」の手順を使う。
 - 番号が1から始まらない・抜ける・重複する。`code` の重複・使えない文字。
 - 名前: 4言語のどれかが空、前後に空白・改行、制御文字。同じ言語の名前が、ほかの品（終了した品も）と同じ。日本語名が20文字超（9文字超は警告）。
 - 画像: `images/` の新しい画像がない、前の版の `images/` の画像の中身が変わった・消えた、シンボリックリンク、300KB 超、SVG として読めない。
@@ -62,10 +62,10 @@ ja = "見本のハーブ茶"                  # ほかに en / ko / zh-Hant。4�
 
 ## 公開しなかった品を取りやめる
 
-販売中として `main` に入れた品を、公開しないまま取りやめる（延期する）ときは、`on_sale = false` にせず、その品を `menu.toml` から消します。公開していない番号は視聴者に見えていないので、消しても、別の品に使ってもかまいません。
+販売中として正本のブランチに入れた品を、公開しないまま取りやめる（延期する）ときは、`on_sale = false` にせず、その品を `menu.toml` から消します。公開していない番号は視聴者に見えていないので、消しても、別の品に使ってもかまいません。
 
-1. その品を足した変更を `main` から戻す。後ろの番号の品もまだ公開していなければ、番号を詰める。
-2. その PR の `check` と `build` では、`--prev` に `main` ではなく、**公開中の版のコミット**を展開したフォルダを指定する（`main` と比べると「品が消えています」で落ちる）。
+1. その品を足した変更を正本のブランチから戻す。後ろの番号の品もまだ公開していなければ、番号を詰める。
+2. その PR の `check` と `build` では、`--prev` に正本のブランチの最新ではなく、**公開中の版のコミット**を展開したフォルダを指定する（最新と比べると「品が消えています」で落ちる）。
 3. いつもどおり、反映の前に `verify-public` を通す。
 
 次のときは消さずに、**その品を `on_sale = true` で公開できるまで、次の版の公開を待ちます**。公開した後なら終了にできます。

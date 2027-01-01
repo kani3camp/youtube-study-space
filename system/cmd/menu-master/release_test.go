@@ -177,7 +177,7 @@ func TestFailedBuildSaysMenuJSONWasNotWritten(t *testing.T) {
 	assert.NotContains(t, check(t, dir, "--initial").stderr, notWritten)
 }
 
-// ---- main に入れたが、公開していない品 ----
+// ---- 正本のブランチに入れたが、公開していない品 ----
 
 func newItem(code string, number int, onSale bool) testItem {
 	return testItem{
@@ -202,7 +202,7 @@ func TestVerifyPublic_ItemMissingFromThePublishedListMustBeOnSale(t *testing.T) 
 		t.Run(tt.name, func(t *testing.T) {
 			f := newFakePublic(t)
 			f.serve("/menu/menu.json", "application/json", publishedBody(t, tt.published))
-			// 前の版（main）には販売中として入っているので、build は通る。
+			// 前の版（正本のブランチ）には販売中として入っているので、build は通る。
 			dir := newRepo(t, tt.next)
 			require.Equal(t, exitOK, build(t, dir, "--prev", newRepo(t, withNew(true))).code)
 
@@ -230,11 +230,11 @@ func TestWithdrawingAnUnpublishedItem(t *testing.T) {
 
 	t.Run("公開中の版と比べれば、消して公開できる", func(t *testing.T) {
 		f := setup(t, publishedBody(t, baseItems()))
-		main := newRepo(t, append(baseItems(), newItem("sample-new", 4, true)))
+		latest := newRepo(t, append(baseItems(), newItem("sample-new", 4, true)))
 		dir := newRepo(t, baseItems())
 
-		got := build(t, dir, "--prev", main)
-		require.Equal(t, exitCheckNG, got.code, "main と比べると落ちる")
+		got := build(t, dir, "--prev", latest)
+		require.Equal(t, exitCheckNG, got.code, "正本のブランチの最新と比べると落ちる")
 		assert.Contains(t, got.stderr, "消えています")
 
 		got = build(t, dir, "--prev", newRepo(t, baseItems()))
@@ -244,7 +244,7 @@ func TestWithdrawingAnUnpublishedItem(t *testing.T) {
 	})
 	t.Run("後ろの品も公開していなければ、番号を詰めて公開できる", func(t *testing.T) {
 		f := setup(t, publishedBody(t, baseItems()))
-		dir := newRepo(t, append(baseItems(), newItem("sample-later", 4, true))) // main では5番。4番の sample-new を消して詰めた
+		dir := newRepo(t, append(baseItems(), newItem("sample-later", 4, true))) // 正本のブランチでは5番。4番の sample-new を消して詰めた
 
 		got := build(t, dir, "--prev", newRepo(t, baseItems()))
 		require.Equal(t, exitOK, got.code, got.stderr)
@@ -252,15 +252,15 @@ func TestWithdrawingAnUnpublishedItem(t *testing.T) {
 		assert.Equal(t, exitOK, got.code, got.stderr)
 	})
 	t.Run("後ろの品が公開済みなら、消すことも詰めることもできず、販売中として出せば通る", func(t *testing.T) {
-		main := append(baseItems(), newItem("sample-new", 4, true), newItem("sample-later", 5, true))
-		// 番号に抜けのある一覧は build では作れないので、main の一覧から4番を手で除いたものを公開中とする。
+		latest := append(baseItems(), newItem("sample-new", 4, true), newItem("sample-later", 5, true))
+		// 番号に抜けのある一覧は build では作れないので、正本のブランチの一覧から4番を手で除いたものを公開中とする。
 		var published catalogFile
-		require.NoError(t, json.Unmarshal([]byte(publishedBody(t, main)), &published))
+		require.NoError(t, json.Unmarshal([]byte(publishedBody(t, latest)), &published))
 		published.Items = append(published.Items[:3:3], published.Items[4])
 		raw, err := json.Marshal(published)
 		require.NoError(t, err)
 		f := setup(t, string(raw))
-		prev := newRepo(t, main)
+		prev := newRepo(t, latest)
 
 		removed := build(t, newRepo(t, append(baseItems(), newItem("sample-later", 5, true))), "--prev", prev)
 		require.Equal(t, exitCheckNG, removed.code)
@@ -272,7 +272,7 @@ func TestWithdrawingAnUnpublishedItem(t *testing.T) {
 		require.Equal(t, exitCheckNG, got.code)
 		assert.Contains(t, got.stderr, "公開中の一覧では 5 番だった品の番号が")
 
-		onSale := newRepo(t, main)
+		onSale := newRepo(t, latest)
 		require.Equal(t, exitOK, build(t, onSale, "--prev", prev).code)
 		got = f.verify(t, onSale)
 		assert.Equal(t, exitOK, got.code, got.stderr)
