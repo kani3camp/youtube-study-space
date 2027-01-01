@@ -67,9 +67,9 @@ func (app *WorkspaceApp) writeSeatCount(ctx context.Context, write func(context.
 // Bot が計算した希望席数で調整するときは、残る席へ移っていた人を退室させない。
 func (app *WorkspaceApp) exitBeyondLimit(ctx context.Context, maxSeats int, isMemberSeat bool) error {
 	if !usesBotSeatControl(ctx) {
-		return app.Out(ctx)
+		return app.exitCurrentSeat(ctx, nil, false)
 	}
-	return app.exitCurrentSeat(ctx, seatBeyondLimitMove(maxSeats, isMemberSeat).isTarget)
+	return app.exitCurrentSeat(ctx, seatBeyondLimitMove(maxSeats, isMemberSeat).isTarget, false)
 }
 
 // seatBeyondLimitMove は、座席数の削減でなくなる席（番号が maxSeats を超える席）に座っている利用者だけを、残る席へ移す席移動を返す。

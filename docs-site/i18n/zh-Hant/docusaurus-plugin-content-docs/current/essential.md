@@ -80,8 +80,8 @@ sidebar_position: 1
 請自由指定您的工作內容（科目等）。
 全形和半形字元都可接受。
 
-```text title="例如：學習英語。"
-!in work 英文
+```text title="例如：寫作業。"
+!in work 寫作業
 ```
 
 工作名稱可以包含空格。
@@ -99,8 +99,8 @@ sidebar_position: 1
 :::tip
 您可以省略工作名稱的選項名稱（`work` 或 `w`）。
 
-```text title="例如：學習英語。"
-!in 英文
+```text title="例如：寫作業。"
+!in 寫作業
 ```
 
 :::
@@ -139,8 +139,8 @@ sidebar_position: 1
 
 `work` 選項、`min` 選項和 `order` 選項可以同時使用。
 
-```text title="例如：學習英語並在180分鐘後自動退出，同時訂購菜單項目5。"
-!in work 英文 min 180 order 5
+```text title="例如：寫作業並在180分鐘後自動退出，同時訂購菜單項目5。"
+!in work 寫作業 min 180 order 5
 ```
 
 :::
@@ -148,8 +148,8 @@ sidebar_position: 1
 :::info
 不僅可以與 `!in` 一起使用，還可以將 `work`、`min` 和 `order` 與 `!座位號碼` 一起使用。
 
-```text title="例如：坐在54號座位，學習英語並在180分鐘後自動退出，同時訂購菜單項目5。"
-!54 work 英文 min 180 order 5
+```text title="例如：坐在54號座位，寫作業並在180分鐘後自動退出，同時訂購菜單項目5。"
+!54 work 寫作業 min 180 order 5
 ```
 
 :::
@@ -157,8 +157,8 @@ sidebar_position: 1
 :::warning
 `work` 選項可以省略選項名稱（`work`），但 `min` 選項不能省略 `min`。
 
-```text title="例如：學習英語並在60分鐘後自動退出。"
-!in 英文 min 60
+```text title="例如：寫作業並在60分鐘後自動退出。"
+!in 寫作業 min 60
 ```
 
 :::

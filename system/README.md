@@ -182,6 +182,7 @@ Bot を1台で稼働させ、取得位置の先行保存によって処理する
 | `CREDENTIAL_FILE_LOCATION` | Google 認証情報ファイルの場所 |
 | `CHAT_HINT_JUDGE_MODE` | 案内が必要な発言の判定。未設定・`off` は何もしない（既定）。`count` は返信せず件数だけ数える |
 | `ENTRY_TIME_AI_MODE` | `!in 数学 30分` のように作業名へ書かれた時間の読み取り。未設定・`off` は何もしない（既定）。`on` は AI に聞いて入室に使う |
+| `REPLY_LANGUAGE_MODE` | 中国語（繁体字）か韓国語で書いた人へ、本人の入室・席の移動・退室の返事をその言語で返すか。未設定・`on` は返す（既定）。`off` は全員に日本語で返す。知らない値は `off` と同じ。変えた値は Bot の再起動で効く。今の状態は、起動時のログ `reply language configured` の `enabled` で分かる |
 | `OPENAI_API_KEY` | `CHAT_HINT_JUDGE_MODE=count` か `ENTRY_TIME_AI_MODE=on` のときだけ読む OpenAI の API キー |
 | `SEAT_CONTROL_ROOM_CONFIG` | Bot が自分で計算した希望席数で席数を調整する。未設定なら、モニターが送った希望席数で調整する（既定）。`PROD` か `DEV` を設定すると有効になる。切り替える前の確認と戻し方は [`../docs/development/architecture.md`](../docs/development/architecture.md) の「Bot による希望席数の計算」 |
 | `MYPAGE_PUBLIC_ENTRY_URL` | マイページの入口 URL。未設定ならコマンドは無効（既定）。詳しくは「マイページの入口 URL コマンド」 |

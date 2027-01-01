@@ -11,9 +11,19 @@ func CommonWork() string {
 	return engine.TranslateDefault("common:work")
 }
 
+// CommonWork: key "common:work"
+func (m *Messages) CommonWork() string {
+	return m.text("common:work")
+}
+
 // CommonBreak: key "common:break"
 func CommonBreak() string {
 	return engine.TranslateDefault("common:break")
+}
+
+// CommonBreak: key "common:break"
+func (m *Messages) CommonBreak() string {
+	return m.text("common:break")
 }
 
 // CommonOn: key "common:on"
@@ -21,9 +31,19 @@ func CommonOn() string {
 	return engine.TranslateDefault("common:on")
 }
 
+// CommonOn: key "common:on"
+func (m *Messages) CommonOn() string {
+	return m.text("common:on")
+}
+
 // CommonOff: key "common:off"
 func CommonOff() string {
 	return engine.TranslateDefault("common:off")
+}
+
+// CommonOff: key "common:off"
+func (m *Messages) CommonOff() string {
+	return m.text("common:off")
 }
 
 // CommonSir: key "common:sir"
@@ -31,9 +51,19 @@ func CommonSir(username string) string {
 	return engine.TranslateDefault("common:sir", username)
 }
 
+// CommonSir: key "common:sir"
+func (m *Messages) CommonSir(username string) string {
+	return m.text("common:sir", username)
+}
+
 // CommonVipSeatId: key "common:vip-seat-id"
 func CommonVipSeatId(seatID int) string {
 	return engine.TranslateDefault("common:vip-seat-id", seatID)
+}
+
+// CommonVipSeatId: key "common:vip-seat-id"
+func (m *Messages) CommonVipSeatId(seatID int) string {
+	return m.text("common:vip-seat-id", seatID)
 }
 
 // MembershipWelcome: key "membership:welcome"
@@ -41,9 +71,19 @@ func MembershipWelcome(inCommand string) string {
 	return engine.TranslateDefault("membership:welcome", inCommand)
 }
 
+// MembershipWelcome: key "membership:welcome"
+func (m *Messages) MembershipWelcome(inCommand string) string {
+	return m.text("membership:welcome", inCommand)
+}
+
 // CommandOptionWarn: key "command:option-warn"
 func CommandOptionWarn(username string) string {
 	return engine.TranslateDefault("command:option-warn", username)
+}
+
+// CommandOptionWarn: key "command:option-warn"
+func (m *Messages) CommandOptionWarn(username string) string {
+	return m.text("command:option-warn", username)
 }
 
 // CommandError: key "command:error"
@@ -51,9 +91,19 @@ func CommandError(username string) string {
 	return engine.TranslateDefault("command:error", username)
 }
 
+// CommandError: key "command:error"
+func (m *Messages) CommandError(username string) string {
+	return m.text("command:error", username)
+}
+
 // CommandNotEnter: key "command:not-enter"
 func CommandNotEnter(username string, inCommand string) string {
 	return engine.TranslateDefault("command:not-enter", username, inCommand)
+}
+
+// CommandNotEnter: key "command:not-enter"
+func (m *Messages) CommandNotEnter(username string, inCommand string) string {
+	return m.text("command:not-enter", username, inCommand)
 }
 
 // CommandEnterOnly: key "command:enter-only"
@@ -61,9 +111,19 @@ func CommandEnterOnly() string {
 	return engine.TranslateDefault("command:enter-only")
 }
 
+// CommandEnterOnly: key "command:enter-only"
+func (m *Messages) CommandEnterOnly() string {
+	return m.text("command:enter-only")
+}
+
 // CommandPermission: key "command:permission"
 func CommandPermission(username string, command string) string {
 	return engine.TranslateDefault("command:permission", username, command)
+}
+
+// CommandPermission: key "command:permission"
+func (m *Messages) CommandPermission(username string, command string) string {
+	return m.text("command:permission", username, command)
 }
 
 // CommandDelayedTarget: key "command:delayed-target"
@@ -71,9 +131,19 @@ func CommandDelayedTarget(username string, command string) string {
 	return engine.TranslateDefault("command:delayed-target", username, command)
 }
 
+// CommandDelayedTarget: key "command:delayed-target"
+func (m *Messages) CommandDelayedTarget(username string, command string) string {
+	return m.text("command:delayed-target", username, command)
+}
+
 // CommandExit: key "command:exit"
 func CommandExit(username string, workedMin int, seat string) string {
 	return engine.TranslateDefault("command:exit", username, workedMin, seat)
+}
+
+// CommandExit: key "command:exit"
+func (m *Messages) CommandExit(username string, workedMin int, seat string) string {
+	return m.text("command:exit", username, workedMin, seat)
 }
 
 // CommandUnused: key "command:unused"
@@ -81,9 +151,19 @@ func CommandUnused(username string) string {
 	return engine.TranslateDefault("command:unused", username)
 }
 
+// CommandUnused: key "command:unused"
+func (m *Messages) CommandUnused(username string) string {
+	return m.text("command:unused", username)
+}
+
 // CommandSeatChanged: key "command:seat-changed"
 func CommandSeatChanged(username string, seat string, command string) string {
 	return engine.TranslateDefault("command:seat-changed", username, seat, command)
+}
+
+// CommandSeatChanged: key "command:seat-changed"
+func (m *Messages) CommandSeatChanged(username string, seat string, command string) string {
+	return m.text("command:seat-changed", username, seat, command)
 }
 
 // CommandSent: key "command:sent"
@@ -91,9 +171,19 @@ func CommandSent(username string) string {
 	return engine.TranslateDefault("command:sent", username)
 }
 
+// CommandSent: key "command:sent"
+func (m *Messages) CommandSent(username string) string {
+	return m.text("command:sent", username)
+}
+
 // CommandRankEnded: key "command:rank-ended"
 func CommandRankEnded() string {
 	return engine.TranslateDefault("command:rank-ended")
+}
+
+// CommandRankEnded: key "command:rank-ended"
+func (m *Messages) CommandRankEnded() string {
+	return m.text("command:rank-ended")
 }
 
 // CommandInNoSeat: key "command-in:no-seat"
@@ -101,9 +191,19 @@ func CommandInNoSeat(username string, inCommand string) string {
 	return engine.TranslateDefault("command-in:no-seat", username, inCommand)
 }
 
+// CommandInNoSeat: key "command-in:no-seat"
+func (m *Messages) CommandInNoSeat(username string, inCommand string) string {
+	return m.text("command-in:no-seat", username, inCommand)
+}
+
 // CommandInNoAvailability: key "command-in:no-availability"
 func CommandInNoAvailability(username string, inCommand string) string {
 	return engine.TranslateDefault("command-in:no-availability", username, inCommand)
+}
+
+// CommandInNoAvailability: key "command-in:no-availability"
+func (m *Messages) CommandInNoAvailability(username string, inCommand string) string {
+	return m.text("command-in:no-availability", username, inCommand)
 }
 
 // CommandInNoVacancy: key "command-in:no-vacancy"
@@ -111,9 +211,19 @@ func CommandInNoVacancy(username string) string {
 	return engine.TranslateDefault("command-in:no-vacancy", username)
 }
 
+// CommandInNoVacancy: key "command-in:no-vacancy"
+func (m *Messages) CommandInNoVacancy(username string) string {
+	return m.text("command-in:no-vacancy", username)
+}
+
 // CommandInAlreadySeat: key "command-in:already-seat"
 func CommandInAlreadySeat(username string, seat string) string {
 	return engine.TranslateDefault("command-in:already-seat", username, seat)
+}
+
+// CommandInAlreadySeat: key "command-in:already-seat"
+func (m *Messages) CommandInAlreadySeat(username string, seat string) string {
+	return m.text("command-in:already-seat", username, seat)
 }
 
 // CommandInSeatMove: key "command-in:seat-move"
@@ -121,9 +231,19 @@ func CommandInSeatMove(username string, workName string, fromSeat string, toSeat
 	return engine.TranslateDefault("command-in:seat-move", username, workName, fromSeat, toSeat, workedMin, untilExitMin)
 }
 
+// CommandInSeatMove: key "command-in:seat-move"
+func (m *Messages) CommandInSeatMove(username string, workName string, fromSeat string, toSeat string, workedMin int, untilExitMin int) string {
+	return m.text("command-in:seat-move", username, workName, fromSeat, toSeat, workedMin, untilExitMin)
+}
+
 // CommandInSeatMoveNoWork: key "command-in:seat-move-no-work"
 func CommandInSeatMoveNoWork(username string, fromSeat string, toSeat string, workedMin int, untilExitMin int) string {
 	return engine.TranslateDefault("command-in:seat-move-no-work", username, fromSeat, toSeat, workedMin, untilExitMin)
+}
+
+// CommandInSeatMoveNoWork: key "command-in:seat-move-no-work"
+func (m *Messages) CommandInSeatMoveNoWork(username string, fromSeat string, toSeat string, workedMin int, untilExitMin int) string {
+	return m.text("command-in:seat-move-no-work", username, fromSeat, toSeat, workedMin, untilExitMin)
 }
 
 // CommandInStart: key "command-in:start"
@@ -131,9 +251,19 @@ func CommandInStart(username string, workName string, untilExitMin int, seat str
 	return engine.TranslateDefault("command-in:start", username, workName, untilExitMin, seat)
 }
 
+// CommandInStart: key "command-in:start"
+func (m *Messages) CommandInStart(username string, workName string, untilExitMin int, seat string) string {
+	return m.text("command-in:start", username, workName, untilExitMin, seat)
+}
+
 // CommandInStartNoWork: key "command-in:start-no-work"
 func CommandInStartNoWork(username string, untilExitMin int, seat string) string {
 	return engine.TranslateDefault("command-in:start-no-work", username, untilExitMin, seat)
+}
+
+// CommandInStartNoWork: key "command-in:start-no-work"
+func (m *Messages) CommandInStartNoWork(username string, untilExitMin int, seat string) string {
+	return m.text("command-in:start-no-work", username, untilExitMin, seat)
 }
 
 // CommandInFirstEntryOutHint: key "command-in:first-entry-out-hint"
@@ -141,9 +271,19 @@ func CommandInFirstEntryOutHint(outCommand string) string {
 	return engine.TranslateDefault("command-in:first-entry-out-hint", outCommand)
 }
 
+// CommandInFirstEntryOutHint: key "command-in:first-entry-out-hint"
+func (m *Messages) CommandInFirstEntryOutHint(outCommand string) string {
+	return m.text("command-in:first-entry-out-hint", outCommand)
+}
+
 // CommandInMemberSeatForbidden: key "command-in:member-seat-forbidden"
 func CommandInMemberSeatForbidden(username string) string {
 	return engine.TranslateDefault("command-in:member-seat-forbidden", username)
+}
+
+// CommandInMemberSeatForbidden: key "command-in:member-seat-forbidden"
+func (m *Messages) CommandInMemberSeatForbidden(username string) string {
+	return m.text("command-in:member-seat-forbidden", username)
 }
 
 // CommandInMembershipDisabled: key "command-in:membership-disabled"
@@ -151,9 +291,19 @@ func CommandInMembershipDisabled(username string) string {
 	return engine.TranslateDefault("command-in:membership-disabled", username)
 }
 
+// CommandInMembershipDisabled: key "command-in:membership-disabled"
+func (m *Messages) CommandInMembershipDisabled(username string) string {
+	return m.text("command-in:membership-disabled", username)
+}
+
 // CommandInOrdered: key "command-in:ordered"
 func CommandInOrdered(menuName string, orderNum int64) string {
 	return engine.TranslateDefault("command-in:ordered", menuName, orderNum)
+}
+
+// CommandInOrdered: key "command-in:ordered"
+func (m *Messages) CommandInOrdered(menuName string, orderNum int64) string {
+	return m.text("command-in:ordered", menuName, orderNum)
 }
 
 // CommandInTooManyOrders: key "command-in:too-many-orders"
@@ -161,9 +311,19 @@ func CommandInTooManyOrders(maxOrderCount int) string {
 	return engine.TranslateDefault("command-in:too-many-orders", maxOrderCount)
 }
 
+// CommandInTooManyOrders: key "command-in:too-many-orders"
+func (m *Messages) CommandInTooManyOrders(maxOrderCount int) string {
+	return m.text("command-in:too-many-orders", maxOrderCount)
+}
+
 // CommandInTimeRead: key "command-in:time-read"
 func CommandInTimeRead(timeExpression string, changeCommand string) string {
 	return engine.TranslateDefault("command-in:time-read", timeExpression, changeCommand)
+}
+
+// CommandInTimeRead: key "command-in:time-read"
+func (m *Messages) CommandInTimeRead(timeExpression string, changeCommand string) string {
+	return m.text("command-in:time-read", timeExpression, changeCommand)
 }
 
 // CommandOutAlreadyExit: key "command-out:already-exit"
@@ -171,9 +331,19 @@ func CommandOutAlreadyExit(username string) string {
 	return engine.TranslateDefault("command-out:already-exit", username)
 }
 
+// CommandOutAlreadyExit: key "command-out:already-exit"
+func (m *Messages) CommandOutAlreadyExit(username string) string {
+	return m.text("command-out:already-exit", username)
+}
+
 // CommandOutAlreadyExitWithLastExitTime: key "command-out:already-exit-with-last-exit-time"
 func CommandOutAlreadyExitWithLastExitTime(username string, hour int, minute int) string {
 	return engine.TranslateDefault("command-out:already-exit-with-last-exit-time", username, hour, minute)
+}
+
+// CommandOutAlreadyExitWithLastExitTime: key "command-out:already-exit-with-last-exit-time"
+func (m *Messages) CommandOutAlreadyExitWithLastExitTime(username string, hour int, minute int) string {
+	return m.text("command-out:already-exit-with-last-exit-time", username, hour, minute)
 }
 
 // CommandUserInfoBase: key "command-user-info:base"
@@ -181,9 +351,19 @@ func CommandUserInfoBase(username string, dailyTotalTime string, totalTime strin
 	return engine.TranslateDefault("command-user-info:base", username, dailyTotalTime, totalTime)
 }
 
+// CommandUserInfoBase: key "command-user-info:base"
+func (m *Messages) CommandUserInfoBase(username string, dailyTotalTime string, totalTime string) string {
+	return m.text("command-user-info:base", username, dailyTotalTime, totalTime)
+}
+
 // CommandUserInfoStreak: key "command-user-info:streak"
 func CommandUserInfoStreak(days int) string {
 	return engine.TranslateDefault("command-user-info:streak", days)
+}
+
+// CommandUserInfoStreak: key "command-user-info:streak"
+func (m *Messages) CommandUserInfoStreak(days int) string {
+	return m.text("command-user-info:streak", days)
 }
 
 // CommandUserInfoStreakNone: key "command-user-info:streak-none"
@@ -191,9 +371,19 @@ func CommandUserInfoStreakNone() string {
 	return engine.TranslateDefault("command-user-info:streak-none")
 }
 
+// CommandUserInfoStreakNone: key "command-user-info:streak-none"
+func (m *Messages) CommandUserInfoStreakNone() string {
+	return m.text("command-user-info:streak-none")
+}
+
 // CommandUserInfoDefaultWorkOff: key "command-user-info:default-work-off"
 func CommandUserInfoDefaultWorkOff() string {
 	return engine.TranslateDefault("command-user-info:default-work-off")
+}
+
+// CommandUserInfoDefaultWorkOff: key "command-user-info:default-work-off"
+func (m *Messages) CommandUserInfoDefaultWorkOff() string {
+	return m.text("command-user-info:default-work-off")
 }
 
 // CommandUserInfoDefaultWork: key "command-user-info:default-work"
@@ -201,9 +391,19 @@ func CommandUserInfoDefaultWork(valueMin int) string {
 	return engine.TranslateDefault("command-user-info:default-work", valueMin)
 }
 
+// CommandUserInfoDefaultWork: key "command-user-info:default-work"
+func (m *Messages) CommandUserInfoDefaultWork(valueMin int) string {
+	return m.text("command-user-info:default-work", valueMin)
+}
+
 // CommandUserInfoFavoriteColorOff: key "command-user-info:favorite-color-off"
 func CommandUserInfoFavoriteColorOff() string {
 	return engine.TranslateDefault("command-user-info:favorite-color-off")
+}
+
+// CommandUserInfoFavoriteColorOff: key "command-user-info:favorite-color-off"
+func (m *Messages) CommandUserInfoFavoriteColorOff() string {
+	return m.text("command-user-info:favorite-color-off")
 }
 
 // CommandUserInfoFavoriteColor: key "command-user-info:favorite-color"
@@ -211,9 +411,19 @@ func CommandUserInfoFavoriteColor(value string) string {
 	return engine.TranslateDefault("command-user-info:favorite-color", value)
 }
 
+// CommandUserInfoFavoriteColor: key "command-user-info:favorite-color"
+func (m *Messages) CommandUserInfoFavoriteColor(value string) string {
+	return m.text("command-user-info:favorite-color", value)
+}
+
 // CommandUserInfoRegisterDate: key "command-user-info:register-date"
 func CommandUserInfoRegisterDate(value string) string {
 	return engine.TranslateDefault("command-user-info:register-date", value)
+}
+
+// CommandUserInfoRegisterDate: key "command-user-info:register-date"
+func (m *Messages) CommandUserInfoRegisterDate(value string) string {
+	return m.text("command-user-info:register-date", value)
 }
 
 // CommandSeatInfoBreakUntil: key "command-seat-info:break-until"
@@ -221,9 +431,19 @@ func CommandSeatInfoBreakUntil(minutes int) string {
 	return engine.TranslateDefault("command-seat-info:break-until", minutes)
 }
 
+// CommandSeatInfoBreakUntil: key "command-seat-info:break-until"
+func (m *Messages) CommandSeatInfoBreakUntil(minutes int) string {
+	return m.text("command-seat-info:break-until", minutes)
+}
+
 // CommandSeatInfoBase: key "command-seat-info:base"
 func CommandSeatInfoBase(username string, seat string, state string, sitDurationMin int, studyDurationMin int, remainMin int, breakUntil string) string {
 	return engine.TranslateDefault("command-seat-info:base", username, seat, state, sitDurationMin, studyDurationMin, remainMin, breakUntil)
+}
+
+// CommandSeatInfoBase: key "command-seat-info:base"
+func (m *Messages) CommandSeatInfoBase(username string, seat string, state string, sitDurationMin int, studyDurationMin int, remainMin int, breakUntil string) string {
+	return m.text("command-seat-info:base", username, seat, state, sitDurationMin, studyDurationMin, remainMin, breakUntil)
 }
 
 // CommandSeatInfoDetails: key "command-seat-info:details"
@@ -231,9 +451,19 @@ func CommandSeatInfoDetails(recentRangeMin int, seatID string, recentTotalEntryD
 	return engine.TranslateDefault("command-seat-info:details", recentRangeMin, seatID, recentTotalEntryDurationMin)
 }
 
+// CommandSeatInfoDetails: key "command-seat-info:details"
+func (m *Messages) CommandSeatInfoDetails(recentRangeMin int, seatID string, recentTotalEntryDurationMin int) string {
+	return m.text("command-seat-info:details", recentRangeMin, seatID, recentTotalEntryDurationMin)
+}
+
 // CommandReportNoMessage: key "command-report:no-message"
 func CommandReportNoMessage(username string) string {
 	return engine.TranslateDefault("command-report:no-message", username)
+}
+
+// CommandReportNoMessage: key "command-report:no-message"
+func (m *Messages) CommandReportNoMessage(username string) string {
+	return m.text("command-report:no-message", username)
 }
 
 // CommandReportOwner: key "command-report:owner"
@@ -241,9 +471,19 @@ func CommandReportOwner(reportCommand string, userID string, userDisplayName str
 	return engine.TranslateDefault("command-report:owner", reportCommand, userID, userDisplayName, message)
 }
 
+// CommandReportOwner: key "command-report:owner"
+func (m *Messages) CommandReportOwner(reportCommand string, userID string, userDisplayName string, message string) string {
+	return m.text("command-report:owner", reportCommand, userID, userDisplayName, message)
+}
+
 // CommandReportModerators: key "command-report:moderators"
 func CommandReportModerators(reportCommand string, userDisplayName string, message string) string {
 	return engine.TranslateDefault("command-report:moderators", reportCommand, userDisplayName, message)
+}
+
+// CommandReportModerators: key "command-report:moderators"
+func (m *Messages) CommandReportModerators(reportCommand string, userDisplayName string, message string) string {
+	return m.text("command-report:moderators", reportCommand, userDisplayName, message)
 }
 
 // CommandReportAlert: key "command-report:alert"
@@ -251,9 +491,19 @@ func CommandReportAlert(username string) string {
 	return engine.TranslateDefault("command-report:alert", username)
 }
 
+// CommandReportAlert: key "command-report:alert"
+func (m *Messages) CommandReportAlert(username string) string {
+	return m.text("command-report:alert", username)
+}
+
 // CommandReportUndelivered: key "command-report:undelivered"
 func CommandReportUndelivered(username string) string {
 	return engine.TranslateDefault("command-report:undelivered", username)
+}
+
+// CommandReportUndelivered: key "command-report:undelivered"
+func (m *Messages) CommandReportUndelivered(username string) string {
+	return m.text("command-report:undelivered", username)
 }
 
 // CommandKickKick: key "command-kick:kick"
@@ -261,9 +511,19 @@ func CommandKickKick(username string, seat string, targetUser string) string {
 	return engine.TranslateDefault("command-kick:kick", username, seat, targetUser)
 }
 
+// CommandKickKick: key "command-kick:kick"
+func (m *Messages) CommandKickKick(username string, seat string, targetUser string) string {
+	return m.text("command-kick:kick", username, seat, targetUser)
+}
+
 // CommandBlockBlock: key "command-block:block"
 func CommandBlockBlock(username string, seat string, targetUser string) string {
 	return engine.TranslateDefault("command-block:block", username, seat, targetUser)
+}
+
+// CommandBlockBlock: key "command-block:block"
+func (m *Messages) CommandBlockBlock(username string, seat string, targetUser string) string {
+	return m.text("command-block:block", username, seat, targetUser)
 }
 
 // CommandMyResetDefaultWork: key "command-my:reset-default-work"
@@ -271,9 +531,19 @@ func CommandMyResetDefaultWork() string {
 	return engine.TranslateDefault("command-my:reset-default-work")
 }
 
+// CommandMyResetDefaultWork: key "command-my:reset-default-work"
+func (m *Messages) CommandMyResetDefaultWork() string {
+	return m.text("command-my:reset-default-work")
+}
+
 // CommandMySetDefaultWork: key "command-my:set-default-work"
 func CommandMySetDefaultWork(valueMin int) string {
 	return engine.TranslateDefault("command-my:set-default-work", valueMin)
+}
+
+// CommandMySetDefaultWork: key "command-my:set-default-work"
+func (m *Messages) CommandMySetDefaultWork(valueMin int) string {
+	return m.text("command-my:set-default-work", valueMin)
 }
 
 // CommandMyResetFavoriteColor: key "command-my:reset-favorite-color"
@@ -281,9 +551,19 @@ func CommandMyResetFavoriteColor() string {
 	return engine.TranslateDefault("command-my:reset-favorite-color")
 }
 
+// CommandMyResetFavoriteColor: key "command-my:reset-favorite-color"
+func (m *Messages) CommandMyResetFavoriteColor() string {
+	return m.text("command-my:reset-favorite-color")
+}
+
 // CommandMySetFavoriteColor: key "command-my:set-favorite-color"
 func CommandMySetFavoriteColor() string {
 	return engine.TranslateDefault("command-my:set-favorite-color")
+}
+
+// CommandMySetFavoriteColor: key "command-my:set-favorite-color"
+func (m *Messages) CommandMySetFavoriteColor() string {
+	return m.text("command-my:set-favorite-color")
 }
 
 // CommandMyAlertFavoriteColor: key "command-my:alert-favorite-color"
@@ -291,9 +571,19 @@ func CommandMyAlertFavoriteColor(hour int) string {
 	return engine.TranslateDefault("command-my:alert-favorite-color", hour)
 }
 
+// CommandMyAlertFavoriteColor: key "command-my:alert-favorite-color"
+func (m *Messages) CommandMyAlertFavoriteColor(hour int) string {
+	return m.text("command-my:alert-favorite-color", hour)
+}
+
 // CommandChangeUpdateWork: key "command-change:update-work"
 func CommandChangeUpdateWork(workName string, seat string) string {
 	return engine.TranslateDefault("command-change:update-work", workName, seat)
+}
+
+// CommandChangeUpdateWork: key "command-change:update-work"
+func (m *Messages) CommandChangeUpdateWork(workName string, seat string) string {
+	return m.text("command-change:update-work", workName, seat)
 }
 
 // CommandChangeResetWork: key "command-change:reset-work"
@@ -301,9 +591,19 @@ func CommandChangeResetWork(seat string) string {
 	return engine.TranslateDefault("command-change:reset-work", seat)
 }
 
+// CommandChangeResetWork: key "command-change:reset-work"
+func (m *Messages) CommandChangeResetWork(seat string) string {
+	return m.text("command-change:reset-work", seat)
+}
+
 // CommandChangeWorkDurationBefore: key "command-change:work-duration-before"
 func CommandChangeWorkDurationBefore(requestedMin int, realtimeEntryDurationMin int, remainingWorkMin int) string {
 	return engine.TranslateDefault("command-change:work-duration-before", requestedMin, realtimeEntryDurationMin, remainingWorkMin)
+}
+
+// CommandChangeWorkDurationBefore: key "command-change:work-duration-before"
+func (m *Messages) CommandChangeWorkDurationBefore(requestedMin int, realtimeEntryDurationMin int, remainingWorkMin int) string {
+	return m.text("command-change:work-duration-before", requestedMin, realtimeEntryDurationMin, remainingWorkMin)
 }
 
 // CommandChangeWorkDurationAfter: key "command-change:work-duration-after"
@@ -311,9 +611,19 @@ func CommandChangeWorkDurationAfter(maxWorkTimeMin int, realtimeEntryDurationMin
 	return engine.TranslateDefault("command-change:work-duration-after", maxWorkTimeMin, realtimeEntryDurationMin, remainingWorkMin)
 }
 
+// CommandChangeWorkDurationAfter: key "command-change:work-duration-after"
+func (m *Messages) CommandChangeWorkDurationAfter(maxWorkTimeMin int, realtimeEntryDurationMin int, remainingWorkMin int) string {
+	return m.text("command-change:work-duration-after", maxWorkTimeMin, realtimeEntryDurationMin, remainingWorkMin)
+}
+
 // CommandChangeWorkDuration: key "command-change:work-duration"
 func CommandChangeWorkDuration(requestedMin int, realtimeEntryDurationMin int, remainingWorkMin int) string {
 	return engine.TranslateDefault("command-change:work-duration", requestedMin, realtimeEntryDurationMin, remainingWorkMin)
+}
+
+// CommandChangeWorkDuration: key "command-change:work-duration"
+func (m *Messages) CommandChangeWorkDuration(requestedMin int, realtimeEntryDurationMin int, remainingWorkMin int) string {
+	return m.text("command-change:work-duration", requestedMin, realtimeEntryDurationMin, remainingWorkMin)
 }
 
 // CommandChangeBreakDurationBefore: key "command-change:break-duration-before"
@@ -321,9 +631,19 @@ func CommandChangeBreakDurationBefore(requestedMin int, realtimeBreakDurationMin
 	return engine.TranslateDefault("command-change:break-duration-before", requestedMin, realtimeBreakDurationMin, remainingBreakMin)
 }
 
+// CommandChangeBreakDurationBefore: key "command-change:break-duration-before"
+func (m *Messages) CommandChangeBreakDurationBefore(requestedMin int, realtimeBreakDurationMin int, remainingBreakMin int) string {
+	return m.text("command-change:break-duration-before", requestedMin, realtimeBreakDurationMin, remainingBreakMin)
+}
+
 // CommandChangeBreakDurationAfter: key "command-change:break-duration-after"
 func CommandChangeBreakDurationAfter(maxBreakDurationMin int, remainingWorkMin int) string {
 	return engine.TranslateDefault("command-change:break-duration-after", maxBreakDurationMin, remainingWorkMin)
+}
+
+// CommandChangeBreakDurationAfter: key "command-change:break-duration-after"
+func (m *Messages) CommandChangeBreakDurationAfter(maxBreakDurationMin int, remainingWorkMin int) string {
+	return m.text("command-change:break-duration-after", maxBreakDurationMin, remainingWorkMin)
 }
 
 // CommandChangeBreakDurationExitNear: key "command-change:break-duration-exit-near"
@@ -331,9 +651,19 @@ func CommandChangeBreakDurationExitNear(remainingWorkMin int) string {
 	return engine.TranslateDefault("command-change:break-duration-exit-near", remainingWorkMin)
 }
 
+// CommandChangeBreakDurationExitNear: key "command-change:break-duration-exit-near"
+func (m *Messages) CommandChangeBreakDurationExitNear(remainingWorkMin int) string {
+	return m.text("command-change:break-duration-exit-near", remainingWorkMin)
+}
+
 // CommandChangeBreakDuration: key "command-change:break-duration"
 func CommandChangeBreakDuration(requestedMin int, realtimeBreakDurationMin int, remainingBreakMin int) string {
 	return engine.TranslateDefault("command-change:break-duration", requestedMin, realtimeBreakDurationMin, remainingBreakMin)
+}
+
+// CommandChangeBreakDuration: key "command-change:break-duration"
+func (m *Messages) CommandChangeBreakDuration(requestedMin int, realtimeBreakDurationMin int, remainingBreakMin int) string {
+	return m.text("command-change:break-duration", requestedMin, realtimeBreakDurationMin, remainingBreakMin)
 }
 
 // CommandMoreMaxWork: key "command-more:max-work"
@@ -341,9 +671,19 @@ func CommandMoreMaxWork() string {
 	return engine.TranslateDefault("command-more:max-work")
 }
 
+// CommandMoreMaxWork: key "command-more:max-work"
+func (m *Messages) CommandMoreMaxWork() string {
+	return m.text("command-more:max-work")
+}
+
 // CommandMoreMaxBreak: key "command-more:max-break"
 func CommandMoreMaxBreak() string {
 	return engine.TranslateDefault("command-more:max-break")
+}
+
+// CommandMoreMaxBreak: key "command-more:max-break"
+func (m *Messages) CommandMoreMaxBreak() string {
+	return m.text("command-more:max-break")
 }
 
 // CommandMoreReplyWork: key "command-more:reply-work"
@@ -351,9 +691,19 @@ func CommandMoreReplyWork(addedMin int) string {
 	return engine.TranslateDefault("command-more:reply-work", addedMin)
 }
 
+// CommandMoreReplyWork: key "command-more:reply-work"
+func (m *Messages) CommandMoreReplyWork(addedMin int) string {
+	return m.text("command-more:reply-work", addedMin)
+}
+
 // CommandMoreReplyBreak: key "command-more:reply-break"
 func CommandMoreReplyBreak(addedMin int, remainingBreakMin int) string {
 	return engine.TranslateDefault("command-more:reply-break", addedMin, remainingBreakMin)
+}
+
+// CommandMoreReplyBreak: key "command-more:reply-break"
+func (m *Messages) CommandMoreReplyBreak(addedMin int, remainingBreakMin int) string {
+	return m.text("command-more:reply-break", addedMin, remainingBreakMin)
 }
 
 // CommandMoreReply: key "command-more:reply"
@@ -361,9 +711,19 @@ func CommandMoreReply(realtimeEnteredMin int, remainingUntilExitMin int) string 
 	return engine.TranslateDefault("command-more:reply", realtimeEnteredMin, remainingUntilExitMin)
 }
 
+// CommandMoreReply: key "command-more:reply"
+func (m *Messages) CommandMoreReply(realtimeEnteredMin int, remainingUntilExitMin int) string {
+	return m.text("command-more:reply", realtimeEnteredMin, remainingUntilExitMin)
+}
+
 // CommandMoreExitDueHint: key "command-more:exit-due-hint"
 func CommandMoreExitDueHint(moreCommand string) string {
 	return engine.TranslateDefault("command-more:exit-due-hint", moreCommand)
+}
+
+// CommandMoreExitDueHint: key "command-more:exit-due-hint"
+func (m *Messages) CommandMoreExitDueHint(moreCommand string) string {
+	return m.text("command-more:exit-due-hint", moreCommand)
 }
 
 // CommandBreakWorkOnly: key "command-break:work-only"
@@ -371,9 +731,19 @@ func CommandBreakWorkOnly(username string) string {
 	return engine.TranslateDefault("command-break:work-only", username)
 }
 
+// CommandBreakWorkOnly: key "command-break:work-only"
+func (m *Messages) CommandBreakWorkOnly(username string) string {
+	return m.text("command-break:work-only", username)
+}
+
 // CommandBreakWarn: key "command-break:warn"
 func CommandBreakWarn(username string, minBreakIntervalMin int, currentWorkedMin int) string {
 	return engine.TranslateDefault("command-break:warn", username, minBreakIntervalMin, currentWorkedMin)
+}
+
+// CommandBreakWarn: key "command-break:warn"
+func (m *Messages) CommandBreakWarn(username string, minBreakIntervalMin int, currentWorkedMin int) string {
+	return m.text("command-break:warn", username, minBreakIntervalMin, currentWorkedMin)
 }
 
 // CommandBreakBreak: key "command-break:break"
@@ -381,9 +751,19 @@ func CommandBreakBreak(username string, maxBreakDurationMin int, seat string) st
 	return engine.TranslateDefault("command-break:break", username, maxBreakDurationMin, seat)
 }
 
+// CommandBreakBreak: key "command-break:break"
+func (m *Messages) CommandBreakBreak(username string, maxBreakDurationMin int, seat string) string {
+	return m.text("command-break:break", username, maxBreakDurationMin, seat)
+}
+
 // CommandResumeBreakOnly: key "command-resume:break-only"
 func CommandResumeBreakOnly(username string) string {
 	return engine.TranslateDefault("command-resume:break-only", username)
+}
+
+// CommandResumeBreakOnly: key "command-resume:break-only"
+func (m *Messages) CommandResumeBreakOnly(username string) string {
+	return m.text("command-resume:break-only", username)
 }
 
 // CommandResumeExitDue: key "command-resume:exit-due"
@@ -391,9 +771,19 @@ func CommandResumeExitDue(username string, inCommand string) string {
 	return engine.TranslateDefault("command-resume:exit-due", username, inCommand)
 }
 
+// CommandResumeExitDue: key "command-resume:exit-due"
+func (m *Messages) CommandResumeExitDue(username string, inCommand string) string {
+	return m.text("command-resume:exit-due", username, inCommand)
+}
+
 // CommandResumeWork: key "command-resume:work"
 func CommandResumeWork(username string, seat string, untilExitMin int) string {
 	return engine.TranslateDefault("command-resume:work", username, seat, untilExitMin)
+}
+
+// CommandResumeWork: key "command-resume:work"
+func (m *Messages) CommandResumeWork(username string, seat string, untilExitMin int) string {
+	return m.text("command-resume:work", username, seat, untilExitMin)
 }
 
 // CommandOrderTooManyOrders: key "command-order:too-many-orders"
@@ -401,9 +791,19 @@ func CommandOrderTooManyOrders(username string, maxOrderCount int) string {
 	return engine.TranslateDefault("command-order:too-many-orders", username, maxOrderCount)
 }
 
+// CommandOrderTooManyOrders: key "command-order:too-many-orders"
+func (m *Messages) CommandOrderTooManyOrders(username string, maxOrderCount int) string {
+	return m.text("command-order:too-many-orders", username, maxOrderCount)
+}
+
 // CommandOrderOrdered: key "command-order:ordered"
 func CommandOrderOrdered(username string, menuName string, count int64) string {
 	return engine.TranslateDefault("command-order:ordered", username, menuName, count)
+}
+
+// CommandOrderOrdered: key "command-order:ordered"
+func (m *Messages) CommandOrderOrdered(username string, menuName string, count int64) string {
+	return m.text("command-order:ordered", username, menuName, count)
 }
 
 // CommandOrderCleared: key "command-order:cleared"
@@ -411,9 +811,19 @@ func CommandOrderCleared(username string) string {
 	return engine.TranslateDefault("command-order:cleared", username)
 }
 
+// CommandOrderCleared: key "command-order:cleared"
+func (m *Messages) CommandOrderCleared(username string) string {
+	return m.text("command-order:cleared", username)
+}
+
 // CommandMyPageEntry: key "command-my-page:entry"
 func CommandMyPageEntry(username string, url string) string {
 	return engine.TranslateDefault("command-my-page:entry", username, url)
+}
+
+// CommandMyPageEntry: key "command-my-page:entry"
+func (m *Messages) CommandMyPageEntry(username string, url string) string {
+	return m.text("command-my-page:entry", username, url)
 }
 
 // CommandMyPageEntryAnonymous: key "command-my-page:entry-anonymous"
@@ -421,9 +831,19 @@ func CommandMyPageEntryAnonymous(url string) string {
 	return engine.TranslateDefault("command-my-page:entry-anonymous", url)
 }
 
+// CommandMyPageEntryAnonymous: key "command-my-page:entry-anonymous"
+func (m *Messages) CommandMyPageEntryAnonymous(url string) string {
+	return m.text("command-my-page:entry-anonymous", url)
+}
+
 // OthersForceMove: key "others:force-move"
 func OthersForceMove(username string, seat string) string {
 	return engine.TranslateDefault("others:force-move", username, seat)
+}
+
+// OthersForceMove: key "others:force-move"
+func (m *Messages) OthersForceMove(username string, seat string) string {
+	return m.text("others:force-move", username, seat)
 }
 
 // OthersClearWork: key "others:clear-work"
@@ -431,9 +851,19 @@ func OthersClearWork(username string, seat string) string {
 	return engine.TranslateDefault("others:clear-work", username, seat)
 }
 
+// OthersClearWork: key "others:clear-work"
+func (m *Messages) OthersClearWork(username string, seat string) string {
+	return m.text("others:clear-work", username, seat)
+}
+
 // HintAddPrefix: key "hint:add-prefix"
 func HintAddPrefix(example string) string {
 	return engine.TranslateDefault("hint:add-prefix", example)
+}
+
+// HintAddPrefix: key "hint:add-prefix"
+func (m *Messages) HintAddPrefix(example string) string {
+	return m.text("hint:add-prefix", example)
 }
 
 // HintInSeatNumber: key "hint:in-seat-number"
@@ -441,9 +871,19 @@ func HintInSeatNumber(seatCommand string, inCommand string) string {
 	return engine.TranslateDefault("hint:in-seat-number", seatCommand, inCommand)
 }
 
+// HintInSeatNumber: key "hint:in-seat-number"
+func (m *Messages) HintInSeatNumber(seatCommand string, inCommand string) string {
+	return m.text("hint:in-seat-number", seatCommand, inCommand)
+}
+
 // HintSeatNumber: key "hint:seat-number"
 func HintSeatNumber(seatLabel string, seatCommand string, clearCommand string) string {
 	return engine.TranslateDefault("hint:seat-number", seatLabel, seatCommand, clearCommand)
+}
+
+// HintSeatNumber: key "hint:seat-number"
+func (m *Messages) HintSeatNumber(seatLabel string, seatCommand string, clearCommand string) string {
+	return m.text("hint:seat-number", seatLabel, seatCommand, clearCommand)
 }
 
 // HintFirstChatWelcome: key "hint:first-chat-welcome"
@@ -451,9 +891,19 @@ func HintFirstChatWelcome(inCommand string, outCommand string) string {
 	return engine.TranslateDefault("hint:first-chat-welcome", inCommand, outCommand)
 }
 
+// HintFirstChatWelcome: key "hint:first-chat-welcome"
+func (m *Messages) HintFirstChatWelcome(inCommand string, outCommand string) string {
+	return m.text("hint:first-chat-welcome", inCommand, outCommand)
+}
+
 // ParseInvalidSeatId: key "parse:invalid-seat-id"
 func ParseInvalidSeatId() string {
 	return engine.TranslateDefault("parse:invalid-seat-id")
+}
+
+// ParseInvalidSeatId: key "parse:invalid-seat-id"
+func (m *Messages) ParseInvalidSeatId() string {
+	return m.text("parse:invalid-seat-id")
 }
 
 // ParseMissingSeatId: key "parse:missing-seat-id"
@@ -461,9 +911,19 @@ func ParseMissingSeatId() string {
 	return engine.TranslateDefault("parse:missing-seat-id")
 }
 
+// ParseMissingSeatId: key "parse:missing-seat-id"
+func (m *Messages) ParseMissingSeatId() string {
+	return m.text("parse:missing-seat-id")
+}
+
 // ParseMissingMessage: key "parse:missing-message"
 func ParseMissingMessage(command string) string {
 	return engine.TranslateDefault("parse:missing-message", command)
+}
+
+// ParseMissingMessage: key "parse:missing-message"
+func (m *Messages) ParseMissingMessage(command string) string {
+	return m.text("parse:missing-message", command)
 }
 
 // ParseMissingMoreOption: key "parse:missing-more-option"
@@ -471,9 +931,19 @@ func ParseMissingMoreOption() string {
 	return engine.TranslateDefault("parse:missing-more-option")
 }
 
+// ParseMissingMoreOption: key "parse:missing-more-option"
+func (m *Messages) ParseMissingMoreOption() string {
+	return m.text("parse:missing-more-option")
+}
+
 // ParseCheckOption: key "parse:check-option"
 func ParseCheckOption(optionName string) string {
 	return engine.TranslateDefault("parse:check-option", optionName)
+}
+
+// ParseCheckOption: key "parse:check-option"
+func (m *Messages) ParseCheckOption(optionName string) string {
+	return m.text("parse:check-option", optionName)
 }
 
 // ParseNonHalfWidthDigitOption: key "parse:non-half-width-digit-option"
@@ -481,9 +951,19 @@ func ParseNonHalfWidthDigitOption(optionPrefix string) string {
 	return engine.TranslateDefault("parse:non-half-width-digit-option", optionPrefix)
 }
 
+// ParseNonHalfWidthDigitOption: key "parse:non-half-width-digit-option"
+func (m *Messages) ParseNonHalfWidthDigitOption(optionPrefix string) string {
+	return m.text("parse:non-half-width-digit-option", optionPrefix)
+}
+
 // ParseInvalidOption: key "parse:invalid-option"
 func ParseInvalidOption() string {
 	return engine.TranslateDefault("parse:invalid-option")
+}
+
+// ParseInvalidOption: key "parse:invalid-option"
+func (m *Messages) ParseInvalidOption() string {
+	return m.text("parse:invalid-option")
 }
 
 // ParseMissingTimeOption: key "parse:missing-time-option"
@@ -491,9 +971,19 @@ func ParseMissingTimeOption(timeOptionPrefix string) string {
 	return engine.TranslateDefault("parse:missing-time-option", timeOptionPrefix)
 }
 
+// ParseMissingTimeOption: key "parse:missing-time-option"
+func (m *Messages) ParseMissingTimeOption(timeOptionPrefix string) string {
+	return m.text("parse:missing-time-option", timeOptionPrefix)
+}
+
 // ValidateInvalidWorkTimeRange: key "validate:invalid-work-time-range"
 func ValidateInvalidWorkTimeRange(minMin int, maxMin int) string {
 	return engine.TranslateDefault("validate:invalid-work-time-range", minMin, maxMin)
+}
+
+// ValidateInvalidWorkTimeRange: key "validate:invalid-work-time-range"
+func (m *Messages) ValidateInvalidWorkTimeRange(minMin int, maxMin int) string {
+	return m.text("validate:invalid-work-time-range", minMin, maxMin)
 }
 
 // ValidateNegativeSeatId: key "validate:negative-seat-id"
@@ -501,9 +991,19 @@ func ValidateNegativeSeatId() string {
 	return engine.TranslateDefault("validate:negative-seat-id")
 }
 
+// ValidateNegativeSeatId: key "validate:negative-seat-id"
+func (m *Messages) ValidateNegativeSeatId() string {
+	return m.text("validate:negative-seat-id")
+}
+
 // ValidateInvalidFavoriteColorOption: key "validate:invalid-favorite-color-option"
 func ValidateInvalidFavoriteColorOption(favoriteColorOptionPrefix string) string {
 	return engine.TranslateDefault("validate:invalid-favorite-color-option", favoriteColorOptionPrefix)
+}
+
+// ValidateInvalidFavoriteColorOption: key "validate:invalid-favorite-color-option"
+func (m *Messages) ValidateInvalidFavoriteColorOption(favoriteColorOptionPrefix string) string {
+	return m.text("validate:invalid-favorite-color-option", favoriteColorOptionPrefix)
 }
 
 // ValidateNonOneOrMoreSeatId: key "validate:non-one-or-more-seat-id"
@@ -511,9 +1011,19 @@ func ValidateNonOneOrMoreSeatId() string {
 	return engine.TranslateDefault("validate:non-one-or-more-seat-id")
 }
 
+// ValidateNonOneOrMoreSeatId: key "validate:non-one-or-more-seat-id"
+func (m *Messages) ValidateNonOneOrMoreSeatId() string {
+	return m.text("validate:non-one-or-more-seat-id")
+}
+
 // ValidateMissingOption: key "validate:missing-option"
 func ValidateMissingOption() string {
 	return engine.TranslateDefault("validate:missing-option")
+}
+
+// ValidateMissingOption: key "validate:missing-option"
+func (m *Messages) ValidateMissingOption() string {
+	return m.text("validate:missing-option")
 }
 
 // ValidateInvalidBreakTimeRange: key "validate:invalid-break-time-range"
@@ -521,12 +1031,27 @@ func ValidateInvalidBreakTimeRange(minMin int, maxMin int) string {
 	return engine.TranslateDefault("validate:invalid-break-time-range", minMin, maxMin)
 }
 
+// ValidateInvalidBreakTimeRange: key "validate:invalid-break-time-range"
+func (m *Messages) ValidateInvalidBreakTimeRange(minMin int, maxMin int) string {
+	return m.text("validate:invalid-break-time-range", minMin, maxMin)
+}
+
 // ValidateNonOneOrMoreExtendedTime: key "validate:non-one-or-more-extended-time"
 func ValidateNonOneOrMoreExtendedTime() string {
 	return engine.TranslateDefault("validate:non-one-or-more-extended-time")
 }
 
+// ValidateNonOneOrMoreExtendedTime: key "validate:non-one-or-more-extended-time"
+func (m *Messages) ValidateNonOneOrMoreExtendedTime() string {
+	return m.text("validate:non-one-or-more-extended-time")
+}
+
 // ValidateInvalidMenuNumberRange: key "validate:invalid-menu-number-range"
 func ValidateInvalidMenuNumberRange(maxMenuNumber int) string {
 	return engine.TranslateDefault("validate:invalid-menu-number-range", maxMenuNumber)
+}
+
+// ValidateInvalidMenuNumberRange: key "validate:invalid-menu-number-range"
+func (m *Messages) ValidateInvalidMenuNumberRange(maxMenuNumber int) string {
+	return m.text("validate:invalid-menu-number-range", maxMenuNumber)
 }
