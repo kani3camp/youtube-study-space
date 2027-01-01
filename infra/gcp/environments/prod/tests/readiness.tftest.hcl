@@ -8,7 +8,7 @@ run "default_production_owns_nothing" {
     error_message = "The inert root still identifies its exact production target."
   }
   assert {
-    condition     = module.notification_channels.primary_email_name == null && length(module.youtube_quota_alerts.policy_names) == 0 && length(module.mypage_metadata_cleanup_alerts.policy_names) == 0
+    condition     = module.notification_channels.primary_email_name == null && length(module.youtube_quota_alerts.policy_names) == 0 && length(module.mypage_metadata_cleanup_alerts.policy_names) == 0 && length(module.mypage_outage_alerts.policy_names) == 0
     error_message = "Notification ownership and alert creation must remain default-off."
   }
 }
@@ -94,5 +94,34 @@ run "metadata_cleanup_alerts_notify_the_adopted_channel" {
   assert {
     condition     = length(module.mypage_metadata_cleanup_alerts.policy_names) == 4
     error_message = "Enabling creates the failure, health-warning and two absence policies."
+  }
+}
+
+run "outage_alerts_require_the_adopted_channel" {
+  command = plan
+  variables {
+    mypage_outage_alerts_enabled = true
+  }
+  expect_failures = [var.mypage_outage_alerts_enabled]
+}
+
+run "outage_alerts_notify_the_adopted_channel" {
+  command = plan
+  variables {
+    manage_primary_email         = true
+    primary_email_address        = "fixture@example.invalid"
+    primary_email_channel_name   = "projects/youtube-study-space/notificationChannels/10000000000000000009"
+    mypage_outage_alerts_enabled = true
+  }
+  override_resource {
+    target = module.notification_channels.google_monitoring_notification_channel.primary_email[0]
+    values = {
+      id   = "projects/youtube-study-space/notificationChannels/10000000000000000009"
+      name = "projects/youtube-study-space/notificationChannels/10000000000000000009"
+    }
+  }
+  assert {
+    condition     = length(module.mypage_outage_alerts.policy_names) == 2
+    error_message = "Enabling creates the unreachable and API-error policies."
   }
 }
