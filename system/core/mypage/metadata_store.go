@@ -65,7 +65,7 @@ func (s *FirestoreAuthStore) ExpireMetadata(ctx context.Context, uid string, exp
 }
 
 // ClearMissingMetadataは、正常なAPI応答を検証してチャンネル不在が確認できた場合だけ呼ぶ。
-// 通信失敗・不正な形式・曖昧な結果では呼ばない。
+// 通信失敗・不正な形式・曖昧な結果では呼ばない。消す項目がなければ書き込まない。
 func (s *FirestoreAuthStore) ClearMissingMetadata(ctx context.Context, uid string, expected WebAccount, policy Policy, now time.Time) (WebAccount, error) {
 	return s.clearAccountMetadata(ctx, uid, expected, policy, nil, now)
 }
@@ -101,6 +101,10 @@ func (s *FirestoreAuthStore) clearAccountMetadata(ctx context.Context, uid strin
 		if err := checkMetadataAccount(current, policy); err != nil {
 			return err
 		}
+		if cutoff == nil && !metadataStored(doc) {
+			// 不在を確かめるたびに空の文書を書き直さない。ほかの処理が先に消していた場合も消去済みとして扱う。
+			return nil
+		}
 		if !doc.UpdateTime.Equal(expected.Revision) || (cutoff != nil && (current.MetadataFetchedAt.IsZero() || current.MetadataFetchedAt.After(*cutoff))) {
 			return apiError("TEMPORARY_UNAVAILABLE")
 		}
@@ -132,6 +136,24 @@ func (s *FirestoreAuthStore) readMetadataAccount(ctx context.Context, uid string
 	return account, nil
 }
 
+// metadataStoredは、公開メタデータの項目が1つでも残っていればtrueを返す。
+// 保持期限の消去は値ではなく項目の有無で対象を選ぶため、値がゼロやnullの項目も残っているとみなす。
+func metadataStored(doc *firestore.DocumentSnapshot) bool {
+	data := doc.Data()
+	for _, field := range metadataFields {
+		if _, ok := data[field]; ok {
+			return true
+		}
+	}
+	return false
+}
+
+var metadataFields = [...]string{"displayName", "handle", "avatarUrl", "metadataFetchedAt"}
+
 func metadataClearUpdates(now time.Time) []firestore.Update {
-	return []firestore.Update{{Path: "displayName", Value: firestore.Delete}, {Path: "handle", Value: firestore.Delete}, {Path: "avatarUrl", Value: firestore.Delete}, {Path: "metadataFetchedAt", Value: firestore.Delete}, {Path: "updatedAt", Value: now.UTC()}}
+	updates := make([]firestore.Update, 0, len(metadataFields)+1)
+	for _, field := range metadataFields {
+		updates = append(updates, firestore.Update{Path: field, Value: firestore.Delete})
+	}
+	return append(updates, firestore.Update{Path: "updatedAt", Value: now.UTC()})
 }

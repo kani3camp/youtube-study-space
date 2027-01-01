@@ -111,6 +111,7 @@ func (r *AccountMetadataRefresh) Refresh(ctx context.Context, uid string, accoun
 		if clearErr != nil {
 			return WebAccount{}, errors.Join(ErrPublicChannelMissing, fmt.Errorf("clear absent metadata: %w", clearErr))
 		}
+		cleared.ChannelAbsent = true
 		return cleared, nil
 	}
 	if err != nil {

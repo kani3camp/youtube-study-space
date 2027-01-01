@@ -62,6 +62,7 @@ type OAuthTransaction struct {
 type WebAccount struct {
 	Revision         time.Time `firestore:"-"`
 	AccessCheckpoint string    `firestore:"-"`
+	ChannelAbsent    bool      `firestore:"-"` // 公開メタデータの再取得で、不在を確かめて消去まで終えた結果だけtrue。
 	LinkGeneration   string    `firestore:"linkGeneration,omitempty"`
 	// AccessBlockedはデコード互換のためだけに残す。認可の判断にはServiceAccessControlを使う。
 	AccessBlocked        bool       `firestore:"accessBlocked"`
