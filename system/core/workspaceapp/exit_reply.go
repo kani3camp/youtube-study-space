@@ -49,7 +49,7 @@ func autoExitReply(seat repository.SeatDoc, isMemberSeat bool, workedTimeSec int
 	return replyWithinOnePost(i18nmsg.CommandExitAuto(seat.UserDisplayName, workedTimeSec/60, seatIDStr, inCommand), reply)
 }
 
-// selfExitReply は、自分で退室した人への返事を返す。今日の合計・累計・連続日数は、退室の直後の !info と同じ値になる。
+// selfExitReply は、自分で退室した人への日本語の返事を返す。今日の合計・累計・連続日数は、退室の直後の !info と同じ値になる。
 // before は退室の前の利用者。exitDate は記録した退室の時刻、now は今の時刻で、時計のずれを合わせたときだけ違う（timeNotBefore）。
 // 記録と同じ値を exitDate で求め、!info と同じく now を「今日」として見せる。
 // 必要な値はすべて退室の処理で読んだものから求め、返事のための読み取りはしない。
