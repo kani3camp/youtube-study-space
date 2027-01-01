@@ -524,6 +524,31 @@ func TestPostReply_PanicInTextFallsBackToJapanese(t *testing.T) {
 	assert.Equal(t, []string{"@A さん、エラーが発生しました。もう一度試してみてください🔄"}, h.posts)
 }
 
+// コマンドの誤りの文を作り直せないか、内容が違うときは、渡された日本語の文をそのまま返す。
+func TestPostErrorReply_FailedTranslationKeepsGivenJapanese(t *testing.T) {
+	const message = "min=の値を確認してください🔍"
+	check := func(option string) presenter.Text {
+		return func(m *i18nmsg.Messages) string { return m.ParseCheckOption(option) }
+	}
+	for name, tc := range map[string]struct {
+		translation func() presenter.Text
+		want        string
+	}{
+		"作れた":           {func() presenter.Text { return check("min=") }, "@A 請確認「min=」的值🔍"},
+		"作り直しで panic":   {func() presenter.Text { panic("synthetic") }, "@A さん、" + message},
+		"作り直せない":        {func() presenter.Text { return nil }, "@A さん、" + message},
+		"作り直すと内容が違う":    {func() presenter.Text { return check("order=") }, "@A さん、" + message},
+		"文を作る途中で panic": {func() presenter.Text { return func(*i18nmsg.Messages) string { panic("synthetic") } }, "@A さん、" + message},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newReplyLanguageHarness(t)
+			h.app.SetProcessedUser("u", "A", "", false, false, false)
+			h.app.postErrorReply(t.Context(), message, "寫作業", tc.translation)
+			assert.Equal(t, []string{tc.want}, h.posts)
+		})
+	}
+}
+
 // 200字は、部品の間に入れた空白も含めて数える。収まらない案内は、同じ言語の宛名を付けた次の投稿に回す。
 // 宛名を付けると200字を超えるなら宛名を省き、案内のコマンドを途中で切らない。
 func TestPostReply_SplitsTranslatedNotices(t *testing.T) {

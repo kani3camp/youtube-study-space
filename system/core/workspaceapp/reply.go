@@ -124,8 +124,26 @@ func appendNotice(posts []string, separator, notice, sir string) []string {
 //
 // 日本語の文は、言語の判定と関係なく先に作る。ほかの言語の返事は、投稿を始める前に全部を作れたときだけ、日本語の代わりに使う。
 func (app *WorkspaceApp) postReply(ctx context.Context, r reply, languageText string) {
-	posts := r.japanesePosts(app.ProcessedUserDisplayName)
-	if translated := app.translateReply(ctx, r, languageText); translated != nil {
+	app.postInLanguage(ctx, r.japanesePosts(app.ProcessedUserDisplayName), languageText, func() reply { return r })
+}
+
+// postErrorReply は、コマンドの誤りの直し方を宛名付きで投稿する。message は、作り終えている日本語の文で、日本語ではそのまま使う。
+// translation は、同じ内容を渡された言語で返す部品を作る。ほかの言語で返すときだけ呼び、nil を返すか、message と内容が違えば日本語にする。
+func (app *WorkspaceApp) postErrorReply(ctx context.Context, message, languageText string, translation func() presenter.Text) {
+	displayName := app.ProcessedUserDisplayName
+	app.postInLanguage(ctx, []string{i18nmsg.CommonSir(displayName) + message}, languageText, func() reply {
+		text := translation()
+		if text == nil || text(&i18nmsg.Messages{}) != message {
+			return reply{japaneseOnly: true}
+		}
+		return reply{body: []presenter.Text{func(m *i18nmsg.Messages) string { return m.CommonSir(displayName) + text(m) }}}
+	})
+}
+
+// postInLanguage は、languageText の言語の返事を作れればそれを、作れなければ日本語の返事（japanese）を投稿する。
+func (app *WorkspaceApp) postInLanguage(ctx context.Context, japanese []string, languageText string, build func() reply) {
+	posts := japanese
+	if translated := app.translateReply(ctx, languageText, build); translated != nil {
 		posts = translated
 	}
 	for _, post := range posts {
@@ -133,12 +151,12 @@ func (app *WorkspaceApp) postReply(ctx context.Context, r reply, languageText st
 	}
 }
 
-// translateReply は、languageText の言語の返事を返す。日本語で返すときは nil を返す。
-// 返事の失敗でコマンドの処理を止めないよう、panic も受け止めて日本語にする。
+// translateReply は、build が返す返事を languageText の言語で返す。日本語で返すときは nil を返す。
+// 返事の失敗でコマンドの処理を止めないよう、build も含めて panic を受け止め、日本語にする。
 //
 // NOTE: 判定した言語は、ログや Firestore に残さず、外部へも送らない。だれがどの言語を使うかを記録しないため。
-func (app *WorkspaceApp) translateReply(ctx context.Context, r reply, languageText string) (posts []string) {
-	if !app.replyLanguageEnabled || r.japaneseOnly || languageText == "" {
+func (app *WorkspaceApp) translateReply(ctx context.Context, languageText string, build func() reply) (posts []string) {
+	if !app.replyLanguageEnabled || languageText == "" {
 		return nil
 	}
 	defer func() {
@@ -151,14 +169,22 @@ func (app *WorkspaceApp) translateReply(ctx context.Context, r reply, languageTe
 	if app.detectReplyLanguage != nil {
 		detect = app.detectReplyLanguage
 	}
+	var lang i18n.Language
 	switch detect(languageText) {
 	case replylang.TraditionalChinese:
-		return r.translatedPosts(i18n.LanguageZHHant, app.ProcessedUserDisplayName)
+		lang = i18n.LanguageZHHant
 	case replylang.Korean:
-		return r.translatedPosts(i18n.LanguageKO, app.ProcessedUserDisplayName)
+		lang = i18n.LanguageKO
 	case replylang.Japanese:
 	}
-	return nil
+	if lang == "" {
+		return nil
+	}
+	r := build()
+	if r.japaneseOnly {
+		return nil
+	}
+	return r.translatedPosts(lang, app.ProcessedUserDisplayName)
 }
 
 // replyLanguageText は、入室のコマンドへの返事の言語を決める言葉を返す。
@@ -182,30 +208,17 @@ func entryErrorLanguageText(command *utils.CommandDetails) string {
 // replyUnreadableCommand は、書き方の誤りで読めなかったコマンドに、直し方（message）を返す。
 // ほかの言語で返すのは、入室のコマンドの値の誤りだけ。作業名を取り出せないため、言語は発言の全文で決める。
 func (app *WorkspaceApp) replyUnreadableCommand(ctx context.Context, commandString string, isMember bool, message string) {
-	displayName := app.ProcessedUserDisplayName
-	var r reply
-	option := ""
-	if app.replyLanguageEnabled {
-		option = utils.InvalidEntryOption(commandString, isMember)
-	}
-	if option != "" && message == i18nmsg.ParseCheckOption(option) {
-		r.add(func(m *i18nmsg.Messages) string { return m.CommonSir(displayName) + m.ParseCheckOption(option) })
-	} else {
-		r.addJapanese(i18nmsg.CommonSir(displayName) + message)
-	}
-	app.postReply(ctx, r, commandString)
+	app.postErrorReply(ctx, message, commandString, func() presenter.Text {
+		option := utils.InvalidEntryOption(commandString, isMember)
+		if option == "" {
+			return nil
+		}
+		return func(m *i18nmsg.Messages) string { return m.ParseCheckOption(option) }
+	})
 }
 
 // replyInvalidCommand は、値が範囲の外などで受け付けられないコマンドに、直し方（message）を返す。
 // ほかの言語で返すのは、入室のコマンドだけ。
 func (app *WorkspaceApp) replyInvalidCommand(ctx context.Context, command *utils.CommandDetails, message string) {
-	displayName := app.ProcessedUserDisplayName
-	var r reply
-	if command.CommandType == utils.In {
-		invalid := app.invalidInText(*command)
-		r.add(func(m *i18nmsg.Messages) string { return m.CommonSir(displayName) + invalid(m) })
-	} else {
-		r.addJapanese(i18nmsg.CommonSir(displayName) + message)
-	}
-	app.postReply(ctx, r, entryErrorLanguageText(command))
+	app.postErrorReply(ctx, message, entryErrorLanguageText(command), func() presenter.Text { return app.invalidInText(*command) })
 }
