@@ -94,7 +94,7 @@ func TestParseCommand_NumbersThatAreNotSeatEntriesStayInvalid(t *testing.T) {
 		// 席番号だけを言っているもの
 		"!54番", "!54番席", "!54番 数学", "!54席", "!54号室",
 		// 記号・1〜2文字の英字・ほかの文字
-		"!54!", "!54！", "!54😀", "!54、数学", "!54_数学", "!3D", "!3Dモデリング", "!5w 数学", "!4K動画", "!1st", "!54수학",
+		"!54!", "!54！", "!54😀", "!54、数学", "!54_数学", "!3D", "!3Dモデリング", "!5w 数学", "!4K動画", "!1st",
 		// コマンドの打ち間違い
 		"!0ut", "!0rder 5", "!0kawari", "!1n", "!1nfo",
 		// 負の数・空白の後の別の文字
@@ -120,6 +120,57 @@ func TestParseCommand_OperationWordsAfterSpaceStayWorkNames(t *testing.T) {
 			require.Equal(t, In, got.CommandType)
 			assert.Equal(t, 5, got.InOption.SeatID)
 			assert.Equal(t, word, got.InOption.MinWorkOrderOption.WorkName)
+		})
+	}
+}
+
+func TestParseCommand_KoreanWorkNameWithoutSpaceIsReadLikeWithSpace(t *testing.T) {
+	require.NoError(t, i18n.LoadLocaleFolderFS())
+
+	for _, args := range []string{
+		"독서", "수학", "영어 공부", "독서 min=60", "공부중ㅋㅋ", "중3수학", "코딩 m=30 o=1", "토익 공부",
+		// 数や時間の単位と同じ字で始まる作業名
+		"분석", "시험공부", "일본어", "일기 쓰기", "번역", "회계", "회계 공부", "원서 읽기", "개발", "인강", "인공지능", "과학", "과제", "과제하기",
+		"세계사", "반도체", "백준", "프로그래밍", "프로젝트",
+		// 時間は、作業名より後ろなら作業名の一部
+		"공부 1시간", "독서 30분",
+	} {
+		t.Run(args, func(t *testing.T) {
+			got, message := ParseCommand("!12"+args, false)
+			require.Empty(t, message)
+			require.Equal(t, In, got.CommandType)
+			assert.Equal(t, 12, got.InOption.SeatID)
+
+			want, _ := ParseCommand("!12 "+args, false)
+			assert.Equal(t, want, got)
+		})
+	}
+
+	got, _ := ParseCommand("／１２독서", true)
+	require.Equal(t, In, got.CommandType)
+	assert.True(t, got.InOption.IsMemberSeat)
+	assert.Equal(t, "독서", got.InOption.MinWorkOrderOption.WorkName)
+}
+
+func TestParseCommand_KoreanNumbersThatAreNotSeatEntriesStayInvalid(t *testing.T) {
+	for _, input := range []string{
+		// 時間・日付
+		"!30분", "!30분만", "!30분 공부", "!30분동안", "!2시간", "!2시간만 공부", "!2시간반", "!3시까지", "!3시반", "!30초만", "!12월25일", "!3개월", "!3개월동안",
+		"!3일", "!3일정도", "!3일동안", "!2주", "!2주일", "!2주간", "!5년동안", "!3교시", "!3학년",
+		// 数量・順番
+		"!5명", "!5명이서", "!3회", "!3회차", "!3회의", "!1번", "!1번째", "!5개", "!5개인데", "!1등급", "!1위", "!100점", "!10문제", "!3단계", "!10페이지", "!3인분", "!500원", "!50프로", "!5만원", "!3사람",
+		// 席番号だけを言っているもの
+		"!12번", "!12번 수학", "!12번으로", "!12번자리", "!12자리", "!12좌석", "!12까지", "!12으로 갈게요", "!12입니다",
+		// 別の操作
+		"!12퇴장", "!12퇴장할게요", "!12퇴실", "!12휴식", "!12휴식 10", "!12쉬는시간", "!12연장", "!30연장", "!12종료", "!12끝났어요", "!12재개", "!12시작", "!12다시", "!12나갈게요", "!12이동", "!12입장", "!12주문", "!3강퇴",
+		// 1文字だけの語・字母だけ
+		"!12책 읽기", "!12ㅋㅋ", "!12ㅋㅋㅋ", "!12넵ㅋㅋ", "!12ㅠㅠ",
+		"!1000독서", "!-5독서",
+	} {
+		t.Run(input, func(t *testing.T) {
+			got, message := ParseCommand(input, false)
+			assert.Empty(t, message)
+			assert.Equal(t, &CommandDetails{CommandType: InvalidCommand}, got)
 		})
 	}
 }
