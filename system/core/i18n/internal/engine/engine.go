@@ -18,6 +18,8 @@ type Language string
 const (
 	LanguageJA Language = "JA"
 	LanguageKO Language = "KO"
+	// LanguageZHHant は、繁体字中国語（台湾向け）。一部のキーだけに訳がある。
+	LanguageZHHant Language = "ZH-HANT"
 )
 
 type LocaleData map[string]map[string]string
@@ -35,7 +37,7 @@ func SetDefaultLanguage(lang Language)     { defaultLanguage = lang }
 func SetDefaultFallback(fallback Language) { defaultFallback = fallback }
 
 func isValidLocale(l string) bool {
-	list := []string{string(LanguageJA), string(LanguageKO)}
+	list := []string{string(LanguageJA), string(LanguageKO), string(LanguageZHHant)}
 	for _, d := range list {
 		if d == l {
 			return true
@@ -121,6 +123,17 @@ func t(lang, fallback Language, namespace, key string, args ...interface{}) stri
 		return formatText(fallbackValue, args...)
 	}
 	return fmt.Sprintf("TRANSLATION DATA NOT FOUND. [%s]: %s:%s", lang, namespace, key)
+}
+
+// Translate は、lang の訳を返す。全体の言語設定は見ない。訳がなければ、ほかの言語の文を返さずに ok=false を返す。
+func Translate(lang Language, namespace, key string, args ...any) (text string, ok bool) {
+	localeMu.RLock()
+	value := localeData[lang][namespace][key]
+	localeMu.RUnlock()
+	if value == "" {
+		return "", false
+	}
+	return formatText(value, args...), true
 }
 
 // TranslateDefault translates using default language and fallback

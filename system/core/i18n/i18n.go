@@ -14,8 +14,9 @@ var fs embed.FS
 type Language = engine.Language
 
 const (
-	LanguageJA = engine.LanguageJA
-	LanguageKO = engine.LanguageKO
+	LanguageJA     = engine.LanguageJA
+	LanguageKO     = engine.LanguageKO
+	LanguageZHHant = engine.LanguageZHHant
 
 	LocalesFolderName string = "locales"
 )
