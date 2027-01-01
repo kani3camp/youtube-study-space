@@ -261,6 +261,11 @@ func TestCurrentDeletionRejectsEarlyWriterResumeAndTimestampRewrite(t *testing.T
 			require.ErrorIs(t, err, ErrDeletionGate)
 			stopped, err := a.Store.Acquire(ctx, start)
 			require.NoError(t, err)
+			if before.Action == "inspect" {
+				// 確認の途中からの再実行は、確認の先頭へ戻るだけで、先へは進まない。
+				require.Equal(t, supportdelete.InspectionStart(), stopped.Cursor)
+				e.Cursor, e.Revision, e.UpdatedAt = stopped.Cursor, stopped.Revision, stopped.UpdatedAt
+			}
 			assert.Equal(t, e, stopped, "early resume must not advance the checkpoint")
 			assert.Equal(t, deletes, identity.deletes, "early resume must precede Auth effects")
 			assert.Equal(t, bqCalls, a.BigQuery.(*currentTestBQ).calls, "early resume must precede BigQuery effects")

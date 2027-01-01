@@ -59,6 +59,26 @@ func (s *mockStore) Commit(_ context.Context, e Execution, v Evidence, now time.
 	return e, nil
 }
 
+func (s *mockStore) Restart(_ context.Context, e Execution, now time.Time) (Execution, error) {
+	if s.completed || e != s.execution {
+		return Execution{}, ErrConflict
+	}
+	e.Cursor, e.UpdatedAt, e.RemainingSince = 0, now, now
+	e.Revision++
+	s.execution = e
+	return e, nil
+}
+
+func (s *mockStore) Reinspect(_ context.Context, e Execution, now time.Time) (Execution, error) {
+	if s.completed || e != s.execution {
+		return Execution{}, ErrConflict
+	}
+	e.Cursor, e.UpdatedAt = InspectionStart(), now
+	e.Revision++
+	s.execution = e
+	return e, nil
+}
+
 func (s *mockStore) Finalize(_ context.Context, e Execution, _ time.Time) error {
 	if s.completed {
 		return ErrCompleted

@@ -271,7 +271,7 @@ func (a *FirestoreDeletionEffects) applyLookup(ctx context.Context, op supportde
 			return nil
 		}
 		if op.Step.Action == "inspect" {
-			return supportdelete.ErrEvidence
+			return supportdelete.ErrRemaining
 		}
 		// 事前照合だけ次ページへ進む。消去時は毎回先頭から読み直す。
 		after = last
