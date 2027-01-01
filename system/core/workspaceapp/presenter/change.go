@@ -39,8 +39,13 @@ func BuildChangeMessage(res usecase.Result, displayName string) string {
 
 // WorkNameChanged は作業名を変えたことの文を返す。空の作業名にしたときは、消したことを伝える。
 func WorkNameChanged(workName, seat string) string {
+	return WorkNameChangedIn(&i18nmsg.Messages{}, workName, seat)
+}
+
+// WorkNameChangedIn は、WorkNameChanged を m の言語で返す。
+func WorkNameChangedIn(m *i18nmsg.Messages, workName, seat string) string {
 	if strings.TrimSpace(workName) == "" {
-		return i18nmsg.CommandChangeResetWork(seat)
+		return m.CommandChangeResetWork(seat)
 	}
-	return i18nmsg.CommandChangeUpdateWork(workName, seat)
+	return m.CommandChangeUpdateWork(workName, seat)
 }

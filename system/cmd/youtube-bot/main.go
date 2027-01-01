@@ -266,6 +266,9 @@ func serveBot(ctx context.Context, config bootConfig, unattended bool, app *work
 	// 作業名に書かれた時間を AI に読ませる機能。既定ではオフで、環境変数が on のときだけ動く。
 	app.StartEntryTimeAI(ctx, os.Getenv)
 
+	// 中国語（繁体字）か韓国語で書いた人へ、その言語で返事をする機能。既定ではオンで、環境変数が off のときは全員に日本語で返す。
+	app.StartReplyLanguage(ctx, os.Getenv)
+
 	// DEV のテスト配信だけ、チャットした全員をメンバーとして扱う（認証情報と Firestore の接続先がどちらも DEV のときだけ有効）。
 	treatAllChatAsMembers := configureDevTreatAllChatAsMembersForConnection(ctx, os.Getenv(DevTreatAllChatAsMembersEnv), config.clientOption, app.Repository.FirestoreClient())
 

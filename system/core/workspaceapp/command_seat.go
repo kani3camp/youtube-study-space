@@ -8,7 +8,6 @@ import (
 	"math"
 	"slices"
 	"time"
-	"unicode/utf8"
 
 	"cloud.google.com/go/firestore"
 
@@ -20,7 +19,6 @@ import (
 	"app.modules/core/utils"
 	"app.modules/core/workspaceapp/presenter"
 	"app.modules/core/workspaceapp/usecase"
-	"app.modules/core/youtubebot"
 )
 
 // copyInOption は、トランザクションの試行内で InOption を補完しても呼び出し元の値を書き換えないよう、
@@ -35,23 +33,13 @@ func copyInOption(src *utils.InOption) utils.InOption {
 	return dst
 }
 
-// exitDueHint は、退室の時刻に達したまま自動退室を待っている作業中の席に、続ける方法を案内する。当てはまらない席では空文字を返す。
+// exitDueHint は、退室の時刻に達したまま自動退室を待っている作業中の席に、続ける方法を案内する。当てはまらない席では nil を返す。
 // 休憩中の席では、休憩が上限の長さに達していると !more で延長できず退室になるため、案内しない。
-func exitDueHint(state repository.SeatState, until, now time.Time) string {
+func exitDueHint(state repository.SeatState, until, now time.Time) presenter.Text {
 	if state != repository.WorkState || now.Before(until) {
-		return ""
+		return nil
 	}
-	return i18nmsg.CommandMoreExitDueHint(utils.MoreCommand)
-}
-
-// appendNotice は、reply の末尾に案内を足した、次に投稿する文を返す。
-// 文字数による自動分割でコマンドが切れないよう、1投稿に収まらないときは reply を先に投稿し、案内は宛名付きの次の投稿に回す。
-func (app *WorkspaceApp) appendNotice(ctx context.Context, reply, notice string) string {
-	if notice != "" && utf8.RuneCountInString(reply+notice) > youtubebot.MaxLiveChatMessageLength {
-		app.MessageToLiveChat(ctx, reply)
-		reply = i18nmsg.CommonSir(app.ProcessedUserDisplayName)
-	}
-	return reply + notice
+	return func(m *i18nmsg.Messages) string { return m.CommandMoreExitDueHint(utils.MoreCommand) }
 }
 
 func (app *WorkspaceApp) In(ctx context.Context, inOption *utils.InOption) error {
@@ -62,11 +50,15 @@ func (app *WorkspaceApp) In(ctx context.Context, inOption *utils.InOption) error
 // systemMove はシステム都合の席移動のときだけ指定する。移動の対象でなくなっていた場合は、何も変更せず、返信もしない。
 // timeReading は、inOption の作業名から読み取った時間があるときだけ指定する。時間の指定がない新規入室にだけ使い、
 // すでに席に座っていた場合は inOption のまま処理する（同じ席では時間を入室時刻から数えるため、意図より早く退室させてしまう）。
+//
+// 返事の言語は、inOption の作業名（時間を読み取る前のもの）か、変更する前の今の席の作業名で決める。システム都合の席移動では日本語だけを使う。
 func (app *WorkspaceApp) enterOrMoveSeat(ctx context.Context, inOption *utils.InOption, systemMove *systemSeatMove, timeReading *entrytime.Reading) error {
-	var replyMessage string
-	var timeReadingNotice string // 時間を読み取って入室したことと、直し方
-	var memberRoomHint string    // メンバー限定ルームの案内
-	var exitDueNotice string     // 退室の時刻に達した席での、続ける方法の案内
+	displayName := app.ProcessedUserDisplayName
+	r := reply{japaneseOnly: systemMove != nil}
+	var seatWorkName string              // 変更する前の、今の席の作業名
+	var timeReadingNotice presenter.Text // 時間を読み取って入室したことと、直し方
+	var exitDueNotice presenter.Text     // 退室の時刻に達した席での、続ける方法の案内
+	memberRoomHinted := false            // メンバー限定ルームの案内を付けたか
 	var firstEntryCounts firstChatWelcomeCounts
 	result := usecase.Result{}
 	systemMoveSkipped := false
@@ -74,18 +66,20 @@ func (app *WorkspaceApp) enterOrMoveSeat(ctx context.Context, inOption *utils.In
 
 	if isTargetMemberSeat && !app.ProcessedUserIsMember {
 		if app.Configs.Constants.YoutubeMembershipEnabled {
-			app.MessageToLiveChat(ctx, i18nmsg.CommandInMemberSeatForbidden(app.ProcessedUserDisplayName))
+			r.add(func(m *i18nmsg.Messages) string { return m.CommandInMemberSeatForbidden(displayName) })
 		} else {
-			app.MessageToLiveChat(ctx, i18nmsg.CommandInMembershipDisabled(app.ProcessedUserDisplayName))
+			r.add(func(m *i18nmsg.Messages) string { return m.CommandInMembershipDisabled(displayName) })
 		}
+		app.postReply(ctx, r, replyLanguageText(inOption.MinWorkOrderOption, ""))
 		return nil
 	}
 
 	txErr := app.RunTransaction(ctx, func(ctx context.Context, tx *firestore.Transaction) error {
 		// リトライされても前の試行の結果を持ち越さず、呼び出し元のオプションも書き換えない
-		replyMessage = ""
-		timeReadingNotice = ""
-		exitDueNotice = ""
+		r = reply{japaneseOnly: systemMove != nil}
+		seatWorkName = ""
+		timeReadingNotice = nil
+		exitDueNotice = nil
 		firstEntryCounts = nil
 		result = usecase.Result{}
 		systemMoveSkipped = false
@@ -103,6 +97,7 @@ func (app *WorkspaceApp) enterOrMoveSeat(ctx context.Context, inOption *utils.In
 			if err != nil {
 				return fmt.Errorf("in CurrentSeat(): %w", err)
 			}
+			seatWorkName = currentSeat.WorkName
 		}
 
 		if systemMove != nil && (!isInRoom || !systemMove.isTarget(currentSeat, isInMemberRoom)) {
@@ -139,7 +134,7 @@ func (app *WorkspaceApp) enterOrMoveSeat(ctx context.Context, inOption *utils.In
 							return fmt.Errorf("in app.IfSeatVacant(): %w", err)
 						}
 						if !isVacant {
-							replyMessage = presenter.SeatUnavailable(app.ProcessedUserDisplayName, isTargetMemberSeat, isInRoom)
+							r.add(presenter.SeatUnavailable(displayName, isTargetMemberSeat, isInRoom))
 							return nil
 						}
 					}
@@ -150,7 +145,7 @@ func (app *WorkspaceApp) enterOrMoveSeat(ctx context.Context, inOption *utils.In
 							return fmt.Errorf("in app.CheckIfUserSittingTooMuchForSeat(): %w", err)
 						}
 						if isTooMuch {
-							replyMessage = presenter.SeatLimited(app.ProcessedUserDisplayName, isTargetMemberSeat, isInRoom)
+							r.add(presenter.SeatLimited(displayName, isTargetMemberSeat, isInRoom))
 							return nil
 						}
 					}
@@ -190,10 +185,10 @@ func (app *WorkspaceApp) enterOrMoveSeat(ctx context.Context, inOption *utils.In
 				option.MinWorkOrderOption.DurationMin = app.defaultWorkMin(userDoc)
 				// 既定の時間と同じなら退室の時刻は変わらないので、作業名もそのまま残す。
 				if timeReading != nil && timeReading.Minutes != option.MinWorkOrderOption.DurationMin {
-					timeReadingNotice = i18nmsg.CommandInTimeRead(
-						timeReading.Expression,
-						fmt.Sprintf("%s min %d", utils.ChangeCommand, option.MinWorkOrderOption.DurationMin),
-					)
+					undoCommand := fmt.Sprintf("%s min %d", utils.ChangeCommand, option.MinWorkOrderOption.DurationMin)
+					timeReadingNotice = func(m *i18nmsg.Messages) string {
+						return m.CommandInTimeRead(timeReading.Expression, undoCommand)
+					}
 					option.MinWorkOrderOption.DurationMin = timeReading.Minutes
 					option.MinWorkOrderOption.WorkName = timeReading.WorkName
 				}
@@ -245,6 +240,7 @@ func (app *WorkspaceApp) enterOrMoveSeat(ctx context.Context, inOption *utils.In
 			} else if menuUnavailable != nil {
 				// 入室や席移動は成功させ、注文だけを案内する。席のメニューは変えず、注文履歴も作らない。
 				result.Add(*menuUnavailable)
+				r.japaneseOnly = true // 注文の案内は、ほかの言語では返さない
 			} else {
 				if isInRoom {
 					currentSeat.SetMenuCode(targetMenuItem.Code)
@@ -308,8 +304,10 @@ func (app *WorkspaceApp) enterOrMoveSeat(ctx context.Context, inOption *utils.In
 				exitDueNotice = exitDueHint(currentSeat.State, jstNow.Add(time.Duration(untilExitMin)*time.Minute), jstNow)
 			}
 		} else if isInRoom { // 入室中で、同一ルーム種別かつ席指定なし、または現在と同一の席を指定した場合は、指定があったオプションのみ更新処理（席移動なし）
-			seatIDStr := presenter.SeatIDStr(currentSeat.SeatID, isInMemberRoom)
-			replyMessage += i18nmsg.CommandInAlreadySeat(app.ProcessedUserDisplayName, seatIDStr)
+			seatID := currentSeat.SeatID
+			r.add(func(m *i18nmsg.Messages) string {
+				return m.CommandInAlreadySeat(displayName, presenter.SeatIDStrIn(m, seatID, isInMemberRoom))
+			})
 
 			if option.MinWorkOrderOption.IsWorkNameSet {
 				// work segmentログ記録
@@ -321,12 +319,16 @@ func (app *WorkspaceApp) enterOrMoveSeat(ctx context.Context, inOption *utils.In
 					return fmt.Errorf("in createWorkSegment: %w", err)
 				}
 
-				currentSeat.SetWorkName(option.MinWorkOrderOption.WorkName)
-				replyMessage += presenter.WorkNameChanged(option.MinWorkOrderOption.WorkName, seatIDStr)
+				workName := option.MinWorkOrderOption.WorkName
+				currentSeat.SetWorkName(workName)
+				r.add(func(m *i18nmsg.Messages) string {
+					return presenter.WorkNameChangedIn(m, workName, presenter.SeatIDStrIn(m, seatID, isInMemberRoom))
+				})
 				currentSeat.SetCurrentSegmentStartedAt(jstNow)
 			}
 
 			if option.MinWorkOrderOption.IsDurationMinSet {
+				durationMin := option.MinWorkOrderOption.DurationMin
 				switch currentSeat.State {
 				case repository.WorkState:
 					// 作業時間（入室から自動退室までの時間）を変更する
@@ -336,17 +338,23 @@ func (app *WorkspaceApp) enterOrMoveSeat(ctx context.Context, inOption *utils.In
 					if requestedUntil.Before(jstNow) {
 						// もし現在時刻が指定時間を経過していたら却下
 						remainingWorkMin := currentSeat.RemainingWorkMin(jstNow)
-						replyMessage += i18nmsg.CommandChangeWorkDurationBefore(option.MinWorkOrderOption.DurationMin, realtimeEntryDurationMin, remainingWorkMin)
+						r.add(func(m *i18nmsg.Messages) string {
+							return m.CommandChangeWorkDurationBefore(durationMin, realtimeEntryDurationMin, remainingWorkMin)
+						})
 					} else if requestedUntil.After(jstNow.Add(time.Duration(app.Configs.Constants.MaxWorkTimeMin) * time.Minute)) {
 						// もし現在時刻より最大延長可能時間以上後なら却下
 						remainingWorkMin := currentSeat.RemainingWorkMin(jstNow)
-						replyMessage += i18nmsg.CommandChangeWorkDurationAfter(app.Configs.Constants.MaxWorkTimeMin, realtimeEntryDurationMin, remainingWorkMin)
+						r.add(func(m *i18nmsg.Messages) string {
+							return m.CommandChangeWorkDurationAfter(app.Configs.Constants.MaxWorkTimeMin, realtimeEntryDurationMin, remainingWorkMin)
+						})
 					} else { // それ以外なら延長
 						if err := currentSeat.SetWorkDuration(requestedUntil); err != nil {
 							return fmt.Errorf("in SetWorkDuration: %w", err)
 						}
 						remainingWorkMin := currentSeat.RemainingWorkMin(jstNow)
-						replyMessage += i18nmsg.CommandChangeWorkDuration(option.MinWorkOrderOption.DurationMin, realtimeEntryDurationMin, remainingWorkMin)
+						r.add(func(m *i18nmsg.Messages) string {
+							return m.CommandChangeWorkDuration(durationMin, realtimeEntryDurationMin, remainingWorkMin)
+						})
 					}
 				case repository.BreakState:
 					// 休憩時間を変更
@@ -355,21 +363,21 @@ func (app *WorkspaceApp) enterOrMoveSeat(ctx context.Context, inOption *utils.In
 
 					if requestedUntil.Before(jstNow) {
 						// もし現在時刻が指定時間を経過していたら却下
-						replyMessage += i18nmsg.CommandChangeBreakDurationBefore(option.MinWorkOrderOption.DurationMin, int(realtimeBreakDuration.Minutes()), currentSeat.RemainingBreakMin(jstNow))
+						r.addJapanese(i18nmsg.CommandChangeBreakDurationBefore(option.MinWorkOrderOption.DurationMin, int(realtimeBreakDuration.Minutes()), currentSeat.RemainingBreakMin(jstNow)))
 					} else if requestedUntil.After(currentSeat.Until) {
 						// 休憩の終了予定は自動退室予定（Until）を超えられないため、休憩時間の変更だけを見送る。
 						// !in の時間指定は作業時間の範囲で検証される。
 						if maxBreakDurationMin, ok := maxSettableBreakDurationMin(currentSeat, jstNow, app.Configs.Constants.MinWorkTimeMin, app.Configs.Constants.MaxWorkTimeMin); ok {
-							replyMessage += i18nmsg.CommandChangeBreakDurationAfter(maxBreakDurationMin, currentSeat.RemainingWorkMin(jstNow))
+							r.addJapanese(i18nmsg.CommandChangeBreakDurationAfter(maxBreakDurationMin, currentSeat.RemainingWorkMin(jstNow)))
 						} else {
-							replyMessage += i18nmsg.CommandChangeBreakDurationExitNear(currentSeat.RemainingWorkMin(jstNow))
+							r.addJapanese(i18nmsg.CommandChangeBreakDurationExitNear(currentSeat.RemainingWorkMin(jstNow)))
 						}
 					} else { // それ以外ならuntilを変更
 						if err := currentSeat.SetBreakDuration(requestedUntil); err != nil {
 							return fmt.Errorf("in SetBreakDuration: %w", err)
 						}
 						remainingBreakDuration := requestedUntil.Sub(jstNow)
-						replyMessage += i18nmsg.CommandChangeBreakDuration(option.MinWorkOrderOption.DurationMin, int(realtimeBreakDuration.Minutes()), int(remainingBreakDuration.Minutes()))
+						r.addJapanese(i18nmsg.CommandChangeBreakDuration(option.MinWorkOrderOption.DurationMin, int(realtimeBreakDuration.Minutes()), int(remainingBreakDuration.Minutes())))
 					}
 				}
 			}
@@ -429,26 +437,31 @@ func (app *WorkspaceApp) enterOrMoveSeat(ctx context.Context, inOption *utils.In
 		if systemMove != nil && systemMove.skipErrorReply {
 			return txErr
 		}
-		replyMessage = i18nmsg.CommandError(app.ProcessedUserDisplayName)
+		text := func(m *i18nmsg.Messages) string { return m.CommandError(displayName) }
 		// 満席は本人の打ち間違いでも故障でもないので、そう伝える。席数の不足に気づけるよう、エラーは今までどおり返す。
 		// システム都合の移動は本人が入力していないため、やり直しを頼まない。
 		if systemMove == nil && errors.Is(txErr, studyspaceerror.ErrNoSeatAvailable) {
-			replyMessage = i18nmsg.CommandInNoVacancy(app.ProcessedUserDisplayName)
+			text = func(m *i18nmsg.Messages) string { return m.CommandInNoVacancy(displayName) }
 		}
+		r = reply{japaneseOnly: systemMove != nil}
+		r.add(text)
 	} else {
-		message, outHint := presenter.BuildInMessage(result, app.ProcessedUserDisplayName)
-		replyMessage += message
-		for _, notice := range []string{outHint, timeReadingNotice, exitDueNotice} {
-			replyMessage = app.appendNotice(ctx, replyMessage, notice)
+		body, outHint := presenter.InMessageTexts(result, displayName)
+		r.add(body...)
+		for _, notice := range []presenter.Text{outHint, timeReadingNotice, exitDueNotice} {
+			r.addNotice(notice)
 		}
 		// 退室方法と時間の直し方は今の入室に要る案内なので優先し、メンバー限定ルームの案内は次の入室に回す。
-		if outHint == "" && timeReadingNotice == "" {
-			memberRoomHint = app.takeMemberRoomHint(result, replyMessage)
-			replyMessage += memberRoomHint
+		if outHint == nil && timeReadingNotice == nil {
+			posts := r.japanesePosts(displayName)
+			if hint := app.takeMemberRoomHint(result, posts[len(posts)-1]); hint != "" {
+				r.addJapaneseNotice(hint)
+				memberRoomHinted = true
+			}
 		}
 	}
-	posted := app.sendLiveChatReply(ctx, replyMessage, app.LiveChatBot.PostMessage)
-	if posted && memberRoomHint != "" {
+	posted := app.postReply(ctx, r, replyLanguageText(inOption.MinWorkOrderOption, seatWorkName))
+	if posted && memberRoomHinted {
 		app.memberRoomHints.recordPosted(ctx)
 	}
 	if txErr == nil {
@@ -465,13 +478,19 @@ func (app *WorkspaceApp) Out(ctx context.Context) error {
 // isTarget が nil でなければ、トランザクション内で読んだ現在席が対象のときだけ退室させる。
 // 対象でない席へ移っていた人には、何もせず返信もしない。
 // 退室済みの人にはその旨を返信する。ただし、Bot が計算した希望席数で席数を調整しているときは返信しない。
-// bySelf は、本人のコマンドによる退室か。本人の退室にだけ、今日の合計などを添える（selfExitReply）。
+// bySelf は、本人のコマンドによる退室か。本人の退室では、席の作業名の言語で返し、日本語で返すときは今日の合計などを添える（selfExitReply）。
+// それ以外では、日本語だけを使う。
 func (app *WorkspaceApp) exitCurrentSeat(ctx context.Context, isTarget func(currentSeat repository.SeatDoc, isMemberSeat bool) bool, bySelf bool) error {
-	var replyMessage string
+	displayName := app.ProcessedUserDisplayName
+	r := reply{japaneseOnly: !bySelf}
+	var selfReply string // 本人の退室への日本語の返事
+	var seatWorkName string
 	skipped := false
 	txErr := app.RunTransaction(ctx, func(ctx context.Context, tx *firestore.Transaction) error {
 		// リトライされても前の試行の結果を持ち越さない
-		replyMessage = ""
+		r = reply{japaneseOnly: !bySelf}
+		selfReply = ""
+		seatWorkName = ""
 		skipped = false
 
 		userDoc, err := app.Repository.ReadUser(ctx, tx, app.ProcessedUserID)
@@ -489,11 +508,12 @@ func (app *WorkspaceApp) exitCurrentSeat(ctx context.Context, isTarget func(curr
 				skipped = true
 				return nil
 			}
+			// 席がなく、言語を決める手がかりがない。
 			if userDoc.LastExited.IsZero() {
-				replyMessage = i18nmsg.CommandOutAlreadyExit(app.ProcessedUserDisplayName)
+				r.addJapanese(i18nmsg.CommandOutAlreadyExit(displayName))
 			} else {
 				lastExited := userDoc.LastExited.In(timeutil.JapanLocation())
-				replyMessage = i18nmsg.CommandOutAlreadyExitWithLastExitTime(app.ProcessedUserDisplayName, lastExited.Hour(), lastExited.Minute())
+				r.addJapanese(i18nmsg.CommandOutAlreadyExitWithLastExitTime(displayName, lastExited.Hour(), lastExited.Minute()))
 			}
 			return nil
 		}
@@ -507,6 +527,7 @@ func (app *WorkspaceApp) exitCurrentSeat(ctx context.Context, isTarget func(curr
 			skipped = true
 			return nil
 		}
+		seatWorkName = seat.WorkName
 
 		workSegments, err := app.Repository.ReadWorkStateSegmentsBySessionID(ctx, seat.SessionID)
 		if err != nil {
@@ -520,11 +541,11 @@ func (app *WorkspaceApp) exitCurrentSeat(ctx context.Context, isTarget func(curr
 			return fmt.Errorf("in exitRoomAt(): %w", err)
 		}
 		if bySelf {
-			replyMessage = selfExitReply(app.ProcessedUserDisplayName, userDoc, seat, isInMemberRoom, exitDate, app.currentTime())
-			return nil
+			selfReply = selfExitReply(displayName, userDoc, seat, isInMemberRoom, exitDate, app.currentTime())
 		}
-		seatIDStr := presenter.SeatIDStr(seat.SeatID, isInMemberRoom)
-		replyMessage = i18nmsg.CommandExit(app.ProcessedUserDisplayName, workedTimeSec/60, seatIDStr)
+		r.add(func(m *i18nmsg.Messages) string {
+			return m.CommandExit(displayName, workedTimeSec/60, presenter.SeatIDStrIn(m, seat.SeatID, isInMemberRoom))
+		})
 		return nil
 	})
 	if errors.Is(txErr, errSeatControlPremise) || (txErr == nil && skipped) {
@@ -532,9 +553,14 @@ func (app *WorkspaceApp) exitCurrentSeat(ctx context.Context, isTarget func(curr
 	}
 	if txErr != nil {
 		slog.Error("txErr in Out()", "txErr", txErr)
-		replyMessage = i18nmsg.CommandError(app.ProcessedUserDisplayName)
+		r, selfReply = reply{japaneseOnly: !bySelf}, ""
+		r.add(func(m *i18nmsg.Messages) string { return m.CommandError(displayName) })
 	}
-	app.MessageToLiveChat(ctx, replyMessage)
+	japanese := r.japanesePosts(displayName)
+	if selfReply != "" {
+		japanese = []string{selfReply}
+	}
+	app.postInLanguage(ctx, japanese, seatWorkName, func() reply { return r })
 	return txErr
 }
 
@@ -622,13 +648,12 @@ func maxSettableBreakDurationMin(seat repository.SeatDoc, now time.Time, minInpu
 }
 
 func (app *WorkspaceApp) Change(ctx context.Context, changeOption *utils.MinWorkOrderOption) error {
-	replyMessage := ""
 	var result usecase.Result
-	var exitDueNotice string // 退室の時刻に達した席での、続ける方法の案内
+	var exitDueNotice presenter.Text // 退室の時刻に達した席での、続ける方法の案内
 	txErr := app.RunTransaction(ctx, func(ctx context.Context, tx *firestore.Transaction) error {
 		// リトライされても前の試行の結果を持ち越さない
 		result = usecase.Result{}
-		exitDueNotice = ""
+		exitDueNotice = nil
 
 		// そのユーザーは入室中か？
 		isInMemberRoom, isInGeneralRoom, err := app.IsUserInRoom(ctx, tx, app.ProcessedUserID)
@@ -754,14 +779,15 @@ func (app *WorkspaceApp) Change(ctx context.Context, changeOption *utils.MinWork
 
 		return nil
 	})
+	var r reply
 	if txErr != nil {
 		slog.Error("txErr in Change()", "txErr", txErr)
-		replyMessage = i18nmsg.CommandError(app.ProcessedUserDisplayName)
+		r.addJapanese(i18nmsg.CommandError(app.ProcessedUserDisplayName))
+	} else {
+		r.addJapanese(presenter.BuildChangeMessage(result, app.ProcessedUserDisplayName))
+		r.addNotice(exitDueNotice)
 	}
-	if txErr == nil {
-		replyMessage = app.appendNotice(ctx, presenter.BuildChangeMessage(result, app.ProcessedUserDisplayName), exitDueNotice)
-	}
-	app.MessageToLiveChat(ctx, replyMessage)
+	app.postReply(ctx, r, "")
 	return txErr
 }
 

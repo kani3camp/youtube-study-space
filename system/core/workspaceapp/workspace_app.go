@@ -17,6 +17,7 @@ import (
 	"app.modules/core/i18n"
 	i18nmsg "app.modules/core/i18n/typed"
 	"app.modules/core/moderatorbot"
+	"app.modules/core/replylang"
 	"app.modules/core/replylimit"
 	"app.modules/core/repository"
 	"app.modules/core/timeutil"
@@ -88,6 +89,11 @@ type WorkspaceApp struct {
 	// transferCollectionHistoryFunc は日次バッチの前日分 BigQuery 転送を差し替えるテスト用の注入点。
 	// nil のときは transferYesterdayCollectionHistoryToBigquery を使う。
 	transferCollectionHistoryFunc func(ctx context.Context, clientOption option.ClientOption) error
+
+	// replyLanguageEnabled は、書いた言葉に合わせた言語で返事をするか。StartReplyLanguage だけが設定する。
+	replyLanguageEnabled bool
+	// detectReplyLanguage は、言語の判定を差し替えるテスト用の注入点。nil のときは replylang.Detect を使う。
+	detectReplyLanguage func(text string) replylang.Language
 
 	// entryTimeAI は、作業名に書かれた時間を AI に読ませる機能。nil のときは無効（既定）。
 	entryTimeAI *entryTimeAI
@@ -683,7 +689,9 @@ func (app *WorkspaceApp) ProcessMessage(
 	})
 	if txErr != nil {
 		cancelWaitIfLeaving()
-		app.MessageToLiveChat(ctx, i18nmsg.CommandError(app.ProcessedUserDisplayName))
+		var r reply
+		r.add(func(m *i18nmsg.Messages) string { return m.CommandError(userDisplayName) })
+		app.postReply(ctx, r, entryErrorLanguageText(commandDetails))
 		return fmt.Errorf("in RunTransaction(): %w", txErr)
 	}
 	app.processedUserJustRegistered = !registeredAt.IsZero()
@@ -694,7 +702,7 @@ func (app *WorkspaceApp) ProcessMessage(
 	app.enterArrivedEntries(ctx, arrivedResults)
 
 	if message != "" { // システム内部のエラーではなく入力コマンド不正のため、nilを返す
-		app.MessageToLiveChat(withReplyKind(ctx, "コマンドの書き方の案内"), i18nmsg.CommonSir(app.ProcessedUserDisplayName)+message)
+		app.replyUnreadableCommand(withReplyKind(ctx, "コマンドの書き方の案内"), commandString, isChatMember, message)
 		return nil
 	}
 
@@ -710,7 +718,7 @@ func (app *WorkspaceApp) ProcessMessage(
 	}
 
 	if message = app.ValidateCommand(*commandDetails); message != "" {
-		app.MessageToLiveChat(withReplyKind(ctx, replyKindOfCommand(commandDetails.CommandType)), i18nmsg.CommonSir(app.ProcessedUserDisplayName)+message)
+		app.replyInvalidCommand(withReplyKind(ctx, replyKindOfCommand(commandDetails.CommandType)), commandDetails, message)
 		return nil
 	}
 

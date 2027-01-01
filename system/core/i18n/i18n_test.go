@@ -113,3 +113,41 @@ func TestLoadLocaleFolderFSWhileTranslating(t *testing.T) {
 	}
 	wg.Wait()
 }
+
+// For の文は、全体の言語設定にかかわらず、渡した言語になる。全体の言語設定も変えない。
+func TestForIgnoresDefaultLanguage(t *testing.T) {
+	require.NoError(t, i18n.LoadLocaleFolderFS())
+	t.Cleanup(func() { i18n.SetDefaultLanguage(i18n.LanguageJA) })
+	want := map[i18n.Language]string{
+		i18n.LanguageJA:     "@A さんが退室しました🚪 （+ 30分、VIP3番席）",
+		i18n.LanguageKO:     "@A 님이 퇴장했습니다🚪 (+30분, VIP3번 좌석)",
+		i18n.LanguageZHHant: "@A 已退出房間🚪（+30分鐘，VIP3號座位）",
+	}
+	for _, defaultLanguage := range []i18n.Language{i18n.LanguageJA, i18n.LanguageKO} {
+		i18n.SetDefaultLanguage(defaultLanguage)
+		for lang, text := range want {
+			m := i18nmsg.For(lang)
+			assert.Equal(t, text, m.CommandExit("A", 30, m.CommonVipSeatId(3)))
+			assert.False(t, m.Missing())
+		}
+		assert.Equal(t, want[defaultLanguage], i18nmsg.CommandExit("A", 30, "VIP3"))
+		assert.Equal(t, want[defaultLanguage], (&i18nmsg.Messages{}).CommandExit("A", 30, "VIP3"), "ゼロ値は関数と同じ")
+	}
+}
+
+// 訳のないキーでは、ほかの言語の文に替えず、訳がなかったことを知らせる。その後に訳のあるキーを使っても、知らせは消えない。
+func TestForReportsMissingTranslation(t *testing.T) {
+	require.NoError(t, i18n.LoadLocaleFolderFS())
+	m := i18nmsg.For(i18n.LanguageZHHant)
+	assert.Equal(t, "", m.CommandBreakWorkOnly("A"))
+	assert.True(t, m.Missing())
+	assert.Equal(t, "@A 發生錯誤，請再試一次🔄", m.CommandError("A"))
+	assert.True(t, m.Missing())
+}
+
+// 差し込む値に {0} のような文字があっても、もう一度差し込まない。
+func TestForInsertsValuesLiterally(t *testing.T) {
+	require.NoError(t, i18n.LoadLocaleFolderFS())
+	assert.Equal(t, "@{1} 開始工作了🔥（工作內容：「{0}{3}」，最長60分鐘，1號座位）",
+		i18nmsg.For(i18n.LanguageZHHant).CommandInStart("{1}", "{0}{3}", 60, "1"))
+}

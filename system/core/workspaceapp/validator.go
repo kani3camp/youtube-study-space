@@ -6,6 +6,7 @@ import (
 	i18nmsg "app.modules/core/i18n/typed"
 	"app.modules/core/repository"
 	"app.modules/core/utils"
+	"app.modules/core/workspaceapp/presenter"
 )
 
 func (app *WorkspaceApp) ValidateCommand(command utils.CommandDetails) string {
@@ -49,19 +50,33 @@ func (app *WorkspaceApp) ValidateCommand(command utils.CommandDetails) string {
 }
 
 func (app *WorkspaceApp) ValidateIn(command utils.CommandDetails) string {
+	if text := app.invalidInText(command); text != nil {
+		return text(&i18nmsg.Messages{})
+	}
+	if command.InOption.MinWorkOrderOption.IsOrderSet {
+		return app.validateMenuNumber(command.InOption.MinWorkOrderOption.OrderNum)
+	}
+	return ""
+}
+
+// invalidInText は、入室のコマンドの値の誤りのうち、ほかの言語でも返すものを知らせる文を返す。なければ nil を返す。
+// 公開された一覧で注文を受けるときのメニュー番号の誤りは、日本語だけで返すため含めない（ValidateIn が調べる）。
+func (app *WorkspaceApp) invalidInText(command utils.CommandDetails) presenter.Text {
 	// 作業時間の値
 	// 値が0かどうかではなく、指定されたかどうかで判断する。`min 0` を、省略（既定の作業時間）と取り違えない。
 	if command.InOption.MinWorkOrderOption.IsDurationMinSet {
 		inputWorkMin := command.InOption.MinWorkOrderOption.DurationMin
 		expect := app.Configs.Constants.MinWorkTimeMin <= inputWorkMin && inputWorkMin <= app.Configs.Constants.MaxWorkTimeMin
 		if !expect {
-			return i18nmsg.ValidateInvalidWorkTimeRange(app.Configs.Constants.MinWorkTimeMin, app.Configs.Constants.MaxWorkTimeMin)
+			return func(m *i18nmsg.Messages) string {
+				return m.ValidateInvalidWorkTimeRange(app.Configs.Constants.MinWorkTimeMin, app.Configs.Constants.MaxWorkTimeMin)
+			}
 		}
 	}
 	// 席番号
 	if command.InOption.IsSeatIDSet {
 		if command.InOption.SeatID < 0 {
-			return i18nmsg.ValidateNegativeSeatId()
+			return (*i18nmsg.Messages).ValidateNegativeSeatId
 		}
 	}
 
@@ -70,12 +85,12 @@ func (app *WorkspaceApp) ValidateIn(command utils.CommandDetails) string {
 
 	// メニュー番号
 	if command.InOption.MinWorkOrderOption.IsOrderSet {
-		if msg := app.validateMenuNumber(command.InOption.MinWorkOrderOption.OrderNum); msg != "" {
-			return msg
+		if app.menuCatalog == nil && app.validateMenuNumber(command.InOption.MinWorkOrderOption.OrderNum) != "" {
+			return func(m *i18nmsg.Messages) string { return m.ValidateInvalidMenuNumberRange(len(app.SortedMenuItems)) }
 		}
 	}
 
-	return ""
+	return nil
 }
 
 func (app *WorkspaceApp) ValidateInfo(_ utils.CommandDetails) string {

@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/BurntSushi/toml"
@@ -26,6 +27,10 @@ const (
 
 	defaultBaselineLang = "ja"
 )
+
+// partialLocales は、訳が一部のキーにしかなくてよい言語。訳のないキーは生成を止めず、あるキーの差し込みだけを調べる。
+// 使う側は、i18nmsg.Messages の Missing で、訳がなかったことを知る。
+var partialLocales = map[string]bool{"zh-Hant": true}
 
 // Simple meta format:
 // [namespace]
@@ -112,6 +117,11 @@ func main() {
 	if len(locales) == 0 {
 		panic("no locales found")
 	}
+	for lang, ld := range locales {
+		if err := checkUnknownKeys(meta, lang, ld); err != nil {
+			panic(err)
+		}
+	}
 
 	// Generate
 	var out bytes.Buffer
@@ -156,35 +166,26 @@ func main() {
 			if lang == baselineLang {
 				continue
 			}
-			msg := ld[ok.namespace][ok.key]
-			if msg == "" {
-				panic(fmt.Errorf("missing translation for locale %s: %s.%s", lang, ok.namespace, ok.key))
-			}
-			if countPlaceholders(msg) != expected {
-				panic(fmt.Errorf("placeholder mismatch in %s for %s.%s (expected %d)", lang, ok.namespace, ok.key, expected))
-			}
-			if err := validateSequentialPlaceholders(msg, expected); err != nil {
-				panic(fmt.Errorf("invalid placeholder sequence in %s for %s.%s: %w", lang, ok.namespace, ok.key, err))
+			if err := checkTranslation(lang, ok, ld[ok.namespace][ok.key], expected); err != nil {
+				panic(err)
 			}
 		}
 
 		// Build function
 		funcName := toExportedName(ok.namespace, ok.key)
-		mustWritef(&out, "// %s: key %q\n", funcName, ok.namespace+":"+ok.key)
-		mustWritef(&out, "func %s(", funcName)
+		var params, args strings.Builder
 		for i, arg := range parsedArgs {
 			if i > 0 {
-				mustWriteString(&out, ", ")
+				params.WriteString(", ")
 			}
-			mustWritef(&out, "%s %s", arg.name, arg.typ)
+			params.WriteString(arg.name + " " + arg.typ)
+			args.WriteString(", " + arg.name)
 		}
-		mustWriteString(&out, ") string {\n")
-		mustWritef(&out, "\treturn engine.TranslateDefault(%q", ok.namespace+":"+ok.key)
-		for _, arg := range parsedArgs {
-			mustWriteString(&out, ", ")
-			mustWriteString(&out, arg.name)
-		}
-		mustWriteString(&out, ")\n}\n\n")
+		key := ok.namespace + ":" + ok.key
+		mustWritef(&out, "// %s: key %q\n", funcName, key)
+		mustWritef(&out, "func %s(%s) string {\n\treturn engine.TranslateDefault(%q%s)\n}\n\n", funcName, params.String(), key, args.String())
+		mustWritef(&out, "// %s: key %q\n", funcName, key)
+		mustWritef(&out, "func (m *Messages) %s(%s) string {\n\treturn m.text(%q%s)\n}\n\n", funcName, params.String(), key, args.String())
 	}
 
 	if err := os.MkdirAll(filepath.Dir(outPath), 0o755); err != nil {
@@ -204,6 +205,45 @@ func main() {
 	if err := os.WriteFile(outPath, content, 0o644); err != nil {
 		panic(err)
 	}
+}
+
+// checkUnknownKeys は、訳のファイルにあるキーが、すべて meta にあるかを調べる。
+// meta にないキーは生成に使われず、書き間違えると訳がないのと同じになるため、訳が一部だけでよい言語でも許さない。
+func checkUnknownKeys(meta metaDataType, lang string, ld localeData) error {
+	var unknown []string
+	for ns, messages := range ld {
+		if _, ok := meta[ns]; !ok {
+			unknown = append(unknown, "["+ns+"]")
+			continue
+		}
+		for key := range messages {
+			if _, ok := meta[ns][key]; !ok {
+				unknown = append(unknown, ns+"."+key)
+			}
+		}
+	}
+	if len(unknown) == 0 {
+		return nil
+	}
+	slices.Sort(unknown)
+	return fmt.Errorf("unknown keys in locale %s (not in meta): %s", lang, strings.Join(unknown, ", "))
+}
+
+// checkTranslation は、基準以外の言語の1つの訳（なければ空文字）を調べる。expected は差し込みの数。
+func checkTranslation(lang string, k orderedKey, msg string, expected int) error {
+	if msg == "" {
+		if partialLocales[lang] {
+			return nil
+		}
+		return fmt.Errorf("missing translation for locale %s: %s.%s", lang, k.namespace, k.key)
+	}
+	if countPlaceholders(msg) != expected {
+		return fmt.Errorf("placeholder mismatch in %s for %s.%s (expected %d)", lang, k.namespace, k.key, expected)
+	}
+	if err := validateSequentialPlaceholders(msg, expected); err != nil {
+		return fmt.Errorf("invalid placeholder sequence in %s for %s.%s: %w", lang, k.namespace, k.key, err)
+	}
+	return nil
 }
 
 func findModuleRoot(start string) (string, error) {

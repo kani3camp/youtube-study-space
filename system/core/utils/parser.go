@@ -782,6 +782,33 @@ func isWorkNameOptionKey(field string) bool {
 }
 
 func ParseMinWorkOrderOptions(argStr string) (*MinWorkOrderOption, string) {
+	options, invalidOption := parseMinWorkOrderOptions(argStr)
+	if invalidOption != "" {
+		return nil, i18nmsg.ParseCheckOption(invalidOption)
+	}
+	return options, ""
+}
+
+// InvalidEntryOption は、入室のコマンド（`!in`・`/in`・`!54` など）の値を読めない発言で、読めなかったオプション（`min=` か `order=`）を返す。
+// 入室のコマンドでない発言と、値を読める発言では空文字を返す。isMember は ParseCommand と同じ。
+func InvalidEntryOption(fullString string, isMember bool) string {
+	if isMember {
+		var message string
+		fullString, message = ReplaceEmojiCommandToText(fullString)
+		if message != "" {
+			return ""
+		}
+	}
+	command, args, _ := strings.Cut(FormatStringToParse(fullString), HalfWidthSpace)
+	if details, _ := ParseCommand(command, false); details == nil || details.CommandType != In {
+		return ""
+	}
+	_, invalidOption := parseMinWorkOrderOptions(args)
+	return invalidOption
+}
+
+// parseMinWorkOrderOptions は、値を読めないオプションがあれば、そのオプションの名前を invalidOption に返す。
+func parseMinWorkOrderOptions(argStr string) (_ *MinWorkOrderOption, invalidOption string) {
 	var options MinWorkOrderOption
 
 	const (
@@ -797,7 +824,7 @@ func ParseMinWorkOrderOptions(argStr string) (*MinWorkOrderOption, string) {
 		case Min:
 			value, err := strconv.Atoi(field)
 			if err != nil {
-				return nil, i18nmsg.ParseCheckOption(TimeOptionPrefix)
+				return nil, TimeOptionPrefix
 			}
 			options.DurationMin = value
 			options.IsDurationMinSet = true
@@ -806,7 +833,7 @@ func ParseMinWorkOrderOptions(argStr string) (*MinWorkOrderOption, string) {
 		case Order:
 			value, err := strconv.Atoi(field)
 			if err != nil {
-				return nil, i18nmsg.ParseCheckOption(OrderOptionPrefix)
+				return nil, OrderOptionPrefix
 			}
 			options.OrderNum = value
 			options.IsOrderSet = true
