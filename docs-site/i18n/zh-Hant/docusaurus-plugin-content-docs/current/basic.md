@@ -64,8 +64,8 @@ sidebar_position: 2
 
 您可以使用 `work` 或 `w` 選項更改您的工作名稱。
 
-```text title="例如：將工作名稱更改為英語。"
-!change work 英文
+```text title="例如：將工作名稱更改為「寫作業」。"
+!change work 寫作業
 ```
 
 ```text title="例如：將工作名稱更改為物理。"
@@ -91,8 +91,8 @@ sidebar_position: 2
 :::tip
 您也可以使用 `!work` 代替 `!change`。
 
-```text title="例如：將工作名稱更改為英語。"
-!work 英文
+```text title="例如：將工作名稱更改為「寫作業」。"
+!work 寫作業
 ```
 
 :::info
