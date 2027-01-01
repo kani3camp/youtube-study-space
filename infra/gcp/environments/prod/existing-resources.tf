@@ -92,11 +92,71 @@ locals {
   ])
 }
 
+# The two retention settings below are non-secret and off by default: merging or
+# planning this source keeps the observed retention. Change one at a time.
+variable "backup_bucket_expiration" {
+  description = "off keeps the observed settings. new_exports deletes exports made from now on after 14 days. all_exports also deletes older exports, which cannot be recovered after soft delete ends."
+  type        = string
+  default     = "off"
+  nullable    = false
+  validation {
+    condition     = contains(["off", "new_exports", "all_exports"], var.backup_bucket_expiration)
+    error_message = "Backup bucket expiration must be off, new_exports or all_exports."
+  }
+  validation {
+    condition     = var.backup_bucket_expiration == "off" || contains(var.existing_resources, "backup_bucket")
+    error_message = "Backup bucket expiration requires the existing backup bucket."
+  }
+  # Unknown or missing observed values must stop the change, so compare them exactly.
+  validation {
+    condition     = var.backup_bucket_expiration == "off" || try(local.existing_metadata.backup_bucket.retention_policy.locked == false, false)
+    error_message = "Expiration requires an observed retention policy that is confirmed as not locked."
+  }
+  # New exports are told apart from older ones only by their storage class.
+  validation {
+    condition     = var.backup_bucket_expiration == "off" || try(local.existing_metadata.backup_bucket.storage_class == "COLDLINE", false)
+    error_message = "Expiration requires the observed storage class of older exports to be COLDLINE."
+  }
+}
+
+variable "native_backup_retention_days" {
+  description = "Days to keep each native daily backup taken from now on. null keeps the observed retention."
+  type        = number
+  default     = null
+  validation {
+    condition = var.native_backup_retention_days == null ? true : (
+      var.native_backup_retention_days >= 7 && var.native_backup_retention_days <= 29 && floor(var.native_backup_retention_days) == var.native_backup_retention_days
+    )
+    error_message = "Native backups must be kept for 7 to 29 whole days."
+  }
+  validation {
+    condition     = var.native_backup_retention_days == null || contains(var.existing_resources, "backup_schedule")
+    error_message = "Native backup retention requires the existing backup schedule."
+  }
+}
+
+locals {
+  backup_expiration_days = 14
+  backup_bucket_settings = var.backup_bucket_expiration != "off" ? {
+    storage_class          = "STANDARD"
+    retention_policy       = { seconds = local.backup_expiration_days * 86400, locked = false }
+    soft_delete_seconds    = 7 * 86400
+    expire_after_days      = local.backup_expiration_days
+    expire_storage_classes = var.backup_bucket_expiration == "all_exports" ? [] : ["STANDARD"]
+    } : {
+    storage_class          = try(local.existing_metadata.backup_bucket.storage_class, "COLDLINE")
+    retention_policy       = try(local.existing_metadata.backup_bucket.retention_policy, null)
+    soft_delete_seconds    = try(local.existing_metadata.backup_bucket.soft_delete_seconds, 604800)
+    expire_after_days      = null
+    expire_storage_classes = []
+  }
+}
+
 resource "google_firestore_backup_schedule" "daily" {
   count     = contains(var.existing_resources, "backup_schedule") ? 1 : 0
   project   = var.project_id
   database  = "(default)"
-  retention = try(local.existing_metadata.backup_schedule.retention, "1728000s")
+  retention = var.native_backup_retention_days != null ? "${var.native_backup_retention_days * 86400}s" : try(local.existing_metadata.backup_schedule.retention, "1728000s")
   daily_recurrence {}
   lifecycle { prevent_destroy = true }
 }
@@ -107,14 +167,16 @@ import {
 }
 
 module "backup_bucket" {
-  count               = contains(var.existing_resources, "backup_bucket") ? 1 : 0
-  source              = "../../modules/retained-backup-bucket"
-  project_id          = var.project_id
-  bucket_name         = try(local.existing_metadata.backup_bucket.name, "missing-private-metadata")
-  location            = try(local.existing_metadata.backup_bucket.location, var.region)
-  storage_class       = try(local.existing_metadata.backup_bucket.storage_class, "COLDLINE")
-  retention_policy    = try(local.existing_metadata.backup_bucket.retention_policy, null)
-  soft_delete_seconds = try(local.existing_metadata.backup_bucket.soft_delete_seconds, 604800)
+  count                  = contains(var.existing_resources, "backup_bucket") ? 1 : 0
+  source                 = "../../modules/retained-backup-bucket"
+  project_id             = var.project_id
+  bucket_name            = try(local.existing_metadata.backup_bucket.name, "missing-private-metadata")
+  location               = try(local.existing_metadata.backup_bucket.location, var.region)
+  storage_class          = local.backup_bucket_settings.storage_class
+  retention_policy       = local.backup_bucket_settings.retention_policy
+  soft_delete_seconds    = local.backup_bucket_settings.soft_delete_seconds
+  expire_after_days      = local.backup_bucket_settings.expire_after_days
+  expire_storage_classes = local.backup_bucket_settings.expire_storage_classes
 }
 import {
   for_each = contains(var.existing_resources, "backup_bucket") ? toset(["existing"]) : toset([])

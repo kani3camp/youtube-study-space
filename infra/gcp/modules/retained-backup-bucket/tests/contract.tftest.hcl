@@ -30,3 +30,48 @@ run "production_preserves_retention_and_region" {
     error_message = "Production has intentional region, class and retention differences; preserve them."
   }
 }
+
+run "expiration_can_spare_other_storage_classes" {
+  command = plan
+  variables {
+    retention_policy       = { seconds = 1209600, locked = false }
+    expire_after_days      = 14
+    expire_storage_classes = ["STANDARD"]
+  }
+  assert {
+    condition     = length(google_storage_bucket.retained.lifecycle_rule) == 1 && one(google_storage_bucket.retained.lifecycle_rule[0].action).type == "Delete" && one(google_storage_bucket.retained.lifecycle_rule[0].condition).age == 14 && tolist(one(google_storage_bucket.retained.lifecycle_rule[0].condition).matches_storage_class) == tolist(["STANDARD"])
+    error_message = "Expiration must delete at the declared age and only in the selected storage class."
+  }
+}
+
+run "expiration_rejects_a_fractional_age" {
+  command = plan
+  variables { expire_after_days = 1.5 }
+  expect_failures = [var.expire_after_days]
+}
+
+run "expiration_rejects_longer_retention" {
+  command = plan
+  variables {
+    retention_policy  = { seconds = 8035200, locked = false }
+    expire_after_days = 14
+  }
+  expect_failures = [var.expire_after_days]
+}
+
+run "expiration_accepts_a_30_day_total" {
+  command = plan
+  variables { expire_after_days = 22 }
+}
+
+run "expiration_rejects_more_than_a_30_day_total" {
+  command = plan
+  variables { expire_after_days = 23 }
+  expect_failures = [var.expire_after_days]
+}
+
+run "storage_classes_require_expiration" {
+  command = plan
+  variables { expire_storage_classes = ["STANDARD"] }
+  expect_failures = [var.expire_storage_classes]
+}

@@ -29,6 +29,7 @@ controllerは `infra/gcp/scripts/terraform_normal_ops.py`、運用入口と設�
 | 入力 | private baselineへ選択source SHAの`normal.tfvars.json`を重ね、レビュー指定も同じsource SHAから取得。projectはDEV固定 |
 | Plan | refresh付きfull-root native saved plan。Coreのcomplete/errored/checksとdriftを検査。create/updateのcomputed unknownはTerraformに委ねる |
 | delete/replace | commit内`normal-operations.json`のaddress/actions完全一致が必須。未使用指定も拒否。忘却操作は通常経路では拒否。importも、型と条件を限定した例外（メール認証設定、[本番の主要メール通知先](production-readiness.md#本番の主要メール通知先の採用と通知の修復)、[MyPage リクエスト URL のログ除外](../README.md#mypage-リクエスト-url-のログ除外s04)）以外は拒否 |
+| バックアップの保持の短縮 | 保持ポリシー・soft delete・日次バックアップの保持日数の短縮と、自動削除の追加・拡大は、`normal-operations.json` の適用後の値と完全一致し、その1件だけのPlanが必須（DEV・本番共通、[条件](production-readiness.md#plan-が通る条件)）。段階を選ぶ値は公開の `normal.tfvars.json` だけから受け取る |
 | Apply binding | 同runの独立Apply identityで再Plan。全Plan JSON、control SHA、source repository/branch/SHA、run ID、mode、入力、レビュー指定、State本文/HEADをprivate keyのHMACで照合。timestampと順序のない配列だけを正規化。GitHub式で一致を評価し値をstep環境・ログに展開しない。30分の期限、未来時刻・欠落も拒否 |
 | saved plan | 新しく生成した一致Planだけを適用。公開artifactへの生Plan転送はしない。Apply直前にState/保存Planを再確認し、native S3 lockとCoreのstale-plan検査を使う |
 | State | DEV固定key、account制限、AES256、VersionId、lineage/serial、lock/workspace不在。State欠損時は停止し、自動初期化しない |
@@ -46,7 +47,7 @@ Plan用SAにはリソースの読み取りとmetadataだけ、Applyには限定�
 
 Productionは `normal-plan` / `normal-apply` を `refs/heads/main` と完全一致する同SHA caller/reusableだけに許可します。GCP Projectは `youtube-study-space`、State keyは `youtube-study-space/prod/terraform.tfstate`、Terraform root/private inputsは `infra/gcp/environments/prod/` 専用です。DEV Root/Stateを使い回しません。
 
-通常Planのrefresh差分は、provider schemaでcomputed専用と確認したBigQuery tableの`etag` / `last_modified_time` / `num_bytes` / `num_long_term_bytes` / `num_rows`だけを許容します。保存済みnative State→refresh前値→refresh後値→Planのbefore、identity・sensitivity maskを照合し、未知値・設定値・作成時刻・他フィールド・他種別のdriftは拒否します。drift全体はHMACに含め、初回30資源・outputsのno-opとState不変の条件は維持します。公開診断は固定理由コードとprovider schemaで照合したresource type・操作・件数だけです。
+通常Planのrefresh差分は、provider schemaでcomputed専用と確認したBigQuery tableの`etag` / `last_modified_time` / `num_bytes` / `num_long_term_bytes` / `num_rows`と、Cloud Storage bucketの`updated`だけを許容します。`updated`は、固定しているproviderがbucketの更新後の値をStateへ書かないため、適用後のPlanに差分として現れます。UTCの日時の形で、Stateの値より新しいことも確認します。保存済みnative State→refresh前値→refresh後値→Planのbefore、identity・sensitivity maskを照合し、未知値・設定値・作成時刻・他フィールド・他種別のdriftは拒否します。drift全体はHMACに含め、初回30資源・outputsのno-opとState不変の条件は維持します。公開診断は固定理由コードとprovider schemaで照合したresource type・操作・件数だけです。
 
 GitHubの `terraform-prod-plan` / `terraform-prod-apply` はmain-only Selected branches、別GCP normal WIF/SA、既存のPROD AWS backend role、同runの独立再Plan/HMAC一致・saved plan seal、明示的な破壊的操作review、適用後のfull-root no-opとnative S3 lockを要求します。source+inputs+target+State/HEAD+全planのHMACは値をstep envやshell commandへ渡さずGitHub式で比較します。旧移行用identityのクラウド設定はこのコード整理では変更しません。
 

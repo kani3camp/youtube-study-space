@@ -225,6 +225,178 @@ legacy quotaの作成用opt-inはcreateを提案するため、import準備や�
 採用したchannelは、MyPageのメタデータ削除のアラートの通知先にもなります。このアラートの作成も採用の事後no-opの後の別の通常変更で、最初の `run` の成功の後に `mypage_metadata_cleanup_alerts_enabled=true` を記載して行います（[手順](../README.md#mypage-メタデータ削除のアラート)）。採用前に記載すると、入力の検証か、採用をほかの変更と同じPlanに混ぜない検査で停止します。
 #983/#1165/#1166は別Issue、D01のholdはこのscope外です。
 
+## 本番のバックアップの保持期間を短くする
+
+保持期間は、本番の `normal.tfvars.json` に書く、秘密ではない2つの値で切り替えます。書かなければ何も変わらず、managed入力の観測値をそのまま使います。この2つをmanaged入力に置くと、実行前に停止します。managed入力の `backup_bucket` と `backup_schedule` は、切り替え前の観測値のまま残します。古い書き出しの見分けと、元へ戻す値に使うためです。
+
+| 値 | 変わること | 元に戻せるか |
+| --- | --- | --- |
+| `backup_bucket_expiration = "new_exports"` | 書き出し先バケットの既定クラスを `STANDARD`、保持ポリシーを14日（ロックなし）にし、`STANDARD` のオブジェクトだけを作成から14日で自動削除する。soft delete は7日。古い書き出しは自動では消えないが、保持ポリシーが14日に縮むので、14日を過ぎた分は手で消せるようになる | キーを外すと設定は戻る。削除されたオブジェクトは7日以内だけ復元できる |
+| `backup_bucket_expiration = "all_exports"` | 自動削除の対象を、バケットの中の全オブジェクトへ広げる。書き出し以外のものも、今後作るものも対象になる。14日を過ぎたものは**まとめて削除される** | **削除から7日を過ぎると戻せない** |
+| `native_backup_retention_days = 14` | Firestore の日次バックアップのうち、設定の後に作る分の保持日数。既存の分の期限は `expireTime` で確かめる | キーを外すと設定は戻る。期限で消えたバックアップは戻せない |
+
+書き出しは、作成から14日で削除の対象になり、その後 soft delete に7日残ります。自動削除は非同期で、遅れの上限は公開されていません。**22日は、遅れを1日と見込んだ見積もりで、保証ではありません。** モジュールが拒否する「合計30日を超える設定」も、この見積もりの検査です。設定の変更が効くまで最大24時間かかり、その間は前の決まりで削除されることがあります。`off` に戻したときも同じです。
+
+### Plan が通る条件
+
+保持ポリシーか soft delete の短縮、自動削除の追加・拡大、日次バックアップの保持日数の短縮は、DEV・本番とも、同じcommitの `normal-operations.json` にアドレスと**適用後の値**が書かれ、その1件だけを変えるPlanのときだけ通ります。同じ資源の中でも、段階に必要な項目のほかが変わる場合は停止します。値が1つでも違う場合、使われない許可が残っている場合、ほかの変更が混ざる場合は停止します。全オブジェクトへ広げるPlanは、適用前の自動削除が「`STANDARD` だけを14日で削除」の1件でなければ、許可があっても停止します。本番に置ける許可は、次の表の3つのどれか1つだけです。保持を延ばす変更と、自動削除をやめる変更に許可は要りません。
+
+| 段階 | `destructive_changes` に書く内容 |
+| --- | --- |
+| `new_exports` | `"module.backup_bucket[0].google_storage_bucket.retained": {"update": {"retention_policy_seconds": 1209600, "lifecycle_delete": [{"age": 14, "matches_storage_class": ["STANDARD"]}]}}` |
+| `all_exports` | `"module.backup_bucket[0].google_storage_bucket.retained": {"update": {"lifecycle_delete": [{"age": 14}]}}` |
+| 日次バックアップ14日 | `"google_firestore_backup_schedule.daily[0]": {"update": {"retention_seconds": 1209600}}` |
+
+適用が済んだら、許可を消すPRを続けて取り込みます。適用しないと決めたときは、値と許可の両方を戻します。
+
+入力の検証は、保持ポリシーがロックされていないことと、元のクラスが `COLDLINE` であることを、managed入力の観測値で確かめます。値が不明でも停止します。
+
+### 段階の直前に毎回する確認
+
+値を読むだけの操作です。日次の書き出し（JST 0時に開始）が動いていない時刻に、適用の直前に行います。前回の結果は使い回しません。オブジェクトの一覧は手元の一時ファイルだけに置き、終わったら消えます。出るのは件数と日時だけです。
+
+本番は件数が多く、置き場全体を1回の `gcloud storage ls` で読むと20分でも終わりません。いちばん上のフォルダごとに分けて、8つずつ並べて読みます。時間の上限は付けず、最後の行が出るまで待ちます。前後で比べるのはフォルダの並びだけなので、書き出しや手作業のない時間に行います。
+
+```sh
+(
+set -euo pipefail
+umask 077
+bucket='gs://<bucket>'
+work="$(mktemp -d)"
+trap 'code=$?; rm -rf "$work"; [ "$code" = 0 ] || echo "停止: 途中で失敗しました（終了コード $code）"' EXIT
+# エラー文には、オブジェクトの名前やアカウントが入ることがあるので、画面に出さない。
+exec 2>"$work/errors.txt"
+gcloud storage buckets describe "$bucket" --raw --format=json >"$work/bucket.json"
+tops() { gcloud storage ls --all-versions --exhaustive "$bucket/" | LC_ALL=C sort; }
+tops >"$work/tops.txt"
+mkdir "$work/objects" "$work/names"
+# いちばん上のフォルダを1つずつ、2通りの一覧で読む。1つでも失敗したら止まる。
+read_top() {
+  local target
+  target="$(sed -n "$2p" "$1/tops.txt")"
+  case "$target" in */) target="$target**" ;; esac
+  gcloud storage ls --all-versions --exhaustive --json "$target" >"$1/objects/$2.json"
+  gcloud storage ls --all-versions --exhaustive "$target" >"$1/names/$2.txt"
+}
+export -f read_top
+seq "$(wc -l <"$work/tops.txt")" | xargs -P 8 -I '{}' bash -euo pipefail -c 'read_top "$1" "$2"' _ "$work" '{}'
+tops | cmp - "$work/tops.txt"
+python3 - "$work" <<'PY'
+import collections, datetime, json, pathlib, re, sys
+work = pathlib.Path(sys.argv[1])
+bucket = json.loads((work / "bucket.json").read_text())
+tops = (work / "tops.txt").read_text().splitlines()
+read = lambda n: [item.get("metadata", {}) for item in json.loads((work / f"objects/{n}.json").read_text())]
+listed = [read(n) for n in range(1, len(tops) + 1)]
+named = [(work / f"names/{n}.txt").read_text().split("\n") for n in range(1, len(tops) + 1)]
+objects = [o for part in listed for o in part]
+export = re.compile(
+    r"(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}_\d+)/(\1\.overall_export_metadata"
+    r"|all_namespaces/kind_([\w-]+)/(all_namespaces_kind_\3\.export_metadata|output-\d+))")
+stop = {
+    "件数が2回の一覧で違う": any(len(part) != sum(bool(n.strip()) for n in names) for part, names in zip(listed, named)),
+    "読めていないフォルダがある": not all(listed),
+    "オブジェクトが0件": not objects,
+    "クラスか作成日時が空": any(not o.get("storageClass") or not o.get("timeCreated") for o in objects),
+    "古い世代がある": any(o.get("timeDeleted") for o in objects),
+    "hold がある": any(o.get("temporaryHold") or o.get("eventBasedHold") for o in objects),
+    "バケットの既定の hold が有効": bool(bucket.get("defaultEventBasedHold")),
+    "versioning が有効": bool(bucket.get("versioning", {}).get("enabled")),
+    "Autoclass が有効": bool(bucket.get("autoclass", {}).get("enabled")),
+    "保持ポリシーがないかロック済み": not bucket.get("retentionPolicy") or bool(bucket["retentionPolicy"].get("isLocked")),
+    "soft delete が7日でない": str(bucket.get("softDeletePolicy", {}).get("retentionDurationSeconds")) != "604800",
+}
+print("既定クラス:", bucket.get("storageClass"))
+print("保持ポリシー（秒）:", bucket.get("retentionPolicy", {}).get("retentionPeriod"))
+rules = bucket.get("lifecycle", {}).get("rule", [])
+stage1 = [{"action": {"type": "Delete"}, "condition": {"age": 14, "matchesStorageClass": ["STANDARD"]}}]
+print("lifecycle:", "空" if not rules else "STANDARD を14日で削除の1件だけ" if rules == stage1 else f"それ以外（{len(rules)}件）")
+print("合計:", len(objects))
+print("クラスごと:", dict(collections.Counter(o.get("storageClass") for o in objects)))
+for kind in sorted({o.get("storageClass") or "不明" for o in objects}):
+    created = sorted(o["timeCreated"] for o in objects if o.get("storageClass") == kind and o.get("timeCreated"))
+    print(kind, "最古:", created[0] if created else "不明", "最新:", created[-1] if created else "不明")
+now = datetime.datetime.now(datetime.timezone.utc)
+ages = [now - datetime.datetime.fromisoformat(o["timeCreated"]) for o in objects if o.get("timeCreated")]
+for days in (14, 22):
+    print(f"{days}日を過ぎた件数:", sum(age > datetime.timedelta(days=days) for age in ages))
+print("既知の書き出しの形に合わない名前:", sum(not export.fullmatch(o.get("name", "")) for o in objects))
+found = [reason for reason, hit in stop.items() if hit]
+if found:
+    print("停止: " + " / ".join(found))
+sys.exit(bool(found))
+PY
+echo '確認の処理は最後まで終わりました'
+)
+```
+
+最後の1行が出ないとき、または「停止」が出たときは進みません。加えて、段階ごとに次を確かめます。
+
+| 段階 | 進んでよい条件 |
+| --- | --- |
+| `new_exports` | 既定クラスが `COLDLINE`、`STANDARD` が0件、lifecycle が空 |
+| `all_exports` | 既知の書き出しの形に合わない名前が0件、lifecycle が「`STANDARD` を14日で削除」の1件だけ、14日を過ぎた件数と最古の日時が、承認を得た内容と合う（承認の後に14日を過ぎた分は増える） |
+
+- `off` に戻してから `new_exports` を再開するときも、同じ確認をします。前回作られた `STANDARD` の書き出しが残っていれば、再開した時点で対象になるため、進みません。残りをどう扱うかを先に決めます。
+- 既知の形は、日次の書き出し（コレクション指定）が作る3種類（全体のメタデータ、コレクションごとのメタデータ、`output-*`）です。合わない名前が1件でもあれば、それが何に使われているかを確かめるまで `all_exports` へ進みません。
+- 既知の形に合う名前でも、中身が書き出しであることまでは分かりません。
+- 生チャットを含む書き出しが見つかったときは、先に[生チャットの手順](../../../docs/privacy/raw-live-chat-archive-retirement-runbook.md)を終えます。
+
+soft delete 中のオブジェクトは、上の一覧に出ません。次のコマンドで別に数えます。
+
+```sh
+(
+set -euo pipefail
+umask 077
+work="$(mktemp -d)"
+trap 'rm -rf "$work"' EXIT
+gcloud storage ls --soft-deleted --exhaustive --json 'gs://<bucket>/**' >"$work/deleted.json"
+python3 - "$work/deleted.json" <<'PY'
+import json, pathlib, sys
+objects = [item.get("metadata", {}) for item in json.loads(pathlib.Path(sys.argv[1]).read_text())]
+if not objects or any(not o.get("timeCreated") for o in objects):
+    sys.exit("停止: 0件か、作成日時が空のものがある")
+print("soft delete 中の件数:", len(objects))
+print("最古の作成日時:", min(o["timeCreated"] for o in objects))
+PY
+echo '確認の処理は最後まで終わりました'
+)
+```
+
+最後の1行が出ないときは、件数を判定しません。0件のときもコマンドが失敗で終わることがあるため、失敗を0件とみなしません。自動削除を入れる前など、本当に0件のことがあるときは、[生チャットの手順](../../../docs/privacy/raw-live-chat-archive-retirement-runbook.md#gcs-の-soft-delete-中オブジェクト)にある `privacy-retention-audit` の条件で0件と確かめた場合だけ、「該当なし」として進みます。
+
+バケットの権限も、段階の直前に毎回見ます。
+
+```sh
+gcloud storage buckets get-iam-policy 'gs://<bucket>' --format=json
+```
+
+- 主体・ロール・条件の組を、オーナーが承認した内容と1つずつ比べます。知っている主体でも、ロールが増えていれば進みません。違いがあるとき、読めないときも進みません。
+- 結果は画面で見るだけにし、公開の場所へ出しません。
+- プロジェクトから継承した権限は、この結果に含まれません。
+
+### 切り替えの順番
+
+日数は目安です。どの段も、日数ではなく、実際に見えた結果で進みます。
+
+バケットを変えるApplyの後は、次のApplyまで、Stateのバケットの `updated` がAPIの値より古いままです。この差だけなら、確認Planも、`off` へ戻すPlanを含む以後の通常Planも通ります（[条件](terraform-authentication-boundary.md#prodの通常planapplymain固定)）。
+
+1. 上の確認の後、`"new_exports"` を適用する。Planは当該バケットの `update` 1件だけであることを確かめる。
+2. 翌日の書き出しが `STANDARD` で作られたことを確かめる。
+3. 最初の `STANDARD` の書き出しが**実際に消えた**ことと、`COLDLINE` の件数と最古の日時が1の前と変わらないことを確かめる。消えるのは、作成から14日を過ぎた後（目安は15日目）。
+4. 古い書き出しを消してよいと、オーナーが1とは別に承認した後だけ、直前の確認をやり直して `"all_exports"` を適用する。最低保存期間（COLDLINEは90日）に満たないオブジェクトには、早期削除の料金がかかる。取り消すなら、最初の1件が消えてから7日になる前に、必要な全ファイルを復元する。
+5. 作成から22日を超えたオブジェクトが、通常の一覧と soft delete の一覧の両方から**実際に消えた**ことを確かめる（目安は4の適用から9日後）。残っていれば、消えるまで終わりにしない。
+6. その後は月1回、いちばん古い1件の作成日時を両方の一覧で確かめる。22日を超えていたら、lifecycle・hold・保持ポリシーを調べる。
+
+`native_backup_retention_days` は、Apply identityに `datastore.backupSchedules.update` がある場合だけ適用できます。通常の権限カタログには含まれないので、先に独立した権限審査を通します。適用の前後で、残っているバックアップの期限を確かめます。
+
+```sh
+gcloud firestore backups schedules list --database="(default)" --project=<project>
+gcloud firestore backups list --project=<project> --format="table(snapshotTime,expireTime,state)"
+```
+
+利用者向けの文書に載せる保存日数は、5と、日次バックアップの期限の確認が済んだ後に合わせます。
+
 ## Offline backend proposal
 
 [production_backend_packet.py](../scripts/production_backend_packet.py) はcloud API/CLIを呼ばず、

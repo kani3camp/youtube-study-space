@@ -82,6 +82,8 @@ case "$1" in
         python3 -B infra/gcp/tests/test_monitor_auth.py
         # Test the value-preserving primary Email channel adoption
         python3 -B infra/gcp/tests/test_primary_email_adoption.py
+        # Test the review of shorter backup retention
+        python3 -B infra/gcp/tests/test_backup_retention.py
         # Test the MyPage metadata cleanup alert policies and their DEV wiring
         python3 -B infra/gcp/tests/test_mypage_metadata_cleanup_alerts.py
         # Test the MyPage S04 request-log exclusion, adoption and least-privilege IAM

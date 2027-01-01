@@ -8,6 +8,7 @@ S3 version, then apply the freshly saved, matching native plan once.
 from __future__ import annotations
 
 from copy import deepcopy
+from datetime import datetime
 import hashlib
 import hmac
 import json
@@ -41,9 +42,16 @@ PHASES = frozenset({'identity', 'initial-state', 'source-copy', 'terraform-init'
 PLAN_REJECTIONS = frozenset({'format', 'incomplete', 'deferred', 'refresh-drift',
                             'checks', 'resource-contract', 'refresh-kind', 'refresh-actions',
                             'refresh-fields', 'refresh-state-before', 'refresh-plan-before',
-                            'refresh-unknowns', 'refresh-masks', 'refresh-identity'})
-NORMAL_OBSERVATIONS = frozenset({'etag', 'last_modified_time', 'num_bytes',
-                                'num_long_term_bytes', 'num_rows'})
+                            'refresh-unknowns', 'refresh-masks', 'refresh-identity',
+                            'retention-review'})
+# Computed-only fields that may differ from State after a refresh, by resource type.
+NORMAL_OBSERVATIONS = {
+    'google_bigquery_table': frozenset({'etag', 'last_modified_time', 'num_bytes',
+                                        'num_long_term_bytes', 'num_rows'}),
+    # The pinned provider does not write the new value to State after it updates a bucket.
+    'google_storage_bucket': frozenset({'updated'}),
+}
+UTC_TIME = re.compile(r'\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,6})?Z', re.ASCII)
 PRIVATE = 'gcp-normal-private'
 MODES = {'normal-plan', 'normal-apply', 'pr-plan'}
 ACTIONS = {('no-op',), ('read',), ('create',), ('update',), ('delete',),
@@ -165,6 +173,9 @@ def inputs(env):
     need(type(additions) is dict)
     import primary_email_adoption
     need(not set(additions) & primary_email_adoption.PRIVATE_KEYS)
+    # Backup retention is selected only by the reviewed, committed inputs.
+    import backup_retention
+    need(not set(value['tfvars']) & backup_retention.PUBLIC_KEYS)
     tfvars = value['tfvars'] | additions
     need(tfvars.get('project_id') == project)
     return tfvars, bytes.fromhex(value['plan_integrity_key'])
@@ -177,8 +188,12 @@ def review(target='dev', env=None):
     value = common.decode(raw)
     need(type(value) is dict and set(value) == {'destructive_changes'})
     changes = value['destructive_changes']
-    need(type(changes) is dict and all(type(a) is str and type(v) is list
-         and tuple(v) in ACTIONS and 'delete' in v for a, v in changes.items()))
+    import backup_retention
+    need(type(changes) is dict and all(type(a) is str and (
+        type(v) is list and tuple(v) in ACTIONS and 'delete' in v or backup_retention.is_approval(v))
+        for a, v in changes.items()))
+    if target == 'prod':
+        need(backup_retention.production_allows({a: v for a, v in changes.items() if type(v) is dict}))
     return changes
 
 
@@ -276,8 +291,18 @@ def verify_storage_ownership(env, plan):
         need(observed.get('name') == bucket and str(observed.get('projectNumber')) == number)
 
 
+def later(before, after):
+    """Whether both are RFC 3339 UTC times and the refreshed one is newer."""
+    if not all(type(value) is str and UTC_TIME.fullmatch(value) for value in (before, after)):
+        return False
+    try:
+        return datetime.fromisoformat(before) < datetime.fromisoformat(after)
+    except ValueError:
+        return False
+
+
 def validate_observation_drift(plan, state, provider_schema):
-    """Bind only computed BigQuery observations to native State and refresh.
+    """Bind only the listed computed observations to native State and refresh.
 
     Configurable fields, identities, masks, unknowns and other resource types
     never qualify. The complete drift remains inside the private Plan HMAC.
@@ -307,7 +332,7 @@ def validate_observation_drift(plan, state, provider_schema):
         need(address not in seen and address in native and address in changes)
         seen.add(address)
         current = changes[address]
-        plan_need(item.get('type') == 'google_bigquery_table' and item.get('mode') == 'managed'
+        plan_need(item.get('type') in NORMAL_OBSERVATIONS and item.get('mode') == 'managed'
                   and item.get('provider_name') == 'registry.terraform.io/hashicorp/google', 'refresh-kind')
         for key in ('address', 'module_address', 'mode', 'type', 'name', 'index', 'provider_name'):
             need(item.get(key) == current.get(key))
@@ -320,6 +345,7 @@ def validate_observation_drift(plan, state, provider_schema):
         differing = {key for key in before if common.canonical(before[key]) != common.canonical(after[key])}
         plan_need(bool(differing) and differing <= common.observation_keys(
             provider_schema, item['type'], NORMAL_OBSERVATIONS), 'refresh-fields')
+        plan_need('updated' not in differing or later(before['updated'], after['updated']), 'refresh-fields')
         plan_need(common.canonical(before) == common.canonical(native[address]['attributes']), 'refresh-state-before')
         plan_need(common.canonical(after) == common.canonical(planned['before']), 'refresh-plan-before')
         # The shared mask validator rejects every unknown leaf, including nested ones.
@@ -350,6 +376,7 @@ def validate(plan, approved, *, post=False, project=PROJECT, project_number=None
     need(type(changes) is list)
     destructive, seen, counts = {}, set(), {k: 0 for k in ('create', 'update', 'delete', 'replace', 'no-op', 'read')}
     adopted = others_changed = False
+    shortened = []
     for item in changes:
         address, change = item['address'], item['change']
         need(type(address) is str and address not in seen)
@@ -380,7 +407,18 @@ def validate(plan, approved, *, post=False, project=PROJECT, project_number=None
             need(action == ('no-op',))
         if 'delete' in action:
             destructive[address] = list(action)
+        import backup_retention
+        try:
+            reduced = backup_retention.reductions(item)
+        except Exception:
+            raise PlanRejected('retention-review') from None
+        if reduced:
+            shortened.append(address)
+            destructive[address] = {'update': reduced}
         counts['replace' if len(action) == 2 else action[0]] += 1
+    # Shorter backup retention needs its exact resulting values approved, alone in a Plan.
+    if shortened:
+        plan_need(destructive == approved and counts['no-op'] == len(changes) - 1, 'retention-review')
     if not post:
         need(destructive == approved)
     # Each adoption is applied alone; writes and other imports are separate changes.

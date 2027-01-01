@@ -9,6 +9,7 @@ import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+import backup_retention
 import primary_email_adoption
 import terraform_normal_ops as ops
 
@@ -263,9 +264,9 @@ class ProductionNormalOps(unittest.TestCase):
                 ops.inputs(context())
 
     def test_prod_review_is_explicit_and_default_empty(self):
-        self.assertEqual(ops.review("prod"), {})
+        self.assertTrue(backup_retention.production_allows(ops.review("prod")))
         # DEVの実ファイルにはレビュー済みの一回限りの削除指定を置ける。
-        # 空の既定値の読み取りはfixtureで検証し、実際のPROD指定は空を維持する。
+        # 空の既定値の読み取りはfixtureで検証し、実際のPROD指定には削除を置かない。
         with patch.object(ops.selected_source, "read_file", return_value=b'{"destructive_changes":{}}'):
             self.assertEqual(ops.review("dev"), {})
         with self.assertRaises(ValueError):
@@ -340,8 +341,10 @@ class ProductionNormalOps(unittest.TestCase):
                 ops.identity(e)
 
     def test_prod_normal_inputs_are_repository_only_not_migration(self):
-        self.assertEqual(json.loads((ops.REPO / "infra/gcp/environments/prod/normal-operations.json").read_text()),
-                         {"destructive_changes": {}})
+        # Only a one-time approval of shorter backup retention may be committed here.
+        operations = json.loads((ops.REPO / "infra/gcp/environments/prod/normal-operations.json").read_text())
+        self.assertEqual(set(operations), {"destructive_changes"})
+        self.assertTrue(backup_retention.production_allows(operations["destructive_changes"]))
         # normal.tfvars.json overrides the private managed inputs, so a selection
         # or observed metadata of the adopted resources must never appear in it.
         managed_only = primary_email_adoption.PRIVATE_KEYS | {

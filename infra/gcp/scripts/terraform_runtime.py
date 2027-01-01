@@ -231,9 +231,10 @@ def _schema(provider_schema, resource_type):
         raise ContractError("SCHEMA") from None
 
 
-def observation_keys(provider_schema, resource_type, fields):
-    """Provider-verified read-only metadata for normal Plan validation."""
-    if resource_type != "google_bigquery_table":
+def observation_keys(provider_schema, resource_type, observations):
+    """Provider-verified read-only metadata for normal Plan validation, by resource type."""
+    fields = observations.get(resource_type, frozenset())
+    if not fields:
         return frozenset()
     attrs = _schema(provider_schema, resource_type)["block"].get("attributes", {})
     for name in fields:
