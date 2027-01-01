@@ -246,7 +246,7 @@ func onBreak(h *replyLanguageHarness) {
 func TestProcessMessage_KoreanQuantityDoesNotMoveSeatedViewer(t *testing.T) {
 	for _, message := range []string{
 		"!2달동안", "!2박3일", "!2여명", "!2잔주세요", "!2마리", "!2바퀴", "!2시간만 공부", "!2번으로", "!2개발표", "!2과제출", "!2공부터",
-		"!2에있어요", "!2나왔어요", "!2멈춰", "!2과제중 1개만 끝냈어요", "!2과제를 다 했어요", "!2숙제 끝냈어요", "!2시험 남았어요",
+		"!2에있어요", "!2나왔어요", "!2멈춰", "!2과제중 1개만 끝냈어요", "!2과제를 다 했어요", "!2숙제 끝냈어요", "!2시험 남았어요", "!2피아노 4핸즈 곡 연습",
 	} {
 		t.Run(message, func(t *testing.T) {
 			h := newReplyLanguageHarness(t)
