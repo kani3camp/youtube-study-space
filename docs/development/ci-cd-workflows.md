@@ -197,15 +197,19 @@ GitHub Actions の concurrency group は 1 ジョブ 1 つのため、「Terrafo
 
 ### 3.6 Actions の実行保護（オーナー設定）
 
-GitHub Settings → Actions → Policies（2026-10-31 オーナー設定。AWS CDK の 2 つは 2026-12-14 に追加）で、全ブランチのワークフローに対して起動者とイベントを制限しています。`gh api repos/kani3camp/youtube-study-space/actions/policies` で一覧（ID と名前）を取得し、ID ごとに `gh api repos/kani3camp/youtube-study-space/actions/policies/<policy_id>` で対象パス（`conditions`）と許可ルール（`rules`）を確認できます。
+GitHub Settings → Actions → Policies（2026-10-31 オーナー設定。AWS CDK の 2 つは 2026-12-14、DEV 専用の入口の分は 2026-12-27 までに追加）で、全ブランチのワークフローに対して起動者とイベントを制限しています。`gh api repos/kani3camp/youtube-study-space/actions/policies` で一覧（ID と名前）を取得し、ID ごとに `gh api repos/kani3camp/youtube-study-space/actions/policies/<policy_id>` で対象パス（`conditions`）と許可ルール（`rules`）を確認できます。
 
 | Policy | 対象ワークフロー | 許可する actor / event |
 | --- | --- | --- |
 | Allow base image report `pull_request_target` | `base-image-update-report.yml` | owner と `dependabot[bot]` / `pull_request_target` |
 | Restrict Terraform execution | `terraform.yml` | owner / `pull_request`・`workflow_dispatch` |
 | Restrict manual MyPage operations | `deploy-mypage-api.yml`・`deploy-mypage-frontend.yml`・`deploy-mypage-maintenance.yml`・`mypage-maintenance.yml` | owner / `workflow_dispatch` |
+| Restrict DEV MyPage deploy | `deploy-mypage-api-dev.yml`・`deploy-mypage-frontend-dev.yml` | owner と `chee-su` / `workflow_dispatch` |
 | Restrict manual AWS CDK deploy | `deploy-aws-cdk.yml` | owner / `workflow_dispatch` |
-| Protect authenticated reusable workflows | 資格情報を扱う reusable（`gcp-terraform-authenticated.yml`・`mypage-*-authenticated.yml`・`aws-cdk-authenticated.yml`） | owner / `workflow_call` |
+| Restrict DEV AWS CDK deploy | `deploy-aws-cdk-dev.yml` | owner と `chee-su` / `workflow_dispatch` |
+| Protect authenticated reusable workflows | 資格情報を扱う reusable のうち、下の 2 行にないもの（`gcp-terraform-authenticated.yml`・`mypage-foundation-authenticated.yml`・`mypage-operator-authenticated.yml`・`mypage-maintenance-authenticated.yml`） | owner / `workflow_call` |
+| Protect MyPage DEV reusable workflows | `mypage-image-authenticated.yml`・`mypage-backend-authenticated.yml`・`mypage-hosting-authenticated.yml` | owner と `chee-su` / `workflow_call` |
+| Protect AWS CDK reusable workflow | `aws-cdk-authenticated.yml` | owner と `chee-su` / `workflow_call` |
 | Block unregistered workflows | 除外リストにない全ワークフロー | なし（起動不可） |
 
 > [!IMPORTANT]
@@ -218,11 +222,9 @@ GitHub Settings → Actions → Policies（2026-10-31 オーナー設定。AWS C
 >   | python3 .github/scripts/check_workflow_policy_registration.py
 > ```
 
-AWS CDK の DEV 専用の入口（`deploy-aws-cdk-dev.yml`）は上表に含まれず、オーナーが [aws-cdk/README の有効にする手順](../../aws-cdk/README.md#有効にする手順オーナーdev-へのマージ後) で登録するまで `startup_failure` で起動しません（入口と `aws-cdk-authenticated.yml` に AI 用アカウントを許すポリシーの分け方も同じ手順にあります）。
+DEV 専用の入口（`deploy-mypage-api-dev.yml`・`deploy-mypage-frontend-dev.yml`・`deploy-aws-cdk-dev.yml`）と、そこから呼ぶ reusable だけは、AI 用アカウント `chee-su` にも許可しています。本番にも使う `mypage-backend-authenticated.yml`・`mypage-hosting-authenticated.yml`・`aws-cdk-authenticated.yml` を `chee-su` が呼べるのは、この入口からの起動を通すためです。本番の入口とクラウドの認証はオーナーだけに限り、本番用の Environment は `main` からの配備だけを許可します。ポリシーを作り直す手順は、AWS CDK が [aws-cdk/README](../../aws-cdk/README.md#有効にする手順オーナーdev-へのマージ後)、MyPage が [Backend CI](../mypage/release/backend-ci.md#dev-専用の入口を有効にする手順オーナー)にあります。
 
-MyPage の DEV 専用の入口（`deploy-mypage-api-dev.yml`・`deploy-mypage-frontend-dev.yml`）と、そのイメージの登録用の `mypage-image-authenticated.yml` も同じです。登録の手順と、上表の `mypage-*-authenticated.yml` から DEV 専用の入口が使う 3 つを分けるポリシーは、[Backend CI の有効にする手順](../mypage/release/backend-ci.md#dev-専用の入口を有効にする手順オーナー)にあります。
-
-これにより協力者や外部 PR が新しいワークフローを追加して起動することや、許可した actor 以外が制限対象を起動することを防げます。ポリシーはワークフローのパス・actor・イベントで決まり、ブランチは条件にできません。そのため、既存 `ci.yml` などの書き換えや、起動を許可した actor が別のブランチで書き換えた同名のワークフローを起動すること自体は防げません。その場合もクラウド資格情報は trust の actor 検査で取得できませんが（3.2）、ブランチを制限していない DEV Environment の Secret は読めます。そこにクラウドへのログインに使える鍵は置いていませんが、公開していない設定値と、Plan と Apply の一致を確かめる鍵（`plan_integrity_key`・`MYPAGE_PLAN_HMAC_KEY`）が入っています（DEV 専用の入口との関係は [aws-cdk/README](../../aws-cdk/README.md#有効にする手順オーナーdev-へのマージ後)と [Backend CI](../mypage/release/backend-ci.md#許可の境界)）。なお参照されていても呼ばれない reusable（`main` の `ci.yml` が参照する撤去済み `gcp-user-activity-schema-audit.yml`）は起動の妨げになりません。
+これにより協力者や外部 PR が新しいワークフローを追加して起動することや、許可した actor 以外が制限対象を起動することを防げます。ポリシーはワークフローのパス・actor・イベントで決まり、ブランチは条件にできません。そのため、既存 `ci.yml` などの書き換えや、起動を許可した actor が別のブランチで書き換えた同名のワークフローを起動すること自体は防げません。その場合もクラウド資格情報は、trust が起動者・ref・ワークフローの組を検査するため取得できませんが（3.2）、ブランチを制限していない DEV Environment の Secret は読めます。そこにクラウドへのログインに使える鍵は置いていませんが、公開していない設定値と、Plan と Apply の一致を確かめる鍵（`plan_integrity_key`・`MYPAGE_PLAN_HMAC_KEY`）が入っています（DEV 専用の入口との関係は [aws-cdk/README](../../aws-cdk/README.md#有効にする手順オーナーdev-へのマージ後)と [Backend CI](../mypage/release/backend-ci.md#許可の境界)）。なお参照されていても呼ばれない reusable（`main` の `ci.yml` が参照する撤去済み `gcp-user-activity-schema-audit.yml`）は起動の妨げになりません。
 
 ### 3.7 デプロイ経路の変更の目印（Deploy Path Guard）
 
@@ -385,11 +387,11 @@ PY
 | UC1 CI | 実装済み（手動 operation なし、`workflow_dispatch` は再検査のみ） | `ci.yml` |
 | UC2 PR Plan | DEV で有効（run 41205098180 で MyPage 成功、#1532 + run 41226105756 で Core 差分なし）。旧 PR Plan identity 撤去は [Issue #1562](https://github.com/kani3camp/youtube-study-space/issues/1562) で現物照合 | `terraform.yml`（`pull_request`）→ `gcp-terraform-authenticated.yml`（`pr-plan`）/ `mypage-foundation-authenticated.yml` |
 | UC2 手動 Plan / UC3 Apply | DEV で有効（対象 commit を 1 つ確定し隔離コンテナで検査後に同じ SHA で実行。DEV Core のみ対象ブランチ・SHA 指定可、#1530 / #1534 統合。手動 Plan: run 41226781485 で Core/MyPage 差分なし成功、MyPage Apply: run 41260474728 で #1533 の削除 2 件成功、Core Apply 未実施）。PROD Core は v4.34.0（`main`）で本番 Plan 差分なし・trust `terraform.yml` のみで有効（PROD Apply reviewer はオーナー設定待ち）。旧ルーター経路とオーケストレーター撤去済み | `terraform.yml` |
-| UC4 Frontend | DEV で有効（[run 41147610986](https://github.com/kani3camp/youtube-study-space/actions/runs/41147610986)、オーナー用の provider の trust は `deploy-mypage-frontend.yml` のみ、旧ルーター撤去済み） | `deploy-mypage-frontend.yml`・`deploy-mypage-frontend-dev.yml`（DEV 専用。[有効にする手順](../mypage/release/backend-ci.md#dev-専用の入口を有効にする手順オーナー)が済むまで起動しない） |
-| UC5 API | DEV で有効（[run 41146478688](https://github.com/kani3camp/youtube-study-space/actions/runs/41146478688)、Service のみ、オーナー用の provider の trust は `deploy-mypage-api.yml` のみ、旧ルーターと自動 CD 撤去済み） | `deploy-mypage-api.yml`・`deploy-mypage-api-dev.yml`（同上） |
+| UC4 Frontend | DEV で有効（[run 41147610986](https://github.com/kani3camp/youtube-study-space/actions/runs/41147610986)、オーナー用の provider の trust は `deploy-mypage-frontend.yml` のみ、旧ルーター撤去済み） | `deploy-mypage-frontend.yml`・`deploy-mypage-frontend-dev.yml`（DEV 専用。[run 51975379405](https://github.com/kani3camp/youtube-study-space/actions/runs/51975379405) で成功） |
+| UC5 API | DEV で有効（[run 41146478688](https://github.com/kani3camp/youtube-study-space/actions/runs/41146478688)、Service のみ、オーナー用の provider の trust は `deploy-mypage-api.yml` のみ、旧ルーターと自動 CD 撤去済み） | `deploy-mypage-api.yml`・`deploy-mypage-api-dev.yml`（DEV 専用。[run 51973895121](https://github.com/kani3camp/youtube-study-space/actions/runs/51973895121) で成功） |
 | UC6 Operator | 実装済み・DEV で成功（run 41178451321 で build・Job 更新・読み戻し・受領記録まで確認） | `deploy-mypage-maintenance.yml` |
 | UC7 Maintenance mode | 実装済み（認証ジョブを reusable 化）。`google.subject` 修正の DEV 未適用と `MYPAGE_MAINTENANCE_WIF_PROVIDER` 未設定のため未成功 | `mypage-maintenance.yml` → `mypage-maintenance-authenticated.yml` |
-| UC8 AWS CDK | DEV で有効。本番（`diff`/`deploy` 分離・専用制限実行ロール・実行ロールの権限の確認・変更セット/テンプレート全体照合）は、`RoleARN` が専用実行ロールを指し、そのポリシーが適用済みのときだけ動く | `deploy-aws-cdk.yml`・`deploy-aws-cdk-dev.yml`（DEV 専用。Actions の保護への登録と DEV の信頼スタックの更新はオーナーの作業で、済むまで起動しない） → `aws-cdk-authenticated.yml` |
+| UC8 AWS CDK | DEV で有効。本番（`diff`/`deploy` 分離・専用制限実行ロール・実行ロールの権限の確認・変更セット/テンプレート全体照合）は、`RoleARN` が専用実行ロールを指し、そのポリシーが適用済みのときだけ動く | `deploy-aws-cdk.yml`・`deploy-aws-cdk-dev.yml`（DEV 専用。[run 51973898454](https://github.com/kani3camp/youtube-study-space/actions/runs/51973898454) で `mode=diff` が成功） → `aws-cdk-authenticated.yml` |
 
 ---
 
