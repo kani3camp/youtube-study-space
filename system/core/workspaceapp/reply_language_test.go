@@ -242,6 +242,31 @@ func onBreak(h *replyLanguageHarness) {
 	})
 }
 
+// 席番号に見える数の直後に韓国語の数える語が続く発言では、座っている人の席も作業名も変えず、返事もしない。
+func TestProcessMessage_KoreanQuantityDoesNotMoveSeatedViewer(t *testing.T) {
+	for _, message := range []string{
+		"!2달동안", "!2박3일", "!2여명", "!2잔주세요", "!2마리", "!2바퀴", "!2시간만 공부", "!2번으로", "!2개발표", "!2과제출", "!2공부터",
+	} {
+		t.Run(message, func(t *testing.T) {
+			h := newReplyLanguageHarness(t)
+			h.sit(1, "수학")
+			before := h.repo.seats[false][1]
+			posts, err := h.send(t.Context(), message, false)
+			require.NoError(t, err)
+			assert.Empty(t, posts)
+			assert.Equal(t, map[int]repository.SeatDoc{1: before}, h.repo.seats[false])
+		})
+	}
+	t.Run("作業名なら移る", func(t *testing.T) {
+		h := newReplyLanguageHarness(t)
+		h.sit(1, "수학")
+		_, err := h.send(t.Context(), "!2독서", false)
+		require.NoError(t, err)
+		assert.NotContains(t, h.repo.seats[false], 1)
+		assert.Equal(t, "독서", h.repo.seats[false][2].WorkName)
+	})
+}
+
 // システム都合の席移動と退室は、本人が書いていないので日本語で返す。
 func TestReplyLanguage_SystemActionsStayJapanese(t *testing.T) {
 	setup := func(t *testing.T) *replyLanguageHarness {
