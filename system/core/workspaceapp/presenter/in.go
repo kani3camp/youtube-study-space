@@ -8,37 +8,51 @@ import (
 	"app.modules/core/workspaceapp/usecase"
 )
 
-// BuildInMessage は、投稿の境界で退室コマンドを切らずに済むよう、本文と初回案内を分けて返す。
-// 作業名が空（空白のみを含む）のときは、作業内容を含まない専用の文言を使い、空の引用符を出さない。
+// BuildInMessage は、InMessageTexts の部品を区切りなしでつないだ日本語の本文と、初回案内を返す。
 func BuildInMessage(res usecase.Result, displayName string) (message, outHint string) {
+	body, hint := InMessageTexts(res, displayName)
+	m := &i18nmsg.Messages{}
 	var builder strings.Builder
-	var order strings.Builder
+	for _, text := range body {
+		builder.WriteString(text(m))
+	}
+	if hint != nil {
+		outHint = hint(m)
+	}
+	return builder.String(), outHint
+}
+
+// InMessageTexts は、投稿の境界で退室コマンドを切らずに済むよう、本文の部品と初回案内を分けて返す。初回案内がなければ outHint は nil。
+// 作業名が空（空白のみを含む）のときは、作業内容を含まない専用の文言を使い、空の引用符を出さない。
+func InMessageTexts(res usecase.Result, displayName string) (body []Text, outHint Text) {
+	var orders []Text
 	for _, event := range res.Events {
 		switch e := event.(type) {
 		case usecase.OrderLimitExceeded:
-			order.WriteString(i18nmsg.CommandInTooManyOrders(e.MaxDailyOrderCount))
+			orders = append(orders, func(m *i18nmsg.Messages) string { return m.CommandInTooManyOrders(e.MaxDailyOrderCount) })
 		case usecase.MenuOrdered:
-			order.WriteString(i18nmsg.CommandInOrdered(e.MenuName, e.CountAfter))
+			orders = append(orders, func(m *i18nmsg.Messages) string { return m.CommandInOrdered(e.MenuName, e.CountAfter) })
 		case usecase.SeatMoved:
-			prevSeat := SeatIDStr(e.FromSeatID, e.FromIsMemberSeat)
-			nextSeat := SeatIDStr(e.ToSeatID, e.ToIsMemberSeat)
-			if workName := strings.TrimSpace(e.WorkName); workName != "" {
-				builder.WriteString(i18nmsg.CommandInSeatMove(displayName, workName, prevSeat, nextSeat, e.WorkedTimeSec/60, e.UntilExitMin))
-			} else {
-				builder.WriteString(i18nmsg.CommandInSeatMoveNoWork(displayName, prevSeat, nextSeat, e.WorkedTimeSec/60, e.UntilExitMin))
-			}
+			body = append(body, func(m *i18nmsg.Messages) string {
+				prevSeat := SeatIDStrIn(m, e.FromSeatID, e.FromIsMemberSeat)
+				nextSeat := SeatIDStrIn(m, e.ToSeatID, e.ToIsMemberSeat)
+				if workName := strings.TrimSpace(e.WorkName); workName != "" {
+					return m.CommandInSeatMove(displayName, workName, prevSeat, nextSeat, e.WorkedTimeSec/60, e.UntilExitMin)
+				}
+				return m.CommandInSeatMoveNoWork(displayName, prevSeat, nextSeat, e.WorkedTimeSec/60, e.UntilExitMin)
+			})
 		case usecase.SeatEntered:
-			seat := SeatIDStr(e.SeatID, e.IsMemberSeat)
-			if workName := strings.TrimSpace(e.WorkName); workName != "" {
-				builder.WriteString(i18nmsg.CommandInStart(displayName, workName, e.UntilExitMin, seat))
-			} else {
-				builder.WriteString(i18nmsg.CommandInStartNoWork(displayName, e.UntilExitMin, seat))
-			}
+			body = append(body, func(m *i18nmsg.Messages) string {
+				seat := SeatIDStrIn(m, e.SeatID, e.IsMemberSeat)
+				if workName := strings.TrimSpace(e.WorkName); workName != "" {
+					return m.CommandInStart(displayName, workName, e.UntilExitMin, seat)
+				}
+				return m.CommandInStartNoWork(displayName, e.UntilExitMin, seat)
+			})
 			if e.IsFirstEntry {
-				outHint = i18nmsg.CommandInFirstEntryOutHint(utils.OutCommand)
+				outHint = func(m *i18nmsg.Messages) string { return m.CommandInFirstEntryOutHint(utils.OutCommand) }
 			}
 		}
 	}
-	builder.WriteString(order.String())
-	return builder.String(), outHint
+	return append(body, orders...), outHint
 }
