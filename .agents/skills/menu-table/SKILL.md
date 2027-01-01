@@ -34,7 +34,7 @@ Firestore の `menu` を読むには、読み取りの権限が要る。AI の�
 
 ### `MENU_CATALOG_URL` が設定されているとき（公開された `menu.json`）
 
-- 正本はメニュー専用の非公開リポジトリの `menu.toml`。公開されている `menu.json` は、そこから `system/cmd/menu-master` で作ったもの。
+- 正本は、非公開の場所で管理している `menu.toml`。公開されている `menu.json` は、そこから `system/cmd/menu-master` で作ったもの。
 - 番号は、正本の各品に明記された `number`。並び順から計算しない。
 - `on_sale = false`（`menu.json` では `onSale: false`）の品は終了した品。表には載せない。ただし番号は詰めず、残った品は自分の番号のまま載せる（欠番になる）。
 - 品名は `names.ja`。画像は `menu.json` の `image`。

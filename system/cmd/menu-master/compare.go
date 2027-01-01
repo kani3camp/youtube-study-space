@@ -25,7 +25,7 @@ func pairsOf(menu *menuFile) []pair {
 }
 
 // compareKeys は、すでに出した組（released）が、これから出す組（next）で変わっていないかを調べる。
-// scope は「前の版（main）」「公開中の一覧」のような、released の呼び名。
+// scope は「前の版（正本のブランチ）」「公開中の一覧」のような、released の呼び名。
 // 変えた・消した・別の品に使い回した、のどれも、released の組が next に同じ形で残っていないことで見つかる。
 func compareKeys(scope string, released, next []pair) []string {
 	byCode := make(map[string]int, len(next))
@@ -62,7 +62,7 @@ func compareKeys(scope string, released, next []pair) []string {
 // （空の版と比べると、どの番号も使い回せてしまう）。番号と code の決まりも、前の版にかける。
 func checkPrevious(prev *menuFile) []string {
 	if len(prev.Items) == 0 {
-		return []string{"前の版の menu.toml に品が1つもありません。--prev が正しい版（正本の main）を指しているか確かめてください。最初の取り込みなら、--prev でなく --initial を指定します"}
+		return []string{"前の版の menu.toml に品が1つもありません。--prev が正しい版（正本のブランチ）を指しているか確かめてください。最初の取り込みなら、--prev でなく --initial を指定します"}
 	}
 	var result checkResult
 	checkNumbers(prev, &result)
@@ -74,7 +74,7 @@ func checkPrevious(prev *menuFile) []string {
 	return problems
 }
 
-// compareWithPrevious は、前の版（main の menu.toml と images/）との比較で落とすものを返す。
+// compareWithPrevious は、前の版（正本のブランチの menu.toml と images/）との比較で落とすものを返す。
 //   - 番号と code の組の、変更・削除・使い回し
 //   - 前の版にない品の、発売前（on_sale = false）のままの追加
 //   - 前の版の images/ の画像の、中身の変更と削除
@@ -103,7 +103,7 @@ func checkAddedItemsOnSale(prevMenu, curMenu *menuFile) []string {
 }
 
 // checkUnpublishedItemsOnSale は、公開中の一覧にない品が on_sale = false なら落とす。
-// 販売中として main に入れたまま公開しなかった品は、前の版にあるので checkAddedItemsOnSale を通る。
+// 販売中として正本のブランチに入れたまま公開しなかった品は、前の版にあるので checkAddedItemsOnSale を通る。
 // その品を終了に変えて出すと、一度も売っていない品の名前と画像が公開されるので、公開中の一覧と比べて止める。
 func checkUnpublishedItemsOnSale(released []pair, next []listedItem) []string {
 	published := make(map[string]bool, len(released))

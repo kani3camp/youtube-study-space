@@ -7,7 +7,7 @@
 //	menu-master verify-public [--dir DIR] [--catalog-url URL] [--images] [--exact | --initial]
 //
 // DIR は menu.toml・images/・publish/ を持つフォルダ（既定は今のフォルダ）。
-// PREV_DIR は前の版（正本の main）を展開したフォルダ。git の操作はこの道具に入れず、呼ぶ側が用意する。
+// PREV_DIR は前の版（正本のブランチ）を展開したフォルダ。git の操作はこの道具に入れず、呼ぶ側が用意する。
 // 前の版が無いのは最初の取り込みだけで、そのときは --initial を明示する（--prev と同時には使えない）。
 //
 // 公開の URL は引数か環境変数（MENU_IMAGE_BASE_URL / MENU_CATALOG_URL）で受け取り、コードには書かない。
@@ -106,7 +106,7 @@ func (a *app) runCheck(args []string, write bool) int {
 	}
 	fs := a.newFlagSet(name)
 	dir := fs.String("dir", ".", "menu.toml・images/・publish/ があるフォルダ")
-	prevDir := fs.String("prev", "", "前の版（正本の main）を展開したフォルダ")
+	prevDir := fs.String("prev", "", "前の版（正本のブランチ）を展開したフォルダ")
 	initial := fs.Bool("initial", false, "最初の取り込み（前の版が無い）。--prev と同時には使えない")
 	// 既定値に環境変数の URL を入れない（使い方の表示に URL が出るため）。
 	imageBase := fs.String("image-base-url", "", "画像のフォルダの https URL（省くと環境変数 "+envImageBaseURL+"）")
@@ -143,7 +143,7 @@ func (a *app) runCheck(args []string, write bool) int {
 			return a.fail("%v", err)
 		}
 		if same {
-			return a.fail("--prev が --dir と同じフォルダです（シンボリックリンク経由を含む）。前の版には、正本の main を別の場所に展開したものを指定してください")
+			return a.fail("--prev が --dir と同じフォルダです（シンボリックリンク経由を含む）。前の版には、正本のブランチを別の場所に展開したものを指定してください")
 		}
 		prev, err := openRepo(*prevDir)
 		if err != nil {
