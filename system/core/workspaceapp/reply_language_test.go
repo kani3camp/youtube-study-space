@@ -265,6 +265,39 @@ func TestReplyLanguage_SystemActionsStayJapanese(t *testing.T) {
 	})
 }
 
+// off と知らない値では、全員に日本語で返す。起動時に今の状態をログに出し、知らない値では警告も出す。
+func TestStartReplyLanguage(t *testing.T) {
+	const japanese, chinese = "@A さんが退室しました🚪 （+ 30分、1番席）", "@A 已退出房間🚪（+30分鐘，1號座位）"
+	for _, tc := range []struct {
+		value, want  string
+		wantWarnings int
+	}{
+		{value: "", want: chinese},
+		{value: "on", want: chinese},
+		{value: " ON ", want: chinese},
+		{value: "off", want: japanese},
+		{value: "Off", want: japanese},
+		{value: "false", want: japanese, wantWarnings: 1},
+	} {
+		t.Run(tc.value, func(t *testing.T) {
+			h := newReplyLanguageHarness(t)
+			h.app.replyLanguageEnabled = false
+			h.sit(1, "寫作業")
+			logs := captureSlog(t)
+			h.app.StartReplyLanguage(t.Context(), func(name string) string {
+				assert.Equal(t, "REPLY_LANGUAGE_MODE", name)
+				return tc.value
+			})
+			assert.Equal(t, tc.wantWarnings, strings.Count(logs.String(), `"level":"WARN"`))
+			assert.Equal(t, 1, strings.Count(logs.String(), "reply language configured"))
+
+			posts, err := h.send(t.Context(), "!out", false)
+			require.NoError(t, err)
+			assert.Equal(t, []string{tc.want}, posts)
+		})
+	}
+}
+
 // 言語の判定で panic しても、入室は成功し、日本語で返す。panic の値はログに出さない。
 func TestReplyLanguage_PanicInDetectionFallsBackToJapanese(t *testing.T) {
 	h := newReplyLanguageHarness(t)
