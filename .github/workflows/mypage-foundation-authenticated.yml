@@ -164,7 +164,7 @@ jobs:
           mask-aws-account-id: true
           unset-current-credentials: true
           retry-max-attempts: 1
-      - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3
+      - uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3
         id: gcp
         with:
           workload_identity_provider: ${{ secrets.MYPAGE_GCP_WIF_PROVIDER }}
@@ -278,7 +278,7 @@ jobs:
           mask-aws-account-id: true
           unset-current-credentials: true
           retry-max-attempts: 1
-      - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3
+      - uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3
         id: gcp
         with:
           workload_identity_provider: ${{ secrets.MYPAGE_GCP_WIF_PROVIDER }}
@@ -348,7 +348,7 @@ jobs:
         run: python3 infra/mypage-platform/scripts/image_ops.py preflight
       - name: Verify exact OIDC source and actor
         run: python3 infra/mypage-platform/scripts/image_ops.py oidc
-      - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3
+      - uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3
         id: gcp
         with:
           workload_identity_provider: ${{ secrets.MYPAGE_GCP_WIF_PROVIDER }}
